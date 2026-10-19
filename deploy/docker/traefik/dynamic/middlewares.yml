@@ -1,0 +1,10 @@
+# Static file-provider middleware stubs for local Traefik.
+# Service containers attach via Docker labels when APIs are wired.
+
+http:
+  middlewares:
+    glitch-compress:
+      compress: {}
+    glitch-retry:
+      retry:
+        attempts: 3
