@@ -1,15 +1,22 @@
 # community
 
-Community & Access — channels, memberships, RBAC (scaffold only).
+Community — channels, memberships, roles, invites, RBAC.
 
-**Status:** buildable scaffold only — no business features yet (GL-ADR-018).
+**Status:** schema + domain entities per GL-ADR-020; no feature handlers yet.
 
 ## Run locally
 
 ```bash
-export PORT=8082   # optional; this is the default
+export PORT=8082
 go run ./cmd/api
 curl -s http://localhost:8082/health/live
+```
+
+## Migrate
+
+```bash
+export MIGRATION_DATABASE_URL='postgres://...@localhost:5432/glitch'
+go run ./cmd/migrate up
 ```
 
 ## Test
@@ -22,8 +29,11 @@ go build -o bin/api ./cmd/api
 
 ## Layout
 
-- `cmd/api` — process entrypoint
-- `internal/bootstrap` — env config
-- `internal/httpserver` — HTTP mux (`GET /health/live`)
-- `tests/unit` — fast unit tests
-- `tests/integration` — HTTP smoke via `httptest`
+```text
+cmd/{api,migrate,outbox-relay}/
+internal/
+  domain/{community,membership,role,channel,invite}/
+  adapters/outbound/postgres/{models}/
+migrations/
+tests/{unit,integration,contract,concurrency}/
+```

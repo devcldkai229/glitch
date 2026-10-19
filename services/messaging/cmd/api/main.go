@@ -10,15 +10,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/devcldkai229/glitch/services/messaging/internal/bootstrap"
-	"github.com/devcldkai229/glitch/services/messaging/internal/httpserver"
+	httpapi "github.com/devcldkai229/glitch/services/messaging/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/messaging/internal/config"
 )
 
 func main() {
-	cfg := bootstrap.Load(bootstrap.DefaultPort)
+	cfg := config.Load(config.DefaultPort)
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           httpserver.NewMux(),
+		Handler:           httpapi.NewMux(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

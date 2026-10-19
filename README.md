@@ -11,7 +11,7 @@ This repository is **local-first**. Docs and Cursor guidance describe the target
 | Curated architecture / requirements / database docs | Present under `docs/` |
 | Cursor rules and skills | Present under `.cursor/` |
 | Next.js web scaffold | `apps/web` (demo UI; Credentials auth stub, not production OIDC) |
-| Go microservices | Buildable scaffolds: `identity`, `community`, `messaging`, `realtime`, `notification` (health only; no business logic yet) |
+| Go microservices | `identity`, `community`, `messaging`, `realtime`, `notification`, `subscription` — health APIs; core five have goose schemas + domain entities (GL-ADR-020); feature handlers not yet |
 | Nx monorepo | Root Nx graph + affected CI — only changed projects run; Go services matrix in parallel |
 | Local Docker Compose (Traefik, Postgres) | Not started |
 | AWS Cognito User Pools | Chosen identity provider; integration not implemented |

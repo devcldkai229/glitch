@@ -1,6 +1,6 @@
 # realtime
 
-Realtime — WebSocket fan-out and presence (scaffold only).
+Realtime — WebSocket gateway / fan-out (scaffold only).
 
 **Status:** buildable scaffold only — no business features yet (GL-ADR-018).
 
@@ -22,8 +22,18 @@ go build -o bin/api ./cmd/api
 
 ## Layout
 
-- `cmd/api` — process entrypoint
-- `internal/bootstrap` — env config
-- `internal/httpserver` — HTTP mux (`GET /health/live`)
-- `tests/unit` — fast unit tests
-- `tests/integration` — HTTP smoke via `httptest`
+```text
+cmd/api/
+internal/
+  domain/session/
+  application/
+    features/{subscribe,deliver}/
+    ports/
+  adapters/
+    inbound/http/                 # package httpapi
+    outbound/{community,eventbus}/
+  config/
+  bootstrap/
+migrations/
+tests/{unit,integration,contract,concurrency}/
+```

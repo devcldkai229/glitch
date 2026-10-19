@@ -12,6 +12,7 @@ const GO_PROJECTS = new Set([
   "messaging",
   "notification",
   "realtime",
+  "subscription",
 ]);
 
 function sh(cmd) {

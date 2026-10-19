@@ -37,6 +37,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-017 | **Accepted** | Layout monorepo: `apps/`, `services/`, `deploy/local/`, `infra/terraform/`, `platform/kubernetes/`, `contracts/`, `docs/` | Closes P08; service folder = `services/identity` (không `iam`); không tạo thư mục rỗng |
 | GL-ADR-018 | **Accepted** | Go toolchain: Go 1.24+, stdlib `net/http`, pgx/goose/UUIDv7 deferred until first DB feature; Cognito per ADR-019 | Scaffold services must match; CI uses `go-version-file` |
 | GL-ADR-019 | **Accepted** | AWS Cognito User Pools là identity provider duy nhất; không dùng Keycloak | Thay baseline Keycloak local → Cognito tương lai; không cấp phép tạo AWS resources hoặc chạy cloud integration tests |
+| GL-ADR-020 | **Accepted** | Persistence: goose SQL = schema source of truth; GORM mapping/CRUD only (no AutoMigrate); pgx for hot-path native SQL; enums as `text + CHECK` | Closes deferred DB choices in ADR-018 for first entity PR |
 
 ### Clarification — Status `Accepted`
 
@@ -126,7 +127,7 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 
   | Concern | Choice | Notes |
   |---|---|---|
-  | Go | `go 1.24` in each service `go.mod` | CI/`go-version-file`; local toolchain may be newer |
+  | Go | `go 1.24+` in each service `go.mod` | Core entity services currently pin `go 1.25` (testcontainers); CI/`go-version-file`; local toolchain may be newer |
   | Router | stdlib `net/http` ServeMux | No chi until middleware needs justify |
   | DB driver | `jackc/pgx/v5` when first DB feature | Not in scaffold |
   | SQL | Hand-written in repositories | sqlc optional later |
@@ -157,6 +158,25 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 - **Sources:** yêu cầu trực tiếp của owner ngày 2026-10-19: “không dùng keycloak ... chỉ dùng aws cognito”; FR-001/004/006.
 - **Supersedes:** các hướng dẫn Keycloak local/Cognito optional trong README, system overview, Word-derived Markdown 01–04 và Cursor guidance; dòng Keycloak image của ADR-018. Các phần khác của ADR-018 vẫn **Proposed**; AWS approval gate GL-ADR-006 giữ nguyên.
 - **Rollback / migration:** chưa có provider integration hay dữ liệu IdP đã triển khai được xác nhận trong repository. Không có migration runtime trong thay đổi tài liệu này; đổi provider về sau cần ADR và kế hoạch identity mapping riêng.
+
+## 3.4 GL-ADR-020 — Persistence stack (goose + GORM + pgx)
+
+- **Status:** Accepted
+- **Date:** 2026-10-19
+- **Context:** First physical schema for Identity, Community, Messaging, Subscription, Notification. ADR-018 deferred pgx/goose/UUIDv7 until first DB feature; entity mapping and high-throughput native queries need an explicit split of responsibilities.
+- **Decision:**
+  - **goose** embedded SQL migrations under `services/<name>/migrations/` are the **only** schema authority. Version table lives in the owning schema (`<schema>.goose_db_version`).
+  - **GORM** maps structs ↔ rows for CRUD and simple queries. **AutoMigrate is forbidden** in runtime and tests that claim production schema parity.
+  - **pgx/v5** (`pgxpool`) is the connection pool; GORM uses `stdlib.OpenDBFromPool`. Hot paths (sequence allocation, outbox `FOR UPDATE SKIP LOCKED`, keyset history, guarded counters) use parameterized SQL via pgx.
+  - Enums are stored as **`text` + `CHECK`**, not PostgreSQL `CREATE TYPE ... AS ENUM`, so value additions stay expand/contract-friendly and GORM maps to Go string types.
+  - Business IDs are **UUIDv7 generated in the application** (`google/uuid` NewV7); PostgreSQL 16 has no built-in `uuidv7()`.
+  - Domain packages stay free of GORM tags; adapters own `models/` + mappers.
+- **Alternatives considered:** GORM AutoMigrate as schema source (rejected: cannot express partial unique, `NULLS NOT DISTINCT`, composite tenant FKs, or expand/contract safely); sqlc-only (deferred: optional later for typed query codegen); native PG ENUM (rejected: painful ALTER under deploy).
+- **Consequences:** Each service carries goose + GORM + pgx deps; dual API surface must stay consistent with migrations; repository code must not invent columns outside goose.
+- **Validation:** Integration tests run goose up/down/up against PostgreSQL 16 (testcontainers when Docker available); constraint tests assert catalogue invariants; GORM CRUD round-trip for one aggregate per schema.
+- **Revisit trigger:** Measured need for sqlc; PostgreSQL version upgrade enabling native uuidv7; evidence that GORM overhead blocks messaging write SLO.
+- **Sources:** Owner-approved entity plan 2026-10-19; GL-ADR-007/009/018; GLITCH_03 catalogue; glitch-database-design skill.
+- **Supersedes:** ADR-018 deferred rows for “DB driver / SQL / Migrations / IDs” as applied to the five core write services.
 
 ## 4. Cách thêm/sửa ADR
 

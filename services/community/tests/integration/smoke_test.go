@@ -6,12 +6,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/devcldkai229/glitch/services/community/internal/httpserver"
+	httpapi "github.com/devcldkai229/glitch/services/community/internal/adapters/inbound/http"
 )
 
 func TestHealthLive(t *testing.T) {
 	t.Parallel()
-	ts := httptest.NewServer(httpserver.NewMux())
+	ts := httptest.NewServer(httpapi.NewMux())
 	t.Cleanup(ts.Close)
 
 	resp, err := http.Get(ts.URL + "/health/live")
