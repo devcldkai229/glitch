@@ -1,0 +1,42 @@
+---
+description: GLITCH security, secrets, and auth standards for all agents
+alwaysApply: true
+---
+
+# Security standards
+
+## Secrets and credentials
+
+- Never commit `.env`, `.env.local`, private keys, Terraform state, plan files, or cloud credentials.
+- Commit only `.env.example` / `.env.*.example` with **placeholders** (`<generate-locally-...>`, never live values). Document required variables in service READMEs.
+- Follow `docs/security/secrets-handling.md`. Rotate first if a secret is ever leaked.
+- Do not print secrets, JWTs, private message bodies, or unnecessary PII in logs, traces, PR comments, or CI artifacts.
+- Prefer OIDC federated CI credentials over long-lived access keys when cloud is later approved.
+
+## Authentication and authorization
+
+- Target: AWS Cognito User Pools only, OIDC Authorization Code + PKCE (GL-ADR-019); no Keycloak. Do not treat email/password Credentials stubs as the production design.
+- Offline JWT/JWKS fixtures belong only in isolated tests; never trust their issuer/keys in application runtime. Real Cognito login/integration tests require a separately approved environment; choosing Cognito does not authorize AWS operations.
+- Verify JWT signature, issuer, audience, expiry, and algorithm allowlist. Reject `alg=none` and algorithm confusion.
+- For Cognito, distinguish `token_use`: validate app-client binding via `aud` for ID tokens and `client_id` for access tokens, plus scopes/resource audience where configured. Do not treat an ID token or NextAuth session JWT as an API access token. See `docs/database/design-review.md` for the pending integration contract.
+- Actor identity comes from verified security context — never from client-supplied `user_id` alone.
+- Every tenant/community/channel command and sensitive read needs authorization. Community is the policy authority; Search/RAG must recheck ACL before returning content.
+- Protect IDOR/BOLA, BFLA, mass assignment, and cross-tenant enumeration. Private resources must not leak via inconsistent 404/403 messaging or timing where policy requires concealment.
+
+## Application hardening
+
+- Bound request sizes, pagination, WebSocket frame sizes, and outbound queues.
+- Uploads: server-generated keys, short-lived signed URLs, size/MIME limits, quarantine/scan before public access.
+- SSRF: allowlist outbound destinations for webhooks/embeds; block link-local and cloud metadata addresses.
+- AI/RAG tool output is untrusted; reauthorize tools and citations; human approval for impactful mutations.
+
+## Cloud and infrastructure
+
+- Default mode: `LOCAL_ONLY` / `PLAN_ONLY`. See `glitch-aws-change-control.mdc`.
+- No `terraform apply`/`destroy`, EKS mutations, paid-service activation, or cloud integration tests that create billable resources without explicit per-operation approval (account, region, env, scope, cost estimate).
+- CI must not auto-apply Terraform or deploy to AWS on push/merge.
+
+## Reporting
+
+- Severity for findings: P0 auth/tenant leak/injection/ACK-before-commit; P1 race/idempotency/migration; P2 timeout/telemetry gaps; P3 style.
+- State confirmed defects separately from hypotheses that need runtime proof.

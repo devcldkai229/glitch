@@ -1,0 +1,10 @@
+---
+description: GLITCH global AWS cost and destructive change authorization gate
+alwaysApply: true
+---
+
+# AWS COST / CHANGE CONTROL — GLITCH
+
+GLITCH is LOCAL-FIRST. No AWS resource may be created, changed, deleted, imported into state, unlocked, or caused to incur billable runtime usage by Cursor automation without **explicit user approval for the exact action + AWS account + region + environment + resource scope and estimated spend**. An implementation request is not apply approval. Never set up CI that automatically applies/destroys Terraform on push/merge. Budgets/alerts are NOT spending hard caps. Missing pricing/budget/approval => PLAN_ONLY, BLOCKED_FOR_APPLY. Terraform `test` with real `apply`, Terratest, `helm upgrade/install`, `kubectl apply`, AWS CLI mutations and state operations count as changes. Always disclose intended recurring/hourly costs, variable network egress, cleanup plan, resource TTL and state/data restore consequences. Never expose credentials or private Terraform plans/state in logs or PR artifacts. For detailed Terraform work, activate `.cursor/skills/terraform-skill/SKILL.md` and `references/glitch-aws-cost-approval.md`.
+
+Terraform owns AWS infrastructure under `infra/terraform/`; Helm/Argo CD own K8s resources under `platform/kubernetes/` (single owner each). Traefik is chosen gateway; no default ECS/OpenSearch/NGINX substitution. AWS EKS is optional after local kind/k3d + Helm testing.

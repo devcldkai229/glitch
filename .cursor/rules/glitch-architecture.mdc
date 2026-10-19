@@ -1,0 +1,50 @@
+---
+description: GLITCH architecture precedence, service boundaries, and repository layout
+alwaysApply: true
+---
+
+# GLITCH architecture
+
+## Precedence
+
+1. Explicit project-owner instructions for this task (record as ADR before breaking changes).
+2. Accepted ADRs in `docs/architecture/architecture-decisions.md` (override superseded Word sections).
+3. `docs/requirements/requirements-index.md` + FR/NFR wording in `docs/GLITCH_02_*`.
+4. Curated architecture / database overviews under `docs/`.
+5. Word baselines `GLITCH_01` / `GLITCH_04` — historical; sections marked superseded must not drive new design.
+6. **Repository code decides what is implemented.** Docs describe targets. If conflict is ambiguous, ask.
+
+`Accepted` means chosen direction, not “already shipped / load-tested”.
+
+## Confirmed decisions (do not reverse silently)
+
+- Independent Go microservices: Identity, Community, Messaging, Realtime, Subscription, … — **no `glitch-core`**.
+- Community owns channels, memberships, roles, invites, and RBAC initially — **no separate `access-service` yet**.
+- AWS Cognito User Pools is the only identity provider (GL-ADR-019); no Keycloak. Local-first applies to app/data development and isolated offline auth tests; real Cognito login remains an explicitly approved cloud integration.
+- Monorepo; one `go.mod` per Go service; independent CI/deploy paths.
+- Local-first: Docker Compose + **Traefik**; Kubernetes lab: Traefik + Gateway API + Helm.
+- Terraform owns AWS under `infra/terraform/`; Helm/GitOps own K8s under `platform/kubernetes/` (single owner each). EKS is optional after local lab.
+- PostgreSQL is source of truth; schema + credentials per bounded context; no cross-context JOIN/write/FK.
+- On-prem search projection: **ELK (Elasticsearch)** — do not silently switch to OpenSearch.
+- Durable messaging: commit message + sequence + outbox before ACK; WS delivery best-effort + cursor backfill.
+- No AWS create/apply/destroy or billable cloud activity without explicit per-operation approval.
+
+## Repository layout (GL-ADR-017)
+
+```text
+apps/web/
+services/<name>/          # create only with a testable feature
+deploy/local/
+infra/terraform/          # create with first real HCL
+platform/kubernetes/      # create with first chart
+contracts/
+docs/
+.github/
+```
+
+Do **not** invent empty service skeletons for every planned domain. Do **not** rename folders without an ADR.
+
+## Delivery order
+
+R1 vertical slice: Identity → Community (RBAC/channels) → Messaging (outbox) → Realtime.  
+Defer AI, media, Helm/EKS, and cloud until the slice is verifiable locally.

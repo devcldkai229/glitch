@@ -1,0 +1,87 @@
+# GLITCH
+
+AI-native real-time community and collaboration platform (Discord-inspired experience, not a Discord clone).
+
+This repository is **local-first**. Docs and Cursor guidance describe the target architecture; code that does not exist yet is not implemented.
+
+## What exists today
+
+| Area | Status |
+|---|---|
+| Curated architecture / requirements / database docs | Present under `docs/` |
+| Cursor rules and skills | Present under `.cursor/` |
+| Next.js web scaffold | `apps/web` (demo UI; Credentials auth stub, not production OIDC) |
+| Go microservices | Buildable scaffolds: `identity`, `community`, `messaging`, `realtime`, `notification` (health only; no business logic yet) |
+| Local Docker Compose (Traefik, Postgres) | Not started |
+| AWS Cognito User Pools | Chosen identity provider; integration not implemented |
+| Helm / Kubernetes Gateway API | Not started |
+| Terraform / AWS | Not started — **no apply without explicit per-operation approval** |
+
+## Target layout (GL-ADR-017)
+
+```text
+glitch/
+  apps/web/                 # Next.js frontend
+  services/<name>/          # Independent Go (or Python) deployables — create when needed
+  deploy/local/             # Docker Compose + local Traefik config
+  infra/terraform/          # AWS infrastructure (created with first real HCL)
+  platform/kubernetes/      # Helm / Gateway API (created with first chart)
+  contracts/                # OpenAPI / AsyncAPI when contracts exist
+  docs/                     # Architecture, requirements, database design
+  .cursor/rules|skills/     # Agent guidance
+  .github/                  # PR-only CI; no cloud apply on push
+```
+
+Do **not** pre-create empty service folders. Do **not** recreate `glitch-core`. Community owns channels and RBAC initially.
+
+## Guardrails
+
+- **Local-first:** develop app/data paths on Compose / kind-k3d; verify offline before approved cloud integration. Real Cognito login needs AWS even when the app runs locally (GL-ADR-019).
+- **No AWS mutation without approval:** see `.cursor/rules/glitch-aws-change-control.mdc`. Budgets are alerts, not hard caps.
+- **PostgreSQL ownership:** one schema/credentials per bounded context; no cross-service SQL joins/writes/FKs.
+- **Edge:** Traefik (Compose labels locally; Traefik + Gateway API + Helm in Kubernetes lab).
+- **Auth:** AWS Cognito User Pools only, OIDC Authorization Code + PKCE; no Keycloak (GL-ADR-019). App does not own IdP passwords; Community owns RBAC.
+- **Local auth testing:** isolated JWT/JWKS fixtures for offline tests; these are not a login provider or evidence of Cognito integration. Real login needs an explicitly approved Cognito environment and network access. No automatic User Pool provisioning or cloud integration tests.
+- **Secrets:** never commit `.env`, keys, or cloud credentials. Commit only `.env.example` placeholders. See [docs/security/secrets-handling.md](docs/security/secrets-handling.md).
+
+## Documentation map
+
+| Doc | Role |
+|---|---|
+| [docs/architecture/architecture-decisions.md](docs/architecture/architecture-decisions.md) | Living ADR register (overrides superseded Word sections) |
+| [docs/architecture/system-overview.md](docs/architecture/system-overview.md) | High-level system map |
+| [docs/architecture/service-boundaries.md](docs/architecture/service-boundaries.md) | Ownership and deployable order |
+| [docs/database/database-overview.md](docs/database/database-overview.md) | Candidate data ownership (not physical DDL) |
+| [docs/security/secrets-handling.md](docs/security/secrets-handling.md) | Env/keys hygiene: what to commit, local workflow, incident rotate-first |
+| [docs/requirements/requirements-index.md](docs/requirements/requirements-index.md) | FR / NFR / failure catalogue index |
+| `docs/GLITCH_01..04_*/` | Machine-readable conversions of source Word baselines |
+
+When Word baselines conflict with Accepted ADRs, **ADRs win**.
+
+## Web app (local)
+
+```bash
+cd apps/web
+pnpm install
+pnpm dev
+```
+
+Copy `apps/web/.env.example` to `.env.local` and set secrets locally (`openssl rand -hex 32`). Never commit `.env.local`.
+
+## Secrets (quick)
+
+```bash
+# OK to commit          Forbidden
+apps/web/.env.example   apps/web/.env.local
+services/*/.env.example  .env, *.pem, secrets/, *.tfstate
+```
+
+Before push: confirm `git status` does not list secret files; see [secrets-handling](docs/security/secrets-handling.md).
+
+## Contributing
+
+1. Open a small PR against `main`.
+2. Trace work to FR/NFR IDs when changing behavior (see PR template).
+3. Prefer vertical slices: Identity → Community → Messaging → Realtime.
+4. Ask before implementing Open ADRs (P01–P10) or irreversible product policy.
+5. Do not force-add ignored secret files; rotate immediately if a secret is leaked.

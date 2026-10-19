@@ -1,0 +1,20 @@
+package bootstrap
+
+import "os"
+
+// Config holds process configuration for the API binary.
+type Config struct {
+	Port string
+}
+
+// Load reads configuration from the environment.
+func Load(defaultPort string) Config {
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = defaultPort
+	}
+	return Config{Port: port}
+}
+
+// DefaultPort is the local development listen port for this service.
+const DefaultPort = "8081"

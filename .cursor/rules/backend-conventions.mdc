@@ -1,0 +1,46 @@
+---
+description: Go backend conventions for GLITCH services
+globs: services/**/*.go
+alwaysApply: false
+---
+
+# Backend conventions (Go)
+
+For design, implementation, review, or debug of Go services, follow `.cursor/skills/glitch-go-microservices/SKILL.md` and `.cursor/skills/glitch-database-design/SKILL.md` when schema/migrations are involved.
+
+## Layout template (create folders only as needed)
+
+```text
+services/<service>/
+  cmd/api/main.go
+  internal/domain/
+  internal/application/
+  internal/adapters/inbound/
+  internal/adapters/outbound/
+  internal/bootstrap/
+  migrations/
+  tests/integration/
+  Dockerfile
+  go.mod
+  README.md
+```
+
+## Hard rules
+
+- One `go.mod` per service. Domain must not import SQL drivers, HTTP frameworks, AWS SDK, or Redis clients.
+- Other services consume **published contracts**, never sibling `internal/` packages.
+- Shared packages may hold generated DTOs / protocol schemas only — no shared mutable business models (`User`, `Message`, repositories).
+- Prefer stdlib and existing repo libraries. Add an interface only for a real boundary or test seam.
+- Pass `context.Context` as first argument to I/O; do not store request contexts in structs.
+- Typed errors with `%w`; never leak SQL, tokens, or PII to clients or logs.
+- Per-service migrations and DB roles; no cross-owner writes or SQL joins.
+- Messaging: ACK only after commit of message + sequence + outbox; idempotent `(channel_id, author_id, client_message_id)`.
+- Authorization: verify JWT in-process; Community is policy authority; deny when authority cannot be established.
+- Every meaningful change needs unit + integration + negative authz tests where applicable; report commands actually run.
+
+## Do not
+
+- Generate all microservices at once.
+- Recreate `glitch-core`.
+- Split one table into its own microservice.
+- Claim 50K RPS / 99.99% without measured evidence.
