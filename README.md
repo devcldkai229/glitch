@@ -12,6 +12,7 @@ This repository is **local-first**. Docs and Cursor guidance describe the target
 | Cursor rules and skills | Present under `.cursor/` |
 | Next.js web scaffold | `apps/web` (demo UI; Credentials auth stub, not production OIDC) |
 | Go microservices | Buildable scaffolds: `identity`, `community`, `messaging`, `realtime`, `notification` (health only; no business logic yet) |
+| Nx monorepo | Root Nx graph + affected CI — only changed projects run; Go services matrix in parallel |
 | Local Docker Compose (Traefik, Postgres) | Not started |
 | AWS Cognito User Pools | Chosen identity provider; integration not implemented |
 | Helm / Kubernetes Gateway API | Not started |
@@ -21,15 +22,16 @@ This repository is **local-first**. Docs and Cursor guidance describe the target
 
 ```text
 glitch/
-  apps/web/                 # Next.js frontend
-  services/<name>/          # Independent Go (or Python) deployables — create when needed
+  apps/web/                 # Next.js frontend (Nx project: web)
+  services/<name>/          # Independent Go deployables (Nx projects; no cross-service deps)
+  tools/                    # CI helpers (affected, gofmt-check)
   deploy/local/             # Docker Compose + local Traefik config
   infra/terraform/          # AWS infrastructure (created with first real HCL)
   platform/kubernetes/      # Helm / Gateway API (created with first chart)
   contracts/                # OpenAPI / AsyncAPI when contracts exist
   docs/                     # Architecture, requirements, database design
-  .cursor/rules|skills/     # Agent guidance
-  .github/                  # PR-only CI; no cloud apply on push
+  nx.json / package.json    # Nx workspace root
+  .github/                  # Affected CI (web + Go matrix)
 ```
 
 Do **not** pre-create empty service folders. Do **not** recreate `glitch-core`. Community owns channels and RBAC initially.
@@ -57,6 +59,19 @@ Do **not** pre-create empty service folders. Do **not** recreate `glitch-core`. 
 | `docs/GLITCH_01..04_*/` | Machine-readable conversions of source Word baselines |
 
 When Word baselines conflict with Accepted ADRs, **ADRs win**.
+
+## Nx (local)
+
+```bash
+pnpm install
+pnpm exec nx graph                          # dependency graph UI
+pnpm exec nx show projects --affected --base=main --head=HEAD
+pnpm exec nx run identity:test-unit
+pnpm exec nx run-many -t="lint,vet,test-unit,test-integration,build" --projects=identity,community --parallel=3
+pnpm run ci:all                            # full suite (rare)
+```
+
+Go services are **independent** in the graph (no implicit deps). Changing only `services/messaging` runs CI for `messaging` only — not identity/community/web — unless you also touch shared globals (`nx.json`, root `package.json`, CI workflow).
 
 ## Web app (local)
 

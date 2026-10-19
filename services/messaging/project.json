@@ -1,0 +1,46 @@
+{
+  "name": "messaging",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "root": "services/messaging",
+  "sourceRoot": "services/messaging",
+  "tags": ["type:service", "lang:go", "scope:messaging"],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/messaging",
+        "command": "node ../../tools/gofmt-check.mjs"
+      }
+    },
+    "vet": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/messaging",
+        "command": "go vet ./..."
+      }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/messaging",
+        "command": "go test ./tests/unit/..."
+      }
+    },
+    "test-integration": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/messaging",
+        "command": "go test ./tests/integration/..."
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": ["{projectRoot}/bin"],
+      "options": {
+        "cwd": "services/messaging",
+        "command": "go build -o bin/api ./cmd/api"
+      }
+    }
+  }
+}
