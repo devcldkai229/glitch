@@ -1,0 +1,141 @@
+http:
+  middlewares:
+    glitch-compress:
+      compress: {}
+
+    glitch-secure-headers:
+      headers:
+        browserXssFilter: true
+        contentTypeNosniff: true
+        frameDeny: true
+        referrerPolicy: no-referrer
+        customResponseHeaders:
+          X-Glitch-Gateway: traefik
+
+    glitch-rate-limit:
+      rateLimit:
+        average: 100
+        burst: 50
+
+    # ForwardAuth → gateway-auth (JWT verify). AuthResponseHeaders forwarded upstream.
+    glitch-auth:
+      forwardAuth:
+        address: http://gateway-auth:8080/forward-auth
+        authResponseHeaders:
+          - X-Glitch-Subject
+          - X-Glitch-Issuer
+          - X-Glitch-Token-Use
+        trustForwardHeader: true
+
+    strip-identity:
+      stripPrefix:
+        prefixes:
+          - /identity
+    strip-community:
+      stripPrefix:
+        prefixes:
+          - /community
+    strip-messaging:
+      stripPrefix:
+        prefixes:
+          - /messaging
+    strip-realtime:
+      stripPrefix:
+        prefixes:
+          - /realtime
+    strip-notification:
+      stripPrefix:
+        prefixes:
+          - /notification
+    strip-subscription:
+      stripPrefix:
+        prefixes:
+          - /subscription
+
+    # Public health: strip + headers (no auth)
+    identity-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-identity
+    community-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-community
+    messaging-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-messaging
+    realtime-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-realtime
+    notification-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-notification
+    subscription-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-subscription
+
+    # Protected API: auth then strip
+    identity-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-identity
+    community-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-community
+    messaging-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-messaging
+    realtime-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-realtime
+    notification-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-notification
+    subscription-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-subscription

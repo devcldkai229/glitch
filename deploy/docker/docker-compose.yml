@@ -1,6 +1,6 @@
 # GLITCH local platform (no AWS billable resources).
-# Usage: cp .env.example .env && docker compose up -d
-# Docs: ./README.md
+# Usage: cp .env.example .env && docker compose up -d --build
+# Gateway config: ../gateway/  Docs: ./README.md
 
 name: glitch
 
@@ -19,28 +19,112 @@ services:
     container_name: glitch-traefik
     restart: unless-stopped
     command:
-      - --api.dashboard=true
-      - --api.insecure=true
-      - --providers.docker=true
-      - --providers.docker.exposedbydefault=false
-      - --providers.docker.network=glitch
-      - --providers.file.directory=/etc/traefik/dynamic
-      - --providers.file.watch=true
-      - --entrypoints.web.address=:80
-      - --entrypoints.websecure.address=:443
-      - --log.level=INFO
+      - --configFile=/etc/traefik/traefik.yml
     ports:
       - "${TRAEFIK_HTTP_PORT:-80}:80"
       - "${TRAEFIK_DASHBOARD_PORT:-8080}:8080"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./traefik/dynamic:/etc/traefik/dynamic:ro
+      - ../gateway/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ../gateway/dynamic:/etc/traefik/dynamic:ro
     networks:
       - glitch
+    depends_on:
+      gateway-auth:
+        condition: service_healthy
     labels:
       - traefik.enable=true
       - traefik.http.routers.dashboard.rule=Host(`traefik.localhost`)
       - traefik.http.routers.dashboard.service=api@internal
+
+  gateway-auth:
+    build:
+      context: ../../services/gateway-auth
+      dockerfile: Dockerfile
+    container_name: glitch-gateway-auth
+    restart: unless-stopped
+    environment:
+      PORT: "8080"
+      AUTH_MODE: ${AUTH_MODE:-fixture}
+      COGNITO_ISSUER: ${COGNITO_ISSUER:-}
+      COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:-}
+      JWKS_URL: ${JWKS_URL:-}
+      FIXTURE_ISSUER: ${FIXTURE_ISSUER:-https://fixture.glitch.local/local}
+      FIXTURE_CLIENT_ID: ${FIXTURE_CLIENT_ID:-glitch-local-client}
+    networks:
+      - glitch
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  identity:
+    build:
+      context: ../../services/identity
+      dockerfile: Dockerfile
+    container_name: glitch-identity
+    restart: unless-stopped
+    environment:
+      PORT: "8081"
+    networks:
+      - glitch
+
+  community:
+    build:
+      context: ../../services/community
+      dockerfile: Dockerfile
+    container_name: glitch-community
+    restart: unless-stopped
+    environment:
+      PORT: "8082"
+    networks:
+      - glitch
+
+  messaging:
+    build:
+      context: ../../services/messaging
+      dockerfile: Dockerfile
+    container_name: glitch-messaging
+    restart: unless-stopped
+    environment:
+      PORT: "8083"
+    networks:
+      - glitch
+
+  realtime:
+    build:
+      context: ../../services/realtime
+      dockerfile: Dockerfile
+    container_name: glitch-realtime
+    restart: unless-stopped
+    environment:
+      PORT: "8084"
+    networks:
+      - glitch
+
+  notification:
+    build:
+      context: ../../services/notification
+      dockerfile: Dockerfile
+    container_name: glitch-notification
+    restart: unless-stopped
+    environment:
+      PORT: "8085"
+    networks:
+      - glitch
+
+  subscription:
+    build:
+      context: ../../services/subscription
+      dockerfile: Dockerfile
+    container_name: glitch-subscription
+    restart: unless-stopped
+    environment:
+      PORT: "8086"
+    networks:
+      - glitch
 
   postgres:
     image: postgres:16.6-alpine

@@ -1,0 +1,118 @@
+http:
+  routers:
+    # --- Public health (no ForwardAuth) ---
+    identity-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/identity/health`)
+      entryPoints: [web]
+      service: identity
+      middlewares: [identity-public]
+      priority: 100
+    community-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/community/health`)
+      entryPoints: [web]
+      service: community
+      middlewares: [community-public]
+      priority: 100
+    messaging-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/messaging/health`)
+      entryPoints: [web]
+      service: messaging
+      middlewares: [messaging-public]
+      priority: 100
+    realtime-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/realtime/health`)
+      entryPoints: [web]
+      service: realtime
+      middlewares: [realtime-public]
+      priority: 100
+    notification-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/notification/health`)
+      entryPoints: [web]
+      service: notification
+      middlewares: [notification-public]
+      priority: 100
+    subscription-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/subscription/health`)
+      entryPoints: [web]
+      service: subscription
+      middlewares: [subscription-public]
+      priority: 100
+
+    # --- WebSocket (auth on handshake) ---
+    realtime-ws:
+      rule: Host(`api.localhost`) && PathPrefix(`/realtime/ws`)
+      entryPoints: [web]
+      service: realtime
+      middlewares: [realtime-protected]
+      priority: 90
+
+    # --- Protected APIs ---
+    identity-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/identity`)
+      entryPoints: [web]
+      service: identity
+      middlewares: [identity-protected]
+      priority: 10
+    community-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/community`)
+      entryPoints: [web]
+      service: community
+      middlewares: [community-protected]
+      priority: 10
+    messaging-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/messaging`)
+      entryPoints: [web]
+      service: messaging
+      middlewares: [messaging-protected]
+      priority: 10
+    realtime-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/realtime`)
+      entryPoints: [web]
+      service: realtime
+      middlewares: [realtime-protected]
+      priority: 10
+    notification-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/notification`)
+      entryPoints: [web]
+      service: notification
+      middlewares: [notification-protected]
+      priority: 10
+    subscription-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/subscription`)
+      entryPoints: [web]
+      service: subscription
+      middlewares: [subscription-protected]
+      priority: 10
+
+    # Traefik dashboard
+    dashboard:
+      rule: Host(`traefik.localhost`)
+      entryPoints: [web]
+      service: api@internal
+      priority: 1
+
+  services:
+    identity:
+      loadBalancer:
+        servers:
+          - url: http://identity:8081
+    community:
+      loadBalancer:
+        servers:
+          - url: http://community:8082
+    messaging:
+      loadBalancer:
+        servers:
+          - url: http://messaging:8083
+    realtime:
+      loadBalancer:
+        servers:
+          - url: http://realtime:8084
+    notification:
+      loadBalancer:
+        servers:
+          - url: http://notification:8085
+    subscription:
+      loadBalancer:
+        servers:
+          - url: http://subscription:8086

@@ -11,9 +11,9 @@ This repository is **local-first**. Docs and Cursor guidance describe the target
 | Curated architecture / requirements / database docs | Present under `docs/` |
 | Cursor rules and skills | Present under `.cursor/` |
 | Next.js web scaffold | `apps/web` (demo UI; Credentials auth stub, not production OIDC) |
-| Go microservices | `identity`, `community`, `messaging`, `realtime`, `notification`, `subscription` — health APIs; core five have goose schemas + domain entities (GL-ADR-020); feature handlers not yet |
+| Go microservices | `identity`, `community`, `messaging`, `realtime`, `notification`, `subscription`, `gateway-auth` — health APIs; core five have goose schemas + domain entities (GL-ADR-020); feature handlers not yet |
 | Nx monorepo | Root Nx graph + affected CI — only changed projects run; Go services matrix in parallel |
-| Local Docker Compose | `deploy/docker` — Traefik, PostgreSQL 16, Redis, LocalStack (SQS/SNS/S3/cognito-idp emulator) |
+| Local Docker Compose | `deploy/docker` + `deploy/gateway` — Traefik file provider, ForwardAuth JWT, six APIs, PostgreSQL 16, Redis, LocalStack (GL-ADR-021) |
 | AWS Cognito User Pools | Chosen identity provider; integration not implemented |
 | Helm / Kubernetes Gateway API | Not started |
 | Terraform / AWS | Not started — **no apply without explicit per-operation approval** |
@@ -25,7 +25,9 @@ glitch/
   apps/web/                 # Next.js frontend (Nx project: web)
   services/<name>/          # Independent Go deployables (Nx projects; no cross-service deps)
   tools/                    # CI helpers (affected, gofmt-check)
-  deploy/local/             # Docker Compose + local Traefik config
+  deploy/local/             # Pointer to Compose + gateway
+  deploy/docker/            # Compose stack
+  deploy/gateway/           # Traefik static/dynamic (file provider)
   infra/terraform/          # AWS infrastructure (created with first real HCL)
   platform/kubernetes/      # Helm / Gateway API (created with first chart)
   contracts/                # OpenAPI / AsyncAPI when contracts exist
@@ -41,7 +43,7 @@ Do **not** pre-create empty service folders. Do **not** recreate `glitch-core`. 
 - **Local-first:** develop app/data paths on Compose / kind-k3d; verify offline before approved cloud integration. Real Cognito login needs AWS even when the app runs locally (GL-ADR-019).
 - **No AWS mutation without approval:** see `.cursor/rules/glitch-aws-change-control.mdc`. Budgets are alerts, not hard caps.
 - **PostgreSQL ownership:** one schema/credentials per bounded context; no cross-service SQL joins/writes/FKs.
-- **Edge:** Traefik (Compose labels locally; Traefik + Gateway API + Helm in Kubernetes lab).
+- **Edge:** Traefik file provider under `deploy/gateway/` + ForwardAuth via `gateway-auth` locally (GL-ADR-021); Traefik + Gateway API + Helm in Kubernetes lab.
 - **Auth:** AWS Cognito User Pools only, OIDC Authorization Code + PKCE; no Keycloak (GL-ADR-019). App does not own IdP passwords; Community owns RBAC.
 - **Local auth testing:** isolated JWT/JWKS fixtures for offline tests; these are not a login provider or evidence of Cognito integration. Real login needs an explicitly approved Cognito environment and network access. No automatic User Pool provisioning or cloud integration tests.
 - **Secrets:** never commit `.env`, keys, or cloud credentials. Commit only `.env.example` placeholders. See [docs/security/secrets-handling.md](docs/security/secrets-handling.md).

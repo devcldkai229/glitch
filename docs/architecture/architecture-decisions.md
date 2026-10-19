@@ -1,6 +1,6 @@
 # GLITCH — Architecture Decision Register (ADR Index)
 
-> **Trạng thái:** Living decision register · **Cập nhật:** 2026-10-19.  
+> **Trạng thái:** Living decision register · **Cập nhật:** 2026-10-20.  
 > Mục đích: khi Cursor gặp **mâu thuẫn giữa bản Word cũ và quyết định mới**, dùng bảng này để tìm đúng authority. `Accepted` là **chủ trương kiến trúc đã chọn**, không có nghĩa đã code/test/deploy.
 
 ## 0. Quy tắc xác định nguồn sự thật (precedence)
@@ -38,6 +38,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-018 | **Accepted** | Go toolchain: Go 1.24+, stdlib `net/http`, pgx/goose/UUIDv7 deferred until first DB feature; Cognito per ADR-019 | Scaffold services must match; CI uses `go-version-file` |
 | GL-ADR-019 | **Accepted** | AWS Cognito User Pools là identity provider duy nhất; không dùng Keycloak | Thay baseline Keycloak local → Cognito tương lai; không cấp phép tạo AWS resources hoặc chạy cloud integration tests |
 | GL-ADR-020 | **Accepted** | Persistence: goose SQL = schema source of truth; GORM mapping/CRUD only (no AutoMigrate); pgx for hot-path native SQL; enums as `text + CHECK` | Closes deferred DB choices in ADR-018 for first entity PR |
+| GL-ADR-021 | **Accepted** | Edge: Traefik file provider under `deploy/gateway/` + ForwardAuth JWT via `services/gateway-auth`; Community remains RBAC authority | Local fixture JWKS/JWT only for Compose/tests — not Cognito E2E |
 
 ### Clarification — Status `Accepted`
 
@@ -177,6 +178,24 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 - **Revisit trigger:** Measured need for sqlc; PostgreSQL version upgrade enabling native uuidv7; evidence that GORM overhead blocks messaging write SLO.
 - **Sources:** Owner-approved entity plan 2026-10-19; GL-ADR-007/009/018; GLITCH_03 catalogue; glitch-database-design skill.
 - **Supersedes:** ADR-018 deferred rows for “DB driver / SQL / Migrations / IDs” as applied to the five core write services.
+
+## 3.5 GL-ADR-021 — Traefik edge + ForwardAuth JWT
+
+- **Status:** Accepted
+- **Date:** 2026-10-20
+- **Context:** Local Compose needed a single HTTP/WS edge for six Go APIs with Cognito-compatible access-token verification before RBAC. Traefik cannot natively validate Cognito JWTs; Docker labels alone would scatter routing ownership.
+- **Decision:**
+  - All Traefik static/dynamic config lives under **`deploy/gateway/`** (file provider owns routes). Compose mounts that directory; do not put path rules under `deploy/docker/traefik/`.
+  - **`services/gateway-auth`** implements ForwardAuth: verify Bearer JWT (JWKS, issuer, `client_id`/`token_use`, expiry, RS256 allowlist). Success sets `X-Glitch-Subject`, `X-Glitch-Issuer`, `X-Glitch-Token-Use` for upstream. Failure is `401`. No production auth bypass.
+  - Host `api.localhost` with PathPrefix per service (`/identity`, …) and stripPrefix; public `…/health` without ForwardAuth; WebSocket handshake on `/realtime/ws` uses the same auth middleware.
+  - **Community remains the RBAC / ACL authority.** Edge auth establishes actor identity only.
+  - **`AUTH_MODE=fixture`** embeds offline JWKS/JWT for local Compose and unit tests — aligned with GL-ADR-019 local-first fixtures, **not** Cognito E2E or a substitute IdP.
+- **Alternatives considered:** Traefik JWT middleware plugins (ecosystem/version risk); per-service JWT verify without edge (duplication, inconsistent 401); Keycloak/local IdP (rejected by ADR-019).
+- **Consequences:** One more deployable (`gateway-auth`); upstreams must not trust client `user_id`; Cognito `jwks` mode still needs approved AWS/network before claiming E2E.
+- **Validation:** `go test` on gateway-auth (valid/expired/`alg=none`/wrong issuer/audience); Compose smoke: public health `200`, protected path without Bearer `401`, fixture Bearer accepted by ForwardAuth.
+- **Revisit trigger:** Move to Kubernetes Gateway API / Traefik CRDs; split auth into shared library; evidence that ForwardAuth latency breaks SLO.
+- **Sources:** Owner-approved Traefik gateway plan; GL-ADR-004/019; security-standards (actor from verified context).
+- **Supersedes:** Informal “labels-only Traefik” notes in early `deploy/docker` docs for API path ownership.
 
 ## 4. Cách thêm/sửa ADR
 
