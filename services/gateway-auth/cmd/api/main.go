@@ -20,7 +20,7 @@ func main() {
 
 	var (
 		verifier verify.Verifier
-		fixKeys *fixture.KeyMaterial
+		fixKeys  *fixture.KeyMaterial
 	)
 
 	switch cfg.Mode {

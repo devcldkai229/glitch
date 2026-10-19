@@ -14,9 +14,10 @@ This repository is **local-first**. Docs and Cursor guidance describe the target
 | Go microservices | `identity`, `community`, `messaging`, `realtime`, `notification`, `subscription`, `gateway-auth` — health APIs; core five have goose schemas + domain entities (GL-ADR-020); feature handlers not yet |
 | Nx monorepo | Root Nx graph + affected CI — only changed projects run; Go services matrix in parallel |
 | Local Docker Compose | `deploy/docker` + `deploy/gateway` — Traefik file provider, ForwardAuth JWT, six APIs, PostgreSQL 16, Redis, LocalStack (GL-ADR-021) |
-| AWS Cognito User Pools | Chosen identity provider; integration not implemented |
+| Terraform LocalStack | `infra/terraform/live/local` — Cognito/SNS/SQS/S3 emulator resources; Cognito+S3 `prevent_destroy` (GL-ADR-022) |
+| AWS Cognito User Pools | Chosen identity provider; LocalStack Cognito partial; app uses fixture JWT locally |
 | Helm / Kubernetes Gateway API | Not started |
-| Terraform / AWS | Not started — **no apply without explicit per-operation approval** |
+| Real AWS Terraform | Not started — **no apply without explicit per-operation approval** |
 
 ## Target layout (GL-ADR-017)
 
@@ -28,7 +29,7 @@ glitch/
   deploy/local/             # Pointer to Compose + gateway
   deploy/docker/            # Compose stack
   deploy/gateway/           # Traefik static/dynamic (file provider)
-  infra/terraform/          # AWS infrastructure (created with first real HCL)
+  infra/terraform/          # LocalStack Terraform (live/local); real AWS roots blocked
   platform/kubernetes/      # Helm / Gateway API (created with first chart)
   contracts/                # OpenAPI / AsyncAPI when contracts exist
   docs/                     # Architecture, requirements, database design

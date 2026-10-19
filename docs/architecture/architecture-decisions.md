@@ -1,6 +1,6 @@
 # GLITCH — Architecture Decision Register (ADR Index)
 
-> **Trạng thái:** Living decision register · **Cập nhật:** 2026-10-20.  
+> **Trạng thái:** Living decision register · **Cập nhật:** 2026-10-20 (GL-ADR-022).  
 > Mục đích: khi Cursor gặp **mâu thuẫn giữa bản Word cũ và quyết định mới**, dùng bảng này để tìm đúng authority. `Accepted` là **chủ trương kiến trúc đã chọn**, không có nghĩa đã code/test/deploy.
 
 ## 0. Quy tắc xác định nguồn sự thật (precedence)
@@ -39,6 +39,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-019 | **Accepted** | AWS Cognito User Pools là identity provider duy nhất; không dùng Keycloak | Thay baseline Keycloak local → Cognito tương lai; không cấp phép tạo AWS resources hoặc chạy cloud integration tests |
 | GL-ADR-020 | **Accepted** | Persistence: goose SQL = schema source of truth; GORM mapping/CRUD only (no AutoMigrate); pgx for hot-path native SQL; enums as `text + CHECK` | Closes deferred DB choices in ADR-018 for first entity PR |
 | GL-ADR-021 | **Accepted** | Edge: Traefik file provider under `deploy/gateway/` + ForwardAuth JWT via `services/gateway-auth`; Community remains RBAC authority | Local fixture JWKS/JWT only for Compose/tests — not Cognito E2E |
+| GL-ADR-022 | **Accepted** | Terraform `live/local` owns LocalStack Cognito/SNS/SQS/S3; Cognito+S3 `prevent_destroy`; fail-closed LocalStack-only provider | No real AWS; apply/destroy still need per-op approval |
 
 ### Clarification — Status `Accepted`
 
@@ -196,6 +197,27 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 - **Revisit trigger:** Move to Kubernetes Gateway API / Traefik CRDs; split auth into shared library; evidence that ForwardAuth latency breaks SLO.
 - **Sources:** Owner-approved Traefik gateway plan; GL-ADR-004/019; security-standards (actor from verified context).
 - **Supersedes:** Informal “labels-only Traefik” notes in early `deploy/docker` docs for API path ownership.
+
+## 3.6 GL-ADR-022 — Terraform LocalStack isolation + lifecycle protection
+
+- **Status:** Accepted
+- **Date:** 2026-10-20
+- **Context:** Local Compose runs LocalStack (`sqs,sns,s3,cognito-idp`). Bootstrap shell previously created overlapping resources. Need Terraform ownership with zero silent fallback to real AWS, and Cognito/S3 must survive accidental `terraform destroy`.
+- **Decision:**
+  - First Terraform HCL lives under `infra/terraform/` with modules `cognito`, `messaging`, `storage` and executable root **`live/local` only**.
+  - Provider uses dummy `test`/`test` credentials, `skip_credentials_validation` / `skip_metadata_api_check` / `skip_requesting_account_id`, and **all** relevant `endpoints` forced to LocalStack (`http://localhost:4566` or `127.0.0.1`).
+  - Backend is **`local` only** for this root; no S3/remote state.
+  - Preflight scripts (`scripts/preflight.ps1` / `.sh`) must pass before plan/apply/destroy workflows; fail closed on real profiles/credentials or unreachable LocalStack.
+  - **`lifecycle.prevent_destroy = true`** on Cognito User Pool, App Client, and S3 buckets. Messaging queues remain disposable.
+  - Compose init script does **not** create AWS-emulated resources; Terraform owns them.
+  - Community LocalStack Cognito remains partial — `AUTH_MODE=fixture` stays the supported ForwardAuth path (GL-ADR-019). LocalStack Cognito is for resource/SDK smoke only.
+  - `live/dev|staging|prod` are placeholders until separately approved real-AWS designs.
+- **Alternatives considered:** Keep only `awslocal` bootstrap (drift, no reviewable plan); point Terraform at real Cognito/S3 for “parity” (rejected — billing/GL-ADR-006).
+- **Consequences:** Operators must run preflight + reviewed plan; destroy of protected resources requires intentional lifecycle edit; LocalStack Cognito ≠ production Cognito semantics.
+- **Validation:** `terraform fmt` / `validate`; preflight against LocalStack health; human-approved local apply later for SNS→SQS / S3 / Cognito pool smoke.
+- **Revisit trigger:** LocalStack Cognito feature completeness; introducing real AWS roots; switching state backend.
+- **Sources:** Owner LocalStack Terraform plan 2026-10-20; GL-ADR-005/006/011/019.
+- **Supersedes:** Resource creation in `deploy/docker/localstack/init/01_bootstrap.sh` as owner of Cognito/SNS/SQS/S3.
 
 ## 4. Cách thêm/sửa ADR
 

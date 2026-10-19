@@ -16,14 +16,14 @@ const (
 
 // Config holds process configuration.
 type Config struct {
-	Port           string
-	Mode           Mode
-	Issuer         string
-	ClientID       string
-	JWKSURL        string
-	JWKSCacheTTL   time.Duration
-	FixtureIssuer  string
-	FixtureClient  string
+	Port          string
+	Mode          Mode
+	Issuer        string
+	ClientID      string
+	JWKSURL       string
+	JWKSCacheTTL  time.Duration
+	FixtureIssuer string
+	FixtureClient string
 }
 
 // Load reads configuration from the environment.

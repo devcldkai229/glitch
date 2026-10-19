@@ -79,11 +79,22 @@ redis-cli -h localhost ping
 
 ## LocalStack
 
-Endpoint: `http://localhost:4566`
+Endpoint: `http://localhost:4566` (host) / `http://localstack:4566` (Compose network).
 
 Enabled services: `sqs`, `sns`, `s3`, `cognito-idp`.
 
-Bootstrap script creates local buckets/queues under [`localstack/init/`](localstack/init/).
+**Resource ownership (GL-ADR-022):** Terraform [`infra/terraform/live/local`](../../infra/terraform/live/local/) creates Cognito / SNS / SQS / S3. The Compose init hook under [`localstack/init/`](localstack/init/) does **not** create those resources (avoids drift).
+
+```powershell
+# After LocalStack is healthy:
+cd ../../infra/terraform/live/local
+..\..\scripts\preflight.ps1
+terraform init
+terraform plan
+# apply only with separate explicit approval
+```
+
+Commander Desktop connects to `http://localhost:4566` from the host — it is **not** a Compose service.
 
 ```bash
 aws --endpoint-url=http://localhost:4566 s3 ls
@@ -94,6 +105,7 @@ aws --endpoint-url=http://localhost:4566 sqs list-queues
 
 - **Real** Cognito User Pools remain the production IdP; creating them needs explicit AWS approval.
 - LocalStack `cognito-idp` is an **emulator** with incomplete Community-edition coverage. Prefer offline JWT/JWKS fixtures (`AUTH_MODE=fixture`) for unit/contract tests. Do not treat LocalStack Cognito as proof of Cognito integration.
+- Cognito User Pool / App Client and S3 buckets have Terraform `prevent_destroy` — `terraform destroy` will refuse to delete them until lifecycle is intentionally changed.
 
 ## Traefik (GL-ADR-021)
 

@@ -1,24 +1,14 @@
 #!/usr/bin/env bash
 # Runs after LocalStack is ready (mounted at /etc/localstack/init/ready.d/).
-# Creates local stubs for SQS / SNS / S3. Cognito pool creation is best-effort
-# (Community LocalStack Cognito is limited — see README).
+#
+# Ownership (GL-ADR-022): Terraform under infra/terraform/live/local owns
+# Cognito / SNS / SQS / S3 resources. This script must NOT create the same
+# resources (avoids drift and double-create races).
+#
+# Keep this hook as a no-op readiness marker so Compose health + init still work.
 set -euo pipefail
 
-echo "[glitch-localstack] bootstrapping SQS / SNS / S3 ..."
-
-awslocal s3 mb s3://glitch-local-uploads || true
-awslocal s3 mb s3://glitch-local-assets || true
-
-awslocal sqs create-queue --queue-name glitch-outbox-relay || true
-awslocal sqs create-queue --queue-name glitch-notifications || true
-
-awslocal sns create-topic --name glitch-domain-events || true
-
-# Best-effort Cognito User Pool stub (may no-op or partially succeed on Community).
-if awslocal cognito-idp create-user-pool --pool-name glitch-local 2>/dev/null; then
-  echo "[glitch-localstack] cognito-idp user pool created (emulator only)"
-else
-  echo "[glitch-localstack] cognito-idp create-user-pool skipped/unavailable — use offline JWT fixtures or approved real Cognito (GL-ADR-019)"
-fi
-
-echo "[glitch-localstack] bootstrap done"
+echo "[glitch-localstack] init hook: resource provisioning deferred to Terraform (live/local)"
+echo "[glitch-localstack] host flow: cd infra/terraform/live/local && ../../scripts/preflight.ps1 && terraform plan"
+echo "[glitch-localstack] Cognito on Community LocalStack is partial — prefer AUTH_MODE=fixture for gateway-auth (GL-ADR-019)"
+echo "[glitch-localstack] bootstrap done (no awslocal create-*)"
