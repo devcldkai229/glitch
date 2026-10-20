@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"strings"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 )
+
+const maxJWKSBodyBytes = 1 << 20 // 1 MiB
 
 // Claims are the subset we care about after signature validation.
 type Claims struct {
@@ -29,20 +32,23 @@ type Verifier interface {
 	Verify(ctx context.Context, bearer string) (Claims, error)
 }
 
-// JWKSVerifier fetches keys from a JWKS URL and validates Cognito-style access tokens.
+// JWKSVerifier fetches keys from a JWKS URL and validates Cognito access tokens.
 type JWKSVerifier struct {
-	Issuer   string
-	ClientID string
-	JWKSURL  string
-	TTL      time.Duration
-	Client   *http.Client
+	Issuer       string
+	ClientID     string
+	JWKSURL      string
+	TTL          time.Duration
+	MinRefresh   time.Duration
+	Client       *http.Client
+	MaxBodyBytes int64
 
-	mu      sync.RWMutex
-	keys    map[string]*rsa.PublicKey
-	fetched time.Time
+	mu          sync.RWMutex
+	keys        map[string]*rsa.PublicKey
+	fetched     time.Time
+	lastRefresh time.Time
 }
 
-// Verify parses and validates a Bearer token string (with or without "Bearer " prefix).
+// Verify parses and validates a Bearer access token (with or without "Bearer " prefix).
 func (v *JWKSVerifier) Verify(ctx context.Context, bearer string) (Claims, error) {
 	tokenStr := strings.TrimSpace(bearer)
 	tokenStr = strings.TrimPrefix(tokenStr, "Bearer ")
@@ -87,11 +93,38 @@ func (v *JWKSVerifier) key(ctx context.Context, kid string) (*rsa.PublicKey, err
 		v.mu.RUnlock()
 		return key, nil
 	}
+	needRefresh := true
+	minRefresh := v.MinRefresh
+	if minRefresh <= 0 {
+		minRefresh = time.Minute
+	}
+	if time.Since(v.lastRefresh) < minRefresh && len(v.keys) > 0 {
+		// Throttle refresh; if kid is still missing after a recent refresh, fail closed.
+		if _, ok := v.keys[kid]; !ok && !v.fetched.IsZero() && time.Since(v.lastRefresh) < minRefresh {
+			v.mu.RUnlock()
+			return nil, ErrUnknownKey
+		}
+		if key, ok := v.keys[kid]; ok {
+			v.mu.RUnlock()
+			return key, nil
+		}
+		needRefresh = time.Since(v.lastRefresh) >= minRefresh
+	}
 	v.mu.RUnlock()
 
-	if err := v.refresh(ctx); err != nil {
-		return nil, err
+	if needRefresh {
+		if err := v.refresh(ctx); err != nil {
+			// Keep previous keys on fetch failure when available.
+			v.mu.RLock()
+			key, ok := v.keys[kid]
+			v.mu.RUnlock()
+			if ok {
+				return key, nil
+			}
+			return nil, err
+		}
 	}
+
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	key, ok := v.keys[kid]
@@ -121,8 +154,20 @@ func (v *JWKSVerifier) refresh(ctx context.Context) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("verify: jwks status %d", resp.StatusCode)
 	}
+	limit := v.MaxBodyBytes
+	if limit <= 0 {
+		limit = maxJWKSBodyBytes
+	}
+	body := io.LimitReader(resp.Body, limit+1)
+	raw, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
+	if int64(len(raw)) > limit {
+		return errors.New("verify: jwks body too large")
+	}
 	var doc jwksDoc
-	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+	if err := json.Unmarshal(raw, &doc); err != nil {
 		return err
 	}
 	keys := make(map[string]*rsa.PublicKey, len(doc.Keys))
@@ -139,6 +184,7 @@ func (v *JWKSVerifier) refresh(ctx context.Context) error {
 	v.mu.Lock()
 	v.keys = keys
 	v.fetched = time.Now()
+	v.lastRefresh = time.Now()
 	v.mu.Unlock()
 	return nil
 }
@@ -151,7 +197,7 @@ type StaticVerifier struct {
 	KeyID     string
 }
 
-// Verify validates a fixture-signed token.
+// Verify validates a fixture-signed access token.
 func (v *StaticVerifier) Verify(_ context.Context, bearer string) (Claims, error) {
 	tokenStr := strings.TrimSpace(bearer)
 	tokenStr = strings.TrimPrefix(tokenStr, "Bearer ")
@@ -187,28 +233,16 @@ func mapToClaims(m jwt.MapClaims, expectedClientID string) (Claims, error) {
 	}
 
 	tokenUse, _ := m["token_use"].(string)
+	if tokenUse != "access" {
+		return Claims{}, ErrInvalidTokenUse
+	}
+
 	clientID, _ := m["client_id"].(string)
 	if clientID == "" {
-		// ID tokens use aud; access tokens use client_id (Cognito).
-		switch aud := m["aud"].(type) {
-		case string:
-			clientID = aud
-		case []any:
-			if len(aud) > 0 {
-				if s, ok := aud[0].(string); ok {
-					clientID = s
-				}
-			}
-		}
+		return Claims{}, ErrInvalidAudience
 	}
 	if expectedClientID != "" && clientID != expectedClientID {
 		return Claims{}, ErrInvalidAudience
-	}
-	if tokenUse != "" && tokenUse != "access" && tokenUse != "id" {
-		return Claims{}, ErrInvalidToken
-	}
-	if tokenUse == "" {
-		tokenUse = "access"
 	}
 
 	return Claims{
@@ -252,6 +286,7 @@ func rsaPublicKey(nB64, eB64 string) (*rsa.PublicKey, error) {
 var (
 	ErrMissingToken    = errors.New("verify: missing bearer token")
 	ErrInvalidToken    = errors.New("verify: invalid token")
+	ErrInvalidTokenUse = errors.New("verify: token_use must be access")
 	ErrInvalidAudience = errors.New("verify: invalid audience/client_id")
 	ErrUnknownKey      = errors.New("verify: unknown kid")
 )

@@ -14,10 +14,10 @@ This repository is **local-first**. Docs and Cursor guidance describe the target
 | Go microservices | `identity`, `community`, `messaging`, `realtime`, `notification`, `subscription`, `gateway-auth` — health APIs; core five have goose schemas + domain entities (GL-ADR-020); feature handlers not yet |
 | Nx monorepo | Root Nx graph + affected CI — only changed projects run; Go services matrix in parallel |
 | Local Docker Compose | `deploy/docker` + `deploy/gateway` — Traefik file provider, ForwardAuth JWT, six APIs, PostgreSQL 16, Redis, LocalStack (GL-ADR-021) |
-| Terraform LocalStack | `infra/terraform/live/local` — Cognito/SNS/SQS/S3 emulator resources; Cognito+S3 `prevent_destroy` (GL-ADR-022) |
-| AWS Cognito User Pools | Chosen identity provider; LocalStack Cognito partial; app uses fixture JWT locally |
+| Terraform AWS `live/dev` | Cognito Lite (+ optional Google Hosted UI) on by default; SNS/SQS/S3 modules present but `enable_*=false` (GL-ADR-022/023) |
+| AWS Cognito User Pools | Chosen IdP; gateway-auth supports `AUTH_MODE=jwks`; Compose default remains fixture JWT |
 | Helm / Kubernetes Gateway API | Not started |
-| Real AWS Terraform | Not started — **no apply without explicit per-operation approval** |
+| Real AWS apply | Gated — **no apply without explicit per-operation approval** |
 
 ## Target layout (GL-ADR-017)
 
@@ -26,10 +26,9 @@ glitch/
   apps/web/                 # Next.js frontend (Nx project: web)
   services/<name>/          # Independent Go deployables (Nx projects; no cross-service deps)
   tools/                    # CI helpers (affected, gofmt-check)
-  deploy/local/             # Pointer to Compose + gateway
-  deploy/docker/            # Compose stack
-  deploy/gateway/           # Traefik static/dynamic (file provider)
-  infra/terraform/          # LocalStack Terraform (live/local); real AWS roots blocked
+  deploy/docker/            # Compose: Traefik, Postgres, Redis, LocalStack, Go APIs
+  deploy/gateway/           # Traefik static + dynamic file provider
+  infra/terraform/          # live/dev (real AWS Cognito + optional SNS/SQS/S3 flags)
   platform/kubernetes/      # Helm / Gateway API (created with first chart)
   contracts/                # OpenAPI / AsyncAPI when contracts exist
   docs/                     # Architecture, requirements, database design
@@ -37,7 +36,7 @@ glitch/
   .github/                  # Affected CI (web + Go matrix)
 ```
 
-Do **not** pre-create empty service folders. Do **not** recreate `glitch-core`. Community owns channels and RBAC initially.
+Do **not** pre-create empty service folders or per-folder README noise. Do **not** recreate `glitch-core`. Community owns channels and RBAC initially. Operational detail lives in this root README + `docs/`.
 
 ## Guardrails
 
@@ -85,6 +84,44 @@ pnpm dev
 ```
 
 Copy `apps/web/.env.example` to `.env.local` and set secrets locally (`openssl rand -hex 32`). Never commit `.env.local`.
+
+## Local Compose + gateway
+
+```bash
+cd deploy/docker
+cp .env.example .env
+docker compose up -d --build
+
+curl -i http://api.localhost/identity/health/live          # 200, no auth
+curl -i http://api.localhost/identity/anything             # 401
+# Fixture Bearer (AUTH_MODE=fixture default):
+# docker compose exec -T gateway-auth wget -qO- http://127.0.0.1:8080/fixture/token
+```
+
+Traefik routes: Host `api.localhost`, PathPrefix `/identity|community|messaging|realtime|notification|subscription`. ForwardAuth → `gateway-auth:8080/forward-auth`. Dashboard: `http://traefik.localhost`.
+
+## Terraform (`live/dev`)
+
+Single AWS root: Cognito email/password (SRP) + Google Hosted UI when enabled; SNS/SQS/S3 modules gated by flags (default off).
+
+| Flag | Default | Notes |
+|---|---|---|
+| `enable_cognito` | `true` | User Pool Lite, App Client, Hosted UI + Google IdP |
+| `enable_messaging` | `false` | SNS/SQS — separate plan + approval |
+| `enable_storage` | `false` | S3 — separate plan + approval |
+
+```powershell
+cd infra/terraform/live/dev
+# Static (no AWS call):
+..\..\scripts\tf-dev.ps1 -Profile glitch-dev -ExpectedAccountId 123456789012 init -backend=false
+..\..\scripts\tf-dev.ps1 -Profile glitch-dev -ExpectedAccountId 123456789012 validate
+
+# After explicit apply approval + terraform.tfvars (Google secrets, domain_prefix, account):
+# ..\..\scripts\tf-dev.ps1 ... plan -out tfplan
+# ..\..\scripts\tf-dev.ps1 ... apply tfplan   # type account ID to confirm
+```
+
+Compose stays on `AUTH_MODE=fixture` until Cognito JWKS is wired (`deploy/docker/.env.cognito-dev.example`). LocalStack Compose may still run as an emulator container; Terraform no longer owns a LocalStack root.
 
 ## Secrets (quick)
 

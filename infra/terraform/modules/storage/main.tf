@@ -1,5 +1,6 @@
-# Private S3 buckets for LocalStack (GL-ADR-022).
-# prevent_destroy: S3 must survive terraform destroy unless lifecycle is intentionally removed.
+# Private S3 buckets for LocalStack (GL-ADR-022/023).
+# Disposable locally — Community LocalStack does not persist across restarts reliably.
+# Real Cognito protection lives in live/dev (module cognito), not here.
 # Buckets are NOT public by default. Presigned URLs: host uses localhost:4566; containers use localstack:4566.
 
 locals {
@@ -17,19 +18,11 @@ locals {
 resource "aws_s3_bucket" "uploads" {
   bucket = var.uploads_bucket_name
   tags   = merge(local.common_tags, { Purpose = "uploads" })
-
-  lifecycle {
-    prevent_destroy = true
-  }
 }
 
 resource "aws_s3_bucket" "assets" {
   bucket = var.assets_bucket_name
   tags   = merge(local.common_tags, { Purpose = "assets" })
-
-  lifecycle {
-    prevent_destroy = true
-  }
 }
 
 resource "aws_s3_bucket_public_access_block" "uploads" {

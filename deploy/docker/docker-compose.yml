@@ -1,6 +1,6 @@
 # GLITCH local platform (no AWS billable resources).
 # Usage: cp .env.example .env && docker compose up -d --build
-# Gateway config: ../gateway/  Docs: ./README.md
+# Gateway config: ../gateway/  Docs: ../../README.md + docs/architecture/
 
 name: glitch
 

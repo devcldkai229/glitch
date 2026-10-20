@@ -9,12 +9,12 @@ variable "topic_name" {
 }
 
 variable "environment" {
-  description = "Deployment environment label (must be local for this stack)."
+  description = "Deployment environment label (local emulator or AWS dev)."
   type        = string
 
   validation {
-    condition     = var.environment == "local"
-    error_message = "messaging module for LocalStack must use environment = \"local\"."
+    condition     = contains(["local", "dev"], var.environment)
+    error_message = "messaging module environment must be \"local\" or \"dev\"."
   }
 }
 

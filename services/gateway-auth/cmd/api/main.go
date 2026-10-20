@@ -16,7 +16,10 @@ import (
 )
 
 func main() {
-	cfg := config.Load(config.DefaultPort)
+	cfg, err := config.Load(config.DefaultPort)
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
 
 	var (
 		verifier verify.Verifier
@@ -38,15 +41,13 @@ func main() {
 		}
 		log.Printf("gateway-auth AUTH_MODE=fixture issuer=%s client_id=%s", cfg.Issuer, cfg.ClientID)
 	case config.ModeJWKS:
-		if cfg.JWKSURL == "" || cfg.Issuer == "" || cfg.ClientID == "" {
-			log.Fatal("jwks mode requires COGNITO_ISSUER, COGNITO_CLIENT_ID, and JWKS_URL")
-		}
 		verifier = &verify.JWKSVerifier{
-			Issuer:   cfg.Issuer,
-			ClientID: cfg.ClientID,
-			JWKSURL:  cfg.JWKSURL,
-			TTL:      cfg.JWKSCacheTTL,
-			Client:   &http.Client{Timeout: 10 * time.Second},
+			Issuer:     cfg.Issuer,
+			ClientID:   cfg.ClientID,
+			JWKSURL:    cfg.JWKSURL,
+			TTL:        cfg.JWKSCacheTTL,
+			MinRefresh: time.Minute,
+			Client:     &http.Client{Timeout: 10 * time.Second},
 		}
 		log.Printf("gateway-auth AUTH_MODE=jwks issuer=%s", cfg.Issuer)
 	default:

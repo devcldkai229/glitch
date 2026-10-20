@@ -1,0 +1,31 @@
+# Copy to terraform.tfvars (gitignored) before apply. Never commit real secrets.
+# Defaults already enable Cognito-only; messaging/storage stay false until a separate plan.
+
+environment         = "dev"
+aws_region          = "ap-southeast-1"
+aws_profile         = "glitch-dev"
+expected_account_id = "123456789012"
+
+enable_cognito   = true
+enable_messaging = false
+enable_storage   = false
+
+user_pool_name = "glitch-dev-users"
+client_name    = "glitch-web-dev"
+
+# Hosted UI + Google federation (email/password SRP remains on the App Client).
+enable_hosted_ui_domain = true
+domain_prefix           = "glitch-dev-auth" # must be globally unique in the region
+enable_google_idp       = true
+google_client_id        = "<google-oauth-client-id>"
+google_client_secret    = "<google-oauth-client-secret>" # stored in Terraform state
+
+callback_urls = ["http://localhost:3000/api/auth/callback/cognito"]
+logout_urls   = ["http://localhost:3000"]
+
+enable_user_password_auth = false
+
+# Used only when enable_messaging / enable_storage are flipped true (separate approval):
+# sns_topic_name      = "glitch-dev-domain-events"
+# uploads_bucket_name = "glitch-dev-uploads-<account-suffix>"
+# assets_bucket_name  = "glitch-dev-assets-<account-suffix>"

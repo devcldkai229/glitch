@@ -160,3 +160,61 @@ func TestStaticVerifier_MissingToken(t *testing.T) {
 		t.Fatal("expected missing token")
 	}
 }
+
+func TestStaticVerifier_RejectsIDToken(t *testing.T) {
+	keys, err := fixture.Ensure("https://fixture.glitch.local/local", "glitch-local-client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := &verify.StaticVerifier{
+		Issuer:    keys.Issuer,
+		ClientID:  keys.Client,
+		PublicKey: keys.Public,
+	}
+	now := time.Now()
+	claims := jwt.MapClaims{
+		"sub":       "user-1",
+		"iss":       keys.Issuer,
+		"aud":       keys.Client,
+		"token_use": "id",
+		"iat":       now.Unix(),
+		"exp":       now.Add(time.Hour).Unix(),
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	tok, err := token.SignedString(keys.Private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Verify(context.Background(), tok); err == nil {
+		t.Fatal("expected id token rejection")
+	}
+}
+
+func TestStaticVerifier_RejectsAudOnlyWithoutClientID(t *testing.T) {
+	keys, err := fixture.Ensure("https://fixture.glitch.local/local", "glitch-local-client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := &verify.StaticVerifier{
+		Issuer:    keys.Issuer,
+		ClientID:  keys.Client,
+		PublicKey: keys.Public,
+	}
+	now := time.Now()
+	claims := jwt.MapClaims{
+		"sub":       "user-1",
+		"iss":       keys.Issuer,
+		"aud":       keys.Client,
+		"token_use": "access",
+		"iat":       now.Unix(),
+		"exp":       now.Add(time.Hour).Unix(),
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	tok, err := token.SignedString(keys.Private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Verify(context.Background(), tok); err == nil {
+		t.Fatal("expected missing client_id rejection")
+	}
+}
