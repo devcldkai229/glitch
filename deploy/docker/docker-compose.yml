@@ -46,6 +46,8 @@ services:
     environment:
       PORT: "8080"
       AUTH_MODE: ${AUTH_MODE:-fixture}
+      COGNITO_REGION: ${COGNITO_REGION:-}
+      COGNITO_USER_POOL_ID: ${COGNITO_USER_POOL_ID:-}
       COGNITO_ISSUER: ${COGNITO_ISSUER:-}
       COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:-}
       JWKS_URL: ${JWKS_URL:-}
