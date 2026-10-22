@@ -1,6 +1,7 @@
-# Private S3 buckets for LocalStack (GL-ADR-022/023).
-# Disposable locally — Community LocalStack does not persist across restarts reliably.
-# Real Cognito protection lives in live/dev (module cognito), not here.
+# Reusable private S3 bucket module (GL-ADR-022/023).
+# live/local uses it for disposable LocalStack storage; live/dev keeps it
+# disabled until an independently approved real-AWS plan needs storage.
+# Cognito remains separate in live/dev and is never emulated by this module.
 # Buckets are NOT public by default. Presigned URLs: host uses localhost:4566; containers use localstack:4566.
 
 locals {
@@ -85,6 +86,7 @@ resource "aws_s3_bucket_cors_configuration" "assets" {
 
 # Optional local cleanup of incomplete multipart uploads (not object data lifecycle delete).
 resource "aws_s3_bucket_lifecycle_configuration" "uploads" {
+  count  = var.enable_incomplete_multipart_lifecycle ? 1 : 0
   bucket = aws_s3_bucket.uploads.id
 
   rule {

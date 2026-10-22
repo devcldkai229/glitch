@@ -120,7 +120,7 @@ jobs:
         run: npx nx run-many -t="lint,vet,test-unit,test-integration,build" -p ${{ matrix.service }} --parallel=1
 
   terraform-static:
-    name: Terraform static (live/dev)
+    name: Terraform static (real AWS + LocalStack)
     runs-on: ubuntu-latest
     # No AWS credentials. No apply/destroy/plan against cloud.
     steps:
@@ -150,3 +150,14 @@ jobs:
           grep -q 'enable_cognito' variables.tf
           grep -q 'enable_messaging' variables.tf
           grep -q 'enable_storage' variables.tf
+
+      - name: Validate live/local
+        working-directory: infra/terraform/live/local
+        run: |
+          terraform init -input=false -backend=false
+          terraform validate
+          grep -Eq 'backend[[:space:]]+"local"' backend.tf
+          grep -q 'localhost:4566' variables.tf
+          grep -q 'skip_credentials_validation' provider.tf
+          ! grep -Rq 'module "cognito"' -- *.tf
+          ! grep -Rq 'cognito-idp' -- *.tf

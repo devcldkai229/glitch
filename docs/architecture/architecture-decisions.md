@@ -39,7 +39,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-019 | **Accepted** | AWS Cognito User Pools là identity provider duy nhất; không dùng Keycloak | Thay baseline Keycloak local → Cognito tương lai; không cấp phép tạo AWS resources hoặc chạy cloud integration tests |
 | GL-ADR-020 | **Accepted** | Persistence: goose SQL = schema source of truth; GORM mapping/CRUD only (no AutoMigrate); pgx for hot-path native SQL; enums as `text + CHECK` | Closes deferred DB choices in ADR-018 for first entity PR |
 | GL-ADR-021 | **Accepted** | Edge: Traefik file provider under `deploy/gateway/` + ForwardAuth JWT via `services/gateway-auth`; Community remains RBAC authority | Local fixture JWKS/JWT only for Compose/tests — not Cognito E2E |
-| GL-ADR-022 | **Accepted — updated** | Terraform AWS ownership is `live/dev`; LocalStack Terraform root deprecated; Compose LocalStack may still run as emulator | Emulator ≠ Terraform ownership |
+| GL-ADR-022 | **Accepted — updated** | `live/dev` owns real AWS; isolated `live/local` owns disposable LocalStack SNS/SQS/S3 and contains no Cognito | Emulator state/resources never share ownership with AWS Cognito |
 | GL-ADR-023 | **Accepted — updated** | `live/dev`: Cognito-first (`enable_cognito=true`); messaging/storage modules gated off by default; Google Hosted UI + email/password SRP | Apply needs explicit per-plan approval |
 
 ### Clarification — Status `Accepted`
@@ -199,25 +199,24 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 - **Sources:** Owner-approved Traefik gateway plan; GL-ADR-004/019; security-standards (actor from verified context).
 - **Supersedes:** Informal “labels-only Traefik” notes in early `deploy/docker` docs for API path ownership.
 
-## 3.6 GL-ADR-022 — Terraform AWS ownership (`live/dev`)
+## 3.6 GL-ADR-022 — Separate real AWS and LocalStack ownership
 
-- **Status:** Accepted — updated 2026-10-20
-- **Date:** 2026-10-20
-- **Context:** Earlier `live/local` (LocalStack Terraform) and `live/aws-cognito-dev` split ownership. Owner chose one real-AWS root with feature flags so Cognito can apply first without SNS/SQS/S3.
+- **Status:** Accepted — updated 2026-10-22
+- **Date:** 2026-10-22
+- **Context:** Cognito now exists in real AWS, while local development needs inspectable SNS/SQS/S3 resources without enabling their real-AWS feature flags or emulating identity.
 - **Decision:**
-  - Sole Terraform AWS root is `infra/terraform/live/dev`.
-  - Modules: `cognito`, `messaging` (SNS/SQS), `storage` (S3), instantiated via `count` + `enable_*` flags.
-  - Defaults: `enable_cognito=true`, `enable_messaging=false`, `enable_storage=false`.
-  - Provider is real AWS (`profile` + `allowed_account_ids`); **no** LocalStack endpoints/`skip_*` in this root.
-  - Backend is **`local` only** under `%USERPROFILE%\.glitch\tfstate\dev\` (path via `tf-dev.ps1`).
-  - Terraform root `live/local` is **removed/deprecated**. Compose may still run a LocalStack container for ad-hoc emulator use; it is not Terraform-owned.
-  - Compose init does **not** create cloud resources. `AUTH_MODE=fixture` remains default until Cognito JWKS is wired (GL-ADR-023).
-- **Alternatives considered:** Keep separate LocalStack Terraform root (rejected); put Cognito on LocalStack Community (501).
-- **Consequences:** SNS/SQS/S3 on real AWS only when flags flipped + separately approved; no LocalStack Terraform apply path.
-- **Validation:** `terraform fmt` / `validate` on `live/dev`; CI guards against LocalStack contamination in provider.
+  - `infra/terraform/live/dev` is the sole **real AWS** root. Its provider uses `profile` + `allowed_account_ids`; it has no LocalStack endpoints. Cognito remains enabled while real SNS/SQS/S3 flags stay off by default.
+  - `infra/terraform/live/local` is an isolated LocalStack root. It reuses the `messaging` and `storage` modules to create SNS/SQS/DLQs/subscriptions and S3 buckets at `localhost:4566`.
+  - `live/local` contains no Cognito module, variable or endpoint. LocalStack Compose enables only `sns,sqs,s3`; authentication continues against the real Cognito issuer/JWKS.
+  - Real and emulated resources use separate provider configurations and state files. A single Terraform state must never mix both environments.
+  - `live/dev` uses the local backend under `%USERPROFILE%\.glitch\tfstate\dev\` (path via `tf-dev.ps1`). `live/local` keeps disposable, Git-ignored state in its own root.
+  - Compose init does not create resources imperatively; Terraform is the idempotent owner for local resources.
+- **Alternatives considered:** Route selected modules from the `live/dev` state to LocalStack (rejected because it mixes real and disposable ownership); shell `awslocal create-*` bootstrap (rejected because it duplicates module definitions); Cognito on LocalStack Community (unsupported and explicitly excluded).
+- **Consequences:** Local resources can be recreated without AWS cost and inspected through Commander. Developers must run `terraform apply` in `live/local` after resetting the LocalStack volume. Real SNS/SQS/S3 still require their own approved `live/dev` plan.
+- **Validation:** CI runs `fmt`/`validate` for both roots, asserts `live/dev` has no LocalStack provider settings and asserts `live/local` has no Cognito references. Local smoke lists one topic, eight queues, subscriptions and two buckets.
 - **Revisit trigger:** Shared remote state; staging/prod roots.
-- **Sources:** Owner live/dev Cognito-first plan 2026-10-20; GL-ADR-005/006/011/019/023.
-- **Supersedes:** Prior ADR-022 LocalStack-only Terraform ownership via `live/local`.
+- **Sources:** Owner Cognito-first plan 2026-10-20; owner LocalStack SNS/SQS/S3 decision 2026-10-22; GL-ADR-005/006/011/019/023.
+- **Supersedes:** The 2026-10-20 statement that `live/local` was removed. It does not change Cognito ownership or authorize real AWS messaging/storage resources.
 
 ## 3.7 GL-ADR-023 — Cognito-first in `live/dev` (+ Google Hosted UI)
 
@@ -229,11 +228,12 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - Auth: email/password via `ALLOW_USER_SRP_AUTH` + refresh; Google IdP via Hosted UI prefix domain; App Client OAuth Code+PKCE (`openid email profile`); `supported_identity_providers = ["COGNITO","Google"]` when Google enabled.
   - Google OAuth client secret is stored in Terraform state when IdP is enabled — never commit real `terraform.tfvars`.
   - Wrapper: `tf-dev.ps1` (blocks destroy/import/state/`-auto-approve`/`-replace`/`-target`; apply needs saved plan + typed account ID); `backup-dev-state.ps1`.
-  - gateway-auth `AUTH_MODE=jwks` verifies **access** tokens only (`token_use=access`, `client_id`), HTTPS Cognito issuer/JWKS.
+  - gateway-auth `AUTH_MODE=jwks` verifies **access** tokens only (`token_use=access`, `client_id`), HTTPS Cognito issuer/JWKS; JWKS infra outage → ForwardAuth **503** (bad token stays **401**).
+  - Identity re-verifies the same access token (defense in depth on host-published ports), maps `(iss, sub)` → `user_profiles`, exposes `GET /me` (lazy sync) and `POST /me/sync`. NextAuth Cognito provider remains a follow-up.
   - Apply/destroy never from Compose or CI; each plan needs explicit approval (GL-ADR-006). Messaging/storage require flag flip + separate approval.
 - **Alternatives considered:** LocalStack Pro Cognito; Credentials stub forever; separate `aws-cognito-dev` root (superseded by consolidation).
 - **Consequences:** Small Cognito MAU cost after apply; Hosted UI URL in outputs for a future NextAuth PR; Google secret in state.
-- **Validation:** Static `fmt`/`validate` `live/dev`; wrapper refusal tests; gateway-auth unit tests; smoke after apply approval.
+- **Validation:** Static `fmt`/`validate` `live/dev`; wrapper refusal tests; gateway-auth + identity unit tests; smoke `GET /identity/me` with Cognito access Bearer.
 - **Revisit trigger:** Essentials/Plus tier; remote state; enable messaging/storage in AWS.
 - **Sources:** Owner live/dev Cognito-first plan 2026-10-20; GL-ADR-006/019/021/022.
 - **Supersedes:** Dedicated `live/aws-cognito-dev` root and LocalStack messaging ownership split.

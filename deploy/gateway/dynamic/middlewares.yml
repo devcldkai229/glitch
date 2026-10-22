@@ -17,10 +17,10 @@ http:
         average: 100
         burst: 50
 
-    # ForwardAuth → gateway-auth (JWT verify). AuthResponseHeaders forwarded upstream.
+    # ForwardAuth → host gateway-auth (JWT verify). AuthResponseHeaders forwarded upstream.
     glitch-auth:
       forwardAuth:
-        address: http://gateway-auth:8080/forward-auth
+        address: http://host.docker.internal:8080/forward-auth
         authResponseHeaders:
           - X-Glitch-Subject
           - X-Glitch-Issuer

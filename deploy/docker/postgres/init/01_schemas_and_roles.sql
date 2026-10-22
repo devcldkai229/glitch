@@ -67,6 +67,9 @@ BEGIN
 END
 $$;
 
+-- migrate CLIs may run CREATE SCHEMA IF NOT EXISTS (needs DB CREATE)
+GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate;
+
 -- Ownership + grants: migrate owns schema; app has DML only after migrations
 GRANT USAGE, CREATE ON SCHEMA identity TO identity_migrate;
 GRANT USAGE ON SCHEMA identity TO identity_app;

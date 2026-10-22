@@ -13,8 +13,8 @@ This repository is **local-first**. Docs and Cursor guidance describe the target
 | Next.js web scaffold | `apps/web` (demo UI; Credentials auth stub, not production OIDC) |
 | Go microservices | `identity`, `community`, `messaging`, `realtime`, `notification`, `subscription`, `gateway-auth` — health APIs; core five have goose schemas + domain entities (GL-ADR-020); feature handlers not yet |
 | Nx monorepo | Root Nx graph + affected CI — only changed projects run; Go services matrix in parallel |
-| Local Docker Compose | `deploy/docker` + `deploy/gateway` — Traefik file provider, ForwardAuth JWT, six APIs, PostgreSQL 16, Redis, LocalStack (GL-ADR-021) |
-| Terraform AWS `live/dev` | Cognito Lite (+ optional Google Hosted UI) on by default; SNS/SQS/S3 modules present but `enable_*=false` (GL-ADR-022/023) |
+| Local Docker Compose | `deploy/docker` — PostgreSQL 17, Redis, Traefik and LocalStack with SNS/SQS/S3; Go APIs via `--profile apps` (GL-ADR-021/022) |
+| Terraform roots | `live/dev` owns real AWS Cognito; `live/local` owns disposable LocalStack SNS/SQS/S3 (GL-ADR-022/023) |
 | AWS Cognito User Pools | Chosen IdP; gateway-auth supports `AUTH_MODE=jwks`; Compose default remains fixture JWT |
 | Helm / Kubernetes Gateway API | Not started |
 | Real AWS apply | Gated — **no apply without explicit per-operation approval** |
@@ -26,9 +26,9 @@ glitch/
   apps/web/                 # Next.js frontend (Nx project: web)
   services/<name>/          # Independent Go deployables (Nx projects; no cross-service deps)
   tools/                    # CI helpers (affected, gofmt-check)
-  deploy/docker/            # Compose: Traefik, Postgres, Redis, LocalStack, Go APIs
+  deploy/docker/            # Compose: Postgres/Redis/LocalStack (default); Traefik + Go APIs optional profile
   deploy/gateway/           # Traefik static + dynamic file provider
-  infra/terraform/          # live/dev (real AWS Cognito + optional SNS/SQS/S3 flags)
+  infra/terraform/          # live/dev (real Cognito) + live/local (LocalStack SNS/SQS/S3)
   platform/kubernetes/      # Helm / Gateway API (created with first chart)
   contracts/                # OpenAPI / AsyncAPI when contracts exist
   docs/                     # Architecture, requirements, database design
@@ -90,19 +90,46 @@ Copy `apps/web/.env.example` to `.env.local` and set secrets locally (`openssl r
 ```bash
 cd deploy/docker
 cp .env.example .env
-docker compose up -d --build
+# Postgres / Redis / LocalStack / Traefik (Go APIs stay on the host):
+docker compose up -d
 
-curl -i http://api.localhost/identity/health/live          # 200, no auth
-curl -i http://api.localhost/identity/anything             # 401
-# Fixture Bearer (AUTH_MODE=fixture default):
-# docker compose exec -T gateway-auth wget -qO- http://127.0.0.1:8080/fixture/token
+pnpm services:run    # gateway-auth :8080 + APIs :8081–8086 (stops old listeners first)
+curl -i http://api.localhost/identity/health/live
+# Cognito access token (Bearer) — lazy-provisions profile:
+# curl -i http://api.localhost/identity/me -H "Authorization: Bearer <access_token>"
+# Dashboard: http://traefik.localhost  (host port 8088)
 ```
 
-Traefik routes: Host `api.localhost`, PathPrefix `/identity|community|messaging|realtime|notification|subscription`. ForwardAuth → `gateway-auth:8080/forward-auth`. Dashboard: `http://traefik.localhost`.
+Flow: frontend → Traefik (`:80`) → ForwardAuth `host.docker.internal:8080` → Identity re-verifies JWT → `user_profiles` by `(iss,sub)`.
+Optional all-in-Docker APIs: `docker compose --profile apps up -d --build` (stop `pnpm services` first — same ports).
 
-## Terraform (`live/dev`)
+### LocalStack SNS/SQS/S3
 
-Single AWS root: Cognito email/password (SRP) + Google Hosted UI when enabled; SNS/SQS/S3 modules gated by flags (default off).
+LocalStack does not run Cognito. Create the local event and storage resources with the isolated local Terraform root:
+
+```powershell
+cd infra/terraform/live/local
+terraform init
+terraform apply
+terraform output
+```
+
+Commander connection:
+
+| Setting | Value |
+|---|---|
+| Endpoint | `http://localhost:4566` |
+| Region | `ap-southeast-1` |
+| Access key / secret | `test` / `test` |
+| S3 addressing | Path-style |
+
+The root creates one SNS topic, four main SQS queues with four DLQs and SNS subscriptions, plus two private S3 buckets. The exact names and queue URLs are available through `terraform output`.
+
+LocalStack resources are disposable. After recreating/resetting its container or volume, run `terraform apply` in `live/local` again; Terraform will restore the declared resources without touching `live/dev` or real Cognito.
+
+## Terraform (`live/dev`, real AWS)
+
+The real AWS root owns Cognito email/password (SRP) + Google Hosted UI. Its SNS/SQS/S3 modules remain gated off; local resources belong to `live/local` and must not be enabled here.
 
 | Flag | Default | Notes |
 |---|---|---|
@@ -121,7 +148,7 @@ cd infra/terraform/live/dev
 # ..\..\scripts\tf-dev.ps1 ... apply tfplan   # type account ID to confirm
 ```
 
-Compose stays on `AUTH_MODE=fixture` until Cognito JWKS is wired (`deploy/docker/.env.cognito-dev.example`). LocalStack Compose may still run as an emulator container; Terraform no longer owns a LocalStack root.
+For real authentication, use `AUTH_MODE=jwks` with the existing Cognito values (`deploy/docker/.env.cognito-dev.example`). LocalStack deliberately exposes only SNS, SQS and S3; it is never the GLITCH identity provider.
 
 ## Secrets (quick)
 

@@ -28,6 +28,12 @@ variable "environment" {
   }
 }
 
+variable "enable_incomplete_multipart_lifecycle" {
+  description = "Configure cleanup for incomplete multipart uploads. Disable on LocalStack versions that do not refresh this resource consistently."
+  type        = bool
+  default     = true
+}
+
 variable "cors_allowed_origins" {
   description = "CORS allowed origins for local browser uploads (presigned URL flows)."
   type        = list(string)

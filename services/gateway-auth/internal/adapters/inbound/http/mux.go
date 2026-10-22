@@ -54,8 +54,9 @@ func forwardAuth(v verify.Verifier) http.HandlerFunc {
 		claims, err := v.Verify(r.Context(), auth)
 		if err != nil {
 			status := http.StatusUnauthorized
-			if errors.Is(err, verify.ErrMissingToken) {
-				status = http.StatusUnauthorized
+			if errors.Is(err, verify.ErrJWKSUnavailable) {
+				// Auth dependency down — distinguish from bad credentials.
+				status = http.StatusServiceUnavailable
 			}
 			w.WriteHeader(status)
 			return

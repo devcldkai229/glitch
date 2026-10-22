@@ -7,7 +7,9 @@
     "graph": "nx graph",
     "affected": "nx affected",
     "affected:ci": "nx affected --targets=\"lint,vet,typecheck,test-unit,test-integration,build\" --parallel=5",
-    "ci:all": "nx run-many --targets=\"lint,vet,typecheck,test-unit,test-integration,build\" --all --parallel=5"
+    "ci:all": "nx run-many --targets=\"lint,vet,typecheck,test-unit,test-integration,build\" --all --parallel=5",
+    "services:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/stop-all.ps1",
+    "services:run": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/run-all.ps1"
   },
   "devDependencies": {
     "nx": "21.2.3"

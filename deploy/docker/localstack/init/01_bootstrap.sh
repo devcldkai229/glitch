@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Runs after LocalStack is ready (mounted at /etc/localstack/init/ready.d/).
 #
-# Terraform AWS ownership is infra/terraform/live/dev (real AWS, Cognito-first).
-# This Compose LocalStack container is an optional emulator only — do NOT create
-# the same resources here (avoids drift). Prefer AUTH_MODE=fixture for gateway-auth.
+# Resource ownership:
+# - infra/terraform/live/dev: real AWS Cognito only by default.
+# - infra/terraform/live/local: LocalStack SNS/SQS/S3.
+#
+# This hook intentionally does not create resources. Terraform owns their
+# definitions and state, so container restarts cannot create unmanaged drift.
 set -euo pipefail
 
-echo "[glitch-localstack] init hook: no awslocal create-* (Terraform owns AWS via live/dev)"
-echo "[glitch-localstack] Cognito on Community LocalStack is unsupported — use AUTH_MODE=fixture or real Cognito JWKS"
+echo "[glitch-localstack] init hook: resources are managed by infra/terraform/live/local"
+echo "[glitch-localstack] Cognito is disabled locally — use the real Cognito JWKS"
 echo "[glitch-localstack] bootstrap done"

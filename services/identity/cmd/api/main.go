@@ -11,19 +11,53 @@ import (
 	"time"
 
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/auth"
 	"github.com/devcldkai229/glitch/services/identity/internal/config"
 )
 
 func main() {
-	cfg := config.Load(config.DefaultPort)
+	cfg, err := config.Load(config.DefaultPort)
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
+
+	ctx := context.Background()
+	db, err := postgres.Open(ctx, postgres.OpenConfig{DatabaseURL: cfg.DatabaseURL, MaxConns: 10})
+	if err != nil {
+		log.Fatalf("db: %v", err)
+	}
+	defer db.Close()
+
+	repo := postgres.NewProfileRepo(db)
+	syncH := &syncprofile.Handler{Repo: repo}
+	getMeH := &getme.Handler{Sync: syncH}
+
+	verifier := &auth.JWKSVerifier{
+		Issuer:     cfg.Issuer,
+		ClientID:   cfg.ClientID,
+		JWKSURL:    cfg.JWKSURL,
+		TTL:        cfg.JWKSCacheTTL,
+		MinRefresh: time.Minute,
+		Client:     &http.Client{Timeout: 10 * time.Second},
+	}
+
+	mux := httpapi.NewMux(httpapi.Deps{
+		Verifier: verifier,
+		GetMe:    getMeH,
+		Sync:     syncH,
+	})
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           httpapi.NewMux(),
+		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
 	go func() {
-		log.Printf("identity listening on %s", srv.Addr)
+		log.Printf("identity listening on %s issuer=%s", srv.Addr, cfg.Issuer)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("listen: %v", err)
 		}
@@ -33,9 +67,9 @@ func main() {
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
+	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
 }

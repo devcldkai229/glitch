@@ -106,10 +106,10 @@ Sơ đồ là **logical view**, không phải kê khai các Pods/containers đan
 | Edge | **Traefik** + Docker Compose | **Traefik + Gateway API + Helm** | Load balancer phù hợp + Traefik nếu có lý do |
 | Persistence | PostgreSQL, per-context schema/credentials | Postgres local/test riêng | RDS khi đã duyệt chi phí và DR requirements |
 | Ephemeral | Redis (presence/cache) | Redis workload riêng | Managed cache chỉ khi cần |
-| Events | SQS-compatible emulator hoặc adapter local | Queue adapter có thử nghiệm failure modes | SQS/EventBridge khi được phê duyệt |
+| Events | LocalStack SNS/SQS, Terraform `live/local` | Queue adapter có thử nghiệm failure modes | SQS/EventBridge khi được phê duyệt |
 | Search | **ELK = Elasticsearch, Logstash, Kibana** | Tài nguyên/index lifecycle theo chi phí lab | Không tự thay bằng OpenSearch |
-| Identity | JWT/JWKS fixtures trong tests cô lập; app local không có IdP riêng | OIDC/JWT | Cognito User Pools duy nhất; login/refresh thật cần cloud approval, không dùng Keycloak |
-| Object storage | MinIO | Object storage tương thích | S3 khi được duyệt |
+| Identity | Cognito User Pools thật qua OIDC/JWKS; fixture chỉ cho test cô lập | OIDC/JWT | Cognito User Pools duy nhất; không dùng Keycloak hoặc Cognito LocalStack |
+| Object storage | LocalStack S3, Terraform `live/local` | Object storage tương thích | S3 khi được duyệt |
 | AI/ML | Python workers, hạn mức tài nguyên | Inference/training separated | GPU/managed AI không bật mặc định |
 | Media | OME riêng và optional | Separate media workload | Self-host theo bandwidth estimate |
 | Observability | OpenTelemetry + Prometheus/Grafana + ELK logs | SLO/alerts/OBSERVA | Cloud metrics sau khi có ngân sách |
@@ -143,7 +143,7 @@ Sơ đồ là **logical view**, không phải kê khai các Pods/containers đan
 ## 8. Trình tự hiện thực hóa (vertical slices)
 
 1. **Repository/CI**: xác định tree thực tế, docs/ADRs, contracts, Go tests và không có cloud apply.
-2. **Local platform**: Traefik + PostgreSQL; thêm Redis/queue emulator khi use case cần; health/metrics. Không có Keycloak. Auth tests offline dùng fixtures cô lập; Cognito integration thật là bước riêng có approval.
+2. **Local platform**: Traefik + PostgreSQL + Redis + LocalStack SNS/SQS/S3; health/metrics. Không có Keycloak hoặc Cognito emulator; runtime auth dùng Cognito thật, fixtures chỉ dùng cho test cô lập.
 3. **R1**: Identity → Community/RBAC/Channels → Messaging transaction/outbox → Realtime reconnect.
 4. **R2**: Moderation thủ công, subscription simulator, attachment, notification, keyword search.
 5. **R3**: consented analytics, async AI moderation, ACL-aware RAG, recommendation.

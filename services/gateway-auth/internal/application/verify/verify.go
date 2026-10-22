@@ -76,7 +76,12 @@ func (v *JWKSVerifier) Verify(ctx context.Context, bearer string) (Claims, error
 		return key, nil
 	})
 	if err != nil {
-		return Claims{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
+		switch {
+		case errors.Is(err, ErrJWKSUnavailable), errors.Is(err, ErrUnknownKey):
+			return Claims{}, err
+		default:
+			return Claims{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
+		}
 	}
 
 	mapClaims, ok := token.Claims.(jwt.MapClaims)
@@ -121,7 +126,7 @@ func (v *JWKSVerifier) key(ctx context.Context, kid string) (*rsa.PublicKey, err
 			if ok {
 				return key, nil
 			}
-			return nil, err
+			return nil, fmt.Errorf("%w: %v", ErrJWKSUnavailable, err)
 		}
 	}
 
@@ -289,4 +294,5 @@ var (
 	ErrInvalidTokenUse = errors.New("verify: token_use must be access")
 	ErrInvalidAudience = errors.New("verify: invalid audience/client_id")
 	ErrUnknownKey      = errors.New("verify: unknown kid")
+	ErrJWKSUnavailable = errors.New("verify: jwks unavailable")
 )

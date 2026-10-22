@@ -1,4 +1,6 @@
-# SNS + SQS + DLQ for LocalStack integration events (GL-ADR-011/022).
+# Reusable SNS + SQS + DLQ module (GL-ADR-011/022).
+# live/local uses it against LocalStack; live/dev keeps it disabled until an
+# independently approved real-AWS plan needs messaging resources.
 # Delivery is at-least-once. Consumers must be idempotent. SQS is not Kafka replay.
 # Queues are disposable — no prevent_destroy (unlike Cognito/S3).
 
