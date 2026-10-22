@@ -11,51 +11,67 @@ import (
 
 // ProfileToModel maps a domain Profile to a GORM model.
 func ProfileToModel(p userprofile.Profile) models.UserProfile {
+	kind := string(p.AvatarKind)
+	if kind == "" {
+		kind = string(userprofile.AvatarKindNone)
+	}
 	return models.UserProfile{
-		ID:                p.ID,
-		OIDCIssuer:        p.OIDCIssuer,
-		OIDCSubject:       p.OIDCSubject,
-		Handle:            p.Handle,
-		HandleNormalized:  p.HandleNormalized,
-		DisplayName:       p.DisplayName,
-		Bio:               p.Bio,
-		AvatarObjectKey:   p.AvatarObjectKey,
-		Locale:            p.Locale,
-		Timezone:          p.Timezone,
-		Status:            string(p.Status),
-		StatusReason:      p.StatusReason,
-		StatusChangedAt:   p.StatusChangedAt,
-		LastSeenAt:        p.LastSeenAt,
-		ProfileVisibility: string(p.ProfileVisibility),
-		DeletedAt:         p.DeletedAt,
-		CreatedAt:         p.CreatedAt,
-		UpdatedAt:         p.UpdatedAt,
-		Version:           p.Version,
+		ID:                    p.ID,
+		OIDCIssuer:            p.OIDCIssuer,
+		OIDCSubject:           p.OIDCSubject,
+		Handle:                p.Handle,
+		HandleNormalized:      p.HandleNormalized,
+		DisplayName:           p.DisplayName,
+		Bio:                   p.Bio,
+		AvatarKind:            kind,
+		AvatarStyle:           p.AvatarStyle,
+		AvatarSeed:            p.AvatarSeed,
+		AvatarObjectKey:       p.AvatarObjectKey,
+		Locale:                p.Locale,
+		Timezone:              p.Timezone,
+		Status:                string(p.Status),
+		StatusReason:          p.StatusReason,
+		StatusChangedAt:       p.StatusChangedAt,
+		LastSeenAt:            p.LastSeenAt,
+		ProfileVisibility:     string(p.ProfileVisibility),
+		OnboardingCompletedAt: p.OnboardingCompletedAt,
+		DeletedAt:             p.DeletedAt,
+		CreatedAt:             p.CreatedAt,
+		UpdatedAt:             p.UpdatedAt,
+		Version:               p.Version,
 	}
 }
 
 // ProfileFromModel maps a GORM model to a domain Profile.
 func ProfileFromModel(m models.UserProfile) userprofile.Profile {
+	kind := userprofile.AvatarKind(m.AvatarKind)
+	if kind == "" {
+		kind = userprofile.AvatarKindNone
+	}
 	return userprofile.Profile{
-		ID:                m.ID,
-		OIDCIssuer:        m.OIDCIssuer,
-		OIDCSubject:       m.OIDCSubject,
-		Handle:            m.Handle,
-		HandleNormalized:  m.HandleNormalized,
-		DisplayName:       m.DisplayName,
-		Bio:               m.Bio,
-		AvatarObjectKey:   m.AvatarObjectKey,
-		Locale:            m.Locale,
-		Timezone:          m.Timezone,
-		Status:            userprofile.UserStatus(m.Status),
-		StatusReason:      m.StatusReason,
-		StatusChangedAt:   m.StatusChangedAt,
-		LastSeenAt:        m.LastSeenAt,
-		ProfileVisibility: userprofile.Visibility(m.ProfileVisibility),
-		DeletedAt:         m.DeletedAt,
-		CreatedAt:         m.CreatedAt,
-		UpdatedAt:         m.UpdatedAt,
-		Version:           m.Version,
+		ID:                    m.ID,
+		OIDCIssuer:            m.OIDCIssuer,
+		OIDCSubject:           m.OIDCSubject,
+		Handle:                m.Handle,
+		HandleNormalized:      m.HandleNormalized,
+		DisplayName:           m.DisplayName,
+		Bio:                   m.Bio,
+		AvatarKind:            kind,
+		AvatarStyle:           m.AvatarStyle,
+		AvatarSeed:            m.AvatarSeed,
+		AvatarObjectKey:       m.AvatarObjectKey,
+		Locale:                m.Locale,
+		Timezone:              m.Timezone,
+		Status:                userprofile.UserStatus(m.Status),
+		StatusReason:          m.StatusReason,
+		StatusChangedAt:       m.StatusChangedAt,
+		LastSeenAt:            m.LastSeenAt,
+		ProfileVisibility:     userprofile.Visibility(m.ProfileVisibility),
+		OnboardingCompletedAt: m.OnboardingCompletedAt,
+		DeletedAt:             m.DeletedAt,
+		CreatedAt:             m.CreatedAt,
+		UpdatedAt:             m.UpdatedAt,
+		Version:               m.Version,
 	}
 }
 

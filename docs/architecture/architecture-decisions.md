@@ -1,6 +1,6 @@
 # GLITCH — Architecture Decision Register (ADR Index)
 
-> **Trạng thái:** Living decision register · **Cập nhật:** 2026-10-20 (GL-ADR-023).  
+> **Trạng thái:** Living decision register · **Cập nhật:** 2026-10-22 (GL-ADR-024).  
 > Mục đích: khi Cursor gặp **mâu thuẫn giữa bản Word cũ và quyết định mới**, dùng bảng này để tìm đúng authority. `Accepted` là **chủ trương kiến trúc đã chọn**, không có nghĩa đã code/test/deploy.
 
 ## 0. Quy tắc xác định nguồn sự thật (precedence)
@@ -41,6 +41,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-021 | **Accepted** | Edge: Traefik file provider under `deploy/gateway/` + ForwardAuth JWT via `services/gateway-auth`; Community remains RBAC authority | Local fixture JWKS/JWT only for Compose/tests — not Cognito E2E |
 | GL-ADR-022 | **Accepted — updated** | `live/dev` owns real AWS; isolated `live/local` owns disposable LocalStack SNS/SQS/S3 and contains no Cognito | Emulator state/resources never share ownership with AWS Cognito |
 | GL-ADR-023 | **Accepted — updated** | `live/dev`: Cognito-first (`enable_cognito=true`); messaging/storage modules gated off by default; Google Hosted UI + email/password SRP | Apply needs explicit per-plan approval |
+| GL-ADR-024 | **Accepted** | Onboarding Identity-owned: PATCH/me, interests, complete; DiceBear vs LocalStack `glitch-local-assets`; NextAuth Cognito PKCE after verify | No AWS S3; no Terraform apply in onboarding slice |
 
 ### Clarification — Status `Accepted`
 
@@ -230,7 +231,7 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - Wrapper: `tf-dev.ps1` (blocks destroy/import/state/`-auto-approve`/`-replace`/`-target`; apply needs saved plan + typed account ID); `backup-dev-state.ps1`.
   - gateway-auth `AUTH_MODE=jwks` verifies **access** tokens only (`token_use=access`, `client_id`), HTTPS Cognito issuer/JWKS; JWKS infra outage → ForwardAuth **503** (bad token stays **401**).
   - Identity re-verifies the same access token (defense in depth on host-published ports), maps `(iss, sub)` → `user_profiles`, exposes `GET /me` (lazy sync) and `POST /me/sync`.
-  - Public `POST /identity/auth/register|verify-email|resend-verification` proxy Cognito SignUp/ConfirmSignUp/ResendConfirmationCode (no password stored in Identity; no profile onboarding — profile still via `/me` after login). NextAuth Cognito provider remains a follow-up.
+  - Public `POST /identity/auth/register|verify-email|resend-verification` proxy Cognito SignUp/ConfirmSignUp/ResendConfirmationCode (no password stored in Identity). NextAuth Cognito OIDC (Hosted UI PKCE) establishes the session after verify; onboarding APIs are Identity-owned (GL-ADR-024).
   - Apply/destroy never from Compose or CI; each plan needs explicit approval (GL-ADR-006). Messaging/storage require flag flip + separate approval.
 - **Alternatives considered:** LocalStack Pro Cognito; Credentials stub forever; separate `aws-cognito-dev` root (superseded by consolidation).
 - **Consequences:** Small Cognito MAU cost after apply; Hosted UI URL in outputs for a future NextAuth PR; Google secret in state.
@@ -238,6 +239,22 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 - **Revisit trigger:** Essentials/Plus tier; remote state; enable messaging/storage in AWS.
 - **Sources:** Owner live/dev Cognito-first plan 2026-10-20; GL-ADR-006/019/021/022.
 - **Supersedes:** Dedicated `live/aws-cognito-dev` root and LocalStack messaging ownership split.
+
+## 3.8 GL-ADR-024 — Onboarding + LocalStack avatars (Identity-owned)
+
+- **Status:** Accepted
+- **Date:** 2026-10-22
+- **Context:** Frontend Register/Verify/Onboarding UI existed as preview; Identity had Cognito SignUp/Confirm and lazy `GET /me` but no profile PATCH, interests, or avatar upload.
+- **Decision:**
+  - After ConfirmSignUp, user signs in via NextAuth Cognito Hosted UI (Authorization Code + PKCE, public client). No USER_PASSWORD_AUTH; no invented sessions.
+  - Identity owns onboarding: `PATCH /me`, `GET /onboarding/topics`, `GET|PUT /me/interests` (EXPLICIT only), `POST /me/onboarding/complete`, avatar upload-intent/complete/access.
+  - DiceBear: `avatar_kind=DICEBEAR` + style/seed. Uploads: LocalStack bucket `glitch-local-assets` only; dual endpoint (process vs browser); refuse `amazonaws.com`.
+  - Topic catalog seeded in Identity (`topic_catalog`, 49 keys aligned with web). No SQS for avatar. No Terraform apply in this slice.
+- **Alternatives considered:** Credentials password grant; Media service for avatars; Community-owned topics (deferred).
+- **Consequences:** LocalStack must be up for custom avatar upload; Hosted UI required for session after email verify.
+- **Validation:** Identity unit tests with mock pool/S3 config reject; web typecheck/build; manual Cognito + LocalStack smoke outside CI.
+- **Revisit trigger:** Dedicated media service; `/app` dashboard destination.
+- **Sources:** `prompt.md` integration brief; GL-ADR-019/022/023.
 
 ## 4. Cách thêm/sửa ADR
 

@@ -13,10 +13,15 @@ import (
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/s3store"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
 	"github.com/devcldkai229/glitch/services/identity/internal/config"
@@ -40,12 +45,45 @@ func main() {
 		log.Fatalf("cognito: %v", err)
 	}
 
+	var store *s3store.Client
+	if cfg.S3Configured() {
+		store, err = s3store.New(s3store.Config{
+			Endpoint:        cfg.S3Endpoint,
+			PresignEndpoint: cfg.S3PresignEndpoint,
+			Region:          cfg.S3Region,
+			Bucket:          cfg.S3Bucket,
+			AccessKeyID:     cfg.S3AccessKeyID,
+			SecretAccessKey: cfg.S3SecretAccessKey,
+			PresignTTL:      cfg.S3PresignTTL,
+		})
+		if err != nil {
+			log.Fatalf("s3: %v", err)
+		}
+	} else {
+		log.Printf("s3: not configured (avatar upload disabled until S3_ENDPOINT+S3_BUCKET set)")
+	}
+
 	repo := postgres.NewProfileRepo(db)
+	interestRepo := postgres.NewInterestRepo(db)
 	syncH := &syncprofile.Handler{Repo: repo}
 	getMeH := &getme.Handler{Sync: syncH}
 	registerH := &register.Handler{Pool: cognitoClient}
 	verifyH := &verifyemail.Handler{Pool: cognitoClient}
 	resendH := &resendverification.Handler{Pool: cognitoClient}
+	updateH := &updateprofile.Handler{Repo: repo}
+	listTopicsH := &interests.ListTopicsHandler{Interests: interestRepo}
+	getInterestsH := &interests.GetHandler{Profiles: repo, Interests: interestRepo}
+	putInterestsH := &interests.PutHandler{Profiles: repo, Interests: interestRepo}
+	completeH := &completeonboarding.Handler{Repo: repo}
+
+	var avatarIntent *avatar.IntentHandler
+	var avatarComplete *avatar.CompleteHandler
+	var avatarAccess *avatar.AccessHandler
+	if store != nil {
+		avatarIntent = &avatar.IntentHandler{Profiles: repo, Store: store}
+		avatarComplete = &avatar.CompleteHandler{Profiles: repo, Store: store}
+		avatarAccess = &avatar.AccessHandler{Profiles: repo, Store: store}
+	}
 
 	verifier := &auth.JWKSVerifier{
 		Issuer:     cfg.Issuer,
@@ -57,12 +95,20 @@ func main() {
 	}
 
 	mux := httpapi.NewMux(httpapi.Deps{
-		Verifier: verifier,
-		GetMe:    getMeH,
-		Sync:     syncH,
-		Register: registerH,
-		Verify:   verifyH,
-		Resend:   resendH,
+		Verifier:           verifier,
+		GetMe:              getMeH,
+		Sync:               syncH,
+		Register:           registerH,
+		Verify:             verifyH,
+		Resend:             resendH,
+		UpdateProfile:      updateH,
+		ListTopics:         listTopicsH,
+		GetInterests:       getInterestsH,
+		PutInterests:       putInterestsH,
+		CompleteOnboarding: completeH,
+		AvatarIntent:       avatarIntent,
+		AvatarComplete:     avatarComplete,
+		AvatarAccess:       avatarAccess,
 	})
 
 	srv := &http.Server{

@@ -1,15 +1,27 @@
-import type { Metadata } from "next";
+"use client";
+
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { signIn } from "next-auth/react";
+import { Suspense, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-export const metadata: Metadata = {
-  title: "Sign In",
-  description: "Sign in to GLITCH - authentication is coming soon.",
-};
+function LoginInner() {
+  const searchParams = useSearchParams();
+  const next = searchParams.get("next") || "/onboarding";
+  const [busy, setBusy] = useState(false);
 
-export default function LoginPage() {
+  const onSignIn = async () => {
+    setBusy(true);
+    try {
+      await signIn("cognito", { callbackUrl: next });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <main className="flex min-h-svh flex-col items-center justify-center bg-glitch-bg px-4">
       <div className="w-full max-w-md rounded-xl border border-glitch-border bg-glitch-surface p-8 text-center">
@@ -23,12 +35,16 @@ export default function LoginPage() {
           Sign In
         </h1>
         <p className="mt-3 text-sm leading-relaxed text-glitch-muted">
-          Authentication is not wired up yet. Account access will connect to our
-          identity service in a later release.
+          Continue with Cognito Hosted UI to open a secure session, then finish
+          onboarding.
         </p>
         <div className="mt-8 flex flex-col gap-3">
-          <Button disabled className="h-10 w-full opacity-60">
-            Sign in (coming soon)
+          <Button
+            className="h-10 w-full"
+            onClick={onSignIn}
+            disabled={busy}
+          >
+            {busy ? "Redirecting…" : "Sign in with Cognito"}
           </Button>
           <Link
             href="/"
@@ -48,5 +64,19 @@ export default function LoginPage() {
         </p>
       </div>
     </main>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="flex min-h-svh items-center justify-center bg-glitch-bg text-glitch-muted">
+          Loading…
+        </main>
+      }
+    >
+      <LoginInner />
+    </Suspense>
   );
 }

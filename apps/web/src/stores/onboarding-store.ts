@@ -18,6 +18,8 @@ export type SelectedAvatar =
   | {
       type: "upload";
       previewUrl: string;
+      /** Kept in memory until Go → uploads to LocalStack; never persisted as blob URL. */
+      file?: File;
     };
 
 export type OnboardingDraft = {

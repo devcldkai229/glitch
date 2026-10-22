@@ -3,22 +3,34 @@ package httpapi
 import (
 	"net/http"
 
+	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
 )
 
 // Deps wires Identity HTTP handlers.
 type Deps struct {
-	Verifier auth.Verifier
-	GetMe    *getme.Handler
-	Sync     *syncprofile.Handler
-	Register *register.Handler
-	Verify   *verifyemail.Handler
-	Resend   *resendverification.Handler
+	Verifier           auth.Verifier
+	GetMe              *getme.Handler
+	Sync               *syncprofile.Handler
+	Register           *register.Handler
+	Verify             *verifyemail.Handler
+	Resend             *resendverification.Handler
+	UpdateProfile      *updateprofile.Handler
+	ListTopics         *interests.ListTopicsHandler
+	GetInterests       *interests.GetHandler
+	PutInterests       *interests.PutHandler
+	CompleteOnboarding *completeonboarding.Handler
+	AvatarIntent       *avatar.IntentHandler
+	AvatarComplete     *avatar.CompleteHandler
+	AvatarAccess       *avatar.AccessHandler
 }
 
 // NewMux returns the HTTP handler for Identity.
@@ -26,7 +38,6 @@ func NewMux(deps Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", handleLive)
 
-	// Public Cognito register / email verify (no Bearer; no profile onboarding).
 	mux.HandleFunc("POST /auth/register", handleRegister(deps.Register))
 	mux.HandleFunc("POST /auth/verify-email", handleVerifyEmail(deps.Verify))
 	mux.HandleFunc("POST /auth/resend-verification", handleResendVerification(deps.Resend))
@@ -34,6 +45,14 @@ func NewMux(deps Deps) http.Handler {
 	authMW := RequireAccessToken(deps.Verifier)
 	mux.Handle("GET /me", authMW(http.HandlerFunc(handleGetMe(deps.GetMe))))
 	mux.Handle("POST /me/sync", authMW(http.HandlerFunc(handleSyncMe(deps.Sync))))
+	mux.Handle("PATCH /me", authMW(http.HandlerFunc(handlePatchMe(deps.UpdateProfile))))
+	mux.Handle("GET /onboarding/topics", authMW(http.HandlerFunc(handleListTopics(deps.ListTopics))))
+	mux.Handle("GET /me/interests", authMW(http.HandlerFunc(handleGetInterests(deps.GetInterests))))
+	mux.Handle("PUT /me/interests", authMW(http.HandlerFunc(handlePutInterests(deps.PutInterests))))
+	mux.Handle("POST /me/onboarding/complete", authMW(http.HandlerFunc(handleCompleteOnboarding(deps.CompleteOnboarding))))
+	mux.Handle("POST /me/avatar/upload-intent", authMW(http.HandlerFunc(handleAvatarUploadIntent(deps.AvatarIntent))))
+	mux.Handle("POST /me/avatar/complete", authMW(http.HandlerFunc(handleAvatarComplete(deps.AvatarComplete))))
+	mux.Handle("GET /me/avatar/access", authMW(http.HandlerFunc(handleAvatarAccess(deps.AvatarAccess))))
 	return mux
 }
 

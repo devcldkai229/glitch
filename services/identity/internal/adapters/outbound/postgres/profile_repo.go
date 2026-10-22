@@ -81,3 +81,15 @@ func (r *ProfileRepo) HandleExists(ctx context.Context, handleNormalized string)
 	}
 	return count > 0, nil
 }
+
+// HandleExistsExcept reports whether handle is taken by another active user.
+func (r *ProfileRepo) HandleExistsExcept(ctx context.Context, handleNormalized string, exceptUserID uuid.UUID) (bool, error) {
+	var count int64
+	err := r.db.Gorm.WithContext(ctx).Model(&models.UserProfile{}).
+		Where("handle_normalized = ? AND deleted_at IS NULL AND id <> ?", handleNormalized, exceptUserID).
+		Count(&count).Error
+	if err != nil {
+		return false, fmt.Errorf("postgres: handle exists except: %w", err)
+	}
+	return count > 0, nil
+}

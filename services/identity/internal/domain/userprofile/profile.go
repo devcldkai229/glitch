@@ -8,25 +8,37 @@ import (
 
 // Profile is the platform user identity aggregate.
 type Profile struct {
-	ID                uuid.UUID
-	OIDCIssuer        string
-	OIDCSubject       string
-	Handle            string
-	HandleNormalized  string
-	DisplayName       string
-	Bio               *string
-	AvatarObjectKey   *string
-	Locale            *string
-	Timezone          *string
-	Status            UserStatus
-	StatusReason      *string
-	StatusChangedAt   *time.Time
-	LastSeenAt        *time.Time
-	ProfileVisibility Visibility
-	DeletedAt         *time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	Version           int64
+	ID                    uuid.UUID
+	OIDCIssuer            string
+	OIDCSubject           string
+	Handle                string
+	HandleNormalized      string
+	DisplayName           string
+	Bio                   *string
+	AvatarKind            AvatarKind
+	AvatarStyle           *string
+	AvatarSeed            *string
+	AvatarObjectKey       *string
+	Locale                *string
+	Timezone              *string
+	Status                UserStatus
+	StatusReason          *string
+	StatusChangedAt       *time.Time
+	LastSeenAt            *time.Time
+	ProfileVisibility     Visibility
+	OnboardingCompletedAt *time.Time
+	DeletedAt             *time.Time
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+	Version               int64
+}
+
+// TopicCatalogEntry is an active onboarding topic from identity.topic_catalog.
+type TopicCatalogEntry struct {
+	TopicKey  string
+	Label     string
+	SortOrder int
+	Active    bool
 }
 
 // Preferences holds privacy and notification defaults for a user.

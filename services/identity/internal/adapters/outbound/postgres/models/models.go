@@ -8,28 +8,43 @@ import (
 
 // UserProfile maps identity.user_profiles.
 type UserProfile struct {
-	ID                uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
-	OIDCIssuer        string     `gorm:"column:oidc_issuer"`
-	OIDCSubject       string     `gorm:"column:oidc_subject"`
-	Handle            string     `gorm:"column:handle"`
-	HandleNormalized  string     `gorm:"column:handle_normalized"`
-	DisplayName       string     `gorm:"column:display_name"`
-	Bio               *string    `gorm:"column:bio"`
-	AvatarObjectKey   *string    `gorm:"column:avatar_object_key"`
-	Locale            *string    `gorm:"column:locale"`
-	Timezone          *string    `gorm:"column:timezone"`
-	Status            string     `gorm:"column:status"`
-	StatusReason      *string    `gorm:"column:status_reason"`
-	StatusChangedAt   *time.Time `gorm:"column:status_changed_at"`
-	LastSeenAt        *time.Time `gorm:"column:last_seen_at"`
-	ProfileVisibility string     `gorm:"column:profile_visibility"`
-	DeletedAt         *time.Time `gorm:"column:deleted_at"`
-	CreatedAt         time.Time  `gorm:"column:created_at"`
-	UpdatedAt         time.Time  `gorm:"column:updated_at"`
-	Version           int64      `gorm:"column:version"`
+	ID                    uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
+	OIDCIssuer            string     `gorm:"column:oidc_issuer"`
+	OIDCSubject           string     `gorm:"column:oidc_subject"`
+	Handle                string     `gorm:"column:handle"`
+	HandleNormalized      string     `gorm:"column:handle_normalized"`
+	DisplayName           string     `gorm:"column:display_name"`
+	Bio                   *string    `gorm:"column:bio"`
+	AvatarKind            string     `gorm:"column:avatar_kind"`
+	AvatarStyle           *string    `gorm:"column:avatar_style"`
+	AvatarSeed            *string    `gorm:"column:avatar_seed"`
+	AvatarObjectKey       *string    `gorm:"column:avatar_object_key"`
+	Locale                *string    `gorm:"column:locale"`
+	Timezone              *string    `gorm:"column:timezone"`
+	Status                string     `gorm:"column:status"`
+	StatusReason          *string    `gorm:"column:status_reason"`
+	StatusChangedAt       *time.Time `gorm:"column:status_changed_at"`
+	LastSeenAt            *time.Time `gorm:"column:last_seen_at"`
+	ProfileVisibility     string     `gorm:"column:profile_visibility"`
+	OnboardingCompletedAt *time.Time `gorm:"column:onboarding_completed_at"`
+	DeletedAt             *time.Time `gorm:"column:deleted_at"`
+	CreatedAt             time.Time  `gorm:"column:created_at"`
+	UpdatedAt             time.Time  `gorm:"column:updated_at"`
+	Version               int64      `gorm:"column:version"`
 }
 
 func (UserProfile) TableName() string { return "identity.user_profiles" }
+
+// TopicCatalog maps identity.topic_catalog.
+type TopicCatalog struct {
+	TopicKey  string    `gorm:"column:topic_key;primaryKey"`
+	Label     string    `gorm:"column:label"`
+	SortOrder int       `gorm:"column:sort_order"`
+	Active    bool      `gorm:"column:active"`
+	CreatedAt time.Time `gorm:"column:created_at"`
+}
+
+func (TopicCatalog) TableName() string { return "identity.topic_catalog" }
 
 // UserPreferences maps identity.user_preferences.
 type UserPreferences struct {

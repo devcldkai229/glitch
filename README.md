@@ -106,7 +106,8 @@ curl -i http://api.localhost/identity/health/live
 ```
 
 Flow: register/verify (public) → Cognito; later login → Traefik ForwardAuth → Identity re-verifies JWT → `user_profiles` via `/me`.
-CI (`nx run identity:test-unit|test-integration|build`) mocks Cognito — no AWS cost; live register/verify is manual only.
+CI (`nx run identity:test-unit|test-integration|build`) mocks Cognito/S3 — no AWS cost; live Cognito Hosted UI + LocalStack avatar upload is manual only.
+Web: `NEXT_PUBLIC_API_URL=http://api.localhost`; after verify, Sign in with Cognito (PKCE) then `/onboarding`.
 Optional all-in-Docker APIs: `docker compose --profile apps up -d --build` (stop `pnpm services` first — same ports).
 
 ### LocalStack SNS/SQS/S3

@@ -6,6 +6,8 @@ import { useState } from "react";
 
 import { OtpInput } from "@/components/auth/otp-input";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { resendVerification, verifyEmail } from "@/lib/api/identity";
+import { normalizeApiError } from "@/lib/api/errors";
 import { cn } from "@/lib/utils";
 import { useAuthPreviewStore } from "@/stores/auth-preview-store";
 
@@ -14,18 +16,68 @@ export function VerifyEmailForm() {
   const previewEmail = useAuthPreviewStore((s) => s.previewEmail);
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [resending, setResending] = useState(false);
 
   const emailDisplay = previewEmail ?? "your email";
 
-  const onPreviewContinue = (e: React.FormEvent) => {
+  const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!previewEmail) {
+      setError("Missing email — go back and register again.");
+      return;
+    }
     if (!/^\d{6}$/.test(code)) {
       setError("Enter the 6-digit code");
       return;
     }
     setError(null);
-    // Frontend preview only — does not verify with Cognito.
-    router.push("/onboarding");
+    setInfo(null);
+    setSubmitting(true);
+    try {
+      await verifyEmail(previewEmail, code);
+      router.push("/login?next=/onboarding");
+    } catch (err) {
+      const apiErr = normalizeApiError(err);
+      if (apiErr.code === "invalid_code") {
+        setError("Invalid or expired code. Request a new one if needed.");
+      } else if (apiErr.code === "already_confirmed") {
+        setInfo("Email already confirmed. Sign in to continue.");
+        router.push("/login?next=/onboarding");
+      } else if (apiErr.code === "rate_limited") {
+        setError("Too many attempts. Try again later.");
+      } else {
+        setError(apiErr.message || "Verification failed.");
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const onResend = async () => {
+    if (!previewEmail) {
+      setError("Missing email — go back and register again.");
+      return;
+    }
+    setError(null);
+    setInfo(null);
+    setResending(true);
+    try {
+      await resendVerification(previewEmail);
+      setInfo("A new code was sent if the account is pending verification.");
+    } catch (err) {
+      const apiErr = normalizeApiError(err);
+      if (apiErr.code === "already_confirmed") {
+        setInfo("Email already confirmed. Sign in to continue.");
+      } else if (apiErr.code === "rate_limited") {
+        setError("Too many resend attempts. Try again later.");
+      } else {
+        setError(apiErr.message || "Could not resend code.");
+      }
+    } finally {
+      setResending(false);
+    }
   };
 
   return (
@@ -40,11 +92,11 @@ export function VerifyEmailForm() {
         Enter the 6-digit code sent to your email to verify your account.
       </p>
       <p className="mt-4 text-sm text-glitch-text">
-        Preview email:{" "}
+        Email:{" "}
         <span className="font-medium text-glitch-accent">{emailDisplay}</span>
       </p>
 
-      <form onSubmit={onPreviewContinue} className="mt-8 space-y-6" noValidate>
+      <form onSubmit={onSubmit} className="mt-8 space-y-6" noValidate>
         <OtpInput
           value={code}
           onChange={(v) => {
@@ -58,28 +110,30 @@ export function VerifyEmailForm() {
             {error}
           </p>
         )}
+        {info && (
+          <p className="text-sm text-glitch-accent" role="status">
+            {info}
+          </p>
+        )}
 
-        <Button type="submit" className="h-11 w-full" disabled={code.length < 6}>
-          Preview onboarding →
+        <Button
+          type="submit"
+          className="h-11 w-full"
+          disabled={code.length < 6 || submitting}
+        >
+          {submitting ? "Verifying…" : "Verify email →"}
         </Button>
-        <p className="text-center text-xs text-glitch-muted">
-          UI preview only — does not verify a real code.
-        </p>
       </form>
 
       <div className="mt-8 flex flex-col items-center gap-3 text-sm">
         <button
           type="button"
-          className="text-glitch-muted underline-offset-4 hover:text-glitch-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
-          onClick={() => {
-            /* Preview: no backend resend */
-          }}
+          disabled={resending || !previewEmail}
+          className="text-glitch-muted underline-offset-4 hover:text-glitch-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent disabled:opacity-50"
+          onClick={onResend}
         >
-          Resend code
+          {resending ? "Sending…" : "Resend code"}
         </button>
-        <p className="text-xs text-glitch-muted/80">
-          Resend is UI-only in this preview — no email is sent.
-        </p>
         <Link
           href="/register"
           className={cn(

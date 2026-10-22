@@ -1,0 +1,254 @@
+package unit_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/s3store"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
+	"github.com/devcldkai229/glitch/services/identity/internal/auth"
+	"github.com/devcldkai229/glitch/services/identity/internal/domain/userprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/ports"
+	"github.com/google/uuid"
+)
+
+type memProfileRepo struct {
+	byOIDC map[string]userprofile.Profile
+}
+
+func (m *memProfileRepo) key(iss, sub string) string { return iss + "|" + sub }
+
+func (m *memProfileRepo) FindByOIDC(_ context.Context, issuer, subject string) (userprofile.Profile, error) {
+	p, ok := m.byOIDC[m.key(issuer, subject)]
+	if !ok {
+		return userprofile.Profile{}, postgres.ErrNotFound
+	}
+	return p, nil
+}
+func (m *memProfileRepo) FindByID(context.Context, uuid.UUID) (userprofile.Profile, error) {
+	return userprofile.Profile{}, postgres.ErrNotFound
+}
+func (m *memProfileRepo) Create(_ context.Context, p userprofile.Profile) error {
+	m.byOIDC[m.key(p.OIDCIssuer, p.OIDCSubject)] = p
+	return nil
+}
+func (m *memProfileRepo) Update(_ context.Context, p userprofile.Profile) error {
+	m.byOIDC[m.key(p.OIDCIssuer, p.OIDCSubject)] = p
+	return nil
+}
+func (m *memProfileRepo) HandleExists(context.Context, string) (bool, error) { return false, nil }
+func (m *memProfileRepo) HandleExistsExcept(_ context.Context, norm string, except uuid.UUID) (bool, error) {
+	for _, p := range m.byOIDC {
+		if p.HandleNormalized == norm && p.ID != except && p.DeletedAt == nil {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+type memInterestRepo struct {
+	catalog map[string]userprofile.TopicCatalogEntry
+	byUser  map[uuid.UUID][]userprofile.TopicInterest
+}
+
+func (m *memInterestRepo) ListActiveTopics(context.Context) ([]userprofile.TopicCatalogEntry, error) {
+	out := make([]userprofile.TopicCatalogEntry, 0, len(m.catalog))
+	for _, e := range m.catalog {
+		if e.Active {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+func (m *memInterestRepo) ActiveTopicKeys(_ context.Context, keys []string) (map[string]struct{}, error) {
+	out := map[string]struct{}{}
+	for _, k := range keys {
+		if e, ok := m.catalog[k]; ok && e.Active {
+			out[k] = struct{}{}
+		}
+	}
+	return out, nil
+}
+func (m *memInterestRepo) ListExplicitByUser(_ context.Context, userID uuid.UUID) ([]userprofile.TopicInterest, error) {
+	return m.byUser[userID], nil
+}
+func (m *memInterestRepo) ReplaceExplicit(_ context.Context, userID uuid.UUID, rows []userprofile.TopicInterest) error {
+	m.byUser[userID] = rows
+	return nil
+}
+
+type okVerifier struct{}
+
+func (okVerifier) Verify(_ context.Context, raw string) (auth.Claims, error) {
+	if raw == "" {
+		return auth.Claims{}, auth.ErrMissingToken
+	}
+	return auth.Claims{Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1", ClientID: "client"}, nil
+}
+
+func putProfile(repo *memProfileRepo, subject, handle string) userprofile.Profile {
+	now := time.Now().UTC()
+	p := userprofile.Profile{
+		ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: subject,
+		Handle: handle, HandleNormalized: handle, DisplayName: handle,
+		AvatarKind: userprofile.AvatarKindNone,
+		Status:     userprofile.UserStatusActive, ProfileVisibility: userprofile.VisibilityPublic,
+		CreatedAt: now, UpdatedAt: now, Version: 1,
+	}
+	_ = repo.Create(context.Background(), p)
+	return p
+}
+
+func onboardingMux(repo ports.ProfileRepository, interestsRepo ports.InterestRepository) http.Handler {
+	syncH := &syncprofile.Handler{Repo: repo}
+	return httpapi.NewMux(httpapi.Deps{
+		Verifier:           okVerifier{},
+		GetMe:              &getme.Handler{Sync: syncH},
+		Sync:               syncH,
+		Register:           &register.Handler{Pool: &stubPool{}},
+		Verify:             &verifyemail.Handler{Pool: &stubPool{}},
+		Resend:             &resendverification.Handler{Pool: &stubPool{}},
+		UpdateProfile:      &updateprofile.Handler{Repo: repo},
+		ListTopics:         &interests.ListTopicsHandler{Interests: interestsRepo},
+		GetInterests:       &interests.GetHandler{Profiles: repo, Interests: interestsRepo},
+		PutInterests:       &interests.PutHandler{Profiles: repo, Interests: interestsRepo},
+		CompleteOnboarding: &completeonboarding.Handler{Repo: repo},
+	})
+}
+
+func TestProtectedMeRequiresAuth(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	ir := &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}, byUser: map[uuid.UUID][]userprofile.TopicInterest{}}
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/me", nil)
+	onboardingMux(repo, ir).ServeHTTP(rr, req)
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("status=%d", rr.Code)
+	}
+}
+
+func TestPatchMeHandleTaken(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	putProfile(repo, "sub-1", "alice")
+	putProfile(repo, "sub-2", "bob")
+	ir := &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}, byUser: map[uuid.UUID][]userprofile.TopicInterest{}}
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPatch, "/me", strings.NewReader(`{"handle":"bob"}`))
+	req.Header.Set("Authorization", "Bearer tok")
+	onboardingMux(repo, ir).ServeHTTP(rr, req)
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestPutInterestsUnknownTopic(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	putProfile(repo, "sub-1", "alice")
+	ir := &memInterestRepo{
+		catalog: map[string]userprofile.TopicCatalogEntry{
+			"tech": {TopicKey: "tech", Label: "Technology", Active: true},
+		},
+		byUser: map[uuid.UUID][]userprofile.TopicInterest{},
+	}
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/me/interests", strings.NewReader(`{"topic_keys":["tech","nope"]}`))
+	req.Header.Set("Authorization", "Bearer tok")
+	onboardingMux(repo, ir).ServeHTTP(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestPutInterestsOK(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	putProfile(repo, "sub-1", "alice")
+	ir := &memInterestRepo{
+		catalog: map[string]userprofile.TopicCatalogEntry{
+			"tech":   {TopicKey: "tech", Label: "Technology", Active: true},
+			"gaming": {TopicKey: "gaming", Label: "Gaming", Active: true},
+		},
+		byUser: map[uuid.UUID][]userprofile.TopicInterest{},
+	}
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/me/interests", strings.NewReader(`{"topic_keys":["tech","gaming","tech"]}`))
+	req.Header.Set("Authorization", "Bearer tok")
+	onboardingMux(repo, ir).ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var body map[string]any
+	_ = json.Unmarshal(rr.Body.Bytes(), &body)
+	keys, _ := body["topic_keys"].([]any)
+	if len(keys) != 2 {
+		t.Fatalf("keys=%v want deduped 2", keys)
+	}
+}
+
+func TestCompleteOnboardingIdempotent(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	putProfile(repo, "sub-1", "alice")
+	ir := &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}, byUser: map[uuid.UUID][]userprofile.TopicInterest{}}
+
+	for i := 0; i < 2; i++ {
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/me/onboarding/complete", nil)
+		req.Header.Set("Authorization", "Bearer tok")
+		onboardingMux(repo, ir).ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("pass %d status=%d body=%s", i, rr.Code, rr.Body.String())
+		}
+		var body map[string]any
+		_ = json.Unmarshal(rr.Body.Bytes(), &body)
+		if body["onboarding_completed_at"] == nil {
+			t.Fatal("expected onboarding_completed_at")
+		}
+	}
+}
+
+func TestS3RejectsAWSEndpoint(t *testing.T) {
+	t.Parallel()
+	_, err := s3store.New(s3store.Config{
+		Endpoint:        "https://s3.ap-southeast-1.amazonaws.com",
+		PresignEndpoint: "https://s3.ap-southeast-1.amazonaws.com",
+		Bucket:          "glitch-local-assets",
+		Region:          "ap-southeast-1",
+	})
+	if err == nil {
+		t.Fatal("expected reject real AWS endpoint")
+	}
+}
+
+func TestS3AcceptsLocalstack(t *testing.T) {
+	t.Parallel()
+	_, err := s3store.New(s3store.Config{
+		Endpoint:        "http://127.0.0.1:4566",
+		PresignEndpoint: "http://localhost:4566",
+		Bucket:          "glitch-local-assets",
+		Region:          "ap-southeast-1",
+		AccessKeyID:     "test",
+		SecretAccessKey: "test",
+	})
+	if err != nil {
+		t.Fatalf("localstack config: %v", err)
+	}
+}

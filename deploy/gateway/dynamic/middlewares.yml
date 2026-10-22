@@ -17,6 +17,25 @@ http:
         average: 100
         burst: 50
 
+    # Browser (Next.js :3000) → api.localhost CORS for Identity auth + onboarding.
+    glitch-cors:
+      headers:
+        accessControlAllowMethods:
+          - GET
+          - POST
+          - PUT
+          - PATCH
+          - DELETE
+          - OPTIONS
+        accessControlAllowHeaders:
+          - Authorization
+          - Content-Type
+          - Accept
+        accessControlAllowOriginList:
+          - http://localhost:3000
+        accessControlMaxAge: 100
+        addVaryHeader: true
+
     # ForwardAuth → host gateway-auth (JWT verify). AuthResponseHeaders forwarded upstream.
     glitch-auth:
       forwardAuth:
@@ -52,10 +71,11 @@ http:
         prefixes:
           - /subscription
 
-    # Public health: strip + headers (no auth)
+    # Public health / auth: strip + headers (no ForwardAuth)
     identity-public:
       chain:
         middlewares:
+          - glitch-cors
           - glitch-compress
           - glitch-secure-headers
           - strip-identity
@@ -90,10 +110,11 @@ http:
           - glitch-secure-headers
           - strip-subscription
 
-    # Protected API: auth then strip
+    # Protected API: CORS + auth then strip
     identity-protected:
       chain:
         middlewares:
+          - glitch-cors
           - glitch-compress
           - glitch-secure-headers
           - glitch-rate-limit

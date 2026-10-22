@@ -10,6 +10,8 @@ import { useForm } from "react-hook-form";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { registerAccount } from "@/lib/api/identity";
+import { normalizeApiError } from "@/lib/api/errors";
 import {
   registerFormSchema,
   type RegisterFormValues,
@@ -22,6 +24,8 @@ export function RegisterForm() {
   const setPreviewEmail = useAuthPreviewStore((s) => s.setPreviewEmail);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const {
     register,
@@ -36,10 +40,27 @@ export function RegisterForm() {
     },
   });
 
-  const onPreviewContinue = handleSubmit((values) => {
-    // Frontend preview only — does not register with Cognito.
-    setPreviewEmail(values.email);
-    router.push("/verify-email");
+  const onSubmit = handleSubmit(async (values) => {
+    setFormError(null);
+    setSubmitting(true);
+    try {
+      await registerAccount(values.email, values.password);
+      setPreviewEmail(values.email);
+      router.push("/verify-email");
+    } catch (err) {
+      const apiErr = normalizeApiError(err);
+      if (apiErr.code === "email_taken") {
+        setFormError("An account with this email already exists.");
+      } else if (apiErr.code === "invalid_input") {
+        setFormError(apiErr.message || "Invalid email or password.");
+      } else if (apiErr.code === "rate_limited") {
+        setFormError("Too many attempts. Try again later.");
+      } else {
+        setFormError(apiErr.message || "Registration failed. Try again.");
+      }
+    } finally {
+      setSubmitting(false);
+    }
   });
 
   return (
@@ -51,11 +72,7 @@ export function RegisterForm() {
         One account. A world of communities to explore.
       </p>
 
-      <form
-        onSubmit={onPreviewContinue}
-        className="mt-8 space-y-5"
-        noValidate
-      >
+      <form onSubmit={onSubmit} className="mt-8 space-y-5" noValidate>
         <div className="space-y-2">
           <Label htmlFor="email" className="text-glitch-text">
             Email address
@@ -66,6 +83,7 @@ export function RegisterForm() {
             autoComplete="email"
             placeholder="you@example.com"
             aria-invalid={!!errors.email}
+            disabled={submitting}
             className="h-11 border-glitch-border bg-glitch-surface text-glitch-text placeholder:text-glitch-muted"
             {...register("email")}
           />
@@ -86,6 +104,7 @@ export function RegisterForm() {
               type={showPassword ? "text" : "password"}
               autoComplete="new-password"
               aria-invalid={!!errors.password}
+              disabled={submitting}
               className="h-11 border-glitch-border bg-glitch-surface pr-10 text-glitch-text"
               {...register("password")}
             />
@@ -103,7 +122,7 @@ export function RegisterForm() {
             </button>
           </div>
           <p className="text-xs text-glitch-muted">
-            At least 8 characters. Final Cognito policy applies when wired.
+            At least 12 characters with upper, lower, and a number.
           </p>
           {errors.password && (
             <p className="text-sm text-destructive" role="alert">
@@ -122,6 +141,7 @@ export function RegisterForm() {
               type={showConfirm ? "text" : "password"}
               autoComplete="new-password"
               aria-invalid={!!errors.confirmPassword}
+              disabled={submitting}
               className="h-11 border-glitch-border bg-glitch-surface pr-10 text-glitch-text"
               {...register("confirmPassword")}
             />
@@ -147,12 +167,15 @@ export function RegisterForm() {
           )}
         </div>
 
-        <Button type="submit" className="h-11 w-full">
-          Preview next screen →
+        {formError && (
+          <p className="text-sm text-destructive" role="alert">
+            {formError}
+          </p>
+        )}
+
+        <Button type="submit" className="h-11 w-full" disabled={submitting}>
+          {submitting ? "Creating account…" : "Create account →"}
         </Button>
-        <p className="text-center text-xs text-glitch-muted">
-          UI preview only — does not create a Cognito account.
-        </p>
       </form>
 
       <p className="mt-8 text-center text-sm text-glitch-muted">

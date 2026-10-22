@@ -84,6 +84,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (userprofile.Profile, er
 		Handle:            handle,
 		HandleNormalized:  handleNorm,
 		DisplayName:       display,
+		AvatarKind:        userprofile.AvatarKindNone,
 		Status:            userprofile.UserStatusActive,
 		ProfileVisibility: userprofile.VisibilityPublic,
 		LastSeenAt:        &now,

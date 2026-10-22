@@ -78,6 +78,17 @@ func (m *memRepo) HandleExists(_ context.Context, handleNormalized string) (bool
 	return ok, nil
 }
 
+func (m *memRepo) HandleExistsExcept(_ context.Context, handleNormalized string, except uuid.UUID) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, p := range m.byOIDC {
+		if p.HandleNormalized == handleNormalized && p.ID != except {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func TestSyncProfile_CreateThenIdempotent(t *testing.T) {
 	repo := newMemRepo()
 	fixed := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)

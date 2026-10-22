@@ -106,8 +106,8 @@ export function IdentityStep() {
 
           <AvatarUploader
             hasUpload={avatar.type === "upload"}
-            onFile={(_file, previewUrl) =>
-              setAvatar({ type: "upload", previewUrl })
+            onFile={(file, previewUrl) =>
+              setAvatar({ type: "upload", previewUrl, file })
             }
             onClear={() => setAvatar(defaultDicebearAvatar())}
           />

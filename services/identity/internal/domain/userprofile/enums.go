@@ -61,6 +61,25 @@ func (d DigestFrequency) Valid() bool {
 	}
 }
 
+// AvatarKind is how the profile avatar is represented.
+type AvatarKind string
+
+const (
+	AvatarKindNone     AvatarKind = "NONE"
+	AvatarKindDicebear AvatarKind = "DICEBEAR"
+	AvatarKindObject   AvatarKind = "OBJECT"
+)
+
+// Valid reports whether k is an allowed AvatarKind.
+func (k AvatarKind) Valid() bool {
+	switch k {
+	case AvatarKindNone, AvatarKindDicebear, AvatarKindObject:
+		return true
+	default:
+		return false
+	}
+}
+
 // InterestSource is how a topic interest was captured.
 type InterestSource string
 

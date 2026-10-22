@@ -58,7 +58,7 @@ export function AuthShell({
             </p>
           </div>
           <p className="text-xs text-glitch-muted/70">
-            Frontend preview — not connected to Cognito yet.
+            Secured by AWS Cognito. Passwords never touch GLITCH servers.
           </p>
         </aside>
 
