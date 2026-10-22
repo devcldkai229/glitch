@@ -9,6 +9,13 @@ http:
       service: identity
       middlewares: [identity-public]
       priority: 100
+    # Cognito register / email verify (no Bearer; no profile onboarding)
+    identity-auth:
+      rule: Host(`api.localhost`) && PathPrefix(`/identity/auth`)
+      entryPoints: [web]
+      service: identity
+      middlewares: [identity-public]
+      priority: 100
     community-health:
       rule: Host(`api.localhost`) && PathPrefix(`/community/health`)
       entryPoints: [web]

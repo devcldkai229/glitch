@@ -11,9 +11,13 @@ import (
 	"time"
 
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
 	"github.com/devcldkai229/glitch/services/identity/internal/config"
 )
@@ -31,9 +35,17 @@ func main() {
 	}
 	defer db.Close()
 
+	cognitoClient, err := cognito.NewClient(ctx, cfg.Region, cfg.ClientID)
+	if err != nil {
+		log.Fatalf("cognito: %v", err)
+	}
+
 	repo := postgres.NewProfileRepo(db)
 	syncH := &syncprofile.Handler{Repo: repo}
 	getMeH := &getme.Handler{Sync: syncH}
+	registerH := &register.Handler{Pool: cognitoClient}
+	verifyH := &verifyemail.Handler{Pool: cognitoClient}
+	resendH := &resendverification.Handler{Pool: cognitoClient}
 
 	verifier := &auth.JWKSVerifier{
 		Issuer:     cfg.Issuer,
@@ -48,6 +60,9 @@ func main() {
 		Verifier: verifier,
 		GetMe:    getMeH,
 		Sync:     syncH,
+		Register: registerH,
+		Verify:   verifyH,
+		Resend:   resendH,
 	})
 
 	srv := &http.Server{

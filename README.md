@@ -95,12 +95,18 @@ docker compose up -d
 
 pnpm services:run    # gateway-auth :8080 + APIs :8081–8086 (stops old listeners first)
 curl -i http://api.localhost/identity/health/live
+# Register (Cognito emails a code; no Identity profile yet):
+# curl -i http://api.localhost/identity/auth/register -H "Content-Type: application/json" \
+#   -d "{\"email\":\"you@example.com\",\"password\":\"StrongPass12\"}"
+# curl -i http://api.localhost/identity/auth/verify-email -H "Content-Type: application/json" \
+#   -d "{\"email\":\"you@example.com\",\"code\":\"123456\"}"
 # Cognito access token (Bearer) — lazy-provisions profile:
 # curl -i http://api.localhost/identity/me -H "Authorization: Bearer <access_token>"
 # Dashboard: http://traefik.localhost  (host port 8088)
 ```
 
-Flow: frontend → Traefik (`:80`) → ForwardAuth `host.docker.internal:8080` → Identity re-verifies JWT → `user_profiles` by `(iss,sub)`.
+Flow: register/verify (public) → Cognito; later login → Traefik ForwardAuth → Identity re-verifies JWT → `user_profiles` via `/me`.
+CI (`nx run identity:test-unit|test-integration|build`) mocks Cognito — no AWS cost; live register/verify is manual only.
 Optional all-in-Docker APIs: `docker compose --profile apps up -d --build` (stop `pnpm services` first — same ports).
 
 ### LocalStack SNS/SQS/S3

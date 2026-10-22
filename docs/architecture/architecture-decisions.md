@@ -229,7 +229,8 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - Google OAuth client secret is stored in Terraform state when IdP is enabled — never commit real `terraform.tfvars`.
   - Wrapper: `tf-dev.ps1` (blocks destroy/import/state/`-auto-approve`/`-replace`/`-target`; apply needs saved plan + typed account ID); `backup-dev-state.ps1`.
   - gateway-auth `AUTH_MODE=jwks` verifies **access** tokens only (`token_use=access`, `client_id`), HTTPS Cognito issuer/JWKS; JWKS infra outage → ForwardAuth **503** (bad token stays **401**).
-  - Identity re-verifies the same access token (defense in depth on host-published ports), maps `(iss, sub)` → `user_profiles`, exposes `GET /me` (lazy sync) and `POST /me/sync`. NextAuth Cognito provider remains a follow-up.
+  - Identity re-verifies the same access token (defense in depth on host-published ports), maps `(iss, sub)` → `user_profiles`, exposes `GET /me` (lazy sync) and `POST /me/sync`.
+  - Public `POST /identity/auth/register|verify-email|resend-verification` proxy Cognito SignUp/ConfirmSignUp/ResendConfirmationCode (no password stored in Identity; no profile onboarding — profile still via `/me` after login). NextAuth Cognito provider remains a follow-up.
   - Apply/destroy never from Compose or CI; each plan needs explicit approval (GL-ADR-006). Messaging/storage require flag flip + separate approval.
 - **Alternatives considered:** LocalStack Pro Cognito; Credentials stub forever; separate `aws-cognito-dev` root (superseded by consolidation).
 - **Consequences:** Small Cognito MAU cost after apply; Hosted UI URL in outputs for a future NextAuth PR; Google secret in state.

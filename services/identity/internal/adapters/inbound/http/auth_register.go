@@ -1,0 +1,110 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
+)
+
+type registerRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+type verifyEmailRequest struct {
+	Email string `json:"email"`
+	Code  string `json:"code"`
+}
+
+type emailOnlyRequest struct {
+	Email string `json:"email"`
+}
+
+func handleRegister(h *register.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req registerRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+			return
+		}
+		out, err := h.Handle(r.Context(), register.Input{Email: req.Email, Password: req.Password})
+		// Clear password from stack-friendly reuse (best-effort; do not log req).
+		req.Password = ""
+		if err != nil {
+			writeAuthError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"email":          out.Email,
+			"user_confirmed": out.UserConfirmed,
+		})
+	}
+}
+
+func handleVerifyEmail(h *verifyemail.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req verifyEmailRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+			return
+		}
+		out, err := h.Handle(r.Context(), verifyemail.Input{Email: req.Email, Code: req.Code})
+		req.Code = ""
+		if err != nil {
+			writeAuthError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"email":     out.Email,
+			"confirmed": true,
+		})
+	}
+}
+
+func handleResendVerification(h *resendverification.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req emailOnlyRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+			return
+		}
+		out, err := h.Handle(r.Context(), resendverification.Input{Email: req.Email})
+		if err != nil {
+			writeAuthError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"email": out.Email,
+		})
+	}
+}
+
+func writeAuthError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, register.ErrInvalidInput):
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid email or password")
+	case errors.Is(err, verifyemail.ErrInvalidInput), errors.Is(err, resendverification.ErrInvalidInput):
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid email or verification code")
+	case errors.Is(err, register.ErrEmailTaken):
+		writeError(w, http.StatusConflict, "email_taken", "email is already registered")
+	case errors.Is(err, verifyemail.ErrInvalidCode):
+		writeError(w, http.StatusBadRequest, "invalid_code", "invalid or expired verification code")
+	case errors.Is(err, verifyemail.ErrUserNotFound), errors.Is(err, resendverification.ErrUserNotFound):
+		writeError(w, http.StatusNotFound, "user_not_found", "no pending registration for this email")
+	case errors.Is(err, verifyemail.ErrAlreadyDone), errors.Is(err, resendverification.ErrAlreadyDone):
+		writeError(w, http.StatusConflict, "already_confirmed", "email is already confirmed")
+	case errors.Is(err, verifyemail.ErrNotAuthorized), errors.Is(err, resendverification.ErrNotAuthorized):
+		writeError(w, http.StatusBadRequest, "not_authorized", "operation not allowed for this account")
+	case errors.Is(err, register.ErrRateLimited), errors.Is(err, cognito.ErrRateLimited):
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many attempts; try again later")
+	case errors.Is(err, register.ErrUnavailable), errors.Is(err, cognito.ErrUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "identity provider temporarily unavailable")
+	default:
+		writeError(w, http.StatusInternalServerError, "internal_error", "unexpected error")
+	}
+}
