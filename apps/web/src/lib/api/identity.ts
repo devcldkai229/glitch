@@ -51,6 +51,22 @@ export async function resendVerification(email: string) {
   );
 }
 
+export async function forgotPassword(email: string) {
+  return unwrap(() =>
+    api.post<{ email: string }>("/identity/auth/forgot-password", { email }),
+  );
+}
+
+/** Confirms reset code; server emails a temporary password (never returned in body). */
+export async function confirmPasswordReset(email: string, code: string) {
+  return unwrap(() =>
+    api.post<{ email: string }>("/identity/auth/confirm-password-reset", {
+      email,
+      code,
+    }),
+  );
+}
+
 export async function getMe(accessToken: string) {
   return unwrap(() =>
     api.get<MeProfile>("/identity/me", {

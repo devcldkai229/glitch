@@ -314,6 +314,17 @@ export function LoginForm() {
                       {errors.password.message}
                     </p>
                   ) : null}
+                  <p className="text-right text-sm">
+                    <Link
+                      href="/forgot-password"
+                      className={cn(
+                        buttonVariants({ variant: "link" }),
+                        "h-auto p-0 text-glitch-accent",
+                      )}
+                    >
+                      Forgot password?
+                    </Link>
+                  </p>
                 </motion.div>
 
                 {submitNote ? (

@@ -27,6 +27,10 @@ type Config struct {
 	S3AccessKeyID     string
 	S3SecretAccessKey string
 	S3PresignTTL      time.Duration
+
+	// Resend transactional email (temp password after forgot-password confirm).
+	ResendAPIKey    string
+	ResendFromEmail string
 }
 
 // Load reads configuration from the environment. Cognito JWKS settings are required.
@@ -68,6 +72,8 @@ func Load(defaultPort string) (Config, error) {
 		S3AccessKeyID:     strings.TrimSpace(os.Getenv("S3_ACCESS_KEY_ID")),
 		S3SecretAccessKey: strings.TrimSpace(os.Getenv("S3_SECRET_ACCESS_KEY")),
 		S3PresignTTL:      s3TTL,
+		ResendAPIKey:      strings.TrimSpace(os.Getenv("RESEND_API_KEY")),
+		ResendFromEmail:   strings.TrimSpace(os.Getenv("RESEND_FROM_EMAIL")),
 	}
 
 	if cfg.DatabaseURL == "" {
@@ -91,6 +97,11 @@ func Load(defaultPort string) (Config, error) {
 // S3Configured reports whether LocalStack S3 env is present.
 func (c Config) S3Configured() bool {
 	return c.S3Endpoint != "" && c.S3Bucket != ""
+}
+
+// ResendConfigured reports whether Resend can send transactional mail.
+func (c Config) ResendConfigured() bool {
+	return c.ResendAPIKey != "" && c.ResendFromEmail != ""
 }
 
 func (c *Config) resolveJWKS() error {

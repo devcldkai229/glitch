@@ -87,13 +87,21 @@ Client may also call `signOut({ callbackUrl: "/" })` from `next-auth/react`.
 
 ## Forgot password (Identity public)
 
+UI: `/forgot-password` — email + **Send code**, then code + **Submit**.
+
 | Method | Path | Body | Success |
 |--------|------|------|---------|
-| `POST` | `/identity/auth/forgot-password` | `{ "email" }` | `202` `{ "email" }` |
-| `POST` | `/identity/auth/confirm-password-reset` | `{ "email", "code", "new_password" }` | `200` `{ "email" }` |
+| `POST` | `/identity/auth/forgot-password` | `{ "email" }` | `202` `{ "email" }` (Cognito emails verification code) |
+| `POST` | `/identity/auth/confirm-password-reset` | `{ "email", "code" }` | `200` `{ "email" }` |
+
+After a valid code: Identity generates a temporary password (Cognito policy: ≥12 chars, upper+lower+digit — same rules as register, so **`POST /auth/login` / password-login BFF accepts it**), calls Cognito `ConfirmForgotPassword`, then emails the password via **Resend**. The HTTP response **never** includes the password. Order: Cognito confirm **then** email — if mail fails, response is `503 unavailable` (password may already be changed; user can retry with a new code or contact support).
+
+Requires Identity env: `RESEND_API_KEY`, `RESEND_FROM_EMAIL`. Without them, confirm returns `unavailable`.
 
 Error codes: `invalid_input`, `invalid_code`, `rate_limited`, `unavailable`.  
 User-not-found is not distinguished on forgot (anti-enumeration).
+
+**Out of scope:** in-app change-password after login (separate ticket). User signs in with the temporary password via existing login.
 
 ## Manual smoke (not CI) — `live/dev`
 

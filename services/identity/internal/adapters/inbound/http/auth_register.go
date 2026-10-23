@@ -136,24 +136,25 @@ func handleForgotPassword(h *forgotpassword.Handler) http.HandlerFunc {
 }
 
 type confirmResetRequest struct {
-	Email       string `json:"email"`
-	Code        string `json:"code"`
-	NewPassword string `json:"new_password"`
+	Email string `json:"email"`
+	Code  string `json:"code"`
 }
 
 func handleConfirmPasswordReset(h *confirmreset.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "password reset not configured")
+			return
+		}
 		var req confirmResetRequest
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
 			return
 		}
 		out, err := h.Handle(r.Context(), confirmreset.Input{
-			Email:       req.Email,
-			Code:        req.Code,
-			NewPassword: req.NewPassword,
+			Email: req.Email,
+			Code:  req.Code,
 		})
-		req.NewPassword = ""
 		req.Code = ""
 		if err != nil {
 			writeAuthError(w, err)

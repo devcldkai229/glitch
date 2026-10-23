@@ -13,6 +13,7 @@ import (
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/resendmail"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/s3store"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
@@ -75,7 +76,16 @@ func main() {
 	resendH := &resendverification.Handler{Pool: cognitoClient}
 	loginH := &login.Handler{Pool: cognitoClient}
 	forgotH := &forgotpassword.Handler{Pool: cognitoClient}
-	confirmResetH := &confirmreset.Handler{Pool: cognitoClient}
+	var mail *resendmail.Client
+	if cfg.ResendConfigured() {
+		mail, err = resendmail.New(cfg.ResendAPIKey, cfg.ResendFromEmail)
+		if err != nil {
+			log.Fatalf("resend: %v", err)
+		}
+	} else {
+		log.Printf("resend: not configured (confirm-password-reset emails disabled until RESEND_API_KEY+RESEND_FROM_EMAIL set)")
+	}
+	confirmResetH := &confirmreset.Handler{Pool: cognitoClient, Mail: mail}
 	updateH := &updateprofile.Handler{Repo: repo}
 	listTopicsH := &interests.ListTopicsHandler{Interests: interestRepo}
 	getInterestsH := &interests.GetHandler{Profiles: repo, Interests: interestRepo}

@@ -48,3 +48,10 @@ export const otpSchema = z.object({
 });
 
 export type OtpFormValues = z.infer<typeof otpSchema>;
+
+export const forgotPasswordFormSchema = z.object({
+  email: z.email("Enter a valid email address"),
+  code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code"),
+});
+
+export type ForgotPasswordFormValues = z.infer<typeof forgotPasswordFormSchema>;
