@@ -9,14 +9,15 @@ import (
 
 // Sentinel errors mapped to HTTP by the application layer.
 var (
-	ErrEmailTaken     = errors.New("cognito: email already registered")
-	ErrInvalidInput   = errors.New("cognito: invalid input")
-	ErrInvalidCode    = errors.New("cognito: invalid or expired code")
-	ErrUserNotFound   = errors.New("cognito: user not found")
-	ErrNotAuthorized  = errors.New("cognito: not authorized")
-	ErrRateLimited    = errors.New("cognito: rate limited")
-	ErrUnavailable    = errors.New("cognito: unavailable")
-	ErrAlreadyConfirm = errors.New("cognito: already confirmed")
+	ErrEmailTaken       = errors.New("cognito: email already registered")
+	ErrInvalidInput     = errors.New("cognito: invalid input")
+	ErrInvalidCode      = errors.New("cognito: invalid or expired code")
+	ErrUserNotFound     = errors.New("cognito: user not found")
+	ErrNotAuthorized    = errors.New("cognito: not authorized")
+	ErrUserNotConfirmed = errors.New("cognito: user not confirmed")
+	ErrRateLimited      = errors.New("cognito: rate limited")
+	ErrUnavailable      = errors.New("cognito: unavailable")
+	ErrAlreadyConfirm   = errors.New("cognito: already confirmed")
 )
 
 // MapAPIError translates Cognito API errors into sentinel errors.
@@ -48,6 +49,10 @@ func MapAPIError(err error) error {
 	var notFound *types.UserNotFoundException
 	if errors.As(err, &notFound) {
 		return ErrUserNotFound
+	}
+	var unconfirmed *types.UserNotConfirmedException
+	if errors.As(err, &unconfirmed) {
+		return ErrUserNotConfirmed
 	}
 	var notAuth *types.NotAuthorizedException
 	if errors.As(err, &notAuth) {

@@ -23,7 +23,10 @@ google_client_secret    = "<google-oauth-client-secret>" # stored in Terraform s
 callback_urls = ["http://localhost:3000/api/auth/callback/cognito"]
 logout_urls   = ["http://localhost:3000"]
 
-enable_user_password_auth = false
+# Required for custom Login UI → Identity POST /auth/login (USER_PASSWORD_AUTH).
+# live/dev: applied 2026-10-23 (owner-approved). Other envs stay PLAN_ONLY until approved apply.
+# Do NOT terraform apply from automation; never commit real terraform.tfvars.
+enable_user_password_auth = true
 
 # Used only when enable_messaging / enable_storage are flipped true (separate approval):
 # sns_topic_name      = "glitch-dev-domain-events"

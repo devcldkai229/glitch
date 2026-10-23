@@ -1,8 +1,8 @@
 # GLITCH — System Overview
 
 > **Trạng thái:** Design baseline / tài liệu định hướng cho Cursor — **không xác nhận code hoặc AWS đã được triển khai**.  
-> **Cập nhật:** 2026-10-19 · **Ngôn ngữ:** Tiếng Việt · **Version:** 1.0  
-> **Đọc cùng:** [Service Boundaries](service-boundaries.md) · [Architecture Decisions](architecture-decisions.md) · [Requirements Index](../requirements/requirements-index.md) · [Database Overview](../database/database-overview.md)
+> **Cập nhật:** 2026-10-23 · **Ngôn ngữ:** Tiếng Việt · **Version:** 1.1  
+> **Đọc cùng:** [Service Boundaries](service-boundaries.md) · [Architecture Decisions](architecture-decisions.md) · [Next.js BFF](nextjs-bff.md) · [Requirements Index](../requirements/requirements-index.md) · [Database Overview](../database/database-overview.md)
 
 ## 1. Cách sử dụng tài liệu này
 
@@ -36,16 +36,27 @@ GLITCH là **AI-native real-time community & collaboration platform** lấy cả
 
 ```mermaid
 flowchart TB
-    U[Web client / Next.js] --> G[Traefik Edge / Gateway API]
-    G --> I[Identity API]
-    G --> C[Community & Access API]
-    G --> M[Messaging API]
-    G --> W[Realtime Gateway / WebSocket]
-    G --> S[Search API]
-    G --> D[Other domain APIs when built]
-    M --> PG[(PostgreSQL: Messaging-owned data)]
-    C --> CPG[(PostgreSQL: Community-owned data)]
-    I --> IPG[(PostgreSQL: Identity-owned data)]
+    Browser[Browser]
+    BFF[Nextjs BFF apps/web]
+    G[Traefik Edge / Gateway API]
+    I[Identity API]
+    C[Community and Access API]
+    M[Messaging API]
+    W[Realtime Gateway / WebSocket]
+    S[Search API]
+    D[Other domain APIs when built]
+    Browser -->|"UI + session cookie"| BFF
+    BFF -->|"aggregate parallel timeouts"| G
+    Browser -. "direct when contracted / WS" .-> G
+    G --> I
+    G --> C
+    G --> M
+    G --> W
+    G --> S
+    G --> D
+    M --> PG[(PostgreSQL Messaging)]
+    C --> CPG[(PostgreSQL Community)]
+    I --> IPG[(PostgreSQL Identity)]
     M --> OUT[Transactional outbox relay]
     OUT --> BUS[Durable event transport]
     BUS --> W
@@ -55,11 +66,13 @@ flowchart TB
     S --> ES
     S -. permission recheck .-> C
     M -. authorization / entitlement .-> C
-    AI[Python Intelligence - async/capped] --> ES
-    OME[OvenMediaEngine - separate media plane] -. API grants .-> D
+    AI[Python Intelligence async] --> ES
+    OME[OvenMediaEngine media plane] -. API grants .-> D
 ```
 
 Sơ đồ là **logical view**, không phải kê khai các Pods/containers đang chạy. `Realtime Gateway`, `Outbox Relay` và `Search Indexer` là **technical deployment boundaries**, không tự động là bounded contexts nghiệp vụ.
+
+**Next.js BFF (GL-ADR-026):** aggregate + parallel upstream + shaping + timeouts; streaming/Suspense tránh waterfall UI; TanStack Query cache client-side. Chi tiết: [nextjs-bff.md](nextjs-bff.md).
 
 ### Ownership và critical path
 

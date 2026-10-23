@@ -123,7 +123,7 @@ variable "logout_urls" {
 }
 
 variable "enable_user_password_auth" {
-  description = "Allow USER_PASSWORD_AUTH. Keep false unless a reviewed smoke test needs it."
+  description = "Allow USER_PASSWORD_AUTH for Identity POST /auth/login (custom UI). Default false until approved apply; see terraform.tfvars.example (PLAN_ONLY)."
   type        = bool
   default     = false
 }

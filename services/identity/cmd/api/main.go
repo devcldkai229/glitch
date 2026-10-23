@@ -20,6 +20,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
@@ -72,6 +73,7 @@ func main() {
 	registerH := &register.Handler{Pool: cognitoClient}
 	verifyH := &verifyemail.Handler{Pool: cognitoClient}
 	resendH := &resendverification.Handler{Pool: cognitoClient}
+	loginH := &login.Handler{Pool: cognitoClient}
 	forgotH := &forgotpassword.Handler{Pool: cognitoClient}
 	confirmResetH := &confirmreset.Handler{Pool: cognitoClient}
 	updateH := &updateprofile.Handler{Repo: repo}
@@ -105,6 +107,7 @@ func main() {
 		Register:           registerH,
 		Verify:             verifyH,
 		Resend:             resendH,
+		Login:              loginH,
 		ForgotPassword:     forgotH,
 		ConfirmReset:       confirmResetH,
 		UpdateProfile:      updateH,

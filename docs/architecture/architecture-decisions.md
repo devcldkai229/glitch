@@ -1,6 +1,6 @@
 # GLITCH — Architecture Decision Register (ADR Index)
 
-> **Trạng thái:** Living decision register · **Cập nhật:** 2026-10-22 (GL-ADR-024).  
+> **Trạng thái:** Living decision register · **Cập nhật:** 2026-10-23 (GL-ADR-026).  
 > Mục đích: khi Cursor gặp **mâu thuẫn giữa bản Word cũ và quyết định mới**, dùng bảng này để tìm đúng authority. `Accepted` là **chủ trương kiến trúc đã chọn**, không có nghĩa đã code/test/deploy.
 
 ## 0. Quy tắc xác định nguồn sự thật (precedence)
@@ -42,6 +42,8 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-022 | **Accepted — updated** | `live/dev` owns real AWS; isolated `live/local` owns disposable LocalStack SNS/SQS/S3 and contains no Cognito | Emulator state/resources never share ownership with AWS Cognito |
 | GL-ADR-023 | **Accepted — updated** | `live/dev`: Cognito-first (`enable_cognito=true`); messaging/storage modules gated off by default; Google Hosted UI + email/password SRP | Apply needs explicit per-plan approval |
 | GL-ADR-024 | **Accepted** | Onboarding Identity-owned: PATCH/me, interests, complete; DiceBear vs LocalStack `glitch-local-assets`; NextAuth Cognito PKCE after verify | No AWS S3; no Terraform apply in onboarding slice |
+| GL-ADR-025 | **Accepted** | First-party Login UI + Identity `POST /auth/login` (`USER_PASSWORD_AUTH`) via NextAuth Credentials BFF; refresh never to browser | Cognito App Client flag PLAN_ONLY until apply approved |
+| GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
 
@@ -255,6 +257,41 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 - **Validation:** Identity unit tests with mock pool/S3 config reject; web typecheck/build; manual Cognito + LocalStack smoke outside CI.
 - **Revisit trigger:** Dedicated media service; `/app` dashboard destination.
 - **Sources:** `prompt.md` integration brief; GL-ADR-019/022/023.
+
+## 3.9 GL-ADR-025 — Custom UI password login via Identity + NextAuth BFF
+
+- **Status:** Accepted
+- **Date:** 2026-10-23
+- **Context:** Product wants GLITCH Login UI (email/password), not Cognito Hosted UI for the default path. App Client previously had `USER_PASSWORD_AUTH` off; Hosted UI PKCE alone could not fill the form.
+- **Decision:**
+  - Identity exposes public `POST /auth/login` → Cognito `InitiateAuth` + `USER_PASSWORD_AUTH`; returns tokens for **BFF only**.
+  - Web: NextAuth **Credentials** provider; `authorize` calls Identity server-side; JWT cookie holds access/refresh; session exposes `accessToken` / onboarding flags only (no refresh to client).
+  - Terraform `enable_user_password_auth=true` documented in `terraform.tfvars.example` as **PLAN_ONLY / BLOCKED_FOR_APPLY** until explicit owner approval (GL-ADR-006). No apply from this ADR alone.
+  - Hosted UI / `signIn("cognito")` remains for federation (Google). Forgot/confirm password stay Cognito proxies.
+- **Alternatives considered:** Browser axios to `/auth/login` (rejected — refresh in JS); Amplify SRP in browser; enable only Hosted UI.
+- **Consequences:** Password crosses Next.js BFF → Identity → Cognito over TLS; App Client must enable password auth in AWS before smoke works.
+- **Validation:** Identity unit tests with mock pool; web typecheck/build; no live Cognito user in CI.
+- **Revisit trigger:** Move to SRP-only; confidential client; remove public `/auth/login` once private BFF network path exists.
+- **Sources:** Owner request custom UI + backend login; GL-ADR-019/023/024; `contracts/auth-login.md`.
+- **Amends:** GL-ADR-024 “No USER_PASSWORD_AUTH / Hosted UI required for session after verify” for the email/password path.
+
+## 3.10 GL-ADR-026 — Next.js BFF aggregation, streaming, TanStack Query
+
+- **Status:** Accepted
+- **Date:** 2026-10-23
+- **Context:** Auth already uses Next.js as BFF. Community/Messaging UI risks API waterfalls if the browser fans out serially to Identity + Community + Messaging. Need a documented pattern before those screens land.
+- **Decision:**
+  - `apps/web` **is** the GLITCH BFF (no dedicated `bff` microservice). Responsibilities beyond auth: **one aggregated client request**, **parallel** server calls to Identity / Community / Messaging (when independent), **response shaping**, **per-upstream timeouts** and partial-failure UX.
+  - Prefer App Router **Server Components + `loading.tsx` + `<Suspense>`** so shells (community name, channel sidebar, nav) stream early; slow data (message history) loads in a later boundary — users are not blocked on the full page.
+  - Independent fetches must start in parallel (`Promise.all` or equivalent); invented waterfalls are regressions.
+  - **TanStack Query** caches client-interactive reads with starting TTLs in [`nextjs-bff.md`](nextjs-bff.md) (not benchmarked). **Permissions are never authoritative from UI cache** — backend rechecks (GL-ADR-010).
+  - Realtime messages/presence: WebSocket + cache reconciliation; no 1s HTTP polling for presence.
+- **Alternatives considered:** Browser-only multi-fetch; GraphQL gateway service; separate Node BFF deployable.
+- **Consequences:** More Route Handlers / RSC data loaders in `apps/web`; must not move domain writes or ACL into the BFF as source of truth.
+- **Validation:** Doc + future feature PRs cite this ADR; add contract tests when first community aggregate route lands.
+- **Revisit trigger:** Dedicated BFF deployable; measured TTLs replace starter values; BFF becomes write authority (forbidden without new ADR).
+- **Sources:** Owner guidance 2026-10-23; `docs/architecture/nextjs-bff.md`.
+- **Extends:** GL-ADR-025 auth BFF role.
 
 ## 4. Cách thêm/sửa ADR
 

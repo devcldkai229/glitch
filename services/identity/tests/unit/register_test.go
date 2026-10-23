@@ -53,6 +53,9 @@ func (s *stubPool) ResendConfirmationCode(ctx context.Context, email string) err
 	}
 	return nil
 }
+func (s *stubPool) InitiatePasswordAuth(context.Context, string, string) (ports.AuthTokens, error) {
+	return ports.AuthTokens{}, cognito.ErrUnavailable
+}
 func (s *stubPool) ForgotPassword(context.Context, string) error { return nil }
 func (s *stubPool) ConfirmForgotPassword(context.Context, string, string, string) error {
 	return nil

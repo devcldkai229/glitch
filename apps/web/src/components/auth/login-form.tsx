@@ -4,13 +4,17 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Eye, EyeOff } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { loginWithPassword } from "@/lib/api/login";
+import {
+  loginFailureMessage,
+  loginWithPassword,
+} from "@/lib/api/login";
 import {
   loginFormSchema,
   type LoginFormValues,
@@ -103,6 +107,7 @@ function CornerBrackets({ open }: { open: boolean }) {
 }
 
 export function LoginForm() {
+  const router = useRouter();
   const reduced = useReducedMotion();
   const emailPanelId = useId();
   const emailInputRef = useRef<HTMLInputElement | null>(null);
@@ -110,6 +115,7 @@ export function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [providerNote, setProviderNote] = useState<string | null>(null);
   const [submitNote, setSubmitNote] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const {
     register,
@@ -141,12 +147,22 @@ export function LoginForm() {
   const onSubmit = handleSubmit(async (values) => {
     setProviderNote(null);
     setSubmitNote(null);
-    const result = await loginWithPassword({
-      email: values.email.trim(),
-      password: values.password,
-    });
-    if (!result.ok && result.reason === "not_connected") {
-      setSubmitNote("Sign in is not connected yet.");
+    setSubmitting(true);
+    try {
+      const result = await loginWithPassword({
+        email: values.email.trim(),
+        password: values.password,
+      });
+      if (!result.ok) {
+        setSubmitNote(loginFailureMessage(result.reason));
+        return;
+      }
+      router.replace(result.onboardingCompleted ? "/" : "/onboarding");
+      router.refresh();
+    } catch {
+      setSubmitNote(loginFailureMessage("unavailable"));
+    } finally {
+      setSubmitting(false);
     }
   });
 
@@ -314,6 +330,8 @@ export function LoginForm() {
           <CornerBrackets open={emailOpen} />
           <motion.button
             type="button"
+            disabled={submitting}
+            aria-busy={submitting}
             aria-expanded={emailOpen}
             aria-controls={emailOpen ? emailPanelId : undefined}
             onClick={onEmailCtaClick}
@@ -350,7 +368,11 @@ export function LoginForm() {
                   transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                   className="col-start-1 row-start-1"
                 >
-                  {emailOpen ? "Sign In" : "Continue with Email"}
+                  {emailOpen
+                    ? submitting
+                      ? "Signing in…"
+                      : "Sign In"
+                    : "Continue with Email"}
                 </motion.span>
               </AnimatePresence>
             </span>

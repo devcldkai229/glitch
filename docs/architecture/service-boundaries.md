@@ -131,7 +131,7 @@ services/<service>/
 Canonical paths:
 
 ```text
-apps/web/                 # Next.js
+apps/web/                 # Next.js UI + BFF (auth session, aggregate reads — GL-ADR-026)
 services/<name>/          # Go/Python deployables — create only with a testable feature
 deploy/local/             # Docker Compose + Traefik
 infra/terraform/          # AWS IaC (first real HCL creates this tree)
@@ -141,6 +141,7 @@ docs/
 .github/
 ```
 
+- `apps/web` is the BFF: see [nextjs-bff.md](nextjs-bff.md). It does **not** own Community RBAC or Messaging durability.
 - Identity service path is `services/identity` (not `iam`).
 - Present buildable scaffolds (health stub + unit/integration smoke only): `identity`, `community`, `messaging`, `realtime`, `notification`. These are **not** feature-complete services.
 - Do **not** pre-create empty service folders without a buildable entrypoint and tests.

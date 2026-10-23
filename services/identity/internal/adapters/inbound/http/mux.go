@@ -9,6 +9,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
@@ -25,6 +26,7 @@ type Deps struct {
 	Register           *register.Handler
 	Verify             *verifyemail.Handler
 	Resend             *resendverification.Handler
+	Login              *login.Handler
 	ForgotPassword     *forgotpassword.Handler
 	ConfirmReset       *confirmreset.Handler
 	UpdateProfile      *updateprofile.Handler
@@ -45,6 +47,7 @@ func NewMux(deps Deps) http.Handler {
 	mux.HandleFunc("POST /auth/register", handleRegister(deps.Register))
 	mux.HandleFunc("POST /auth/verify-email", handleVerifyEmail(deps.Verify))
 	mux.HandleFunc("POST /auth/resend-verification", handleResendVerification(deps.Resend))
+	mux.HandleFunc("POST /auth/login", handleLogin(deps.Login))
 	mux.HandleFunc("POST /auth/forgot-password", handleForgotPassword(deps.ForgotPassword))
 	mux.HandleFunc("POST /auth/confirm-password-reset", handleConfirmPasswordReset(deps.ConfirmReset))
 

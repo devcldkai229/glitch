@@ -27,12 +27,13 @@ alwaysApply: true
 - PostgreSQL is source of truth; schema + credentials per bounded context; no cross-context JOIN/write/FK.
 - On-prem search projection: **ELK (Elasticsearch)** — do not silently switch to OpenSearch.
 - Durable messaging: commit message + sequence + outbox before ACK; WS delivery best-effort + cursor backfill.
+- Next.js `apps/web` is the BFF (GL-ADR-026): aggregate + parallel Identity/Community/Messaging calls, shaping, timeouts; Suspense streaming; TanStack Query client cache — **not** a separate `bff` service; UI cache is never permission authority. See `docs/architecture/nextjs-bff.md`.
 - No AWS create/apply/destroy or billable cloud activity without explicit per-operation approval.
 
 ## Repository layout (GL-ADR-017)
 
 ```text
-apps/web/
+apps/web/                 # UI + BFF
 services/<name>/          # create only with a testable feature
 deploy/local/
 infra/terraform/          # create with first real HCL

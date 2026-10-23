@@ -104,7 +104,7 @@ variable "google_client_secret" {
 }
 
 variable "enable_user_password_auth" {
-  description = "Allow ALLOW_USER_PASSWORD_AUTH (plaintext password). Keep false unless a reviewed smoke test needs it."
+  description = "Allow ALLOW_USER_PASSWORD_AUTH for first-party login API. Keep false until reviewed apply; required for Identity /auth/login."
   type        = bool
   default     = false
 }

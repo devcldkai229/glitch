@@ -27,6 +27,7 @@ func TestMapAPIError(t *testing.T) {
 		{name: "code_mismatch", err: &types.CodeMismatchException{}, want: cognito.ErrInvalidCode},
 		{name: "expired_code", err: &types.ExpiredCodeException{}, want: cognito.ErrInvalidCode},
 		{name: "user_not_found", err: &types.UserNotFoundException{}, want: cognito.ErrUserNotFound},
+		{name: "user_not_confirmed", err: &types.UserNotConfirmedException{}, want: cognito.ErrUserNotConfirmed},
 		{name: "not_authorized_confirmed", err: &types.NotAuthorizedException{Message: msg}, want: cognito.ErrAlreadyConfirm},
 		{name: "not_authorized", err: &types.NotAuthorizedException{Message: aws.String("bad")}, want: cognito.ErrNotAuthorized},
 		{name: "limit_exceeded", err: &types.LimitExceededException{}, want: cognito.ErrRateLimited},
@@ -84,6 +85,22 @@ func (f *fakeAPI) ResendConfirmationCode(_ context.Context, params *cip.ResendCo
 		return nil, f.resendErr
 	}
 	return &cip.ResendConfirmationCodeOutput{}, nil
+}
+
+func (f *fakeAPI) InitiateAuth(_ context.Context, params *cip.InitiateAuthInput, _ ...func(*cip.Options)) (*cip.InitiateAuthOutput, error) {
+	if f.signUpErr != nil {
+		return nil, f.signUpErr
+	}
+	_ = params
+	return &cip.InitiateAuthOutput{
+		AuthenticationResult: &types.AuthenticationResultType{
+			AccessToken:  aws.String("access"),
+			IdToken:      aws.String("id"),
+			RefreshToken: aws.String("refresh"),
+			ExpiresIn:    3600,
+			TokenType:    aws.String("Bearer"),
+		},
+	}, nil
 }
 
 func (f *fakeAPI) ForgotPassword(_ context.Context, params *cip.ForgotPasswordInput, _ ...func(*cip.Options)) (*cip.ForgotPasswordOutput, error) {

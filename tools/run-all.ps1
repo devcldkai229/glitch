@@ -98,7 +98,7 @@ foreach ($s in $started) {
   if ($up) {
     Write-Host ("  OK  {0,-14} :{1}" -f $s.Name, $s.Port) -ForegroundColor Green
   } else {
-    Write-Host ("  ..  {0,-14} :{1} (still starting — see {2})" -f $s.Name, $s.Port, $s.Log) -ForegroundColor DarkYellow
+    Write-Host ("  ..  {0,-14} :{1} (still starting - see {2})" -f $s.Name, $s.Port, $s.Log) -ForegroundColor DarkYellow
   }
 }
 

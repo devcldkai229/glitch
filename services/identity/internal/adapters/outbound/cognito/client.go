@@ -16,6 +16,7 @@ type API interface {
 	SignUp(ctx context.Context, params *cip.SignUpInput, optFns ...func(*cip.Options)) (*cip.SignUpOutput, error)
 	ConfirmSignUp(ctx context.Context, params *cip.ConfirmSignUpInput, optFns ...func(*cip.Options)) (*cip.ConfirmSignUpOutput, error)
 	ResendConfirmationCode(ctx context.Context, params *cip.ResendConfirmationCodeInput, optFns ...func(*cip.Options)) (*cip.ResendConfirmationCodeOutput, error)
+	InitiateAuth(ctx context.Context, params *cip.InitiateAuthInput, optFns ...func(*cip.Options)) (*cip.InitiateAuthOutput, error)
 	ForgotPassword(ctx context.Context, params *cip.ForgotPasswordInput, optFns ...func(*cip.Options)) (*cip.ForgotPasswordOutput, error)
 	ConfirmForgotPassword(ctx context.Context, params *cip.ConfirmForgotPasswordInput, optFns ...func(*cip.Options)) (*cip.ConfirmForgotPasswordOutput, error)
 }
@@ -95,6 +96,45 @@ func (c *Client) ResendConfirmationCode(ctx context.Context, email string) error
 		return MapAPIError(err)
 	}
 	return nil
+}
+
+// InitiatePasswordAuth performs USER_PASSWORD_AUTH (requires App Client ALLOW_USER_PASSWORD_AUTH).
+func (c *Client) InitiatePasswordAuth(ctx context.Context, email, password string) (ports.AuthTokens, error) {
+	out, err := c.api.InitiateAuth(ctx, &cip.InitiateAuthInput{
+		AuthFlow: types.AuthFlowTypeUserPasswordAuth,
+		ClientId: aws.String(c.clientID),
+		AuthParameters: map[string]string{
+			"USERNAME": email,
+			"PASSWORD": password,
+		},
+	})
+	if err != nil {
+		return ports.AuthTokens{}, MapAPIError(err)
+	}
+	if out.AuthenticationResult == nil {
+		return ports.AuthTokens{}, ErrUnavailable
+	}
+	ar := out.AuthenticationResult
+	tok := ports.AuthTokens{
+		ExpiresIn: ar.ExpiresIn,
+		TokenType: "Bearer",
+	}
+	if ar.AccessToken != nil {
+		tok.AccessToken = *ar.AccessToken
+	}
+	if ar.IdToken != nil {
+		tok.IDToken = *ar.IdToken
+	}
+	if ar.RefreshToken != nil {
+		tok.RefreshToken = *ar.RefreshToken
+	}
+	if ar.TokenType != nil && *ar.TokenType != "" {
+		tok.TokenType = *ar.TokenType
+	}
+	if tok.AccessToken == "" || tok.RefreshToken == "" {
+		return ports.AuthTokens{}, ErrUnavailable
+	}
+	return tok, nil
 }
 
 // ForgotPassword starts Cognito password reset (emails a code).
