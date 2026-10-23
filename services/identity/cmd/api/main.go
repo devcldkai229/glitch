@@ -16,6 +16,8 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/s3store"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
@@ -70,6 +72,8 @@ func main() {
 	registerH := &register.Handler{Pool: cognitoClient}
 	verifyH := &verifyemail.Handler{Pool: cognitoClient}
 	resendH := &resendverification.Handler{Pool: cognitoClient}
+	forgotH := &forgotpassword.Handler{Pool: cognitoClient}
+	confirmResetH := &confirmreset.Handler{Pool: cognitoClient}
 	updateH := &updateprofile.Handler{Repo: repo}
 	listTopicsH := &interests.ListTopicsHandler{Interests: interestRepo}
 	getInterestsH := &interests.GetHandler{Profiles: repo, Interests: interestRepo}
@@ -101,6 +105,8 @@ func main() {
 		Register:           registerH,
 		Verify:             verifyH,
 		Resend:             resendH,
+		ForgotPassword:     forgotH,
+		ConfirmReset:       confirmResetH,
 		UpdateProfile:      updateH,
 		ListTopics:         listTopicsH,
 		GetInterests:       getInterestsH,

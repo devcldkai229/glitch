@@ -86,6 +86,22 @@ func (f *fakeAPI) ResendConfirmationCode(_ context.Context, params *cip.ResendCo
 	return &cip.ResendConfirmationCodeOutput{}, nil
 }
 
+func (f *fakeAPI) ForgotPassword(_ context.Context, params *cip.ForgotPasswordInput, _ ...func(*cip.Options)) (*cip.ForgotPasswordOutput, error) {
+	if f.signUpErr != nil {
+		return nil, f.signUpErr
+	}
+	_ = params
+	return &cip.ForgotPasswordOutput{}, nil
+}
+
+func (f *fakeAPI) ConfirmForgotPassword(_ context.Context, params *cip.ConfirmForgotPasswordInput, _ ...func(*cip.Options)) (*cip.ConfirmForgotPasswordOutput, error) {
+	if f.confirmErr != nil {
+		return nil, f.confirmErr
+	}
+	_ = params
+	return &cip.ConfirmForgotPasswordOutput{}, nil
+}
+
 func TestClientSignUp_MapsResult(t *testing.T) {
 	t.Parallel()
 	api := &fakeAPI{

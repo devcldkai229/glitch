@@ -11,11 +11,13 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 )
 
-// API is the subset of Cognito Identity Provider used by Identity register/verify.
+// API is the subset of Cognito Identity Provider used by Identity register/verify/reset.
 type API interface {
 	SignUp(ctx context.Context, params *cip.SignUpInput, optFns ...func(*cip.Options)) (*cip.SignUpOutput, error)
 	ConfirmSignUp(ctx context.Context, params *cip.ConfirmSignUpInput, optFns ...func(*cip.Options)) (*cip.ConfirmSignUpOutput, error)
 	ResendConfirmationCode(ctx context.Context, params *cip.ResendConfirmationCodeInput, optFns ...func(*cip.Options)) (*cip.ResendConfirmationCodeOutput, error)
+	ForgotPassword(ctx context.Context, params *cip.ForgotPasswordInput, optFns ...func(*cip.Options)) (*cip.ForgotPasswordOutput, error)
+	ConfirmForgotPassword(ctx context.Context, params *cip.ConfirmForgotPasswordInput, optFns ...func(*cip.Options)) (*cip.ConfirmForgotPasswordOutput, error)
 }
 
 // Client implements ports.CognitoUserPool via the Cognito app client (no IAM user required).
@@ -88,6 +90,32 @@ func (c *Client) ResendConfirmationCode(ctx context.Context, email string) error
 	_, err := c.api.ResendConfirmationCode(ctx, &cip.ResendConfirmationCodeInput{
 		ClientId: aws.String(c.clientID),
 		Username: aws.String(email),
+	})
+	if err != nil {
+		return MapAPIError(err)
+	}
+	return nil
+}
+
+// ForgotPassword starts Cognito password reset (emails a code).
+func (c *Client) ForgotPassword(ctx context.Context, email string) error {
+	_, err := c.api.ForgotPassword(ctx, &cip.ForgotPasswordInput{
+		ClientId: aws.String(c.clientID),
+		Username: aws.String(email),
+	})
+	if err != nil {
+		return MapAPIError(err)
+	}
+	return nil
+}
+
+// ConfirmForgotPassword completes password reset with the emailed code.
+func (c *Client) ConfirmForgotPassword(ctx context.Context, email, code, newPassword string) error {
+	_, err := c.api.ConfirmForgotPassword(ctx, &cip.ConfirmForgotPasswordInput{
+		ClientId:         aws.String(c.clientID),
+		Username:         aws.String(email),
+		ConfirmationCode: aws.String(code),
+		Password:         aws.String(newPassword),
 	})
 	if err != nil {
 		return MapAPIError(err)

@@ -57,6 +57,10 @@ func (m *mockPool) ResendConfirmationCode(ctx context.Context, email string) err
 	}
 	return nil
 }
+func (m *mockPool) ForgotPassword(context.Context, string) error { return nil }
+func (m *mockPool) ConfirmForgotPassword(context.Context, string, string, string) error {
+	return nil
+}
 
 func testMux(pool ports.CognitoUserPool) http.Handler {
 	syncH := &syncprofile.Handler{Repo: nil}

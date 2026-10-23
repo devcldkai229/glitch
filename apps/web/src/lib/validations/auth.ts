@@ -18,6 +18,31 @@ export const registerFormSchema = z
 
 export type RegisterFormValues = z.infer<typeof registerFormSchema>;
 
+/** Sign-in validation only — do not reuse register password complexity. */
+export const loginFormSchema = z.object({
+  // Empty fields fail silently (labels are enough); only bad format gets copy.
+  email: z.string().superRefine((value, ctx) => {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      ctx.addIssue({ code: "custom", message: "" });
+      return;
+    }
+    if (!z.email().safeParse(trimmed).success) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Enter a valid email address",
+      });
+    }
+  }),
+  password: z.string().superRefine((value, ctx) => {
+    if (!value) {
+      ctx.addIssue({ code: "custom", message: "" });
+    }
+  }),
+});
+
+export type LoginFormValues = z.infer<typeof loginFormSchema>;
+
 export const otpSchema = z.object({
   code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code"),
 });

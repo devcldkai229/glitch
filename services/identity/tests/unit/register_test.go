@@ -53,6 +53,10 @@ func (s *stubPool) ResendConfirmationCode(ctx context.Context, email string) err
 	}
 	return nil
 }
+func (s *stubPool) ForgotPassword(context.Context, string) error { return nil }
+func (s *stubPool) ConfirmForgotPassword(context.Context, string, string, string) error {
+	return nil
+}
 
 type rejectV struct{}
 
