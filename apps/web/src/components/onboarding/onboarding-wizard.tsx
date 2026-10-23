@@ -20,28 +20,39 @@ export function OnboardingWizard() {
     <div
       className={cn(
         "relative min-h-svh bg-glitch-bg text-glitch-text",
-        isInterests ? "overflow-x-hidden" : "overflow-hidden",
+        isInterests ? "overflow-hidden" : "overflow-hidden",
       )}
     >
-      <div
-        className="pointer-events-none absolute inset-0 opacity-30"
-        aria-hidden
-      >
-        <div className="absolute top-0 right-0 h-72 w-72 translate-x-1/4 -translate-y-1/4 rounded-full bg-glitch-accent/10 blur-3xl" />
-      </div>
+      {!isInterests ? (
+        <div
+          className="pointer-events-none absolute inset-0 opacity-30"
+          aria-hidden
+        >
+          <div className="absolute top-0 right-0 h-72 w-72 translate-x-1/4 -translate-y-1/4 rounded-full bg-glitch-accent/10 blur-3xl" />
+        </div>
+      ) : (
+        <div
+          className="pointer-events-none absolute inset-0"
+          aria-hidden
+          style={{
+            background:
+              "radial-gradient(ellipse 80% 55% at 50% 42%, rgba(255,236,210,0.07) 0%, transparent 58%), linear-gradient(180deg, #0a0b0d 0%, #12151a 45%, #0a0b0d 100%)",
+          }}
+        />
+      )}
 
       <div
         className={cn(
           "relative z-10 mx-auto flex min-h-svh w-full flex-col",
           isInterests
-            ? "max-w-6xl px-4 py-5 sm:px-6 sm:py-6"
+            ? "h-svh max-w-[90rem] px-4 py-3 sm:px-6 sm:py-4 lg:px-8"
             : "max-w-5xl px-5 py-8 sm:px-8 sm:py-10",
         )}
       >
         <header
           className={cn(
-            "flex items-center justify-between gap-4",
-            isInterests ? "mb-3" : "mb-8",
+            "flex shrink-0 items-center justify-between gap-4",
+            isInterests ? "mb-1.5" : "mb-8",
           )}
         >
           <Link
@@ -50,9 +61,13 @@ export function OnboardingWizard() {
           >
             GLITCH
           </Link>
-          {!isInterests ? (
+          {isInterests ? (
+            <p className="font-sans text-[0.7rem] tracking-[0.14em] text-glitch-muted sm:text-xs">
+              02 / 03 — FIND YOUR INTERESTS
+            </p>
+          ) : (
             <p className="text-xs text-glitch-muted">UI preview</p>
-          ) : null}
+          )}
         </header>
 
         {!isInterests ? <OnboardingProgress current={currentStep} /> : null}

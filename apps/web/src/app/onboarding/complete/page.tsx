@@ -67,10 +67,10 @@ export default function OnboardingCompletePage() {
       )}
       <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
         <Link
-          href="/"
+          href="/app"
           className={cn(buttonVariants({ size: "lg" }), "h-11 px-5")}
         >
-          Back to home
+          Go to Home
         </Link>
         <Link
           href="/onboarding"
@@ -82,10 +82,6 @@ export default function OnboardingCompletePage() {
           Review onboarding
         </Link>
       </div>
-      <p className="mt-6 max-w-sm text-xs text-glitch-muted">
-        App home (/app) is not implemented yet — you&apos;ll land there once the
-        dashboard ships.
-      </p>
     </main>
   );
 }

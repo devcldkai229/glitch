@@ -7,6 +7,6 @@ export default withAuth({
 });
 
 export const config = {
-  // Include bare /onboarding (not only nested paths).
-  matcher: ["/onboarding", "/onboarding/:path*"],
+  // Protect onboarding pages only — never static files under /onboarding/*
+  matcher: ["/onboarding", "/onboarding/complete", "/onboarding/complete/:path*"],
 };

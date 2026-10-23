@@ -156,7 +156,7 @@ export function LoginForm() {
         return;
       }
       // Full navigation so middleware sees the new session cookie (chunked JWT).
-      const dest = result.onboardingCompleted ? "/" : "/onboarding";
+      const dest = result.onboardingCompleted ? "/app" : "/onboarding";
       window.location.assign(dest);
     } catch {
       setSubmitNote(loginFailureMessage("unavailable"));
