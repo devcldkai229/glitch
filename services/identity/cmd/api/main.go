@@ -20,8 +20,11 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
@@ -70,7 +73,10 @@ func main() {
 	repo := postgres.NewProfileRepo(db)
 	interestRepo := postgres.NewInterestRepo(db)
 	syncH := &syncprofile.Handler{Repo: repo}
-	getMeH := &getme.Handler{Sync: syncH}
+	getMeH := &getme.Handler{Repo: repo, Sync: syncH}
+	provisionH := &provision.Handler{Sync: syncH}
+	getProfileH := &getprofile.Handler{Repo: repo}
+	handleAvailH := &handleavailability.Handler{Repo: repo}
 	registerH := &register.Handler{Pool: cognitoClient}
 	verifyH := &verifyemail.Handler{Pool: cognitoClient}
 	resendH := &resendverification.Handler{Pool: cognitoClient}
@@ -112,8 +118,12 @@ func main() {
 
 	mux := httpapi.NewMux(httpapi.Deps{
 		Verifier:           verifier,
+		InternalKey:        cfg.InternalAPIKey,
 		GetMe:              getMeH,
 		Sync:               syncH,
+		Provision:          provisionH,
+		GetProfile:         getProfileH,
+		HandleAvailability: handleAvailH,
 		Register:           registerH,
 		Verify:             verifyH,
 		Resend:             resendH,

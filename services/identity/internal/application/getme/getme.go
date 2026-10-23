@@ -3,32 +3,57 @@ package getme
 import (
 	"context"
 	"errors"
+	"fmt"
 
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/userprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 )
 
-// Input is the verified principal for GetMe.
+// Input identifies the authenticated Cognito principal.
 type Input struct {
-	Issuer   string
-	Subject  string
-	Username string
+	Issuer  string
+	Subject string
 }
 
-// Handler returns the caller's profile, provisioning on first login.
+// Handler returns the caller's profile. Existing rows are read-only (no last_seen write);
+// missing rows are lazily provisioned once via Sync.
 type Handler struct {
+	Repo ports.ProfileRepository
 	Sync *syncprofile.Handler
 }
 
-// Handle loads (or lazily syncs) the profile for the principal.
+// Handle loads the projected profile or provisions on first miss.
 func (h *Handler) Handle(ctx context.Context, in Input) (userprofile.Profile, error) {
-	if h.Sync == nil {
-		return userprofile.Profile{}, errors.New("getme: sync handler required")
+	if in.Issuer == "" || in.Subject == "" {
+		return userprofile.Profile{}, fmt.Errorf("getme: issuer and subject required")
 	}
-	// Lazy sync: upsert then return (creates on first login, refreshes last_seen).
+	p, err := h.Repo.FindByOIDCProjected(ctx, in.Issuer, in.Subject)
+	if err == nil {
+		if blocked(p.Status) {
+			return userprofile.Profile{}, syncprofile.ErrForbidden
+		}
+		return p, nil
+	}
+	if !errors.Is(err, postgres.ErrNotFound) {
+		return userprofile.Profile{}, err
+	}
+	if h.Sync == nil {
+		return userprofile.Profile{}, postgres.ErrNotFound
+	}
 	return h.Sync.Handle(ctx, syncprofile.Input{
-		Issuer:   in.Issuer,
-		Subject:  in.Subject,
-		Username: in.Username,
+		Issuer:  in.Issuer,
+		Subject: in.Subject,
 	})
+}
+
+func blocked(s userprofile.UserStatus) bool {
+	switch s {
+	case userprofile.UserStatusSuspended, userprofile.UserStatusDeactivated,
+		userprofile.UserStatusDeletionPending, userprofile.UserStatusDeleted:
+		return true
+	default:
+		return false
+	}
 }

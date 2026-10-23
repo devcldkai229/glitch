@@ -8,8 +8,11 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
@@ -21,8 +24,12 @@ import (
 // Deps wires Identity HTTP handlers.
 type Deps struct {
 	Verifier           auth.Verifier
+	InternalKey        string
 	GetMe              *getme.Handler
 	Sync               *syncprofile.Handler
+	Provision          *provision.Handler
+	GetProfile         *getprofile.Handler
+	HandleAvailability *handleavailability.Handler
 	Register           *register.Handler
 	Verify             *verifyemail.Handler
 	Resend             *resendverification.Handler
@@ -51,10 +58,16 @@ func NewMux(deps Deps) http.Handler {
 	mux.HandleFunc("POST /auth/forgot-password", handleForgotPassword(deps.ForgotPassword))
 	mux.HandleFunc("POST /auth/confirm-password-reset", handleConfirmPasswordReset(deps.ConfirmReset))
 
+	internalMW := RequireInternalKey(deps.InternalKey)
+	mux.Handle("POST /internal/users/provision", internalMW(http.HandlerFunc(handleProvision(deps.Provision))))
+
 	authMW := RequireAccessToken(deps.Verifier)
 	mux.Handle("GET /me", authMW(http.HandlerFunc(handleGetMe(deps.GetMe))))
 	mux.Handle("POST /me/sync", authMW(http.HandlerFunc(handleSyncMe(deps.Sync))))
 	mux.Handle("PATCH /me", authMW(http.HandlerFunc(handlePatchMe(deps.UpdateProfile))))
+	mux.Handle("GET /users/handle-availability", authMW(http.HandlerFunc(handleHandleAvailability(deps.HandleAvailability))))
+	mux.Handle("GET /users/by-handle/{handle}", authMW(http.HandlerFunc(handleGetByHandle(deps.GetProfile))))
+	mux.Handle("GET /users/{id}", authMW(http.HandlerFunc(handleGetByID(deps.GetProfile))))
 	mux.Handle("GET /onboarding/topics", authMW(http.HandlerFunc(handleListTopics(deps.ListTopics))))
 	mux.Handle("GET /me/interests", authMW(http.HandlerFunc(handleGetInterests(deps.GetInterests))))
 	mux.Handle("PUT /me/interests", authMW(http.HandlerFunc(handlePutInterests(deps.PutInterests))))

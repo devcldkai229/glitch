@@ -16,6 +16,13 @@ http:
       service: identity
       middlewares: [identity-public]
       priority: 100
+    # Service-to-service provision (X-Glitch-Internal-Key; no ForwardAuth)
+    identity-internal:
+      rule: Host(`api.localhost`) && PathPrefix(`/identity/internal`)
+      entryPoints: [web]
+      service: identity
+      middlewares: [identity-public]
+      priority: 100
     community-health:
       rule: Host(`api.localhost`) && PathPrefix(`/community/health`)
       entryPoints: [web]

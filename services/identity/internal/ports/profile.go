@@ -9,10 +9,19 @@ import (
 
 // ProfileRepository loads and persists user profiles.
 type ProfileRepository interface {
+	// Full-row reads for write paths (version / OIDC fields required).
 	FindByOIDC(ctx context.Context, issuer, subject string) (userprofile.Profile, error)
 	FindByID(ctx context.Context, id uuid.UUID) (userprofile.Profile, error)
+
+	// Narrow projections for hot-path reads (index predicates + response columns only).
+	FindByOIDCProjected(ctx context.Context, issuer, subject string) (userprofile.Profile, error)
+	FindByIDProjected(ctx context.Context, id uuid.UUID) (userprofile.Profile, error)
+	FindByHandleNormalized(ctx context.Context, handleNormalized string) (userprofile.Profile, error)
+
 	Create(ctx context.Context, p userprofile.Profile) error
 	Update(ctx context.Context, p userprofile.Profile) error
+
+	// HandleExists uses EXISTS/LIMIT 1 against the partial unique handle index.
 	HandleExists(ctx context.Context, handleNormalized string) (bool, error)
 	HandleExistsExcept(ctx context.Context, handleNormalized string, exceptUserID uuid.UUID) (bool, error)
 }

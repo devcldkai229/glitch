@@ -9,11 +9,15 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/userprofile"
+	"github.com/google/uuid"
 )
 
 type meResponse struct {
@@ -76,6 +80,9 @@ func handleSyncMe(h *syncprofile.Handler) http.HandlerFunc {
 type patchMeRequest struct {
 	DisplayName *string `json:"display_name"`
 	Handle      *string `json:"handle"`
+	Bio         *string `json:"bio"`
+	Locale      *string `json:"locale"`
+	Timezone    *string `json:"timezone"`
 	AvatarKind  *string `json:"avatar_kind"`
 	AvatarStyle *string `json:"avatar_style"`
 	AvatarSeed  *string `json:"avatar_seed"`
@@ -98,9 +105,102 @@ func handlePatchMe(h *updateprofile.Handler) http.HandlerFunc {
 			Subject:     p.Subject,
 			DisplayName: req.DisplayName,
 			Handle:      req.Handle,
+			Bio:         req.Bio,
+			Locale:      req.Locale,
+			Timezone:    req.Timezone,
 			AvatarKind:  req.AvatarKind,
 			AvatarStyle: req.AvatarStyle,
 			AvatarSeed:  req.AvatarSeed,
+		})
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toMeResponse(profile))
+	}
+}
+
+func handleHandleAvailability(h *handleavailability.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		available, err := h.Handle(r.Context(), r.URL.Query().Get("handle"))
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"available": available})
+	}
+}
+
+func handleGetByID(h *getprofile.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		p, ok := auth.PrincipalFrom(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing principal")
+			return
+		}
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid user id")
+			return
+		}
+		profile, err := h.ByID(r.Context(), getprofile.Viewer{Issuer: p.Issuer, Subject: p.Subject}, id)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toMeResponse(profile))
+	}
+}
+
+func handleGetByHandle(h *getprofile.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		p, ok := auth.PrincipalFrom(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing principal")
+			return
+		}
+		profile, err := h.ByHandle(r.Context(), getprofile.Viewer{Issuer: p.Issuer, Subject: p.Subject}, r.PathValue("handle"))
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toMeResponse(profile))
+	}
+}
+
+type provisionRequest struct {
+	OIDCIssuer      string `json:"oidc_issuer"`
+	OIDCSubject     string `json:"oidc_subject"`
+	PreferredHandle string `json:"preferred_handle"`
+}
+
+func handleProvision(h *provision.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		var req provisionRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+			return
+		}
+		profile, err := h.Handle(r.Context(), provision.Input{
+			OIDCIssuer:      req.OIDCIssuer,
+			OIDCSubject:     req.OIDCSubject,
+			PreferredHandle: req.PreferredHandle,
 		})
 		if err != nil {
 			writeAppError(w, err)
@@ -303,26 +403,32 @@ func handleAvatarAccess(h *avatar.AccessHandler) http.HandlerFunc {
 func writeAppError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, syncprofile.ErrForbidden),
+		errors.Is(err, provision.ErrForbidden),
 		errors.Is(err, updateprofile.ErrForbidden),
 		errors.Is(err, interests.ErrForbidden),
 		errors.Is(err, completeonboarding.ErrForbidden),
 		errors.Is(err, avatar.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", "account is not allowed to access this resource")
-	case errors.Is(err, syncprofile.ErrConflict):
+	case errors.Is(err, syncprofile.ErrConflict),
+		errors.Is(err, provision.ErrConflict):
 		writeError(w, http.StatusConflict, "conflict", "could not allocate unique handle")
 	case errors.Is(err, updateprofile.ErrHandleTaken):
 		writeError(w, http.StatusConflict, "handle_taken", "username is already taken")
 	case errors.Is(err, updateprofile.ErrInvalidInput),
 		errors.Is(err, interests.ErrInvalidInput),
 		errors.Is(err, avatar.ErrInvalidInput),
-		errors.Is(err, completeonboarding.ErrIncomplete):
+		errors.Is(err, completeonboarding.ErrIncomplete),
+		errors.Is(err, handleavailability.ErrInvalidInput),
+		errors.Is(err, getprofile.ErrInvalidInput),
+		errors.Is(err, provision.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request")
 	case errors.Is(err, interests.ErrUnknownTopic):
 		writeError(w, http.StatusBadRequest, "unknown_topic", "one or more topic keys are not supported")
 	case errors.Is(err, updateprofile.ErrNotFound),
 		errors.Is(err, interests.ErrNotFound),
 		errors.Is(err, completeonboarding.ErrNotFound),
-		errors.Is(err, avatar.ErrNotFound):
+		errors.Is(err, avatar.ErrNotFound),
+		errors.Is(err, getprofile.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "resource not found")
 	case errors.Is(err, avatar.ErrObjectMissing):
 		writeError(w, http.StatusBadRequest, "object_missing", "uploaded object not found")

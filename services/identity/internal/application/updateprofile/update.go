@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/userprofile"
@@ -20,12 +19,15 @@ var (
 	ErrForbidden    = errors.New("updateprofile: forbidden")
 )
 
-// Input updates display name, handle, and/or DiceBear avatar.
+// Input updates display name, handle, bio/locale/timezone, and/or DiceBear avatar.
 type Input struct {
 	Issuer      string
 	Subject     string
 	DisplayName *string
 	Handle      *string
+	Bio         *string
+	Locale      *string
+	Timezone    *string
 	AvatarKind  *string // NONE | DICEBEAR (OBJECT via avatar complete only)
 	AvatarStyle *string
 	AvatarSeed  *string
@@ -70,7 +72,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (userprofile.Profile, er
 		changed = true
 	}
 	if in.Handle != nil {
-		handle, norm, ok := normalizeHandle(*in.Handle)
+		handle, norm, ok := userprofile.NormalizeHandle(*in.Handle)
 		if !ok {
 			return userprofile.Profile{}, ErrInvalidInput
 		}
@@ -83,6 +85,40 @@ func (h *Handler) Handle(ctx context.Context, in Input) (userprofile.Profile, er
 		}
 		p.Handle = handle
 		p.HandleNormalized = norm
+		changed = true
+	}
+	if in.Bio != nil {
+		bio := strings.TrimSpace(*in.Bio)
+		if len(bio) > 500 {
+			return userprofile.Profile{}, ErrInvalidInput
+		}
+		if bio == "" {
+			p.Bio = nil
+		} else {
+			p.Bio = &bio
+		}
+		changed = true
+	}
+	if in.Locale != nil {
+		loc := strings.TrimSpace(*in.Locale)
+		if loc == "" {
+			p.Locale = nil
+		} else if len(loc) > 16 {
+			return userprofile.Profile{}, ErrInvalidInput
+		} else {
+			p.Locale = &loc
+		}
+		changed = true
+	}
+	if in.Timezone != nil {
+		tz := strings.TrimSpace(*in.Timezone)
+		if tz == "" {
+			p.Timezone = nil
+		} else if len(tz) > 64 {
+			return userprofile.Profile{}, ErrInvalidInput
+		} else {
+			p.Timezone = &tz
+		}
 		changed = true
 	}
 	if in.AvatarKind != nil {
@@ -126,24 +162,4 @@ func (h *Handler) Handle(ctx context.Context, in Input) (userprofile.Profile, er
 		return userprofile.Profile{}, fmt.Errorf("updateprofile: %w", err)
 	}
 	return p, nil
-}
-
-func normalizeHandle(raw string) (handle, normalized string, ok bool) {
-	s := strings.TrimSpace(raw)
-	if len(s) < 3 || len(s) > 32 {
-		return "", "", false
-	}
-	var b strings.Builder
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
-			b.WriteRune(unicode.ToLower(r))
-			continue
-		}
-		return "", "", false
-	}
-	normalized = b.String()
-	if normalized == "" {
-		return "", "", false
-	}
-	return normalized, normalized, true
 }

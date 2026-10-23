@@ -31,6 +31,9 @@ type Config struct {
 	// Resend transactional email (temp password after forgot-password confirm).
 	ResendAPIKey    string
 	ResendFromEmail string
+
+	// Shared secret for POST /internal/* (service-to-service). Empty disables those routes.
+	InternalAPIKey string
 }
 
 // Load reads configuration from the environment. Cognito JWKS settings are required.
@@ -74,6 +77,7 @@ func Load(defaultPort string) (Config, error) {
 		S3PresignTTL:      s3TTL,
 		ResendAPIKey:      strings.TrimSpace(os.Getenv("RESEND_API_KEY")),
 		ResendFromEmail:   strings.TrimSpace(os.Getenv("RESEND_FROM_EMAIL")),
+		InternalAPIKey:    strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_API_KEY")),
 	}
 
 	if cfg.DatabaseURL == "" {

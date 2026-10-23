@@ -15,10 +15,11 @@ import (
 )
 
 type memRepo struct {
-	mu       sync.Mutex
-	byOIDC   map[string]userprofile.Profile
-	handles  map[string]struct{}
-	failNext error
+	mu          sync.Mutex
+	byOIDC      map[string]userprofile.Profile
+	handles     map[string]struct{}
+	failNext    error
+	updateCalls int
 }
 
 func newMemRepo() *memRepo {
@@ -40,11 +41,30 @@ func (m *memRepo) FindByOIDC(_ context.Context, issuer, subject string) (userpro
 	return p, nil
 }
 
+func (m *memRepo) FindByOIDCProjected(ctx context.Context, issuer, subject string) (userprofile.Profile, error) {
+	return m.FindByOIDC(ctx, issuer, subject)
+}
+
 func (m *memRepo) FindByID(_ context.Context, id uuid.UUID) (userprofile.Profile, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, p := range m.byOIDC {
 		if p.ID == id {
+			return p, nil
+		}
+	}
+	return userprofile.Profile{}, postgres.ErrNotFound
+}
+
+func (m *memRepo) FindByIDProjected(ctx context.Context, id uuid.UUID) (userprofile.Profile, error) {
+	return m.FindByID(ctx, id)
+}
+
+func (m *memRepo) FindByHandleNormalized(_ context.Context, handleNormalized string) (userprofile.Profile, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, p := range m.byOIDC {
+		if p.HandleNormalized == handleNormalized && p.DeletedAt == nil {
 			return p, nil
 		}
 	}
@@ -67,7 +87,9 @@ func (m *memRepo) Create(_ context.Context, p userprofile.Profile) error {
 func (m *memRepo) Update(_ context.Context, p userprofile.Profile) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.updateCalls++
 	m.byOIDC[key(p.OIDCIssuer, p.OIDCSubject)] = p
+	m.handles[p.HandleNormalized] = struct{}{}
 	return nil
 }
 
@@ -138,7 +160,7 @@ func TestSyncProfile_SuspendedForbidden(t *testing.T) {
 func TestGetMe_LazySync(t *testing.T) {
 	repo := newMemRepo()
 	syncH := &syncprofile.Handler{Repo: repo}
-	getMe := &getme.Handler{Sync: syncH}
+	getMe := &getme.Handler{Repo: repo, Sync: syncH}
 	p, err := getMe.Handle(context.Background(), getme.Input{
 		Issuer: "https://cognito-idp.ap-southeast-1.amazonaws.com/pool", Subject: "new-user",
 	})
@@ -147,5 +169,48 @@ func TestGetMe_LazySync(t *testing.T) {
 	}
 	if p.OIDCSubject != "new-user" {
 		t.Fatalf("subject=%s", p.OIDCSubject)
+	}
+}
+
+func TestGetMe_ExistingDoesNotUpdate(t *testing.T) {
+	repo := newMemRepo()
+	fixed := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
+	id := uuid.Must(uuid.NewV7())
+	repo.byOIDC[key("iss", "sub")] = userprofile.Profile{
+		ID: id, OIDCIssuer: "iss", OIDCSubject: "sub",
+		Handle: "alice", HandleNormalized: "alice", DisplayName: "Alice",
+		Status: userprofile.UserStatusActive, ProfileVisibility: userprofile.VisibilityPublic,
+		CreatedAt: fixed, UpdatedAt: fixed, Version: 3,
+	}
+	syncH := &syncprofile.Handler{Repo: repo, Now: func() time.Time { return fixed.Add(time.Hour) }}
+	getMe := &getme.Handler{Repo: repo, Sync: syncH}
+
+	p, err := getMe.Handle(context.Background(), getme.Input{Issuer: "iss", Subject: "sub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Version != 3 {
+		t.Fatalf("version=%d want 3 (no last_seen bump)", p.Version)
+	}
+	if repo.updateCalls != 0 {
+		t.Fatalf("Update called %d times; GET /me must be read-only for existing rows", repo.updateCalls)
+	}
+}
+
+func TestGetMe_SuspendedForbidden(t *testing.T) {
+	repo := newMemRepo()
+	id := uuid.Must(uuid.NewV7())
+	repo.byOIDC[key("iss", "sub")] = userprofile.Profile{
+		ID: id, OIDCIssuer: "iss", OIDCSubject: "sub",
+		Handle: "u", HandleNormalized: "u", DisplayName: "u",
+		Status: userprofile.UserStatusSuspended, Version: 1,
+	}
+	getMe := &getme.Handler{Repo: repo, Sync: &syncprofile.Handler{Repo: repo}}
+	_, err := getMe.Handle(context.Background(), getme.Input{Issuer: "iss", Subject: "sub"})
+	if !errors.Is(err, syncprofile.ErrForbidden) {
+		t.Fatalf("err=%v", err)
+	}
+	if repo.updateCalls != 0 {
+		t.Fatalf("Update called on forbidden getme")
 	}
 }

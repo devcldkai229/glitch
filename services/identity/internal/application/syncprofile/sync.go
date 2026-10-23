@@ -24,9 +24,10 @@ var (
 
 // Input is the verified OIDC principal (and optional Cognito username hint).
 type Input struct {
-	Issuer   string
-	Subject  string
-	Username string // optional cognito:username / preferred_username
+	Issuer          string
+	Subject         string
+	Username        string // optional cognito:username / preferred_username
+	PreferredHandle string // optional preferred handle for first-time provision
 }
 
 // Handler upserts a user profile for the Cognito principal.
@@ -99,6 +100,18 @@ func (h *Handler) Handle(ctx context.Context, in Input) (userprofile.Profile, er
 }
 
 func (h *Handler) allocateHandle(ctx context.Context, in Input) (string, string, error) {
+	if pref := strings.TrimSpace(in.PreferredHandle); pref != "" {
+		handle, norm, ok := userprofile.NormalizeHandle(pref)
+		if ok {
+			exists, err := h.Repo.HandleExists(ctx, norm)
+			if err != nil {
+				return "", "", err
+			}
+			if !exists {
+				return handle, norm, nil
+			}
+		}
+	}
 	base := deriveHandleBase(in.Username, in.Subject)
 	for attempt := 0; attempt < 8; attempt++ {
 		candidate := base

@@ -24,7 +24,15 @@ func NewProfileRepo(db *DB) *ProfileRepo {
 	return &ProfileRepo{db: db}
 }
 
-// FindByOIDC loads a profile by Cognito issuer+subject.
+// Columns returned by projected lookups — matches public profile /me DTO fields.
+const profileProjectedColumns = `
+	id, handle, handle_normalized, display_name, bio,
+	avatar_kind, avatar_style, avatar_seed, avatar_object_key,
+	locale, timezone, status, profile_visibility,
+	onboarding_completed_at, last_seen_at, created_at, updated_at
+`
+
+// FindByOIDC loads a full profile row by Cognito issuer+subject (UNIQUE index).
 func (r *ProfileRepo) FindByOIDC(ctx context.Context, issuer, subject string) (userprofile.Profile, error) {
 	var m models.UserProfile
 	err := r.db.Gorm.WithContext(ctx).
@@ -39,7 +47,23 @@ func (r *ProfileRepo) FindByOIDC(ctx context.Context, issuer, subject string) (u
 	return ProfileFromModel(m), nil
 }
 
-// FindByID loads a profile by GLITCH user id.
+// FindByOIDCProjected loads response columns only via UNIQUE (oidc_issuer, oidc_subject).
+func (r *ProfileRepo) FindByOIDCProjected(ctx context.Context, issuer, subject string) (userprofile.Profile, error) {
+	var m models.UserProfile
+	err := r.db.Gorm.WithContext(ctx).
+		Select(profileProjectedColumns).
+		Where("oidc_issuer = ? AND oidc_subject = ?", issuer, subject).
+		First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return userprofile.Profile{}, ErrNotFound
+	}
+	if err != nil {
+		return userprofile.Profile{}, fmt.Errorf("postgres: find by oidc projected: %w", err)
+	}
+	return ProfileFromModel(m), nil
+}
+
+// FindByID loads a full profile by primary key.
 func (r *ProfileRepo) FindByID(ctx context.Context, id uuid.UUID) (userprofile.Profile, error) {
 	var m models.UserProfile
 	err := r.db.Gorm.WithContext(ctx).Where("id = ?", id).First(&m).Error
@@ -48,6 +72,38 @@ func (r *ProfileRepo) FindByID(ctx context.Context, id uuid.UUID) (userprofile.P
 	}
 	if err != nil {
 		return userprofile.Profile{}, fmt.Errorf("postgres: find by id: %w", err)
+	}
+	return ProfileFromModel(m), nil
+}
+
+// FindByIDProjected loads response columns by primary key.
+func (r *ProfileRepo) FindByIDProjected(ctx context.Context, id uuid.UUID) (userprofile.Profile, error) {
+	var m models.UserProfile
+	err := r.db.Gorm.WithContext(ctx).
+		Select(profileProjectedColumns).
+		Where("id = ?", id).
+		First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return userprofile.Profile{}, ErrNotFound
+	}
+	if err != nil {
+		return userprofile.Profile{}, fmt.Errorf("postgres: find by id projected: %w", err)
+	}
+	return ProfileFromModel(m), nil
+}
+
+// FindByHandleNormalized looks up an active profile via the partial unique index.
+func (r *ProfileRepo) FindByHandleNormalized(ctx context.Context, handleNormalized string) (userprofile.Profile, error) {
+	var m models.UserProfile
+	err := r.db.Gorm.WithContext(ctx).
+		Select(profileProjectedColumns).
+		Where("handle_normalized = ? AND deleted_at IS NULL", handleNormalized).
+		First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return userprofile.Profile{}, ErrNotFound
+	}
+	if err != nil {
+		return userprofile.Profile{}, fmt.Errorf("postgres: find by handle: %w", err)
 	}
 	return ProfileFromModel(m), nil
 }
@@ -70,26 +126,30 @@ func (r *ProfileRepo) Update(ctx context.Context, p userprofile.Profile) error {
 	return nil
 }
 
-// HandleExists reports whether an active handle_normalized is taken.
+// HandleExists reports whether an active handle_normalized is taken (EXISTS / LIMIT 1).
 func (r *ProfileRepo) HandleExists(ctx context.Context, handleNormalized string) (bool, error) {
-	var count int64
-	err := r.db.Gorm.WithContext(ctx).Model(&models.UserProfile{}).
-		Where("handle_normalized = ? AND deleted_at IS NULL", handleNormalized).
-		Count(&count).Error
+	var one int
+	err := r.db.Gorm.WithContext(ctx).
+		Raw(
+			`SELECT 1 FROM identity.user_profiles WHERE handle_normalized = ? AND deleted_at IS NULL LIMIT 1`,
+			handleNormalized,
+		).Scan(&one).Error
 	if err != nil {
 		return false, fmt.Errorf("postgres: handle exists: %w", err)
 	}
-	return count > 0, nil
+	return one == 1, nil
 }
 
 // HandleExistsExcept reports whether handle is taken by another active user.
 func (r *ProfileRepo) HandleExistsExcept(ctx context.Context, handleNormalized string, exceptUserID uuid.UUID) (bool, error) {
-	var count int64
-	err := r.db.Gorm.WithContext(ctx).Model(&models.UserProfile{}).
-		Where("handle_normalized = ? AND deleted_at IS NULL AND id <> ?", handleNormalized, exceptUserID).
-		Count(&count).Error
+	var one int
+	err := r.db.Gorm.WithContext(ctx).
+		Raw(
+			`SELECT 1 FROM identity.user_profiles WHERE handle_normalized = ? AND deleted_at IS NULL AND id <> ? LIMIT 1`,
+			handleNormalized, exceptUserID,
+		).Scan(&one).Error
 	if err != nil {
 		return false, fmt.Errorf("postgres: handle exists except: %w", err)
 	}
-	return count > 0, nil
+	return one == 1, nil
 }

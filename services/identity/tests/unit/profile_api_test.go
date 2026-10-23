@@ -1,0 +1,302 @@
+package unit_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/domain/userprofile"
+	"github.com/google/uuid"
+)
+
+func TestNormalizeHandle(t *testing.T) {
+	t.Parallel()
+	h, n, ok := userprofile.NormalizeHandle("Alice_01")
+	if !ok || h != "alice_01" || n != "alice_01" {
+		t.Fatalf("got %q %q %v", h, n, ok)
+	}
+	if _, _, ok := userprofile.NormalizeHandle("ab"); ok {
+		t.Fatal("short handle should fail")
+	}
+	if _, _, ok := userprofile.NormalizeHandle("bad-handle"); ok {
+		t.Fatal("hyphen should fail")
+	}
+}
+
+func TestHandleAvailability(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	putProfile(repo, "sub-1", "alice")
+	h := &handleavailability.Handler{Repo: repo}
+
+	ok, err := h.Handle(context.Background(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok {
+		t.Fatal("alice should be taken")
+	}
+	ok, err = h.Handle(context.Background(), "Alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok {
+		t.Fatal("case-folded Alice should be taken")
+	}
+	ok, err = h.Handle(context.Background(), "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		t.Fatal("bob should be available")
+	}
+	if _, err := h.Handle(context.Background(), "x"); err == nil {
+		t.Fatal("expected invalid handle")
+	}
+}
+
+func TestHandleAvailability_SoftDeletedFreesHandle(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	alice := putProfile(repo, "sub-1", "alice")
+	now := alice.UpdatedAt
+	alice.DeletedAt = &now
+	_ = repo.Update(context.Background(), alice)
+
+	h := &handleavailability.Handler{Repo: repo}
+	ok, err := h.Handle(context.Background(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		t.Fatal("soft-deleted handle should be available again")
+	}
+}
+
+func TestGetProfile_VisibilityPrivate(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	owner := putProfile(repo, "sub-1", "alice")
+	owner.ProfileVisibility = userprofile.VisibilityPrivate
+	_ = repo.Update(context.Background(), owner)
+	putProfile(repo, "other", "bob")
+
+	h := &getprofile.Handler{Repo: repo}
+	viewerOther := getprofile.Viewer{Issuer: "https://cognito-idp.example.com/pool", Subject: "other"}
+	_, err := h.ByID(context.Background(), viewerOther, owner.ID)
+	if err != getprofile.ErrNotFound {
+		t.Fatalf("private to other: err=%v", err)
+	}
+
+	viewerOwner := getprofile.Viewer{Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1"}
+	p, err := h.ByHandle(context.Background(), viewerOwner, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ID != owner.ID {
+		t.Fatalf("id=%s", p.ID)
+	}
+}
+
+func TestGetProfile_PublicByHandle(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	alice := putProfile(repo, "sub-1", "alice")
+	h := &getprofile.Handler{Repo: repo}
+	p, err := h.ByHandle(context.Background(), getprofile.Viewer{Issuer: "iss", Subject: "stranger"}, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ID != alice.ID {
+		t.Fatalf("id=%s", p.ID)
+	}
+}
+
+func TestGetProfile_UnlistedVisibleToStranger(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	alice := putProfile(repo, "sub-1", "alice")
+	alice.ProfileVisibility = userprofile.VisibilityUnlisted
+	_ = repo.Update(context.Background(), alice)
+
+	h := &getprofile.Handler{Repo: repo}
+	viewer := getprofile.Viewer{Issuer: "iss", Subject: "stranger"}
+	p, err := h.ByHandle(context.Background(), viewer, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ID != alice.ID {
+		t.Fatalf("id=%s", p.ID)
+	}
+	p, err = h.ByID(context.Background(), viewer, alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ID != alice.ID {
+		t.Fatalf("by-id id=%s", p.ID)
+	}
+}
+
+func TestGetProfile_PublicByID(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	alice := putProfile(repo, "sub-1", "alice")
+	h := &getprofile.Handler{Repo: repo}
+	p, err := h.ByID(context.Background(), getprofile.Viewer{Issuer: "iss", Subject: "stranger"}, alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ID != alice.ID {
+		t.Fatalf("id=%s", p.ID)
+	}
+}
+
+func TestGetProfile_SuspendedAndDeletedHidden(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	h := &getprofile.Handler{Repo: repo}
+	viewer := getprofile.Viewer{Issuer: "iss", Subject: "stranger"}
+
+	suspended := putProfile(repo, "sub-sus", "suspended_user")
+	suspended.Status = userprofile.UserStatusSuspended
+	_ = repo.Update(context.Background(), suspended)
+	if _, err := h.ByID(context.Background(), viewer, suspended.ID); err != getprofile.ErrNotFound {
+		t.Fatalf("suspended: err=%v", err)
+	}
+
+	deleted := putProfile(repo, "sub-del", "deleted_user")
+	now := deleted.UpdatedAt
+	deleted.DeletedAt = &now
+	_ = repo.Update(context.Background(), deleted)
+	if _, err := h.ByHandle(context.Background(), viewer, "deleted_user"); err != getprofile.ErrNotFound {
+		t.Fatalf("soft-deleted by-handle: err=%v", err)
+	}
+	if _, err := h.ByID(context.Background(), viewer, deleted.ID); err != getprofile.ErrNotFound {
+		t.Fatalf("soft-deleted by-id: err=%v", err)
+	}
+}
+
+func TestHTTP_GetUserPrivateVisibility(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	owner := putProfile(repo, "sub-1", "alice")
+	owner.ProfileVisibility = userprofile.VisibilityPrivate
+	_ = repo.Update(context.Background(), owner)
+	other := putProfile(repo, "other", "bob")
+	other.ProfileVisibility = userprofile.VisibilityPrivate
+	_ = repo.Update(context.Background(), other)
+	ir := &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}, byUser: map[uuid.UUID][]userprofile.TopicInterest{}}
+	mux := onboardingMux(repo, ir)
+
+	// okVerifier is sub-1 (owner of alice); private bob → 404
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/users/"+other.ID.String(), nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("private other status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	// owner can read own private profile
+	rr = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/users/"+owner.ID.String(), nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("owner private status=%d body=%s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestProvision_Idempotent(t *testing.T) {
+	t.Parallel()
+	repo := newMemRepo()
+	syncH := &syncprofile.Handler{Repo: repo}
+	h := &provision.Handler{Sync: syncH}
+
+	p1, err := h.Handle(context.Background(), provision.Input{
+		OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: "sub-x", PreferredHandle: "preferred",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p1.HandleNormalized != "preferred" {
+		t.Fatalf("handle=%s", p1.HandleNormalized)
+	}
+	p2, err := h.Handle(context.Background(), provision.Input{
+		OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: "sub-x",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p1.ID != p2.ID {
+		t.Fatalf("id changed")
+	}
+}
+
+func TestHTTP_HandleAvailabilityAndProvision(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	putProfile(repo, "sub-1", "alice")
+	ir := &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}, byUser: map[uuid.UUID][]userprofile.TopicInterest{}}
+	mux := onboardingMux(repo, ir)
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/users/handle-availability?handle=alice", nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var avail map[string]any
+	_ = json.Unmarshal(rr.Body.Bytes(), &avail)
+	if avail["available"] != false {
+		t.Fatalf("body=%v", avail)
+	}
+
+	rr = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/internal/users/provision", strings.NewReader(
+		`{"oidc_issuer":"https://cognito-idp.example.com/pool","oidc_subject":"sub-new","preferred_handle":"charlie"}`,
+	))
+	req.Header.Set("X-Glitch-Internal-Key", "test-internal-key")
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("provision status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	rr = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/users/by-handle/charlie", nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("by-handle status=%d body=%s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestHTTP_PatchMeBioLocaleTimezone(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	putProfile(repo, "sub-1", "alice")
+	ir := &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}, byUser: map[uuid.UUID][]userprofile.TopicInterest{}}
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPatch, "/me", strings.NewReader(
+		`{"bio":"hello","locale":"en-US","timezone":"Asia/Ho_Chi_Minh"}`,
+	))
+	req.Header.Set("Authorization", "Bearer tok")
+	onboardingMux(repo, ir).ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var body map[string]any
+	_ = json.Unmarshal(rr.Body.Bytes(), &body)
+	if body["bio"] != "hello" || body["locale"] != "en-US" || body["timezone"] != "Asia/Ho_Chi_Minh" {
+		t.Fatalf("body=%v", body)
+	}
+}

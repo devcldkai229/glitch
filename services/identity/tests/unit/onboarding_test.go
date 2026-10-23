@@ -14,7 +14,10 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/s3store"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
@@ -39,7 +42,26 @@ func (m *memProfileRepo) FindByOIDC(_ context.Context, issuer, subject string) (
 	}
 	return p, nil
 }
-func (m *memProfileRepo) FindByID(context.Context, uuid.UUID) (userprofile.Profile, error) {
+func (m *memProfileRepo) FindByOIDCProjected(ctx context.Context, issuer, subject string) (userprofile.Profile, error) {
+	return m.FindByOIDC(ctx, issuer, subject)
+}
+func (m *memProfileRepo) FindByID(_ context.Context, id uuid.UUID) (userprofile.Profile, error) {
+	for _, p := range m.byOIDC {
+		if p.ID == id {
+			return p, nil
+		}
+	}
+	return userprofile.Profile{}, postgres.ErrNotFound
+}
+func (m *memProfileRepo) FindByIDProjected(ctx context.Context, id uuid.UUID) (userprofile.Profile, error) {
+	return m.FindByID(ctx, id)
+}
+func (m *memProfileRepo) FindByHandleNormalized(_ context.Context, handleNormalized string) (userprofile.Profile, error) {
+	for _, p := range m.byOIDC {
+		if p.HandleNormalized == handleNormalized && p.DeletedAt == nil {
+			return p, nil
+		}
+	}
 	return userprofile.Profile{}, postgres.ErrNotFound
 }
 func (m *memProfileRepo) Create(_ context.Context, p userprofile.Profile) error {
@@ -50,7 +72,14 @@ func (m *memProfileRepo) Update(_ context.Context, p userprofile.Profile) error 
 	m.byOIDC[m.key(p.OIDCIssuer, p.OIDCSubject)] = p
 	return nil
 }
-func (m *memProfileRepo) HandleExists(context.Context, string) (bool, error) { return false, nil }
+func (m *memProfileRepo) HandleExists(_ context.Context, handleNormalized string) (bool, error) {
+	for _, p := range m.byOIDC {
+		if p.HandleNormalized == handleNormalized && p.DeletedAt == nil {
+			return true, nil
+		}
+	}
+	return false, nil
+}
 func (m *memProfileRepo) HandleExistsExcept(_ context.Context, norm string, except uuid.UUID) (bool, error) {
 	for _, p := range m.byOIDC {
 		if p.HandleNormalized == norm && p.ID != except && p.DeletedAt == nil {
@@ -117,8 +146,12 @@ func onboardingMux(repo ports.ProfileRepository, interestsRepo ports.InterestRep
 	syncH := &syncprofile.Handler{Repo: repo}
 	return httpapi.NewMux(httpapi.Deps{
 		Verifier:           okVerifier{},
-		GetMe:              &getme.Handler{Sync: syncH},
+		InternalKey:        "test-internal-key",
+		GetMe:              &getme.Handler{Repo: repo, Sync: syncH},
 		Sync:               syncH,
+		Provision:          &provision.Handler{Sync: syncH},
+		GetProfile:         &getprofile.Handler{Repo: repo},
+		HandleAvailability: &handleavailability.Handler{Repo: repo},
 		Register:           &register.Handler{Pool: &stubPool{}},
 		Verify:             &verifyemail.Handler{Pool: &stubPool{}},
 		Resend:             &resendverification.Handler{Pool: &stubPool{}},
