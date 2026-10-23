@@ -2,6 +2,13 @@ import { encode } from "next-auth/jwt";
 import { type NextRequest, NextResponse } from "next/server";
 
 import { fetchMeSnapshot } from "@/lib/cognito-token";
+import { identityUrl } from "@/lib/identity-url";
+import {
+  chunkSessionToken,
+  sessionCookieName,
+  sessionCookieNamesToClear,
+  type SessionCookieOptions,
+} from "@/lib/nextauth-cookie";
 
 type LoginBody = { email?: string; password?: string };
 
@@ -12,10 +19,12 @@ type FailureReason =
   | "unavailable"
   | "invalid_input";
 
+const SESSION_MAX_AGE = 30 * 24 * 60 * 60;
+
 /**
  * Custom UI password login BFF.
- * Calls Identity POST /auth/login server-side, then writes NextAuth JWT cookie.
- * Prefer this over client signIn("credentials") so error codes are preserved.
+ * Calls Identity POST /auth/login server-side, then writes NextAuth JWT cookie
+ * (chunked when Cognito tokens make the JWT larger than one cookie).
  */
 export async function POST(req: NextRequest) {
   const secret = process.env.NEXTAUTH_SECRET;
@@ -45,10 +54,9 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://api.localhost";
   let idRes: Response;
   try {
-    idRes = await fetch(`${apiBase}/identity/auth/login`, {
+    idRes = await fetch(identityUrl("/auth/login"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -99,12 +107,13 @@ export async function POST(req: NextRequest) {
   }
 
   const expiresIn = payload.expires_in ?? 3600;
-  const me = await fetchMeSnapshot(apiBase, payload.access_token);
+  const me = await fetchMeSnapshot(payload.access_token);
 
   const token = await encode({
     token: {
       sub: email,
       email,
+      name: me?.handle ?? email,
       accessToken: payload.access_token,
       refreshToken: payload.refresh_token,
       accessTokenExpires: Date.now() + expiresIn * 1000,
@@ -114,6 +123,7 @@ export async function POST(req: NextRequest) {
       profileFetchedAt: Date.now(),
     },
     secret,
+    maxAge: SESSION_MAX_AGE,
   });
 
   const res = NextResponse.json({
@@ -122,18 +132,23 @@ export async function POST(req: NextRequest) {
   });
 
   const secure = process.env.NEXTAUTH_URL?.startsWith("https://") ?? false;
-  const cookieName = secure
-    ? "__Secure-next-auth.session-token"
-    : "next-auth.session-token";
-
-  res.cookies.set(cookieName, token, {
+  const cookieOpts: SessionCookieOptions = {
     httpOnly: true,
     sameSite: "lax",
     path: "/",
     secure,
-    // Align with NextAuth JWT maxAge default (30d); access refresh handled in jwt callback.
-    maxAge: 30 * 24 * 60 * 60,
-  });
+    maxAge: SESSION_MAX_AGE,
+  };
+
+  // Drop any previous session / chunks so withAuth does not read a stale half-token.
+  for (const name of sessionCookieNamesToClear(secure)) {
+    res.cookies.set(name, "", { ...cookieOpts, maxAge: 0 });
+  }
+
+  const baseName = sessionCookieName(secure);
+  for (const part of chunkSessionToken(baseName, token)) {
+    res.cookies.set(part.name, part.value, cookieOpts);
+  }
 
   return res;
 }

@@ -7,5 +7,6 @@ export default withAuth({
 });
 
 export const config = {
-  matcher: ["/onboarding/:path*"],
+  // Include bare /onboarding (not only nested paths).
+  matcher: ["/onboarding", "/onboarding/:path*"],
 };

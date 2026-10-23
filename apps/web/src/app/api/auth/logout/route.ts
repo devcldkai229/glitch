@@ -44,6 +44,11 @@ export async function POST(req: NextRequest) {
     "next-auth.callback-url",
     "__Secure-next-auth.callback-url",
   ];
+  // Also clear chunked session cookies (next-auth.session-token.0 …).
+  for (let i = 0; i < 10; i++) {
+    cookieNames.push(`next-auth.session-token.${i}`);
+    cookieNames.push(`__Secure-next-auth.session-token.${i}`);
+  }
   for (const name of cookieNames) {
     res.cookies.set(name, "", {
       httpOnly: true,

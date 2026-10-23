@@ -22,7 +22,7 @@
 
 Other accounts/regions remain **PLAN_ONLY** until separately approved apply. Keep `enable_user_password_auth` documented in [`terraform.tfvars.example`](../infra/terraform/live/dev/terraform.tfvars.example); never commit real `terraform.tfvars`.
 
-**Local web:** `NEXT_PUBLIC_API_URL` must be `http://api.localhost` (Traefik), not `http://localhost:8080` (gateway-auth).
+**Local web:** browser `NEXT_PUBLIC_API_URL=http://api.localhost` (Traefik). Server BFF must set `IDENTITY_INTERNAL_URL=http://127.0.0.1:8081` — Node on Windows often cannot resolve `api.localhost`, which surfaced as “Sign in is temporarily unavailable.”
 
 ## Login (frontend — custom UI)
 

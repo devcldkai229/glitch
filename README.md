@@ -93,7 +93,12 @@ cp .env.example .env
 # Postgres / Redis / LocalStack / Traefik (Go APIs stay on the host):
 docker compose up -d
 
-pnpm services:run    # gateway-auth :8080 + APIs :8081–8086 (stops old listeners first)
+pnpm services:run           # gateway-auth :8080 + APIs :8081–8086 (hidden; logs in tools/run-logs)
+pnpm services:run:visible   # same, but one PowerShell window per service (live logs)
+pnpm services:migrate       # goose up for each service that has .env + cmd/migrate
+pnpm services:restart       # stop → migrate → run
+pnpm services:logs          # tail all run-logs (or: pnpm services:logs -- identity)
+pnpm services:stop          # stop host listeners on 8080–8086
 curl -i http://api.localhost/identity/health/live
 # Register (Cognito emails a code; no Identity profile yet):
 # curl -i http://api.localhost/identity/auth/register -H "Content-Type: application/json" \

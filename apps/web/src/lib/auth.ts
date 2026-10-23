@@ -6,6 +6,7 @@ import {
   fetchMeSnapshot,
   refreshAccessToken,
 } from "@/lib/cognito-token";
+import { identityUrl } from "@/lib/identity-url";
 
 declare module "next-auth" {
   interface Session {
@@ -39,7 +40,6 @@ declare module "next-auth/jwt" {
 
 const cognitoClientId = process.env.COGNITO_CLIENT_ID ?? "";
 const cognitoIssuer = process.env.COGNITO_ISSUER ?? "";
-const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://api.localhost";
 
 type TokenCarrier = {
   accessToken?: string;
@@ -56,7 +56,7 @@ async function enrichFromIdentity(token: TokenCarrier, force = false) {
     Date.now() - token.profileFetchedAt > 5 * 60_000;
   if (!force && !stale && token.userId) return;
 
-  const me = await fetchMeSnapshot(apiBase, token.accessToken);
+  const me = await fetchMeSnapshot(token.accessToken);
   if (!me) return;
   token.userId = me.userId;
   token.handle = me.handle;
@@ -90,7 +90,7 @@ async function identityPasswordLogin(
   email: string,
   password: string,
 ): Promise<User> {
-  const res = await fetch(`${apiBase}/identity/auth/login`, {
+  const res = await fetch(identityUrl("/auth/login"), {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ email, password }),

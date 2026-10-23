@@ -4,7 +4,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Eye, EyeOff } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 
@@ -107,7 +106,6 @@ function CornerBrackets({ open }: { open: boolean }) {
 }
 
 export function LoginForm() {
-  const router = useRouter();
   const reduced = useReducedMotion();
   const emailPanelId = useId();
   const emailInputRef = useRef<HTMLInputElement | null>(null);
@@ -157,8 +155,9 @@ export function LoginForm() {
         setSubmitNote(loginFailureMessage(result.reason));
         return;
       }
-      router.replace(result.onboardingCompleted ? "/" : "/onboarding");
-      router.refresh();
+      // Full navigation so middleware sees the new session cookie (chunked JWT).
+      const dest = result.onboardingCompleted ? "/" : "/onboarding";
+      window.location.assign(dest);
     } catch {
       setSubmitNote(loginFailureMessage("unavailable"));
     } finally {

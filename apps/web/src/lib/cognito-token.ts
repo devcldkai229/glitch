@@ -3,6 +3,8 @@
  * Never log tokens or refresh tokens.
  */
 
+import { identityUrl } from "@/lib/identity-url";
+
 export type CognitoTokenResponse = {
   access_token: string;
   id_token?: string;
@@ -98,13 +100,11 @@ export type MeSnapshot = {
   onboardingCompleted: boolean;
 };
 
-/** Read-only Identity GET /me for session enrichment. */
+/** Read-only Identity GET /me for session enrichment (server-side BFF). */
 export async function fetchMeSnapshot(
-  apiBase: string,
   accessToken: string,
 ): Promise<MeSnapshot | null> {
-  const base = apiBase.replace(/\/$/, "");
-  const res = await fetch(`${base}/identity/me`, {
+  const res = await fetch(identityUrl("/me"), {
     headers: { Authorization: `Bearer ${accessToken}` },
     signal: AbortSignal.timeout(10_000),
   });
