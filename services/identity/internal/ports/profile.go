@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"time"
 
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/userprofile"
 	"github.com/google/uuid"
@@ -17,6 +18,8 @@ type ProfileRepository interface {
 	FindByOIDCProjected(ctx context.Context, issuer, subject string) (userprofile.Profile, error)
 	FindByIDProjected(ctx context.Context, id uuid.UUID) (userprofile.Profile, error)
 	FindByHandleNormalized(ctx context.Context, handleNormalized string) (userprofile.Profile, error)
+	// FindByIDsProjected batch-loads public profile fields for the given IDs (no N+1).
+	FindByIDsProjected(ctx context.Context, ids []uuid.UUID) ([]userprofile.Profile, error)
 
 	Create(ctx context.Context, p userprofile.Profile) error
 	Update(ctx context.Context, p userprofile.Profile) error
@@ -53,6 +56,27 @@ type PreferencesRepository interface {
 	// UpdateIfVersion updates when version matches; writes consent outbox in the same TX when payload != nil.
 	// Returns false when no row matched (stale version or missing).
 	UpdateIfVersion(ctx context.Context, p userprofile.Preferences, expectedVersion int64, consent *ConsentOutboxPayload) (updated bool, err error)
+}
+
+// BlockListCursor is a keyset cursor for listing blocks (created_at DESC, id DESC).
+type BlockListCursor struct {
+	CreatedAt time.Time
+	ID        uuid.UUID
+}
+
+// BlockEventPayload is written to outbox on block/unblock.
+type BlockEventPayload struct {
+	BlockerUserID uuid.UUID `json:"blocker_user_id"`
+	BlockedUserID uuid.UUID `json:"blocked_user_id"`
+	OccurredAt    time.Time `json:"occurred_at"`
+}
+
+// BlockRepository manages identity.user_blocks for the authenticated blocker.
+type BlockRepository interface {
+	Upsert(ctx context.Context, b userprofile.Block, event *BlockEventPayload) (userprofile.Block, error)
+	ListByBlocker(ctx context.Context, blockerID uuid.UUID, cursor *BlockListCursor, limit int) ([]userprofile.Block, error)
+	Delete(ctx context.Context, blockerID, blockedID uuid.UUID, event *BlockEventPayload) (deleted bool, err error)
+	Exists(ctx context.Context, blockerID, blockedID uuid.UUID) (bool, error)
 }
 
 // ObjectStore issues LocalStack-only presigned URLs and verifies uploaded objects.

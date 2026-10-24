@@ -1,219 +1,226 @@
-# GLITCH — Identity Service P1: User Preferences, Privacy and Consent APIs
+# GLITCH — Identity Service P1: Production-Ready User Blocking APIs
 
-Act as a Senior Go Engineer, DDD Architect, PostgreSQL Engineer and Privacy-by-Design Engineer.
+Act as a Senior Go Engineer, PostgreSQL Performance Engineer, DDD Architect and Trust & Safety Engineer.
 
-Implement these REAL Identity Service APIs:
+Implement the complete User Blocks API group:
 
-1. GET /v1/users/me/preferences
-2. PATCH /v1/users/me/preferences
+1. POST /v1/users/me/blocks
+2. GET /v1/users/me/blocks
+3. DELETE /v1/users/me/blocks/{userId}
 
-Do not implement mocks.
+These are REAL backend APIs.
 
-## 1. Read the project first
+## 1. Mandatory audit
 
-Read GLITCH's three architecture, requirements and database blueprint documents.
+Read GLITCH's existing architecture, FR/NFR and Entity/Database Blueprint documents.
 
-Inspect:
-- Identity Service implementation.
-- Existing user_preferences migrations and models.
-- Current authentication principal resolution.
-- Existing consent behavior.
-- Existing API conventions.
-- Existing PostgreSQL indexes.
+Focus on:
+- identity.user_blocks
+- FR-005 user blocking and content visibility
+- Notification/Messaging/Discovery interactions
+- privacy and data isolation
 
-Preserve the database blueprint and reuse existing code.
+Inspect existing schemas, Go packages, repositories, API middleware and migrations before changing them.
 
-## 2. Database contract
+Reuse existing functionality.
 
-Use the existing identity.user_preferences entity.
+## 2. Data model and invariants
 
-Fields documented in the blueprint:
+Preserve identity.user_blocks with:
 
 - id
-- user_id
-- allow_dm
-- allow_mentions
-- allow_discovery
-- allow_behavior_tracking
-- allow_ai_features
-- allow_model_training
-- safety_filter_level
-- notify_push
-- notify_email
-- digest_frequency
-- privacy_policy_version
-- consent_updated_at
+- blocker_user_id
+- blocked_user_id
+- reason_code
+- expires_at
 - created_at
 - updated_at
 - version
 
-Preserve UNIQUE(user_id).
+Preserve:
 
-User preferences are a one-to-one relationship with the internal GLITCH user.
+UNIQUE(blocker_user_id, blocked_user_id)
 
-Do not create another privacy_settings or notification_preferences table unless existing design requires it.
+CHECK(blocker_user_id <> blocked_user_id)
 
-Do not introduce unnecessary indexes.
+The blocker must always be derived from the authenticated server-side principal.
 
-The unique user_id index already supports the primary access pattern.
+Never trust blocker_user_id from the request.
 
-## 3. GET preferences
+Do not create cross-service database foreign keys.
 
-Implement an authenticated GET endpoint.
+If blocked_user_id belongs to Identity's own user_profiles table, follow the existing owner-schema relationship rules.
 
-Resolve internal user ID from the trusted Cognito identity mapping.
+Define explicit behavior for:
+- Blocking an existing user.
+- Blocking oneself.
+- Blocking an unknown/deleted user.
+- Blocking an already-blocked user.
+- Re-blocking after expiration.
+- Unblocking an active block.
+- Unblocking an already-unblocked user.
 
-Return only safe, user-facing preference fields.
+## 3. POST /blocks
 
-Do not expose internal database metadata or hidden moderation data.
+Implement an authenticated block operation.
 
-Ensure a preferences row exists through idempotent provisioning or a clearly defined initialization path.
+Validate target UUID and account state.
 
-Avoid performing writes on every GET.
+Ensure only one block record exists per blocker-target pair.
 
-Return a stable response DTO.
+Prefer an atomic PostgreSQL upsert based on the existing unique constraint.
 
-Use GORM for a single indexed lookup.
+Use GORM OnConflict or parameterized SQL.
 
-Do not require pgx for this simple read.
+Do not perform an unsafe SELECT-then-INSERT without database uniqueness enforcement.
 
-## 4. PATCH preferences
+Decide and document:
+- Whether blocks are permanent by default.
+- Whether expires_at is supported in V1.
+- How an expired block is reactivated.
+- Whether reason_code is user-supplied or server-controlled.
 
-Implement partial updates.
+Do not create multiple historical rows that violate the unique constraint.
 
-CRITICAL:
+If historical block events are necessary, use an appropriate existing audit mechanism rather than silently altering the unique model.
 
-Distinguish omitted boolean fields from false.
+Repeated block requests must have defined idempotency semantics.
 
-Use pointer-based DTO fields, nullable wrappers, JSON decoding with field-presence tracking, or an equivalent safe mechanism.
+A block should become authoritative in Identity immediately after commit.
 
-Never use struct-based mass updates that accidentally ignore false values or overwrite omitted fields.
+## 4. GET /blocks
 
-Allowlist updateable fields.
+Return only block records owned by the authenticated user.
 
-Validate:
-- safety_filter_level between 0 and 3.
-- allowed digest_frequency values.
-- locale/timezone rules if the existing preference model incorporates them.
-- other enum/range constraints defined in the repository.
+Use keyset pagination if the list can grow.
 
-Do not permit clients to modify user_id, version or privacy_policy_version arbitrarily.
+Support a bounded page size.
 
-Record the applicable privacy policy version from trusted server configuration when updating legally relevant consent.
+Return safe user-facing information.
 
-Do not conflate:
-- allow_discovery
-- allow_behavior_tracking
-- allow_ai_features
-- allow_model_training
+Do not return:
+- Internal moderation reasons.
+- Hidden profile data.
+- Private account metadata.
 
-These are independent user decisions.
+Consider whether the API must show only active blocks or also expired ones.
 
-Selecting a topic must never silently enable behavior tracking or model training.
+Define the behavior explicitly.
 
-Behavior tracking and model training must default to false unless a documented policy states otherwise.
+Do not perform one Identity profile query per blocked user.
 
-## 5. Concurrency and transaction correctness
+If profile data is needed, retrieve it in a single batch query from Identity-owned tables.
 
-Use GORM for normal reads and updates.
+Use the existing UNIQUE(blocker_user_id, blocked_user_id) index for direct lookups.
 
-Use optimistic concurrency based on the existing version column where appropriate.
+If sorting by created_at DESC with cursor pagination becomes a real requirement, evaluate:
 
-An update should be conditional on the expected version or use a carefully documented atomic update strategy.
+(blocker_user_id, created_at DESC, id DESC)
 
-Handle concurrent updates without silent lost writes.
+Do not add this index without checking existing indexes and query plans.
 
-Return a clear conflict when the client edits a stale version, if version preconditions are part of the selected contract.
+Do not use OFFSET pagination for arbitrarily growing lists.
 
-For consent changes:
+## 5. DELETE /blocks/{userId}
 
-- Persist the updated preference state.
-- Update consent_updated_at.
-- Persist the correct policy version.
-- Record an appropriate audit trail where the existing architecture requires it.
-- Write an outbox event in the same PostgreSQL transaction if downstream consumers depend on consent changes.
+Implement an idempotent unblock operation.
 
-Do not call SNS/SQS directly before committing database state.
+Use a conditional delete or status/expiration update consistent with the existing domain.
 
-Do not invent an event consumer or queue without need.
+Do not delete records for another blocker.
 
-## 6. Privacy enforcement
+Return an appropriate HTTP status.
 
-The system must not treat changing UI settings as equivalent to disabling downstream processing unless enforcement is connected.
+If no matching active block exists, follow a documented idempotent behavior, for example 204.
 
-Document how revoking consent affects:
-- Discovery personalization.
-- Behavioral event ingestion.
-- AI processing.
-- Model training.
-- Notification delivery.
+Do not expose whether another user has blocked the requester.
 
-Implement the locally owned guarantees now, and document pending downstream integrations.
+## 6. Cross-service security
 
-For opt-out changes, prefer default-deny behavior when the authoritative preference state is unavailable.
+Blocking affects more than the user's block list.
 
-Do not log raw consent payloads with sensitive user context unnecessarily.
+Plan integration contracts for:
 
-Do not leak preferences across accounts.
+- Messaging: suppress prohibited direct interactions.
+- Notifications: suppress blocked senders when applicable.
+- Discovery: remove blocked identities from relevant suggestions.
+- Realtime: avoid disclosing restricted user activity.
+- Search: enforce applicable visibility restrictions.
 
-## 7. Query/index strategy
+Define directionality clearly.
 
-Primary queries:
+For example, A blocking B is not automatically equivalent to B blocking A.
 
-- SELECT scoped fields WHERE user_id = ?
-- UPDATE ... WHERE user_id = ? AND version = ?
+Do not assume that blocking revokes unrelated community permissions unless specified by product policy.
 
-Use the existing unique(user_id) index.
+Do not join Identity tables directly from other services.
 
-A second index on user_id is redundant.
+Use authorized APIs or an event-driven projection.
 
-Native pgx is not justified by default.
+If the existing infrastructure requires publishing block events, use transactional outbox and the existing LocalStack SNS/SQS integration.
 
-Use GORM transactions for atomic preference + audit/outbox writes.
+Do not publish an event before committing the block state.
 
-Measure query performance rather than adding speculative indexes.
+Do not implement speculative queues or consumers.
 
-Avoid unnecessary Preload and SELECT *.
+For security-critical checks, stale asynchronous projections must not be treated as indefinitely authoritative.
 
-## 8. Test requirements
+Document failure behavior and required consistency bounds.
 
-Include:
-- GET default preferences.
-- GET unauthorized.
-- PATCH one field.
-- Explicitly setting boolean false.
-- Omitted fields are unchanged.
-- Invalid enum.
-- Invalid safety filter.
-- Stale version/concurrent update.
-- Consent opt-in.
-- Consent opt-out.
-- Model training remains disabled unless explicitly selected.
+## 7. GORM / SQL strategy
+
+Use:
+- GORM for simple list and lookup queries.
+- GORM OnConflict or SQL INSERT ... ON CONFLICT for atomic blocks.
+- Parameterized SQL for efficient EXISTS checks when useful.
+- Conditional updates/deletes for idempotent unblocking.
+
+Native pgx is optional, not mandatory.
+
+Avoid opening a second database pool merely to execute one raw query.
+
+Keep transactions minimal.
+
+Avoid N+1 profile lookups.
+
+## 8. Tests
+
+Implement:
+- Successful block.
+- Duplicate block.
+- Concurrent duplicate blocks.
+- Self-block rejection.
+- Unknown target.
+- Expired block reactivation.
+- Unblock success.
+- Repeated unblock.
 - Cross-user isolation.
-- Rollback on audit/outbox failure.
-- Proper idempotent row initialization.
+- Keyset pagination.
+- Query index/constraint integration tests.
+- Rollback on relevant transactional failure.
+- Event contract tests if event publishing is implemented.
 
-## 9. Restrictions
+## 9. Scope restrictions
 
-Do not:
-- Modify Cognito configuration.
-- Modify frontend UI.
-- Modify Community/Messaging services.
-- Create new AWS resources.
-- Run Terraform apply/destroy.
-- Introduce duplicate data models.
-- Implement a separate Privacy microservice.
+Do not modify Cognito, Terraform, S3 or real AWS resources.
+
+Do not change Messaging/Notification code in this task.
+
+Document required integration contracts instead.
+
+Implement strictly within Identity Service and its owned tests/migrations/contracts.
 
 ## 10. Final report
 
 Respond in Vietnamese with:
 
-- Actual API contracts.
-- GORM repository implementation.
-- Transaction semantics.
-- Schema/index changes, if any.
-- Privacy and consent behavior.
-- Test results.
-- Any downstream integrations still required.
+- API contracts.
+- Domain rules.
+- GORM versus SQL implementation decisions.
+- Database constraints and indexes.
+- Pagination strategy.
+- Concurrency tests.
+- Cross-service integration requirements.
+- Files changed and actual test results.
 
-Success means users can safely read and update preferences without accidental consent changes or lost updates.
+Correct blocking semantics and privacy isolation are more important than prematurely optimizing a three-column lookup.

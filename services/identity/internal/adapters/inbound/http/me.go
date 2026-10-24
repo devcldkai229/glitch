@@ -8,14 +8,17 @@ import (
 
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/createblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getpreferences"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/unblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updatepreferences"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
@@ -593,6 +596,9 @@ func writeAppError(w http.ResponseWriter, err error) {
 		errors.Is(err, getonboarding.ErrForbidden),
 		errors.Is(err, getpreferences.ErrForbidden),
 		errors.Is(err, updatepreferences.ErrForbidden),
+		errors.Is(err, createblock.ErrForbidden),
+		errors.Is(err, listblocks.ErrForbidden),
+		errors.Is(err, unblock.ErrForbidden),
 		errors.Is(err, avatar.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", "account is not allowed to access this resource")
 	case errors.Is(err, syncprofile.ErrConflict),
@@ -609,7 +615,10 @@ func writeAppError(w http.ResponseWriter, err error) {
 		errors.Is(err, handleavailability.ErrInvalidInput),
 		errors.Is(err, getprofile.ErrInvalidInput),
 		errors.Is(err, provision.ErrInvalidInput),
-		errors.Is(err, updatepreferences.ErrInvalidInput):
+		errors.Is(err, updatepreferences.ErrInvalidInput),
+		errors.Is(err, createblock.ErrInvalidInput),
+		errors.Is(err, listblocks.ErrInvalidInput),
+		errors.Is(err, unblock.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request")
 	case errors.Is(err, interests.ErrUnknownTopic):
 		writeError(w, http.StatusBadRequest, "unknown_topic", "one or more topic keys are not supported")
@@ -619,6 +628,9 @@ func writeAppError(w http.ResponseWriter, err error) {
 		errors.Is(err, getonboarding.ErrNotFound),
 		errors.Is(err, getpreferences.ErrNotFound),
 		errors.Is(err, updatepreferences.ErrNotFound),
+		errors.Is(err, createblock.ErrNotFound),
+		errors.Is(err, listblocks.ErrNotFound),
+		errors.Is(err, unblock.ErrNotFound),
 		errors.Is(err, avatar.ErrNotFound),
 		errors.Is(err, getprofile.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "resource not found")

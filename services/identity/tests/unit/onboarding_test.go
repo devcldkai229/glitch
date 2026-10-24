@@ -14,16 +14,19 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/s3store"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/createblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getpreferences"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/unblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updatepreferences"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
@@ -66,6 +69,17 @@ func (m *memProfileRepo) FindByIDProjected(ctx context.Context, id uuid.UUID) (u
 		return userprofile.Profile{}, postgres.ErrNotFound
 	}
 	return p, nil
+}
+func (m *memProfileRepo) FindByIDsProjected(ctx context.Context, ids []uuid.UUID) ([]userprofile.Profile, error) {
+	out := make([]userprofile.Profile, 0, len(ids))
+	for _, id := range ids {
+		p, err := m.FindByIDProjected(ctx, id)
+		if err != nil {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 func (m *memProfileRepo) FindByHandleNormalized(_ context.Context, handleNormalized string) (userprofile.Profile, error) {
 	for _, p := range m.byOIDC {
@@ -160,6 +174,15 @@ func onboardingMux(repo ports.ProfileRepository, interestsRepo ports.InterestRep
 }
 
 func onboardingMuxWithPrefs(repo ports.ProfileRepository, interestsRepo ports.InterestRepository, prefs ports.PreferencesRepository) http.Handler {
+	return onboardingMuxFull(repo, interestsRepo, prefs, newMemBlocks())
+}
+
+func onboardingMuxFull(
+	repo ports.ProfileRepository,
+	interestsRepo ports.InterestRepository,
+	prefs ports.PreferencesRepository,
+	blocks ports.BlockRepository,
+) http.Handler {
 	syncH := &syncprofile.Handler{Repo: repo, Preferences: prefs}
 	return httpapi.NewMux(httpapi.Deps{
 		Verifier:           okVerifier{},
@@ -175,6 +198,9 @@ func onboardingMuxWithPrefs(repo ports.ProfileRepository, interestsRepo ports.In
 		UpdateProfile:      &updateprofile.Handler{Repo: repo},
 		GetPreferences:     &getpreferences.Handler{Profiles: repo, Preferences: prefs},
 		UpdatePreferences:  &updatepreferences.Handler{Profiles: repo, Preferences: prefs, PrivacyPolicyVersion: "test-policy"},
+		CreateBlock:        &createblock.Handler{Profiles: repo, Blocks: blocks},
+		ListBlocks:         &listblocks.Handler{Profiles: repo, Blocks: blocks},
+		Unblock:            &unblock.Handler{Profiles: repo, Blocks: blocks},
 		ListTopics:         &interests.ListTopicsHandler{Interests: interestsRepo},
 		GetInterests:       &interests.GetHandler{Profiles: repo, Interests: interestsRepo},
 		PutInterests:       &interests.PutHandler{Profiles: repo, Interests: interestsRepo},

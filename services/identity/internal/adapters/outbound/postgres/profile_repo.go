@@ -92,6 +92,26 @@ func (r *ProfileRepo) FindByIDProjected(ctx context.Context, id uuid.UUID) (user
 	return ProfileFromModel(m), nil
 }
 
+// FindByIDsProjected batch-loads public profile fields for non-deleted rows.
+func (r *ProfileRepo) FindByIDsProjected(ctx context.Context, ids []uuid.UUID) ([]userprofile.Profile, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var rows []models.UserProfile
+	err := r.db.Gorm.WithContext(ctx).
+		Select(profileProjectedColumns).
+		Where("id IN ? AND deleted_at IS NULL", ids).
+		Find(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("postgres: find by ids projected: %w", err)
+	}
+	out := make([]userprofile.Profile, 0, len(rows))
+	for _, m := range rows {
+		out = append(out, ProfileFromModel(m))
+	}
+	return out, nil
+}
+
 // FindByHandleNormalized looks up an active profile via the partial unique index.
 func (r *ProfileRepo) FindByHandleNormalized(ctx context.Context, handleNormalized string) (userprofile.Profile, error) {
 	var m models.UserProfile

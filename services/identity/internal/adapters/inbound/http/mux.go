@@ -6,6 +6,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/createblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
@@ -13,11 +14,13 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/unblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updatepreferences"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
@@ -42,6 +45,9 @@ type Deps struct {
 	UpdateProfile      *updateprofile.Handler
 	GetPreferences     *getpreferences.Handler
 	UpdatePreferences  *updatepreferences.Handler
+	CreateBlock        *createblock.Handler
+	ListBlocks         *listblocks.Handler
+	Unblock            *unblock.Handler
 	ListTopics         *interests.ListTopicsHandler
 	GetInterests       *interests.GetHandler
 	PutInterests       *interests.PutHandler
@@ -74,6 +80,9 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("PATCH /me", authMW(http.HandlerFunc(handlePatchMe(deps.UpdateProfile))))
 	mux.Handle("GET /me/preferences", authMW(http.HandlerFunc(handleGetPreferences(deps.GetPreferences))))
 	mux.Handle("PATCH /me/preferences", authMW(http.HandlerFunc(handlePatchPreferences(deps.UpdatePreferences))))
+	mux.Handle("GET /me/blocks", authMW(http.HandlerFunc(handleListBlocks(deps.ListBlocks))))
+	mux.Handle("POST /me/blocks", authMW(http.HandlerFunc(handlePostBlock(deps.CreateBlock))))
+	mux.Handle("DELETE /me/blocks/{userId}", authMW(http.HandlerFunc(handleDeleteBlock(deps.Unblock))))
 	mux.Handle("GET /users/handle-availability", authMW(http.HandlerFunc(handleHandleAvailability(deps.HandleAvailability))))
 	mux.Handle("GET /users/by-handle/{handle}", authMW(http.HandlerFunc(handleGetByHandle(deps.GetProfile))))
 	mux.Handle("GET /users/{id}", authMW(http.HandlerFunc(handleGetByID(deps.GetProfile))))
