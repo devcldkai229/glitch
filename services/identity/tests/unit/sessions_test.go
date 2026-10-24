@@ -202,7 +202,7 @@ func TestListSessions_HTTP(t *testing.T) {
 		ID: uuid.Must(uuid.NewV7()), UserID: alice.ID, SessionHash: hash32(7),
 		DeviceLabel: &label, StartedAt: base, CreatedAt: base, UpdatedAt: base, Version: 1,
 	})
-	mux := onboardingMuxFull(repo, &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}}, newMemPrefs(), newMemBlocks(), sessions)
+	mux := onboardingMuxFull(repo, &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}}, newMemPrefs(), newMemBlocks(), sessions, newMemDeletions())
 
 	req := httptest.NewRequest(http.MethodGet, "/me/sessions", nil)
 	rec := httptest.NewRecorder()

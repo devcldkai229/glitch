@@ -306,7 +306,7 @@ func TestBlocks_HTTP(t *testing.T) {
 	alice := putProfile(repo, "sub-1", "alice")
 	bob := putProfile(repo, "sub-bob", "bob")
 	blocks := newMemBlocks()
-	mux := onboardingMuxFull(repo, &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}}, newMemPrefs(), blocks, newMemSessions())
+	mux := onboardingMuxFull(repo, &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}}, newMemPrefs(), blocks, newMemSessions(), newMemDeletions())
 
 	body := `{"blocked_user_id":"` + bob.ID.String() + `"}`
 	req := httptest.NewRequest(http.MethodPost, "/me/blocks", strings.NewReader(body))

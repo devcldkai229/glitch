@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/devcldkai229/glitch/services/identity/internal/domain/accountdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/session"
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/userprofile"
 	"github.com/google/uuid"
@@ -21,6 +22,8 @@ type ProfileRepository interface {
 	FindByHandleNormalized(ctx context.Context, handleNormalized string) (userprofile.Profile, error)
 	// FindByIDsProjected batch-loads public profile fields for the given IDs (no N+1).
 	FindByIDsProjected(ctx context.Context, ids []uuid.UUID) ([]userprofile.Profile, error)
+	// FindByIDsInternal batch-loads public fields by PK including soft-deleted rows.
+	FindByIDsInternal(ctx context.Context, ids []uuid.UUID) ([]userprofile.Profile, error)
 
 	Create(ctx context.Context, p userprofile.Profile) error
 	Update(ctx context.Context, p userprofile.Profile) error
@@ -89,6 +92,23 @@ type SessionListCursor struct {
 // SessionAuditRepository reads identity.user_sessions_audit (write lifecycle not wired yet).
 type SessionAuditRepository interface {
 	ListByUser(ctx context.Context, userID uuid.UUID, cursor *SessionListCursor, limit int) ([]session.Audit, error)
+}
+
+// DeletionRequestedPayload is written to outbox when a deletion request is accepted.
+type DeletionRequestedPayload struct {
+	UserID       uuid.UUID `json:"user_id"`
+	RequestID    uuid.UUID `json:"request_id"`
+	ScheduledFor time.Time `json:"scheduled_for"`
+	OccurredAt   time.Time `json:"occurred_at"`
+}
+
+// DeletionRequestRepository manages identity.account_deletion_requests (accept path only).
+type DeletionRequestRepository interface {
+	// CreateOrGet inserts a SCHEDULED request + flips profile to DELETION_PENDING + outbox in one TX.
+	// created=false when the same idempotency key already exists.
+	CreateOrGet(ctx context.Context, req accountdeletion.Request, event *DeletionRequestedPayload) (out accountdeletion.Request, created bool, err error)
+	FindByUserAndKey(ctx context.Context, userID, idempotencyKey uuid.UUID) (accountdeletion.Request, error)
+	FindOpenByUser(ctx context.Context, userID uuid.UUID) (accountdeletion.Request, error)
 }
 
 // ObjectStore issues LocalStack-only presigned URLs and verifies uploaded objects.

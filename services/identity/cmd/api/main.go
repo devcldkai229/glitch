@@ -24,6 +24,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getpreferences"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getuserstatus"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
@@ -31,7 +32,9 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/requestdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebatch"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/unblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updatepreferences"
@@ -82,6 +85,7 @@ func main() {
 	prefRepo := postgres.NewPreferenceRepo(db)
 	blockRepo := postgres.NewBlockRepo(db)
 	sessionRepo := postgres.NewSessionRepo(db)
+	deletionRepo := postgres.NewDeletionRepo(db)
 	syncH := &syncprofile.Handler{Repo: repo, Preferences: prefRepo}
 	getMeH := &getme.Handler{Repo: repo, Sync: syncH}
 	provisionH := &provision.Handler{Sync: syncH}
@@ -95,6 +99,11 @@ func main() {
 	listBlocksH := &listblocks.Handler{Profiles: repo, Blocks: blockRepo}
 	unblockH := &unblock.Handler{Profiles: repo, Blocks: blockRepo}
 	listSessionsH := &listsessions.Handler{Profiles: repo, Sessions: sessionRepo}
+	requestDeletionH := &requestdeletion.Handler{
+		Profiles: repo, Deletions: deletionRepo, GraceDays: cfg.AccountDeletionGraceDays,
+	}
+	resolveBatchH := &resolvebatch.Handler{Profiles: repo}
+	getUserStatusH := &getuserstatus.Handler{Profiles: repo}
 	registerH := &register.Handler{Pool: cognitoClient}
 	verifyH := &verifyemail.Handler{Pool: cognitoClient}
 	resendH := &resendverification.Handler{Pool: cognitoClient}
@@ -157,6 +166,9 @@ func main() {
 		ListBlocks:         listBlocksH,
 		Unblock:            unblockH,
 		ListSessions:       listSessionsH,
+		RequestDeletion:    requestDeletionH,
+		ResolveBatch:       resolveBatchH,
+		GetUserStatus:      getUserStatusH,
 		ListTopics:         listTopicsH,
 		GetInterests:       getInterestsH,
 		PutInterests:       putInterestsH,

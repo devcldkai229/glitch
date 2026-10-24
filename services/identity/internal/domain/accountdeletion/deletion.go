@@ -29,6 +29,35 @@ func (s State) Valid() bool {
 	}
 }
 
+// IsOpen reports whether the request still blocks a new deletion request.
+func (s State) IsOpen() bool {
+	switch s {
+	case StateRequested, StateScheduled, StateProcessing, StatePausedLegalHold:
+		return true
+	default:
+		return false
+	}
+}
+
+// CanTransition reports whether from→to is an allowed lifecycle edge.
+func CanTransition(from, to State) bool {
+	if !from.Valid() || !to.Valid() || from == to {
+		return false
+	}
+	switch from {
+	case StateRequested:
+		return to == StateScheduled || to == StatePausedLegalHold || to == StateFailed
+	case StateScheduled:
+		return to == StateProcessing || to == StatePausedLegalHold || to == StateFailed
+	case StateProcessing:
+		return to == StateCompleted || to == StatePausedLegalHold || to == StateFailed
+	case StatePausedLegalHold:
+		return to == StateScheduled || to == StateProcessing || to == StateFailed
+	default:
+		return false
+	}
+}
+
 // Request orchestrates account erasure across services.
 type Request struct {
 	ID             uuid.UUID

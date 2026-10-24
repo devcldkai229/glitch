@@ -72,6 +72,10 @@ func (m *memRepo) FindByIDsProjected(ctx context.Context, ids []uuid.UUID) ([]us
 	return out, nil
 }
 
+func (m *memRepo) FindByIDsInternal(ctx context.Context, ids []uuid.UUID) ([]userprofile.Profile, error) {
+	return m.FindByIDsProjected(ctx, ids)
+}
+
 func (m *memRepo) FindByHandleNormalized(_ context.Context, handleNormalized string) (userprofile.Profile, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

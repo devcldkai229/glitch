@@ -19,13 +19,16 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getpreferences"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getuserstatus"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listsessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/requestdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebatch"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/unblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updatepreferences"
@@ -75,6 +78,17 @@ func (m *memProfileRepo) FindByIDsProjected(ctx context.Context, ids []uuid.UUID
 	out := make([]userprofile.Profile, 0, len(ids))
 	for _, id := range ids {
 		p, err := m.FindByIDProjected(ctx, id)
+		if err != nil {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+func (m *memProfileRepo) FindByIDsInternal(ctx context.Context, ids []uuid.UUID) ([]userprofile.Profile, error) {
+	out := make([]userprofile.Profile, 0, len(ids))
+	for _, id := range ids {
+		p, err := m.FindByID(ctx, id)
 		if err != nil {
 			continue
 		}
@@ -175,7 +189,7 @@ func onboardingMux(repo ports.ProfileRepository, interestsRepo ports.InterestRep
 }
 
 func onboardingMuxWithPrefs(repo ports.ProfileRepository, interestsRepo ports.InterestRepository, prefs ports.PreferencesRepository) http.Handler {
-	return onboardingMuxFull(repo, interestsRepo, prefs, newMemBlocks(), newMemSessions())
+	return onboardingMuxFull(repo, interestsRepo, prefs, newMemBlocks(), newMemSessions(), newMemDeletions())
 }
 
 func onboardingMuxFull(
@@ -184,6 +198,7 @@ func onboardingMuxFull(
 	prefs ports.PreferencesRepository,
 	blocks ports.BlockRepository,
 	sessions ports.SessionAuditRepository,
+	deletions ports.DeletionRequestRepository,
 ) http.Handler {
 	syncH := &syncprofile.Handler{Repo: repo, Preferences: prefs}
 	return httpapi.NewMux(httpapi.Deps{
@@ -204,6 +219,9 @@ func onboardingMuxFull(
 		ListBlocks:         &listblocks.Handler{Profiles: repo, Blocks: blocks},
 		Unblock:            &unblock.Handler{Profiles: repo, Blocks: blocks},
 		ListSessions:       &listsessions.Handler{Profiles: repo, Sessions: sessions},
+		RequestDeletion:    &requestdeletion.Handler{Profiles: repo, Deletions: deletions, GraceDays: 30},
+		ResolveBatch:       &resolvebatch.Handler{Profiles: repo},
+		GetUserStatus:      &getuserstatus.Handler{Profiles: repo},
 		ListTopics:         &interests.ListTopicsHandler{Interests: interestsRepo},
 		GetInterests:       &interests.GetHandler{Profiles: repo, Interests: interestsRepo},
 		PutInterests:       &interests.PutHandler{Profiles: repo, Interests: interestsRepo},
