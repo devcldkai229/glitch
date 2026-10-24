@@ -1,226 +1,207 @@
-# GLITCH — Identity Service P1: Production-Ready User Blocking APIs
+# GLITCH — Identity Service P2: Application Session Audit and Session History
 
-Act as a Senior Go Engineer, PostgreSQL Performance Engineer, DDD Architect and Trust & Safety Engineer.
+Act as a Senior Go Backend Engineer, Authentication Architect, PostgreSQL Engineer and Security Engineer.
 
-Implement the complete User Blocks API group:
+Implement:
 
-1. POST /v1/users/me/blocks
-2. GET /v1/users/me/blocks
-3. DELETE /v1/users/me/blocks/{userId}
+GET /v1/users/me/sessions
 
-These are REAL backend APIs.
+This is a REAL Identity Service API.
+
+IMPORTANT: GLITCH uses AWS Cognito for authentication. This endpoint is for GLITCH application session audit, not for inventing a custom Cognito token store.
 
 ## 1. Mandatory audit
 
-Read GLITCH's existing architecture, FR/NFR and Entity/Database Blueprint documents.
+Read GLITCH architecture, functional specifications and Database Blueprint.
 
-Focus on:
-- identity.user_blocks
-- FR-005 user blocking and content visibility
-- Notification/Messaging/Discovery interactions
-- privacy and data isolation
+Inspect:
 
-Inspect existing schemas, Go packages, repositories, API middleware and migrations before changing them.
+- Existing Auth Gateway.
+- Real Cognito authentication integration.
+- Session creation and logout logic.
+- Refresh behavior.
+- Session identifiers.
+- Traefik authentication boundaries.
+- Existing session audit writes.
+- identity.user_sessions_audit.
+- Existing migrations and indexes.
 
-Reuse existing functionality.
+First determine whether GLITCH currently has a meaningful application-level session concept.
 
-## 2. Data model and invariants
+Do not invent session history if the system does not record it.
 
-Preserve identity.user_blocks with:
+If session records are not being created, document the missing lifecycle integration and implement only the valid foundation.
+
+## 2. Existing database model
+
+Use the blueprint table:
+
+identity.user_sessions_audit
+
+Documented fields:
 
 - id
-- blocker_user_id
-- blocked_user_id
-- reason_code
-- expires_at
+- user_id
+- session_hash
+- device_label
+- started_at
+- last_active_at
+- revoked_at
+- revocation_reason
+- ip_prefix
+- user_agent_hash
 - created_at
 - updated_at
 - version
 
-Preserve:
+Indexes:
 
-UNIQUE(blocker_user_id, blocked_user_id)
+UNIQUE(session_hash)
 
-CHECK(blocker_user_id <> blocked_user_id)
+INDEX(user_id, started_at DESC)
 
-The blocker must always be derived from the authenticated server-side principal.
+Never store:
+- Raw bearer tokens.
+- Raw Cognito access tokens.
+- Raw refresh tokens.
+- Plaintext session secrets.
+- Complete unnecessary personal fingerprinting data.
 
-Never trust blocker_user_id from the request.
+A session hash is not a token itself.
 
-Do not create cross-service database foreign keys.
+Choose a safe, documented hash/identifier strategy that matches the actual session architecture.
 
-If blocked_user_id belongs to Identity's own user_profiles table, follow the existing owner-schema relationship rules.
+## 3. API semantics
 
-Define explicit behavior for:
-- Blocking an existing user.
-- Blocking oneself.
-- Blocking an unknown/deleted user.
-- Blocking an already-blocked user.
-- Re-blocking after expiration.
-- Unblocking an active block.
-- Unblocking an already-unblocked user.
+GET /v1/users/me/sessions must:
 
-## 3. POST /blocks
+- Require authentication.
+- Resolve internal GLITCH user ID.
+- Return only that user's application sessions.
+- Use cursor pagination.
+- Bound the page size.
+- Return stable ordering.
+- Return safe device/session display fields.
+- Distinguish active, revoked and expired sessions where the real lifecycle supports this distinction.
 
-Implement an authenticated block operation.
+Do not fabricate activity or active-session status.
 
-Validate target UUID and account state.
+If Cognito does not expose the exact device/session information needed, clearly state the limitation.
 
-Ensure only one block record exists per blocker-target pair.
+Do not claim a JWT is revoked merely because the local UI has removed its session card.
 
-Prefer an atomic PostgreSQL upsert based on the existing unique constraint.
+## 4. Safe response fields
 
-Use GORM OnConflict or parameterized SQL.
+Prefer a safe response projection such as:
 
-Do not perform an unsafe SELECT-then-INSERT without database uniqueness enforcement.
+- id
+- device_label
+- started_at
+- last_active_at
+- current_session
+- revoked_at
+- session_status
 
-Decide and document:
-- Whether blocks are permanent by default.
-- Whether expires_at is supported in V1.
-- How an expired block is reactivated.
-- Whether reason_code is user-supplied or server-controlled.
+Only include fields supported by actual data.
 
-Do not create multiple historical rows that violate the unique constraint.
+Do not expose session_hash.
 
-If historical block events are necessary, use an appropriate existing audit mechanism rather than silently altering the unique model.
+Do not expose raw IP addresses or raw user agents.
 
-Repeated block requests must have defined idempotency semantics.
+Use carefully minimized user-facing device information.
 
-A block should become authoritative in Identity immediately after commit.
+An ambiguous session status should be represented as unknown rather than incorrectly active.
 
-## 4. GET /blocks
+## 5. Query strategy
 
-Return only block records owned by the authenticated user.
+Primary access pattern:
 
-Use keyset pagination if the list can grow.
+SELECT selected columns
+FROM identity.user_sessions_audit
+WHERE user_id = ?
+ORDER BY started_at DESC, id DESC
+LIMIT ?;
 
-Support a bounded page size.
+Use keyset pagination.
 
-Return safe user-facing information.
+The blueprint contains:
 
-Do not return:
-- Internal moderation reasons.
-- Hidden profile data.
-- Private account metadata.
+(user_id, started_at DESC)
 
-Consider whether the API must show only active blocks or also expired ones.
+Evaluate whether this existing index is sufficient.
 
-Define the behavior explicitly.
+If stable keyset pagination materially benefits from an additional id column, consider an extended index:
 
-Do not perform one Identity profile query per blocked user.
+(user_id, started_at DESC, id DESC)
 
-If profile data is needed, retrieve it in a single batch query from Identity-owned tables.
+Do not automatically create both indexes when one can replace the other.
 
-Use the existing UNIQUE(blocker_user_id, blocked_user_id) index for direct lookups.
+Do not add another index to user_id if the composite index already covers the lookup.
 
-If sorting by created_at DESC with cursor pagination becomes a real requirement, evaluate:
+GORM with explicit Select, Where, Order and Limit is appropriate.
 
-(blocker_user_id, created_at DESC, id DESC)
+A raw SQL projection is also acceptable if clearer.
 
-Do not add this index without checking existing indexes and query plans.
+Native pgx is not required merely to list sessions.
 
-Do not use OFFSET pagination for arbitrarily growing lists.
+## 6. Correctness and security
 
-## 5. DELETE /blocks/{userId}
+Validate:
 
-Implement an idempotent unblock operation.
+- Only own sessions are returned.
+- Current session identification uses a trusted server-side session identifier.
+- Revocation status is not inferred incorrectly.
+- Expired app sessions are handled according to actual session semantics.
+- Session hashes are never returned.
+- Sensitive metadata is minimized.
+- Query response is bounded.
+- Session audits honor the project's retention policy.
 
-Use a conditional delete or status/expiration update consistent with the existing domain.
+If there is no application session registry and the system only validates stateless Cognito JWTs, do not create misleading records.
 
-Do not delete records for another blocker.
+Document the required Auth Gateway integration instead.
 
-Return an appropriate HTTP status.
+## 7. Tests
 
-If no matching active block exists, follow a documented idempotent behavior, for example 204.
+Include:
 
-Do not expose whether another user has blocked the requester.
-
-## 6. Cross-service security
-
-Blocking affects more than the user's block list.
-
-Plan integration contracts for:
-
-- Messaging: suppress prohibited direct interactions.
-- Notifications: suppress blocked senders when applicable.
-- Discovery: remove blocked identities from relevant suggestions.
-- Realtime: avoid disclosing restricted user activity.
-- Search: enforce applicable visibility restrictions.
-
-Define directionality clearly.
-
-For example, A blocking B is not automatically equivalent to B blocking A.
-
-Do not assume that blocking revokes unrelated community permissions unless specified by product policy.
-
-Do not join Identity tables directly from other services.
-
-Use authorized APIs or an event-driven projection.
-
-If the existing infrastructure requires publishing block events, use transactional outbox and the existing LocalStack SNS/SQS integration.
-
-Do not publish an event before committing the block state.
-
-Do not implement speculative queues or consumers.
-
-For security-critical checks, stale asynchronous projections must not be treated as indefinitely authoritative.
-
-Document failure behavior and required consistency bounds.
-
-## 7. GORM / SQL strategy
-
-Use:
-- GORM for simple list and lookup queries.
-- GORM OnConflict or SQL INSERT ... ON CONFLICT for atomic blocks.
-- Parameterized SQL for efficient EXISTS checks when useful.
-- Conditional updates/deletes for idempotent unblocking.
-
-Native pgx is optional, not mandatory.
-
-Avoid opening a second database pool merely to execute one raw query.
-
-Keep transactions minimal.
-
-Avoid N+1 profile lookups.
-
-## 8. Tests
-
-Implement:
-- Successful block.
-- Duplicate block.
-- Concurrent duplicate blocks.
-- Self-block rejection.
-- Unknown target.
-- Expired block reactivation.
-- Unblock success.
-- Repeated unblock.
+- Unauthorized access.
+- Empty session history.
+- Multiple sessions.
+- Cursor pagination.
+- Stable ordering for equal started_at timestamps.
 - Cross-user isolation.
-- Keyset pagination.
-- Query index/constraint integration tests.
-- Rollback on relevant transactional failure.
-- Event contract tests if event publishing is implemented.
+- Revoked session display.
+- Current session identification.
+- No session hashes in JSON.
+- No raw tokens in logs.
+- No fabricated session records.
+- Proper behavior when audit storage is unavailable.
 
-## 9. Scope restrictions
+## 8. Restrictions
 
-Do not modify Cognito, Terraform, S3 or real AWS resources.
+Do not:
 
-Do not change Messaging/Notification code in this task.
+- Replace AWS Cognito session management.
+- Create a new authentication provider.
+- Build an unnecessary session microservice.
+- Modify real AWS infrastructure.
+- Run Terraform apply/destroy.
+- Invent a "revoke all Cognito sessions" API in this task.
+- Add fake data to production session tables.
 
-Document required integration contracts instead.
+Only implement the requested read endpoint and the minimum necessary owned persistence integration if the actual architecture already supports it.
 
-Implement strictly within Identity Service and its owned tests/migrations/contracts.
-
-## 10. Final report
+## 9. Final report
 
 Respond in Vietnamese with:
 
-- API contracts.
-- Domain rules.
-- GORM versus SQL implementation decisions.
-- Database constraints and indexes.
-- Pagination strategy.
-- Concurrency tests.
-- Cross-service integration requirements.
-- Files changed and actual test results.
+- Actual session architecture found.
+- What the API can truthfully return.
+- GORM/SQL query implementation.
+- Index review.
+- Security/privacy decisions.
+- Test results.
+- Any missing Auth Gateway integration.
 
-Correct blocking semantics and privacy isolation are more important than prematurely optimizing a three-column lookup.
+SUCCESS means accurate, privacy-conscious session visibility, not merely a JSON array of invented login records.

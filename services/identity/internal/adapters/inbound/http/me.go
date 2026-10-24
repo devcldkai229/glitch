@@ -16,6 +16,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/listsessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/unblock"
@@ -598,6 +599,7 @@ func writeAppError(w http.ResponseWriter, err error) {
 		errors.Is(err, updatepreferences.ErrForbidden),
 		errors.Is(err, createblock.ErrForbidden),
 		errors.Is(err, listblocks.ErrForbidden),
+		errors.Is(err, listsessions.ErrForbidden),
 		errors.Is(err, unblock.ErrForbidden),
 		errors.Is(err, avatar.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", "account is not allowed to access this resource")
@@ -618,6 +620,7 @@ func writeAppError(w http.ResponseWriter, err error) {
 		errors.Is(err, updatepreferences.ErrInvalidInput),
 		errors.Is(err, createblock.ErrInvalidInput),
 		errors.Is(err, listblocks.ErrInvalidInput),
+		errors.Is(err, listsessions.ErrInvalidInput),
 		errors.Is(err, unblock.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request")
 	case errors.Is(err, interests.ErrUnknownTopic):
@@ -630,6 +633,7 @@ func writeAppError(w http.ResponseWriter, err error) {
 		errors.Is(err, updatepreferences.ErrNotFound),
 		errors.Is(err, createblock.ErrNotFound),
 		errors.Is(err, listblocks.ErrNotFound),
+		errors.Is(err, listsessions.ErrNotFound),
 		errors.Is(err, unblock.ErrNotFound),
 		errors.Is(err, avatar.ErrNotFound),
 		errors.Is(err, getprofile.ErrNotFound):

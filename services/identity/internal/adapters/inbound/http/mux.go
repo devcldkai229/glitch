@@ -15,6 +15,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/listsessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
@@ -48,6 +49,7 @@ type Deps struct {
 	CreateBlock        *createblock.Handler
 	ListBlocks         *listblocks.Handler
 	Unblock            *unblock.Handler
+	ListSessions       *listsessions.Handler
 	ListTopics         *interests.ListTopicsHandler
 	GetInterests       *interests.GetHandler
 	PutInterests       *interests.PutHandler
@@ -83,6 +85,7 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("GET /me/blocks", authMW(http.HandlerFunc(handleListBlocks(deps.ListBlocks))))
 	mux.Handle("POST /me/blocks", authMW(http.HandlerFunc(handlePostBlock(deps.CreateBlock))))
 	mux.Handle("DELETE /me/blocks/{userId}", authMW(http.HandlerFunc(handleDeleteBlock(deps.Unblock))))
+	mux.Handle("GET /me/sessions", authMW(http.HandlerFunc(handleListSessions(deps.ListSessions))))
 	mux.Handle("GET /users/handle-availability", authMW(http.HandlerFunc(handleHandleAvailability(deps.HandleAvailability))))
 	mux.Handle("GET /users/by-handle/{handle}", authMW(http.HandlerFunc(handleGetByHandle(deps.GetProfile))))
 	mux.Handle("GET /users/{id}", authMW(http.HandlerFunc(handleGetByID(deps.GetProfile))))

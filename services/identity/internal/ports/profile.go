@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/devcldkai229/glitch/services/identity/internal/domain/session"
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/userprofile"
 	"github.com/google/uuid"
 )
@@ -77,6 +78,17 @@ type BlockRepository interface {
 	ListByBlocker(ctx context.Context, blockerID uuid.UUID, cursor *BlockListCursor, limit int) ([]userprofile.Block, error)
 	Delete(ctx context.Context, blockerID, blockedID uuid.UUID, event *BlockEventPayload) (deleted bool, err error)
 	Exists(ctx context.Context, blockerID, blockedID uuid.UUID) (bool, error)
+}
+
+// SessionListCursor is a keyset cursor for listing session audits (started_at DESC, id DESC).
+type SessionListCursor struct {
+	StartedAt time.Time
+	ID        uuid.UUID
+}
+
+// SessionAuditRepository reads identity.user_sessions_audit (write lifecycle not wired yet).
+type SessionAuditRepository interface {
+	ListByUser(ctx context.Context, userID uuid.UUID, cursor *SessionListCursor, limit int) ([]session.Audit, error)
 }
 
 // ObjectStore issues LocalStack-only presigned URLs and verifies uploaded objects.

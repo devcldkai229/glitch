@@ -27,6 +27,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/listsessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
@@ -80,6 +81,7 @@ func main() {
 	interestRepo := postgres.NewInterestRepo(db)
 	prefRepo := postgres.NewPreferenceRepo(db)
 	blockRepo := postgres.NewBlockRepo(db)
+	sessionRepo := postgres.NewSessionRepo(db)
 	syncH := &syncprofile.Handler{Repo: repo, Preferences: prefRepo}
 	getMeH := &getme.Handler{Repo: repo, Sync: syncH}
 	provisionH := &provision.Handler{Sync: syncH}
@@ -92,6 +94,7 @@ func main() {
 	createBlockH := &createblock.Handler{Profiles: repo, Blocks: blockRepo}
 	listBlocksH := &listblocks.Handler{Profiles: repo, Blocks: blockRepo}
 	unblockH := &unblock.Handler{Profiles: repo, Blocks: blockRepo}
+	listSessionsH := &listsessions.Handler{Profiles: repo, Sessions: sessionRepo}
 	registerH := &register.Handler{Pool: cognitoClient}
 	verifyH := &verifyemail.Handler{Pool: cognitoClient}
 	resendH := &resendverification.Handler{Pool: cognitoClient}
@@ -153,6 +156,7 @@ func main() {
 		CreateBlock:        createBlockH,
 		ListBlocks:         listBlocksH,
 		Unblock:            unblockH,
+		ListSessions:       listSessionsH,
 		ListTopics:         listTopicsH,
 		GetInterests:       getInterestsH,
 		PutInterests:       putInterestsH,

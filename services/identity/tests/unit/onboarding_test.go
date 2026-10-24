@@ -22,6 +22,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/listsessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
@@ -174,7 +175,7 @@ func onboardingMux(repo ports.ProfileRepository, interestsRepo ports.InterestRep
 }
 
 func onboardingMuxWithPrefs(repo ports.ProfileRepository, interestsRepo ports.InterestRepository, prefs ports.PreferencesRepository) http.Handler {
-	return onboardingMuxFull(repo, interestsRepo, prefs, newMemBlocks())
+	return onboardingMuxFull(repo, interestsRepo, prefs, newMemBlocks(), newMemSessions())
 }
 
 func onboardingMuxFull(
@@ -182,6 +183,7 @@ func onboardingMuxFull(
 	interestsRepo ports.InterestRepository,
 	prefs ports.PreferencesRepository,
 	blocks ports.BlockRepository,
+	sessions ports.SessionAuditRepository,
 ) http.Handler {
 	syncH := &syncprofile.Handler{Repo: repo, Preferences: prefs}
 	return httpapi.NewMux(httpapi.Deps{
@@ -201,6 +203,7 @@ func onboardingMuxFull(
 		CreateBlock:        &createblock.Handler{Profiles: repo, Blocks: blocks},
 		ListBlocks:         &listblocks.Handler{Profiles: repo, Blocks: blocks},
 		Unblock:            &unblock.Handler{Profiles: repo, Blocks: blocks},
+		ListSessions:       &listsessions.Handler{Profiles: repo, Sessions: sessions},
 		ListTopics:         &interests.ListTopicsHandler{Interests: interestsRepo},
 		GetInterests:       &interests.GetHandler{Profiles: repo, Interests: interestsRepo},
 		PutInterests:       &interests.PutHandler{Profiles: repo, Interests: interestsRepo},
