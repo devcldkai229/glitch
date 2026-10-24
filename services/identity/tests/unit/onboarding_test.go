@@ -16,6 +16,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getpreferences"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
@@ -23,6 +24,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/updatepreferences"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
@@ -154,7 +156,11 @@ func putProfile(repo *memProfileRepo, subject, handle string) userprofile.Profil
 }
 
 func onboardingMux(repo ports.ProfileRepository, interestsRepo ports.InterestRepository) http.Handler {
-	syncH := &syncprofile.Handler{Repo: repo}
+	return onboardingMuxWithPrefs(repo, interestsRepo, newMemPrefs())
+}
+
+func onboardingMuxWithPrefs(repo ports.ProfileRepository, interestsRepo ports.InterestRepository, prefs ports.PreferencesRepository) http.Handler {
+	syncH := &syncprofile.Handler{Repo: repo, Preferences: prefs}
 	return httpapi.NewMux(httpapi.Deps{
 		Verifier:           okVerifier{},
 		InternalKey:        "test-internal-key",
@@ -167,6 +173,8 @@ func onboardingMux(repo ports.ProfileRepository, interestsRepo ports.InterestRep
 		Verify:             &verifyemail.Handler{Pool: &stubPool{}},
 		Resend:             &resendverification.Handler{Pool: &stubPool{}},
 		UpdateProfile:      &updateprofile.Handler{Repo: repo},
+		GetPreferences:     &getpreferences.Handler{Profiles: repo, Preferences: prefs},
+		UpdatePreferences:  &updatepreferences.Handler{Profiles: repo, Preferences: prefs, PrivacyPolicyVersion: "test-policy"},
 		ListTopics:         &interests.ListTopicsHandler{Interests: interestsRepo},
 		GetInterests:       &interests.GetHandler{Profiles: repo, Interests: interestsRepo},
 		PutInterests:       &interests.PutHandler{Profiles: repo, Interests: interestsRepo},

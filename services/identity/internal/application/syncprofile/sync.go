@@ -32,8 +32,9 @@ type Input struct {
 
 // Handler upserts a user profile for the Cognito principal.
 type Handler struct {
-	Repo ports.ProfileRepository
-	Now  func() time.Time
+	Repo        ports.ProfileRepository
+	Preferences ports.PreferencesRepository // optional; creates defaults on first provision
+	Now         func() time.Time
 }
 
 // Handle creates or refreshes the profile for issuer+subject.
@@ -95,6 +96,11 @@ func (h *Handler) Handle(ctx context.Context, in Input) (userprofile.Profile, er
 	}
 	if err := h.Repo.Create(ctx, p); err != nil {
 		return userprofile.Profile{}, err
+	}
+	if h.Preferences != nil {
+		if err := h.Preferences.CreateDefaults(ctx, p.ID); err != nil {
+			return userprofile.Profile{}, fmt.Errorf("syncprofile: preferences: %w", err)
+		}
 	}
 	return p, nil
 }

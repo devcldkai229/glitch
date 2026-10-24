@@ -10,11 +10,13 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getpreferences"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/updatepreferences"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/userprofile"
@@ -285,6 +287,118 @@ func handlePutInterests(h *interests.PutHandler) http.HandlerFunc {
 	}
 }
 
+type preferencesResponse struct {
+	AllowDM               bool    `json:"allow_dm"`
+	AllowMentions         bool    `json:"allow_mentions"`
+	AllowDiscovery        bool    `json:"allow_discovery"`
+	AllowBehaviorTracking bool    `json:"allow_behavior_tracking"`
+	AllowAIFeatures       bool    `json:"allow_ai_features"`
+	AllowModelTraining    bool    `json:"allow_model_training"`
+	SafetyFilterLevel     int16   `json:"safety_filter_level"`
+	NotifyPush            bool    `json:"notify_push"`
+	NotifyEmail           bool    `json:"notify_email"`
+	DigestFrequency       string  `json:"digest_frequency"`
+	PrivacyPolicyVersion  *string `json:"privacy_policy_version,omitempty"`
+	ConsentUpdatedAt      *string `json:"consent_updated_at,omitempty"`
+	Version               int64   `json:"version"`
+}
+
+func toPreferencesResponse(p userprofile.Preferences) preferencesResponse {
+	var consent *string
+	if p.ConsentUpdatedAt != nil {
+		s := p.ConsentUpdatedAt.UTC().Format(time.RFC3339)
+		consent = &s
+	}
+	return preferencesResponse{
+		AllowDM:               p.AllowDM,
+		AllowMentions:         p.AllowMentions,
+		AllowDiscovery:        p.AllowDiscovery,
+		AllowBehaviorTracking: p.AllowBehaviorTracking,
+		AllowAIFeatures:       p.AllowAIFeatures,
+		AllowModelTraining:    p.AllowModelTraining,
+		SafetyFilterLevel:     p.SafetyFilterLevel,
+		NotifyPush:            p.NotifyPush,
+		NotifyEmail:           p.NotifyEmail,
+		DigestFrequency:       string(p.DigestFrequency),
+		PrivacyPolicyVersion:  p.PrivacyPolicyVersion,
+		ConsentUpdatedAt:      consent,
+		Version:               p.Version,
+	}
+}
+
+func handleGetPreferences(h *getpreferences.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		p, ok := auth.PrincipalFrom(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing principal")
+			return
+		}
+		prefs, err := h.Handle(r.Context(), getpreferences.Input{Issuer: p.Issuer, Subject: p.Subject})
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toPreferencesResponse(prefs))
+	}
+}
+
+type patchPreferencesRequest struct {
+	Version               int64   `json:"version"`
+	AllowDM               *bool   `json:"allow_dm"`
+	AllowMentions         *bool   `json:"allow_mentions"`
+	AllowDiscovery        *bool   `json:"allow_discovery"`
+	AllowBehaviorTracking *bool   `json:"allow_behavior_tracking"`
+	AllowAIFeatures       *bool   `json:"allow_ai_features"`
+	AllowModelTraining    *bool   `json:"allow_model_training"`
+	SafetyFilterLevel     *int16  `json:"safety_filter_level"`
+	NotifyPush            *bool   `json:"notify_push"`
+	NotifyEmail           *bool   `json:"notify_email"`
+	DigestFrequency       *string `json:"digest_frequency"`
+}
+
+func handlePatchPreferences(h *updatepreferences.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		p, ok := auth.PrincipalFrom(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing principal")
+			return
+		}
+		var req patchPreferencesRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+			return
+		}
+		prefs, err := h.Handle(r.Context(), updatepreferences.Input{
+			Issuer:                p.Issuer,
+			Subject:               p.Subject,
+			Version:               req.Version,
+			AllowDM:               req.AllowDM,
+			AllowMentions:         req.AllowMentions,
+			AllowDiscovery:        req.AllowDiscovery,
+			AllowBehaviorTracking: req.AllowBehaviorTracking,
+			AllowAIFeatures:       req.AllowAIFeatures,
+			AllowModelTraining:    req.AllowModelTraining,
+			SafetyFilterLevel:     req.SafetyFilterLevel,
+			NotifyPush:            req.NotifyPush,
+			NotifyEmail:           req.NotifyEmail,
+			DigestFrequency:       req.DigestFrequency,
+		})
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toPreferencesResponse(prefs))
+	}
+}
+
 func handleGetOnboarding(h *getonboarding.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if h == nil {
@@ -477,11 +591,15 @@ func writeAppError(w http.ResponseWriter, err error) {
 		errors.Is(err, interests.ErrForbidden),
 		errors.Is(err, completeonboarding.ErrForbidden),
 		errors.Is(err, getonboarding.ErrForbidden),
+		errors.Is(err, getpreferences.ErrForbidden),
+		errors.Is(err, updatepreferences.ErrForbidden),
 		errors.Is(err, avatar.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", "account is not allowed to access this resource")
 	case errors.Is(err, syncprofile.ErrConflict),
 		errors.Is(err, provision.ErrConflict):
 		writeError(w, http.StatusConflict, "conflict", "could not allocate unique handle")
+	case errors.Is(err, updatepreferences.ErrConflict):
+		writeError(w, http.StatusConflict, "version_conflict", "preferences were updated concurrently; reload and retry")
 	case errors.Is(err, updateprofile.ErrHandleTaken):
 		writeError(w, http.StatusConflict, "handle_taken", "username is already taken")
 	case errors.Is(err, updateprofile.ErrInvalidInput),
@@ -490,7 +608,8 @@ func writeAppError(w http.ResponseWriter, err error) {
 		errors.Is(err, completeonboarding.ErrIncomplete),
 		errors.Is(err, handleavailability.ErrInvalidInput),
 		errors.Is(err, getprofile.ErrInvalidInput),
-		errors.Is(err, provision.ErrInvalidInput):
+		errors.Is(err, provision.ErrInvalidInput),
+		errors.Is(err, updatepreferences.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request")
 	case errors.Is(err, interests.ErrUnknownTopic):
 		writeError(w, http.StatusBadRequest, "unknown_topic", "one or more topic keys are not supported")
@@ -498,6 +617,8 @@ func writeAppError(w http.ResponseWriter, err error) {
 		errors.Is(err, interests.ErrNotFound),
 		errors.Is(err, completeonboarding.ErrNotFound),
 		errors.Is(err, getonboarding.ErrNotFound),
+		errors.Is(err, getpreferences.ErrNotFound),
+		errors.Is(err, updatepreferences.ErrNotFound),
 		errors.Is(err, avatar.ErrNotFound),
 		errors.Is(err, getprofile.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "resource not found")

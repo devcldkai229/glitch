@@ -9,6 +9,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getpreferences"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
@@ -17,6 +18,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/updatepreferences"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
@@ -38,6 +40,8 @@ type Deps struct {
 	ForgotPassword     *forgotpassword.Handler
 	ConfirmReset       *confirmreset.Handler
 	UpdateProfile      *updateprofile.Handler
+	GetPreferences     *getpreferences.Handler
+	UpdatePreferences  *updatepreferences.Handler
 	ListTopics         *interests.ListTopicsHandler
 	GetInterests       *interests.GetHandler
 	PutInterests       *interests.PutHandler
@@ -68,6 +72,8 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("GET /me", authMW(http.HandlerFunc(handleGetMe(deps.GetMe))))
 	mux.Handle("POST /me/sync", authMW(http.HandlerFunc(handleSyncMe(deps.Sync))))
 	mux.Handle("PATCH /me", authMW(http.HandlerFunc(handlePatchMe(deps.UpdateProfile))))
+	mux.Handle("GET /me/preferences", authMW(http.HandlerFunc(handleGetPreferences(deps.GetPreferences))))
+	mux.Handle("PATCH /me/preferences", authMW(http.HandlerFunc(handlePatchPreferences(deps.UpdatePreferences))))
 	mux.Handle("GET /users/handle-availability", authMW(http.HandlerFunc(handleHandleAvailability(deps.HandleAvailability))))
 	mux.Handle("GET /users/by-handle/{handle}", authMW(http.HandlerFunc(handleGetByHandle(deps.GetProfile))))
 	mux.Handle("GET /users/{id}", authMW(http.HandlerFunc(handleGetByID(deps.GetProfile))))

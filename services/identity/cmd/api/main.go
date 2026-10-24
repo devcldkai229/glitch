@@ -21,6 +21,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getpreferences"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
@@ -29,6 +30,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/updatepreferences"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
@@ -73,11 +75,16 @@ func main() {
 
 	repo := postgres.NewProfileRepo(db)
 	interestRepo := postgres.NewInterestRepo(db)
-	syncH := &syncprofile.Handler{Repo: repo}
+	prefRepo := postgres.NewPreferenceRepo(db)
+	syncH := &syncprofile.Handler{Repo: repo, Preferences: prefRepo}
 	getMeH := &getme.Handler{Repo: repo, Sync: syncH}
 	provisionH := &provision.Handler{Sync: syncH}
 	getProfileH := &getprofile.Handler{Repo: repo}
 	handleAvailH := &handleavailability.Handler{Repo: repo}
+	getPrefsH := &getpreferences.Handler{Profiles: repo, Preferences: prefRepo}
+	updatePrefsH := &updatepreferences.Handler{
+		Profiles: repo, Preferences: prefRepo, PrivacyPolicyVersion: cfg.PrivacyPolicyVersion,
+	}
 	registerH := &register.Handler{Pool: cognitoClient}
 	verifyH := &verifyemail.Handler{Pool: cognitoClient}
 	resendH := &resendverification.Handler{Pool: cognitoClient}
@@ -134,6 +141,8 @@ func main() {
 		ForgotPassword:     forgotH,
 		ConfirmReset:       confirmResetH,
 		UpdateProfile:      updateH,
+		GetPreferences:     getPrefsH,
+		UpdatePreferences:  updatePrefsH,
 		ListTopics:         listTopicsH,
 		GetInterests:       getInterestsH,
 		PutInterests:       putInterestsH,

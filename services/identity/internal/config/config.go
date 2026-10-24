@@ -34,6 +34,9 @@ type Config struct {
 
 	// Shared secret for POST /internal/* (service-to-service). Empty disables those routes.
 	InternalAPIKey string
+
+	// Trusted privacy policy label stamped on consent-relevant preference changes.
+	PrivacyPolicyVersion string
 }
 
 // Load reads configuration from the environment. Cognito JWKS settings are required.
@@ -60,24 +63,28 @@ func Load(defaultPort string) (Config, error) {
 	}
 
 	cfg := Config{
-		Port:              port,
-		DatabaseURL:       strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		Region:            strings.TrimSpace(os.Getenv("COGNITO_REGION")),
-		UserPoolID:        strings.TrimSpace(os.Getenv("COGNITO_USER_POOL_ID")),
-		ClientID:          strings.TrimSpace(os.Getenv("COGNITO_CLIENT_ID")),
-		Issuer:            strings.TrimSpace(os.Getenv("COGNITO_ISSUER")),
-		JWKSURL:           strings.TrimSpace(os.Getenv("JWKS_URL")),
-		JWKSCacheTTL:      ttl,
-		S3Endpoint:        strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
-		S3PresignEndpoint: strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
-		S3Bucket:          strings.TrimSpace(os.Getenv("S3_BUCKET")),
-		S3Region:          strings.TrimSpace(os.Getenv("S3_REGION")),
-		S3AccessKeyID:     strings.TrimSpace(os.Getenv("S3_ACCESS_KEY_ID")),
-		S3SecretAccessKey: strings.TrimSpace(os.Getenv("S3_SECRET_ACCESS_KEY")),
-		S3PresignTTL:      s3TTL,
-		ResendAPIKey:      strings.TrimSpace(os.Getenv("RESEND_API_KEY")),
-		ResendFromEmail:   strings.TrimSpace(os.Getenv("RESEND_FROM_EMAIL")),
-		InternalAPIKey:    strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_API_KEY")),
+		Port:                 port,
+		DatabaseURL:          strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		Region:               strings.TrimSpace(os.Getenv("COGNITO_REGION")),
+		UserPoolID:           strings.TrimSpace(os.Getenv("COGNITO_USER_POOL_ID")),
+		ClientID:             strings.TrimSpace(os.Getenv("COGNITO_CLIENT_ID")),
+		Issuer:               strings.TrimSpace(os.Getenv("COGNITO_ISSUER")),
+		JWKSURL:              strings.TrimSpace(os.Getenv("JWKS_URL")),
+		JWKSCacheTTL:         ttl,
+		S3Endpoint:           strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
+		S3PresignEndpoint:    strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
+		S3Bucket:             strings.TrimSpace(os.Getenv("S3_BUCKET")),
+		S3Region:             strings.TrimSpace(os.Getenv("S3_REGION")),
+		S3AccessKeyID:        strings.TrimSpace(os.Getenv("S3_ACCESS_KEY_ID")),
+		S3SecretAccessKey:    strings.TrimSpace(os.Getenv("S3_SECRET_ACCESS_KEY")),
+		S3PresignTTL:         s3TTL,
+		ResendAPIKey:         strings.TrimSpace(os.Getenv("RESEND_API_KEY")),
+		ResendFromEmail:      strings.TrimSpace(os.Getenv("RESEND_FROM_EMAIL")),
+		InternalAPIKey:       strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_API_KEY")),
+		PrivacyPolicyVersion: strings.TrimSpace(os.Getenv("PRIVACY_POLICY_VERSION")),
+	}
+	if cfg.PrivacyPolicyVersion == "" {
+		cfg.PrivacyPolicyVersion = "2026-01-01"
 	}
 
 	if cfg.DatabaseURL == "" {

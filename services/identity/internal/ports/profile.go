@@ -34,6 +34,27 @@ type InterestRepository interface {
 	ReplaceExplicit(ctx context.Context, userID uuid.UUID, interests []userprofile.TopicInterest) error
 }
 
+// ConsentOutboxPayload is written to identity.outbox_events on consent-relevant preference changes.
+type ConsentOutboxPayload struct {
+	UserID                uuid.UUID `json:"user_id"`
+	AllowDiscovery        bool      `json:"allow_discovery"`
+	AllowBehaviorTracking bool      `json:"allow_behavior_tracking"`
+	AllowAIFeatures       bool      `json:"allow_ai_features"`
+	AllowModelTraining    bool      `json:"allow_model_training"`
+	PrivacyPolicyVersion  string    `json:"privacy_policy_version"`
+	Version               int64     `json:"version"`
+}
+
+// PreferencesRepository loads and updates identity.user_preferences (UNIQUE user_id).
+type PreferencesRepository interface {
+	FindByUserID(ctx context.Context, userID uuid.UUID) (userprofile.Preferences, error)
+	// CreateDefaults inserts schema defaults; unique races are ignored (idempotent).
+	CreateDefaults(ctx context.Context, userID uuid.UUID) error
+	// UpdateIfVersion updates when version matches; writes consent outbox in the same TX when payload != nil.
+	// Returns false when no row matched (stale version or missing).
+	UpdateIfVersion(ctx context.Context, p userprofile.Preferences, expectedVersion int64, consent *ConsentOutboxPayload) (updated bool, err error)
+}
+
 // ObjectStore issues LocalStack-only presigned URLs and verifies uploaded objects.
 type ObjectStore interface {
 	PresignPut(ctx context.Context, objectKey, contentType string, maxBytes int64) (url string, err error)

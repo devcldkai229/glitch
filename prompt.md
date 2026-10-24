@@ -1,381 +1,219 @@
-# GLITCH — Identity Service P0: Avatar Management & Complete User Onboarding
+# GLITCH — Identity Service P1: User Preferences, Privacy and Consent APIs
 
-You are a Senior Go Backend Engineer, PostgreSQL Performance Engineer, DDD Architect, AWS S3 Integration Engineer, and Security Engineer.
+Act as a Senior Go Engineer, DDD Architect, PostgreSQL Engineer and Privacy-by-Design Engineer.
 
-Implement the complete Avatar and Onboarding API group for GLITCH.
+Implement these REAL Identity Service APIs:
 
-This is a REAL BACKEND IMPLEMENTATION task. Do not create mock APIs.
+1. GET /v1/users/me/preferences
+2. PATCH /v1/users/me/preferences
 
-## 1. Required project analysis
+Do not implement mocks.
 
-Before coding, read the actual repository and the GLITCH architecture documents:
+## 1. Read the project first
 
-- GLITCH_01_System_Design_Architecture_Blueprint_VI
-- GLITCH_02_Features_FR_NFR_Specification_VI
-- GLITCH_03_Entities_Enums_Relationships_Indexing_Master_VI
-
-Focus on Identity & User Profile, FR-002, FR-003, FR-007, storage security, indexing and onboarding.
+Read GLITCH's three architecture, requirements and database blueprint documents.
 
 Inspect:
-- Existing Identity Service.
-- Database schema and migration history.
-- Existing profile, avatar, interests and onboarding implementations.
-- GORM and pgx usage.
-- Real AWS Cognito authentication.
-- Existing LocalStack S3 bucket, endpoint, configuration and ownership.
-- Existing Next.js onboarding API contracts.
+- Identity Service implementation.
+- Existing user_preferences migrations and models.
+- Current authentication principal resolution.
+- Existing consent behavior.
+- Existing API conventions.
+- Existing PostgreSQL indexes.
 
-The current project uses REAL AWS Cognito for authentication and LocalStack S3 for development storage. Do not reintroduce Keycloak because older documents mention it.
+Preserve the database blueprint and reuse existing code.
 
-Reuse already implemented routes and tables. Do not create duplicates.
+## 2. Database contract
 
-## 2. APIs to implement
+Use the existing identity.user_preferences entity.
 
-Implement or complete exactly these eight APIs, using the existing route prefix conventions if they differ:
+Fields documented in the blueprint:
 
-### Avatar
-1. POST /v1/users/me/avatar/upload-intent
-2. POST /v1/users/me/avatar/complete
-3. PUT /v1/users/me/avatar/dicebear
-
-### Onboarding
-4. GET /v1/onboarding/topics
-5. PUT /v1/users/me/interests
-6. GET /v1/users/me/interests
-7. GET /v1/users/me/onboarding
-8. POST /v1/users/me/onboarding/complete
-
-For each endpoint define:
-- Request DTO.
-- Response DTO.
-- Authentication requirement.
-- Validation.
-- Error codes.
-- Idempotency semantics.
-- Transaction boundary.
-- Database queries.
-- Index usage.
-- Failure and retry behavior.
-- Unit/integration tests.
-
-Reuse existing API contracts wherever possible.
-
-## 3. Domain and database ownership
-
-Identity owns user profile and explicit preferences.
-
-Preserve the existing blueprint entities:
-
-- identity.user_profiles
-- identity.user_topic_interests
-
-Important user_profiles fields:
-- id
-- oidc_issuer
-- oidc_subject
-- handle
-- handle_normalized
-- display_name
-- avatar_object_key
-- status
-- deleted_at
-- version
-
-Important user_topic_interests fields:
 - id
 - user_id
-- topic_key
-- weight
-- source
-- captured_at
-- expires_at
+- allow_dm
+- allow_mentions
+- allow_discovery
+- allow_behavior_tracking
+- allow_ai_features
+- allow_model_training
+- safety_filter_level
+- notify_push
+- notify_email
+- digest_frequency
+- privacy_policy_version
+- consent_updated_at
 - created_at
 - updated_at
 - version
 
-Preserve these indexes:
+Preserve UNIQUE(user_id).
 
-- UNIQUE(oidc_issuer, oidc_subject)
-- UNIQUE(handle_normalized) WHERE deleted_at IS NULL
-- UNIQUE(user_id, topic_key, source)
-- INDEX(user_id, weight DESC)
+User preferences are a one-to-one relationship with the internal GLITCH user.
 
-Inspect whether topic_catalog and onboarding_progress tables already exist.
+Do not create another privacy_settings or notification_preferences table unless existing design requires it.
 
-If not, implement the smallest justified schema extension using versioned SQL migrations.
+Do not introduce unnecessary indexes.
 
-Do not duplicate existing entities.
+The unique user_id index already supports the primary access pattern.
 
-Do not put user topic preferences in Cognito custom attributes.
+## 3. GET preferences
 
-Never trust a client-supplied user_id.
+Implement an authenticated GET endpoint.
 
-Resolve the authenticated actor from the verified Cognito identity and internal GLITCH user mapping.
+Resolve internal user ID from the trusted Cognito identity mapping.
 
-## 4. Avatar upload flow
+Return only safe, user-facing preference fields.
 
-Use the EXISTING LocalStack S3 bucket.
+Do not expose internal database metadata or hidden moderation data.
 
-Never create a new bucket automatically.
+Ensure a preferences row exists through idempotent provisioning or a clearly defined initialization path.
 
-Never fall back to real AWS S3.
+Avoid performing writes on every GET.
 
-Implement an authenticated presigned upload flow.
+Return a stable response DTO.
 
-### Upload intent
+Use GORM for a single indexed lookup.
 
-POST /v1/users/me/avatar/upload-intent
+Do not require pgx for this simple read.
 
-The endpoint must:
+## 4. PATCH preferences
 
-1. Authenticate the user.
-2. Verify account status allows profile modifications.
-3. Validate proposed MIME type and file size.
-4. Generate an unguessable avatar object key.
-5. Bind the upload intent to the authenticated GLITCH user.
-6. Issue a short-lived presigned upload URL.
-7. Return required HTTP method, headers, object reference and expiry.
+Implement partial updates.
 
-Do not let clients choose arbitrary object paths.
+CRITICAL:
 
-If upload intents require durable ownership, expiration or replay protection, design the smallest appropriate storage model; do not overload user_profiles with unverified uploads.
+Distinguish omitted boolean fields from false.
 
-### Complete upload
+Use pointer-based DTO fields, nullable wrappers, JSON decoding with field-presence tracking, or an equivalent safe mechanism.
 
-POST /v1/users/me/avatar/complete
+Never use struct-based mass updates that accidentally ignore false values or overwrite omitted fields.
 
-The endpoint must:
+Allowlist updateable fields.
 
-1. Validate authenticated ownership of the upload intent.
-2. Validate the object key and intended bucket.
-3. Verify the S3 object exists.
-4. Confirm expected content length and content type.
-5. Validate actual image content as appropriate, not MIME alone.
-6. Reject unsafe or unsupported files.
-7. Mark the uploaded avatar as valid.
-8. Update the user's avatar reference in PostgreSQL.
-9. Return the updated persisted avatar state.
+Validate:
+- safety_filter_level between 0 and 3.
+- allowed digest_frequency values.
+- locale/timezone rules if the existing preference model incorporates them.
+- other enum/range constraints defined in the repository.
 
-Presigned PUT does not by itself guarantee that an arbitrary uploaded image is safe. Design finalize-time verification and, where required, image re-encoding/sanitization before making an avatar available.
+Do not permit clients to modify user_id, version or privacy_policy_version arbitrarily.
 
-Do not expose unverified uploads to other users.
+Record the applicable privacy policy version from trusted server configuration when updating legally relevant consent.
 
-The S3 operation and PostgreSQL update are not one ACID transaction. Handle partial failures, retries and orphan cleanup explicitly.
+Do not conflate:
+- allow_discovery
+- allow_behavior_tracking
+- allow_ai_features
+- allow_model_training
 
-Never store an expiring presigned URL as the permanent avatar reference.
+These are independent user decisions.
 
-### LocalStack networking
+Selecting a topic must never silently enable behavior tracking or model training.
 
-Inspect the actual Docker Compose topology.
+Behavior tracking and model training must default to false unless a documented policy states otherwise.
 
-The backend may use a Docker-internal LocalStack hostname while the browser uses a host-accessible endpoint.
+## 5. Concurrency and transaction correctness
 
-Ensure URLs are signed for the host actually used by the browser.
+Use GORM for normal reads and updates.
 
-Do not rewrite hostnames after signing.
+Use optimistic concurrency based on the existing version column where appropriate.
 
-Verify S3 path-style addressing and CORS.
+An update should be conditional on the expected version or use a carefully documented atomic update strategy.
 
-Test that uploaded avatars remain accessible after refresh.
+Handle concurrent updates without silent lost writes.
 
-### Existing bucket safety
+Return a clear conflict when the client edits a stale version, if version preconditions are part of the selected contract.
 
-- No Terraform apply/destroy.
-- No AWS S3 provisioning.
-- No bucket deletion.
-- No existing object deletion except safe cleanup of verified test objects.
-- No AWS credentials in the browser.
+For consent changes:
 
-## 5. DiceBear avatar selection
+- Persist the updated preference state.
+- Update consent_updated_at.
+- Persist the correct policy version.
+- Record an appropriate audit trail where the existing architecture requires it.
+- Write an outbox event in the same PostgreSQL transaction if downstream consumers depend on consent changes.
 
-PUT /v1/users/me/avatar/dicebear
+Do not call SNS/SQS directly before committing database state.
 
-Persist an allowlisted DiceBear style and a safe deterministic seed or an equivalent approved avatar descriptor.
+Do not invent an event consumer or queue without need.
 
-Do not store blob URLs or base64 image contents as the permanent representation.
+## 6. Privacy enforcement
 
-Do not use user email as the seed.
+The system must not treat changing UI settings as equivalent to disabling downstream processing unless enforcement is connected.
 
-Check the current schema first. If avatar_object_key cannot safely represent both S3 and DiceBear, propose the smallest compatible avatar descriptor extension.
+Document how revoking consent affects:
+- Discovery personalization.
+- Behavioral event ingestion.
+- AI processing.
+- Model training.
+- Notification delivery.
 
-Do not overwrite valid existing avatar values without explicit user action.
+Implement the locally owned guarantees now, and document pending downstream integrations.
 
-Validate style names, seed lengths and encoding.
+For opt-out changes, prefer default-deny behavior when the authoritative preference state is unavailable.
 
-Avoid uploading generated DiceBear SVGs to S3 unnecessarily.
+Do not log raw consent payloads with sensitive user context unnecessarily.
 
-## 6. Topic catalog
+Do not leak preferences across accounts.
 
-GET /v1/onboarding/topics
+## 7. Query/index strategy
 
-Return active, selectable topics in stable display order.
+Primary queries:
 
-The frontend currently has an expanded proposed taxonomy.
+- SELECT scoped fields WHERE user_id = ?
+- UPDATE ... WHERE user_id = ? AND version = ?
 
-Do not assume all frontend topic keys already exist in PostgreSQL.
+Use the existing unique(user_id) index.
 
-Reconcile actual keys with the current catalog.
+A second index on user_id is redundant.
 
-If seed data is missing, add an idempotent, versioned seed migration.
+Native pgx is not justified by default.
 
-Do not modify keys already referenced by users.
+Use GORM transactions for atomic preference + audit/outbox writes.
 
-Consider parent-child taxonomy relationships, but preserve independent selection of Technology and Artificial Intelligence.
+Measure query performance rather than adding speculative indexes.
 
-Use GORM for simple catalog reads.
+Avoid unnecessary Preload and SELECT *.
 
-Only add catalog indexes justified by filters, ordering and actual access patterns.
+## 8. Test requirements
 
-Avoid a separate index that duplicates an existing primary-key or unique index.
+Include:
+- GET default preferences.
+- GET unauthorized.
+- PATCH one field.
+- Explicitly setting boolean false.
+- Omitted fields are unchanged.
+- Invalid enum.
+- Invalid safety filter.
+- Stale version/concurrent update.
+- Consent opt-in.
+- Consent opt-out.
+- Model training remains disabled unless explicitly selected.
+- Cross-user isolation.
+- Rollback on audit/outbox failure.
+- Proper idempotent row initialization.
 
-## 7. Save and retrieve interests
+## 9. Restrictions
 
-PUT /v1/users/me/interests
+Do not:
+- Modify Cognito configuration.
+- Modify frontend UI.
+- Modify Community/Messaging services.
+- Create new AWS resources.
+- Run Terraform apply/destroy.
+- Introduce duplicate data models.
+- Implement a separate Privacy microservice.
 
-This is a full replacement operation for the user's EXPLICIT topic selections.
+## 10. Final report
 
-Required behavior:
+Respond in Vietnamese with:
 
-- Validate all keys against the authoritative active catalog.
-- Reject unknown keys.
-- Deduplicate input without silently losing meaningful selections.
-- Enforce configured maximum selection count.
-- Preserve imported or non-explicit interests.
-- Serialize concurrent replacements for the same user.
-- Update onboarding progress consistently.
-- Return the persisted result.
+- Actual API contracts.
+- GORM repository implementation.
+- Transaction semantics.
+- Schema/index changes, if any.
+- Privacy and consent behavior.
+- Test results.
+- Any downstream integrations still required.
 
-Use one database transaction.
-
-Choose either:
-- GORM transaction with native SQL through tx.Exec/Raw.
-- Or a complete pgx transaction.
-
-Do not mix independent transaction connections.
-
-Prefer an explicit serialization strategy such as locking the user's existing profile/progress row, because locking an initially empty interest set does not prevent competing first writes.
-
-Do not implement unsafe delete-all-then-insert outside one transaction.
-
-Do not automatically update user consent flags when interests are selected.
-
-GET /v1/users/me/interests
-
-Return the appropriate explicit interests and metadata without N+1 topic lookups.
-
-Use one batch query or an efficient join when necessary.
-
-Review the unique index and the `(user_id, weight DESC)` index against actual read patterns.
-
-Avoid SELECT *.
-
-## 8. Onboarding progress
-
-GET /v1/users/me/onboarding
-
-Return real persisted progress, not frontend-only assumptions.
-
-POST /v1/users/me/onboarding/complete
-
-Requirements:
-
-- Authenticated user only.
-- Verify required profile data.
-- Verify username constraints.
-- Verify the selected avatar is valid.
-- Ensure pending invalid S3 objects cannot become active.
-- Respect whether interests are optional.
-- Prevent completion for suspended/deletion-pending accounts.
-- Make completion idempotent.
-- Use optimistic versioning or a transaction where appropriate.
-- Do not make completing onboarding depend on unrelated services.
-
-If onboarding_progress already exists, reuse its state machine.
-
-If it does not exist, design the smallest coherent representation rather than inventing multiple conflicting status fields.
-
-## 9. GORM versus native SQL
-
-Preferred choices:
-
-- GET topics: GORM.
-- GET interests: GORM or a narrowly selected SQL projection.
-- GET onboarding state: GORM.
-- DiceBear update: GORM with optimistic locking where needed.
-- Avatar completion: GORM transaction for profile state.
-- Interest replacement: transaction + conditional SQL/batch operations.
-- Onboarding completion: conditional state transition via SQL when concurrency requires it.
-
-Use pgx native only when justified by batching, lock behavior, native PostgreSQL capability or measured performance.
-
-No unnecessary extra connection pool.
-
-## 10. Performance and database testing
-
-Document each important query's:
-- WHERE clauses.
-- Expected indexes.
-- Cardinality.
-- ORDER BY.
-- Number of round trips.
-- Concurrency strategy.
-
-Use EXPLAIN (ANALYZE, BUFFERS) against safe seeded test data where applicable.
-
-Do not claim query optimization without execution evidence.
-
-Test:
-
-- Upload intent authorization.
-- Wrong user finalizing an upload.
-- Invalid file.
-- Oversized image.
-- Missing object.
-- Presigned URL expiry behavior.
-- Retry after upload completion.
-- Concurrent avatar replacements.
-- DiceBear selection.
-- Unknown topic.
-- Duplicate topics.
-- Concurrent interest replacement.
-- Skipped interests.
-- Onboarding resumed after login.
-- Repeated complete calls.
-- Account suspended or pending deletion.
-
-## 11. Scope and cloud safety
-
-Do not modify:
-- Community Service.
-- Messaging Service.
-- AWS Cognito Terraform.
-- Real AWS resource settings.
-- Root infrastructure orchestration.
-
-S3 and SQS resources already exist.
-
-SQS is NOT required merely to save an avatar.
-
-Use events only if an existing consumer has a clear architectural need.
-
-Do not run terraform apply/destroy.
-
-## 12. Deliverables
-
-Implement the real backend APIs.
-
-Report in Vietnamese:
-
-- Existing implementation reused.
-- Endpoints added/modified.
-- Entities and migrations changed.
-- GORM vs pgx decisions for each endpoint.
-- SQL/index decisions.
-- S3 upload security design.
-- Transaction and retry strategy.
-- Tests run and results.
-- Remaining frontend integration steps.
-
-Do not redesign the approved onboarding UI.
-
-Start with a repository/document audit, then implement and test each endpoint incrementally.
+Success means users can safely read and update preferences without accidental consent changes or lost updates.
