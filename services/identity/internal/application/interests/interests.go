@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const MaxExplicitInterests = 20
+
 var (
 	ErrInvalidInput = errors.New("interests: invalid input")
 	ErrUnknownTopic = errors.New("interests: unknown topic")
@@ -46,6 +48,9 @@ func (h *GetHandler) Handle(ctx context.Context, in GetInput) ([]userprofile.Top
 			return nil, ErrNotFound
 		}
 		return nil, err
+	}
+	if p.Status != userprofile.UserStatusActive {
+		return nil, ErrForbidden
 	}
 	return h.Interests.ListExplicitByUser(ctx, p.ID)
 }
@@ -94,6 +99,9 @@ func (h *PutHandler) Handle(ctx context.Context, in PutInput) ([]userprofile.Top
 		}
 		seen[k] = struct{}{}
 		keys = append(keys, k)
+	}
+	if len(keys) > MaxExplicitInterests {
+		return nil, ErrInvalidInput
 	}
 
 	active, err := h.Interests.ActiveTopicKeys(ctx, keys)

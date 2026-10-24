@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
@@ -48,11 +49,17 @@ func (h *Handler) Handle(ctx context.Context, in Input) (userprofile.Profile, er
 	if p.Status != userprofile.UserStatusActive {
 		return userprofile.Profile{}, ErrForbidden
 	}
-	if p.DisplayName == "" || p.Handle == "" {
-		return userprofile.Profile{}, ErrIncomplete
-	}
 	if p.OnboardingCompletedAt != nil {
 		return p, nil
+	}
+	if strings.TrimSpace(p.DisplayName) == "" {
+		return userprofile.Profile{}, ErrIncomplete
+	}
+	if _, _, ok := userprofile.NormalizeHandle(p.Handle); !ok {
+		return userprofile.Profile{}, ErrIncomplete
+	}
+	if !userprofile.HasValidAvatar(p) {
+		return userprofile.Profile{}, ErrIncomplete
 	}
 	now := h.now()
 	p.OnboardingCompletedAt = &now

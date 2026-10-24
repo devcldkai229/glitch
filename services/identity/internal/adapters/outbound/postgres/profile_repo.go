@@ -29,7 +29,7 @@ const profileProjectedColumns = `
 	id, handle, handle_normalized, display_name, bio,
 	avatar_kind, avatar_style, avatar_seed, avatar_object_key,
 	locale, timezone, status, profile_visibility,
-	onboarding_completed_at, last_seen_at, created_at, updated_at
+	onboarding_completed_at, last_seen_at, deleted_at, created_at, updated_at
 `
 
 // FindByOIDC loads a full profile row by Cognito issuer+subject (UNIQUE index).
@@ -76,12 +76,12 @@ func (r *ProfileRepo) FindByID(ctx context.Context, id uuid.UUID) (userprofile.P
 	return ProfileFromModel(m), nil
 }
 
-// FindByIDProjected loads response columns by primary key.
+// FindByIDProjected loads response columns by primary key for non-deleted rows.
 func (r *ProfileRepo) FindByIDProjected(ctx context.Context, id uuid.UUID) (userprofile.Profile, error) {
 	var m models.UserProfile
 	err := r.db.Gorm.WithContext(ctx).
 		Select(profileProjectedColumns).
-		Where("id = ?", id).
+		Where("id = ? AND deleted_at IS NULL", id).
 		First(&m).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return userprofile.Profile{}, ErrNotFound

@@ -9,6 +9,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
@@ -284,6 +285,38 @@ func handlePutInterests(h *interests.PutHandler) http.HandlerFunc {
 	}
 }
 
+func handleGetOnboarding(h *getonboarding.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		p, ok := auth.PrincipalFrom(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing principal")
+			return
+		}
+		out, err := h.Handle(r.Context(), getonboarding.Input{Issuer: p.Issuer, Subject: p.Subject})
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		body := map[string]any{
+			"steps": map[string]any{
+				"profile":   out.Steps.Profile,
+				"avatar":    out.Steps.Avatar,
+				"interests": out.Steps.Interests,
+			},
+			"interest_count": out.InterestCount,
+			"can_complete":   out.CanComplete,
+		}
+		if out.CompletedAt != nil {
+			body["completed_at"] = out.CompletedAt.UTC().Format(time.RFC3339)
+		}
+		writeJSON(w, http.StatusOK, body)
+	}
+}
+
 func handleCompleteOnboarding(h *completeonboarding.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p, ok := auth.PrincipalFrom(r.Context())
@@ -340,12 +373,48 @@ func handleAvatarUploadIntent(h *avatar.IntentHandler) http.HandlerFunc {
 			"expires_in":   out.ExpiresIn,
 			"max_bytes":    out.MaxBytes,
 			"content_type": out.ContentType,
+			"method":       out.Method,
 		})
 	}
 }
 
 type avatarCompleteRequest struct {
 	ObjectKey string `json:"object_key"`
+}
+
+type diceBearRequest struct {
+	Style string `json:"style"`
+	Seed  string `json:"seed"`
+}
+
+func handleAvatarDiceBear(h *avatar.DiceBearHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		p, ok := auth.PrincipalFrom(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing principal")
+			return
+		}
+		var req diceBearRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+			return
+		}
+		profile, err := h.Handle(r.Context(), avatar.DiceBearInput{
+			Issuer:  p.Issuer,
+			Subject: p.Subject,
+			Style:   req.Style,
+			Seed:    req.Seed,
+		})
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toMeResponse(profile))
+	}
 }
 
 func handleAvatarComplete(h *avatar.CompleteHandler) http.HandlerFunc {
@@ -407,6 +476,7 @@ func writeAppError(w http.ResponseWriter, err error) {
 		errors.Is(err, updateprofile.ErrForbidden),
 		errors.Is(err, interests.ErrForbidden),
 		errors.Is(err, completeonboarding.ErrForbidden),
+		errors.Is(err, getonboarding.ErrForbidden),
 		errors.Is(err, avatar.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", "account is not allowed to access this resource")
 	case errors.Is(err, syncprofile.ErrConflict),
@@ -427,6 +497,7 @@ func writeAppError(w http.ResponseWriter, err error) {
 	case errors.Is(err, updateprofile.ErrNotFound),
 		errors.Is(err, interests.ErrNotFound),
 		errors.Is(err, completeonboarding.ErrNotFound),
+		errors.Is(err, getonboarding.ErrNotFound),
 		errors.Is(err, avatar.ErrNotFound),
 		errors.Is(err, getprofile.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "resource not found")

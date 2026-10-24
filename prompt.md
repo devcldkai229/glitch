@@ -1,906 +1,381 @@
-# GLITCH — Redesign Home as a Living Community Activity Hub
+# GLITCH — Identity Service P0: Avatar Management & Complete User Onboarding
+
+You are a Senior Go Backend Engineer, PostgreSQL Performance Engineer, DDD Architect, AWS S3 Integration Engineer, and Security Engineer.
+
+Implement the complete Avatar and Onboarding API group for GLITCH.
+
+This is a REAL BACKEND IMPLEMENTATION task. Do not create mock APIs.
 
-Act as a **Principal Product Designer, Creative Director, Senior Interaction Designer, and Senior Next.js Frontend Engineer**.
+## 1. Required project analysis
 
-Your task is to radically redesign the existing GLITCH authenticated Home page into a beautiful, immersive, content-rich **Community Activity Hub**.
+Before coding, read the actual repository and the GLITCH architecture documents:
 
-The current implementation is too flat, generic, monochromatic and repetitive.
+- GLITCH_01_System_Design_Architecture_Blueprint_VI
+- GLITCH_02_Features_FR_NFR_Specification_VI
+- GLITCH_03_Entities_Enums_Relationships_Indexing_Master_VI
 
-I have provided a screenshot of a Discord community as an important visual reference.
+Focus on Identity & User Profile, FR-002, FR-003, FR-007, storage security, indexing and onboarding.
 
-**Study the reference carefully. Focus on its visual richness, community identity, color hierarchy, announcements, media attachments, reactions, unread indicators and sense of activity.**
+Inspect:
+- Existing Identity Service.
+- Database schema and migration history.
+- Existing profile, avatar, interests and onboarding implementations.
+- GORM and pgx usage.
+- Real AWS Cognito authentication.
+- Existing LocalStack S3 bucket, endpoint, configuration and ownership.
+- Existing Next.js onboarding API contracts.
 
-Do not copy Discord's exact interface.
+The current project uses REAL AWS Cognito for authentication and LocalStack S3 for development storage. Do not reintroduce Keycloak because older documents mention it.
 
-Create something distinctively GLITCH.
+Reuse already implemented routes and tables. Do not create duplicates.
 
-## 1. Product direction — Community Activity Home, NOT Social Network Feed
+## 2. APIs to implement
 
-This is a critical architecture decision.
+Implement or complete exactly these eight APIs, using the existing route prefix conventions if they differ:
 
-GLITCH remains a community-first collaboration platform.
+### Avatar
+1. POST /v1/users/me/avatar/upload-intent
+2. POST /v1/users/me/avatar/complete
+3. PUT /v1/users/me/avatar/dicebear
 
-Its Home page should be a curated view of what is happening in the communities the user belongs to or is allowed to discover.
+### Onboarding
+4. GET /v1/onboarding/topics
+5. PUT /v1/users/me/interests
+6. GET /v1/users/me/interests
+7. GET /v1/users/me/onboarding
+8. POST /v1/users/me/onboarding/complete
 
-The primary content sources are:
+For each endpoint define:
+- Request DTO.
+- Response DTO.
+- Authentication requirement.
+- Validation.
+- Error codes.
+- Idempotency semantics.
+- Transaction boundary.
+- Database queries.
+- Index usage.
+- Failure and retry behavior.
+- Unit/integration tests.
 
-- Community announcements.
-- Channel discussions.
-- Thread highlights.
-- Rich message attachments.
-- Message reactions.
-- Mentions and recent activity.
-- Community discovery.
-- Recent conversations.
+Reuse existing API contracts wherever possible.
 
-**Do not introduce a separate social posting system.**
+## 3. Domain and database ownership
 
-Do not design around:
+Identity owns user profile and explicit preferences.
 
-- Facebook-style independent user posts.
-- Instagram-style creator accounts.
-- Global follower feeds.
-- TikTok-style video feeds.
-- Arbitrary public reposting of private messages.
-- A new Content Service.
+Preserve the existing blueprint entities:
 
-The design should be feasible using existing or planned GLITCH Community, Messaging, Notification and Discovery capabilities.
+- identity.user_profiles
+- identity.user_topic_interests
 
-A new microservice is NOT required for this UI task.
+Important user_profiles fields:
+- id
+- oidc_issuer
+- oidc_subject
+- handle
+- handle_normalized
+- display_name
+- avatar_object_key
+- status
+- deleted_at
+- version
 
----
+Important user_topic_interests fields:
+- id
+- user_id
+- topic_key
+- weight
+- source
+- captured_at
+- expires_at
+- created_at
+- updated_at
+- version
 
-## 2. Strict frontend-only scope
+Preserve these indexes:
 
-Use realistic, deterministic local sample data.
+- UNIQUE(oidc_issuer, oidc_subject)
+- UNIQUE(handle_normalized) WHERE deleted_at IS NULL
+- UNIQUE(user_id, topic_key, source)
+- INDEX(user_id, weight DESC)
 
-Do NOT:
+Inspect whether topic_catalog and onboarding_progress tables already exist.
 
-- Call real APIs.
-- Create mock HTTP endpoints.
-- Fetch Cognito, Community or Messaging APIs.
-- Open WebSocket connections.
-- Implement a Feed Service.
-- Modify backend services.
-- Modify PostgreSQL or database migrations.
-- Modify Terraform, S3, SQS or SNS.
-- Modify authentication flows.
-- Create fake authenticated sessions.
+If not, implement the smallest justified schema extension using versioned SQL migrations.
 
-Preserve the existing protected route structure.
+Do not duplicate existing entities.
 
-Sample data should be used only for the visual demonstration and local UI interactions.
+Do not put user topic preferences in Cognito custom attributes.
 
-If an activity depends on a feature that is not implemented yet, label it as illustrative or keep it as a frontend-only preview.
+Never trust a client-supplied user_id.
 
----
+Resolve the authenticated actor from the verified Cognito identity and internal GLITCH user mapping.
 
-## 3. Mandatory design workflow
+## 4. Avatar upload flow
 
-Before writing code:
+Use the EXISTING LocalStack S3 bucket.
 
-1. Inspect the existing GLITCH Home implementation.
-2. Examine the supplied Discord screenshot closely.
-3. Review the existing GLITCH landing page and onboarding visual language.
-4. Read the project's installed `make-ui-not-ai` design skill or the closest equivalent frontend-design skill.
-5. Inspect the frontend design tokens, Tailwind configuration, typography, reusable components and animation libraries.
-6. Identify which elements are valuable enough to retain.
-7. Produce a clear creative direction before implementation.
+Never create a new bucket automatically.
 
-Do not produce another generic AI-generated dashboard.
+Never fall back to real AWS S3.
 
-Avoid repetitive card grids, huge empty areas, tiny text and arbitrary gradients.
+Implement an authenticated presigned upload flow.
 
----
+### Upload intent
 
-# 4. Creative concept: GLITCH / Living Communities
+POST /v1/users/me/avatar/upload-intent
 
-### Core idea
+The endpoint must:
 
-**Every community has a story. Home brings those stories to life.**
+1. Authenticate the user.
+2. Verify account status allows profile modifications.
+3. Validate proposed MIME type and file size.
+4. Generate an unguessable avatar object key.
+5. Bind the upload intent to the authenticated GLITCH user.
+6. Issue a short-lived presigned upload URL.
+7. Return required HTTP method, headers, object reference and expiry.
 
-The Home page should feel like opening a beautifully curated window into the user's communities.
+Do not let clients choose arbitrary object paths.
 
-Each community has:
+If upload intents require durable ownership, expiration or replay protection, design the smallest appropriate storage model; do not overload user_profiles with unverified uploads.
 
-- Its own visual identity.
-- Its own tone.
-- Its own colors.
-- Its own discussions.
-- Its own interesting moments.
+### Complete upload
 
-The overall GLITCH design system unifies these differences.
+POST /v1/users/me/avatar/complete
 
-Create a sense of activity through visual storytelling, meaningful content and purposeful interactions.
+The endpoint must:
 
-The screen should feel vibrant without becoming noisy.
+1. Validate authenticated ownership of the upload intent.
+2. Validate the object key and intended bucket.
+3. Verify the S3 object exists.
+4. Confirm expected content length and content type.
+5. Validate actual image content as appropriate, not MIME alone.
+6. Reject unsafe or unsupported files.
+7. Mark the uploaded avatar as valid.
+8. Update the user's avatar reference in PostgreSQL.
+9. Return the updated persisted avatar state.
 
-### Desired emotional qualities
+Presigned PUT does not by itself guarantee that an arbitrary uploaded image is safe. Design finalize-time verification and, where required, image re-encoding/sanitization before making an avatar available.
 
-- Premium.
-- Expressive.
-- Social.
-- Energetic.
-- Welcoming.
-- Modern.
-- Visually rich.
-- Distinctly community-driven.
+Do not expose unverified uploads to other users.
 
-The Home should be pleasant to use for hours, not just visually striking for five seconds.
+The S3 operation and PostgreSQL update are not one ACID transaction. Handle partial failures, retries and orphan cleanup explicitly.
 
----
+Never store an expiring presigned URL as the permanent avatar reference.
 
-# 5. Color and art direction
+### LocalStack networking
 
-The current GLITCH Home uses too much near-black and gray with very little visual differentiation.
+Inspect the actual Docker Compose topology.
 
-Preserve the dark-first design system, but introduce controlled color through content.
+The backend may use a Docker-internal LocalStack hostname while the browser uses a host-accessible endpoint.
 
-### Base palette
+Ensure URLs are signed for the host actually used by the browser.
 
-- Deep charcoal / near-black.
-- Slightly elevated graphite surfaces.
-- Off-white primary text.
-- Readable neutral secondary text.
-- Restrained GLITCH brand accent.
+Do not rewrite hostnames after signing.
 
-### Community-specific color accents
+Verify S3 path-style addressing and CORS.
 
-Allow sample communities to have their own visual themes.
+Test that uploaded avatars remain accessible after refresh.
 
-Examples:
+### Existing bucket safety
 
-**The Workshop**
-- Deep blue / steel.
-- Technical, creative, precise.
+- No Terraform apply/destroy.
+- No AWS S3 provisioning.
+- No bucket deletion.
+- No existing object deletion except safe cleanup of verified test objects.
+- No AWS credentials in the browser.
 
-**Pixel Arcade**
-- Vibrant violet / electric magenta.
-- Playful, imaginative, gaming-oriented.
+## 5. DiceBear avatar selection
 
-**Model Lab**
-- Emerald / teal.
-- Scientific, experimental, intelligent.
+PUT /v1/users/me/avatar/dicebear
 
-**Design Commons**
-- Warm coral / amber.
-- Creative, editorial, artistic.
+Persist an allowlisted DiceBear style and a safe deterministic seed or an equivalent approved avatar descriptor.
 
-These should be subtle accents, not four unrelated application themes.
+Do not store blob URLs or base64 image contents as the permanent representation.
 
-Use color for:
+Do not use user email as the seed.
 
-- Community branding.
-- Featured highlights.
-- Unread indicators.
-- Channel/category chips.
-- Special announcements.
-- Selected navigation.
-- Reaction states.
+Check the current schema first. If avatar_object_key cannot safely represent both S3 and DiceBear, propose the smallest compatible avatar descriptor extension.
 
-Do not paint every card with a glowing gradient.
+Do not overwrite valid existing avatar values without explicit user action.
 
-### Key visual rule
+Validate style names, seed lengths and encoding.
 
-**Let the content provide most of the color.**
+Avoid uploading generated DiceBear SVGs to S3 unnecessarily.
 
-The application shell should remain calm so that announcements, images, community artwork and attachments become the focal points.
+## 6. Topic catalog
 
----
+GET /v1/onboarding/topics
 
-# 6. Redesign the desktop composition
+Return active, selectable topics in stable display order.
 
-Do not retain the current narrow feed with excessive empty space.
+The frontend currently has an expanded proposed taxonomy.
 
-Create a more immersive, wide application layout.
+Do not assume all frontend topic keys already exist in PostgreSQL.
 
-### Global navigation
+Reconcile actual keys with the current catalog.
 
-Keep a compact GLITCH navigation rail on the far left.
+If seed data is missing, add an idempotent, versioned seed migration.
 
-Improve:
+Do not modify keys already referenced by users.
 
-- Active item indicators.
-- Hover/focus states.
-- Community icons.
-- Unread badges.
-- Tooltip behavior.
-- Visual spacing.
+Consider parent-child taxonomy relationships, but preserve independent selection of Technology and Artificial Intelligence.
 
-Do not clone Discord's exact server rail.
+Use GORM for simple catalog reads.
 
-### Main content
+Only add catalog indexes justified by filters, ordering and actual access patterns.
 
-The main area should have strong visual hierarchy.
+Avoid a separate index that duplicates an existing primary-key or unique index.
 
-Use a flexible central content column around 760–900px where screen space allows.
+## 7. Save and retrieve interests
 
-Avoid excessively narrow content on large desktops.
+PUT /v1/users/me/interests
 
-### Right contextual sidebar
+This is a full replacement operation for the user's EXPLICIT topic selections.
 
-Keep a compact right column around 280–320px when appropriate.
+Required behavior:
 
-Its content should be useful, not decorative.
+- Validate all keys against the authoritative active catalog.
+- Reject unknown keys.
+- Deduplicate input without silently losing meaningful selections.
+- Enforce configured maximum selection count.
+- Preserve imported or non-explicit interests.
+- Serialize concurrent replacements for the same user.
+- Update onboarding progress consistently.
+- Return the persisted result.
 
-Suggested modules:
+Use one database transaction.
 
-- Continue Conversations.
-- What's New.
-- Communities Worth Exploring.
+Choose either:
+- GORM transaction with native SQL through tx.Exec/Raw.
+- Or a complete pgx transaction.
 
-Do not permanently show a giant empty preview panel.
+Do not mix independent transaction connections.
 
-Use a drawer or modal when opening a specific community preview.
+Prefer an explicit serialization strategy such as locking the user's existing profile/progress row, because locking an initially empty interest set does not prevent competing first writes.
 
-### First viewport
+Do not implement unsafe delete-all-then-insert outside one transaction.
 
-The first screen should contain:
+Do not automatically update user consent flags when interests are selected.
 
-- Compact Home header.
-- Clear activity navigation.
-- One visually strong featured community highlight.
-- At least a glimpse of additional recent activity.
+GET /v1/users/me/interests
 
-Users should immediately see interesting community content.
+Return the appropriate explicit interests and metadata without N+1 topic lookups.
 
-Do not waste the first viewport on a giant greeting.
+Use one batch query or an efficient join when necessary.
 
----
+Review the unique index and the `(user_id, weight DESC)` index against actual read patterns.
 
-# 7. Header — What's Happening in Your World
+Avoid SELECT *.
 
-Replace the generic dashboard-style welcome.
+## 8. Onboarding progress
 
-Recommended header:
+GET /v1/users/me/onboarding
 
-Eyebrow:
-**YOUR COMMUNITIES, IN MOTION**
+Return real persisted progress, not frontend-only assumptions.
 
-Headline:
-**See what's happening.**
-
-Supporting copy:
-**The conversations, ideas, and moments worth catching up on.**
-
-Keep this compact and expressive.
-
-Provide a small contextual greeting where appropriate, but do not make a welcome message the main visual event.
-
-### Activity tabs
-
-Use:
-
-- **Highlights**
-- **My Communities**
-- **Discover**
-
-Remove the previous "Following" tab unless GLITCH actually supports following users.
-
-The three tabs must display different locally defined content.
-
-### Filters
-
-Optionally add a compact filter for:
-- All
-- Technology
-- Gaming
-- Artificial Intelligence
-
-Do not duplicate the exact same navigation options in several rows.
-
----
-
-# 8. Main signature element — Featured Community Spotlight
-
-This is the most important redesign element.
-
-Create a distinctive, large, beautifully composed **Featured Community Highlight**.
-
-Inspired by the visual impact of announcements and rich content in the Discord screenshot.
-
-### Suggested example
-
-Community:
-**Pixel Arcade**
-
-Channel:
-`#game-announcements`
-
-Eyebrow:
-**COMMUNITY SPOTLIGHT**
-
-Headline:
-**The next playtest is almost here.**
-
-Content:
-**Our indie team is opening its latest build for community feedback. Take a look at what we've been making.**
-
-### Visual design
-
-- Large cinematic cover image.
-- Community badge/icon integrated with the cover.
-- Tasteful colored accent from the community theme.
-- Readable editorial typography.
-- Channel reference.
-- Announcement marker.
-- Small illustrative reaction summary.
-- Clear action: **View discussion →**
-
-Use rich imagery that corresponds to the community.
-
-Do not use a flat gradient rectangle with a letter in the middle.
-
-The component should feel closer to a featured editorial story than a dashboard card.
-
-### Variation
-
-The featured highlight could alternatively come from:
-
-- A major community announcement.
-- A heavily discussed public/authorized thread.
-- A project demonstration.
-- A game update.
-- A new community showcase.
-
-Do not imply that every channel message becomes a public highlight.
-
----
-
-# 9. Activity Stream — Make it feel alive
-
-Under the featured highlight, create an engaging stream of different types of community activity.
-
-Do not repeat the same rectangular card component.
-
-Use at least four distinct presentation types.
-
-## A. Announcement Highlight
-
-Example:
-
-**The Workshop · #announcements**
-
-**We're opening the next community build session.**
-
-Show:
-- Author/community identity.
-- Announcement badge.
-- Short text.
-- Date.
-- Optional attachment.
-- Reactions.
-- Open channel action.
-
-Visual language:
-Subtle tinted surface or accent strip.
-
-Do not use an enormous solid colored block.
-
-## B. Rich Discussion Highlight
-
-Example:
-
-**Model Lab · #ai-research**
-
-**What actually makes an AI benchmark useful?**
-
-Show:
-- Discussion title or meaningful first-message excerpt.
-- Small participant avatars.
-- A concise quoted reply.
-- Reply count.
-- Recent activity.
-- View thread action.
-
-Make this more text-oriented than the featured spotlight.
-
-## C. Image Attachment Activity
-
-Example:
-
-**Design Commons · #showcase**
-
-**A new interface concept from the community.**
-
-Show:
-- One large beautiful image or a carefully composed two-image preview.
-- Author.
-- Channel.
-- Brief explanation.
-- Reactions.
-- Open discussion.
-
-Images must have meaningful content.
-
-Do not create giant empty image areas.
-
-## D. Compact Activity Item
-
-Example:
-
-**The Workshop · #build-in-public**
-
-**Maya shared an updated prototype and received new feedback.**
-
-Show:
-- Avatar.
-- Activity description.
-- Timestamp.
-- Small contextual channel label.
-
-This item should be compact and visually lighter.
-
-## E. Community Discovery Interlude
-
-Occasionally insert an attractive community recommendation.
-
-It must feel integrated into the feed.
-
-Do not make a separate full-sized recommendation section after every highlight.
-
-Use:
-- Community cover.
-- Brief description.
-- Topic compatibility.
-- Explore action.
-
-### Visual rhythm
-
-A good sequence might be:
-
-1. Featured announcement with a large image.
-2. Compact discussion item.
-3. Rich project showcase.
-4. Community discovery interlude.
-5. Text-focused thread highlight.
-6. Another announcement.
-
-The feed should feel varied but coherent.
-
----
-
-# 10. Rich message presentation
-
-Study the Discord screenshot's information richness.
-
-A GLITCH highlight should be capable of visually representing:
-
-- Author avatar.
-- Display name.
-- Community.
-- Source channel.
-- Timestamp.
-- Message text.
-- Rich inline link styling.
-- Large image attachments.
-- Multiple image attachments.
-- Reactions.
-- Reply count.
-- Mention or announcement context.
-- Unread state.
-
-Use sample data to demonstrate these compositions.
-
-However, do not turn Home into a full chat interface.
-
-Home is a curated overview.
-
-Clicking "Open discussion" should eventually lead to the original authorized channel/thread.
-
-For the current UI-only implementation, use a local detail preview.
-
-Never invent an API or bypass access controls.
-
----
-
-# 11. Community branding
-
-Every sample community should have a recognizable identity.
-
-Use:
-
-- Appropriate community cover imagery.
-- Custom color accent.
-- Readable display name.
-- Distinct avatar/icon.
-- Topic classification.
-- Clear channel context.
-
-Avoid using only single-letter avatars.
-
-A single-letter icon may be a fallback, but should not define the entire experience.
-
-### Important asset rule
-
-The previous GLITCH implementations suffered from broken image URLs.
-
-Do not repeat that problem.
-
-Prefer verified local image assets in the Next.js public directory.
-
-Do not hotlink unstable third-party image URLs.
-
-Use licensed images or original visual artwork.
-
-Keep a centralized image manifest.
-
-Verify every referenced asset exists.
-
-Preserve stable image dimensions and aspect ratios.
-
-If an asset is unavailable, use a deliberate, visually polished fallback without claiming it is the intended photo.
-
----
-
-# 12. Right Sidebar Redesign
-
-Make the sidebar compact, colorful where meaningful, and useful.
-
-## Continue Conversations
-
-Display 2–3 recent conversations.
-
-Each row includes:
-- Community icon.
-- Channel.
-- Recent context.
-- Timestamp.
-- Optional unread badge.
-
-## What's New
-
-Show a small count of relevant unread community activity.
-
-Use a clear visual indicator similar in purpose to Discord's unread highlights, but create a distinct GLITCH treatment.
-
-Do not invent real-time synchronization.
-
-Use fixture state.
-
-## Communities Worth Exploring
-
-Show 2–3 communities with beautiful miniature banners.
-
-Compact text.
-
-Strong visual hierarchy.
-
-No giant blank card.
-
-The sidebar must not repeat all content from the main feed.
-
----
-
-# 13. Signature motion and interactions
-
-The redesigned Home should have distinctive but practical micro-interactions.
-
-### A. Community Spotlight transition
-
-When switching the selected spotlight in a local carousel:
-
-- Smooth image transition.
-- Subtle masked reveal.
-- Community accent color transition.
-- Gentle text fade/slide.
-
-Do not autoplay rapidly.
-
-Provide explicit navigation controls if multiple highlights exist.
-
-### B. Community color response
-
-When hovering a community highlight:
-
-- A subtle edge accent or ambient tint appears.
-- The image gains a little depth.
-- Action affordance becomes clearer.
-
-Do not make the entire page flash different colors.
-
-### C. Rich media reveal
-
-Images may respond with a small scale or depth effect on hover.
-
-Clicking an image opens an accessible lightbox.
-
-Use restrained spring motion.
-
-### D. Unread indicator
-
-An unread highlight may use a tasteful animated entrance.
-
-Do not pulse continuously.
-
-### E. Reaction interaction
-
-Clicking an illustrative reaction updates local UI state.
-
-Use a short, tactile feedback animation.
-
-No fake server persistence.
-
-### F. Activity preview
-
-Clicking an announcement or discussion opens a contextual drawer with:
-
-- Expanded text.
-- Attachments.
-- Reaction summary.
-- Source channel information.
-
-Do not attempt to implement the full Messaging Service in frontend state.
-
-### Motion principles
-
-- Fast.
-- Smooth.
-- Responsive.
-- Deliberate.
-- Minimal when repeated frequently.
-
-Avoid heavy WebGL, constant particles, huge glowing backgrounds or excessive scroll effects.
-
-Respect reduced-motion settings.
-
----
-
-# 14. Content and copywriting
-
-Content must sound like authentic community conversations.
-
-Avoid marketing-sounding fake posts.
-
-Use short, believable fictional examples.
-
-Suggested community themes:
-
-**The Workshop**
-Programming, open source and building projects.
-
-**Pixel Arcade**
-Gaming, indie games and playtesting.
-
-**Model Lab**
-Artificial intelligence and experimentation.
-
-**Design Commons**
-Design, photography and creative work.
-
-**Open Source Circle**
-Developer collaboration.
-
-Example activity content:
-
-- A group testing a new interface prototype.
-- A community playtest announcement.
-- A thoughtful discussion about AI benchmarks.
-- A design showcase with before/after imagery.
-- A development milestone.
-- A new collaboration invitation.
-
-Avoid repeating "We built a prototype" in every second item.
-
-Do not invent real activity metrics.
-
-Any sample counts must be clearly illustrative in the fixture-driven preview.
-
-No lorem ipsum.
-
----
-
-# 15. Data model — Reuse existing domains
-
-Define a typed local activity model.
-
-Suggested conceptual types:
-
-```ts
-type CommunityActivity =
-  | AnnouncementActivity
-  | DiscussionHighlightActivity
-  | AttachmentActivity
-  | RecentConversationActivity
-  | CommunityDiscoveryActivity;
-```
-
-Each activity should include, where appropriate:
-
-- Stable ID.
-- Activity type.
-- Community ID.
-- Source channel ID.
-- Optional thread/message references.
-- Visibility/access metadata.
-- Author identity.
-- Timestamp.
-- Content summary.
-- Verified local media references.
-- Reaction summary.
-- Unread metadata.
-
-Keep sample data separate from UI components.
-
-Do not build a separate Social Post entity.
-
-Do not model social follows, reposts or generic creator timelines.
-
-Use fixture data to demonstrate how Community and Messaging could eventually supply the activity summaries.
-
-## Security considerations for future integration
-
-Never include:
-
-- Private DMs in global discovery.
-- Private channel messages without membership/ACL checks.
-- Content from banned or blocked sources without proper filtering.
-- Deleted content in stale activity previews.
-
-Future APIs must enforce these rules server-side.
-
-Frontend fixture filtering is not a substitute for authorization.
-
----
-
-# 16. Component structure
-
-Use the existing GLITCH frontend architecture.
-
-Suggested components:
-
-- `CommunityActivityHome`
-- `ActivityHeader`
-- `ActivityTabs`
-- `FeaturedCommunitySpotlight`
-- `AnnouncementHighlight`
-- `DiscussionHighlight`
-- `AttachmentHighlight`
-- `CompactActivityItem`
-- `CommunityDiscoveryInterlude`
-- `ContinueConversations`
-- `CommunityBrandBadge`
-- `ActivityDetailDrawer`
-- `CommunityMediaLightbox`
-
-Only create components where the responsibility is meaningful.
-
-Do not create excessive abstractions.
-
-Preserve the existing shared App Shell.
-
-Do not change Register, Verify Email, Login or Onboarding.
-
----
-
-# 17. Responsive design
-
-### Desktop
-
-Use the available width well.
-
-- Compact navigation rail.
-- Wide main activity canvas.
-- Useful contextual sidebar.
-
-### Laptop
-
-Allow the main feed to retain enough room for readable text and media.
-
-Do not shrink it to an uncomfortable width to preserve the right sidebar.
-
-### Tablet
-
-Collapse the contextual sidebar when needed.
-
-Retain the featured spotlight's visual impact.
-
-### Mobile
-
-- Full-width activity feed.
-- Compact tab navigation.
-- Featured image with appropriate aspect ratio.
-- Comfortable touch targets.
-- Efficient media loading.
-- Accessible drawer/lightbox interactions.
-- No horizontal overflow.
-- No giant empty spaces.
-
-The mobile version should feel like a real community application, not a compressed desktop dashboard.
-
----
-
-# 18. Performance and visual stability
-
-Use Next.js image optimization where appropriate.
+POST /v1/users/me/onboarding/complete
 
 Requirements:
 
-- Static dimensions/aspect ratios for media.
-- Lazy-load offscreen imagery.
-- Prioritize only above-the-fold assets where justified.
-- No unnecessary simultaneous heavy animations.
-- No layout shifts while loading images.
-- No N+1 image or component loading patterns.
-- Stable component keys.
-- No runtime third-party image hotlink dependency.
-- Appropriate fallback media.
+- Authenticated user only.
+- Verify required profile data.
+- Verify username constraints.
+- Verify the selected avatar is valid.
+- Ensure pending invalid S3 objects cannot become active.
+- Respect whether interests are optional.
+- Prevent completion for suspended/deletion-pending accounts.
+- Make completion idempotent.
+- Use optimistic versioning or a transaction where appropriate.
+- Do not make completing onboarding depend on unrelated services.
 
-The first viewport must remain visually compelling even before every offscreen asset finishes loading.
+If onboarding_progress already exists, reuse its state machine.
 
----
+If it does not exist, design the smallest coherent representation rather than inventing multiple conflicting status fields.
 
-# 19. Mandatory visual verification
+## 9. GORM versus native SQL
 
-Inspect actual rendered screenshots.
+Preferred choices:
 
-Required viewports:
+- GET topics: GORM.
+- GET interests: GORM or a narrowly selected SQL projection.
+- GET onboarding state: GORM.
+- DiceBear update: GORM with optimistic locking where needed.
+- Avatar completion: GORM transaction for profile state.
+- Interest replacement: transaction + conditional SQL/batch operations.
+- Onboarding completion: conditional state transition via SQL when concurrency requires it.
 
-- 1440 × 900
-- 1024 × 768
-- 768 × 1024
-- 390 × 844
+Use pgx native only when justified by batching, lock behavior, native PostgreSQL capability or measured performance.
 
-Review:
+No unnecessary extra connection pool.
 
-1. Does the featured content stand out immediately?
-2. Does each community have its own recognizable identity?
-3. Is the overall color palette rich but controlled?
-4. Are images meaningful and working?
-5. Are announcements visually distinct?
-6. Are discussions readable?
-7. Does the layout use desktop space properly?
-8. Is there sufficient variation among activity items?
-9. Does the Home feel active rather than static?
-10. Do animations improve the experience?
-11. Does the right sidebar add real context?
-12. Does mobile retain the same product identity?
+## 10. Performance and database testing
 
-If the result still looks like a repetitive black-and-gray card feed, it fails.
+Document each important query's:
+- WHERE clauses.
+- Expected indexes.
+- Cardinality.
+- ORDER BY.
+- Number of round trips.
+- Concurrency strategy.
 
-If every activity has the same card layout, it fails.
+Use EXPLAIN (ANALYZE, BUFFERS) against safe seeded test data where applicable.
 
-If images are missing, it fails.
+Do not claim query optimization without execution evidence.
 
-If the screen looks like an exact Discord clone, it fails.
+Test:
 
-If the Home looks like a generic social network with no community context, it fails.
+- Upload intent authorization.
+- Wrong user finalizing an upload.
+- Invalid file.
+- Oversized image.
+- Missing object.
+- Presigned URL expiry behavior.
+- Retry after upload completion.
+- Concurrent avatar replacements.
+- DiceBear selection.
+- Unknown topic.
+- Duplicate topics.
+- Concurrent interest replacement.
+- Skipped interests.
+- Onboarding resumed after login.
+- Repeated complete calls.
+- Account suspended or pending deletion.
 
-Do not stop after the code compiles. Perform visual refinements based on actual rendered results.
+## 11. Scope and cloud safety
 
----
+Do not modify:
+- Community Service.
+- Messaging Service.
+- AWS Cognito Terraform.
+- Real AWS resource settings.
+- Root infrastructure orchestration.
 
-# 20. Acceptance criteria
+S3 and SQS resources already exist.
 
-The redesign is successful when:
+SQS is NOT required merely to save an avatar.
 
-- Home feels like a rich, living community environment.
-- The community-first identity remains clear.
-- A large visual community spotlight anchors the page.
-- Announcements, discussions, attachments and activity use distinct layouts.
-- Community-specific imagery and colors add visual identity.
-- Reactions, previews and highlights have polished interactions.
-- The main content area is wide and visually engaging.
-- The right sidebar is useful and compact.
-- Every image reference works.
-- All content comes from local deterministic fixtures.
-- No Social Post system is introduced.
-- No backend/API work is performed.
-- Existing authentication and onboarding remain unchanged.
-- Desktop/mobile screenshots demonstrate real visual improvement.
+Use events only if an existing consumer has a clear architectural need.
 
-At the end, respond in Vietnamese with:
+Do not run terraform apply/destroy.
 
-- Design direction.
-- Components redesigned.
-- Visual effects implemented.
-- Sample activity types.
-- Verified image assets.
-- Files modified.
-- Tests completed.
-- Screenshots reviewed.
-- Future API integration requirements.
+## 12. Deliverables
 
-**The goal is to give GLITCH the visual richness and community atmosphere seen in mature platforms like Discord, while creating an original, beautiful, modern Home centered on meaningful community activity.**
+Implement the real backend APIs.
 
-Make it feel like a place where something interesting is always happening — without requiring a new social-network backend.
+Report in Vietnamese:
+
+- Existing implementation reused.
+- Endpoints added/modified.
+- Entities and migrations changed.
+- GORM vs pgx decisions for each endpoint.
+- SQL/index decisions.
+- S3 upload security design.
+- Transaction and retry strategy.
+- Tests run and results.
+- Remaining frontend integration steps.
+
+Do not redesign the approved onboarding UI.
+
+Start with a repository/document audit, then implement and test each endpoint incrementally.

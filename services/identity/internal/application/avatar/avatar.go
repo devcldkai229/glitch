@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"path"
 	"strings"
 	"time"
@@ -14,9 +17,13 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/userprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 	"github.com/google/uuid"
+	_ "golang.org/x/image/webp"
 )
 
 const MaxAvatarBytes = 5 << 20 // 5 MiB
+
+// decodeProbeBytes is enough for DecodeConfig of jpeg/png/webp headers.
+const decodeProbeBytes = 64 << 10
 
 var (
 	ErrInvalidInput  = errors.New("avatar: invalid input")
@@ -51,6 +58,7 @@ type IntentResult struct {
 	ExpiresIn   int
 	MaxBytes    int64
 	ContentType string
+	Method      string
 }
 
 func (h *IntentHandler) Handle(ctx context.Context, in IntentInput) (IntentResult, error) {
@@ -81,6 +89,7 @@ func (h *IntentHandler) Handle(ctx context.Context, in IntentInput) (IntentResul
 		ExpiresIn:   300,
 		MaxBytes:    MaxAvatarBytes,
 		ContentType: ct,
+		Method:      "PUT",
 	}, nil
 }
 
@@ -127,17 +136,19 @@ func (h *CompleteHandler) Handle(ctx context.Context, in CompleteInput) (userpro
 	}
 	ct = strings.ToLower(strings.TrimSpace(ct))
 	if _, ok := allowedMIME[ct]; !ok {
-		// Some LocalStack builds omit Content-Type; fall back to magic bytes only.
 		if ct != "" && ct != "application/octet-stream" && ct != "binary/octet-stream" {
 			return userprofile.Profile{}, ErrInvalidInput
 		}
 	}
 
-	head, err := h.Store.GetObjectHeadBytes(ctx, key, 16)
+	probe, err := h.Store.GetObjectHeadBytes(ctx, key, decodeProbeBytes)
 	if err != nil {
 		return userprofile.Profile{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	if !looksLikeImage(head) {
+	if !looksLikeImage(probe) {
+		return userprofile.Profile{}, ErrInvalidInput
+	}
+	if _, _, err := image.DecodeConfig(bytes.NewReader(probe)); err != nil {
 		return userprofile.Profile{}, ErrInvalidInput
 	}
 
@@ -146,6 +157,49 @@ func (h *CompleteHandler) Handle(ctx context.Context, in CompleteInput) (userpro
 	p.AvatarObjectKey = &key
 	p.AvatarStyle = nil
 	p.AvatarSeed = nil
+	p.UpdatedAt = now
+	p.Version++
+	if err := h.Profiles.Update(ctx, p); err != nil {
+		return userprofile.Profile{}, err
+	}
+	return p, nil
+}
+
+// DiceBearHandler persists an allowlisted DiceBear style+seed.
+type DiceBearHandler struct {
+	Profiles ports.ProfileRepository
+	Now      func() time.Time
+}
+
+type DiceBearInput struct {
+	Issuer  string
+	Subject string
+	Style   string
+	Seed    string
+}
+
+func (h *DiceBearHandler) now() time.Time {
+	if h.Now != nil {
+		return h.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (h *DiceBearHandler) Handle(ctx context.Context, in DiceBearInput) (userprofile.Profile, error) {
+	p, err := requireActiveProfile(ctx, h.Profiles, in.Issuer, in.Subject)
+	if err != nil {
+		return userprofile.Profile{}, err
+	}
+	style := strings.TrimSpace(in.Style)
+	seed := strings.TrimSpace(in.Seed)
+	if !userprofile.ValidDiceBear(style, seed) {
+		return userprofile.Profile{}, ErrInvalidInput
+	}
+	now := h.now()
+	p.AvatarKind = userprofile.AvatarKindDicebear
+	p.AvatarStyle = &style
+	p.AvatarSeed = &seed
+	p.AvatarObjectKey = nil
 	p.UpdatedAt = now
 	p.Version++
 	if err := h.Profiles.Update(ctx, p); err != nil {
@@ -201,15 +255,12 @@ func looksLikeImage(b []byte) bool {
 	if len(b) < 3 {
 		return false
 	}
-	// JPEG
 	if bytes.HasPrefix(b, []byte{0xff, 0xd8, 0xff}) {
 		return true
 	}
-	// PNG
 	if bytes.HasPrefix(b, []byte{0x89, 0x50, 0x4e, 0x47}) {
 		return true
 	}
-	// WebP: RIFF....WEBP
 	if len(b) >= 12 && bytes.HasPrefix(b, []byte("RIFF")) && bytes.Equal(b[8:12], []byte("WEBP")) {
 		return true
 	}

@@ -12,8 +12,10 @@ import (
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/s3store"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
@@ -54,7 +56,14 @@ func (m *memProfileRepo) FindByID(_ context.Context, id uuid.UUID) (userprofile.
 	return userprofile.Profile{}, postgres.ErrNotFound
 }
 func (m *memProfileRepo) FindByIDProjected(ctx context.Context, id uuid.UUID) (userprofile.Profile, error) {
-	return m.FindByID(ctx, id)
+	p, err := m.FindByID(ctx, id)
+	if err != nil {
+		return userprofile.Profile{}, err
+	}
+	if p.DeletedAt != nil {
+		return userprofile.Profile{}, postgres.ErrNotFound
+	}
+	return p, nil
 }
 func (m *memProfileRepo) FindByHandleNormalized(_ context.Context, handleNormalized string) (userprofile.Profile, error) {
 	for _, p := range m.byOIDC {
@@ -131,11 +140,13 @@ func (okVerifier) Verify(_ context.Context, raw string) (auth.Claims, error) {
 
 func putProfile(repo *memProfileRepo, subject, handle string) userprofile.Profile {
 	now := time.Now().UTC()
+	style := userprofile.DiceBearStyleAllowlist
+	seed := "aurora"
 	p := userprofile.Profile{
 		ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: subject,
 		Handle: handle, HandleNormalized: handle, DisplayName: handle,
-		AvatarKind: userprofile.AvatarKindNone,
-		Status:     userprofile.UserStatusActive, ProfileVisibility: userprofile.VisibilityPublic,
+		AvatarKind: userprofile.AvatarKindDicebear, AvatarStyle: &style, AvatarSeed: &seed,
+		Status: userprofile.UserStatusActive, ProfileVisibility: userprofile.VisibilityPublic,
 		CreatedAt: now, UpdatedAt: now, Version: 1,
 	}
 	_ = repo.Create(context.Background(), p)
@@ -159,7 +170,9 @@ func onboardingMux(repo ports.ProfileRepository, interestsRepo ports.InterestRep
 		ListTopics:         &interests.ListTopicsHandler{Interests: interestsRepo},
 		GetInterests:       &interests.GetHandler{Profiles: repo, Interests: interestsRepo},
 		PutInterests:       &interests.PutHandler{Profiles: repo, Interests: interestsRepo},
+		GetOnboarding:      &getonboarding.Handler{Profiles: repo, Interests: interestsRepo},
 		CompleteOnboarding: &completeonboarding.Handler{Repo: repo},
+		AvatarDiceBear:     &avatar.DiceBearHandler{Profiles: repo},
 	})
 }
 

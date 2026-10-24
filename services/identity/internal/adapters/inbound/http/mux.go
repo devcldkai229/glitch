@@ -8,6 +8,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
@@ -40,9 +41,11 @@ type Deps struct {
 	ListTopics         *interests.ListTopicsHandler
 	GetInterests       *interests.GetHandler
 	PutInterests       *interests.PutHandler
+	GetOnboarding      *getonboarding.Handler
 	CompleteOnboarding *completeonboarding.Handler
 	AvatarIntent       *avatar.IntentHandler
 	AvatarComplete     *avatar.CompleteHandler
+	AvatarDiceBear     *avatar.DiceBearHandler
 	AvatarAccess       *avatar.AccessHandler
 }
 
@@ -71,9 +74,11 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("GET /onboarding/topics", authMW(http.HandlerFunc(handleListTopics(deps.ListTopics))))
 	mux.Handle("GET /me/interests", authMW(http.HandlerFunc(handleGetInterests(deps.GetInterests))))
 	mux.Handle("PUT /me/interests", authMW(http.HandlerFunc(handlePutInterests(deps.PutInterests))))
+	mux.Handle("GET /me/onboarding", authMW(http.HandlerFunc(handleGetOnboarding(deps.GetOnboarding))))
 	mux.Handle("POST /me/onboarding/complete", authMW(http.HandlerFunc(handleCompleteOnboarding(deps.CompleteOnboarding))))
 	mux.Handle("POST /me/avatar/upload-intent", authMW(http.HandlerFunc(handleAvatarUploadIntent(deps.AvatarIntent))))
 	mux.Handle("POST /me/avatar/complete", authMW(http.HandlerFunc(handleAvatarComplete(deps.AvatarComplete))))
+	mux.Handle("PUT /me/avatar/dicebear", authMW(http.HandlerFunc(handleAvatarDiceBear(deps.AvatarDiceBear))))
 	mux.Handle("GET /me/avatar/access", authMW(http.HandlerFunc(handleAvatarAccess(deps.AvatarAccess))))
 	return mux
 }

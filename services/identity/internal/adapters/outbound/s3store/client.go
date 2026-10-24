@@ -137,12 +137,18 @@ func validateLocalEndpoint(raw string) error {
 }
 
 // PresignPut returns a short-lived PUT URL for the browser.
-func (c *Client) PresignPut(ctx context.Context, objectKey, contentType string, _ int64) (string, error) {
-	out, err := c.presigner.PresignPutObject(ctx, &s3.PutObjectInput{
+// When contentLength > 0 it is bound into the signed request so clients must
+// send that exact Content-Length (LocalStack / AWS SigV4).
+func (c *Client) PresignPut(ctx context.Context, objectKey, contentType string, contentLength int64) (string, error) {
+	in := &s3.PutObjectInput{
 		Bucket:      aws.String(c.bucket),
 		Key:         aws.String(objectKey),
 		ContentType: aws.String(contentType),
-	}, s3.WithPresignExpires(c.presignTTL))
+	}
+	if contentLength > 0 {
+		in.ContentLength = aws.Int64(contentLength)
+	}
+	out, err := c.presigner.PresignPutObject(ctx, in, s3.WithPresignExpires(c.presignTTL))
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}

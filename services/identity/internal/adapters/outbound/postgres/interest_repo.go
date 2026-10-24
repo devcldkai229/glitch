@@ -80,8 +80,19 @@ func (r *InterestRepo) ListExplicitByUser(ctx context.Context, userID uuid.UUID)
 }
 
 // ReplaceExplicit atomically replaces EXPLICIT interests for a user (does not touch IMPORTED).
+// Locks the profile row FOR UPDATE so concurrent first writes serialize.
 func (r *InterestRepo) ReplaceExplicit(ctx context.Context, userID uuid.UUID, interests []userprofile.TopicInterest) error {
 	return r.db.Gorm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var lockID uuid.UUID
+		if err := tx.Raw(
+			`SELECT id FROM identity.user_profiles WHERE id = ? FOR UPDATE`,
+			userID,
+		).Scan(&lockID).Error; err != nil {
+			return fmt.Errorf("postgres: lock profile: %w", err)
+		}
+		if lockID == uuid.Nil {
+			return fmt.Errorf("postgres: lock profile: %w", ErrNotFound)
+		}
 		if err := tx.Where("user_id = ? AND source = ?", userID, string(userprofile.InterestSourceExplicit)).
 			Delete(&models.UserTopicInterest{}).Error; err != nil {
 			return fmt.Errorf("postgres: delete explicit interests: %w", err)

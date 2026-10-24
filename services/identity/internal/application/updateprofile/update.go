@@ -139,12 +139,13 @@ func (h *Handler) Handle(ctx context.Context, in Input) (userprofile.Profile, er
 			if in.AvatarSeed != nil {
 				seed = strings.TrimSpace(*in.AvatarSeed)
 			}
-			if style == "" || seed == "" || len(style) > 64 || len(seed) > 128 {
+			if !userprofile.ValidDiceBear(style, seed) {
 				return userprofile.Profile{}, ErrInvalidInput
 			}
 			p.AvatarKind = userprofile.AvatarKindDicebear
 			p.AvatarStyle = &style
 			p.AvatarSeed = &seed
+			p.AvatarObjectKey = nil
 			changed = true
 		default:
 			// OBJECT must go through avatar complete.

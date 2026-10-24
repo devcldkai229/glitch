@@ -20,6 +20,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
@@ -96,7 +97,9 @@ func main() {
 	listTopicsH := &interests.ListTopicsHandler{Interests: interestRepo}
 	getInterestsH := &interests.GetHandler{Profiles: repo, Interests: interestRepo}
 	putInterestsH := &interests.PutHandler{Profiles: repo, Interests: interestRepo}
+	getOnboardingH := &getonboarding.Handler{Profiles: repo, Interests: interestRepo}
 	completeH := &completeonboarding.Handler{Repo: repo}
+	avatarDiceBear := &avatar.DiceBearHandler{Profiles: repo}
 
 	var avatarIntent *avatar.IntentHandler
 	var avatarComplete *avatar.CompleteHandler
@@ -134,9 +137,11 @@ func main() {
 		ListTopics:         listTopicsH,
 		GetInterests:       getInterestsH,
 		PutInterests:       putInterestsH,
+		GetOnboarding:      getOnboardingH,
 		CompleteOnboarding: completeH,
 		AvatarIntent:       avatarIntent,
 		AvatarComplete:     avatarComplete,
+		AvatarDiceBear:     avatarDiceBear,
 		AvatarAccess:       avatarAccess,
 	})
 

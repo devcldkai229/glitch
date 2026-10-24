@@ -118,6 +118,9 @@ func TestProfileLookups_UseIndexesAndProjectedColumns(t *testing.T) {
 	if byID.ID != p.ID {
 		t.Fatalf("id projected id=%s", byID.ID)
 	}
+	if byID.DeletedAt != nil {
+		t.Fatal("active projected row should have nil deleted_at")
+	}
 
 	syncH := &syncprofile.Handler{Repo: repo}
 	prov := &provision.Handler{Sync: syncH}
@@ -218,6 +221,9 @@ func TestSoftDeletedHandle_Reusable(t *testing.T) {
 
 	if _, err := repo.FindByHandleNormalized(ctx, "reuse_me"); !errors.Is(err, pgadapter.ErrNotFound) {
 		t.Fatalf("handle lookup after delete: %v", err)
+	}
+	if _, err := repo.FindByIDProjected(ctx, old.ID); !errors.Is(err, pgadapter.ErrNotFound) {
+		t.Fatalf("id projected after delete: %v", err)
 	}
 	exists, err := repo.HandleExists(ctx, "reuse_me")
 	if err != nil || exists {
