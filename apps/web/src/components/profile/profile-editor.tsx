@@ -34,8 +34,11 @@ export function ProfileEditor() {
   const draft = useProfileDemoStore((s) => s.draft);
   const setIdentityDraft = useProfileDemoStore((s) => s.setIdentityDraft);
   const discardDraft = useProfileDemoStore((s) => s.discardDraft);
+  const commitIdentity = useProfileDemoStore((s) => s.commitIdentity);
+  const saving = useProfileDemoStore((s) => s.saving);
   const isDirty = useProfileDemoStore((s) => s.isDirty);
   const [discardOpen, setDiscardOpen] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const {
     register,
@@ -72,7 +75,8 @@ export function ProfileEditor() {
   const handle = watch("handle");
   const visibility = watch("visibility");
 
-  function onSave(values: ProfileEditValues) {
+  async function onSave(values: ProfileEditValues) {
+    setSaveError(null);
     setIdentityDraft({
       displayName: values.displayName.trim(),
       handle: normalizeHandle(values.handle),
@@ -81,8 +85,13 @@ export function ProfileEditor() {
       timezone: values.timezone,
       visibility: values.visibility as ProfileVisibility,
     });
-    // setIdentityDraft is sync; commit after patching via getState
-    useProfileDemoStore.getState().commitDraft();
+    try {
+      await commitIdentity();
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : "Could not save profile preview",
+      );
+    }
   }
 
   function onCancel() {
@@ -221,6 +230,10 @@ export function ProfileEditor() {
                 </label>
               ))}
             </div>
+            <p className="text-xs text-glitch-muted">
+              Local preview only — Identity PATCH /me does not accept
+              profile_visibility yet, so this value is not sent to the mock API.
+            </p>
           </fieldset>
         </section>
 
@@ -231,9 +244,22 @@ export function ProfileEditor() {
           <AvatarEditor />
         </section>
 
+        {saveError ? (
+          <p className="text-sm text-destructive" role="alert">
+            {saveError}
+          </p>
+        ) : null}
+
         <div className="flex flex-wrap gap-2">
-          <Button type="submit">Save changes</Button>
-          <Button type="button" variant="outline" onClick={onCancel}>
+          <Button type="submit" disabled={saving}>
+            {saving ? "Saving…" : "Save changes"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onCancel}
+            disabled={saving}
+          >
             Cancel
           </Button>
         </div>

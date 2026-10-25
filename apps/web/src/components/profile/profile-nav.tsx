@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -29,10 +29,17 @@ function isActive(
   return pathname === item.href || pathname.startsWith(`${item.href}/`);
 }
 
+function useIsClient() {
+  return useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
+}
+
 export function ProfileNav() {
   const pathname = usePathname();
-  const [ready, setReady] = useState(false);
-  useEffect(() => setReady(true), []);
+  const ready = useIsClient();
 
   return (
     <nav
@@ -71,8 +78,7 @@ const SETTINGS = [
 
 export function SettingsSideNav() {
   const pathname = usePathname();
-  const [ready, setReady] = useState(false);
-  useEffect(() => setReady(true), []);
+  const ready = useIsClient();
 
   return (
     <nav

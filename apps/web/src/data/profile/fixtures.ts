@@ -13,8 +13,23 @@ import type {
 export const PROFILE_DEMO_BANNER =
   "Preview updated — changes are not saved to your account.";
 
+/** Deterministic UUIDs for mock Identity (createBlock requires UUID). */
+export const PROFILE_FIXTURE_IDS = {
+  self: "01900000-0000-7000-8000-000000000001",
+  jordan: "01900000-0000-7000-8000-000000000002",
+  riley: "01900000-0000-7000-8000-000000000003",
+  sam: "01900000-0000-7000-8000-000000000004",
+  mira: "01900000-0000-7000-8000-000000000005",
+  leo: "01900000-0000-7000-8000-000000000006",
+  blockJordan: "01900000-0000-7000-8000-0000000000a1",
+  blockRiley: "01900000-0000-7000-8000-0000000000a2",
+  sessCurrent: "01900000-0000-7000-8000-0000000000b1",
+  sessIphone: "01900000-0000-7000-8000-0000000000b2",
+  sessMac: "01900000-0000-7000-8000-0000000000b3",
+} as const;
+
 export const PROFILE_FIXTURE_IDENTITY: ProfileIdentity = {
-  id: "usr_alex_morgan",
+  id: PROFILE_FIXTURE_IDS.self,
   displayName: "Alex Morgan",
   handle: "alexmorgan",
   bio: "Building things, exploring ideas, and finding good people to create with.",
@@ -43,11 +58,12 @@ export const PROFILE_FIXTURE_PREFERENCES: ProfilePreferences = {
   notify_push: true,
   notify_email: false,
   digest_frequency: "DAILY",
+  version: 1,
 };
 
 export const PROFILE_FIXTURE_BLOCKED: BlockedUser[] = [
   {
-    id: "usr_blocked_jordan",
+    id: PROFILE_FIXTURE_IDS.jordan,
     displayName: "Jordan Hale",
     handle: "jordanhale",
     avatarUrl: dicebearPreviewUrl("ember"),
@@ -56,7 +72,7 @@ export const PROFILE_FIXTURE_BLOCKED: BlockedUser[] = [
     reason_code: "USER_CHOICE",
   },
   {
-    id: "usr_blocked_riley",
+    id: PROFILE_FIXTURE_IDS.riley,
     displayName: "Riley Chen",
     handle: "rileychen",
     avatarUrl: dicebearPreviewUrl("flux"),
@@ -69,19 +85,19 @@ export const PROFILE_FIXTURE_BLOCKED: BlockedUser[] = [
 /** Extra people for the demo “block someone” picker. */
 export const PROFILE_BLOCK_CANDIDATES: BlockCandidate[] = [
   {
-    id: "usr_cand_sam",
+    id: PROFILE_FIXTURE_IDS.sam,
     displayName: "Sam Okonkwo",
     handle: "samoko",
     avatarUrl: dicebearPreviewUrl("harbor"),
   },
   {
-    id: "usr_cand_mira",
+    id: PROFILE_FIXTURE_IDS.mira,
     displayName: "Mira Soto",
     handle: "mirasoto",
     avatarUrl: dicebearPreviewUrl("willow"),
   },
   {
-    id: "usr_cand_leo",
+    id: PROFILE_FIXTURE_IDS.leo,
     displayName: "Leo Park",
     handle: "leopark",
     avatarUrl: dicebearPreviewUrl("glyph"),
@@ -90,7 +106,7 @@ export const PROFILE_BLOCK_CANDIDATES: BlockCandidate[] = [
 
 export const PROFILE_FIXTURE_SESSIONS: SessionAudit[] = [
   {
-    id: "sess_current_win",
+    id: PROFILE_FIXTURE_IDS.sessCurrent,
     deviceLabel: "Chrome on Windows",
     startedAt: "2026-10-20T08:12:00Z",
     lastActivityAt: "2026-10-25T08:40:00Z",
@@ -98,7 +114,7 @@ export const PROFILE_FIXTURE_SESSIONS: SessionAudit[] = [
     isCurrent: true,
   },
   {
-    id: "sess_iphone",
+    id: PROFILE_FIXTURE_IDS.sessIphone,
     deviceLabel: "Safari on iPhone",
     startedAt: "2026-10-18T19:30:00Z",
     lastActivityAt: "2026-10-24T22:10:00Z",
@@ -106,7 +122,7 @@ export const PROFILE_FIXTURE_SESSIONS: SessionAudit[] = [
     isCurrent: false,
   },
   {
-    id: "sess_mac_revoked",
+    id: PROFILE_FIXTURE_IDS.sessMac,
     deviceLabel: "Chrome on Mac",
     startedAt: "2026-09-01T11:00:00Z",
     lastActivityAt: "2026-09-28T16:45:00Z",

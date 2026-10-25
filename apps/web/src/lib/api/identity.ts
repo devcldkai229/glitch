@@ -1,20 +1,25 @@
 import { api } from "@/lib/axios";
 import { IdentityApiError, normalizeApiError } from "@/lib/api/errors";
+import type { IdentityClient } from "@/lib/api/identity-client";
+import type {
+  MeProfile,
+  PatchMeBody,
+  PatchPreferencesBody,
+  PreferencesDto,
+  InterestsPutResponse,
+  CursorList,
+  BlockListItemDto,
+  BlockDto,
+  CreateBlockBody,
+  SessionItemDto,
+  DeletionRequestDto,
+  AvatarUploadIntentResponse,
+  AvatarAccessResponse,
+  DiceBearBody,
+} from "@/lib/api/identity-types";
 
-export type MeProfile = {
-  id: string;
-  handle: string;
-  display_name: string;
-  status: string;
-  profile_visibility: string;
-  avatar_kind: string;
-  avatar_style?: string | null;
-  avatar_seed?: string | null;
-  avatar_object_key?: string | null;
-  onboarding_completed_at?: string | null;
-  created_at: string;
-  updated_at: string;
-};
+export type { MeProfile, PatchMeBody } from "@/lib/api/identity-types";
+export type * from "@/lib/api/identity-types";
 
 async function unwrap<T>(fn: () => Promise<{ data: T }>): Promise<T> {
   try {
@@ -23,6 +28,10 @@ async function unwrap<T>(fn: () => Promise<{ data: T }>): Promise<T> {
   } catch (err) {
     throw normalizeApiError(err);
   }
+}
+
+function authHeaders(accessToken: string) {
+  return { Authorization: `Bearer ${accessToken}` };
 }
 
 export async function registerAccount(email: string, password: string) {
@@ -70,34 +79,118 @@ export async function confirmPasswordReset(email: string, code: string) {
 export async function getMe(accessToken: string) {
   return unwrap(() =>
     api.get<MeProfile>("/identity/me", {
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: authHeaders(accessToken),
     }),
   );
 }
 
-export async function patchMe(
-  accessToken: string,
-  body: {
-    display_name?: string;
-    handle?: string;
-    avatar_kind?: string;
-    avatar_style?: string;
-    avatar_seed?: string;
-  },
-) {
+export async function patchMe(accessToken: string, body: PatchMeBody) {
   return unwrap(() =>
     api.patch<MeProfile>("/identity/me", body, {
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: authHeaders(accessToken),
+    }),
+  );
+}
+
+export async function getPreferences(accessToken: string) {
+  return unwrap(() =>
+    api.get<PreferencesDto>("/identity/me/preferences", {
+      headers: authHeaders(accessToken),
+    }),
+  );
+}
+
+export async function patchPreferences(
+  accessToken: string,
+  body: PatchPreferencesBody,
+) {
+  return unwrap(() =>
+    api.patch<PreferencesDto>("/identity/me/preferences", body, {
+      headers: authHeaders(accessToken),
+    }),
+  );
+}
+
+export async function getInterests(accessToken: string) {
+  return unwrap(() =>
+    api.get<InterestsPutResponse>("/identity/me/interests", {
+      headers: authHeaders(accessToken),
     }),
   );
 }
 
 export async function putInterests(accessToken: string, topicKeys: string[]) {
   return unwrap(() =>
-    api.put<{ topic_keys: string[] }>(
+    api.put<InterestsPutResponse>(
       "/identity/me/interests",
       { topic_keys: topicKeys },
-      { headers: { Authorization: `Bearer ${accessToken}` } },
+      { headers: authHeaders(accessToken) },
+    ),
+  );
+}
+
+export async function listBlocks(
+  accessToken: string,
+  opts?: { limit?: number; cursor?: string },
+) {
+  const params = new URLSearchParams();
+  if (opts?.limit != null) params.set("limit", String(opts.limit));
+  if (opts?.cursor) params.set("cursor", opts.cursor);
+  const q = params.toString();
+  return unwrap(() =>
+    api.get<CursorList<BlockListItemDto>>(
+      `/identity/me/blocks${q ? `?${q}` : ""}`,
+      { headers: authHeaders(accessToken) },
+    ),
+  );
+}
+
+export async function createBlock(accessToken: string, body: CreateBlockBody) {
+  return unwrap(() =>
+    api.post<BlockDto>("/identity/me/blocks", body, {
+      headers: authHeaders(accessToken),
+    }),
+  );
+}
+
+export async function deleteBlock(accessToken: string, blockedUserId: string) {
+  return unwrap(() =>
+    api.delete<void>(`/identity/me/blocks/${blockedUserId}`, {
+      headers: authHeaders(accessToken),
+    }),
+  );
+}
+
+export async function listSessions(
+  accessToken: string,
+  opts?: { limit?: number; cursor?: string },
+) {
+  const params = new URLSearchParams();
+  if (opts?.limit != null) params.set("limit", String(opts.limit));
+  if (opts?.cursor) params.set("cursor", opts.cursor);
+  const q = params.toString();
+  return unwrap(() =>
+    api.get<CursorList<SessionItemDto>>(
+      `/identity/me/sessions${q ? `?${q}` : ""}`,
+      { headers: authHeaders(accessToken) },
+    ),
+  );
+}
+
+export async function requestDeletion(
+  accessToken: string,
+  idempotencyKey: string,
+) {
+  return unwrap(() =>
+    api.post<DeletionRequestDto>(
+      "/identity/me/deletion-requests",
+      {},
+      {
+        headers: {
+          ...authHeaders(accessToken),
+          "Idempotency-Key": idempotencyKey,
+        },
+      },
     ),
   );
 }
@@ -105,7 +198,7 @@ export async function putInterests(accessToken: string, topicKeys: string[]) {
 export async function completeOnboarding(accessToken: string) {
   return unwrap(() =>
     api.post<MeProfile>("/identity/me/onboarding/complete", null, {
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: authHeaders(accessToken),
     }),
   );
 }
@@ -116,16 +209,10 @@ export async function avatarUploadIntent(
   size: number,
 ) {
   return unwrap(() =>
-    api.post<{
-      object_key: string;
-      upload_url: string;
-      expires_in: number;
-      max_bytes: number;
-      content_type: string;
-    }>(
+    api.post<AvatarUploadIntentResponse>(
       "/identity/me/avatar/upload-intent",
       { content_type: contentType, size },
-      { headers: { Authorization: `Bearer ${accessToken}` } },
+      { headers: authHeaders(accessToken) },
     ),
   );
 }
@@ -135,8 +222,24 @@ export async function avatarComplete(accessToken: string, objectKey: string) {
     api.post<MeProfile>(
       "/identity/me/avatar/complete",
       { object_key: objectKey },
-      { headers: { Authorization: `Bearer ${accessToken}` } },
+      { headers: authHeaders(accessToken) },
     ),
+  );
+}
+
+export async function avatarDicebear(accessToken: string, body: DiceBearBody) {
+  return unwrap(() =>
+    api.put<MeProfile>("/identity/me/avatar/dicebear", body, {
+      headers: authHeaders(accessToken),
+    }),
+  );
+}
+
+export async function avatarAccess(accessToken: string) {
+  return unwrap(() =>
+    api.get<AvatarAccessResponse>("/identity/me/avatar/access", {
+      headers: authHeaders(accessToken),
+    }),
   );
 }
 
@@ -158,3 +261,22 @@ export async function uploadFileToPresignedUrl(
     );
   }
 }
+
+/** Live axios-backed client (onboarding / future Profile live mode). */
+export const liveIdentityClient: IdentityClient = {
+  getMe,
+  patchMe,
+  getPreferences,
+  patchPreferences,
+  getInterests,
+  putInterests: (token, body) => putInterests(token, body.topic_keys),
+  listBlocks,
+  createBlock,
+  deleteBlock,
+  listSessions,
+  requestDeletion,
+  avatarUploadIntent,
+  avatarComplete,
+  avatarDicebear,
+  avatarAccess,
+};

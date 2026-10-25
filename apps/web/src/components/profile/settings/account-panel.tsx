@@ -21,6 +21,8 @@ export function AccountPanel() {
   const identity = useProfileDemoStore((s) => s.baseline.identity);
   const history = useProfileDemoStore((s) => s.baseline.deletionHistory);
   const resetDemo = useProfileDemoStore((s) => s.resetDemo);
+  const requestDeletionDemo = useProfileDemoStore((s) => s.requestDeletionDemo);
+  const saving = useProfileDemoStore((s) => s.saving);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [demoNotice, setDemoNotice] = useState<string | null>(null);
 
@@ -74,9 +76,9 @@ export function AccountPanel() {
           Danger zone
         </h2>
         <p className="text-sm text-glitch-muted">
-          Delete your GLITCH account. In production this would schedule a
-          retention window, then anonymize or remove personal data. This preview
-          never submits a deletion request.
+          Delete your GLITCH account. The mock calls{" "}
+          <code className="text-[11px]">POST /me/deletion-requests</code> with an
+          Idempotency-Key — nothing is sent to a real Identity service.
         </p>
         <Button
           type="button"
@@ -94,7 +96,13 @@ export function AccountPanel() {
 
       <section className="space-y-2">
         <h3 className="text-sm font-medium text-glitch-text">Demo controls</h3>
-        <Button type="button" variant="outline" size="sm" onClick={resetDemo}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={saving}
+          onClick={() => void resetDemo()}
+        >
           Reset sample profile
         </Button>
       </section>
@@ -115,11 +123,13 @@ export function AccountPanel() {
             </Button>
             <Button
               variant="destructive"
+              disabled={saving}
               onClick={() => {
-                setConfirmOpen(false);
-                setDemoNotice(
-                  "Demo only — no deletion request was submitted.",
-                );
+                void (async () => {
+                  const msg = await requestDeletionDemo();
+                  setConfirmOpen(false);
+                  setDemoNotice(msg);
+                })();
               }}
             >
               Confirm (demo)

@@ -27,8 +27,9 @@ const CATEGORIES: { id: TopicCategory | "all"; label: string }[] = [
 export function TopicEditor() {
   const interests = useProfileDemoStore((s) => s.draft.identity.interests);
   const toggleInterestDraft = useProfileDemoStore((s) => s.toggleInterestDraft);
-  const commitDraft = useProfileDemoStore((s) => s.commitDraft);
+  const commitInterests = useProfileDemoStore((s) => s.commitInterests);
   const discardDraft = useProfileDemoStore((s) => s.discardDraft);
+  const saving = useProfileDemoStore((s) => s.saving);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<TopicCategory | "all">("all");
 
@@ -148,10 +149,19 @@ export function TopicEditor() {
       ) : null}
 
       <div className="flex flex-wrap gap-2">
-        <Button type="button" onClick={() => commitDraft()}>
-          Save interests
+        <Button
+          type="button"
+          disabled={saving}
+          onClick={() => void commitInterests()}
+        >
+          {saving ? "Saving…" : "Save interests"}
         </Button>
-        <Button type="button" variant="outline" onClick={() => discardDraft()}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={saving}
+          onClick={() => discardDraft()}
+        >
           Cancel
         </Button>
       </div>

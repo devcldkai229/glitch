@@ -57,6 +57,8 @@ export type ProfilePreferences = {
   notify_push: boolean;
   notify_email: boolean;
   digest_frequency: DigestFrequency;
+  /** Optimistic concurrency — required for PATCH /me/preferences. */
+  version: number;
 };
 
 export type BlockedUser = {

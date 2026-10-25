@@ -39,8 +39,8 @@ export function BlockedUsersPanel() {
     (c) => c.id !== selfId && !blocked.some((b) => b.id === c.id),
   );
 
-  function tryBlock(id: string) {
-    const result = blockUser(id);
+  async function tryBlock(id: string) {
+    const result = await blockUser(id);
     if (!result.ok) {
       setError(result.error);
       return;
@@ -55,8 +55,9 @@ export function BlockedUsersPanel() {
           Blocked people
         </h2>
         <p className="mt-1 text-sm text-glitch-muted">
-          Demo list only — blocking here does not affect real messages or
-          communities.
+          Backed by mock Identity{" "}
+          <code className="text-[11px]">POST/DELETE /me/blocks</code> — does not
+          affect real messages or communities.
         </p>
       </div>
 
@@ -145,7 +146,7 @@ export function BlockedUsersPanel() {
                   type="button"
                   size="sm"
                   variant="secondary"
-                  onClick={() => tryBlock(c.id)}
+                  onClick={() => void tryBlock(c.id)}
                 >
                   Block
                 </Button>
@@ -179,7 +180,7 @@ export function BlockedUsersPanel() {
             </Button>
             <Button
               onClick={() => {
-                if (pendingUnblock) unblockUser(pendingUnblock);
+                if (pendingUnblock) void unblockUser(pendingUnblock);
                 setPendingUnblock(null);
               }}
             >

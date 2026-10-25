@@ -1,11 +1,13 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { useEffect } from "react";
 
 import { AppShell } from "@/components/app-shell/app-shell";
 import { ProfileNav } from "@/components/profile/profile-nav";
 import { ProfilePreviewBanner } from "@/components/profile/profile-preview-banner";
 import { getHomeDataset } from "@/data/home/home-fixtures";
+import { useProfileDemoStore } from "@/stores/profile-demo-store";
 
 type ProfileShellProps = {
   title: string;
@@ -14,10 +16,19 @@ type ProfileShellProps = {
 
 /**
  * Profile experience chrome: App Shell + secondary profile nav.
- * Uses Home fixtures for shell user chrome only — profile body is demo store.
+ * Hydrates view models from FakeIdentityClient (API-shaped mock).
  */
 export function ProfileShell({ title, children }: ProfileShellProps) {
   const dataset = getHomeDataset("returning");
+  const hydrate = useProfileDemoStore((s) => s.hydrate);
+  const status = useProfileDemoStore((s) => s.hydrateStatus);
+  const error = useProfileDemoStore((s) => s.hydrateError);
+
+  useEffect(() => {
+    if (status === "idle") {
+      void hydrate();
+    }
+  }, [status, hydrate]);
 
   return (
     <AppShell dataset={dataset} title={title}>
@@ -27,11 +38,34 @@ export function ProfileShell({ title, children }: ProfileShellProps) {
             <p className="font-display text-xs tracking-wide text-glitch-muted">
               Your identity · Your interests · Your space
             </p>
+            <p className="text-[11px] text-glitch-muted/80">
+              Profile data is loaded from a mock Identity client (same DTO
+              contracts as the real API).
+            </p>
             <h1 className="sr-only">{title}</h1>
             <ProfileNav />
           </header>
           <ProfilePreviewBanner />
-          {children}
+          {status === "loading" || status === "idle" ? (
+            <p className="py-12 text-center text-sm text-glitch-muted">
+              Loading profile…
+            </p>
+          ) : status === "error" ? (
+            <div className="space-y-3 rounded-xl border border-destructive/40 bg-destructive/5 p-4">
+              <p className="text-sm text-destructive" role="alert">
+                {error ?? "Failed to load profile"}
+              </p>
+              <button
+                type="button"
+                className="text-sm text-glitch-accent underline"
+                onClick={() => void hydrate()}
+              >
+                Retry
+              </button>
+            </div>
+          ) : (
+            children
+          )}
         </div>
       </div>
     </AppShell>

@@ -9,12 +9,24 @@ import {
 } from "@/data/profile/fixtures";
 import type { TopicKey } from "@/data/onboarding/topics";
 import type {
-  BlockedUser,
   ProfileAvatar,
   ProfileDemoState,
   ProfileIdentity,
   ProfilePreferences,
 } from "@/data/profile/types";
+import { IdentityApiError } from "@/lib/api/errors";
+import {
+  blockUserRemote,
+  loadProfileSnapshot,
+  requestDeletionRemote,
+  resetProfileMockBackend,
+  saveAvatarDicebear,
+  saveAvatarObject,
+  saveIdentityFields,
+  saveInterests,
+  savePreferences,
+  unblockUserRemote,
+} from "@/lib/profile/profile-repository";
 
 export { PROFILE_DEMO_BANNER };
 
@@ -22,16 +34,28 @@ type ProfileDemoStore = {
   baseline: ProfileDemoState;
   draft: ProfileDemoState;
   previewNotice: string | null;
+  hydrateStatus: "idle" | "loading" | "ready" | "error";
+  hydrateError: string | null;
+  saving: boolean;
+  hydrate: () => Promise<void>;
   setIdentityDraft: (patch: Partial<ProfileIdentity>) => void;
   setAvatarDraft: (avatar: ProfileAvatar) => void;
   setInterestsDraft: (interests: TopicKey[]) => void;
   toggleInterestDraft: (key: TopicKey) => void;
   setPreferencesDraft: (patch: Partial<ProfilePreferences>) => void;
-  blockUser: (candidateId: string) => { ok: true } | { ok: false; error: string };
-  unblockUser: (userId: string) => void;
-  commitDraft: () => void;
+  blockUser: (
+    candidateId: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  unblockUser: (userId: string) => Promise<void>;
+  /** Persist identity + avatar via mock Identity APIs. Visibility stays local-only. */
+  commitIdentity: () => Promise<void>;
+  commitInterests: () => Promise<void>;
+  commitPreferences: () => Promise<void>;
+  /** Local-only commit for draft sections not yet pushed (e.g. after hydrate). */
+  applyLocalBaseline: () => void;
+  requestDeletionDemo: () => Promise<string>;
   discardDraft: () => void;
-  resetDemo: () => void;
+  resetDemo: () => Promise<void>;
   clearNotice: () => void;
   isDirty: () => boolean;
 };
@@ -52,6 +76,30 @@ export const useProfileDemoStore = create<ProfileDemoStore>((set, get) => {
     baseline: initial,
     draft: cloneState(initial),
     previewNotice: null,
+    hydrateStatus: "idle",
+    hydrateError: null,
+    saving: false,
+
+    hydrate: async () => {
+      set({ hydrateStatus: "loading", hydrateError: null });
+      try {
+        const snap = await loadProfileSnapshot();
+        set({
+          baseline: snap,
+          draft: cloneState(snap),
+          hydrateStatus: "ready",
+          hydrateError: null,
+        });
+      } catch (err) {
+        const msg =
+          err instanceof IdentityApiError
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : "Failed to load profile";
+        set({ hydrateStatus: "error", hydrateError: msg });
+      }
+    },
 
     setIdentityDraft: (patch) =>
       set((s) => ({
@@ -102,7 +150,7 @@ export const useProfileDemoStore = create<ProfileDemoStore>((set, get) => {
         },
       })),
 
-    blockUser: (candidateId) => {
+    blockUser: async (candidateId) => {
       const { draft } = get();
       if (candidateId === draft.identity.id) {
         return { ok: false, error: "You cannot block yourself." };
@@ -114,37 +162,146 @@ export const useProfileDemoStore = create<ProfileDemoStore>((set, get) => {
       if (!cand) {
         return { ok: false, error: "Person not found in the demo directory." };
       }
-      const row: BlockedUser = {
-        id: cand.id,
-        displayName: cand.displayName,
-        handle: cand.handle,
-        avatarUrl: cand.avatarUrl,
-        blockedAt: new Date().toISOString(),
-        expiresAt: null,
-        reason_code: "USER_CHOICE",
-      };
-      set((s) => ({
-        draft: {
-          ...s.draft,
-          blockedUsers: [row, ...s.draft.blockedUsers],
-        },
-      }));
-      return { ok: true };
+      try {
+        set({ saving: true });
+        const snap = await blockUserRemote(candidateId);
+        // Preserve local-only visibility override on draft identity
+        const visibility = get().draft.identity.visibility;
+        snap.identity.visibility = visibility;
+        set({
+          baseline: snap,
+          draft: cloneState(snap),
+          previewNotice: PROFILE_DEMO_BANNER,
+          saving: false,
+        });
+        return { ok: true };
+      } catch (err) {
+        set({ saving: false });
+        const msg =
+          err instanceof IdentityApiError
+            ? err.message
+            : "Could not block user";
+        return { ok: false, error: msg };
+      }
     },
 
-    unblockUser: (userId) =>
-      set((s) => ({
-        draft: {
-          ...s.draft,
-          blockedUsers: s.draft.blockedUsers.filter((b) => b.id !== userId),
-        },
-      })),
+    unblockUser: async (userId) => {
+      set({ saving: true });
+      try {
+        const snap = await unblockUserRemote(userId);
+        const visibility = get().draft.identity.visibility;
+        snap.identity.visibility = visibility;
+        set({
+          baseline: snap,
+          draft: cloneState(snap),
+          previewNotice: PROFILE_DEMO_BANNER,
+          saving: false,
+        });
+      } catch {
+        set({ saving: false });
+      }
+    },
 
-    commitDraft: () =>
+    commitIdentity: async () => {
+      const { draft } = get();
+      set({ saving: true });
+      try {
+        let identity = await saveIdentityFields(draft.identity);
+        const av = draft.identity.avatar;
+        if (av.kind === "DICEBEAR") {
+          identity = await saveAvatarDicebear(av.seed, av.style);
+        } else if (av.kind === "OBJECT") {
+          identity = await saveAvatarObject(av.previewUrl);
+        }
+        // profile_visibility is not accepted by PATCH /me — keep local-only
+        identity = {
+          ...identity,
+          visibility: draft.identity.visibility,
+        };
+        set((s) => {
+          const nextBaseline = {
+            ...s.baseline,
+            identity,
+          };
+          return {
+            baseline: nextBaseline,
+            draft: {
+              ...s.draft,
+              identity,
+            },
+            previewNotice: PROFILE_DEMO_BANNER,
+            saving: false,
+          };
+        });
+      } catch (err) {
+        set({ saving: false });
+        throw err;
+      }
+    },
+
+    commitInterests: async () => {
+      const keys = get().draft.identity.interests;
+      set({ saving: true });
+      try {
+        const saved = await saveInterests(keys);
+        set((s) => {
+          const identity = { ...s.draft.identity, interests: saved };
+          const baseline = { ...s.baseline, identity };
+          return {
+            baseline,
+            draft: { ...s.draft, identity },
+            previewNotice: PROFILE_DEMO_BANNER,
+            saving: false,
+          };
+        });
+      } catch (err) {
+        set({ saving: false });
+        throw err;
+      }
+    },
+
+    commitPreferences: async () => {
+      const prefs = get().draft.preferences;
+      set({ saving: true });
+      try {
+        const saved = await savePreferences(prefs);
+        set((s) => ({
+          baseline: { ...s.baseline, preferences: saved },
+          draft: { ...s.draft, preferences: saved },
+          previewNotice: PROFILE_DEMO_BANNER,
+          saving: false,
+        }));
+      } catch (err) {
+        set({ saving: false });
+        throw err;
+      }
+    },
+
+    applyLocalBaseline: () =>
       set((s) => ({
         baseline: cloneState(s.draft),
         previewNotice: PROFILE_DEMO_BANNER,
       })),
+
+    requestDeletionDemo: async () => {
+      const key = crypto.randomUUID();
+      set({ saving: true });
+      try {
+        const { snap } = await requestDeletionRemote(key);
+        const visibility = get().draft.identity.visibility;
+        snap.identity.visibility = visibility;
+        set({
+          baseline: snap,
+          draft: cloneState(snap),
+          saving: false,
+        });
+        return "Demo only — mock deletion request was recorded locally (not submitted to GLITCH).";
+      } catch (err) {
+        set({ saving: false });
+        if (err instanceof IdentityApiError) return err.message;
+        return "Could not create mock deletion request.";
+      }
+    },
 
     discardDraft: () => {
       const { baseline, draft } = get();
@@ -154,14 +311,18 @@ export const useProfileDemoStore = create<ProfileDemoStore>((set, get) => {
       set({ draft: cloneState(baseline), previewNotice: null });
     },
 
-    resetDemo: () => {
+    resetDemo: async () => {
       const { draft } = get();
       revokeAvatarObjectUrl(draft.identity.avatar);
-      const next = createProfileDemoBaseline();
+      resetProfileMockBackend();
+      set({ hydrateStatus: "loading" });
+      const snap = await loadProfileSnapshot();
       set({
-        baseline: next,
-        draft: cloneState(next),
+        baseline: snap,
+        draft: cloneState(snap),
         previewNotice: null,
+        hydrateStatus: "ready",
+        hydrateError: null,
       });
     },
 
