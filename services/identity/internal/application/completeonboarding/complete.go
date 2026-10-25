@@ -16,6 +16,7 @@ var (
 	ErrNotFound   = errors.New("completeonboarding: profile not found")
 	ErrForbidden  = errors.New("completeonboarding: forbidden")
 	ErrIncomplete = errors.New("completeonboarding: profile incomplete")
+	ErrConflict   = errors.New("completeonboarding: version conflict")
 )
 
 // Input marks onboarding complete for the principal.
@@ -61,12 +62,17 @@ func (h *Handler) Handle(ctx context.Context, in Input) (userprofile.Profile, er
 	if !userprofile.HasValidAvatar(p) {
 		return userprofile.Profile{}, ErrIncomplete
 	}
+	expected := p.Version
 	now := h.now()
 	p.OnboardingCompletedAt = &now
 	p.UpdatedAt = now
-	p.Version++
-	if err := h.Repo.Update(ctx, p); err != nil {
+	p.Version = expected + 1
+	ok, err := h.Repo.UpdateIfVersion(ctx, p, expected)
+	if err != nil {
 		return userprofile.Profile{}, fmt.Errorf("completeonboarding: %w", err)
+	}
+	if !ok {
+		return userprofile.Profile{}, ErrConflict
 	}
 	return p, nil
 }

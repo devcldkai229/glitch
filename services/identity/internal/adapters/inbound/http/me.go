@@ -610,8 +610,11 @@ func writeAppError(w http.ResponseWriter, err error) {
 	case errors.Is(err, syncprofile.ErrConflict),
 		errors.Is(err, provision.ErrConflict):
 		writeError(w, http.StatusConflict, "conflict", "could not allocate unique handle")
-	case errors.Is(err, updatepreferences.ErrConflict):
-		writeError(w, http.StatusConflict, "version_conflict", "preferences were updated concurrently; reload and retry")
+	case errors.Is(err, updatepreferences.ErrConflict),
+		errors.Is(err, updateprofile.ErrConflict),
+		errors.Is(err, avatar.ErrConflict),
+		errors.Is(err, completeonboarding.ErrConflict):
+		writeError(w, http.StatusConflict, "version_conflict", "resource was updated concurrently; reload and retry")
 	case errors.Is(err, requestdeletion.ErrConflict):
 		writeError(w, http.StatusConflict, "deletion_conflict", "an open deletion request already exists")
 	case errors.Is(err, requestdeletion.ErrIneligible):

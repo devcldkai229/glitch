@@ -112,6 +112,21 @@ func (m *memProfileRepo) Update(_ context.Context, p userprofile.Profile) error 
 	m.byOIDC[m.key(p.OIDCIssuer, p.OIDCSubject)] = p
 	return nil
 }
+func (m *memProfileRepo) UpdateIfVersion(_ context.Context, p userprofile.Profile, expected int64) (bool, error) {
+	for k, v := range m.byOIDC {
+		if v.ID == p.ID {
+			if v.Version != expected {
+				return false, nil
+			}
+			m.byOIDC[k] = p
+			return true, nil
+		}
+	}
+	return false, nil
+}
+func (m *memProfileRepo) FindStatusByID(ctx context.Context, id uuid.UUID) (userprofile.Profile, error) {
+	return m.FindByID(ctx, id)
+}
 func (m *memProfileRepo) HandleExists(_ context.Context, handleNormalized string) (bool, error) {
 	for _, p := range m.byOIDC {
 		if p.HandleNormalized == handleNormalized && p.DeletedAt == nil {
@@ -200,8 +215,20 @@ func onboardingMuxFull(
 	sessions ports.SessionAuditRepository,
 	deletions ports.DeletionRequestRepository,
 ) http.Handler {
+	return onboardingMuxWithStore(repo, interestsRepo, prefs, blocks, sessions, deletions, nil)
+}
+
+func onboardingMuxWithStore(
+	repo ports.ProfileRepository,
+	interestsRepo ports.InterestRepository,
+	prefs ports.PreferencesRepository,
+	blocks ports.BlockRepository,
+	sessions ports.SessionAuditRepository,
+	deletions ports.DeletionRequestRepository,
+	store ports.ObjectStore,
+) http.Handler {
 	syncH := &syncprofile.Handler{Repo: repo, Preferences: prefs}
-	return httpapi.NewMux(httpapi.Deps{
+	deps := httpapi.Deps{
 		Verifier:           okVerifier{},
 		InternalKey:        "test-internal-key",
 		GetMe:              &getme.Handler{Repo: repo, Sync: syncH},
@@ -228,7 +255,13 @@ func onboardingMuxFull(
 		GetOnboarding:      &getonboarding.Handler{Profiles: repo, Interests: interestsRepo},
 		CompleteOnboarding: &completeonboarding.Handler{Repo: repo},
 		AvatarDiceBear:     &avatar.DiceBearHandler{Profiles: repo},
-	})
+	}
+	if store != nil {
+		deps.AvatarIntent = &avatar.IntentHandler{Profiles: repo, Store: store}
+		deps.AvatarComplete = &avatar.CompleteHandler{Profiles: repo, Store: store}
+		deps.AvatarAccess = &avatar.AccessHandler{Profiles: repo, Store: store}
+	}
+	return httpapi.NewMux(deps)
 }
 
 func TestProtectedMeRequiresAuth(t *testing.T) {

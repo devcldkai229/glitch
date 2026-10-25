@@ -89,8 +89,8 @@ func TestBlocks_UniqueConcurrentUpsertOutboxAndList(t *testing.T) {
 	).Scan(&outboxN); err != nil {
 		t.Fatal(err)
 	}
-	if outboxN < 1 {
-		t.Fatalf("blocked outbox=%d", outboxN)
+	if outboxN != 1 {
+		t.Fatalf("blocked outbox=%d want 1", outboxN)
 	}
 
 	assertIndexScan(t, sqlDB,

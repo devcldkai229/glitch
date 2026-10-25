@@ -12,6 +12,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/userprofile"
 	"github.com/google/uuid"
 )
@@ -298,5 +299,48 @@ func TestHTTP_PatchMeBioLocaleTimezone(t *testing.T) {
 	_ = json.Unmarshal(rr.Body.Bytes(), &body)
 	if body["bio"] != "hello" || body["locale"] != "en-US" || body["timezone"] != "Asia/Ho_Chi_Minh" {
 		t.Fatalf("body=%v", body)
+	}
+}
+
+func TestUpdateProfile_StaleVersionConflict(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	p := putProfile(repo, "sub-ver", "veruser")
+	h := &updateprofile.Handler{Repo: repo}
+
+	bio := "first"
+	out, err := h.Handle(context.Background(), updateprofile.Input{
+		Issuer: p.OIDCIssuer, Subject: p.OIDCSubject, Bio: &bio,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Version != p.Version+1 {
+		t.Fatalf("version=%d want %d", out.Version, p.Version+1)
+	}
+
+	// Simulate concurrent writer advancing version after our read.
+	stale := out
+	stale.Version = p.Version
+	staleBio := "stale"
+	stale.Bio = &staleBio
+	ok, err := repo.UpdateIfVersion(context.Background(), stale, p.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok {
+		t.Fatal("stale expectedVersion must not update")
+	}
+
+	bio2 := "second"
+	_, err = h.Handle(context.Background(), updateprofile.Input{
+		Issuer: p.OIDCIssuer, Subject: p.OIDCSubject, Bio: &bio2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := repo.FindByOIDC(context.Background(), p.OIDCIssuer, p.OIDCSubject)
+	if cur.Bio == nil || *cur.Bio != "second" || cur.Version != p.Version+2 {
+		t.Fatalf("got bio=%v ver=%d", cur.Bio, cur.Version)
 	}
 }

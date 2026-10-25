@@ -39,17 +39,24 @@ func (m *memBlocks) Upsert(_ context.Context, b userprofile.Block, event *ports.
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := blockKey(b.BlockerUserID, b.BlockedUserID)
+	emit := false
 	if cur, ok := m.byPair[k]; ok {
+		active := cur.ExpiresAt == nil || cur.ExpiresAt.After(time.Now().UTC())
+		if active {
+			return cur, nil // idempotent; no outbox
+		}
 		cur.ReasonCode = b.ReasonCode
 		cur.ExpiresAt = nil
 		cur.UpdatedAt = b.UpdatedAt
 		cur.Version++
 		m.byPair[k] = cur
 		b = cur
+		emit = true
 	} else {
 		m.byPair[k] = b
+		emit = true
 	}
-	if event != nil {
+	if emit && event != nil {
 		m.outbox = append(m.outbox, struct {
 			Type string
 			ports.BlockEventPayload
@@ -156,11 +163,11 @@ func TestCreateBlock_SuccessAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b2.ID != b1.ID || b2.Version != 2 {
-		t.Fatalf("upsert expected same id version=2 got id=%s ver=%d", b2.ID, b2.Version)
+	if b2.ID != b1.ID || b2.Version != 1 {
+		t.Fatalf("idempotent active block must keep version=1 got id=%s ver=%d", b2.ID, b2.Version)
 	}
-	if len(blocks.outbox) != 2 {
-		t.Fatalf("outbox=%d", len(blocks.outbox))
+	if len(blocks.outbox) != 1 {
+		t.Fatalf("outbox=%d want 1", len(blocks.outbox))
 	}
 }
 

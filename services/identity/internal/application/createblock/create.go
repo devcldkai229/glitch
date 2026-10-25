@@ -49,7 +49,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (userprofile.Block, erro
 		return userprofile.Block{}, ErrInvalidInput
 	}
 
-	blocker, err := h.Profiles.FindByOIDC(ctx, in.Issuer, in.Subject)
+	blocker, err := h.Profiles.FindByOIDCProjected(ctx, in.Issuer, in.Subject)
 	if err != nil {
 		if errors.Is(err, postgres.ErrNotFound) {
 			return userprofile.Block{}, ErrNotFound
@@ -63,14 +63,14 @@ func (h *Handler) Handle(ctx context.Context, in Input) (userprofile.Block, erro
 		return userprofile.Block{}, ErrInvalidInput
 	}
 
-	target, err := h.Profiles.FindByID(ctx, in.BlockedUserID)
+	target, err := h.Profiles.FindByIDProjected(ctx, in.BlockedUserID)
 	if err != nil {
 		if errors.Is(err, postgres.ErrNotFound) {
 			return userprofile.Block{}, ErrNotFound
 		}
 		return userprofile.Block{}, err
 	}
-	if target.DeletedAt != nil || target.Status != userprofile.UserStatusActive {
+	if target.Status != userprofile.UserStatusActive {
 		return userprofile.Block{}, ErrNotFound
 	}
 

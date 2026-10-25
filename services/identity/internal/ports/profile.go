@@ -27,6 +27,10 @@ type ProfileRepository interface {
 
 	Create(ctx context.Context, p userprofile.Profile) error
 	Update(ctx context.Context, p userprofile.Profile) error
+	// UpdateIfVersion updates when version matches; returns false on stale/missing row.
+	UpdateIfVersion(ctx context.Context, p userprofile.Profile, expectedVersion int64) (updated bool, err error)
+	// FindStatusByID loads id/status/updated_at/version only (internal status API).
+	FindStatusByID(ctx context.Context, id uuid.UUID) (userprofile.Profile, error)
 
 	// HandleExists uses EXISTS/LIMIT 1 against the partial unique handle index.
 	HandleExists(ctx context.Context, handleNormalized string) (bool, error)

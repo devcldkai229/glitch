@@ -157,13 +157,62 @@ func (r *ProfileRepo) Create(ctx context.Context, p userprofile.Profile) error {
 	return nil
 }
 
-// Update persists an existing profile.
+// Update persists an existing profile (legacy full Save; prefer UpdateIfVersion for writes).
 func (r *ProfileRepo) Update(ctx context.Context, p userprofile.Profile) error {
 	m := ProfileToModel(p)
 	if err := r.db.Gorm.WithContext(ctx).Save(&m).Error; err != nil {
 		return fmt.Errorf("postgres: update profile: %w", err)
 	}
 	return nil
+}
+
+// UpdateIfVersion applies an optimistic profile update when version matches.
+func (r *ProfileRepo) UpdateIfVersion(ctx context.Context, p userprofile.Profile, expectedVersion int64) (bool, error) {
+	res := r.db.Gorm.WithContext(ctx).Model(&models.UserProfile{}).
+		Where("id = ? AND version = ?", p.ID, expectedVersion).
+		Updates(map[string]any{
+			"handle":                  p.Handle,
+			"handle_normalized":       p.HandleNormalized,
+			"display_name":            p.DisplayName,
+			"bio":                     p.Bio,
+			"avatar_kind":             string(p.AvatarKind),
+			"avatar_style":            p.AvatarStyle,
+			"avatar_seed":             p.AvatarSeed,
+			"avatar_object_key":       p.AvatarObjectKey,
+			"locale":                  p.Locale,
+			"timezone":                p.Timezone,
+			"status":                  string(p.Status),
+			"status_reason":           p.StatusReason,
+			"status_changed_at":       p.StatusChangedAt,
+			"last_seen_at":            p.LastSeenAt,
+			"profile_visibility":      string(p.ProfileVisibility),
+			"onboarding_completed_at": p.OnboardingCompletedAt,
+			"deleted_at":              p.DeletedAt,
+			"updated_at":              p.UpdatedAt,
+			"version":                 p.Version,
+		})
+	if res.Error != nil {
+		return false, fmt.Errorf("postgres: update profile if version: %w", res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
+const profileStatusColumns = `id, status, updated_at, version`
+
+// FindStatusByID loads a narrow status projection by primary key.
+func (r *ProfileRepo) FindStatusByID(ctx context.Context, id uuid.UUID) (userprofile.Profile, error) {
+	var m models.UserProfile
+	err := r.db.Gorm.WithContext(ctx).
+		Select(profileStatusColumns).
+		Where("id = ?", id).
+		First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return userprofile.Profile{}, ErrNotFound
+	}
+	if err != nil {
+		return userprofile.Profile{}, fmt.Errorf("postgres: find status by id: %w", err)
+	}
+	return ProfileFromModel(m), nil
 }
 
 // HandleExists reports whether an active handle_normalized is taken (EXISTS / LIMIT 1).

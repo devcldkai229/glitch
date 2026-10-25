@@ -122,6 +122,20 @@ func TestDeletion_AcceptIdempotentConflictOutbox(t *testing.T) {
 		nil,
 		"idx_account_deletion_due",
 	)
+	assertIndexScan(t, sqlDB,
+		`EXPLAIN (FORMAT TEXT)
+		 SELECT id FROM identity.account_deletion_requests
+		 WHERE user_id = $1 AND state IN ('REQUESTED','SCHEDULED','PROCESSING','PAUSED_LEGAL_HOLD')`,
+		[]any{alice.ID},
+		"uq_account_deletion_open_user",
+	)
+	assertIndexScan(t, sqlDB,
+		`EXPLAIN (FORMAT TEXT)
+		 SELECT id FROM identity.account_deletion_requests
+		 WHERE user_id = $1 AND idempotency_key = $2`,
+		[]any{alice.ID, key},
+		"uq_account_deletion_idempotency",
+	)
 }
 
 func TestDeletion_OutboxFailureRollsBack(t *testing.T) {

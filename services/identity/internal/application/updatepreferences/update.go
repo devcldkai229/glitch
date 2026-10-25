@@ -55,7 +55,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (userprofile.Preferences
 	if in.Issuer == "" || in.Subject == "" || in.Version < 1 {
 		return userprofile.Preferences{}, ErrInvalidInput
 	}
-	profile, err := h.Profiles.FindByOIDC(ctx, in.Issuer, in.Subject)
+	profile, err := h.Profiles.FindByOIDCProjected(ctx, in.Issuer, in.Subject)
 	if err != nil {
 		if errors.Is(err, postgres.ErrNotFound) {
 			return userprofile.Preferences{}, ErrNotFound

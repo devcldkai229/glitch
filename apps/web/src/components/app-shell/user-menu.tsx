@@ -111,24 +111,12 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
-          <DropdownMenuItem
-            onClick={() =>
-              showNotice(
-                "Profile coming soon",
-                "Profile pages are not available in this preview.",
-              )
-            }
-          >
+          <DropdownMenuItem onClick={() => router.push("/app/profile")}>
             <UserRound />
             View Profile
           </DropdownMenuItem>
           <DropdownMenuItem
-            onClick={() =>
-              showNotice(
-                "Settings coming soon",
-                "Settings are not available in this preview.",
-              )
-            }
+            onClick={() => router.push("/app/profile/settings/privacy")}
           >
             <Settings />
             Settings

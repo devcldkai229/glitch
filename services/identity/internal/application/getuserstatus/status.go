@@ -33,7 +33,7 @@ func (h *Handler) Handle(ctx context.Context, id uuid.UUID) (Result, error) {
 	if id == uuid.Nil {
 		return Result{}, ErrInvalidInput
 	}
-	p, err := h.Profiles.FindByID(ctx, id)
+	p, err := h.Profiles.FindStatusByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, postgres.ErrNotFound) {
 			return Result{}, ErrNotFound

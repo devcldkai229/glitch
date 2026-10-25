@@ -17,6 +17,7 @@ var (
 	ErrHandleTaken  = errors.New("updateprofile: handle taken")
 	ErrNotFound     = errors.New("updateprofile: profile not found")
 	ErrForbidden    = errors.New("updateprofile: forbidden")
+	ErrConflict     = errors.New("updateprofile: version conflict")
 )
 
 // Input updates display name, handle, bio/locale/timezone, and/or DiceBear avatar.
@@ -156,11 +157,16 @@ func (h *Handler) Handle(ctx context.Context, in Input) (userprofile.Profile, er
 	if !changed {
 		return p, nil
 	}
+	expected := p.Version
 	now := h.now()
 	p.UpdatedAt = now
-	p.Version++
-	if err := h.Repo.Update(ctx, p); err != nil {
+	p.Version = expected + 1
+	ok, err := h.Repo.UpdateIfVersion(ctx, p, expected)
+	if err != nil {
 		return userprofile.Profile{}, fmt.Errorf("updateprofile: %w", err)
+	}
+	if !ok {
+		return userprofile.Profile{}, ErrConflict
 	}
 	return p, nil
 }

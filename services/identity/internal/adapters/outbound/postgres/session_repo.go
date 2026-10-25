@@ -20,11 +20,10 @@ func NewSessionRepo(db *DB) *SessionRepo {
 	return &SessionRepo{db: db}
 }
 
-// Columns needed for domain mapping; HTTP layer must not expose hash/IP/UA.
+// List projection — omit session_hash / ip_prefix / user_agent_hash (never API-exposed).
 const sessionAuditColumns = `
-	id, user_id, session_hash, device_label, started_at, last_active_at,
-	revoked_at, revocation_reason, ip_prefix, user_agent_hash,
-	created_at, updated_at, version
+	id, user_id, device_label, started_at, last_active_at,
+	revoked_at, revocation_reason, created_at, updated_at, version
 `
 
 // ListByUser returns session audits for a user using keyset pagination.

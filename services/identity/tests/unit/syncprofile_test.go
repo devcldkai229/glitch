@@ -109,6 +109,23 @@ func (m *memRepo) Update(_ context.Context, p userprofile.Profile) error {
 	return nil
 }
 
+func (m *memRepo) UpdateIfVersion(_ context.Context, p userprofile.Profile, expected int64) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.byOIDC[key(p.OIDCIssuer, p.OIDCSubject)]
+	if !ok || cur.Version != expected {
+		return false, nil
+	}
+	m.updateCalls++
+	m.byOIDC[key(p.OIDCIssuer, p.OIDCSubject)] = p
+	m.handles[p.HandleNormalized] = struct{}{}
+	return true, nil
+}
+
+func (m *memRepo) FindStatusByID(ctx context.Context, id uuid.UUID) (userprofile.Profile, error) {
+	return m.FindByID(ctx, id)
+}
+
 func (m *memRepo) HandleExists(_ context.Context, handleNormalized string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

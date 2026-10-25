@@ -31,6 +31,7 @@ var (
 	ErrForbidden     = errors.New("avatar: forbidden")
 	ErrObjectMissing = errors.New("avatar: object missing")
 	ErrUnavailable   = errors.New("avatar: store unavailable")
+	ErrConflict      = errors.New("avatar: version conflict")
 )
 
 var allowedMIME = map[string]string{
@@ -152,15 +153,20 @@ func (h *CompleteHandler) Handle(ctx context.Context, in CompleteInput) (userpro
 		return userprofile.Profile{}, ErrInvalidInput
 	}
 
+	expected := p.Version
 	now := h.now()
 	p.AvatarKind = userprofile.AvatarKindObject
 	p.AvatarObjectKey = &key
 	p.AvatarStyle = nil
 	p.AvatarSeed = nil
 	p.UpdatedAt = now
-	p.Version++
-	if err := h.Profiles.Update(ctx, p); err != nil {
+	p.Version = expected + 1
+	ok, err := h.Profiles.UpdateIfVersion(ctx, p, expected)
+	if err != nil {
 		return userprofile.Profile{}, err
+	}
+	if !ok {
+		return userprofile.Profile{}, ErrConflict
 	}
 	return p, nil
 }
@@ -195,15 +201,20 @@ func (h *DiceBearHandler) Handle(ctx context.Context, in DiceBearInput) (userpro
 	if !userprofile.ValidDiceBear(style, seed) {
 		return userprofile.Profile{}, ErrInvalidInput
 	}
+	expected := p.Version
 	now := h.now()
 	p.AvatarKind = userprofile.AvatarKindDicebear
 	p.AvatarStyle = &style
 	p.AvatarSeed = &seed
 	p.AvatarObjectKey = nil
 	p.UpdatedAt = now
-	p.Version++
-	if err := h.Profiles.Update(ctx, p); err != nil {
+	p.Version = expected + 1
+	ok, err := h.Profiles.UpdateIfVersion(ctx, p, expected)
+	if err != nil {
 		return userprofile.Profile{}, err
+	}
+	if !ok {
+		return userprofile.Profile{}, ErrConflict
 	}
 	return p, nil
 }
