@@ -45,6 +45,16 @@ func writeAppError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "INVALID_STATE", "community is not in a valid state for this action")
 	case errors.Is(err, apperrors.ErrReauthRequired):
 		writeError(w, http.StatusUnauthorized, "REAUTH_REQUIRED", "recent authentication required")
+	case errors.Is(err, apperrors.ErrNotMember):
+		writeError(w, http.StatusForbidden, "NOT_MEMBER", "not a community member")
+	case errors.Is(err, apperrors.ErrBanned):
+		writeError(w, http.StatusForbidden, "BANNED", "user is banned from this community")
+	case errors.Is(err, apperrors.ErrCommunityFull):
+		writeError(w, http.StatusConflict, "COMMUNITY_FULL", "community member limit reached")
+	case errors.Is(err, apperrors.ErrHierarchyViolation):
+		writeError(w, http.StatusForbidden, "HIERARCHY_VIOLATION", "insufficient role hierarchy")
+	case errors.Is(err, apperrors.ErrAlreadyBanned):
+		writeError(w, http.StatusConflict, "ALREADY_BANNED", "user already has an active ban")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "unexpected error")
 	}

@@ -15,14 +15,28 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/s3store"
 	"github.com/devcldkai229/glitch/services/community/internal/application/archivecommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/banhistory"
+	"github.com/devcldkai229/glitch/services/community/internal/application/banmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createcommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/deletecommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/discovercommunities"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getcommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/getmember"
+	"github.com/devcldkai229/glitch/services/community/internal/application/joincommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/kickmember"
+	"github.com/devcldkai229/glitch/services/community/internal/application/leavecommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/listbans"
+	"github.com/devcldkai229/glitch/services/community/internal/application/listjoinrequests"
+	"github.com/devcldkai229/glitch/services/community/internal/application/listmembers"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listmycommunities"
+	"github.com/devcldkai229/glitch/services/community/internal/application/mypermissions"
+	"github.com/devcldkai229/glitch/services/community/internal/application/patchmember"
+	"github.com/devcldkai229/glitch/services/community/internal/application/patchownnickname"
 	"github.com/devcldkai229/glitch/services/community/internal/application/previewcommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/resolvejoinrequest"
 	"github.com/devcldkai229/glitch/services/community/internal/application/restorecommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/slugavailability"
+	"github.com/devcldkai229/glitch/services/community/internal/application/unbanmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/updatecommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/uploadurl"
 	"github.com/devcldkai229/glitch/services/community/internal/auth"
@@ -93,6 +107,20 @@ func main() {
 		Archive:          &archivecommunity.Handler{Users: users, Repo: repo},
 		Restore:          &restorecommunity.Handler{Users: users, Repo: repo},
 		Delete:           &deletecommunity.Handler{Users: users, Repo: repo},
+		Join:             &joincommunity.Handler{Users: users, Repo: repo},
+		Leave:            &leavecommunity.Handler{Users: users, Repo: repo},
+		ListMembers:      &listmembers.Handler{Users: users, Repo: repo},
+		GetMember:        &getmember.Handler{Users: users, Repo: repo},
+		PatchOwnNickname: &patchownnickname.Handler{Users: users, Repo: repo},
+		PatchMember:      &patchmember.Handler{Users: users, Repo: repo},
+		ListJoinRequests: &listjoinrequests.Handler{Users: users, Repo: repo},
+		ResolveJoin:      &resolvejoinrequest.Handler{Users: users, Repo: repo},
+		KickMember:       &kickmember.Handler{Users: users, Repo: repo},
+		BanMember:        &banmember.Handler{Users: users, Repo: repo},
+		UnbanMember:      &unbanmember.Handler{Users: users, Repo: repo},
+		ListBans:         &listbans.Handler{Users: users, Repo: repo},
+		BanHistory:       &banhistory.Handler{Users: users, Repo: repo},
+		MyPermissions:    &mypermissions.Handler{Users: users, Repo: repo},
 		MyCommunities:    &listmycommunities.Handler{Users: users, Repo: repo},
 		UploadURL:        uploadH,
 	})

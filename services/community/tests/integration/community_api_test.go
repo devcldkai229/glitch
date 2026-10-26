@@ -378,6 +378,326 @@ func TestPreviewGuestTree(t *testing.T) {
 	}
 }
 
+func TestModerationJoinRequestsApproveKick(t *testing.T) {
+	dsn, cleanup := startPostgres(t)
+	t.Cleanup(cleanup)
+	migrateCommunity(t, dsn)
+	repo := openRepo(t, dsn)
+	ctx := context.Background()
+
+	owner := uuid.Must(uuid.NewV7())
+	joiner := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	limit := 10
+	in := ports.CreateCommunityInput{
+		ID: uuid.Must(uuid.NewV7()), OwnerUserID: owner,
+		Slug: "mod-lab", SlugNormalized: "mod-lab", Name: "Mod Lab",
+		Visibility: "PUBLIC", JoinPolicy: "APPROVAL", MemberLimit: &limit,
+		EveryoneAllow: role.EveryoneDefaultAllow,
+		RoleID:        uuid.Must(uuid.NewV7()), MembershipID: uuid.Must(uuid.NewV7()),
+		CategoryID: uuid.Must(uuid.NewV7()), GeneralID: uuid.Must(uuid.NewV7()),
+		AnnouncementsID: uuid.Must(uuid.NewV7()), AuditID: uuid.Must(uuid.NewV7()),
+		OutboxCommunity: uuid.Must(uuid.NewV7()), OutboxGeneral: uuid.Must(uuid.NewV7()),
+		OutboxAnnounce: uuid.Must(uuid.NewV7()), Now: now,
+	}
+	created, err := repo.CreateCommunity(ctx, in)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	pending, err := repo.JoinCommunity(ctx, ports.JoinInput{
+		CommunityID: created.ID, UserID: joiner, MembershipID: uuid.Must(uuid.NewV7()),
+		TargetStatus: "PENDING", AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(time.Second),
+	})
+	if err != nil || pending.Status != "PENDING" {
+		t.Fatalf("join pending=%+v err=%v", pending, err)
+	}
+
+	reqs, err := repo.ListJoinRequests(ctx, created.ID, nil, 50)
+	if err != nil || len(reqs) != 1 || reqs[0].UserID != joiner {
+		t.Fatalf("requests=%+v err=%v", reqs, err)
+	}
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`SET LOCAL enable_seqscan = off`); err != nil {
+		t.Fatal(err)
+	}
+	erows, err := tx.Query(`
+		EXPLAIN (FORMAT TEXT)
+		SELECT id, user_id, created_at
+		FROM community.community_memberships
+		WHERE community_id = $1 AND status = 'PENDING'
+		ORDER BY created_at, id
+		LIMIT 50`, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan strings.Builder
+	for erows.Next() {
+		var line string
+		if err := erows.Scan(&line); err != nil {
+			erows.Close()
+			t.Fatal(err)
+		}
+		plan.WriteString(line)
+		plan.WriteByte('\n')
+	}
+	erows.Close()
+	text := plan.String()
+	if !strings.Contains(text, "idx_community_memberships_community_status_joined") {
+		t.Fatalf("missing IX-1:\n%s", text)
+	}
+	if strings.Contains(text, "Seq Scan") {
+		t.Fatalf("seq scan:\n%s", text)
+	}
+	_ = tx.Rollback()
+
+	approved, err := repo.ResolveJoinRequest(ctx, ports.ResolveJoinInput{
+		CommunityID: created.ID, UserID: joiner, Action: ports.ResolveJoinApprove,
+		ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(2 * time.Second),
+	})
+	if err != nil || approved.Status != "ACTIVE" || approved.MemberCount != 2 {
+		t.Fatalf("approve=%+v err=%v", approved, err)
+	}
+
+	nick := "Hero"
+	card, err := repo.PatchMembership(ctx, ports.PatchMembershipInput{
+		CommunityID: created.ID, UserID: joiner, ExpectedVersion: 2, // join pending bump + approve bump?
+		Nickname: &nick, SetNickname: true, ActorUserID: joiner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()), Now: now.Add(3 * time.Second),
+	})
+	// Version after create=1 for owner; joiner membership: insert PENDING version=1, approve bumps to 2
+	if err != nil {
+		// retry with version from card load
+		loaded, lerr := repo.GetMemberCard(ctx, created.ID, joiner)
+		if lerr != nil {
+			t.Fatalf("patch err=%v load=%v", err, lerr)
+		}
+		card, err = repo.PatchMembership(ctx, ports.PatchMembershipInput{
+			CommunityID: created.ID, UserID: joiner, ExpectedVersion: loaded.Version,
+			Nickname: &nick, SetNickname: true, ActorUserID: joiner,
+			AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()), Now: now.Add(3 * time.Second),
+		})
+	}
+	if err != nil || card.Nickname == nil || *card.Nickname != "Hero" {
+		t.Fatalf("nick=%+v err=%v", card, err)
+	}
+
+	if err := repo.KickMember(ctx, ports.KickMemberInput{
+		CommunityID: created.ID, UserID: joiner, ActorUserID: owner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(4 * time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	header, err := repo.GetHeaderByID(ctx, created.ID)
+	if err != nil || header.MemberCount != 1 {
+		t.Fatalf("after kick count=%d err=%v", header.MemberCount, err)
+	}
+
+	var kicked int
+	if err := db.QueryRow(`SELECT count(*) FROM community.outbox_events WHERE event_type = 'member.kicked'`).Scan(&kicked); err != nil || kicked < 1 {
+		t.Fatalf("kicked outbox=%d err=%v", kicked, err)
+	}
+
+	// Reject path
+	rej := uuid.Must(uuid.NewV7())
+	_, err = repo.JoinCommunity(ctx, ports.JoinInput{
+		CommunityID: created.ID, UserID: rej, MembershipID: uuid.Must(uuid.NewV7()),
+		TargetStatus: "PENDING", AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(5 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected, err := repo.ResolveJoinRequest(ctx, ports.ResolveJoinInput{
+		CommunityID: created.ID, UserID: rej, Action: ports.ResolveJoinReject,
+		ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(6 * time.Second),
+	})
+	if err != nil || rejected.Status != "LEFT" {
+		t.Fatalf("reject=%+v err=%v", rejected, err)
+	}
+}
+
+func TestMembershipJoinLeaveList(t *testing.T) {
+	dsn, cleanup := startPostgres(t)
+	t.Cleanup(cleanup)
+	migrateCommunity(t, dsn)
+	repo := openRepo(t, dsn)
+	ctx := context.Background()
+
+	owner := uuid.Must(uuid.NewV7())
+	joiner := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	in := ports.CreateCommunityInput{
+		ID: uuid.Must(uuid.NewV7()), OwnerUserID: owner,
+		Slug: "members-lab", SlugNormalized: "members-lab", Name: "Members Lab",
+		Visibility: "PUBLIC", JoinPolicy: "OPEN",
+		EveryoneAllow: role.EveryoneDefaultAllow,
+		RoleID:        uuid.Must(uuid.NewV7()), MembershipID: uuid.Must(uuid.NewV7()),
+		CategoryID: uuid.Must(uuid.NewV7()), GeneralID: uuid.Must(uuid.NewV7()),
+		AnnouncementsID: uuid.Must(uuid.NewV7()), AuditID: uuid.Must(uuid.NewV7()),
+		OutboxCommunity: uuid.Must(uuid.NewV7()), OutboxGeneral: uuid.Must(uuid.NewV7()),
+		OutboxAnnounce: uuid.Must(uuid.NewV7()), Now: now,
+	}
+	created, err := repo.CreateCommunity(ctx, in)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	joined, err := repo.JoinCommunity(ctx, ports.JoinInput{
+		CommunityID: created.ID, UserID: joiner, MembershipID: uuid.Must(uuid.NewV7()),
+		TargetStatus: "ACTIVE", AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(time.Second),
+	})
+	if err != nil || joined.Status != "ACTIVE" || joined.MemberCount != 2 {
+		t.Fatalf("join=%+v err=%v", joined, err)
+	}
+
+	// Idempotent re-join
+	again, err := repo.JoinCommunity(ctx, ports.JoinInput{
+		CommunityID: created.ID, UserID: joiner, MembershipID: uuid.Must(uuid.NewV7()),
+		TargetStatus: "ACTIVE", AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(2 * time.Second),
+	})
+	if err != nil || again.Created || again.MemberCount != 2 {
+		t.Fatalf("rejoin=%+v err=%v", again, err)
+	}
+
+	members, err := repo.ListMembers(ctx, created.ID, nil, 50)
+	if err != nil || len(members) != 2 {
+		t.Fatalf("list=%+v err=%v", members, err)
+	}
+	card, err := repo.GetMemberCard(ctx, created.ID, joiner)
+	if err != nil || card.UserID != joiner {
+		t.Fatalf("card=%+v err=%v", card, err)
+	}
+
+	snap, err := repo.LoadAuthzSnapshot(ctx, created.ID, joiner, &in.GeneralID)
+	if err != nil || !snap.Found || snap.Channel == nil {
+		t.Fatalf("authz=%+v err=%v", snap, err)
+	}
+
+	if err := repo.LeaveCommunity(ctx, ports.LeaveInput{
+		CommunityID: created.ID, UserID: joiner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(3 * time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	header, err := repo.GetHeaderByID(ctx, created.ID)
+	if err != nil || header.MemberCount != 1 {
+		t.Fatalf("after leave count=%d err=%v", header.MemberCount, err)
+	}
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var types []string
+	rows, err := db.Query(`SELECT event_type FROM community.outbox_events WHERE event_type LIKE 'member.%' ORDER BY created_at`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var et string
+		if err := rows.Scan(&et); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		types = append(types, et)
+	}
+	rows.Close()
+	if len(types) < 2 || types[0] != "member.joined" || types[len(types)-1] != "member.left" {
+		t.Fatalf("outbox member events=%v", types)
+	}
+
+	// IX-1 EXPLAIN
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`SET LOCAL enable_seqscan = off`); err != nil {
+		t.Fatal(err)
+	}
+	explainRows, err := tx.Query(`
+		EXPLAIN (FORMAT TEXT)
+		SELECT id, user_id, nickname, joined_at, muted_until
+		FROM community.community_memberships
+		WHERE community_id = $1 AND status = 'ACTIVE' AND joined_at IS NOT NULL
+		ORDER BY joined_at, id
+		LIMIT 50`, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan strings.Builder
+	for explainRows.Next() {
+		var line string
+		if err := explainRows.Scan(&line); err != nil {
+			explainRows.Close()
+			t.Fatal(err)
+		}
+		plan.WriteString(line)
+		plan.WriteByte('\n')
+	}
+	explainRows.Close()
+	text := plan.String()
+	if !strings.Contains(text, "idx_community_memberships_community_status_joined") {
+		t.Fatalf("missing IX-1:\n%s", text)
+	}
+	if strings.Contains(text, "Seq Scan") || strings.Contains(text, "Sort") {
+		t.Fatalf("unexpected plan:\n%s", text)
+	}
+
+	// Concurrent join vs member_limit
+	limit := 2
+	_, err = db.Exec(`UPDATE community.communities SET member_limit = $1 WHERE id = $2`, limit, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var okCount, fullCount atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			uid := uuid.Must(uuid.NewV7())
+			_, err := repo.JoinCommunity(ctx, ports.JoinInput{
+				CommunityID: created.ID, UserID: uid, MembershipID: uuid.Must(uuid.NewV7()),
+				TargetStatus: "ACTIVE", AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+				Now: time.Now().UTC(),
+			})
+			switch {
+			case err == nil:
+				okCount.Add(1)
+			case errors.Is(err, postgres.ErrCommunityFull):
+				fullCount.Add(1)
+			default:
+				t.Errorf("unexpected join err: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	// owner already counts as 1; limit 2 → exactly one successful join among racers
+	if okCount.Load() != 1 || fullCount.Load() != 7 {
+		t.Fatalf("ok=%d full=%d (want 1/7)", okCount.Load(), fullCount.Load())
+	}
+}
+
 func TestLifecycleArchiveRestoreDelete(t *testing.T) {
 	dsn, cleanup := startPostgres(t)
 	t.Cleanup(cleanup)
@@ -494,6 +814,226 @@ func TestLifecycleArchiveRestoreDelete(t *testing.T) {
 		if filtered[i] != want[i] {
 			t.Fatalf("outbox[%d]=%s want %s (all=%v)", i, filtered[i], want[i], filtered)
 		}
+	}
+}
+
+func TestBanUnbanListHistory(t *testing.T) {
+	dsn, cleanup := startPostgres(t)
+	t.Cleanup(cleanup)
+	migrateCommunity(t, dsn)
+	repo := openRepo(t, dsn)
+	ctx := context.Background()
+
+	owner := uuid.Must(uuid.NewV7())
+	target := uuid.Must(uuid.NewV7())
+	neverJoined := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	in := ports.CreateCommunityInput{
+		ID: uuid.Must(uuid.NewV7()), OwnerUserID: owner,
+		Slug: "ban-lab", SlugNormalized: "ban-lab", Name: "Ban Lab",
+		Visibility: "PUBLIC", JoinPolicy: "OPEN",
+		EveryoneAllow: role.EveryoneDefaultAllow,
+		RoleID:        uuid.Must(uuid.NewV7()), MembershipID: uuid.Must(uuid.NewV7()),
+		CategoryID: uuid.Must(uuid.NewV7()), GeneralID: uuid.Must(uuid.NewV7()),
+		AnnouncementsID: uuid.Must(uuid.NewV7()), AuditID: uuid.Must(uuid.NewV7()),
+		OutboxCommunity: uuid.Must(uuid.NewV7()), OutboxGeneral: uuid.Must(uuid.NewV7()),
+		OutboxAnnounce: uuid.Must(uuid.NewV7()), Now: now,
+	}
+	created, err := repo.CreateCommunity(ctx, in)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	joined, err := repo.JoinCommunity(ctx, ports.JoinInput{
+		CommunityID: created.ID, UserID: target, MembershipID: uuid.Must(uuid.NewV7()),
+		TargetStatus: "ACTIVE", AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(time.Second),
+	})
+	if err != nil || joined.MemberCount != 2 {
+		t.Fatalf("join=%+v err=%v", joined, err)
+	}
+
+	reason := "abuse"
+	ban, err := repo.BanMember(ctx, ports.BanMemberInput{
+		CommunityID: created.ID, UserID: target, ActorUserID: owner,
+		Reason: &reason, EndsAt: nil,
+		BanRecordID: uuid.Must(uuid.NewV7()), MembershipID: uuid.Must(uuid.NewV7()),
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(2 * time.Second),
+	})
+	if err != nil || ban.Status != "ACTIVE" || ban.EndsAt != nil {
+		t.Fatalf("perm ban=%+v err=%v", ban, err)
+	}
+	header, err := repo.GetHeaderByID(ctx, created.ID)
+	if err != nil || header.MemberCount != 1 {
+		t.Fatalf("count after ban=%d err=%v", header.MemberCount, err)
+	}
+
+	_, err = repo.BanMember(ctx, ports.BanMemberInput{
+		CommunityID: created.ID, UserID: target, ActorUserID: owner,
+		BanRecordID: uuid.Must(uuid.NewV7()), MembershipID: uuid.Must(uuid.NewV7()),
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(3 * time.Second),
+	})
+	if !errors.Is(err, postgres.ErrAlreadyBanned) {
+		t.Fatalf("double ban want ErrAlreadyBanned, got %v", err)
+	}
+
+	_, err = repo.JoinCommunity(ctx, ports.JoinInput{
+		CommunityID: created.ID, UserID: target, MembershipID: uuid.Must(uuid.NewV7()),
+		TargetStatus: "ACTIVE", AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(4 * time.Second),
+	})
+	if !errors.Is(err, postgres.ErrBanned) {
+		t.Fatalf("perm ban blocks join, got %v", err)
+	}
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`SET LOCAL enable_seqscan = off`); err != nil {
+		t.Fatal(err)
+	}
+	erows, err := tx.Query(`
+		EXPLAIN (FORMAT TEXT)
+		SELECT id, user_id, actor_user_id, reason, starts_at, ends_at, revoked_at, status, version
+		FROM community.member_ban_records
+		WHERE community_id = $1 AND status = 'ACTIVE'
+		ORDER BY user_id
+		LIMIT 50`, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan strings.Builder
+	for erows.Next() {
+		var line string
+		if err := erows.Scan(&line); err != nil {
+			erows.Close()
+			t.Fatal(err)
+		}
+		plan.WriteString(line)
+		plan.WriteByte('\n')
+	}
+	erows.Close()
+	text := plan.String()
+	if !strings.Contains(text, "uq_member_ban_records_active") {
+		t.Fatalf("list active bans missing uq_member_ban_records_active:\n%s", text)
+	}
+	if strings.Contains(text, "Seq Scan") {
+		t.Fatalf("seq scan on active bans:\n%s", text)
+	}
+	_ = tx.Rollback()
+
+	active, err := repo.ListActiveBans(ctx, created.ID, nil, 50)
+	if err != nil || len(active) != 1 || active[0].UserID != target {
+		t.Fatalf("list active=%+v err=%v", active, err)
+	}
+
+	// never-joined ban
+	neverBan, err := repo.BanMember(ctx, ports.BanMemberInput{
+		CommunityID: created.ID, UserID: neverJoined, ActorUserID: owner,
+		BanRecordID: uuid.Must(uuid.NewV7()), MembershipID: uuid.Must(uuid.NewV7()),
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(5 * time.Second),
+	})
+	if err != nil || neverBan.Status != "ACTIVE" {
+		t.Fatalf("never-joined ban=%+v err=%v", neverBan, err)
+	}
+	active, err = repo.ListActiveBans(ctx, created.ID, nil, 50)
+	if err != nil || len(active) != 2 {
+		t.Fatalf("list after never-joined=%d err=%v", len(active), err)
+	}
+
+	hist, err := repo.ListBanHistory(ctx, created.ID, target, nil, 50)
+	if err != nil || len(hist) != 1 || hist[0].Status != "ACTIVE" {
+		t.Fatalf("history=%+v err=%v", hist, err)
+	}
+
+	if err := repo.UnbanMember(ctx, ports.UnbanMemberInput{
+		CommunityID: created.ID, UserID: target, ActorUserID: owner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(6 * time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var leftStatus string
+	if err := db.QueryRow(`
+		SELECT status FROM community.community_memberships
+		WHERE community_id = $1 AND user_id = $2`, created.ID, target,
+	).Scan(&leftStatus); err != nil || leftStatus != "LEFT" {
+		t.Fatalf("after unban status=%s err=%v", leftStatus, err)
+	}
+	header, err = repo.GetHeaderByID(ctx, created.ID)
+	if err != nil || header.MemberCount != 1 {
+		t.Fatalf("unban must not bump count=%d err=%v", header.MemberCount, err)
+	}
+
+	rejoin, err := repo.JoinCommunity(ctx, ports.JoinInput{
+		CommunityID: created.ID, UserID: target, MembershipID: uuid.Must(uuid.NewV7()),
+		TargetStatus: "ACTIVE", AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(7 * time.Second),
+	})
+	if err != nil || rejoin.Status != "ACTIVE" || rejoin.MemberCount != 2 {
+		t.Fatalf("rejoin after unban=%+v err=%v", rejoin, err)
+	}
+
+	hist, err = repo.ListBanHistory(ctx, created.ID, target, nil, 50)
+	if err != nil || len(hist) != 1 || hist[0].Status != "REVOKED" {
+		t.Fatalf("history after unban=%+v err=%v", hist, err)
+	}
+
+	var bannedOutbox, unbannedOutbox int
+	if err := db.QueryRow(`SELECT count(*) FROM community.outbox_events WHERE event_type = 'member.banned'`).Scan(&bannedOutbox); err != nil || bannedOutbox < 2 {
+		t.Fatalf("banned outbox=%d err=%v", bannedOutbox, err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM community.outbox_events WHERE event_type = 'member.unbanned'`).Scan(&unbannedOutbox); err != nil || unbannedOutbox < 1 {
+		t.Fatalf("unbanned outbox=%d err=%v", unbannedOutbox, err)
+	}
+
+	// temp ban with ends_at in the past → join succeeds
+	tempUser := uuid.Must(uuid.NewV7())
+	_, err = repo.JoinCommunity(ctx, ports.JoinInput{
+		CommunityID: created.ID, UserID: tempUser, MembershipID: uuid.Must(uuid.NewV7()),
+		TargetStatus: "ACTIVE", AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(8 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	past := now.Add(-time.Hour)
+	_, err = repo.BanMember(ctx, ports.BanMemberInput{
+		CommunityID: created.ID, UserID: tempUser, ActorUserID: owner,
+		EndsAt:      &past,
+		BanRecordID: uuid.Must(uuid.NewV7()), MembershipID: uuid.Must(uuid.NewV7()),
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(9 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Ban sets status BANNED with past banned_until; join path allows expired temp ban.
+	tempRejoin, err := repo.JoinCommunity(ctx, ports.JoinInput{
+		CommunityID: created.ID, UserID: tempUser, MembershipID: uuid.Must(uuid.NewV7()),
+		TargetStatus: "ACTIVE", AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(10 * time.Second),
+	})
+	if err != nil || tempRejoin.Status != "ACTIVE" {
+		t.Fatalf("expired temp ban rejoin=%+v err=%v", tempRejoin, err)
+	}
+
+	expiredHist, err := repo.ListBanHistory(ctx, created.ID, tempUser, nil, 50)
+	if err != nil || len(expiredHist) < 1 {
+		t.Fatalf("temp hist=%+v err=%v", expiredHist, err)
+	}
+	if expiredHist[0].Status != "EXPIRED" {
+		t.Fatalf("want lazy EXPIRED, got %s", expiredHist[0].Status)
 	}
 }
 

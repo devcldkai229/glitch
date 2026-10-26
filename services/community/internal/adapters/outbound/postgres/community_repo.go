@@ -809,6 +809,1179 @@ func (r *CommunityRepo) TransitionLifecycle(ctx context.Context, in ports.Lifecy
 	return result, nil
 }
 
+// JoinCommunity implements §5.4 (membership upsert + guarded member_count + outbox).
+func (r *CommunityRepo) JoinCommunity(ctx context.Context, in ports.JoinInput) (ports.JoinResult, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return ports.JoinResult{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	var joinedAt any
+	if in.TargetStatus == "ACTIVE" {
+		joinedAt = now
+	}
+
+	var mid uuid.UUID
+	err = tx.QueryRow(ctx, `
+		INSERT INTO community.community_memberships (id, community_id, user_id, status, joined_at, created_at, updated_at, version)
+		VALUES ($1, $2, $3, $4, $5, $6, $6, 1)
+		ON CONFLICT (community_id, user_id) DO UPDATE
+		   SET status = EXCLUDED.status,
+		       joined_at = EXCLUDED.joined_at,
+		       left_at = NULL,
+		       banned_until = NULL,
+		       ban_reason = NULL,
+		       version = community.community_memberships.version + 1,
+		       updated_at = EXCLUDED.updated_at
+		 WHERE community.community_memberships.status IN ('LEFT', 'KICKED', 'INVITED')
+		    OR (community.community_memberships.status = 'BANNED'
+		        AND community.community_memberships.banned_until IS NOT NULL
+		        AND community.community_memberships.banned_until <= $6)
+		RETURNING id`,
+		in.MembershipID, in.CommunityID, in.UserID, in.TargetStatus, joinedAt, now,
+	).Scan(&mid)
+
+	created := true
+	status := in.TargetStatus
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return ports.JoinResult{}, fmt.Errorf("postgres: join upsert: %w", err)
+		}
+		created = false
+		var curStatus string
+		var curID uuid.UUID
+		var bannedUntil *time.Time
+		err = tx.QueryRow(ctx, `
+			SELECT id, status, banned_until
+			FROM community.community_memberships
+			WHERE community_id = $1 AND user_id = $2`,
+			in.CommunityID, in.UserID,
+		).Scan(&curID, &curStatus, &bannedUntil)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ports.JoinResult{}, ErrNotFound
+			}
+			return ports.JoinResult{}, err
+		}
+		mid = curID
+		status = curStatus
+		switch curStatus {
+		case "ACTIVE", "PENDING":
+			// idempotent
+		case "BANNED":
+			if bannedUntil == nil || bannedUntil.After(now) {
+				return ports.JoinResult{}, ErrBanned
+			}
+			return ports.JoinResult{}, ErrBanned
+		default:
+			return ports.JoinResult{}, ErrInvalidState
+		}
+	}
+
+	memberCount := 0
+	if status == "ACTIVE" && created {
+		err = tx.QueryRow(ctx, `
+			UPDATE community.communities
+			   SET member_count = member_count + 1, updated_at = $2
+			 WHERE id = $1 AND state = 'ACTIVE'
+			   AND (member_limit IS NULL OR member_count < member_limit)
+			RETURNING member_count`,
+			in.CommunityID, now,
+		).Scan(&memberCount)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ports.JoinResult{}, ErrCommunityFull
+			}
+			return ports.JoinResult{}, fmt.Errorf("postgres: join count: %w", err)
+		}
+	} else {
+		_ = tx.QueryRow(ctx, `SELECT member_count FROM community.communities WHERE id = $1`, in.CommunityID).Scan(&memberCount)
+	}
+
+	if created {
+		_, err = tx.Exec(ctx, `
+			INSERT INTO community.access_policy_audit (
+				id, community_id, resource_type, resource_id, actor_user_id, action, policy_version, created_at
+			) VALUES ($1, $2, 'MEMBERSHIP', $3, $4, $5, 0, $6)`,
+			in.AuditID, in.CommunityID, mid, in.UserID, "member.joined", now,
+		)
+		if err != nil {
+			return ports.JoinResult{}, fmt.Errorf("postgres: join audit: %w", err)
+		}
+		payload := map[string]any{
+			"community_id":  in.CommunityID.String(),
+			"user_id":       in.UserID.String(),
+			"membership_id": mid.String(),
+			"status":        status,
+		}
+		if in.IdempotencyKey != nil {
+			payload["idempotency_key"] = in.IdempotencyKey.String()
+		}
+		raw, _ := json.Marshal(payload)
+		_, err = tx.Exec(ctx, `
+			INSERT INTO community.outbox_events (
+				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
+				schema_version, occurred_at, created_at, payload, next_attempt_at
+			) VALUES ($1, 'membership', $2, 1, 'member.joined', 1, $3, $3, $4::jsonb, $3)`,
+			in.OutboxID, mid, now, string(raw),
+		)
+		if err != nil {
+			return ports.JoinResult{}, fmt.Errorf("postgres: join outbox: %w", err)
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return ports.JoinResult{}, err
+	}
+	return ports.JoinResult{
+		MembershipID: mid,
+		Status:       status,
+		MemberCount:  memberCount,
+		Created:      created,
+	}, nil
+}
+
+// LeaveCommunity implements §5.6 leave path (caller enforces owner block).
+func (r *CommunityRepo) LeaveCommunity(ctx context.Context, in ports.LeaveInput) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	var mid uuid.UUID
+	var status string
+	err = tx.QueryRow(ctx, `
+		SELECT id, status FROM community.community_memberships
+		WHERE community_id = $1 AND user_id = $2
+		FOR UPDATE`, in.CommunityID, in.UserID,
+	).Scan(&mid, &status)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotMember
+		}
+		return err
+	}
+	if status != "ACTIVE" {
+		return ErrNotMember
+	}
+
+	_, err = tx.Exec(ctx, `
+		UPDATE community.community_memberships
+		   SET status = 'LEFT', left_at = $3, roles_version = roles_version + 1,
+		       version = version + 1, updated_at = $3
+		 WHERE id = $1 AND community_id = $2`,
+		mid, in.CommunityID, now,
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: leave update: %w", err)
+	}
+
+	_, err = tx.Exec(ctx, `DELETE FROM community.membership_role_grants WHERE membership_id = $1`, mid)
+	if err != nil {
+		return fmt.Errorf("postgres: leave grants: %w", err)
+	}
+
+	tag, err := tx.Exec(ctx, `
+		UPDATE community.communities
+		   SET member_count = member_count - 1, updated_at = $2
+		 WHERE id = $1 AND member_count > 0`,
+		in.CommunityID, now,
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: leave count: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrInvalidState
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO community.access_policy_audit (
+			id, community_id, resource_type, resource_id, actor_user_id, action, policy_version, created_at
+		) VALUES ($1, $2, 'MEMBERSHIP', $3, $4, 'member.left', 0, $5)`,
+		in.AuditID, in.CommunityID, mid, in.UserID, now,
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: leave audit: %w", err)
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"community_id":  in.CommunityID.String(),
+		"user_id":       in.UserID.String(),
+		"membership_id": mid.String(),
+	})
+	_, err = tx.Exec(ctx, `
+		INSERT INTO community.outbox_events (
+			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
+			schema_version, occurred_at, created_at, payload, next_attempt_at
+		) VALUES ($1, 'membership', $2, 1, 'member.left', 1, $3, $3, $4::jsonb, $3)`,
+		in.OutboxID, mid, now, string(payload),
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: leave outbox: %w", err)
+	}
+
+	return tx.Commit(ctx)
+}
+
+// ListMembers implements IX-1 keyset + grants batch (§5.5 member list).
+func (r *CommunityRepo) ListMembers(ctx context.Context, communityID uuid.UUID, cursor *ports.MemberCursor, limit int) ([]ports.MemberListRow, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+
+	var rows pgx.Rows
+	var err error
+	if cursor == nil {
+		rows, err = r.pool.Query(ctx, `
+			SELECT id, user_id, nickname, joined_at, muted_until
+			FROM community.community_memberships
+			WHERE community_id = $1 AND status = 'ACTIVE' AND joined_at IS NOT NULL
+			ORDER BY joined_at, id
+			LIMIT $2`, communityID, limit)
+	} else {
+		rows, err = r.pool.Query(ctx, `
+			SELECT id, user_id, nickname, joined_at, muted_until
+			FROM community.community_memberships
+			WHERE community_id = $1 AND status = 'ACTIVE' AND joined_at IS NOT NULL
+			  AND (joined_at, id) > ($2, $3)
+			ORDER BY joined_at, id
+			LIMIT $4`, communityID, cursor.JoinedAt, cursor.ID, limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list members: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]ports.MemberListRow, 0, limit)
+	ids := make([]uuid.UUID, 0, limit)
+	for rows.Next() {
+		var row ports.MemberListRow
+		if err := rows.Scan(&row.ID, &row.UserID, &row.Nickname, &row.JoinedAt, &row.MutedUntil); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+		ids = append(ids, row.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+
+	grows, err := r.pool.Query(ctx, `
+		SELECT membership_id, role_id
+		FROM community.membership_role_grants
+		WHERE membership_id = ANY($1)`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list member grants: %w", err)
+	}
+	defer grows.Close()
+	byMem := make(map[uuid.UUID][]uuid.UUID, len(ids))
+	for grows.Next() {
+		var mid, rid uuid.UUID
+		if err := grows.Scan(&mid, &rid); err != nil {
+			return nil, err
+		}
+		byMem[mid] = append(byMem[mid], rid)
+	}
+	if err := grows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].RoleIDs = byMem[out[i].ID]
+		if out[i].RoleIDs == nil {
+			out[i].RoleIDs = []uuid.UUID{}
+		}
+	}
+	return out, nil
+}
+
+// GetMemberCard loads one ACTIVE membership + role ids (1 batch).
+func (r *CommunityRepo) GetMemberCard(ctx context.Context, communityID, userID uuid.UUID) (ports.MemberCard, error) {
+	batch := &pgx.Batch{}
+	batch.Queue(`
+		SELECT id, user_id, nickname, joined_at, muted_until, status, version
+		FROM community.community_memberships
+		WHERE community_id = $1 AND user_id = $2 AND status = 'ACTIVE'`, communityID, userID)
+	batch.Queue(`
+		SELECT g.role_id
+		FROM community.community_memberships m
+		JOIN community.membership_role_grants g ON g.membership_id = m.id
+		WHERE m.community_id = $1 AND m.user_id = $2 AND m.status = 'ACTIVE'`, communityID, userID)
+	br := r.pool.SendBatch(ctx, batch)
+	defer br.Close()
+
+	var card ports.MemberCard
+	err := br.QueryRow().Scan(&card.MembershipID, &card.UserID, &card.Nickname, &card.JoinedAt, &card.MutedUntil, &card.Status, &card.Version)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ports.MemberCard{}, ErrNotFound
+		}
+		return ports.MemberCard{}, err
+	}
+	roleRows, err := br.Query()
+	if err != nil {
+		return ports.MemberCard{}, err
+	}
+	defer roleRows.Close()
+	card.RoleIDs = []uuid.UUID{}
+	for roleRows.Next() {
+		var rid uuid.UUID
+		if err := roleRows.Scan(&rid); err != nil {
+			return ports.MemberCard{}, err
+		}
+		card.RoleIDs = append(card.RoleIDs, rid)
+	}
+	return card, roleRows.Err()
+}
+
+// LoadAuthzSnapshot loads §5.2 Q1–Q4 in one pgx.Batch.
+func (r *CommunityRepo) LoadAuthzSnapshot(ctx context.Context, communityID, userID uuid.UUID, channelID *uuid.UUID) (ports.AuthzSnapshot, error) {
+	batch := &pgx.Batch{}
+	batch.Queue(`
+		SELECT m.id, m.status, m.banned_until, m.muted_until, m.roles_version,
+		       c.owner_user_id, c.state, c.policy_version
+		FROM community.community_memberships m
+		JOIN community.communities c ON c.id = m.community_id
+		WHERE m.community_id = $1 AND m.user_id = $2 AND c.deleted_at IS NULL`,
+		communityID, userID)
+	batch.Queue(`
+		SELECT r.id, r.allow_bits, r.deny_bits, r.is_default, r.priority
+		FROM community.community_roles r
+		WHERE r.community_id = $1 AND r.is_default
+		UNION ALL
+		SELECT r.id, r.allow_bits, r.deny_bits, r.is_default, r.priority
+		FROM community.community_memberships m
+		JOIN community.membership_role_grants g ON g.membership_id = m.id
+		JOIN community.community_roles r ON r.id = g.role_id
+		WHERE m.community_id = $1 AND m.user_id = $2
+		  AND (g.expires_at IS NULL OR g.expires_at > now())`, communityID, userID)
+
+	hasChannel := channelID != nil && *channelID != uuid.Nil
+	if hasChannel {
+		batch.Queue(`
+			SELECT id, community_id, visibility, state, channel_type, permission_version
+			FROM community.channels WHERE id = $1`, *channelID)
+		batch.Queue(`
+			SELECT principal_type, principal_id, allow_bits, deny_bits
+			FROM community.channel_permission_overrides
+			WHERE channel_id = $1`, *channelID)
+	}
+
+	br := r.pool.SendBatch(ctx, batch)
+	defer br.Close()
+
+	var snap ports.AuthzSnapshot
+	err := br.QueryRow().Scan(
+		&snap.MembershipID, &snap.MemberStatus, &snap.BannedUntil, &snap.MutedUntil, &snap.RolesVersion,
+		&snap.OwnerUserID, &snap.CommunityState, &snap.PolicyVersion,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ports.AuthzSnapshot{Found: false}, nil
+		}
+		return ports.AuthzSnapshot{}, err
+	}
+	snap.Found = true
+
+	roleRows, err := br.Query()
+	if err != nil {
+		return ports.AuthzSnapshot{}, err
+	}
+	for roleRows.Next() {
+		var er role.EvalRole
+		var allow, deny role.PermissionSet
+		if err := roleRows.Scan(&er.ID, &allow, &deny, &er.IsDefault, &er.Priority); err != nil {
+			roleRows.Close()
+			return ports.AuthzSnapshot{}, err
+		}
+		er.Allow, er.Deny = allow, deny
+		snap.Roles = append(snap.Roles, er)
+	}
+	roleRows.Close()
+	if err := roleRows.Err(); err != nil {
+		return ports.AuthzSnapshot{}, err
+	}
+
+	if hasChannel {
+		var ch role.ChannelEval
+		err = br.QueryRow().Scan(&ch.ID, &ch.CommunityID, &ch.Visibility, &ch.State, &ch.ChannelType, &ch.PermissionVersion)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ports.AuthzSnapshot{}, ErrNotFound
+			}
+			return ports.AuthzSnapshot{}, err
+		}
+		snap.Channel = &ch
+
+		orows, err := br.Query()
+		if err != nil {
+			return ports.AuthzSnapshot{}, err
+		}
+		for orows.Next() {
+			var o role.ChannelOverride
+			var allow, deny role.PermissionSet
+			if err := orows.Scan(&o.PrincipalType, &o.PrincipalID, &allow, &deny); err != nil {
+				orows.Close()
+				return ports.AuthzSnapshot{}, err
+			}
+			o.Allow, o.Deny = allow, deny
+			snap.Overrides = append(snap.Overrides, o)
+		}
+		orows.Close()
+		if err := orows.Err(); err != nil {
+			return ports.AuthzSnapshot{}, err
+		}
+	}
+
+	return snap, nil
+}
+
+// PatchMembership updates nickname and/or muted_until with optimistic concurrency.
+func (r *CommunityRepo) PatchMembership(ctx context.Context, in ports.PatchMembershipInput) (ports.MemberCard, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return ports.MemberCard{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	var mid uuid.UUID
+	var status string
+	var ver int64
+	err = tx.QueryRow(ctx, `
+		SELECT id, status, version FROM community.community_memberships
+		WHERE community_id = $1 AND user_id = $2
+		FOR UPDATE`, in.CommunityID, in.UserID,
+	).Scan(&mid, &status, &ver)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ports.MemberCard{}, ErrNotFound
+		}
+		return ports.MemberCard{}, err
+	}
+	if status != "ACTIVE" {
+		return ports.MemberCard{}, ErrNotFound
+	}
+	if ver != in.ExpectedVersion {
+		return ports.MemberCard{}, ErrVersionConflict
+	}
+
+	sets := []string{"version = version + 1", "updated_at = $3"}
+	args := []any{in.CommunityID, in.UserID, now}
+	argN := 4
+	if in.SetNickname {
+		sets = append(sets, fmt.Sprintf("nickname = $%d", argN))
+		args = append(args, in.Nickname)
+		argN++
+	}
+	if in.SetMute {
+		sets = append(sets, fmt.Sprintf("muted_until = $%d", argN))
+		args = append(args, in.MutedUntil)
+		argN++
+	}
+	if !in.SetNickname && !in.SetMute {
+		return ports.MemberCard{}, ErrInvalidState
+	}
+
+	q := fmt.Sprintf(`
+		UPDATE community.community_memberships
+		   SET %s
+		 WHERE community_id = $1 AND user_id = $2 AND version = $%d AND status = 'ACTIVE'
+		 RETURNING id, user_id, nickname, joined_at, muted_until, status, version`,
+		joinComma(sets), argN)
+	args = append(args, in.ExpectedVersion)
+
+	var card ports.MemberCard
+	err = tx.QueryRow(ctx, q, args...).Scan(
+		&card.MembershipID, &card.UserID, &card.Nickname, &card.JoinedAt, &card.MutedUntil, &card.Status, &card.Version,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ports.MemberCard{}, ErrVersionConflict
+		}
+		return ports.MemberCard{}, fmt.Errorf("postgres: patch membership: %w", err)
+	}
+
+	if in.EmitTimedOut {
+		_, err = tx.Exec(ctx, `
+			INSERT INTO community.access_policy_audit (
+				id, community_id, resource_type, resource_id, actor_user_id, action, policy_version, created_at
+			) VALUES ($1, $2, 'MEMBERSHIP', $3, $4, 'member.timed_out', 0, $5)`,
+			in.AuditID, in.CommunityID, mid, in.ActorUserID, now,
+		)
+		if err != nil {
+			return ports.MemberCard{}, fmt.Errorf("postgres: mute audit: %w", err)
+		}
+		payload := map[string]any{
+			"community_id":  in.CommunityID.String(),
+			"user_id":       in.UserID.String(),
+			"membership_id": mid.String(),
+		}
+		if in.MutedUntil != nil {
+			payload["muted_until"] = in.MutedUntil.UTC().Format(time.RFC3339)
+		} else {
+			payload["muted_until"] = nil
+		}
+		raw, _ := json.Marshal(payload)
+		_, err = tx.Exec(ctx, `
+			INSERT INTO community.outbox_events (
+				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
+				schema_version, occurred_at, created_at, payload, next_attempt_at
+			) VALUES ($1, 'membership', $2, 1, 'member.timed_out', 1, $3, $3, $4::jsonb, $3)`,
+			in.OutboxID, mid, now, string(raw),
+		)
+		if err != nil {
+			return ports.MemberCard{}, fmt.Errorf("postgres: mute outbox: %w", err)
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return ports.MemberCard{}, err
+	}
+	card.RoleIDs = []uuid.UUID{}
+	return card, nil
+}
+
+func joinComma(parts []string) string {
+	out := parts[0]
+	for i := 1; i < len(parts); i++ {
+		out += ", " + parts[i]
+	}
+	return out
+}
+
+// ListJoinRequests lists PENDING memberships ordered by created_at, id.
+func (r *CommunityRepo) ListJoinRequests(ctx context.Context, communityID uuid.UUID, cursor *ports.JoinRequestCursor, limit int) ([]ports.JoinRequestRow, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	var rows pgx.Rows
+	var err error
+	if cursor == nil {
+		rows, err = r.pool.Query(ctx, `
+			SELECT id, user_id, created_at
+			FROM community.community_memberships
+			WHERE community_id = $1 AND status = 'PENDING'
+			ORDER BY created_at, id
+			LIMIT $2`, communityID, limit)
+	} else {
+		rows, err = r.pool.Query(ctx, `
+			SELECT id, user_id, created_at
+			FROM community.community_memberships
+			WHERE community_id = $1 AND status = 'PENDING'
+			  AND (created_at, id) > ($2, $3)
+			ORDER BY created_at, id
+			LIMIT $4`, communityID, cursor.CreatedAt, cursor.ID, limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list join requests: %w", err)
+	}
+	defer rows.Close()
+	out := make([]ports.JoinRequestRow, 0, limit)
+	for rows.Next() {
+		var row ports.JoinRequestRow
+		if err := rows.Scan(&row.ID, &row.UserID, &row.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// ResolveJoinRequest approves or rejects a PENDING membership.
+func (r *CommunityRepo) ResolveJoinRequest(ctx context.Context, in ports.ResolveJoinInput) (ports.ResolveJoinResult, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return ports.ResolveJoinResult{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	var mid uuid.UUID
+	var status string
+	err = tx.QueryRow(ctx, `
+		SELECT id, status FROM community.community_memberships
+		WHERE community_id = $1 AND user_id = $2
+		FOR UPDATE`, in.CommunityID, in.UserID,
+	).Scan(&mid, &status)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ports.ResolveJoinResult{}, ErrNotFound
+		}
+		return ports.ResolveJoinResult{}, err
+	}
+
+	memberCount := 0
+	_ = tx.QueryRow(ctx, `SELECT member_count FROM community.communities WHERE id = $1`, in.CommunityID).Scan(&memberCount)
+
+	if status == "ACTIVE" && in.Action == ports.ResolveJoinApprove {
+		return ports.ResolveJoinResult{MembershipID: mid, Status: "ACTIVE", MemberCount: memberCount, Idempotent: true}, tx.Commit(ctx)
+	}
+	if status != "PENDING" {
+		return ports.ResolveJoinResult{}, ErrNotFound
+	}
+
+	switch in.Action {
+	case ports.ResolveJoinApprove:
+		_, err = tx.Exec(ctx, `
+			UPDATE community.community_memberships
+			   SET status = 'ACTIVE', joined_at = $3, left_at = NULL,
+			       version = version + 1, updated_at = $3
+			 WHERE id = $1 AND community_id = $2`,
+			mid, in.CommunityID, now,
+		)
+		if err != nil {
+			return ports.ResolveJoinResult{}, err
+		}
+		err = tx.QueryRow(ctx, `
+			UPDATE community.communities
+			   SET member_count = member_count + 1, updated_at = $2
+			 WHERE id = $1 AND state = 'ACTIVE'
+			   AND (member_limit IS NULL OR member_count < member_limit)
+			RETURNING member_count`,
+			in.CommunityID, now,
+		).Scan(&memberCount)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ports.ResolveJoinResult{}, ErrCommunityFull
+			}
+			return ports.ResolveJoinResult{}, err
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO community.access_policy_audit (
+				id, community_id, resource_type, resource_id, actor_user_id, action, policy_version, created_at
+			) VALUES ($1, $2, 'MEMBERSHIP', $3, $4, 'member.joined', 0, $5)`,
+			in.AuditID, in.CommunityID, mid, in.ActorUserID, now,
+		)
+		if err != nil {
+			return ports.ResolveJoinResult{}, err
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"community_id": in.CommunityID.String(), "user_id": in.UserID.String(),
+			"membership_id": mid.String(), "status": "ACTIVE", "via": "approve",
+		})
+		_, err = tx.Exec(ctx, `
+			INSERT INTO community.outbox_events (
+				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
+				schema_version, occurred_at, created_at, payload, next_attempt_at
+			) VALUES ($1, 'membership', $2, 1, 'member.joined', 1, $3, $3, $4::jsonb, $3)`,
+			in.OutboxID, mid, now, string(payload),
+		)
+		if err != nil {
+			return ports.ResolveJoinResult{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return ports.ResolveJoinResult{}, err
+		}
+		return ports.ResolveJoinResult{MembershipID: mid, Status: "ACTIVE", MemberCount: memberCount}, nil
+
+	case ports.ResolveJoinReject:
+		_, err = tx.Exec(ctx, `
+			UPDATE community.community_memberships
+			   SET status = 'LEFT', left_at = $3, version = version + 1, updated_at = $3
+			 WHERE id = $1 AND community_id = $2`,
+			mid, in.CommunityID, now,
+		)
+		if err != nil {
+			return ports.ResolveJoinResult{}, err
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO community.access_policy_audit (
+				id, community_id, resource_type, resource_id, actor_user_id, action, policy_version, created_at
+			) VALUES ($1, $2, 'MEMBERSHIP', $3, $4, 'member.left', 0, $5)`,
+			in.AuditID, in.CommunityID, mid, in.ActorUserID, now,
+		)
+		if err != nil {
+			return ports.ResolveJoinResult{}, err
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"community_id": in.CommunityID.String(), "user_id": in.UserID.String(),
+			"membership_id": mid.String(), "reason": "rejected",
+		})
+		_, err = tx.Exec(ctx, `
+			INSERT INTO community.outbox_events (
+				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
+				schema_version, occurred_at, created_at, payload, next_attempt_at
+			) VALUES ($1, 'membership', $2, 1, 'member.left', 1, $3, $3, $4::jsonb, $3)`,
+			in.OutboxID, mid, now, string(payload),
+		)
+		if err != nil {
+			return ports.ResolveJoinResult{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return ports.ResolveJoinResult{}, err
+		}
+		return ports.ResolveJoinResult{MembershipID: mid, Status: "LEFT", MemberCount: memberCount}, nil
+	default:
+		return ports.ResolveJoinResult{}, ErrInvalidState
+	}
+}
+
+// KickMember implements §5.6 kick path (caller enforces hierarchy + owner block).
+func (r *CommunityRepo) KickMember(ctx context.Context, in ports.KickMemberInput) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	var mid uuid.UUID
+	var status string
+	err = tx.QueryRow(ctx, `
+		SELECT id, status FROM community.community_memberships
+		WHERE community_id = $1 AND user_id = $2
+		FOR UPDATE`, in.CommunityID, in.UserID,
+	).Scan(&mid, &status)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotMember
+		}
+		return err
+	}
+	if status != "ACTIVE" {
+		return ErrNotMember
+	}
+
+	_, err = tx.Exec(ctx, `
+		UPDATE community.community_memberships
+		   SET status = 'KICKED', left_at = $3, roles_version = roles_version + 1,
+		       version = version + 1, updated_at = $3
+		 WHERE id = $1 AND community_id = $2`,
+		mid, in.CommunityID, now,
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: kick update: %w", err)
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM community.membership_role_grants WHERE membership_id = $1`, mid)
+	if err != nil {
+		return fmt.Errorf("postgres: kick grants: %w", err)
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE community.communities
+		   SET member_count = member_count - 1, updated_at = $2
+		 WHERE id = $1 AND member_count > 0`,
+		in.CommunityID, now,
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: kick count: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrInvalidState
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO community.access_policy_audit (
+			id, community_id, resource_type, resource_id, actor_user_id, action, policy_version, created_at
+		) VALUES ($1, $2, 'MEMBERSHIP', $3, $4, 'member.kicked', 0, $5)`,
+		in.AuditID, in.CommunityID, mid, in.ActorUserID, now,
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: kick audit: %w", err)
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"community_id": in.CommunityID.String(), "user_id": in.UserID.String(),
+		"membership_id": mid.String(), "actor_user_id": in.ActorUserID.String(),
+	})
+	_, err = tx.Exec(ctx, `
+		INSERT INTO community.outbox_events (
+			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
+			schema_version, occurred_at, created_at, payload, next_attempt_at
+		) VALUES ($1, 'membership', $2, 1, 'member.kicked', 1, $3, $3, $4::jsonb, $3)`,
+		in.OutboxID, mid, now, string(payload),
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: kick outbox: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// LoadMemberPriorities returns max role priority for an ACTIVE member.
+func (r *CommunityRepo) LoadMemberPriorities(ctx context.Context, communityID, userID uuid.UUID) (int, bool, error) {
+	var status string
+	err := r.pool.QueryRow(ctx, `
+		SELECT status FROM community.community_memberships
+		WHERE community_id = $1 AND user_id = $2`, communityID, userID,
+	).Scan(&status)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	if status != "ACTIVE" {
+		return 0, false, nil
+	}
+	var top int
+	err = r.pool.QueryRow(ctx, `
+		SELECT COALESCE(MAX(priority), 0) FROM (
+			SELECT r.priority
+			FROM community.community_roles r
+			WHERE r.community_id = $1 AND r.is_default
+			UNION ALL
+			SELECT r.priority
+			FROM community.community_memberships m
+			JOIN community.membership_role_grants g ON g.membership_id = m.id
+			JOIN community.community_roles r ON r.id = g.role_id
+			WHERE m.community_id = $1 AND m.user_id = $2
+			  AND (g.expires_at IS NULL OR g.expires_at > now())
+		) t`, communityID, userID,
+	).Scan(&top)
+	if err != nil {
+		return 0, false, err
+	}
+	return top, true, nil
+}
+
+// BanMember implements §5.7 (upsert BANNED + ACTIVE ban record).
+func (r *CommunityRepo) BanMember(ctx context.Context, in ports.BanMemberInput) (ports.BanRecordRow, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return ports.BanRecordRow{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	var mid uuid.UUID
+	var prevStatus string
+	err = tx.QueryRow(ctx, `
+		SELECT id, status FROM community.community_memberships
+		WHERE community_id = $1 AND user_id = $2
+		FOR UPDATE`, in.CommunityID, in.UserID,
+	).Scan(&mid, &prevStatus)
+	wasActive := false
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return ports.BanRecordRow{}, err
+		}
+		mid = in.MembershipID
+		if mid == uuid.Nil {
+			mid = uuid.Must(uuid.NewV7())
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO community.community_memberships (
+				id, community_id, user_id, status, banned_until, ban_reason,
+				left_at, created_at, updated_at, version
+			) VALUES ($1, $2, $3, 'BANNED', $4, $5, $6, $6, $6, 1)`,
+			mid, in.CommunityID, in.UserID, in.EndsAt, in.Reason, now,
+		)
+		if err != nil {
+			return ports.BanRecordRow{}, fmt.Errorf("postgres: ban insert membership: %w", err)
+		}
+		prevStatus = "BANNED"
+	} else {
+		wasActive = prevStatus == "ACTIVE"
+		_, err = tx.Exec(ctx, `
+			UPDATE community.community_memberships
+			   SET status = 'BANNED', banned_until = $3, ban_reason = $4,
+			       left_at = CASE WHEN status = 'ACTIVE' THEN $5 ELSE left_at END,
+			       roles_version = roles_version + 1, version = version + 1, updated_at = $5
+			 WHERE id = $1 AND community_id = $2`,
+			mid, in.CommunityID, in.EndsAt, in.Reason, now,
+		)
+		if err != nil {
+			return ports.BanRecordRow{}, fmt.Errorf("postgres: ban update membership: %w", err)
+		}
+		if wasActive {
+			_, err = tx.Exec(ctx, `DELETE FROM community.membership_role_grants WHERE membership_id = $1`, mid)
+			if err != nil {
+				return ports.BanRecordRow{}, fmt.Errorf("postgres: ban grants: %w", err)
+			}
+			tag, err := tx.Exec(ctx, `
+				UPDATE community.communities
+				   SET member_count = member_count - 1, updated_at = $2
+				 WHERE id = $1 AND member_count > 0`,
+				in.CommunityID, now,
+			)
+			if err != nil {
+				return ports.BanRecordRow{}, fmt.Errorf("postgres: ban count: %w", err)
+			}
+			if tag.RowsAffected() == 0 {
+				return ports.BanRecordRow{}, ErrInvalidState
+			}
+		}
+	}
+
+	banID := in.BanRecordID
+	if banID == uuid.Nil {
+		banID = uuid.Must(uuid.NewV7())
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO community.member_ban_records (
+			id, community_id, user_id, actor_user_id, reason, starts_at, ends_at,
+			status, created_at, updated_at, version
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, 'ACTIVE', $6, $6, 1)`,
+		banID, in.CommunityID, in.UserID, in.ActorUserID, in.Reason, now, in.EndsAt,
+	)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return ports.BanRecordRow{}, ErrAlreadyBanned
+		}
+		return ports.BanRecordRow{}, fmt.Errorf("postgres: ban insert record: %w", err)
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO community.access_policy_audit (
+			id, community_id, resource_type, resource_id, actor_user_id, action, policy_version, created_at
+		) VALUES ($1, $2, 'MEMBERSHIP', $3, $4, 'member.banned', 0, $5)`,
+		in.AuditID, in.CommunityID, mid, in.ActorUserID, now,
+	)
+	if err != nil {
+		return ports.BanRecordRow{}, fmt.Errorf("postgres: ban audit: %w", err)
+	}
+	payload := map[string]any{
+		"community_id": in.CommunityID.String(), "user_id": in.UserID.String(),
+		"membership_id": mid.String(), "actor_user_id": in.ActorUserID.String(),
+		"ban_record_id": banID.String(),
+	}
+	if in.EndsAt != nil {
+		payload["ends_at"] = in.EndsAt.UTC().Format(time.RFC3339)
+	}
+	raw, _ := json.Marshal(payload)
+	_, err = tx.Exec(ctx, `
+		INSERT INTO community.outbox_events (
+			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
+			schema_version, occurred_at, created_at, payload, next_attempt_at
+		) VALUES ($1, 'membership', $2, 1, 'member.banned', 1, $3, $3, $4::jsonb, $3)`,
+		in.OutboxID, mid, now, string(raw),
+	)
+	if err != nil {
+		return ports.BanRecordRow{}, fmt.Errorf("postgres: ban outbox: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return ports.BanRecordRow{}, err
+	}
+	return ports.BanRecordRow{
+		ID: banID, UserID: in.UserID, ActorUserID: in.ActorUserID, Reason: in.Reason,
+		StartsAt: now, EndsAt: in.EndsAt, Status: "ACTIVE", Version: 1,
+	}, nil
+}
+
+// UnbanMember revokes ACTIVE ban and sets membership LEFT.
+func (r *CommunityRepo) UnbanMember(ctx context.Context, in ports.UnbanMemberInput) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	var banID uuid.UUID
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM community.member_ban_records
+		WHERE community_id = $1 AND user_id = $2 AND status = 'ACTIVE'
+		FOR UPDATE`, in.CommunityID, in.UserID,
+	).Scan(&banID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE community.member_ban_records
+		   SET status = 'REVOKED', revoked_at = $3, version = version + 1, updated_at = $3
+		 WHERE id = $1 AND community_id = $2`,
+		banID, in.CommunityID, now,
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: unban revoke: %w", err)
+	}
+
+	var mid uuid.UUID
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM community.community_memberships
+		WHERE community_id = $1 AND user_id = $2
+		FOR UPDATE`, in.CommunityID, in.UserID,
+	).Scan(&mid)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			mid = uuid.Must(uuid.NewV7())
+			_, err = tx.Exec(ctx, `
+				INSERT INTO community.community_memberships (
+					id, community_id, user_id, status, left_at, created_at, updated_at, version
+				) VALUES ($1, $2, $3, 'LEFT', $4, $4, $4, 1)`,
+				mid, in.CommunityID, in.UserID, now,
+			)
+			if err != nil {
+				return fmt.Errorf("postgres: unban insert left: %w", err)
+			}
+		} else {
+			return err
+		}
+	} else {
+		_, err = tx.Exec(ctx, `
+			UPDATE community.community_memberships
+			   SET status = 'LEFT', left_at = $3, banned_until = NULL, ban_reason = NULL,
+			       version = version + 1, updated_at = $3
+			 WHERE id = $1 AND community_id = $2`,
+			mid, in.CommunityID, now,
+		)
+		if err != nil {
+			return fmt.Errorf("postgres: unban membership: %w", err)
+		}
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO community.access_policy_audit (
+			id, community_id, resource_type, resource_id, actor_user_id, action, policy_version, created_at
+		) VALUES ($1, $2, 'MEMBERSHIP', $3, $4, 'member.unbanned', 0, $5)`,
+		in.AuditID, in.CommunityID, mid, in.ActorUserID, now,
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: unban audit: %w", err)
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"community_id": in.CommunityID.String(), "user_id": in.UserID.String(),
+		"membership_id": mid.String(), "ban_record_id": banID.String(),
+	})
+	_, err = tx.Exec(ctx, `
+		INSERT INTO community.outbox_events (
+			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
+			schema_version, occurred_at, created_at, payload, next_attempt_at
+		) VALUES ($1, 'membership', $2, 1, 'member.unbanned', 1, $3, $3, $4::jsonb, $3)`,
+		in.OutboxID, mid, now, string(payload),
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: unban outbox: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// ListActiveBans keysets by user_id on ACTIVE bans.
+func (r *CommunityRepo) ListActiveBans(ctx context.Context, communityID uuid.UUID, cursorUserID *uuid.UUID, limit int) ([]ports.BanRecordRow, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	var rows pgx.Rows
+	var err error
+	if cursorUserID == nil {
+		rows, err = r.pool.Query(ctx, `
+			SELECT id, user_id, actor_user_id, reason, starts_at, ends_at, revoked_at, status, version
+			FROM community.member_ban_records
+			WHERE community_id = $1 AND status = 'ACTIVE'
+			ORDER BY user_id
+			LIMIT $2`, communityID, limit)
+	} else {
+		rows, err = r.pool.Query(ctx, `
+			SELECT id, user_id, actor_user_id, reason, starts_at, ends_at, revoked_at, status, version
+			FROM community.member_ban_records
+			WHERE community_id = $1 AND status = 'ACTIVE' AND user_id > $2
+			ORDER BY user_id
+			LIMIT $3`, communityID, *cursorUserID, limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list active bans: %w", err)
+	}
+	defer rows.Close()
+	return scanBanRows(rows)
+}
+
+// ListBanHistory returns ban history with lazy EXPIRE of overdue ACTIVE rows.
+func (r *CommunityRepo) ListBanHistory(ctx context.Context, communityID, userID uuid.UUID, cursor *ports.BanHistoryCursor, limit int) ([]ports.BanRecordRow, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	now := time.Now().UTC()
+	_, _ = r.pool.Exec(ctx, `
+		UPDATE community.member_ban_records
+		   SET status = 'EXPIRED', updated_at = $3, version = version + 1
+		 WHERE community_id = $1 AND user_id = $2 AND status = 'ACTIVE'
+		   AND ends_at IS NOT NULL AND ends_at <= $3`,
+		communityID, userID, now,
+	)
+	_, _ = r.pool.Exec(ctx, `
+		UPDATE community.community_memberships
+		   SET banned_until = NULL
+		 WHERE community_id = $1 AND user_id = $2 AND status = 'BANNED'
+		   AND banned_until IS NOT NULL AND banned_until <= $3`,
+		communityID, userID, now,
+	)
+
+	var rows pgx.Rows
+	var err error
+	if cursor == nil {
+		rows, err = r.pool.Query(ctx, `
+			SELECT id, user_id, actor_user_id, reason, starts_at, ends_at, revoked_at, status, version
+			FROM community.member_ban_records
+			WHERE community_id = $1 AND user_id = $2
+			ORDER BY starts_at DESC, id DESC
+			LIMIT $3`, communityID, userID, limit)
+	} else {
+		rows, err = r.pool.Query(ctx, `
+			SELECT id, user_id, actor_user_id, reason, starts_at, ends_at, revoked_at, status, version
+			FROM community.member_ban_records
+			WHERE community_id = $1 AND user_id = $2
+			  AND (starts_at, id) < ($3, $4)
+			ORDER BY starts_at DESC, id DESC
+			LIMIT $5`, communityID, userID, cursor.StartsAt, cursor.ID, limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list ban history: %w", err)
+	}
+	defer rows.Close()
+	return scanBanRows(rows)
+}
+
+func scanBanRows(rows pgx.Rows) ([]ports.BanRecordRow, error) {
+	out := make([]ports.BanRecordRow, 0, 16)
+	for rows.Next() {
+		var row ports.BanRecordRow
+		if err := rows.Scan(
+			&row.ID, &row.UserID, &row.ActorUserID, &row.Reason,
+			&row.StartsAt, &row.EndsAt, &row.RevokedAt, &row.Status, &row.Version,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"

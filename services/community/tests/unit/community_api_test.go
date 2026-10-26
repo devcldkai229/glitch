@@ -206,27 +206,44 @@ func signAccessAt(t *testing.T, priv *rsa.PrivateKey, sub string, authAt time.Ti
 }
 
 type memRepo struct {
-	mu          sync.Mutex
-	headers     map[uuid.UUID]ports.CommunityHeader
-	slugToID    map[string]uuid.UUID
-	memberships map[string]ports.MembershipProbe
-	roles       map[uuid.UUID][]role.RoleBits
-	sidebar     map[uuid.UUID][]ports.SidebarRow
-	ownedCount  map[uuid.UUID]int
-	slugs       map[string]struct{}
-	previews    map[uuid.UUID]ports.PreviewData
+	mu             sync.Mutex
+	headers        map[uuid.UUID]ports.CommunityHeader
+	slugToID       map[string]uuid.UUID
+	memberships    map[string]ports.MembershipProbe
+	memberRows     map[string]ports.MemberListRow // key community|user
+	memberVersions map[string]int64
+	roles          map[uuid.UUID][]role.RoleBits
+	evalRoles      map[uuid.UUID][]role.EvalRole
+	priorities     map[string]int // community|user → top priority
+	sidebar        map[uuid.UUID][]ports.SidebarRow
+	ownedCount     map[uuid.UUID]int
+	slugs          map[string]struct{}
+	previews       map[uuid.UUID]ports.PreviewData
+	banned         map[string]bool // community|user
+	banRecords     []memBanRecord
+}
+
+type memBanRecord struct {
+	CommunityID uuid.UUID
+	Row         ports.BanRecordRow
 }
 
 func newMemRepo() *memRepo {
 	return &memRepo{
-		headers:     map[uuid.UUID]ports.CommunityHeader{},
-		slugToID:    map[string]uuid.UUID{},
-		memberships: map[string]ports.MembershipProbe{},
-		roles:       map[uuid.UUID][]role.RoleBits{},
-		sidebar:     map[uuid.UUID][]ports.SidebarRow{},
-		ownedCount:  map[uuid.UUID]int{},
-		slugs:       map[string]struct{}{},
-		previews:    map[uuid.UUID]ports.PreviewData{},
+		headers:        map[uuid.UUID]ports.CommunityHeader{},
+		slugToID:       map[string]uuid.UUID{},
+		memberships:    map[string]ports.MembershipProbe{},
+		memberRows:     map[string]ports.MemberListRow{},
+		memberVersions: map[string]int64{},
+		roles:          map[uuid.UUID][]role.RoleBits{},
+		evalRoles:      map[uuid.UUID][]role.EvalRole{},
+		priorities:     map[string]int{},
+		sidebar:        map[uuid.UUID][]ports.SidebarRow{},
+		ownedCount:     map[uuid.UUID]int{},
+		slugs:          map[string]struct{}{},
+		previews:       map[uuid.UUID]ports.PreviewData{},
+		banned:         map[string]bool{},
+		banRecords:     nil,
 	}
 }
 
@@ -252,7 +269,11 @@ func (m *memRepo) CreateCommunity(_ context.Context, in ports.CreateCommunityInp
 	m.headers[in.ID] = h
 	m.slugToID[in.SlugNormalized] = in.ID
 	m.memberships[in.ID.String()+"|"+in.OwnerUserID.String()] = ports.MembershipProbe{ID: in.MembershipID, Status: "ACTIVE", Found: true}
+	m.memberRows[in.ID.String()+"|"+in.OwnerUserID.String()] = ports.MemberListRow{
+		ID: in.MembershipID, UserID: in.OwnerUserID, JoinedAt: in.Now, RoleIDs: []uuid.UUID{},
+	}
 	m.roles[in.ID] = []role.RoleBits{{Allow: in.EveryoneAllow}}
+	m.evalRoles[in.ID] = []role.EvalRole{{ID: in.RoleID, Allow: in.EveryoneAllow, IsDefault: true}}
 	m.sidebar[in.OwnerUserID] = append(m.sidebar[in.OwnerUserID], ports.SidebarRow{
 		ID: in.ID, Slug: in.Slug, Name: in.Name, MemberCount: 1, JoinedAt: in.Now,
 	})
@@ -406,6 +427,353 @@ func (m *memRepo) TransitionLifecycle(_ context.Context, in ports.LifecycleInput
 		}
 	}
 	return h, nil
+}
+func (m *memRepo) JoinCommunity(_ context.Context, in ports.JoinInput) (ports.JoinResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := in.CommunityID.String() + "|" + in.UserID.String()
+	if m.banned[key] {
+		return ports.JoinResult{}, postgres.ErrBanned
+	}
+	h, ok := m.headers[in.CommunityID]
+	if !ok {
+		return ports.JoinResult{}, postgres.ErrNotFound
+	}
+	if mem, ok := m.memberships[key]; ok && (mem.Status == "ACTIVE" || mem.Status == "PENDING") {
+		return ports.JoinResult{MembershipID: mem.ID, Status: mem.Status, MemberCount: h.MemberCount, Created: false}, nil
+	}
+	if in.TargetStatus == "ACTIVE" {
+		if h.MemberLimit != nil && h.MemberCount >= *h.MemberLimit {
+			return ports.JoinResult{}, postgres.ErrCommunityFull
+		}
+		h.MemberCount++
+		m.headers[in.CommunityID] = h
+	}
+	mid := in.MembershipID
+	m.memberships[key] = ports.MembershipProbe{ID: mid, Status: in.TargetStatus, Found: true}
+	if in.TargetStatus == "ACTIVE" {
+		m.memberRows[key] = ports.MemberListRow{ID: mid, UserID: in.UserID, JoinedAt: in.Now, RoleIDs: []uuid.UUID{}}
+	}
+	return ports.JoinResult{MembershipID: mid, Status: in.TargetStatus, MemberCount: h.MemberCount, Created: true}, nil
+}
+func (m *memRepo) LeaveCommunity(_ context.Context, in ports.LeaveInput) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := in.CommunityID.String() + "|" + in.UserID.String()
+	mem, ok := m.memberships[key]
+	if !ok || mem.Status != "ACTIVE" {
+		return postgres.ErrNotMember
+	}
+	mem.Status = "LEFT"
+	m.memberships[key] = mem
+	delete(m.memberRows, key)
+	h := m.headers[in.CommunityID]
+	if h.MemberCount > 0 {
+		h.MemberCount--
+		m.headers[in.CommunityID] = h
+	}
+	return nil
+}
+func (m *memRepo) ListMembers(_ context.Context, communityID uuid.UUID, _ *ports.MemberCursor, limit int) ([]ports.MemberListRow, error) {
+	out := []ports.MemberListRow{}
+	prefix := communityID.String() + "|"
+	for k, row := range m.memberRows {
+		if len(k) >= len(prefix) && k[:len(prefix)] == prefix {
+			out = append(out, row)
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+func (m *memRepo) GetMemberCard(_ context.Context, communityID, userID uuid.UUID) (ports.MemberCard, error) {
+	row, ok := m.memberRows[communityID.String()+"|"+userID.String()]
+	if !ok {
+		return ports.MemberCard{}, postgres.ErrNotFound
+	}
+	return ports.MemberCard{
+		MembershipID: row.ID, UserID: row.UserID, Nickname: row.Nickname,
+		JoinedAt: row.JoinedAt, MutedUntil: row.MutedUntil, Status: "ACTIVE", RoleIDs: row.RoleIDs,
+	}, nil
+}
+func (m *memRepo) LoadAuthzSnapshot(_ context.Context, communityID, userID uuid.UUID, channelID *uuid.UUID) (ports.AuthzSnapshot, error) {
+	h, ok := m.headers[communityID]
+	if !ok {
+		return ports.AuthzSnapshot{Found: false}, nil
+	}
+	mem, ok := m.memberships[communityID.String()+"|"+userID.String()]
+	if !ok {
+		return ports.AuthzSnapshot{Found: false}, nil
+	}
+	snap := ports.AuthzSnapshot{
+		MembershipID: mem.ID, MemberStatus: mem.Status, OwnerUserID: h.OwnerUserID,
+		CommunityState: h.State, PolicyVersion: h.PolicyVersion, Roles: m.evalRoles[communityID], Found: true,
+	}
+	if channelID != nil {
+		if p, ok := m.previews[communityID]; ok {
+			for _, ch := range p.Channels {
+				if ch.ID == *channelID {
+					snap.Channel = &role.ChannelEval{
+						ID: ch.ID, CommunityID: communityID, Visibility: ch.Visibility,
+						State: "ACTIVE", ChannelType: ch.ChannelType, PermissionVersion: ch.PermissionVersion,
+					}
+					break
+				}
+			}
+		}
+		if snap.Channel == nil {
+			return ports.AuthzSnapshot{}, postgres.ErrNotFound
+		}
+	}
+	return snap, nil
+}
+func (m *memRepo) PatchMembership(_ context.Context, in ports.PatchMembershipInput) (ports.MemberCard, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := in.CommunityID.String() + "|" + in.UserID.String()
+	mem, ok := m.memberships[key]
+	if !ok || mem.Status != "ACTIVE" {
+		return ports.MemberCard{}, postgres.ErrNotFound
+	}
+	row, ok := m.memberRows[key]
+	if !ok {
+		row = ports.MemberListRow{ID: mem.ID, UserID: in.UserID}
+	}
+	ver := m.memberVersions[key]
+	if ver == 0 {
+		ver = 1
+	}
+	if ver != in.ExpectedVersion {
+		return ports.MemberCard{}, postgres.ErrVersionConflict
+	}
+	if in.SetNickname {
+		row.Nickname = in.Nickname
+	}
+	if in.SetMute {
+		row.MutedUntil = in.MutedUntil
+	}
+	ver++
+	m.memberVersions[key] = ver
+	m.memberRows[key] = row
+	return ports.MemberCard{
+		MembershipID: mem.ID, UserID: in.UserID, Nickname: row.Nickname, JoinedAt: row.JoinedAt,
+		MutedUntil: row.MutedUntil, Status: "ACTIVE", Version: ver, RoleIDs: row.RoleIDs,
+	}, nil
+}
+func (m *memRepo) ListJoinRequests(_ context.Context, communityID uuid.UUID, _ *ports.JoinRequestCursor, limit int) ([]ports.JoinRequestRow, error) {
+	out := []ports.JoinRequestRow{}
+	prefix := communityID.String() + "|"
+	for k, mem := range m.memberships {
+		if len(k) >= len(prefix) && k[:len(prefix)] == prefix && mem.Status == "PENDING" {
+			uid, _ := uuid.Parse(k[len(prefix):])
+			out = append(out, ports.JoinRequestRow{ID: mem.ID, UserID: uid, CreatedAt: time.Now().UTC()})
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+func (m *memRepo) ResolveJoinRequest(_ context.Context, in ports.ResolveJoinInput) (ports.ResolveJoinResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := in.CommunityID.String() + "|" + in.UserID.String()
+	mem, ok := m.memberships[key]
+	if !ok {
+		return ports.ResolveJoinResult{}, postgres.ErrNotFound
+	}
+	h := m.headers[in.CommunityID]
+	if mem.Status == "ACTIVE" && in.Action == ports.ResolveJoinApprove {
+		return ports.ResolveJoinResult{MembershipID: mem.ID, Status: "ACTIVE", MemberCount: h.MemberCount, Idempotent: true}, nil
+	}
+	if mem.Status != "PENDING" {
+		return ports.ResolveJoinResult{}, postgres.ErrNotFound
+	}
+	switch in.Action {
+	case ports.ResolveJoinApprove:
+		if h.MemberLimit != nil && h.MemberCount >= *h.MemberLimit {
+			return ports.ResolveJoinResult{}, postgres.ErrCommunityFull
+		}
+		mem.Status = "ACTIVE"
+		m.memberships[key] = mem
+		h.MemberCount++
+		m.headers[in.CommunityID] = h
+		m.memberRows[key] = ports.MemberListRow{ID: mem.ID, UserID: in.UserID, JoinedAt: in.Now, RoleIDs: []uuid.UUID{}}
+		return ports.ResolveJoinResult{MembershipID: mem.ID, Status: "ACTIVE", MemberCount: h.MemberCount}, nil
+	case ports.ResolveJoinReject:
+		mem.Status = "LEFT"
+		m.memberships[key] = mem
+		return ports.ResolveJoinResult{MembershipID: mem.ID, Status: "LEFT", MemberCount: h.MemberCount}, nil
+	default:
+		return ports.ResolveJoinResult{}, postgres.ErrInvalidState
+	}
+}
+func (m *memRepo) KickMember(_ context.Context, in ports.KickMemberInput) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := in.CommunityID.String() + "|" + in.UserID.String()
+	mem, ok := m.memberships[key]
+	if !ok || mem.Status != "ACTIVE" {
+		return postgres.ErrNotMember
+	}
+	mem.Status = "KICKED"
+	m.memberships[key] = mem
+	delete(m.memberRows, key)
+	h := m.headers[in.CommunityID]
+	if h.MemberCount > 0 {
+		h.MemberCount--
+		m.headers[in.CommunityID] = h
+	}
+	return nil
+}
+func (m *memRepo) LoadMemberPriorities(_ context.Context, communityID, userID uuid.UUID) (int, bool, error) {
+	mem, ok := m.memberships[communityID.String()+"|"+userID.String()]
+	if !ok || mem.Status != "ACTIVE" {
+		return 0, false, nil
+	}
+	if p, ok := m.priorities[communityID.String()+"|"+userID.String()]; ok {
+		return p, true, nil
+	}
+	return role.TopPriority(m.evalRoles[communityID]), true, nil
+}
+func (m *memRepo) BanMember(_ context.Context, in ports.BanMemberInput) (ports.BanRecordRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := in.CommunityID.String() + "|" + in.UserID.String()
+	for _, b := range m.banRecords {
+		if b.CommunityID == in.CommunityID && b.Row.UserID == in.UserID && b.Row.Status == "ACTIVE" {
+			return ports.BanRecordRow{}, postgres.ErrAlreadyBanned
+		}
+	}
+	mem, ok := m.memberships[key]
+	wasActive := ok && mem.Status == "ACTIVE"
+	if !ok {
+		mem = ports.MembershipProbe{ID: in.MembershipID, Status: "BANNED", Found: true}
+	} else {
+		mem.Status = "BANNED"
+	}
+	m.memberships[key] = mem
+	delete(m.memberRows, key)
+	if wasActive {
+		h := m.headers[in.CommunityID]
+		if h.MemberCount > 0 {
+			h.MemberCount--
+			m.headers[in.CommunityID] = h
+		}
+	}
+	m.banned[key] = true
+	row := ports.BanRecordRow{
+		ID: in.BanRecordID, UserID: in.UserID, ActorUserID: in.ActorUserID,
+		Reason: in.Reason, StartsAt: in.Now, EndsAt: in.EndsAt, Status: "ACTIVE", Version: 1,
+	}
+	if row.ID == uuid.Nil {
+		row.ID = uuid.Must(uuid.NewV7())
+	}
+	m.banRecords = append(m.banRecords, memBanRecord{CommunityID: in.CommunityID, Row: row})
+	return row, nil
+}
+func (m *memRepo) UnbanMember(_ context.Context, in ports.UnbanMemberInput) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := in.CommunityID.String() + "|" + in.UserID.String()
+	found := false
+	for i, b := range m.banRecords {
+		if b.CommunityID == in.CommunityID && b.Row.UserID == in.UserID && b.Row.Status == "ACTIVE" {
+			now := in.Now
+			b.Row.Status = "REVOKED"
+			b.Row.RevokedAt = &now
+			b.Row.Version++
+			m.banRecords[i] = b
+			found = true
+			break
+		}
+	}
+	if !found {
+		return postgres.ErrNotFound
+	}
+	delete(m.banned, key)
+	mem, ok := m.memberships[key]
+	if !ok {
+		m.memberships[key] = ports.MembershipProbe{ID: uuid.Must(uuid.NewV7()), Status: "LEFT", Found: true}
+	} else {
+		mem.Status = "LEFT"
+		m.memberships[key] = mem
+	}
+	delete(m.memberRows, key)
+	return nil
+}
+func (m *memRepo) ListActiveBans(_ context.Context, communityID uuid.UUID, cursorUserID *uuid.UUID, limit int) ([]ports.BanRecordRow, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	out := make([]ports.BanRecordRow, 0)
+	for _, b := range m.banRecords {
+		if b.CommunityID != communityID || b.Row.Status != "ACTIVE" {
+			continue
+		}
+		if cursorUserID != nil && !(b.Row.UserID.String() > cursorUserID.String()) {
+			continue
+		}
+		out = append(out, b.Row)
+	}
+	for i := 0; i < len(out); i++ {
+		for j := i + 1; j < len(out); j++ {
+			if out[j].UserID.String() < out[i].UserID.String() {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+func (m *memRepo) ListBanHistory(_ context.Context, communityID, userID uuid.UUID, cursor *ports.BanHistoryCursor, limit int) ([]ports.BanRecordRow, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	now := time.Now().UTC()
+	key := communityID.String() + "|" + userID.String()
+	for i, b := range m.banRecords {
+		if b.CommunityID != communityID || b.Row.UserID != userID || b.Row.Status != "ACTIVE" {
+			continue
+		}
+		if b.Row.EndsAt != nil && !b.Row.EndsAt.After(now) {
+			b.Row.Status = "EXPIRED"
+			b.Row.Version++
+			m.banRecords[i] = b
+			delete(m.banned, key)
+		}
+	}
+	out := make([]ports.BanRecordRow, 0)
+	for _, b := range m.banRecords {
+		if b.CommunityID != communityID || b.Row.UserID != userID {
+			continue
+		}
+		if cursor != nil {
+			if b.Row.StartsAt.After(cursor.StartsAt) ||
+				(b.Row.StartsAt.Equal(cursor.StartsAt) && b.Row.ID.String() >= cursor.ID.String()) {
+				continue
+			}
+		}
+		out = append(out, b.Row)
+	}
+	for i := 0; i < len(out); i++ {
+		for j := i + 1; j < len(out); j++ {
+			if out[j].StartsAt.After(out[i].StartsAt) ||
+				(out[j].StartsAt.Equal(out[i].StartsAt) && out[j].ID.String() > out[i].ID.String()) {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 // ensure json import used in compile (decoder in mux tests).

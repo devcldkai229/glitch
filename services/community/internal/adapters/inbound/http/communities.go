@@ -266,6 +266,7 @@ func handleGetCommunity(h *getcommunity.Handler) http.HandlerFunc {
 		if hdr.MemberLimit != nil {
 			body["member_limit"] = *hdr.MemberLimit
 		}
+		body["permissions"] = out.Permissions.BitString()
 		w.Header().Set("ETag", `"`+out.ETag+`"`)
 		writeJSON(w, http.StatusOK, body)
 	}

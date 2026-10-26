@@ -191,6 +191,190 @@ type LifecycleInput struct {
 	Now             time.Time
 }
 
+// JoinInput drives JoinCommunity (§5.4).
+type JoinInput struct {
+	CommunityID    uuid.UUID
+	UserID         uuid.UUID
+	MembershipID   uuid.UUID
+	TargetStatus   string // ACTIVE | PENDING
+	AuditID        uuid.UUID
+	OutboxID       uuid.UUID
+	IdempotencyKey *uuid.UUID
+	Now            time.Time
+}
+
+// JoinResult is returned after join (or idempotent re-read).
+type JoinResult struct {
+	MembershipID uuid.UUID
+	Status       string
+	MemberCount  int
+	Created      bool // false when already ACTIVE/PENDING (idempotent)
+}
+
+// LeaveInput drives LeaveCommunity (§5.6).
+type LeaveInput struct {
+	CommunityID uuid.UUID
+	UserID      uuid.UUID
+	AuditID     uuid.UUID
+	OutboxID    uuid.UUID
+	Now         time.Time
+}
+
+// MemberCursor is keyset position for member list (joined_at, id).
+type MemberCursor struct {
+	JoinedAt time.Time
+	ID       uuid.UUID
+}
+
+// MemberListRow is one ACTIVE membership for list/card.
+type MemberListRow struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	Nickname   *string
+	JoinedAt   time.Time
+	MutedUntil *time.Time
+	RoleIDs    []uuid.UUID
+}
+
+// MemberCard is GET member card projection.
+type MemberCard struct {
+	MembershipID uuid.UUID
+	UserID       uuid.UUID
+	Nickname     *string
+	JoinedAt     time.Time
+	MutedUntil   *time.Time
+	Status       string
+	Version      int64
+	RoleIDs      []uuid.UUID
+}
+
+// PatchMembershipInput updates nickname and/or muted_until with OCC.
+type PatchMembershipInput struct {
+	CommunityID     uuid.UUID
+	UserID          uuid.UUID
+	ExpectedVersion int64
+	Nickname        *string // pointer-to-pointer: nil=omit, non-nil empty=clear, non-nil value=set
+	ClearNickname   bool
+	SetNickname     bool
+	MutedUntil      *time.Time
+	ClearMute       bool
+	SetMute         bool
+	ActorUserID     uuid.UUID
+	AuditID         uuid.UUID
+	OutboxID        uuid.UUID
+	EmitTimedOut    bool
+	Now             time.Time
+}
+
+// JoinRequestCursor is keyset for PENDING list (created_at, id).
+type JoinRequestCursor struct {
+	CreatedAt time.Time
+	ID        uuid.UUID
+}
+
+// JoinRequestRow is one PENDING membership.
+type JoinRequestRow struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	CreatedAt time.Time
+}
+
+// ResolveJoinAction is approve | reject.
+type ResolveJoinAction string
+
+const (
+	ResolveJoinApprove ResolveJoinAction = "approve"
+	ResolveJoinReject  ResolveJoinAction = "reject"
+)
+
+// ResolveJoinInput drives approve/reject of a PENDING join request.
+type ResolveJoinInput struct {
+	CommunityID uuid.UUID
+	UserID      uuid.UUID
+	Action      ResolveJoinAction
+	ActorUserID uuid.UUID
+	AuditID     uuid.UUID
+	OutboxID    uuid.UUID
+	Now         time.Time
+}
+
+// ResolveJoinResult is returned after approve/reject (or idempotent ACTIVE).
+type ResolveJoinResult struct {
+	MembershipID uuid.UUID
+	Status       string
+	MemberCount  int
+	Idempotent   bool
+}
+
+// KickMemberInput drives §5.6 kick path.
+type KickMemberInput struct {
+	CommunityID uuid.UUID
+	UserID      uuid.UUID
+	ActorUserID uuid.UUID
+	AuditID     uuid.UUID
+	OutboxID    uuid.UUID
+	Now         time.Time
+}
+
+// BanMemberInput drives §5.7 ban.
+type BanMemberInput struct {
+	CommunityID  uuid.UUID
+	UserID       uuid.UUID
+	ActorUserID  uuid.UUID
+	Reason       *string
+	EndsAt       *time.Time // nil = permanent
+	BanRecordID  uuid.UUID
+	MembershipID uuid.UUID // used when inserting new membership
+	AuditID      uuid.UUID
+	OutboxID     uuid.UUID
+	Now          time.Time
+}
+
+// BanRecordRow is one ban record projection.
+type BanRecordRow struct {
+	ID          uuid.UUID
+	UserID      uuid.UUID
+	ActorUserID uuid.UUID
+	Reason      *string
+	StartsAt    time.Time
+	EndsAt      *time.Time
+	RevokedAt   *time.Time
+	Status      string
+	Version     int64
+}
+
+// BanHistoryCursor is keyset for ban history (starts_at DESC, id DESC).
+type BanHistoryCursor struct {
+	StartsAt time.Time
+	ID       uuid.UUID
+}
+
+// UnbanMemberInput drives unban.
+type UnbanMemberInput struct {
+	CommunityID uuid.UUID
+	UserID      uuid.UUID
+	ActorUserID uuid.UUID
+	AuditID     uuid.UUID
+	OutboxID    uuid.UUID
+	Now         time.Time
+}
+
+// AuthzSnapshot is §5.2 batch load for permission evaluation.
+type AuthzSnapshot struct {
+	MembershipID   uuid.UUID
+	MemberStatus   string
+	BannedUntil    *time.Time
+	MutedUntil     *time.Time
+	RolesVersion   int64
+	OwnerUserID    uuid.UUID
+	CommunityState string
+	PolicyVersion  int64
+	Roles          []role.EvalRole
+	Channel        *role.ChannelEval
+	Overrides      []role.ChannelOverride
+	Found          bool
+}
+
 // CommunityRepository is the persistence port for C1 community APIs.
 type CommunityRepository interface {
 	CountOwned(ctx context.Context, ownerUserID uuid.UUID) (int, error)
@@ -206,4 +390,19 @@ type CommunityRepository interface {
 	GetPreviewBatch(ctx context.Context, idOrSlug string, asUUID bool) (PreviewData, error)
 	PatchCommunity(ctx context.Context, in PatchCommunityInput) (CommunityHeader, error)
 	TransitionLifecycle(ctx context.Context, in LifecycleInput) (CommunityHeader, error)
+	JoinCommunity(ctx context.Context, in JoinInput) (JoinResult, error)
+	LeaveCommunity(ctx context.Context, in LeaveInput) error
+	ListMembers(ctx context.Context, communityID uuid.UUID, cursor *MemberCursor, limit int) ([]MemberListRow, error)
+	GetMemberCard(ctx context.Context, communityID, userID uuid.UUID) (MemberCard, error)
+	LoadAuthzSnapshot(ctx context.Context, communityID, userID uuid.UUID, channelID *uuid.UUID) (AuthzSnapshot, error)
+	PatchMembership(ctx context.Context, in PatchMembershipInput) (MemberCard, error)
+	ListJoinRequests(ctx context.Context, communityID uuid.UUID, cursor *JoinRequestCursor, limit int) ([]JoinRequestRow, error)
+	ResolveJoinRequest(ctx context.Context, in ResolveJoinInput) (ResolveJoinResult, error)
+	KickMember(ctx context.Context, in KickMemberInput) error
+	// LoadMemberPriorities returns max role priority for an ACTIVE member (found=false if no ACTIVE membership).
+	LoadMemberPriorities(ctx context.Context, communityID, userID uuid.UUID) (top int, found bool, err error)
+	BanMember(ctx context.Context, in BanMemberInput) (BanRecordRow, error)
+	UnbanMember(ctx context.Context, in UnbanMemberInput) error
+	ListActiveBans(ctx context.Context, communityID uuid.UUID, cursorUserID *uuid.UUID, limit int) ([]BanRecordRow, error)
+	ListBanHistory(ctx context.Context, communityID, userID uuid.UUID, cursor *BanHistoryCursor, limit int) ([]BanRecordRow, error)
 }

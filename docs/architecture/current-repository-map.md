@@ -36,7 +36,7 @@ Not present: `platform/kubernetes/`, Helm charts, any Python service, any `packa
 | Web profile/settings data | PARTIAL — fake client by default; `NEXT_PUBLIC_IDENTITY_PROFILE_MODE=live` switches to real Identity (work in progress on this branch) | [profile-client.ts](../../apps/web/src/lib/profile/profile-client.ts), [fake-identity-client.ts](../../apps/web/src/lib/api/fake-identity-client.ts) |
 | `services/gateway-auth` (:8080) | IMPLEMENTED | ForwardAuth `GET/HEAD /forward-auth`; `AUTH_MODE=fixture\|jwks` ([config.go](../../services/gateway-auth/internal/config/config.go)); unit tests only |
 | `services/identity` (:8081) | IMPLEMENTED | 30+ routes in [mux.go](../../services/identity/internal/adapters/inbound/http/mux.go); 7 migrations; unit + integration tests |
-| `services/community` (:8082) | PARTIAL — 4.1 #1–#10 communities lifecycle IMPLEMENTED | 7 migrations (00007 IX-1–IX-4); JWT + Identity by-oidc; create/slug/get/patch/upload-url/me/discover/preview/archive/restore/delete (owner + re-auth); membership/channels/invites still PARTIAL |
+| `services/community` (:8082) | PARTIAL — 4.1 #1–#10 + 4.2 #11–#24 IMPLEMENTED | 7 migrations (00007 IX-1–IX-4); JWT + Identity by-oidc; communities + membership/join-requests/kick/nickname/timeout/bans; channels/invites/roles CRUD still PARTIAL |
 | `services/messaging` (:8083) | PARTIAL | 6 migrations (sequences, messages, idempotency, outbox); domain + models; health only |
 | `services/notification` (:8085) | PARTIAL | 4 migrations; domain + models; health only |
 | `services/subscription` (:8086) | PARTIAL | 6 migrations; domain + models; health only |
