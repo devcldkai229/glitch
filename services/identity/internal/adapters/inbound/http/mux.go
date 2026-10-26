@@ -23,6 +23,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/requestdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebatch"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebyoidc"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/unblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updatepreferences"
@@ -55,6 +56,7 @@ type Deps struct {
 	ListSessions       *listsessions.Handler
 	RequestDeletion    *requestdeletion.Handler
 	ResolveBatch       *resolvebatch.Handler
+	ResolveByOIDC      *resolvebyoidc.Handler
 	GetUserStatus      *getuserstatus.Handler
 	ListTopics         *interests.ListTopicsHandler
 	GetInterests       *interests.GetHandler
@@ -82,6 +84,7 @@ func NewMux(deps Deps) http.Handler {
 	internalMW := RequireInternalKey(deps.InternalKey)
 	mux.Handle("POST /internal/users/provision", internalMW(http.HandlerFunc(handleProvision(deps.Provision))))
 	mux.Handle("POST /internal/users/resolve-batch", internalMW(http.HandlerFunc(handleResolveBatch(deps.ResolveBatch))))
+	mux.Handle("GET /internal/users/by-oidc", internalMW(http.HandlerFunc(handleResolveByOIDC(deps.ResolveByOIDC))))
 	mux.Handle("GET /internal/users/{id}/status", internalMW(http.HandlerFunc(handleGetUserStatus(deps.GetUserStatus))))
 
 	authMW := RequireAccessToken(deps.Verifier)

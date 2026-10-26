@@ -125,3 +125,6 @@ __pycache__/
 
 # Cursor / agent local (keep project skills and rules)
 .cursor/plans/
+# Claude Code personal files (shared harness in .claude/ is committed)
+CLAUDE.local.md
+.claude/settings.local.json

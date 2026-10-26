@@ -35,6 +35,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/requestdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebatch"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebyoidc"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/unblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updatepreferences"
@@ -103,6 +104,7 @@ func main() {
 		Profiles: repo, Deletions: deletionRepo, GraceDays: cfg.AccountDeletionGraceDays,
 	}
 	resolveBatchH := &resolvebatch.Handler{Profiles: repo}
+	resolveByOIDCH := &resolvebyoidc.Handler{Profiles: repo}
 	getUserStatusH := &getuserstatus.Handler{Profiles: repo}
 	registerH := &register.Handler{Pool: cognitoClient}
 	verifyH := &verifyemail.Handler{Pool: cognitoClient}
@@ -168,6 +170,7 @@ func main() {
 		ListSessions:       listSessionsH,
 		RequestDeletion:    requestDeletionH,
 		ResolveBatch:       resolveBatchH,
+		ResolveByOIDC:      resolveByOIDCH,
 		GetUserStatus:      getUserStatusH,
 		ListTopics:         listTopicsH,
 		GetInterests:       getInterestsH,

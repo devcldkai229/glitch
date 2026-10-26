@@ -31,7 +31,7 @@
       "executor": "nx:run-commands",
       "options": {
         "cwd": "services/community",
-        "command": "go test ./tests/integration/..."
+        "command": "node ./tools/test-integration.mjs"
       }
     },
     "build": {

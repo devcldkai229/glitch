@@ -7,6 +7,7 @@ import (
 
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getuserstatus"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebatch"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebyoidc"
 	"github.com/google/uuid"
 )
 
@@ -93,6 +94,26 @@ func handleGetUserStatus(h *getuserstatus.Handler) http.HandlerFunc {
 			"status":     out.Status,
 			"updated_at": out.UpdatedAt.UTC().Format(time.RFC3339),
 			"version":    out.Version,
+		})
+	}
+}
+
+func handleResolveByOIDC(h *resolvebyoidc.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		issuer := r.URL.Query().Get("issuer")
+		subject := r.URL.Query().Get("subject")
+		out, err := h.Handle(r.Context(), issuer, subject)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id":     out.ID.String(),
+			"status": out.Status,
 		})
 	}
 }

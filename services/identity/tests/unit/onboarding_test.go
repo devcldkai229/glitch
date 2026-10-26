@@ -29,6 +29,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/requestdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebatch"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebyoidc"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/unblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updatepreferences"
@@ -248,6 +249,7 @@ func onboardingMuxWithStore(
 		ListSessions:       &listsessions.Handler{Profiles: repo, Sessions: sessions},
 		RequestDeletion:    &requestdeletion.Handler{Profiles: repo, Deletions: deletions, GraceDays: 30},
 		ResolveBatch:       &resolvebatch.Handler{Profiles: repo},
+		ResolveByOIDC:      &resolvebyoidc.Handler{Profiles: repo},
 		GetUserStatus:      &getuserstatus.Handler{Profiles: repo},
 		ListTopics:         &interests.ListTopicsHandler{Interests: interestsRepo},
 		GetInterests:       &interests.GetHandler{Profiles: repo, Interests: interestsRepo},

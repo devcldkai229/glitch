@@ -1,0 +1,25 @@
+package apperrors
+
+import (
+	"errors"
+	"time"
+)
+
+var (
+	ErrInvalidInput    = errors.New("community: invalid input")
+	ErrForbidden       = errors.New("community: forbidden")
+	ErrNotFound        = errors.New("community: not found")
+	ErrSlugTaken       = errors.New("community: slug taken")
+	ErrVersionConflict = errors.New("community: version conflict")
+	ErrQuotaExceeded   = errors.New("community: quota exceeded")
+	ErrUnavailable     = errors.New("community: unavailable")
+	ErrInactive        = errors.New("community: actor inactive")
+	ErrInvalidState    = errors.New("community: invalid state")
+	ErrReauthRequired  = errors.New("community: reauth required")
+)
+
+// MaxOwnedCommunities is D9 hard cap.
+const MaxOwnedCommunities = 200
+
+// DeleteReauthWindow is the max age of auth_time for DELETE (#10).
+const DeleteReauthWindow = 5 * time.Minute

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -242,6 +243,17 @@ func TestGetUserStatus_AndInternalHTTP(t *testing.T) {
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("batch=%d %s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/internal/users/by-oidc?issuer="+url.QueryEscape(alice.OIDCIssuer)+"&subject="+url.QueryEscape(alice.OIDCSubject), nil)
+	req.Header.Set("X-Glitch-Internal-Key", "test-internal-key")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("by-oidc=%d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), alice.ID.String()) || !strings.Contains(rec.Body.String(), `"status":"SUSPENDED"`) {
+		t.Fatalf("by-oidc body=%s", rec.Body.String())
 	}
 }
 

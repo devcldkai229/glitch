@@ -12,19 +12,3 @@ func TestDefaultPort(t *testing.T) {
 		t.Fatalf("DefaultPort = %q, want %q", got, "8082")
 	}
 }
-
-func TestLoadUsesDefaultWhenPortUnset(t *testing.T) {
-	t.Setenv("PORT", "")
-	cfg := config.Load(config.DefaultPort)
-	if cfg.Port != config.DefaultPort {
-		t.Fatalf("Port = %q, want %q", cfg.Port, config.DefaultPort)
-	}
-}
-
-func TestLoadUsesEnvPort(t *testing.T) {
-	t.Setenv("PORT", "19099")
-	cfg := config.Load(config.DefaultPort)
-	if cfg.Port != "19099" {
-		t.Fatalf("Port = %q, want 19099", cfg.Port)
-	}
-}

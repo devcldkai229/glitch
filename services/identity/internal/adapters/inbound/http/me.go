@@ -21,6 +21,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/requestdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebatch"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebyoidc"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/unblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updatepreferences"
@@ -634,6 +635,7 @@ func writeAppError(w http.ResponseWriter, err error) {
 		errors.Is(err, listsessions.ErrInvalidInput),
 		errors.Is(err, requestdeletion.ErrInvalidInput),
 		errors.Is(err, resolvebatch.ErrInvalidInput),
+		errors.Is(err, resolvebyoidc.ErrInvalidInput),
 		errors.Is(err, getuserstatus.ErrInvalidInput),
 		errors.Is(err, unblock.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request")
@@ -650,6 +652,7 @@ func writeAppError(w http.ResponseWriter, err error) {
 		errors.Is(err, listsessions.ErrNotFound),
 		errors.Is(err, requestdeletion.ErrNotFound),
 		errors.Is(err, getuserstatus.ErrNotFound),
+		errors.Is(err, resolvebyoidc.ErrNotFound),
 		errors.Is(err, unblock.ErrNotFound),
 		errors.Is(err, avatar.ErrNotFound),
 		errors.Is(err, getprofile.ErrNotFound):

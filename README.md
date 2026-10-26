@@ -58,6 +58,10 @@ Do **not** pre-create empty service folders or per-folder README noise. Do **not
 | [docs/database/database-overview.md](docs/database/database-overview.md) | Candidate data ownership (not physical DDL) |
 | [docs/security/secrets-handling.md](docs/security/secrets-handling.md) | Env/keys hygiene: what to commit, local workflow, incident rotate-first |
 | [docs/requirements/requirements-index.md](docs/requirements/requirements-index.md) | FR / NFR / failure catalogue index |
+| [docs/architecture/current-repository-map.md](docs/architecture/current-repository-map.md) | What is implemented today, per component (code-verified) |
+| [docs/architecture/architecture-drift.md](docs/architecture/architecture-drift.md) | Known conflicts between docs and code |
+| [docs/development/agent-workflow.md](docs/development/agent-workflow.md) | Parallel Claude/Cursor/Codex work: worktrees, file lanes, handoff |
+| [AGENTS.md](AGENTS.md) · [CLAUDE.md](CLAUDE.md) · [.claude/README.md](.claude/README.md) | Coding-agent instructions and the Claude Code harness |
 | `docs/GLITCH_01..04_*/` | Machine-readable conversions of source Word baselines |
 
 When Word baselines conflict with Accepted ADRs, **ADRs win**.

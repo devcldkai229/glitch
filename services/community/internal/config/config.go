@@ -1,24 +1,91 @@
 package config
 
-import "os"
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
 
-// Config holds process configuration for the API binary.
+// Config holds process configuration for the Community API.
 type Config struct {
 	Port        string
 	DatabaseURL string
+
+	Issuer       string
+	ClientID     string
+	JWKSURL      string
+	JWKSCacheTTL time.Duration
+
+	IdentityBaseURL     string
+	IdentityInternalKey string
+
+	S3Endpoint        string
+	S3PresignEndpoint string
+	S3Bucket          string
+	S3Region          string
+	S3AccessKeyID     string
+	S3SecretAccessKey string
+	S3PresignTTL      time.Duration
 }
 
 // Load reads configuration from the environment.
-func Load(defaultPort string) Config {
+func Load(defaultPort string) (Config, error) {
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = defaultPort
 	}
-	return Config{
-		Port:        port,
-		DatabaseURL: os.Getenv("DATABASE_URL"),
+	ttl := 5 * time.Minute
+	if v := os.Getenv("JWKS_CACHE_TTL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			ttl = d
+		}
 	}
+	s3TTL := 5 * time.Minute
+	if v := os.Getenv("S3_PRESIGN_TTL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			s3TTL = d
+		} else if secs, err := strconv.Atoi(v); err == nil {
+			s3TTL = time.Duration(secs) * time.Second
+		}
+	}
+	cfg := Config{
+		Port:                port,
+		DatabaseURL:         strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		Issuer:              strings.TrimSpace(os.Getenv("COGNITO_ISSUER")),
+		ClientID:            strings.TrimSpace(os.Getenv("COGNITO_CLIENT_ID")),
+		JWKSURL:             strings.TrimSpace(os.Getenv("JWKS_URL")),
+		JWKSCacheTTL:        ttl,
+		IdentityBaseURL:     strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_URL")),
+		IdentityInternalKey: strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_API_KEY")),
+		S3Endpoint:          strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
+		S3PresignEndpoint:   strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
+		S3Bucket:            strings.TrimSpace(os.Getenv("S3_BUCKET")),
+		S3Region:            strings.TrimSpace(os.Getenv("S3_REGION")),
+		S3AccessKeyID:       strings.TrimSpace(os.Getenv("S3_ACCESS_KEY_ID")),
+		S3SecretAccessKey:   strings.TrimSpace(os.Getenv("S3_SECRET_ACCESS_KEY")),
+		S3PresignTTL:        s3TTL,
+	}
+	if cfg.DatabaseURL == "" {
+		return Config{}, fmt.Errorf("DATABASE_URL is required")
+	}
+	if cfg.Issuer == "" || cfg.ClientID == "" || cfg.JWKSURL == "" {
+		return Config{}, fmt.Errorf("COGNITO_ISSUER, COGNITO_CLIENT_ID, and JWKS_URL are required")
+	}
+	if cfg.IdentityBaseURL == "" {
+		cfg.IdentityBaseURL = "http://127.0.0.1:8081"
+	}
+	if cfg.S3PresignEndpoint == "" {
+		cfg.S3PresignEndpoint = cfg.S3Endpoint
+	}
+	return cfg, nil
 }
 
-// DefaultPort is the local development listen port for this service.
+// S3Configured reports whether LocalStack S3 env is present.
+func (c Config) S3Configured() bool {
+	return c.S3Endpoint != "" && c.S3Bucket != ""
+}
+
+// DefaultPort is the local development listen port.
 const DefaultPort = "8082"

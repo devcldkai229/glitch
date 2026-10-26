@@ -1,0 +1,140 @@
+# GLITCH — Current Repository Map
+
+> **What this is:** a map of the code that exists in this repository, checked against source on 2026-10-26 (branch `feature/fetching-user-profile-apis-to-profile-page`, `3ec6fc3`).
+> **What this is not:** the target architecture. For targets, see [system-overview.md](system-overview.md), [service-boundaries.md](service-boundaries.md) and the ADR register [architecture-decisions.md](architecture-decisions.md). Where docs and code disagree, see [architecture-drift.md](architecture-drift.md).
+>
+> Status labels: **IMPLEMENTED** (code and tests exist) · **PARTIAL** (schema/domain only, or not wired) · **SCAFFOLD** (health endpoint only) · **PLANNED** (docs only, no code) · **UNVERIFIED** (code exists but no test or smoke run proves it end to end).
+>
+> Update this file in the same PR that adds a service, route group, migration or infra root.
+
+## 1. Layout
+
+```text
+apps/web/              Next.js UI + BFF                      Nx project: web
+services/<name>/       Go deployables, one go.mod each       Nx projects: identity, community, messaging,
+                                                             realtime, notification, subscription, gateway-auth
+contracts/             Hand-written contracts (auth-login.md only; no OpenAPI/AsyncAPI yet)
+deploy/docker/         Compose: postgres, redis, localstack, traefik (+ Go APIs under --profile apps)
+deploy/gateway/        Traefik static + file-provider routes/middlewares
+infra/terraform/       live/dev (REAL AWS) · live/local (LocalStack) · modules/{cognito,messaging,storage}
+tools/                 CI helpers (Node) + PowerShell host runners for the Go services
+docs/                  ADRs, architecture, database, requirements, security, Word baselines (GLITCH_01..04)
+.github/workflows/     ci.yml only
+.cursor/               Cursor rules + skills (maintained alongside .claude/)
+.claude/               Claude Code harness (rules, skills, agents, hooks)
+```
+
+Not present: `platform/kubernetes/`, Helm charts, any Python service, any `packages/` shared library. The pnpm workspace contains only `apps/web` ([pnpm-workspace.yaml](../../pnpm-workspace.yaml)); Go services are Nx projects through their own `project.json`.
+
+## 2. Status by component
+
+| Component | Status | Evidence |
+|---|---|---|
+| `apps/web` UI (landing, register, verify, login, forgot-password, onboarding, home, profile/settings) | IMPLEMENTED (UI) | `apps/web/src/app/**`, `apps/web/src/components/**` |
+| Web auth: NextAuth Credentials → Identity `/auth/login`; Cognito Hosted UI provider | IMPLEMENTED, Cognito E2E UNVERIFIED in CI | [auth.ts](../../apps/web/src/lib/auth.ts), [password-login route](../../apps/web/src/app/api/auth/password-login/route.ts), [contracts/auth-login.md](../../contracts/auth-login.md) |
+| Web home feed | PARTIAL — fixtures only | [home-app.tsx](../../apps/web/src/app/app/home-app.tsx) imports `@/data/home/home-fixtures` |
+| Web profile/settings data | PARTIAL — fake client by default; `NEXT_PUBLIC_IDENTITY_PROFILE_MODE=live` switches to real Identity (work in progress on this branch) | [profile-client.ts](../../apps/web/src/lib/profile/profile-client.ts), [fake-identity-client.ts](../../apps/web/src/lib/api/fake-identity-client.ts) |
+| `services/gateway-auth` (:8080) | IMPLEMENTED | ForwardAuth `GET/HEAD /forward-auth`; `AUTH_MODE=fixture\|jwks` ([config.go](../../services/gateway-auth/internal/config/config.go)); unit tests only |
+| `services/identity` (:8081) | IMPLEMENTED | 30+ routes in [mux.go](../../services/identity/internal/adapters/inbound/http/mux.go); 7 migrations; unit + integration tests |
+| `services/community` (:8082) | PARTIAL — 4.1 #1–#10 communities lifecycle IMPLEMENTED | 7 migrations (00007 IX-1–IX-4); JWT + Identity by-oidc; create/slug/get/patch/upload-url/me/discover/preview/archive/restore/delete (owner + re-auth); membership/channels/invites still PARTIAL |
+| `services/messaging` (:8083) | PARTIAL | 6 migrations (sequences, messages, idempotency, outbox); domain + models; health only |
+| `services/notification` (:8085) | PARTIAL | 4 migrations; domain + models; health only |
+| `services/subscription` (:8086) | PARTIAL | 6 migrations; domain + models; health only |
+| `services/realtime` (:8084) | SCAFFOLD | health only; no WebSocket, no DB |
+| Outbox tables (`<schema>.outbox_events`, `consumer_inbox`) | PARTIAL | Identity writes rows in the same TX (consent, blocks); **no relay/publisher exists** |
+| SNS/SQS/S3 on LocalStack | PARTIAL | Terraform `live/local` defines them; Go code uses only S3 (Identity avatars). No SNS/SQS client in any service |
+| Real AWS Cognito | IMPLEMENTED in `live/dev` (applied by the owner) | [modules/cognito](../../infra/terraform/modules/cognito/main.tf); state lives outside the repo |
+| Redis | Container only | Compose service; no Go/web client code |
+| Elasticsearch / ELK, Python intelligence, OME media, Moderation, Search, Recommendation | PLANNED | docs only |
+| Kubernetes / Helm / Gateway API | PLANNED | no `platform/` tree |
+
+## 3. Request and auth flow (as implemented)
+
+```mermaid
+flowchart LR
+  B[Browser :3000] -->|"session cookie"| W[Next.js BFF apps/web]
+  B -->|"public auth + Bearer calls"| T[Traefik api.localhost]
+  W -->|"server-side, IDENTITY_INTERNAL_URL :8081"| I[Identity]
+  T -->|"ForwardAuth"| GA[gateway-auth :8080]
+  T -->|"/identity strip"| I
+  T --> C[community C1 APIs / messaging health only]
+  I -->|"SignUp/InitiateAuth/..."| CG[(AWS Cognito - real)]
+  GA -. "JWKS (jwks mode)" .-> CG
+  I -. "JWKS re-verify" .-> CG
+  I --> PG[(Postgres schema identity)]
+  I -->|"avatar presign"| S3[(LocalStack S3 glitch-local-assets)]
+```
+
+- **Authentication** = Cognito. Identity proxies `register/verify-email/resend-verification/login/forgot-password/confirm-password-reset` ([mux.go:75-80](../../services/identity/internal/adapters/inbound/http/mux.go#L75-L80)); it never stores passwords.
+- **Edge verification** = `gateway-auth` checks the Bearer access token (`token_use=access`, `client_id`, issuer, RS256, expiry) and sets `X-Glitch-Subject/Issuer/Token-Use`. JWKS outage → 503, bad token → 401.
+- **Service verification** = Identity re-verifies the same token and rejects mismatching forward-auth headers ([auth.go](../../services/identity/internal/adapters/inbound/http/auth.go)). The principal is `(issuer, subject)` → `identity.user_profiles` (`UNIQUE (oidc_issuer, oidc_subject)`).
+- **Authorization** = per-use-case checks in Identity (own profile, ACTIVE status). Community C1 uses `EvaluateBase` (owner / `@everyone` / grants) for MANAGE_COMMUNITY on patch/upload; membership join/channels/invites still PARTIAL.
+- **Internal APIs** `/internal/users/*` use `X-Glitch-Internal-Key` (constant-time compare; 503 when unset). Traefik routes `/identity/internal` publicly without ForwardAuth.
+- **Refresh tokens** stay in the NextAuth HttpOnly JWT cookie; the browser session exposes only `accessToken` and onboarding flags.
+- Web middleware gates `/onboarding*` only ([middleware.ts](../../apps/web/src/middleware.ts)); `/app/*` is not gated (fixture UI).
+
+## 4. Data ownership
+
+One PostgreSQL instance locally; one schema + `<svc>_migrate` / `<svc>_app` roles per service ([01_schemas_and_roles.sql](../../deploy/docker/postgres/init/01_schemas_and_roles.sql)). No cross-schema FKs exist.
+
+| Schema | Owner | Tables (migrations) |
+|---|---|---|
+| `identity` | services/identity | user_profiles, user_preferences, user_topic_interests, topic_catalog, user_blocks, user_sessions_audit, account_deletion_requests, outbox_events, consumer_inbox |
+| `community` | services/community | communities, community_memberships, community_roles, membership_role_grants, channel_categories, channels, channel_permission_overrides, community_invites, invite_redemptions, member_ban_records, ownership_transfers, access_policy_audit, outbox_events, consumer_inbox |
+| `messaging` | services/messaging | channel_sequences, messages, message_revisions, message_idempotency_keys, threads, message_reactions, message_reaction_counts, message_mentions, message_attachments, message_pins, uploaded_assets, read_cursors, message_retention_jobs, outbox_events, consumer_inbox |
+| `subscription` | services/subscription | plans, plan_versions, plan_entitlements, subscriptions, subscription_transitions, entitlement_snapshots, usage_periods, usage_reservations, usage_events, invoices, invoice_lines, payment_simulator_events, outbox_events, consumer_inbox |
+| `notification` | services/notification | notification_preferences, notifications, notification_deliveries, outbox_events, consumer_inbox |
+| `realtime` | (schema created by init SQL; no migrations) | — |
+
+Persistence pattern (GL-ADR-020), visible in [identity postgres/db.go](../../services/identity/internal/adapters/outbound/postgres/db.go): one `pgxpool` shared with GORM via `stdlib.OpenDBFromPool`; `SkipDefaultTransaction`, `PrepareStmt`; **no AutoMigrate**. goose migrations are embedded (`migrations/embed.go`) and run by `cmd/migrate` with the version table `<schema>.goose_db_version`. Enums are `text + CHECK`. IDs are UUIDv7 generated in Go.
+
+## 5. Go service layout (actual)
+
+```text
+services/<svc>/
+  cmd/api/main.go                 wiring (no internal/bootstrap package exists)
+  cmd/migrate/main.go             goose up|down|status|version  (absent in realtime, gateway-auth)
+  internal/config/                env parsing, DefaultPort
+  internal/domain/<aggregate>/    entities, enums, invariants — no GORM/HTTP imports
+  internal/application/<usecase>/ one package per use case, Handler struct with port fields
+  internal/ports/                 repository/Cognito/email interfaces (identity only)
+  internal/auth/                  JWT verify + principal context (identity)
+  internal/adapters/inbound/http/ ServeMux routes, middleware, JSON errors {error, message}
+  internal/adapters/outbound/     postgres (models/, mapper.go, *_repo.go), cognito, s3store, resendmail
+  migrations/                     NNNNN_name.sql (+goose Up/Down) + embed.go
+  tests/unit/                     package unit_test — in-memory fakes, httptest
+  tests/integration/              package integration_test — testcontainers postgres:16-alpine; SKIPS when Docker is unavailable
+```
+
+Identity's application packages import `adapters/outbound/postgres` for `ErrNotFound` (see drift report).
+
+## 6. Where to look before editing
+
+| Change | Read first |
+|---|---|
+| Identity endpoint | `services/identity/internal/adapters/inbound/http/mux.go`, the use case under `internal/application/`, `internal/ports/`, matching `tests/unit/*_test.go`, feature notes `services/identity/{BLOCKS,SESSIONS,PREFERENCES,DELETION}.md` |
+| New table / index | owning `services/<svc>/migrations/`, `adapters/outbound/postgres/models/`, [database-overview.md](../database/database-overview.md), [design-review.md](../database/design-review.md), GLITCH_03 entity entry |
+| Web auth/session | [auth.ts](../../apps/web/src/lib/auth.ts), [cognito-token.ts](../../apps/web/src/lib/cognito-token.ts), [identity-url.ts](../../apps/web/src/lib/identity-url.ts), [contracts/auth-login.md](../../contracts/auth-login.md) |
+| Web UI | `apps/web/src/components/ui/` (shadcn base-nova + Aceternity registry), `src/app/globals.css` tokens (`--glitch-*`, fonts Manrope/Syne/Geist Mono), [nextjs-bff.md](nextjs-bff.md), `apps/web/AGENTS.md` (Next.js 16 notice) |
+| Edge routing | `deploy/gateway/dynamic/routes.yml`, `middlewares.yml` |
+| Terraform | [README Terraform section](../../README.md), `infra/terraform/scripts/tf-dev.ps1`, `.cursor/rules/glitch-aws-change-control.mdc` |
+| CI | `.github/workflows/ci.yml`, `tools/ci-affected.mjs` (hard-coded Go project list) |
+
+## 7. Commands (verified to exist)
+
+| Purpose | Command |
+|---|---|
+| Install | `pnpm install` (pnpm 10.20.0, Node 22 in CI) |
+| One Go target | `pnpm exec nx run <svc>:lint\|vet\|test-unit\|test-integration\|build` (gateway-auth has no `test-integration`) |
+| Web | `pnpm exec nx run web:lint\|typecheck\|build` |
+| Web unit tests (not in Nx/CI) | `cd apps/web && node --test --experimental-strip-types src/lib/<path>.test.ts` |
+| Affected | `pnpm exec nx show projects --affected --base=main --head=HEAD`; `pnpm run affected:ci` |
+| Local infra | `cd deploy/docker && docker compose up -d` |
+| Host APIs | `pnpm services:run` / `services:stop` / `services:logs` / `services:migrate` (PowerShell, Windows) |
+| Terraform static | `terraform fmt -check -recursive` (in `infra/terraform`), `terraform init -backend=false && terraform validate` per root |
+
+Toolchains pinned: Go `1.25` per `go.mod`, Next 16.4.2, React 19.3, Nx 21.2.3, Terraform 1.9.8 in CI, Postgres 17 in Compose / 16 in tests.
+
+## 8. CI ([ci.yml](../../.github/workflows/ci.yml))
+
+`affected` (Nx) → `web` (lint, typecheck, build) and `go-services` matrix (lint=gofmt, vet, test-unit, test-integration, build) → `terraform-static` (fmt, validate, grep assertions that `live/dev` has no LocalStack settings and `live/local` has no Cognito). No credentials, no plan/apply, no deploy job, no secret scanning, web `*.test.ts` not executed.

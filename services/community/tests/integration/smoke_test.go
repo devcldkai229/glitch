@@ -11,7 +11,7 @@ import (
 
 func TestHealthLive(t *testing.T) {
 	t.Parallel()
-	ts := httptest.NewServer(httpapi.NewMux())
+	ts := httptest.NewServer(httpapi.NewMux(httpapi.Deps{}))
 	t.Cleanup(ts.Close)
 
 	resp, err := http.Get(ts.URL + "/health/live")
