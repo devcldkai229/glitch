@@ -33,10 +33,11 @@ Not present: `platform/kubernetes/`, Helm charts, any Python service, any `packa
 | `apps/web` UI (landing, register, verify, login, forgot-password, onboarding, home, profile/settings) | IMPLEMENTED (UI) | `apps/web/src/app/**`, `apps/web/src/components/**` |
 | Web auth: NextAuth Credentials → Identity `/auth/login`; Cognito Hosted UI provider | IMPLEMENTED, Cognito E2E UNVERIFIED in CI | [auth.ts](../../apps/web/src/lib/auth.ts), [password-login route](../../apps/web/src/app/api/auth/password-login/route.ts), [contracts/auth-login.md](../../contracts/auth-login.md) |
 | Web home feed | PARTIAL — fixtures only | [home-app.tsx](../../apps/web/src/app/app/home-app.tsx) imports `@/data/home/home-fixtures` |
+| Web Community CE01–CE04 (discover, workspace, people, admin settings) | PARTIAL — fixtures + zustand only; no Community/Identity API | `apps/web/src/components/community/**`, `data/community/**`, `stores/community-*-store.ts`; settings routes under `(space)/settings/*` |
 | Web profile/settings data | PARTIAL — fake client by default; `NEXT_PUBLIC_IDENTITY_PROFILE_MODE=live` switches to real Identity (work in progress on this branch) | [profile-client.ts](../../apps/web/src/lib/profile/profile-client.ts), [fake-identity-client.ts](../../apps/web/src/lib/api/fake-identity-client.ts) |
 | `services/gateway-auth` (:8080) | IMPLEMENTED | ForwardAuth `GET/HEAD /forward-auth`; `AUTH_MODE=fixture\|jwks` ([config.go](../../services/gateway-auth/internal/config/config.go)); unit tests only |
 | `services/identity` (:8081) | IMPLEMENTED | 30+ routes in [mux.go](../../services/identity/internal/adapters/inbound/http/mux.go); 7 migrations; unit + integration tests |
-| `services/community` (:8082) | PARTIAL — 4.1 #1–#10 + 4.2 #11–#24 + 4.3 #25–#32 IMPLEMENTED | 7 migrations (00007 IX-1–IX-4); JWT + Identity by-oidc; communities + membership/moderation/bans + roles/grants; channels/invites still PARTIAL |
+| `services/community` (:8082) | PARTIAL — 4.1 #1–#10 + 4.2 #11–#24 + 4.3 #25–#32 + 4.4 #33–#45 IMPLEMENTED | 7 migrations (00007 IX-1–IX-4); JWT + Identity by-oidc; communities + membership/moderation/bans + roles/grants + categories/channels tree/CRUD/move/archive/delete + permission-overrides; invites still PARTIAL |
 | `services/messaging` (:8083) | PARTIAL | 6 migrations (sequences, messages, idempotency, outbox); domain + models; health only |
 | `services/notification` (:8085) | PARTIAL | 4 migrations; domain + models; health only |
 | `services/subscription` (:8086) | PARTIAL | 6 migrations; domain + models; health only |

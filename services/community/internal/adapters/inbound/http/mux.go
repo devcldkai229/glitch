@@ -3,14 +3,21 @@ package httpapi
 import (
 	"net/http"
 
+	"github.com/devcldkai229/glitch/services/community/internal/application/archivecategory"
+	"github.com/devcldkai229/glitch/services/community/internal/application/archivechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/archivecommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/banhistory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/banmember"
+	"github.com/devcldkai229/glitch/services/community/internal/application/createcategory"
+	"github.com/devcldkai229/glitch/services/community/internal/application/createchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createcommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createrole"
+	"github.com/devcldkai229/glitch/services/community/internal/application/deletechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/deletecommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/deleteoverride"
 	"github.com/devcldkai229/glitch/services/community/internal/application/deleterole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/discovercommunities"
+	"github.com/devcldkai229/glitch/services/community/internal/application/getchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getcommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/grantrole"
@@ -18,18 +25,25 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/kickmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/leavecommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listbans"
+	"github.com/devcldkai229/glitch/services/community/internal/application/listchannels"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listjoinrequests"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listmembers"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listmycommunities"
+	"github.com/devcldkai229/glitch/services/community/internal/application/listoverrides"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listrolemembers"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listroles"
+	"github.com/devcldkai229/glitch/services/community/internal/application/movechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/mypermissions"
+	"github.com/devcldkai229/glitch/services/community/internal/application/patchcategory"
+	"github.com/devcldkai229/glitch/services/community/internal/application/patchchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchownnickname"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchrole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/previewcommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/putoverride"
 	"github.com/devcldkai229/glitch/services/community/internal/application/reorderroles"
 	"github.com/devcldkai229/glitch/services/community/internal/application/resolvejoinrequest"
+	"github.com/devcldkai229/glitch/services/community/internal/application/restorechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/restorecommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/revokerole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/slugavailability"
@@ -76,6 +90,20 @@ type Deps struct {
 	MyPermissions    *mypermissions.Handler
 	MyCommunities    *listmycommunities.Handler
 	UploadURL        *uploadurl.Handler
+	ListChannels     *listchannels.Handler
+	CreateCategory   *createcategory.Handler
+	PatchCategory    *patchcategory.Handler
+	ArchiveCategory  *archivecategory.Handler
+	CreateChannel    *createchannel.Handler
+	GetChannel       *getchannel.Handler
+	PatchChannel     *patchchannel.Handler
+	MoveChannel      *movechannel.Handler
+	ArchiveChannel   *archivechannel.Handler
+	RestoreChannel   *restorechannel.Handler
+	DeleteChannel    *deletechannel.Handler
+	ListOverrides    *listoverrides.Handler
+	PutOverride      *putoverride.Handler
+	DeleteOverride   *deleteoverride.Handler
 }
 
 // NewMux returns the HTTP handler for Community.
@@ -114,6 +142,20 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("POST /v1/communities/{id}/join-requests/{userId}/approve", authMW(http.HandlerFunc(handleResolveJoinRequest(deps.ResolveJoin, ports.ResolveJoinApprove))))
 	mux.Handle("POST /v1/communities/{id}/join-requests/{userId}/reject", authMW(http.HandlerFunc(handleResolveJoinRequest(deps.ResolveJoin, ports.ResolveJoinReject))))
 	mux.Handle("GET /v1/communities/{id}/me/permissions", authMW(http.HandlerFunc(handleMyPermissions(deps.MyPermissions))))
+	mux.Handle("GET /v1/communities/{id}/channels", authMW(http.HandlerFunc(handleListChannels(deps.ListChannels))))
+	mux.Handle("POST /v1/communities/{id}/channels", authMW(http.HandlerFunc(handleCreateChannel(deps.CreateChannel))))
+	mux.Handle("POST /v1/communities/{id}/categories", authMW(http.HandlerFunc(handleCreateCategory(deps.CreateCategory))))
+	mux.Handle("PATCH /v1/communities/{id}/categories/{catId}", authMW(http.HandlerFunc(handlePatchCategory(deps.PatchCategory))))
+	mux.Handle("DELETE /v1/communities/{id}/categories/{catId}", authMW(http.HandlerFunc(handleArchiveCategory(deps.ArchiveCategory))))
+	mux.Handle("POST /v1/channels/{channelId}/archive", authMW(http.HandlerFunc(handleArchiveChannel(deps.ArchiveChannel))))
+	mux.Handle("POST /v1/channels/{channelId}/restore", authMW(http.HandlerFunc(handleRestoreChannel(deps.RestoreChannel))))
+	mux.Handle("POST /v1/channels/{channelId}/move", authMW(http.HandlerFunc(handleMoveChannel(deps.MoveChannel))))
+	mux.Handle("GET /v1/channels/{channelId}/permission-overrides", authMW(http.HandlerFunc(handleListOverrides(deps.ListOverrides))))
+	mux.Handle("PUT /v1/channels/{channelId}/permission-overrides/{principalType}/{principalId}", authMW(http.HandlerFunc(handlePutOverride(deps.PutOverride))))
+	mux.Handle("DELETE /v1/channels/{channelId}/permission-overrides/{principalType}/{principalId}", authMW(http.HandlerFunc(handleDeleteOverride(deps.DeleteOverride))))
+	mux.Handle("GET /v1/channels/{channelId}", authMW(http.HandlerFunc(handleGetChannel(deps.GetChannel))))
+	mux.Handle("PATCH /v1/channels/{channelId}", authMW(http.HandlerFunc(handlePatchChannel(deps.PatchChannel))))
+	mux.Handle("DELETE /v1/channels/{channelId}", authMW(http.HandlerFunc(handleDeleteChannel(deps.DeleteChannel))))
 	mux.Handle("DELETE /v1/communities/{id}", authMW(http.HandlerFunc(handleDeleteCommunity(deps.Delete))))
 	mux.Handle("GET /v1/communities/{idOrSlug}", authMW(http.HandlerFunc(handleGetCommunity(deps.Get))))
 	mux.Handle("PATCH /v1/communities/{id}", authMW(http.HandlerFunc(handlePatchCommunity(deps.Patch))))

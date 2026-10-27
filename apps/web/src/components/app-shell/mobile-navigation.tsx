@@ -12,7 +12,6 @@ import { usePathname } from "next/navigation";
 
 import { useShell } from "@/components/app-shell/shell-context";
 import { UserMenu } from "@/components/app-shell/user-menu";
-import { Button } from "@/components/ui/button";
 import {
   Sheet,
   SheetContent,
@@ -21,6 +20,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { CommunityBrandBadge } from "@/components/home/community-brand-badge";
+import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useFeedUiStore } from "@/stores/feed-ui-store";
 import { useUiStore } from "@/stores/ui-store";
@@ -33,7 +33,10 @@ export function MobileNavigation() {
   );
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
-  const isHome = pathname === "/app" || pathname.startsWith("/app/");
+  const isHome = pathname === "/app";
+  const isDiscover =
+    pathname === "/app/discover/communities" ||
+    pathname.startsWith("/app/discover/");
 
   return (
     <>
@@ -52,19 +55,17 @@ export function MobileNavigation() {
           <Home className="size-5" aria-hidden />
           Home
         </Link>
-        <button
-          type="button"
-          className="flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] text-glitch-muted"
-          onClick={() =>
-            showNotice(
-              "Discover coming soon",
-              "Community discovery will live here.",
-            )
-          }
+        <Link
+          href="/app/discover/communities"
+          className={cn(
+            "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px]",
+            isDiscover ? "text-glitch-accent" : "text-glitch-muted",
+          )}
+          aria-current={isDiscover ? "page" : undefined}
         >
           <Compass className="size-5" aria-hidden />
           Discover
-        </button>
+        </Link>
         <button
           type="button"
           className="flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] text-glitch-muted"
@@ -102,20 +103,16 @@ export function MobileNavigation() {
           <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
             <div className="flex items-center justify-between gap-2">
               <UserMenu user={dataset.user} />
-              <Button
-                variant="outline"
-                size="icon"
+              <Link
+                href="/app/discover/create"
                 aria-label="Create community"
-                onClick={() => {
-                  setSidebarOpen(false);
-                  showNotice(
-                    "Create community coming soon",
-                    "Community creation is not available in this preview.",
-                  );
-                }}
+                className={cn(
+                  buttonVariants({ variant: "outline", size: "icon" }),
+                )}
+                onClick={() => setSidebarOpen(false)}
               >
                 <Plus className="size-4" />
-              </Button>
+              </Link>
             </div>
             {dataset.communities.length > 0 ? (
               <ul className="flex flex-col gap-1" aria-label="Your communities">

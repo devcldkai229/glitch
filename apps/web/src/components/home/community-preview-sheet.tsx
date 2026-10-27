@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import {
   Sheet,
   SheetContent,
@@ -7,11 +9,19 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
+import { COMMUNITY_WORLDS } from "@/data/community/fixtures";
 import { communityById } from "@/data/home/home-fixtures";
 import type { HomeDataset } from "@/data/home/types";
+import { cn } from "@/lib/utils";
 import { useFeedUiStore } from "@/stores/feed-ui-store";
 import { useShell } from "@/components/app-shell/shell-context";
+
+/** Soft bridge: Home cover → CE01 world when the same topic art is used. */
+function ce01SlugForCover(coverImage?: string): string | undefined {
+  if (!coverImage) return undefined;
+  return COMMUNITY_WORLDS.find((w) => w.coverImage === coverImage)?.slug;
+}
 
 export function CommunityPreviewSheet({
   dataset,
@@ -22,6 +32,7 @@ export function CommunityPreviewSheet({
   const setId = useFeedUiStore((s) => s.setCommunityPreviewId);
   const { showNotice } = useShell();
   const community = id ? communityById(dataset, id) : undefined;
+  const ce01Slug = ce01SlugForCover(community?.coverImage);
 
   return (
     <Sheet
@@ -69,24 +80,39 @@ export function CommunityPreviewSheet({
               created.
             </p>
           ) : null}
-          <Button
-            className="mt-auto"
-            variant={community?.isJoined ? "outline" : "default"}
-            onClick={() =>
-              showNotice(
-                community?.isJoined
-                  ? "Open community coming soon"
-                  : "Join not available yet",
-                community?.isJoined
-                  ? "Community workspace routes ship later."
-                  : "This preview does not create real memberships.",
-              )
-            }
-          >
-            {community?.isJoined
-              ? "Open community (soon)"
-              : "Explore community →"}
-          </Button>
+          {ce01Slug ? (
+            <Link
+              href={`/app/communities/${ce01Slug}`}
+              className={cn(buttonVariants(), "mt-auto")}
+              onClick={() => setId(null)}
+            >
+              {community?.isJoined ? "Open community" : "Explore community →"}
+            </Link>
+          ) : (
+            <button
+              type="button"
+              className={cn(
+                buttonVariants({
+                  variant: community?.isJoined ? "outline" : "default",
+                }),
+                "mt-auto",
+              )}
+              onClick={() =>
+                showNotice(
+                  community?.isJoined
+                    ? "Open community coming soon"
+                    : "Join not available yet",
+                  community?.isJoined
+                    ? "Community workspace routes ship later."
+                    : "This preview does not create real memberships.",
+                )
+              }
+            >
+              {community?.isJoined
+                ? "Open community (soon)"
+                : "Explore community →"}
+            </button>
+          )}
         </div>
       </SheetContent>
     </Sheet>

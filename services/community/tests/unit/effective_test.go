@@ -92,6 +92,24 @@ func TestEvaluateEffective(t *testing.T) {
 		}
 	})
 
+	t.Run("archived_strips_write", func(t *testing.T) {
+		chID := uuid.Must(uuid.NewV7())
+		in := base()
+		in.Channel = &role.ChannelEval{
+			ID: chID, CommunityID: cid, Visibility: "INHERIT", State: "ARCHIVED", ChannelType: "TEXT",
+		}
+		bits, ok := role.EvaluateEffective(in)
+		if !ok {
+			t.Fatal("archived should still allow view")
+		}
+		if !bits.Has(role.BitViewChannel) || !bits.Has(role.BitReadHistory) {
+			t.Fatal("view/read should remain")
+		}
+		if bits.Has(role.BitSendMessages) || bits.Has(role.BitAddReactions) || bits.Has(role.BitManageMessages) {
+			t.Fatal("archived should strip write bits")
+		}
+	})
+
 	t.Run("announcement_strips_base_send", func(t *testing.T) {
 		chID := uuid.Must(uuid.NewV7())
 		in := base()

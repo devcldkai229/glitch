@@ -30,5 +30,14 @@ const MaxOwnedCommunities = 200
 // MaxRolesPerCommunity is D9 hard cap (plan §3).
 const MaxRolesPerCommunity = 250
 
+// MaxCategoriesPerCommunity is D9 hard cap (plan §4.4).
+const MaxCategoriesPerCommunity = 50
+
+// MaxChannelsPerCommunity is D9 hard cap (plan §4.4).
+const MaxChannelsPerCommunity = 500
+
+// MaxOverridesPerChannel is D9 hard cap (plan §4.4).
+const MaxOverridesPerChannel = 100
+
 // DeleteReauthWindow is the max age of auth_time for DELETE (#10).
 const DeleteReauthWindow = 5 * time.Minute

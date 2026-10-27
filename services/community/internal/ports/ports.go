@@ -123,9 +123,10 @@ type CategoryRow struct {
 	ID       uuid.UUID
 	Name     string
 	Position float64
+	Version  int64
 }
 
-// ChannelRow is a non-DELETED channel for tree preview.
+// ChannelRow is a non-DELETED channel for tree preview / member tree.
 type ChannelRow struct {
 	ID                uuid.UUID
 	CategoryID        *uuid.UUID
@@ -136,7 +137,11 @@ type ChannelRow struct {
 	Topic             *string
 	Position          float64
 	NSFW              bool
+	State             string
 	PermissionVersion int64
+	Version           int64
+	SlowmodeSeconds   *int
+	RetentionDays     *int
 }
 
 // ChannelOverrideRow is a ROLE principal override (guest: @everyone only).
@@ -144,6 +149,189 @@ type ChannelOverrideRow struct {
 	ChannelID uuid.UUID
 	Allow     role.PermissionSet
 	Deny      role.PermissionSet
+}
+
+// TreeOverrideRow is a channel override for member tree EvaluateEffective (§5.9).
+type TreeOverrideRow struct {
+	ChannelID     uuid.UUID
+	PrincipalType string
+	PrincipalID   uuid.UUID
+	Allow         role.PermissionSet
+	Deny          role.PermissionSet
+}
+
+// ChannelTreeData is the §5.9 batch result for member channel tree (#33).
+type ChannelTreeData struct {
+	OwnerUserID    uuid.UUID
+	CommunityState string
+	PolicyVersion  int64
+	RolesVersion   int64
+	MembershipID   uuid.UUID
+	MemberStatus   string
+	BannedUntil    *time.Time
+	MutedUntil     *time.Time
+	Roles          []role.EvalRole
+	Categories     []CategoryRow
+	Channels       []ChannelRow
+	Overrides      []TreeOverrideRow
+	Found          bool // false when community missing
+}
+
+// CreateCategoryInput inserts an ACTIVE category at end of list.
+type CreateCategoryInput struct {
+	CommunityID uuid.UUID
+	CategoryID  uuid.UUID
+	Name        string
+	ActorUserID uuid.UUID
+	AuditID     uuid.UUID
+	OutboxID    uuid.UUID
+	Now         time.Time
+}
+
+// PatchCategoryInput renames and/or moves a category (§5.10).
+type PatchCategoryInput struct {
+	CommunityID     uuid.UUID
+	CategoryID      uuid.UUID
+	ExpectedVersion int64
+	Name            *string
+	BeforeID        *uuid.UUID
+	AfterID         *uuid.UUID
+	ActorUserID     uuid.UUID
+	AuditID         uuid.UUID
+	OutboxID        uuid.UUID
+	Now             time.Time
+}
+
+// ArchiveCategoryInput soft-archives a category (#36).
+type ArchiveCategoryInput struct {
+	CommunityID uuid.UUID
+	CategoryID  uuid.UUID
+	ActorUserID uuid.UUID
+	AuditID     uuid.UUID
+	OutboxID    uuid.UUID
+	Now         time.Time
+}
+
+// CreateChannelInput creates a live channel (#37).
+type CreateChannelInput struct {
+	CommunityID     uuid.UUID
+	ChannelID       uuid.UUID
+	CategoryID      *uuid.UUID
+	Name            string
+	Slug            string
+	ChannelType     string
+	Visibility      string
+	Topic           *string
+	NSFW            bool
+	SlowmodeSeconds *int
+	ActorUserID     uuid.UUID
+	AuditID         uuid.UUID
+	OutboxID        uuid.UUID
+	Now             time.Time
+}
+
+// PatchChannelInput updates mutable channel fields (#39).
+type PatchChannelInput struct {
+	ChannelID       uuid.UUID
+	ExpectedVersion int64
+	Name            *string
+	Topic           *string
+	ClearTopic      bool
+	SlowmodeSeconds *int
+	ClearSlowmode   bool
+	NSFW            *bool
+	Visibility      *string
+	RetentionDays   *int
+	ClearRetention  bool
+	ActorUserID     uuid.UUID
+	AuditID         uuid.UUID
+	OutboxID        uuid.UUID
+	OutboxPermID    uuid.UUID // used when visibility changes
+	Now             time.Time
+}
+
+// MoveChannelInput relocates a channel (§5.10 / #40).
+type MoveChannelInput struct {
+	ChannelID       uuid.UUID
+	ExpectedVersion int64
+	CategoryID      *uuid.UUID // nil pointer = leave; explicit null via ClearCategory
+	SetCategory     bool
+	ClearCategory   bool
+	BeforeID        *uuid.UUID
+	AfterID         *uuid.UUID
+	ActorUserID     uuid.UUID
+	AuditID         uuid.UUID
+	OutboxID        uuid.UUID
+	Now             time.Time
+}
+
+// ChannelDetail is a full channel row for GET/PATCH responses.
+type ChannelDetail struct {
+	ID                uuid.UUID
+	CommunityID       uuid.UUID
+	CategoryID        *uuid.UUID
+	Name              string
+	Slug              string
+	ChannelType       string
+	Visibility        string
+	Topic             *string
+	Position          float64
+	SlowmodeSeconds   *int
+	NSFW              bool
+	RetentionDays     *int
+	PermissionVersion int64
+	State             string
+	Version           int64
+	UpdatedAt         time.Time
+}
+
+// ChannelLifecycleInput drives archive / restore / soft-delete (#41–#42).
+type ChannelLifecycleInput struct {
+	ChannelID       uuid.UUID
+	ExpectedVersion int64
+	ActorUserID     uuid.UUID
+	AuditID         uuid.UUID
+	OutboxID        uuid.UUID
+	Now             time.Time
+}
+
+// ChannelOverrideRowDetail is one permission override for list/upsert responses.
+type ChannelOverrideRowDetail struct {
+	ID            uuid.UUID
+	ChannelID     uuid.UUID
+	CommunityID   uuid.UUID
+	PrincipalType string
+	PrincipalID   uuid.UUID
+	AllowBits     role.PermissionSet
+	DenyBits      role.PermissionSet
+	Priority      int16
+	Version       int64
+	UpdatedAt     time.Time
+}
+
+// UpsertChannelOverrideInput drives #44.
+type UpsertChannelOverrideInput struct {
+	ChannelID     uuid.UUID
+	OverrideID    uuid.UUID // used on insert
+	PrincipalType string
+	PrincipalID   uuid.UUID
+	AllowBits     role.PermissionSet
+	DenyBits      role.PermissionSet
+	ActorUserID   uuid.UUID
+	AuditID       uuid.UUID
+	OutboxID      uuid.UUID
+	Now           time.Time
+}
+
+// DeleteChannelOverrideInput drives #45.
+type DeleteChannelOverrideInput struct {
+	ChannelID     uuid.UUID
+	PrincipalType string
+	PrincipalID   uuid.UUID
+	ActorUserID   uuid.UUID
+	AuditID       uuid.UUID
+	OutboxID      uuid.UUID
+	Now           time.Time
 }
 
 // PreviewData is the raw batch result for guest preview (#8).
@@ -522,4 +710,20 @@ type CommunityRepository interface {
 	GrantRole(ctx context.Context, in GrantRoleInput) (created bool, err error)
 	RevokeRole(ctx context.Context, in RevokeRoleInput) error
 	ListRoleMembers(ctx context.Context, communityID, roleID uuid.UUID, cursorMembershipID *uuid.UUID, limit int) ([]RoleMemberRow, error)
+	LoadChannelTree(ctx context.Context, communityID, userID uuid.UUID) (ChannelTreeData, error)
+	CreateCategory(ctx context.Context, in CreateCategoryInput) (CategoryRow, error)
+	PatchCategory(ctx context.Context, in PatchCategoryInput) (CategoryRow, error)
+	ArchiveCategory(ctx context.Context, in ArchiveCategoryInput) (alreadyArchived bool, err error)
+	CreateChannel(ctx context.Context, in CreateChannelInput) (ChannelDetail, error)
+	GetChannelDetail(ctx context.Context, channelID uuid.UUID) (ChannelDetail, error)
+	// LookupChannelMeta returns community_id/state/version including DELETED rows (#42 idempotent).
+	LookupChannelMeta(ctx context.Context, channelID uuid.UUID) (communityID uuid.UUID, state string, version int64, err error)
+	PatchChannel(ctx context.Context, in PatchChannelInput) (ChannelDetail, error)
+	MoveChannel(ctx context.Context, in MoveChannelInput) (ChannelDetail, error)
+	ArchiveChannel(ctx context.Context, in ChannelLifecycleInput) (alreadyArchived bool, detail ChannelDetail, err error)
+	RestoreChannel(ctx context.Context, in ChannelLifecycleInput) (ChannelDetail, error)
+	SoftDeleteChannel(ctx context.Context, in ChannelLifecycleInput) (alreadyDeleted bool, err error)
+	ListChannelOverrides(ctx context.Context, channelID uuid.UUID) ([]ChannelOverrideRowDetail, error)
+	UpsertChannelOverride(ctx context.Context, in UpsertChannelOverrideInput) (ChannelOverrideRowDetail, error)
+	DeleteChannelOverride(ctx context.Context, in DeleteChannelOverrideInput) error
 }

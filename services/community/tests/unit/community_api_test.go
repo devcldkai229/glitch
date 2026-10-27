@@ -223,6 +223,12 @@ type memRepo struct {
 	banRecords     []memBanRecord
 	roleRows       map[uuid.UUID][]ports.RoleRow // community → roles
 	grants         map[string]memGrant           // community|user|role → grant
+	categories     map[uuid.UUID][]ports.CategoryRow
+	catState       map[uuid.UUID]string // category id → state
+	channels       map[uuid.UUID]ports.ChannelDetail
+	channelSlugs   map[string]uuid.UUID // community|slug → channel id
+	treeOverrides  map[uuid.UUID][]ports.TreeOverrideRow
+	overrides      map[string]ports.ChannelOverrideRowDetail // channel|type|principal
 }
 
 type memBanRecord struct {
@@ -256,6 +262,12 @@ func newMemRepo() *memRepo {
 		banRecords:     nil,
 		roleRows:       map[uuid.UUID][]ports.RoleRow{},
 		grants:         map[string]memGrant{},
+		categories:     map[uuid.UUID][]ports.CategoryRow{},
+		catState:       map[uuid.UUID]string{},
+		channels:       map[uuid.UUID]ports.ChannelDetail{},
+		channelSlugs:   map[string]uuid.UUID{},
+		treeOverrides:  map[uuid.UUID][]ports.TreeOverrideRow{},
+		overrides:      map[string]ports.ChannelOverrideRowDetail{},
 	}
 }
 
@@ -294,13 +306,25 @@ func (m *memRepo) CreateCommunity(_ context.Context, in ports.CreateCommunityInp
 		ID: in.ID, Slug: in.Slug, Name: in.Name, MemberCount: 1, JoinedAt: in.Now,
 	})
 	m.ownedCount[in.OwnerUserID]++
+	m.categories[in.ID] = []ports.CategoryRow{{ID: in.CategoryID, Name: "Chung", Position: 1024, Version: 1}}
+	m.catState[in.CategoryID] = "ACTIVE"
+	m.channels[in.GeneralID] = ports.ChannelDetail{
+		ID: in.GeneralID, CommunityID: in.ID, CategoryID: &in.CategoryID, Name: "general", Slug: "general",
+		ChannelType: "TEXT", Visibility: "INHERIT", Position: 1024, State: "ACTIVE", PermissionVersion: 1, Version: 1, UpdatedAt: in.Now,
+	}
+	m.channels[in.AnnouncementsID] = ports.ChannelDetail{
+		ID: in.AnnouncementsID, CommunityID: in.ID, CategoryID: &in.CategoryID, Name: "announcements", Slug: "announcements",
+		ChannelType: "ANNOUNCEMENT", Visibility: "INHERIT", Position: 2048, State: "ACTIVE", PermissionVersion: 1, Version: 1, UpdatedAt: in.Now,
+	}
+	m.channelSlugs[in.ID.String()+"|general"] = in.GeneralID
+	m.channelSlugs[in.ID.String()+"|announcements"] = in.AnnouncementsID
 	m.previews[in.ID] = ports.PreviewData{
 		Header:     h,
 		Everyone:   ports.EveryoneRole{ID: in.RoleID, Allow: in.EveryoneAllow},
-		Categories: []ports.CategoryRow{{ID: in.CategoryID, Name: "Chung", Position: 1024}},
+		Categories: []ports.CategoryRow{{ID: in.CategoryID, Name: "Chung", Position: 1024, Version: 1}},
 		Channels: []ports.ChannelRow{
-			{ID: in.GeneralID, CategoryID: &in.CategoryID, Name: "general", Slug: "general", ChannelType: "TEXT", Visibility: "INHERIT", Position: 1024},
-			{ID: in.AnnouncementsID, CategoryID: &in.CategoryID, Name: "announcements", Slug: "announcements", ChannelType: "ANNOUNCEMENT", Visibility: "INHERIT", Position: 2048},
+			{ID: in.GeneralID, CategoryID: &in.CategoryID, Name: "general", Slug: "general", ChannelType: "TEXT", Visibility: "INHERIT", Position: 1024, State: "ACTIVE"},
+			{ID: in.AnnouncementsID, CategoryID: &in.CategoryID, Name: "announcements", Slug: "announcements", ChannelType: "ANNOUNCEMENT", Visibility: "INHERIT", Position: 2048, State: "ACTIVE"},
 		},
 	}
 	return ports.CreateCommunityResult{
@@ -527,14 +551,17 @@ func (m *memRepo) LoadAuthzSnapshot(_ context.Context, communityID, userID uuid.
 		CommunityState: h.State, PolicyVersion: h.PolicyVersion, Roles: m.evalRoles[communityID], Found: true,
 	}
 	if channelID != nil {
-		if p, ok := m.previews[communityID]; ok {
-			for _, ch := range p.Channels {
-				if ch.ID == *channelID {
-					snap.Channel = &role.ChannelEval{
-						ID: ch.ID, CommunityID: communityID, Visibility: ch.Visibility,
-						State: "ACTIVE", ChannelType: ch.ChannelType, PermissionVersion: ch.PermissionVersion,
-					}
-					break
+		if ch, ok := m.channels[*channelID]; ok && ch.CommunityID == communityID && ch.State != "DELETED" {
+			snap.Channel = &role.ChannelEval{
+				ID: ch.ID, CommunityID: communityID, Visibility: ch.Visibility,
+				State: ch.State, ChannelType: ch.ChannelType, PermissionVersion: ch.PermissionVersion,
+			}
+			for _, o := range m.treeOverrides[communityID] {
+				if o.ChannelID == *channelID {
+					snap.Overrides = append(snap.Overrides, role.ChannelOverride{
+						PrincipalType: o.PrincipalType, PrincipalID: o.PrincipalID,
+						Allow: o.Allow, Deny: o.Deny,
+					})
 				}
 			}
 		}
@@ -1017,6 +1044,412 @@ func (m *memRepo) ListRoleMembers(_ context.Context, communityID, roleID uuid.UU
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+func (m *memRepo) LoadChannelTree(_ context.Context, communityID, userID uuid.UUID) (ports.ChannelTreeData, error) {
+	h, ok := m.headers[communityID]
+	if !ok {
+		return ports.ChannelTreeData{}, nil
+	}
+	mem := m.memberships[communityID.String()+"|"+userID.String()]
+	out := ports.ChannelTreeData{
+		OwnerUserID: h.OwnerUserID, CommunityState: h.State, PolicyVersion: h.PolicyVersion,
+		RolesVersion: 1, MembershipID: mem.ID, MemberStatus: mem.Status,
+		Roles: m.evalRoles[communityID], Categories: append([]ports.CategoryRow{}, m.categories[communityID]...),
+		Overrides: m.treeOverrides[communityID], Found: true,
+	}
+	for _, ch := range m.channels {
+		if ch.CommunityID != communityID || ch.State == "DELETED" {
+			continue
+		}
+		out.Channels = append(out.Channels, ports.ChannelRow{
+			ID: ch.ID, CategoryID: ch.CategoryID, Name: ch.Name, Slug: ch.Slug,
+			ChannelType: ch.ChannelType, Visibility: ch.Visibility, Topic: ch.Topic,
+			Position: ch.Position, NSFW: ch.NSFW, State: ch.State,
+			PermissionVersion: ch.PermissionVersion, Version: ch.Version,
+		})
+	}
+	return out, nil
+}
+
+func (m *memRepo) CreateCategory(_ context.Context, in ports.CreateCategoryInput) (ports.CategoryRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cats := m.categories[in.CommunityID]
+	if len(cats) >= apperrors.MaxCategoriesPerCommunity {
+		return ports.CategoryRow{}, postgres.ErrQuotaExceeded
+	}
+	pos := 1024.0
+	for _, c := range cats {
+		if c.Position >= pos {
+			pos = c.Position + 1024
+		}
+	}
+	row := ports.CategoryRow{ID: in.CategoryID, Name: in.Name, Position: pos, Version: 1}
+	m.categories[in.CommunityID] = append(cats, row)
+	m.catState[in.CategoryID] = "ACTIVE"
+	h := m.headers[in.CommunityID]
+	h.PolicyVersion++
+	m.headers[in.CommunityID] = h
+	return row, nil
+}
+
+func (m *memRepo) PatchCategory(_ context.Context, in ports.PatchCategoryInput) (ports.CategoryRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cats := m.categories[in.CommunityID]
+	for i, c := range cats {
+		if c.ID != in.CategoryID {
+			continue
+		}
+		if c.Version != in.ExpectedVersion {
+			return ports.CategoryRow{}, postgres.ErrVersionConflict
+		}
+		if in.Name != nil {
+			c.Name = *in.Name
+		}
+		if in.BeforeID != nil || in.AfterID != nil {
+			c.Position += 0.5
+		}
+		c.Version++
+		cats[i] = c
+		m.categories[in.CommunityID] = cats
+		h := m.headers[in.CommunityID]
+		h.PolicyVersion++
+		m.headers[in.CommunityID] = h
+		return c, nil
+	}
+	return ports.CategoryRow{}, postgres.ErrNotFound
+}
+
+func (m *memRepo) ArchiveCategory(_ context.Context, in ports.ArchiveCategoryInput) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.catState[in.CategoryID]
+	if st == "ARCHIVED" || st == "DELETED" {
+		return true, nil
+	}
+	if st != "ACTIVE" {
+		return false, postgres.ErrNotFound
+	}
+	m.catState[in.CategoryID] = "ARCHIVED"
+	cats := m.categories[in.CommunityID]
+	kept := cats[:0]
+	for _, c := range cats {
+		if c.ID != in.CategoryID {
+			kept = append(kept, c)
+		}
+	}
+	m.categories[in.CommunityID] = kept
+	for id, ch := range m.channels {
+		if ch.CommunityID == in.CommunityID && ch.CategoryID != nil && *ch.CategoryID == in.CategoryID {
+			ch.CategoryID = nil
+			m.channels[id] = ch
+		}
+	}
+	h := m.headers[in.CommunityID]
+	h.PolicyVersion++
+	m.headers[in.CommunityID] = h
+	return false, nil
+}
+
+func (m *memRepo) CreateChannel(_ context.Context, in ports.CreateChannelInput) (ports.ChannelDetail, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := in.CommunityID.String() + "|" + in.Slug
+	if _, ok := m.channelSlugs[key]; ok {
+		return ports.ChannelDetail{}, postgres.ErrSlugTaken
+	}
+	n := 0
+	for _, ch := range m.channels {
+		if ch.CommunityID == in.CommunityID && ch.State != "DELETED" {
+			n++
+		}
+	}
+	if n >= apperrors.MaxChannelsPerCommunity {
+		return ports.ChannelDetail{}, postgres.ErrQuotaExceeded
+	}
+	pos := 1024.0
+	for _, ch := range m.channels {
+		sameCat := (in.CategoryID == nil && ch.CategoryID == nil) ||
+			(in.CategoryID != nil && ch.CategoryID != nil && *in.CategoryID == *ch.CategoryID)
+		if ch.CommunityID == in.CommunityID && sameCat && ch.Position >= pos {
+			pos = ch.Position + 1024
+		}
+	}
+	d := ports.ChannelDetail{
+		ID: in.ChannelID, CommunityID: in.CommunityID, CategoryID: in.CategoryID,
+		Name: in.Name, Slug: in.Slug, ChannelType: in.ChannelType, Visibility: in.Visibility,
+		Topic: in.Topic, Position: pos, SlowmodeSeconds: in.SlowmodeSeconds, NSFW: in.NSFW,
+		PermissionVersion: 1, State: "ACTIVE", Version: 1, UpdatedAt: in.Now,
+	}
+	m.channels[in.ChannelID] = d
+	m.channelSlugs[key] = in.ChannelID
+	h := m.headers[in.CommunityID]
+	h.PolicyVersion++
+	m.headers[in.CommunityID] = h
+	return d, nil
+}
+
+func (m *memRepo) GetChannelDetail(_ context.Context, channelID uuid.UUID) (ports.ChannelDetail, error) {
+	ch, ok := m.channels[channelID]
+	if !ok || ch.State == "DELETED" {
+		return ports.ChannelDetail{}, postgres.ErrNotFound
+	}
+	return ch, nil
+}
+
+func (m *memRepo) PatchChannel(_ context.Context, in ports.PatchChannelInput) (ports.ChannelDetail, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ch, ok := m.channels[in.ChannelID]
+	if !ok || ch.State == "DELETED" {
+		return ports.ChannelDetail{}, postgres.ErrNotFound
+	}
+	if ch.Version != in.ExpectedVersion {
+		return ports.ChannelDetail{}, postgres.ErrVersionConflict
+	}
+	if in.Name != nil {
+		ch.Name = *in.Name
+	}
+	if in.ClearTopic {
+		ch.Topic = nil
+	} else if in.Topic != nil {
+		ch.Topic = in.Topic
+	}
+	if in.ClearSlowmode {
+		ch.SlowmodeSeconds = nil
+	} else if in.SlowmodeSeconds != nil {
+		ch.SlowmodeSeconds = in.SlowmodeSeconds
+	}
+	if in.NSFW != nil {
+		ch.NSFW = *in.NSFW
+	}
+	if in.Visibility != nil && *in.Visibility != ch.Visibility {
+		ch.Visibility = *in.Visibility
+		ch.PermissionVersion++
+	}
+	if in.ClearRetention {
+		ch.RetentionDays = nil
+	} else if in.RetentionDays != nil {
+		ch.RetentionDays = in.RetentionDays
+	}
+	ch.Version++
+	ch.UpdatedAt = in.Now
+	m.channels[in.ChannelID] = ch
+	h := m.headers[ch.CommunityID]
+	h.PolicyVersion++
+	m.headers[ch.CommunityID] = h
+	return ch, nil
+}
+
+func (m *memRepo) MoveChannel(_ context.Context, in ports.MoveChannelInput) (ports.ChannelDetail, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ch, ok := m.channels[in.ChannelID]
+	if !ok || ch.State == "DELETED" {
+		return ports.ChannelDetail{}, postgres.ErrNotFound
+	}
+	if ch.Version != in.ExpectedVersion {
+		return ports.ChannelDetail{}, postgres.ErrVersionConflict
+	}
+	if in.ClearCategory {
+		ch.CategoryID = nil
+	} else if in.SetCategory {
+		ch.CategoryID = in.CategoryID
+	}
+	if in.BeforeID != nil || in.AfterID != nil {
+		ch.Position += 0.5
+	}
+	ch.Version++
+	ch.UpdatedAt = in.Now
+	m.channels[in.ChannelID] = ch
+	h := m.headers[ch.CommunityID]
+	h.PolicyVersion++
+	m.headers[ch.CommunityID] = h
+	return ch, nil
+}
+
+func (m *memRepo) LookupChannelMeta(_ context.Context, channelID uuid.UUID) (uuid.UUID, string, int64, error) {
+	ch, ok := m.channels[channelID]
+	if !ok {
+		return uuid.Nil, "", 0, postgres.ErrNotFound
+	}
+	return ch.CommunityID, ch.State, ch.Version, nil
+}
+
+func (m *memRepo) ArchiveChannel(_ context.Context, in ports.ChannelLifecycleInput) (bool, ports.ChannelDetail, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ch, ok := m.channels[in.ChannelID]
+	if !ok || ch.State == "DELETED" {
+		return false, ports.ChannelDetail{}, postgres.ErrNotFound
+	}
+	if ch.State == "ARCHIVED" {
+		return true, ch, nil
+	}
+	if ch.Version != in.ExpectedVersion {
+		return false, ports.ChannelDetail{}, postgres.ErrVersionConflict
+	}
+	ch.State = "ARCHIVED"
+	ch.Version++
+	ch.UpdatedAt = in.Now
+	m.channels[in.ChannelID] = ch
+	h := m.headers[ch.CommunityID]
+	h.PolicyVersion++
+	m.headers[ch.CommunityID] = h
+	return false, ch, nil
+}
+
+func (m *memRepo) RestoreChannel(_ context.Context, in ports.ChannelLifecycleInput) (ports.ChannelDetail, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ch, ok := m.channels[in.ChannelID]
+	if !ok || ch.State == "DELETED" {
+		return ports.ChannelDetail{}, postgres.ErrNotFound
+	}
+	if ch.State != "ARCHIVED" {
+		return ports.ChannelDetail{}, postgres.ErrInvalidState
+	}
+	if ch.Version != in.ExpectedVersion {
+		return ports.ChannelDetail{}, postgres.ErrVersionConflict
+	}
+	ch.State = "ACTIVE"
+	ch.Version++
+	ch.UpdatedAt = in.Now
+	m.channels[in.ChannelID] = ch
+	h := m.headers[ch.CommunityID]
+	h.PolicyVersion++
+	m.headers[ch.CommunityID] = h
+	return ch, nil
+}
+
+func (m *memRepo) SoftDeleteChannel(_ context.Context, in ports.ChannelLifecycleInput) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ch, ok := m.channels[in.ChannelID]
+	if !ok {
+		return false, postgres.ErrNotFound
+	}
+	if ch.State == "DELETED" {
+		return true, nil
+	}
+	if ch.Version != in.ExpectedVersion {
+		return false, postgres.ErrVersionConflict
+	}
+	delete(m.channelSlugs, ch.CommunityID.String()+"|"+ch.Slug)
+	ch.State = "DELETED"
+	ch.Version++
+	ch.UpdatedAt = in.Now
+	m.channels[in.ChannelID] = ch
+	h := m.headers[ch.CommunityID]
+	h.PolicyVersion++
+	m.headers[ch.CommunityID] = h
+	return false, nil
+}
+
+func overrideKey(channelID uuid.UUID, pt string, principalID uuid.UUID) string {
+	return channelID.String() + "|" + pt + "|" + principalID.String()
+}
+
+func (m *memRepo) ListChannelOverrides(_ context.Context, channelID uuid.UUID) ([]ports.ChannelOverrideRowDetail, error) {
+	ch, ok := m.channels[channelID]
+	if !ok || ch.State == "DELETED" {
+		return nil, postgres.ErrNotFound
+	}
+	out := make([]ports.ChannelOverrideRowDetail, 0)
+	prefix := channelID.String() + "|"
+	for k, o := range m.overrides {
+		if len(k) >= len(prefix) && k[:len(prefix)] == prefix {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+func (m *memRepo) UpsertChannelOverride(_ context.Context, in ports.UpsertChannelOverrideInput) (ports.ChannelOverrideRowDetail, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ch, ok := m.channels[in.ChannelID]
+	if !ok || ch.State == "DELETED" {
+		return ports.ChannelOverrideRowDetail{}, postgres.ErrNotFound
+	}
+	key := overrideKey(in.ChannelID, in.PrincipalType, in.PrincipalID)
+	_, exists := m.overrides[key]
+	if !exists {
+		n := 0
+		prefix := in.ChannelID.String() + "|"
+		for k := range m.overrides {
+			if len(k) >= len(prefix) && k[:len(prefix)] == prefix {
+				n++
+			}
+		}
+		if n >= apperrors.MaxOverridesPerChannel {
+			return ports.ChannelOverrideRowDetail{}, postgres.ErrQuotaExceeded
+		}
+	}
+	if in.PrincipalType == "ROLE" {
+		found := false
+		for _, r := range m.roleRows[ch.CommunityID] {
+			if r.ID == in.PrincipalID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return ports.ChannelOverrideRowDetail{}, postgres.ErrNotFound
+		}
+	}
+	if in.PrincipalType == "MEMBER" {
+		found := false
+		for _, mem := range m.memberships {
+			if mem.ID == in.PrincipalID && mem.Status == "ACTIVE" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return ports.ChannelOverrideRowDetail{}, postgres.ErrNotFound
+		}
+	}
+	row := ports.ChannelOverrideRowDetail{
+		ID: in.OverrideID, ChannelID: in.ChannelID, CommunityID: ch.CommunityID,
+		PrincipalType: in.PrincipalType, PrincipalID: in.PrincipalID,
+		AllowBits: in.AllowBits, DenyBits: in.DenyBits, Version: 1, UpdatedAt: in.Now,
+	}
+	if old, ok := m.overrides[key]; ok {
+		row.ID = old.ID
+		row.Version = old.Version + 1
+	}
+	m.overrides[key] = row
+	ch.PermissionVersion++
+	ch.Version++
+	m.channels[in.ChannelID] = ch
+	h := m.headers[ch.CommunityID]
+	h.PolicyVersion++
+	m.headers[ch.CommunityID] = h
+	return row, nil
+}
+
+func (m *memRepo) DeleteChannelOverride(_ context.Context, in ports.DeleteChannelOverrideInput) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ch, ok := m.channels[in.ChannelID]
+	if !ok || ch.State == "DELETED" {
+		return postgres.ErrNotFound
+	}
+	key := overrideKey(in.ChannelID, in.PrincipalType, in.PrincipalID)
+	if _, ok := m.overrides[key]; !ok {
+		return postgres.ErrNotFound
+	}
+	delete(m.overrides, key)
+	ch.PermissionVersion++
+	ch.Version++
+	m.channels[in.ChannelID] = ch
+	h := m.headers[ch.CommunityID]
+	h.PolicyVersion++
+	m.headers[ch.CommunityID] = h
+	return nil
 }
 
 // ensure json import used in compile (decoder in mux tests).

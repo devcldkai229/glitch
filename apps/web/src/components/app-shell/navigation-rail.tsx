@@ -13,7 +13,6 @@ import { usePathname } from "next/navigation";
 
 import { useShell } from "@/components/app-shell/shell-context";
 import { UserMenu } from "@/components/app-shell/user-menu";
-import { Button } from "@/components/ui/button";
 import {
   Tooltip,
   TooltipContent,
@@ -92,7 +91,10 @@ export function NavigationRail() {
   const setCommunityPreviewId = useFeedUiStore(
     (s) => s.setCommunityPreviewId,
   );
-  const isHome = pathname === "/app" || pathname.startsWith("/app/");
+  const isHome = pathname === "/app";
+  const isDiscover =
+    pathname === "/app/discover/communities" ||
+    pathname.startsWith("/app/discover/");
 
   return (
     <aside
@@ -116,12 +118,8 @@ export function NavigationRail() {
         </RailButton>
         <RailButton
           label="Discover"
-          onClick={() =>
-            showNotice(
-              "Discover coming soon",
-              "Use the Discover tab on Home for sample communities.",
-            )
-          }
+          href="/app/discover/communities"
+          active={isDiscover}
         >
           <Compass className="size-5" aria-hidden />
         </RailButton>
@@ -204,16 +202,12 @@ export function NavigationRail() {
         <Tooltip>
           <TooltipTrigger
             render={
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-11 rounded-xl text-glitch-muted"
+              <Link
+                href="/app/discover/create"
+                className="inline-flex size-11 items-center justify-center rounded-xl text-glitch-muted transition-colors hover:bg-glitch-surface/70 hover:text-glitch-text outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
                 aria-label="Create community"
-                onClick={() =>
-                  showNotice(
-                    "Create community coming soon",
-                    "Community creation is not available in this preview.",
-                  )
+                aria-current={
+                  pathname === "/app/discover/create" ? "page" : undefined
                 }
               />
             }

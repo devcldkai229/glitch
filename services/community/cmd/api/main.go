@@ -14,14 +14,21 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/s3store"
+	"github.com/devcldkai229/glitch/services/community/internal/application/archivecategory"
+	"github.com/devcldkai229/glitch/services/community/internal/application/archivechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/archivecommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/banhistory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/banmember"
+	"github.com/devcldkai229/glitch/services/community/internal/application/createcategory"
+	"github.com/devcldkai229/glitch/services/community/internal/application/createchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createcommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createrole"
+	"github.com/devcldkai229/glitch/services/community/internal/application/deletechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/deletecommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/deleteoverride"
 	"github.com/devcldkai229/glitch/services/community/internal/application/deleterole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/discovercommunities"
+	"github.com/devcldkai229/glitch/services/community/internal/application/getchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getcommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/grantrole"
@@ -29,18 +36,25 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/kickmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/leavecommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listbans"
+	"github.com/devcldkai229/glitch/services/community/internal/application/listchannels"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listjoinrequests"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listmembers"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listmycommunities"
+	"github.com/devcldkai229/glitch/services/community/internal/application/listoverrides"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listrolemembers"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listroles"
+	"github.com/devcldkai229/glitch/services/community/internal/application/movechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/mypermissions"
+	"github.com/devcldkai229/glitch/services/community/internal/application/patchcategory"
+	"github.com/devcldkai229/glitch/services/community/internal/application/patchchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchownnickname"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchrole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/previewcommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/putoverride"
 	"github.com/devcldkai229/glitch/services/community/internal/application/reorderroles"
 	"github.com/devcldkai229/glitch/services/community/internal/application/resolvejoinrequest"
+	"github.com/devcldkai229/glitch/services/community/internal/application/restorechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/restorecommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/revokerole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/slugavailability"
@@ -139,6 +153,20 @@ func main() {
 		MyPermissions:    &mypermissions.Handler{Users: users, Repo: repo},
 		MyCommunities:    &listmycommunities.Handler{Users: users, Repo: repo},
 		UploadURL:        uploadH,
+		ListChannels:     &listchannels.Handler{Users: users, Repo: repo},
+		CreateCategory:   &createcategory.Handler{Users: users, Repo: repo},
+		PatchCategory:    &patchcategory.Handler{Users: users, Repo: repo},
+		ArchiveCategory:  &archivecategory.Handler{Users: users, Repo: repo},
+		CreateChannel:    &createchannel.Handler{Users: users, Repo: repo},
+		GetChannel:       &getchannel.Handler{Users: users, Repo: repo},
+		PatchChannel:     &patchchannel.Handler{Users: users, Repo: repo},
+		MoveChannel:      &movechannel.Handler{Users: users, Repo: repo},
+		ArchiveChannel:   &archivechannel.Handler{Users: users, Repo: repo},
+		RestoreChannel:   &restorechannel.Handler{Users: users, Repo: repo},
+		DeleteChannel:    &deletechannel.Handler{Users: users, Repo: repo},
+		ListOverrides:    &listoverrides.Handler{Users: users, Repo: repo},
+		PutOverride:      &putoverride.Handler{Users: users, Repo: repo},
+		DeleteOverride:   &deleteoverride.Handler{Users: users, Repo: repo},
 	})
 
 	srv := &http.Server{

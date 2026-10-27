@@ -1322,6 +1322,402 @@ func TestRolesCRUDGrantDelete(t *testing.T) {
 	}
 }
 
+func TestChannelsC2LifecycleOverrides(t *testing.T) {
+	dsn, cleanup := startPostgres(t)
+	t.Cleanup(cleanup)
+	migrateCommunity(t, dsn)
+	repo := openRepo(t, dsn)
+	ctx := context.Background()
+
+	owner := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	in := ports.CreateCommunityInput{
+		ID: uuid.Must(uuid.NewV7()), OwnerUserID: owner,
+		Slug: "c2-lab", SlugNormalized: "c2-lab", Name: "C2 Lab",
+		Visibility: "PUBLIC", JoinPolicy: "OPEN",
+		EveryoneAllow: role.EveryoneDefaultAllow,
+		RoleID:        uuid.Must(uuid.NewV7()), MembershipID: uuid.Must(uuid.NewV7()),
+		CategoryID: uuid.Must(uuid.NewV7()), GeneralID: uuid.Must(uuid.NewV7()),
+		AnnouncementsID: uuid.Must(uuid.NewV7()), AuditID: uuid.Must(uuid.NewV7()),
+		OutboxCommunity: uuid.Must(uuid.NewV7()), OutboxGeneral: uuid.Must(uuid.NewV7()),
+		OutboxAnnounce: uuid.Must(uuid.NewV7()), Now: now,
+	}
+	if _, err := repo.CreateCommunity(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+
+	ch, err := repo.CreateChannel(ctx, ports.CreateChannelInput{
+		CommunityID: in.ID, ChannelID: uuid.Must(uuid.NewV7()), CategoryID: &in.CategoryID,
+		Name: "temp", Slug: "temp", ChannelType: "TEXT", Visibility: "INHERIT",
+		ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	archived, detail, err := repo.ArchiveChannel(ctx, ports.ChannelLifecycleInput{
+		ChannelID: ch.ID, ExpectedVersion: ch.Version, ActorUserID: owner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()), Now: now.Add(2 * time.Second),
+	})
+	if err != nil || archived || detail.State != "ARCHIVED" {
+		t.Fatalf("archive already=%v detail=%+v err=%v", archived, detail, err)
+	}
+	bits, ok := role.EvaluateEffective(role.EffectiveInput{
+		OwnerUserID: owner, UserID: owner, MembershipID: in.MembershipID, MemberStatus: "ACTIVE",
+		CommunityID: in.ID, CommunityState: "ACTIVE",
+		Roles: []role.EvalRole{{ID: in.RoleID, Allow: role.EveryoneDefaultAllow, IsDefault: true}},
+		Channel: &role.ChannelEval{
+			ID: ch.ID, CommunityID: in.ID, Visibility: "INHERIT", State: "ARCHIVED", ChannelType: "TEXT",
+		},
+		Now: now,
+	})
+	if !ok || bits.Has(role.BitSendMessages) || !bits.Has(role.BitViewChannel) {
+		t.Fatalf("archived eval ok=%v send=%v view=%v", ok, bits.Has(role.BitSendMessages), bits.Has(role.BitViewChannel))
+	}
+
+	restored, err := repo.RestoreChannel(ctx, ports.ChannelLifecycleInput{
+		ChannelID: ch.ID, ExpectedVersion: detail.Version, ActorUserID: owner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()), Now: now.Add(3 * time.Second),
+	})
+	if err != nil || restored.State != "ACTIVE" {
+		t.Fatalf("restore=%+v err=%v", restored, err)
+	}
+
+	ov, err := repo.UpsertChannelOverride(ctx, ports.UpsertChannelOverrideInput{
+		ChannelID: ch.ID, OverrideID: uuid.Must(uuid.NewV7()),
+		PrincipalType: "ROLE", PrincipalID: in.RoleID,
+		AllowBits: role.PermissionSet{}.With(role.BitViewChannel), DenyBits: role.PermissionSet{},
+		ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(4 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := repo.ListChannelOverrides(ctx, ch.ID)
+	if err != nil || len(listed) != 1 || listed[0].ID != ov.ID {
+		t.Fatalf("list=%+v err=%v", listed, err)
+	}
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`SET LOCAL enable_seqscan = off`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := tx.Query(`
+		EXPLAIN (FORMAT TEXT)
+		SELECT id, channel_id, community_id, principal_type, principal_id, allow_bits, deny_bits, priority, version, updated_at
+		FROM community.channel_permission_overrides
+		WHERE channel_id = $1
+		ORDER BY principal_type, principal_id`, ch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		plan.WriteString(line)
+		plan.WriteByte('\n')
+	}
+	rows.Close()
+	text := plan.String()
+	if !strings.Contains(text, "uq_channel_permission_overrides_channel_principal") {
+		t.Fatalf("plan missing uq index:\n%s", text)
+	}
+	if strings.Contains(text, "Seq Scan") {
+		t.Fatalf("unexpected Seq Scan:\n%s", text)
+	}
+	_ = tx.Rollback()
+
+	afterPut, err := repo.GetChannelDetail(ctx, ch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterPut.PermissionVersion < 2 {
+		t.Fatalf("permission_version=%d", afterPut.PermissionVersion)
+	}
+	if err := repo.DeleteChannelOverride(ctx, ports.DeleteChannelOverrideInput{
+		ChannelID: ch.ID, PrincipalType: "ROLE", PrincipalID: in.RoleID,
+		ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(5 * time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var permEvents int
+	if err := db.QueryRow(`
+		SELECT COUNT(*) FROM community.outbox_events
+		WHERE aggregate_id = $1 AND event_type = 'channel.permissions_changed'`, ch.ID).Scan(&permEvents); err != nil {
+		t.Fatal(err)
+	}
+	if permEvents < 2 {
+		t.Fatalf("permissions_changed events=%d", permEvents)
+	}
+
+	delVer := afterPut.Version + 1 // bumped by delete override
+	metaCID, _, ver, err := repo.LookupChannelMeta(ctx, ch.ID)
+	if err != nil || metaCID != in.ID {
+		t.Fatalf("meta err=%v", err)
+	}
+	already, err := repo.SoftDeleteChannel(ctx, ports.ChannelLifecycleInput{
+		ChannelID: ch.ID, ExpectedVersion: ver, ActorUserID: owner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()), Now: now.Add(6 * time.Second),
+	})
+	if err != nil || already {
+		t.Fatalf("soft delete already=%v err=%v", already, err)
+	}
+	_ = delVer
+	already, err = repo.SoftDeleteChannel(ctx, ports.ChannelLifecycleInput{
+		ChannelID: ch.ID, ExpectedVersion: 1, ActorUserID: owner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()), Now: now.Add(7 * time.Second),
+	})
+	if err != nil || !already {
+		t.Fatalf("idempotent delete already=%v err=%v", already, err)
+	}
+
+	_, err = repo.CreateChannel(ctx, ports.CreateChannelInput{
+		CommunityID: in.ID, ChannelID: uuid.Must(uuid.NewV7()), CategoryID: &in.CategoryID,
+		Name: "temp2", Slug: "temp", ChannelType: "TEXT", Visibility: "INHERIT",
+		ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(8 * time.Second),
+	})
+	if err != nil {
+		t.Fatalf("IX-3 slug reuse after delete: %v", err)
+	}
+}
+
+func TestChannelsC1TreeMoveVisibility(t *testing.T) {
+	dsn, cleanup := startPostgres(t)
+	t.Cleanup(cleanup)
+	migrateCommunity(t, dsn)
+	repo := openRepo(t, dsn)
+	ctx := context.Background()
+
+	owner := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	in := ports.CreateCommunityInput{
+		ID: uuid.Must(uuid.NewV7()), OwnerUserID: owner,
+		Slug: "chan-lab", SlugNormalized: "chan-lab", Name: "Chan Lab",
+		Visibility: "PUBLIC", JoinPolicy: "OPEN",
+		EveryoneAllow: role.EveryoneDefaultAllow,
+		RoleID:        uuid.Must(uuid.NewV7()), MembershipID: uuid.Must(uuid.NewV7()),
+		CategoryID: uuid.Must(uuid.NewV7()), GeneralID: uuid.Must(uuid.NewV7()),
+		AnnouncementsID: uuid.Must(uuid.NewV7()), AuditID: uuid.Must(uuid.NewV7()),
+		OutboxCommunity: uuid.Must(uuid.NewV7()), OutboxGeneral: uuid.Must(uuid.NewV7()),
+		OutboxAnnounce: uuid.Must(uuid.NewV7()), Now: now,
+	}
+	if _, err := repo.CreateCommunity(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+
+	cat, err := repo.CreateCategory(ctx, ports.CreateCategoryInput{
+		CommunityID: in.ID, CategoryID: uuid.Must(uuid.NewV7()), Name: "Extra",
+		ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(time.Second),
+	})
+	if err != nil || cat.Position != 2048 {
+		t.Fatalf("create category=%+v err=%v", cat, err)
+	}
+
+	ch1, err := repo.CreateChannel(ctx, ports.CreateChannelInput{
+		CommunityID: in.ID, ChannelID: uuid.Must(uuid.NewV7()), CategoryID: &cat.ID,
+		Name: "alpha", Slug: "alpha", ChannelType: "TEXT", Visibility: "INHERIT",
+		ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(2 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch2, err := repo.CreateChannel(ctx, ports.CreateChannelInput{
+		CommunityID: in.ID, ChannelID: uuid.Must(uuid.NewV7()), CategoryID: &cat.ID,
+		Name: "beta", Slug: "beta", ChannelType: "TEXT", Visibility: "INHERIT",
+		ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(3 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tree, err := repo.LoadChannelTree(ctx, in.ID, owner)
+	if err != nil || !tree.Found || len(tree.Categories) < 2 || len(tree.Channels) < 4 {
+		t.Fatalf("tree cats=%d chs=%d err=%v", len(tree.Categories), len(tree.Channels), err)
+	}
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`SET LOCAL enable_seqscan = off`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		sql, index string
+	}{
+		{
+			`EXPLAIN (FORMAT TEXT) SELECT id, name, position, version FROM community.channel_categories WHERE community_id = $1 AND state = 'ACTIVE' ORDER BY position, id`,
+			"idx_channel_categories_community_position",
+		},
+		{
+			`EXPLAIN (FORMAT TEXT) SELECT id, category_id, name, slug, channel_type, visibility, topic, position, nsfw, state, permission_version, version FROM community.channels WHERE community_id = $1 AND state <> 'DELETED' ORDER BY category_id, position, id`,
+			"idx_channels_community_category_position",
+		},
+	} {
+		rows, err := tx.Query(tc.sql, in.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan strings.Builder
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				rows.Close()
+				t.Fatal(err)
+			}
+			plan.WriteString(line)
+			plan.WriteByte('\n')
+		}
+		rows.Close()
+		text := plan.String()
+		if !strings.Contains(text, tc.index) {
+			t.Fatalf("plan missing %q:\n%s", tc.index, text)
+		}
+		if strings.Contains(text, "Seq Scan") {
+			t.Fatalf("unexpected Seq Scan:\n%s", text)
+		}
+	}
+	_ = tx.Rollback()
+
+	// move ch2 before ch1
+	moved, err := repo.MoveChannel(ctx, ports.MoveChannelInput{
+		ChannelID: ch2.ID, ExpectedVersion: ch2.Version, SetCategory: true, CategoryID: &cat.ID,
+		AfterID: &ch1.ID, ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(4 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.Position >= ch1.Position {
+		// after_id means insert before ch1, so position should be < ch1
+		t.Fatalf("moved position=%v ch1=%v", moved.Position, ch1.Position)
+	}
+
+	var okCount, conflictCount atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := repo.MoveChannel(ctx, ports.MoveChannelInput{
+				ChannelID: ch1.ID, ExpectedVersion: ch1.Version, ClearCategory: true,
+				ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+				Now: time.Now().UTC(),
+			})
+			switch {
+			case err == nil:
+				okCount.Add(1)
+			case errors.Is(err, postgres.ErrVersionConflict):
+				conflictCount.Add(1)
+			default:
+				t.Errorf("unexpected move err: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if okCount.Load() != 1 || conflictCount.Load() != 1 {
+		t.Fatalf("concurrent move ok=%d conflict=%d", okCount.Load(), conflictCount.Load())
+	}
+
+	detail, err := repo.GetChannelDetail(ctx, ch2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vis := "PRIVATE"
+	patched, err := repo.PatchChannel(ctx, ports.PatchChannelInput{
+		ChannelID: ch2.ID, ExpectedVersion: detail.Version, Visibility: &vis,
+		ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()),
+		OutboxID: uuid.Must(uuid.NewV7()), OutboxPermID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(5 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if patched.PermissionVersion != detail.PermissionVersion+1 {
+		t.Fatalf("permission_version=%d want %d", patched.PermissionVersion, detail.PermissionVersion+1)
+	}
+
+	var outboxTypes []string
+	rows, err := db.Query(`SELECT event_type FROM community.outbox_events WHERE aggregate_id = $1 ORDER BY created_at`, ch2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var et string
+		if err := rows.Scan(&et); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		outboxTypes = append(outboxTypes, et)
+	}
+	rows.Close()
+	hasPerm := false
+	for _, et := range outboxTypes {
+		if et == "channel.permissions_changed" {
+			hasPerm = true
+		}
+	}
+	if !hasPerm {
+		t.Fatalf("missing permissions_changed in %v", outboxTypes)
+	}
+
+	_, err = repo.ArchiveCategory(ctx, ports.ArchiveCategoryInput{
+		CommunityID: in.ID, CategoryID: cat.ID, ActorUserID: owner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(6 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch2after, err := repo.GetChannelDetail(ctx, ch2.ID)
+	if err != nil || ch2after.CategoryID != nil {
+		t.Fatalf("after archive category_id=%v err=%v", ch2after.CategoryID, err)
+	}
+	already, err := repo.ArchiveCategory(ctx, ports.ArchiveCategoryInput{
+		CommunityID: in.ID, CategoryID: cat.ID, ActorUserID: owner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(7 * time.Second),
+	})
+	if err != nil || !already {
+		t.Fatalf("idempotent archive already=%v err=%v", already, err)
+	}
+
+	_, err = repo.CreateChannel(ctx, ports.CreateChannelInput{
+		CommunityID: in.ID, ChannelID: uuid.Must(uuid.NewV7()),
+		Name: "alpha2", Slug: "alpha", ChannelType: "TEXT", Visibility: "INHERIT",
+		ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(8 * time.Second),
+	})
+	if !errors.Is(err, postgres.ErrSlugTaken) {
+		t.Fatalf("live slug conflict want ErrSlugTaken, got %v", err)
+	}
+}
+
 func seedCommunities(t *testing.T, db *sql.DB, owner uuid.UUID, n int) {
 	t.Helper()
 	allow := role.EveryoneDefaultAllow.BitString()

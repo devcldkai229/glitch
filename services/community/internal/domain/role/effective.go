@@ -210,6 +210,15 @@ func EvaluateEffective(in EffectiveInput) (bits PermissionSet, ok bool) {
 		}
 	}
 
+	if in.Channel != nil && in.Channel.State == "ARCHIVED" {
+		// Archive = read-only (#41): keep VIEW/READ; strip write/manage-content bits.
+		bits = bits.AndNot(PermissionSet{}.With(
+			BitSendMessages, BitSendInThreads, BitCreateThreads,
+			BitAddReactions, BitAttachFiles, BitEmbedLinks, BitMentionEveryone,
+			BitManageMessages, BitManageThreads, BitStartLive,
+		))
+	}
+
 	if in.MutedUntil != nil && in.MutedUntil.After(now) {
 		bits = bits.AndNot(PermissionSet{}.With(
 			BitSendMessages, BitSendInThreads, BitAddReactions, BitStartLive,
