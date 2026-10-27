@@ -61,6 +61,10 @@ func writeAppError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "INVITE_INVALID", "invite is invalid or unavailable")
 	case errors.Is(err, apperrors.ErrInviteExhausted):
 		writeError(w, http.StatusGone, "INVITE_EXHAUSTED", "invite has no remaining uses")
+	case errors.Is(err, apperrors.ErrTransferPending):
+		writeError(w, http.StatusConflict, "TRANSFER_PENDING", "an ownership transfer is already pending")
+	case errors.Is(err, apperrors.ErrTransferInvalid):
+		writeError(w, http.StatusConflict, "TRANSFER_INVALID", "ownership transfer is invalid or expired")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "unexpected error")
 	}

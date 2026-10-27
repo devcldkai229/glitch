@@ -234,6 +234,9 @@ type memRepo struct {
 	inviteHashes   map[string]uuid.UUID                      // hex(hash) → invite id
 	inviteCodes    map[uuid.UUID]string                      // invite id → raw code (test only)
 	redemptions    []ports.InviteRedemptionRow
+	transfers      map[uuid.UUID]ports.OwnershipTransferRow
+	transfersByReq map[uuid.UUID]uuid.UUID // request_id → transfer id
+	auditLog       []ports.AuditLogRow
 }
 
 type memBanRecord struct {
@@ -277,6 +280,9 @@ func newMemRepo() *memRepo {
 		inviteHashes:   map[string]uuid.UUID{},
 		inviteCodes:    map[uuid.UUID]string{},
 		redemptions:    nil,
+		transfers:      map[uuid.UUID]ports.OwnershipTransferRow{},
+		transfersByReq: map[uuid.UUID]uuid.UUID{},
+		auditLog:       nil,
 	}
 }
 
@@ -1653,6 +1659,141 @@ func (m *memRepo) ListInviteRedemptions(_ context.Context, communityID, inviteID
 		if red.InviteID == inviteID {
 			out = append(out, red)
 		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (m *memRepo) CreateOwnershipTransfer(_ context.Context, in ports.CreateOwnershipTransferInput) (ports.OwnershipTransferRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if tid, ok := m.transfersByReq[in.RequestID]; ok {
+		return m.transfers[tid], nil
+	}
+	for _, tr := range m.transfers {
+		if tr.CommunityID == in.CommunityID && tr.State == "PENDING" {
+			return ports.OwnershipTransferRow{}, postgres.ErrTransferPending
+		}
+	}
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	row := ports.OwnershipTransferRow{
+		ID: in.ID, CommunityID: in.CommunityID, FromUserID: in.FromUserID, ToUserID: in.ToUserID,
+		State: "PENDING", ExpiresAt: in.ExpiresAt, RequestID: in.RequestID,
+		CreatedAt: now, UpdatedAt: now, Version: 1,
+	}
+	m.transfers[in.ID] = row
+	m.transfersByReq[in.RequestID] = in.ID
+	return row, nil
+}
+
+func (m *memRepo) GetPendingOwnershipTransfer(_ context.Context, communityID uuid.UUID) (ports.OwnershipTransferRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now().UTC()
+	for id, tr := range m.transfers {
+		if tr.CommunityID != communityID || tr.State != "PENDING" {
+			continue
+		}
+		if !tr.ExpiresAt.After(now) {
+			tr.State = "EXPIRED"
+			tr.Version++
+			m.transfers[id] = tr
+			continue
+		}
+		return tr, nil
+	}
+	return ports.OwnershipTransferRow{}, postgres.ErrNotFound
+}
+
+func (m *memRepo) GetOwnershipTransferByID(_ context.Context, transferID uuid.UUID) (ports.OwnershipTransferRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tr, ok := m.transfers[transferID]
+	if !ok {
+		return ports.OwnershipTransferRow{}, postgres.ErrNotFound
+	}
+	return tr, nil
+}
+
+func (m *memRepo) AcceptOwnershipTransfer(_ context.Context, in ports.AcceptOwnershipTransferInput) (ports.AcceptOwnershipTransferResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tr, ok := m.transfers[in.TransferID]
+	if !ok {
+		return ports.AcceptOwnershipTransferResult{}, postgres.ErrNotFound
+	}
+	if tr.ToUserID != in.ActorUserID || tr.State != "PENDING" {
+		return ports.AcceptOwnershipTransferResult{}, postgres.ErrTransferInvalid
+	}
+	if tr.Version != in.ExpectedVersion {
+		return ports.AcceptOwnershipTransferResult{}, postgres.ErrVersionConflict
+	}
+	if !tr.ExpiresAt.After(in.Now) {
+		return ports.AcceptOwnershipTransferResult{}, postgres.ErrTransferInvalid
+	}
+	now := in.Now
+	accepted := now
+	tr.State = "ACCEPTED"
+	tr.AcceptedAt = &accepted
+	tr.Version++
+	tr.UpdatedAt = now
+	m.transfers[in.TransferID] = tr
+	h, ok := m.headers[tr.CommunityID]
+	if !ok || h.OwnerUserID != tr.FromUserID {
+		return ports.AcceptOwnershipTransferResult{}, postgres.ErrInvalidState
+	}
+	h.OwnerUserID = tr.ToUserID
+	h.PolicyVersion++
+	h.Version++
+	h.UpdatedAt = now
+	m.headers[tr.CommunityID] = h
+	m.ownedCount[tr.FromUserID]--
+	m.ownedCount[tr.ToUserID]++
+	m.auditLog = append(m.auditLog, ports.AuditLogRow{
+		ID: in.AuditID, CommunityID: tr.CommunityID, ResourceType: "COMMUNITY",
+		ResourceID: tr.CommunityID, ActorUserID: in.ActorUserID,
+		Action: "community.ownership_transferred", PolicyVersion: h.PolicyVersion, CreatedAt: now,
+	})
+	return ports.AcceptOwnershipTransferResult{Transfer: tr, Header: h}, nil
+}
+
+func (m *memRepo) CancelOwnershipTransfer(_ context.Context, in ports.CancelOwnershipTransferInput) (ports.OwnershipTransferRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tr, ok := m.transfers[in.TransferID]
+	if !ok || tr.CommunityID != in.CommunityID {
+		return ports.OwnershipTransferRow{}, postgres.ErrNotFound
+	}
+	if tr.State != "PENDING" {
+		return ports.OwnershipTransferRow{}, postgres.ErrTransferInvalid
+	}
+	if tr.Version != in.ExpectedVersion {
+		return ports.OwnershipTransferRow{}, postgres.ErrVersionConflict
+	}
+	tr.State = "CANCELLED"
+	tr.Version++
+	tr.UpdatedAt = in.Now
+	m.transfers[in.TransferID] = tr
+	return tr, nil
+}
+
+func (m *memRepo) ListAuditLog(_ context.Context, communityID uuid.UUID, resourceType *string, _ *ports.AuditLogCursor, limit int) ([]ports.AuditLogRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []ports.AuditLogRow
+	for _, row := range m.auditLog {
+		if row.CommunityID != communityID {
+			continue
+		}
+		if resourceType != nil && *resourceType != "" && row.ResourceType != *resourceType {
+			continue
+		}
+		out = append(out, row)
 	}
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]

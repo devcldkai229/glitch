@@ -766,6 +766,77 @@ type InviteRedemptionRow struct {
 	Result         string
 }
 
+// OwnershipTransferRow is the transfer projection (#52–#55).
+type OwnershipTransferRow struct {
+	ID          uuid.UUID
+	CommunityID uuid.UUID
+	FromUserID  uuid.UUID
+	ToUserID    uuid.UUID
+	State       string
+	ExpiresAt   time.Time
+	AcceptedAt  *time.Time
+	RequestID   uuid.UUID
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	Version     int64
+}
+
+// CreateOwnershipTransferInput inserts a PENDING transfer (#52).
+type CreateOwnershipTransferInput struct {
+	ID              uuid.UUID
+	CommunityID     uuid.UUID
+	FromUserID      uuid.UUID
+	ToUserID        uuid.UUID
+	RequestID       uuid.UUID
+	ReauthProofHash []byte
+	ExpiresAt       time.Time
+	Now             time.Time
+}
+
+// AcceptOwnershipTransferInput drives accept TX (#53).
+type AcceptOwnershipTransferInput struct {
+	TransferID      uuid.UUID
+	ExpectedVersion int64
+	ActorUserID     uuid.UUID
+	AuditID         uuid.UUID
+	OutboxID        uuid.UUID
+	Now             time.Time
+}
+
+// AcceptOwnershipTransferResult is returned after a successful accept.
+type AcceptOwnershipTransferResult struct {
+	Transfer OwnershipTransferRow
+	Header   CommunityHeader
+}
+
+// CancelOwnershipTransferInput cancels a PENDING transfer (#54).
+type CancelOwnershipTransferInput struct {
+	TransferID      uuid.UUID
+	CommunityID     uuid.UUID
+	ExpectedVersion int64
+	ActorUserID     uuid.UUID
+	Now             time.Time
+}
+
+// AuditLogCursor is keyset for audit list (#56).
+type AuditLogCursor struct {
+	CreatedAt time.Time
+	ID        uuid.UUID
+}
+
+// AuditLogRow is one access_policy_audit entry.
+type AuditLogRow struct {
+	ID            uuid.UUID
+	CommunityID   uuid.UUID
+	ResourceType  string
+	ResourceID    uuid.UUID
+	ActorUserID   uuid.UUID
+	Action        string
+	PolicyVersion int64
+	Reason        *string
+	CreatedAt     time.Time
+}
+
 // CommunityRepository is the persistence port for C1 community APIs.
 type CommunityRepository interface {
 	CountOwned(ctx context.Context, ownerUserID uuid.UUID) (int, error)
@@ -830,4 +901,10 @@ type CommunityRepository interface {
 	GetInvitePreview(ctx context.Context, codeHash []byte) (InvitePreview, error)
 	RedeemInvite(ctx context.Context, in RedeemInviteInput) (RedeemInviteResult, error)
 	ListInviteRedemptions(ctx context.Context, communityID, inviteID uuid.UUID, cursor *InviteRedemptionCursor, limit int) ([]InviteRedemptionRow, error)
+	CreateOwnershipTransfer(ctx context.Context, in CreateOwnershipTransferInput) (OwnershipTransferRow, error)
+	GetPendingOwnershipTransfer(ctx context.Context, communityID uuid.UUID) (OwnershipTransferRow, error)
+	GetOwnershipTransferByID(ctx context.Context, transferID uuid.UUID) (OwnershipTransferRow, error)
+	AcceptOwnershipTransfer(ctx context.Context, in AcceptOwnershipTransferInput) (AcceptOwnershipTransferResult, error)
+	CancelOwnershipTransfer(ctx context.Context, in CancelOwnershipTransferInput) (OwnershipTransferRow, error)
+	ListAuditLog(ctx context.Context, communityID uuid.UUID, resourceType *string, cursor *AuditLogCursor, limit int) ([]AuditLogRow, error)
 }

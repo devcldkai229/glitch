@@ -17,4 +17,6 @@ var (
 	ErrQuotaExceeded   = errors.New("postgres: quota exceeded")
 	ErrInviteInvalid   = errors.New("postgres: invite invalid")
 	ErrInviteExhausted = errors.New("postgres: invite exhausted")
+	ErrTransferPending = errors.New("postgres: ownership transfer already pending")
+	ErrTransferInvalid = errors.New("postgres: ownership transfer invalid")
 )

@@ -24,6 +24,8 @@ var (
 	ErrRoleNameTaken      = errors.New("community: role name taken")
 	ErrInviteInvalid      = errors.New("community: invite invalid")
 	ErrInviteExhausted    = errors.New("community: invite exhausted")
+	ErrTransferPending    = errors.New("community: ownership transfer already pending")
+	ErrTransferInvalid    = errors.New("community: ownership transfer invalid")
 )
 
 // MaxOwnedCommunities is D9 hard cap.

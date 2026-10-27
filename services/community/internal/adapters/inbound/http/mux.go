@@ -3,15 +3,18 @@ package httpapi
 import (
 	"net/http"
 
+	"github.com/devcldkai229/glitch/services/community/internal/application/acceptownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/archivecategory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/archivechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/archivecommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/banhistory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/banmember"
+	"github.com/devcldkai229/glitch/services/community/internal/application/cancelownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createcategory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createcommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createinvite"
+	"github.com/devcldkai229/glitch/services/community/internal/application/createownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createrole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/deletechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/deletecommunity"
@@ -21,10 +24,12 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/getchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getcommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getmember"
+	"github.com/devcldkai229/glitch/services/community/internal/application/getpendingownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/grantrole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/joincommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/kickmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/leavecommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/listauditlog"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listbans"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listchannels"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listinvites"
@@ -62,60 +67,65 @@ import (
 
 // Deps wires Community HTTP handlers.
 type Deps struct {
-	Verifier         auth.Verifier
-	Create           *createcommunity.Handler
-	SlugAvailability *slugavailability.Handler
-	Discover         *discovercommunities.Handler
-	Get              *getcommunity.Handler
-	Preview          *previewcommunity.Handler
-	Patch            *updatecommunity.Handler
-	Archive          *archivecommunity.Handler
-	Restore          *restorecommunity.Handler
-	Delete           *deletecommunity.Handler
-	Join             *joincommunity.Handler
-	Leave            *leavecommunity.Handler
-	ListMembers      *listmembers.Handler
-	GetMember        *getmember.Handler
-	PatchOwnNickname *patchownnickname.Handler
-	PatchMember      *patchmember.Handler
-	ListJoinRequests *listjoinrequests.Handler
-	ResolveJoin      *resolvejoinrequest.Handler
-	KickMember       *kickmember.Handler
-	BanMember        *banmember.Handler
-	UnbanMember      *unbanmember.Handler
-	ListBans         *listbans.Handler
-	BanHistory       *banhistory.Handler
-	ListRoles        *listroles.Handler
-	CreateRole       *createrole.Handler
-	PatchRole        *patchrole.Handler
-	DeleteRole       *deleterole.Handler
-	ReorderRoles     *reorderroles.Handler
-	GrantRole        *grantrole.Handler
-	RevokeRole       *revokerole.Handler
-	ListRoleMembers  *listrolemembers.Handler
-	MyPermissions    *mypermissions.Handler
-	MyCommunities    *listmycommunities.Handler
-	UploadURL        *uploadurl.Handler
-	ListChannels     *listchannels.Handler
-	CreateCategory   *createcategory.Handler
-	PatchCategory    *patchcategory.Handler
-	ArchiveCategory  *archivecategory.Handler
-	CreateChannel    *createchannel.Handler
-	GetChannel       *getchannel.Handler
-	PatchChannel     *patchchannel.Handler
-	MoveChannel      *movechannel.Handler
-	ArchiveChannel   *archivechannel.Handler
-	RestoreChannel   *restorechannel.Handler
-	DeleteChannel    *deletechannel.Handler
-	ListOverrides    *listoverrides.Handler
-	PutOverride      *putoverride.Handler
-	DeleteOverride   *deleteoverride.Handler
-	CreateInvite     *createinvite.Handler
-	ListInvites      *listinvites.Handler
-	RevokeInvite     *revokeinvite.Handler
-	PreviewInvite    *previewinvite.Handler
-	RedeemInvite     *redeeminvite.Handler
-	ListRedemptions  *listredemptions.Handler
+	Verifier                    auth.Verifier
+	Create                      *createcommunity.Handler
+	SlugAvailability            *slugavailability.Handler
+	Discover                    *discovercommunities.Handler
+	Get                         *getcommunity.Handler
+	Preview                     *previewcommunity.Handler
+	Patch                       *updatecommunity.Handler
+	Archive                     *archivecommunity.Handler
+	Restore                     *restorecommunity.Handler
+	Delete                      *deletecommunity.Handler
+	Join                        *joincommunity.Handler
+	Leave                       *leavecommunity.Handler
+	ListMembers                 *listmembers.Handler
+	GetMember                   *getmember.Handler
+	PatchOwnNickname            *patchownnickname.Handler
+	PatchMember                 *patchmember.Handler
+	ListJoinRequests            *listjoinrequests.Handler
+	ResolveJoin                 *resolvejoinrequest.Handler
+	KickMember                  *kickmember.Handler
+	BanMember                   *banmember.Handler
+	UnbanMember                 *unbanmember.Handler
+	ListBans                    *listbans.Handler
+	BanHistory                  *banhistory.Handler
+	ListRoles                   *listroles.Handler
+	CreateRole                  *createrole.Handler
+	PatchRole                   *patchrole.Handler
+	DeleteRole                  *deleterole.Handler
+	ReorderRoles                *reorderroles.Handler
+	GrantRole                   *grantrole.Handler
+	RevokeRole                  *revokerole.Handler
+	ListRoleMembers             *listrolemembers.Handler
+	MyPermissions               *mypermissions.Handler
+	MyCommunities               *listmycommunities.Handler
+	UploadURL                   *uploadurl.Handler
+	ListChannels                *listchannels.Handler
+	CreateCategory              *createcategory.Handler
+	PatchCategory               *patchcategory.Handler
+	ArchiveCategory             *archivecategory.Handler
+	CreateChannel               *createchannel.Handler
+	GetChannel                  *getchannel.Handler
+	PatchChannel                *patchchannel.Handler
+	MoveChannel                 *movechannel.Handler
+	ArchiveChannel              *archivechannel.Handler
+	RestoreChannel              *restorechannel.Handler
+	DeleteChannel               *deletechannel.Handler
+	ListOverrides               *listoverrides.Handler
+	PutOverride                 *putoverride.Handler
+	DeleteOverride              *deleteoverride.Handler
+	CreateInvite                *createinvite.Handler
+	ListInvites                 *listinvites.Handler
+	RevokeInvite                *revokeinvite.Handler
+	PreviewInvite               *previewinvite.Handler
+	RedeemInvite                *redeeminvite.Handler
+	ListRedemptions             *listredemptions.Handler
+	CreateOwnershipTransfer     *createownershiptransfer.Handler
+	AcceptOwnershipTransfer     *acceptownershiptransfer.Handler
+	CancelOwnershipTransfer     *cancelownershiptransfer.Handler
+	GetPendingOwnershipTransfer *getpendingownershiptransfer.Handler
+	ListAuditLog                *listauditlog.Handler
 }
 
 // NewMux returns the HTTP handler for Community.
@@ -162,6 +172,11 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("DELETE /v1/communities/{id}/invites/{inviteId}", authMW(http.HandlerFunc(handleRevokeInvite(deps.RevokeInvite))))
 	mux.Handle("GET /v1/invites/{code}", invitePreviewRateLimit(http.HandlerFunc(handlePreviewInvite(deps.PreviewInvite))))
 	mux.Handle("POST /v1/invites/{code}/redeem", authMW(http.HandlerFunc(handleRedeemInvite(deps.RedeemInvite))))
+	mux.Handle("POST /v1/communities/{id}/ownership-transfers", authMW(http.HandlerFunc(handleCreateOwnershipTransfer(deps.CreateOwnershipTransfer))))
+	mux.Handle("GET /v1/communities/{id}/ownership-transfers/pending", authMW(http.HandlerFunc(handleGetPendingOwnershipTransfer(deps.GetPendingOwnershipTransfer))))
+	mux.Handle("POST /v1/ownership-transfers/{id}/accept", authMW(http.HandlerFunc(handleAcceptOwnershipTransfer(deps.AcceptOwnershipTransfer))))
+	mux.Handle("POST /v1/ownership-transfers/{id}/cancel", authMW(http.HandlerFunc(handleCancelOwnershipTransfer(deps.CancelOwnershipTransfer))))
+	mux.Handle("GET /v1/communities/{id}/audit-log", authMW(http.HandlerFunc(handleListAuditLog(deps.ListAuditLog))))
 	mux.Handle("POST /v1/communities/{id}/categories", authMW(http.HandlerFunc(handleCreateCategory(deps.CreateCategory))))
 	mux.Handle("PATCH /v1/communities/{id}/categories/{catId}", authMW(http.HandlerFunc(handlePatchCategory(deps.PatchCategory))))
 	mux.Handle("DELETE /v1/communities/{id}/categories/{catId}", authMW(http.HandlerFunc(handleArchiveCategory(deps.ArchiveCategory))))

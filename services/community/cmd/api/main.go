@@ -14,15 +14,18 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/s3store"
+	"github.com/devcldkai229/glitch/services/community/internal/application/acceptownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/archivecategory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/archivechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/archivecommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/banhistory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/banmember"
+	"github.com/devcldkai229/glitch/services/community/internal/application/cancelownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createcategory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createcommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createinvite"
+	"github.com/devcldkai229/glitch/services/community/internal/application/createownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createrole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/deletechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/deletecommunity"
@@ -32,10 +35,12 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/getchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getcommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getmember"
+	"github.com/devcldkai229/glitch/services/community/internal/application/getpendingownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/grantrole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/joincommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/kickmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/leavecommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/listauditlog"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listbans"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listchannels"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listinvites"
@@ -125,60 +130,65 @@ func main() {
 	}
 
 	mux := httpapi.NewMux(httpapi.Deps{
-		Verifier:         verifier,
-		Create:           &createcommunity.Handler{Users: users, Repo: repo},
-		SlugAvailability: &slugavailability.Handler{Users: users, Repo: repo},
-		Discover:         &discovercommunities.Handler{Users: users, Repo: repo},
-		Get:              &getcommunity.Handler{Users: users, Repo: repo},
-		Preview:          &previewcommunity.Handler{Users: users, Repo: repo},
-		Patch:            &updatecommunity.Handler{Users: users, Repo: repo},
-		Archive:          &archivecommunity.Handler{Users: users, Repo: repo},
-		Restore:          &restorecommunity.Handler{Users: users, Repo: repo},
-		Delete:           &deletecommunity.Handler{Users: users, Repo: repo},
-		Join:             &joincommunity.Handler{Users: users, Repo: repo},
-		Leave:            &leavecommunity.Handler{Users: users, Repo: repo},
-		ListMembers:      &listmembers.Handler{Users: users, Repo: repo},
-		GetMember:        &getmember.Handler{Users: users, Repo: repo},
-		PatchOwnNickname: &patchownnickname.Handler{Users: users, Repo: repo},
-		PatchMember:      &patchmember.Handler{Users: users, Repo: repo},
-		ListJoinRequests: &listjoinrequests.Handler{Users: users, Repo: repo},
-		ResolveJoin:      &resolvejoinrequest.Handler{Users: users, Repo: repo},
-		KickMember:       &kickmember.Handler{Users: users, Repo: repo},
-		BanMember:        &banmember.Handler{Users: users, Repo: repo},
-		UnbanMember:      &unbanmember.Handler{Users: users, Repo: repo},
-		ListBans:         &listbans.Handler{Users: users, Repo: repo},
-		BanHistory:       &banhistory.Handler{Users: users, Repo: repo},
-		ListRoles:        &listroles.Handler{Users: users, Repo: repo},
-		CreateRole:       &createrole.Handler{Users: users, Repo: repo},
-		PatchRole:        &patchrole.Handler{Users: users, Repo: repo},
-		DeleteRole:       &deleterole.Handler{Users: users, Repo: repo},
-		ReorderRoles:     &reorderroles.Handler{Users: users, Repo: repo},
-		GrantRole:        &grantrole.Handler{Users: users, Repo: repo},
-		RevokeRole:       &revokerole.Handler{Users: users, Repo: repo},
-		ListRoleMembers:  &listrolemembers.Handler{Users: users, Repo: repo},
-		MyPermissions:    &mypermissions.Handler{Users: users, Repo: repo},
-		MyCommunities:    &listmycommunities.Handler{Users: users, Repo: repo},
-		UploadURL:        uploadH,
-		ListChannels:     &listchannels.Handler{Users: users, Repo: repo},
-		CreateCategory:   &createcategory.Handler{Users: users, Repo: repo},
-		PatchCategory:    &patchcategory.Handler{Users: users, Repo: repo},
-		ArchiveCategory:  &archivecategory.Handler{Users: users, Repo: repo},
-		CreateChannel:    &createchannel.Handler{Users: users, Repo: repo},
-		GetChannel:       &getchannel.Handler{Users: users, Repo: repo},
-		PatchChannel:     &patchchannel.Handler{Users: users, Repo: repo},
-		MoveChannel:      &movechannel.Handler{Users: users, Repo: repo},
-		ArchiveChannel:   &archivechannel.Handler{Users: users, Repo: repo},
-		RestoreChannel:   &restorechannel.Handler{Users: users, Repo: repo},
-		DeleteChannel:    &deletechannel.Handler{Users: users, Repo: repo},
-		ListOverrides:    &listoverrides.Handler{Users: users, Repo: repo},
-		PutOverride:      &putoverride.Handler{Users: users, Repo: repo},
-		DeleteOverride:   &deleteoverride.Handler{Users: users, Repo: repo},
-		CreateInvite:     &createinvite.Handler{Users: users, Repo: repo},
-		ListInvites:      &listinvites.Handler{Users: users, Repo: repo},
-		RevokeInvite:     &revokeinvite.Handler{Users: users, Repo: repo},
-		PreviewInvite:    &previewinvite.Handler{Repo: repo},
-		RedeemInvite:     &redeeminvite.Handler{Users: users, Repo: repo},
-		ListRedemptions:  &listredemptions.Handler{Users: users, Repo: repo},
+		Verifier:                    verifier,
+		Create:                      &createcommunity.Handler{Users: users, Repo: repo},
+		SlugAvailability:            &slugavailability.Handler{Users: users, Repo: repo},
+		Discover:                    &discovercommunities.Handler{Users: users, Repo: repo},
+		Get:                         &getcommunity.Handler{Users: users, Repo: repo},
+		Preview:                     &previewcommunity.Handler{Users: users, Repo: repo},
+		Patch:                       &updatecommunity.Handler{Users: users, Repo: repo},
+		Archive:                     &archivecommunity.Handler{Users: users, Repo: repo},
+		Restore:                     &restorecommunity.Handler{Users: users, Repo: repo},
+		Delete:                      &deletecommunity.Handler{Users: users, Repo: repo},
+		Join:                        &joincommunity.Handler{Users: users, Repo: repo},
+		Leave:                       &leavecommunity.Handler{Users: users, Repo: repo},
+		ListMembers:                 &listmembers.Handler{Users: users, Repo: repo},
+		GetMember:                   &getmember.Handler{Users: users, Repo: repo},
+		PatchOwnNickname:            &patchownnickname.Handler{Users: users, Repo: repo},
+		PatchMember:                 &patchmember.Handler{Users: users, Repo: repo},
+		ListJoinRequests:            &listjoinrequests.Handler{Users: users, Repo: repo},
+		ResolveJoin:                 &resolvejoinrequest.Handler{Users: users, Repo: repo},
+		KickMember:                  &kickmember.Handler{Users: users, Repo: repo},
+		BanMember:                   &banmember.Handler{Users: users, Repo: repo},
+		UnbanMember:                 &unbanmember.Handler{Users: users, Repo: repo},
+		ListBans:                    &listbans.Handler{Users: users, Repo: repo},
+		BanHistory:                  &banhistory.Handler{Users: users, Repo: repo},
+		ListRoles:                   &listroles.Handler{Users: users, Repo: repo},
+		CreateRole:                  &createrole.Handler{Users: users, Repo: repo},
+		PatchRole:                   &patchrole.Handler{Users: users, Repo: repo},
+		DeleteRole:                  &deleterole.Handler{Users: users, Repo: repo},
+		ReorderRoles:                &reorderroles.Handler{Users: users, Repo: repo},
+		GrantRole:                   &grantrole.Handler{Users: users, Repo: repo},
+		RevokeRole:                  &revokerole.Handler{Users: users, Repo: repo},
+		ListRoleMembers:             &listrolemembers.Handler{Users: users, Repo: repo},
+		MyPermissions:               &mypermissions.Handler{Users: users, Repo: repo},
+		MyCommunities:               &listmycommunities.Handler{Users: users, Repo: repo},
+		UploadURL:                   uploadH,
+		ListChannels:                &listchannels.Handler{Users: users, Repo: repo},
+		CreateCategory:              &createcategory.Handler{Users: users, Repo: repo},
+		PatchCategory:               &patchcategory.Handler{Users: users, Repo: repo},
+		ArchiveCategory:             &archivecategory.Handler{Users: users, Repo: repo},
+		CreateChannel:               &createchannel.Handler{Users: users, Repo: repo},
+		GetChannel:                  &getchannel.Handler{Users: users, Repo: repo},
+		PatchChannel:                &patchchannel.Handler{Users: users, Repo: repo},
+		MoveChannel:                 &movechannel.Handler{Users: users, Repo: repo},
+		ArchiveChannel:              &archivechannel.Handler{Users: users, Repo: repo},
+		RestoreChannel:              &restorechannel.Handler{Users: users, Repo: repo},
+		DeleteChannel:               &deletechannel.Handler{Users: users, Repo: repo},
+		ListOverrides:               &listoverrides.Handler{Users: users, Repo: repo},
+		PutOverride:                 &putoverride.Handler{Users: users, Repo: repo},
+		DeleteOverride:              &deleteoverride.Handler{Users: users, Repo: repo},
+		CreateInvite:                &createinvite.Handler{Users: users, Repo: repo},
+		ListInvites:                 &listinvites.Handler{Users: users, Repo: repo},
+		RevokeInvite:                &revokeinvite.Handler{Users: users, Repo: repo},
+		PreviewInvite:               &previewinvite.Handler{Repo: repo},
+		RedeemInvite:                &redeeminvite.Handler{Users: users, Repo: repo},
+		ListRedemptions:             &listredemptions.Handler{Users: users, Repo: repo},
+		CreateOwnershipTransfer:     &createownershiptransfer.Handler{Users: users, Repo: repo},
+		AcceptOwnershipTransfer:     &acceptownershiptransfer.Handler{Users: users, Repo: repo},
+		CancelOwnershipTransfer:     &cancelownershiptransfer.Handler{Users: users, Repo: repo},
+		GetPendingOwnershipTransfer: &getpendingownershiptransfer.Handler{Users: users, Repo: repo},
+		ListAuditLog:                &listauditlog.Handler{Users: users, Repo: repo},
 	})
 
 	srv := &http.Server{
