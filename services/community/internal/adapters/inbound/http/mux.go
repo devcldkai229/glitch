@@ -11,6 +11,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/createcategory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createcommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/createinvite"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createrole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/deletechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/deletecommunity"
@@ -26,10 +27,12 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/leavecommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listbans"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listchannels"
+	"github.com/devcldkai229/glitch/services/community/internal/application/listinvites"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listjoinrequests"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listmembers"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listmycommunities"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listoverrides"
+	"github.com/devcldkai229/glitch/services/community/internal/application/listredemptions"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listrolemembers"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listroles"
 	"github.com/devcldkai229/glitch/services/community/internal/application/movechannel"
@@ -40,11 +43,14 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchownnickname"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchrole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/previewcommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/previewinvite"
 	"github.com/devcldkai229/glitch/services/community/internal/application/putoverride"
+	"github.com/devcldkai229/glitch/services/community/internal/application/redeeminvite"
 	"github.com/devcldkai229/glitch/services/community/internal/application/reorderroles"
 	"github.com/devcldkai229/glitch/services/community/internal/application/resolvejoinrequest"
 	"github.com/devcldkai229/glitch/services/community/internal/application/restorechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/restorecommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/revokeinvite"
 	"github.com/devcldkai229/glitch/services/community/internal/application/revokerole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/slugavailability"
 	"github.com/devcldkai229/glitch/services/community/internal/application/unbanmember"
@@ -104,6 +110,12 @@ type Deps struct {
 	ListOverrides    *listoverrides.Handler
 	PutOverride      *putoverride.Handler
 	DeleteOverride   *deleteoverride.Handler
+	CreateInvite     *createinvite.Handler
+	ListInvites      *listinvites.Handler
+	RevokeInvite     *revokeinvite.Handler
+	PreviewInvite    *previewinvite.Handler
+	RedeemInvite     *redeeminvite.Handler
+	ListRedemptions  *listredemptions.Handler
 }
 
 // NewMux returns the HTTP handler for Community.
@@ -144,6 +156,12 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("GET /v1/communities/{id}/me/permissions", authMW(http.HandlerFunc(handleMyPermissions(deps.MyPermissions))))
 	mux.Handle("GET /v1/communities/{id}/channels", authMW(http.HandlerFunc(handleListChannels(deps.ListChannels))))
 	mux.Handle("POST /v1/communities/{id}/channels", authMW(http.HandlerFunc(handleCreateChannel(deps.CreateChannel))))
+	mux.Handle("POST /v1/communities/{id}/invites", authMW(http.HandlerFunc(handleCreateInvite(deps.CreateInvite))))
+	mux.Handle("GET /v1/communities/{id}/invites", authMW(http.HandlerFunc(handleListInvites(deps.ListInvites))))
+	mux.Handle("GET /v1/communities/{id}/invites/{inviteId}/redemptions", authMW(http.HandlerFunc(handleListRedemptions(deps.ListRedemptions))))
+	mux.Handle("DELETE /v1/communities/{id}/invites/{inviteId}", authMW(http.HandlerFunc(handleRevokeInvite(deps.RevokeInvite))))
+	mux.Handle("GET /v1/invites/{code}", invitePreviewRateLimit(http.HandlerFunc(handlePreviewInvite(deps.PreviewInvite))))
+	mux.Handle("POST /v1/invites/{code}/redeem", authMW(http.HandlerFunc(handleRedeemInvite(deps.RedeemInvite))))
 	mux.Handle("POST /v1/communities/{id}/categories", authMW(http.HandlerFunc(handleCreateCategory(deps.CreateCategory))))
 	mux.Handle("PATCH /v1/communities/{id}/categories/{catId}", authMW(http.HandlerFunc(handlePatchCategory(deps.PatchCategory))))
 	mux.Handle("DELETE /v1/communities/{id}/categories/{catId}", authMW(http.HandlerFunc(handleArchiveCategory(deps.ArchiveCategory))))

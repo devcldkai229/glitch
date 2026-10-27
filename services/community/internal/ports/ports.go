@@ -671,6 +671,101 @@ type AuthzSnapshot struct {
 	Found          bool
 }
 
+// InviteRow is metadata for list/get invite (never includes raw code).
+type InviteRow struct {
+	ID              uuid.UUID
+	CommunityID     uuid.UUID
+	CodePrefix      string
+	CreatedByUserID uuid.UUID
+	ChannelID       *uuid.UUID
+	ExpiresAt       *time.Time
+	MaxUses         *int
+	UsedCount       int
+	State           string
+	RequireApproval bool
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	Version         int64
+}
+
+// CreateInviteInput inserts a hashed invite (#46).
+type CreateInviteInput struct {
+	ID              uuid.UUID
+	CommunityID     uuid.UUID
+	CodeHash        []byte
+	CodePrefix      string
+	CreatedByUserID uuid.UUID
+	ChannelID       *uuid.UUID
+	ExpiresAt       *time.Time
+	MaxUses         *int
+	RequireApproval bool
+	Now             time.Time
+}
+
+// RevokeInviteInput soft-revokes an invite (#48).
+type RevokeInviteInput struct {
+	CommunityID     uuid.UUID
+	InviteID        uuid.UUID
+	ExpectedVersion int64
+	ActorUserID     uuid.UUID
+	Now             time.Time
+}
+
+// InvitePreview is public preview projection (#49).
+type InvitePreview struct {
+	InviteID        uuid.UUID
+	CommunityID     uuid.UUID
+	Name            string
+	Slug            string
+	IconObjectKey   *string
+	MemberCount     int
+	Visibility      string
+	JoinPolicy      string
+	RequireApproval bool
+	ChannelID       *uuid.UUID
+	ExpiresAt       *time.Time
+	MaxUses         *int
+	UsedCount       int
+}
+
+// RedeemInviteInput drives redeem TX (§5.5 / #50).
+type RedeemInviteInput struct {
+	InviteID       uuid.UUID
+	CommunityID    uuid.UUID
+	UserID         uuid.UUID
+	MembershipID   uuid.UUID
+	IdempotencyKey uuid.UUID
+	RedemptionID   uuid.UUID
+	AuditID        uuid.UUID
+	OutboxID       uuid.UUID
+	TargetStatus   string // ACTIVE | PENDING
+	Now            time.Time
+}
+
+// RedeemInviteResult is returned after redeem (or idempotent re-read).
+type RedeemInviteResult struct {
+	MembershipID uuid.UUID
+	Status       string
+	MemberCount  int
+	Created      bool // false when already ACTIVE/PENDING member or prior redemption
+}
+
+// InviteRedemptionCursor is keyset for forensic redemptions (#51).
+type InviteRedemptionCursor struct {
+	RedeemedAt time.Time
+	ID         uuid.UUID
+}
+
+// InviteRedemptionRow is one forensic redemption entry.
+type InviteRedemptionRow struct {
+	ID             uuid.UUID
+	InviteID       uuid.UUID
+	RedeemerUserID uuid.UUID
+	MembershipID   *uuid.UUID
+	RedeemedAt     time.Time
+	Result         string
+}
+
 // CommunityRepository is the persistence port for C1 community APIs.
 type CommunityRepository interface {
 	CountOwned(ctx context.Context, ownerUserID uuid.UUID) (int, error)
@@ -726,4 +821,13 @@ type CommunityRepository interface {
 	ListChannelOverrides(ctx context.Context, channelID uuid.UUID) ([]ChannelOverrideRowDetail, error)
 	UpsertChannelOverride(ctx context.Context, in UpsertChannelOverrideInput) (ChannelOverrideRowDetail, error)
 	DeleteChannelOverride(ctx context.Context, in DeleteChannelOverrideInput) error
+	CountActiveInvites(ctx context.Context, communityID uuid.UUID) (int, error)
+	CreateInvite(ctx context.Context, in CreateInviteInput) (InviteRow, error)
+	ListActiveInvites(ctx context.Context, communityID uuid.UUID, createdBy *uuid.UUID) ([]InviteRow, error)
+	GetInviteByID(ctx context.Context, communityID, inviteID uuid.UUID) (InviteRow, error)
+	RevokeInvite(ctx context.Context, in RevokeInviteInput) (InviteRow, error)
+	GetInviteByCodeHash(ctx context.Context, codeHash []byte) (InviteRow, error)
+	GetInvitePreview(ctx context.Context, codeHash []byte) (InvitePreview, error)
+	RedeemInvite(ctx context.Context, in RedeemInviteInput) (RedeemInviteResult, error)
+	ListInviteRedemptions(ctx context.Context, communityID, inviteID uuid.UUID, cursor *InviteRedemptionCursor, limit int) ([]InviteRedemptionRow, error)
 }

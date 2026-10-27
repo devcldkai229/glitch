@@ -11,6 +11,7 @@ type CommunityInvite struct {
 	ID              uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
 	CommunityID     uuid.UUID  `gorm:"column:community_id;type:uuid"`
 	CodeHash        []byte     `gorm:"column:code_hash"`
+	CodePrefix      string     `gorm:"column:code_prefix"`
 	CreatedByUserID uuid.UUID  `gorm:"column:created_by_user_id;type:uuid"`
 	ChannelID       *uuid.UUID `gorm:"column:channel_id;type:uuid"`
 	ExpiresAt       *time.Time `gorm:"column:expires_at"`

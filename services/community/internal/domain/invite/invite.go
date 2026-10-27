@@ -11,6 +11,7 @@ type Invite struct {
 	ID              uuid.UUID
 	CommunityID     uuid.UUID
 	CodeHash        []byte
+	CodePrefix      string
 	CreatedByUserID uuid.UUID
 	ChannelID       *uuid.UUID
 	ExpiresAt       *time.Time

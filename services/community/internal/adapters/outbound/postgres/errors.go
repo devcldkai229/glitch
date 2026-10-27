@@ -15,4 +15,6 @@ var (
 	ErrAlreadyBanned   = errors.New("postgres: already banned")
 	ErrRoleNameTaken   = errors.New("postgres: role name taken")
 	ErrQuotaExceeded   = errors.New("postgres: quota exceeded")
+	ErrInviteInvalid   = errors.New("postgres: invite invalid")
+	ErrInviteExhausted = errors.New("postgres: invite exhausted")
 )

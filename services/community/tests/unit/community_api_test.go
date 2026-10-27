@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -229,6 +230,10 @@ type memRepo struct {
 	channelSlugs   map[string]uuid.UUID // community|slug → channel id
 	treeOverrides  map[uuid.UUID][]ports.TreeOverrideRow
 	overrides      map[string]ports.ChannelOverrideRowDetail // channel|type|principal
+	invites        map[uuid.UUID]ports.InviteRow             // invite id → row
+	inviteHashes   map[string]uuid.UUID                      // hex(hash) → invite id
+	inviteCodes    map[uuid.UUID]string                      // invite id → raw code (test only)
+	redemptions    []ports.InviteRedemptionRow
 }
 
 type memBanRecord struct {
@@ -268,6 +273,10 @@ func newMemRepo() *memRepo {
 		channelSlugs:   map[string]uuid.UUID{},
 		treeOverrides:  map[uuid.UUID][]ports.TreeOverrideRow{},
 		overrides:      map[string]ports.ChannelOverrideRowDetail{},
+		invites:        map[uuid.UUID]ports.InviteRow{},
+		inviteHashes:   map[string]uuid.UUID{},
+		inviteCodes:    map[uuid.UUID]string{},
+		redemptions:    nil,
 	}
 }
 
@@ -1450,6 +1459,205 @@ func (m *memRepo) DeleteChannelOverride(_ context.Context, in ports.DeleteChanne
 	h.PolicyVersion++
 	m.headers[ch.CommunityID] = h
 	return nil
+}
+
+func (m *memRepo) CountActiveInvites(_ context.Context, communityID uuid.UUID) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	now := time.Now().UTC()
+	for _, inv := range m.invites {
+		if inv.CommunityID != communityID || inv.State != "ACTIVE" {
+			continue
+		}
+		if inv.ExpiresAt != nil && !inv.ExpiresAt.After(now) {
+			continue
+		}
+		n++
+	}
+	return n, nil
+}
+
+func (m *memRepo) CreateInvite(_ context.Context, in ports.CreateInviteInput) (ports.InviteRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	row := ports.InviteRow{
+		ID: in.ID, CommunityID: in.CommunityID, CodePrefix: in.CodePrefix,
+		CreatedByUserID: in.CreatedByUserID, ChannelID: in.ChannelID,
+		ExpiresAt: in.ExpiresAt, MaxUses: in.MaxUses, UsedCount: 0,
+		State: "ACTIVE", RequireApproval: in.RequireApproval,
+		CreatedAt: now, UpdatedAt: now, Version: 1,
+	}
+	m.invites[in.ID] = row
+	m.inviteHashes[fmt.Sprintf("%x", in.CodeHash)] = in.ID
+	return row, nil
+}
+
+func (m *memRepo) ListActiveInvites(_ context.Context, communityID uuid.UUID, createdBy *uuid.UUID) ([]ports.InviteRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now().UTC()
+	var out []ports.InviteRow
+	for _, inv := range m.invites {
+		if inv.CommunityID != communityID || inv.State != "ACTIVE" {
+			continue
+		}
+		if inv.ExpiresAt != nil && !inv.ExpiresAt.After(now) {
+			continue
+		}
+		if createdBy != nil && inv.CreatedByUserID != *createdBy {
+			continue
+		}
+		out = append(out, inv)
+	}
+	return out, nil
+}
+
+func (m *memRepo) GetInviteByID(_ context.Context, communityID, inviteID uuid.UUID) (ports.InviteRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inv, ok := m.invites[inviteID]
+	if !ok || inv.CommunityID != communityID {
+		return ports.InviteRow{}, postgres.ErrNotFound
+	}
+	return inv, nil
+}
+
+func (m *memRepo) RevokeInvite(_ context.Context, in ports.RevokeInviteInput) (ports.InviteRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inv, ok := m.invites[in.InviteID]
+	if !ok || inv.CommunityID != in.CommunityID {
+		return ports.InviteRow{}, postgres.ErrNotFound
+	}
+	if inv.Version != in.ExpectedVersion || inv.State != "ACTIVE" {
+		return ports.InviteRow{}, postgres.ErrVersionConflict
+	}
+	inv.State = "REVOKED"
+	inv.Version++
+	inv.UpdatedAt = in.Now
+	m.invites[in.InviteID] = inv
+	return inv, nil
+}
+
+func (m *memRepo) GetInviteByCodeHash(_ context.Context, codeHash []byte) (ports.InviteRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, ok := m.inviteHashes[fmt.Sprintf("%x", codeHash)]
+	if !ok {
+		return ports.InviteRow{}, postgres.ErrInviteInvalid
+	}
+	return m.invites[id], nil
+}
+
+func (m *memRepo) GetInvitePreview(_ context.Context, codeHash []byte) (ports.InvitePreview, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, ok := m.inviteHashes[fmt.Sprintf("%x", codeHash)]
+	if !ok {
+		return ports.InvitePreview{}, postgres.ErrInviteInvalid
+	}
+	inv := m.invites[id]
+	now := time.Now().UTC()
+	if inv.State != "ACTIVE" || (inv.ExpiresAt != nil && !inv.ExpiresAt.After(now)) {
+		return ports.InvitePreview{}, postgres.ErrInviteInvalid
+	}
+	if inv.MaxUses != nil && inv.UsedCount >= *inv.MaxUses {
+		return ports.InvitePreview{}, postgres.ErrInviteInvalid
+	}
+	h, ok := m.headers[inv.CommunityID]
+	if !ok || h.State != "ACTIVE" {
+		return ports.InvitePreview{}, postgres.ErrInviteInvalid
+	}
+	return ports.InvitePreview{
+		InviteID: inv.ID, CommunityID: inv.CommunityID, Name: h.Name, Slug: h.Slug,
+		IconObjectKey: h.IconObjectKey, MemberCount: h.MemberCount,
+		Visibility: h.Visibility, JoinPolicy: h.JoinPolicy,
+		RequireApproval: inv.RequireApproval, ChannelID: inv.ChannelID,
+		ExpiresAt: inv.ExpiresAt, MaxUses: inv.MaxUses, UsedCount: inv.UsedCount,
+	}, nil
+}
+
+func (m *memRepo) RedeemInvite(_ context.Context, in ports.RedeemInviteInput) (ports.RedeemInviteResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inv, ok := m.invites[in.InviteID]
+	if !ok || inv.State != "ACTIVE" {
+		return ports.RedeemInviteResult{}, postgres.ErrInviteInvalid
+	}
+	now := in.Now
+	if inv.ExpiresAt != nil && !inv.ExpiresAt.After(now) {
+		return ports.RedeemInviteResult{}, postgres.ErrInviteInvalid
+	}
+	if inv.MaxUses != nil && inv.UsedCount >= *inv.MaxUses {
+		return ports.RedeemInviteResult{}, postgres.ErrInviteExhausted
+	}
+	for _, red := range m.redemptions {
+		if red.InviteID == in.InviteID && red.RedeemerUserID == in.UserID {
+			key := in.CommunityID.String() + "|" + in.UserID.String()
+			mem := m.memberships[key]
+			h := m.headers[in.CommunityID]
+			return ports.RedeemInviteResult{
+				MembershipID: mem.ID, Status: mem.Status, MemberCount: h.MemberCount, Created: false,
+			}, nil
+		}
+	}
+	inv.UsedCount++
+	m.invites[in.InviteID] = inv
+
+	key := in.CommunityID.String() + "|" + in.UserID.String()
+	if mem, ok := m.memberships[key]; ok && (mem.Status == "ACTIVE" || mem.Status == "PENDING") {
+		m.redemptions = append(m.redemptions, ports.InviteRedemptionRow{
+			ID: in.RedemptionID, InviteID: in.InviteID, RedeemerUserID: in.UserID,
+			MembershipID: &mem.ID, RedeemedAt: now, Result: "ACCEPTED",
+		})
+		h := m.headers[in.CommunityID]
+		return ports.RedeemInviteResult{
+			MembershipID: mem.ID, Status: mem.Status, MemberCount: h.MemberCount, Created: false,
+		}, nil
+	}
+	if m.banned[key] {
+		return ports.RedeemInviteResult{}, postgres.ErrBanned
+	}
+	mid := in.MembershipID
+	status := in.TargetStatus
+	m.memberships[key] = ports.MembershipProbe{ID: mid, Status: status, Found: true}
+	m.memberRows[key] = ports.MemberListRow{ID: mid, UserID: in.UserID, JoinedAt: now}
+	h := m.headers[in.CommunityID]
+	if status == "ACTIVE" {
+		h.MemberCount++
+		m.headers[in.CommunityID] = h
+	}
+	m.redemptions = append(m.redemptions, ports.InviteRedemptionRow{
+		ID: in.RedemptionID, InviteID: in.InviteID, RedeemerUserID: in.UserID,
+		MembershipID: &mid, RedeemedAt: now, Result: "ACCEPTED",
+	})
+	return ports.RedeemInviteResult{
+		MembershipID: mid, Status: status, MemberCount: h.MemberCount, Created: true,
+	}, nil
+}
+
+func (m *memRepo) ListInviteRedemptions(_ context.Context, communityID, inviteID uuid.UUID, _ *ports.InviteRedemptionCursor, limit int) ([]ports.InviteRedemptionRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inv, ok := m.invites[inviteID]
+	if !ok || inv.CommunityID != communityID {
+		return nil, postgres.ErrNotFound
+	}
+	var out []ports.InviteRedemptionRow
+	for _, red := range m.redemptions {
+		if red.InviteID == inviteID {
+			out = append(out, red)
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 // ensure json import used in compile (decoder in mux tests).

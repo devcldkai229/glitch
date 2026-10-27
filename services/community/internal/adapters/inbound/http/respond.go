@@ -57,6 +57,10 @@ func writeAppError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "ALREADY_BANNED", "user already has an active ban")
 	case errors.Is(err, apperrors.ErrRoleNameTaken):
 		writeError(w, http.StatusConflict, "ROLE_NAME_TAKEN", "role name is already taken")
+	case errors.Is(err, apperrors.ErrInviteInvalid):
+		writeError(w, http.StatusNotFound, "INVITE_INVALID", "invite is invalid or unavailable")
+	case errors.Is(err, apperrors.ErrInviteExhausted):
+		writeError(w, http.StatusGone, "INVITE_EXHAUSTED", "invite has no remaining uses")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "unexpected error")
 	}

@@ -22,10 +22,15 @@ var (
 	ErrHierarchyViolation = errors.New("community: hierarchy violation")
 	ErrAlreadyBanned      = errors.New("community: already banned")
 	ErrRoleNameTaken      = errors.New("community: role name taken")
+	ErrInviteInvalid      = errors.New("community: invite invalid")
+	ErrInviteExhausted    = errors.New("community: invite exhausted")
 )
 
 // MaxOwnedCommunities is D9 hard cap.
 const MaxOwnedCommunities = 200
+
+// MaxActiveInvitesPerCommunity is D9 hard cap (plan §3).
+const MaxActiveInvitesPerCommunity = 25
 
 // MaxRolesPerCommunity is D9 hard cap (plan §3).
 const MaxRolesPerCommunity = 250

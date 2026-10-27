@@ -37,7 +37,7 @@ Not present: `platform/kubernetes/`, Helm charts, any Python service, any `packa
 | Web profile/settings data | PARTIAL — fake client by default; `NEXT_PUBLIC_IDENTITY_PROFILE_MODE=live` switches to real Identity (work in progress on this branch) | [profile-client.ts](../../apps/web/src/lib/profile/profile-client.ts), [fake-identity-client.ts](../../apps/web/src/lib/api/fake-identity-client.ts) |
 | `services/gateway-auth` (:8080) | IMPLEMENTED | ForwardAuth `GET/HEAD /forward-auth`; `AUTH_MODE=fixture\|jwks` ([config.go](../../services/gateway-auth/internal/config/config.go)); unit tests only |
 | `services/identity` (:8081) | IMPLEMENTED | 30+ routes in [mux.go](../../services/identity/internal/adapters/inbound/http/mux.go); 7 migrations; unit + integration tests |
-| `services/community` (:8082) | PARTIAL — 4.1 #1–#10 + 4.2 #11–#24 + 4.3 #25–#32 + 4.4 #33–#45 IMPLEMENTED | 7 migrations (00007 IX-1–IX-4); JWT + Identity by-oidc; communities + membership/moderation/bans + roles/grants + categories/channels tree/CRUD/move/archive/delete + permission-overrides; invites still PARTIAL |
+| `services/community` (:8082) | PARTIAL — 4.1 #1–#10 + 4.2 #11–#24 + 4.3 #25–#32 + 4.4 #33–#45 + 4.5 #46–#51 IMPLEMENTED | 8 migrations (00007 IX-1–IX-4, 00008 invite code_prefix); JWT + Identity by-oidc; communities + membership/moderation/bans + roles/grants + categories/channels + permission-overrides + invites (create/list/revoke/preview/redeem/redemptions); ownership transfer / internal authz / outbox relay still PARTIAL |
 | `services/messaging` (:8083) | PARTIAL | 6 migrations (sequences, messages, idempotency, outbox); domain + models; health only |
 | `services/notification` (:8085) | PARTIAL | 4 migrations; domain + models; health only |
 | `services/subscription` (:8086) | PARTIAL | 6 migrations; domain + models; health only |
@@ -69,7 +69,7 @@ flowchart LR
 - **Authentication** = Cognito. Identity proxies `register/verify-email/resend-verification/login/forgot-password/confirm-password-reset` ([mux.go:75-80](../../services/identity/internal/adapters/inbound/http/mux.go#L75-L80)); it never stores passwords.
 - **Edge verification** = `gateway-auth` checks the Bearer access token (`token_use=access`, `client_id`, issuer, RS256, expiry) and sets `X-Glitch-Subject/Issuer/Token-Use`. JWKS outage → 503, bad token → 401.
 - **Service verification** = Identity re-verifies the same token and rejects mismatching forward-auth headers ([auth.go](../../services/identity/internal/adapters/inbound/http/auth.go)). The principal is `(issuer, subject)` → `identity.user_profiles` (`UNIQUE (oidc_issuer, oidc_subject)`).
-- **Authorization** = per-use-case checks in Identity (own profile, ACTIVE status). Community C1 uses `EvaluateBase` (owner / `@everyone` / grants) for MANAGE_COMMUNITY on patch/upload; membership join/channels/invites still PARTIAL.
+- **Authorization** = per-use-case checks in Identity (own profile, ACTIVE status). Community C1 uses `EvaluateBase` (owner / `@everyone` / grants) for MANAGE_COMMUNITY, channel/role mods, CREATE_INVITE / MANAGE_INVITES; internal authz (#57–#60) still PARTIAL.
 - **Internal APIs** `/internal/users/*` use `X-Glitch-Internal-Key` (constant-time compare; 503 when unset). Traefik routes `/identity/internal` publicly without ForwardAuth.
 - **Refresh tokens** stay in the NextAuth HttpOnly JWT cookie; the browser session exposes only `accessToken` and onboarding flags.
 - Web middleware gates `/onboarding*` only ([middleware.ts](../../apps/web/src/middleware.ts)); `/app/*` is not gated (fixture UI).

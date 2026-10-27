@@ -22,6 +22,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/createcategory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createcommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/createinvite"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createrole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/deletechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/deletecommunity"
@@ -37,10 +38,12 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/leavecommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listbans"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listchannels"
+	"github.com/devcldkai229/glitch/services/community/internal/application/listinvites"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listjoinrequests"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listmembers"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listmycommunities"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listoverrides"
+	"github.com/devcldkai229/glitch/services/community/internal/application/listredemptions"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listrolemembers"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listroles"
 	"github.com/devcldkai229/glitch/services/community/internal/application/movechannel"
@@ -51,11 +54,14 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchownnickname"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchrole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/previewcommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/previewinvite"
 	"github.com/devcldkai229/glitch/services/community/internal/application/putoverride"
+	"github.com/devcldkai229/glitch/services/community/internal/application/redeeminvite"
 	"github.com/devcldkai229/glitch/services/community/internal/application/reorderroles"
 	"github.com/devcldkai229/glitch/services/community/internal/application/resolvejoinrequest"
 	"github.com/devcldkai229/glitch/services/community/internal/application/restorechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/restorecommunity"
+	"github.com/devcldkai229/glitch/services/community/internal/application/revokeinvite"
 	"github.com/devcldkai229/glitch/services/community/internal/application/revokerole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/slugavailability"
 	"github.com/devcldkai229/glitch/services/community/internal/application/unbanmember"
@@ -167,6 +173,12 @@ func main() {
 		ListOverrides:    &listoverrides.Handler{Users: users, Repo: repo},
 		PutOverride:      &putoverride.Handler{Users: users, Repo: repo},
 		DeleteOverride:   &deleteoverride.Handler{Users: users, Repo: repo},
+		CreateInvite:     &createinvite.Handler{Users: users, Repo: repo},
+		ListInvites:      &listinvites.Handler{Users: users, Repo: repo},
+		RevokeInvite:     &revokeinvite.Handler{Users: users, Repo: repo},
+		PreviewInvite:    &previewinvite.Handler{Repo: repo},
+		RedeemInvite:     &redeeminvite.Handler{Users: users, Repo: repo},
+		ListRedemptions:  &listredemptions.Handler{Users: users, Repo: repo},
 	})
 
 	srv := &http.Server{
