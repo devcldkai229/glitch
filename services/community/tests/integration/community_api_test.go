@@ -1037,6 +1037,291 @@ func TestBanUnbanListHistory(t *testing.T) {
 	}
 }
 
+func TestRolesCRUDGrantDelete(t *testing.T) {
+	dsn, cleanup := startPostgres(t)
+	t.Cleanup(cleanup)
+	migrateCommunity(t, dsn)
+	repo := openRepo(t, dsn)
+	ctx := context.Background()
+
+	owner := uuid.Must(uuid.NewV7())
+	member := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	in := ports.CreateCommunityInput{
+		ID: uuid.Must(uuid.NewV7()), OwnerUserID: owner,
+		Slug: "role-lab", SlugNormalized: "role-lab", Name: "Role Lab",
+		Visibility: "PUBLIC", JoinPolicy: "OPEN",
+		EveryoneAllow: role.EveryoneDefaultAllow,
+		RoleID:        uuid.Must(uuid.NewV7()), MembershipID: uuid.Must(uuid.NewV7()),
+		CategoryID: uuid.Must(uuid.NewV7()), GeneralID: uuid.Must(uuid.NewV7()),
+		AnnouncementsID: uuid.Must(uuid.NewV7()), AuditID: uuid.Must(uuid.NewV7()),
+		OutboxCommunity: uuid.Must(uuid.NewV7()), OutboxGeneral: uuid.Must(uuid.NewV7()),
+		OutboxAnnounce: uuid.Must(uuid.NewV7()), Now: now,
+	}
+	created, err := repo.CreateCommunity(ctx, in)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := repo.JoinCommunity(ctx, ports.JoinInput{
+		CommunityID: created.ID, UserID: member, MembershipID: uuid.Must(uuid.NewV7()),
+		TargetStatus: "ACTIVE", AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	header, err := repo.GetHeaderByID(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	basePV := header.PolicyVersion
+
+	color := "#ff0000"
+	r1, err := repo.CreateRole(ctx, ports.CreateRoleInput{
+		CommunityID: created.ID, RoleID: uuid.Must(uuid.NewV7()),
+		Name: "Moderator", Priority: 50,
+		AllowBits: role.PermissionSet{}.With(role.BitKickMembers, role.BitViewChannel),
+		ColorHex:  &color, ActorUserID: owner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(2 * time.Second),
+	})
+	if err != nil || r1.Name != "Moderator" {
+		t.Fatalf("create r1=%+v err=%v", r1, err)
+	}
+	r2, err := repo.CreateRole(ctx, ports.CreateRoleInput{
+		CommunityID: created.ID, RoleID: uuid.Must(uuid.NewV7()),
+		Name: "Helper", Priority: 25,
+		AllowBits:   role.PermissionSet{}.With(role.BitViewChannel),
+		ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(3 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	roles, pv, err := repo.ListRoles(ctx, created.ID)
+	if err != nil || len(roles) != 3 || pv != basePV+2 {
+		t.Fatalf("list roles n=%d pv=%d base=%d err=%v", len(roles), pv, basePV, err)
+	}
+	if roles[0].Priority < roles[1].Priority {
+		t.Fatalf("want priority DESC, got %d then %d", roles[0].Priority, roles[1].Priority)
+	}
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`SET LOCAL enable_seqscan = off`); err != nil {
+		t.Fatal(err)
+	}
+	erows, err := tx.Query(`
+		EXPLAIN (FORMAT TEXT)
+		SELECT id, name, priority, allow_bits, deny_bits, is_default, is_managed, color_hex, version
+		FROM community.community_roles
+		WHERE community_id = $1
+		ORDER BY priority DESC, id
+		LIMIT 250`, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan strings.Builder
+	for erows.Next() {
+		var line string
+		if err := erows.Scan(&line); err != nil {
+			erows.Close()
+			t.Fatal(err)
+		}
+		plan.WriteString(line)
+		plan.WriteByte('\n')
+	}
+	erows.Close()
+	text := plan.String()
+	if !strings.Contains(text, "idx_community_roles_community_priority") {
+		t.Fatalf("list roles missing idx:\n%s", text)
+	}
+	if strings.Contains(text, "Seq Scan") {
+		t.Fatalf("seq scan list roles:\n%s", text)
+	}
+	_ = tx.Rollback()
+
+	createdGrant, err := repo.GrantRole(ctx, ports.GrantRoleInput{
+		CommunityID: created.ID, UserID: member, RoleID: r1.ID,
+		GrantID: uuid.Must(uuid.NewV7()), ActorUserID: owner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(4 * time.Second),
+	})
+	if err != nil || !createdGrant {
+		t.Fatalf("grant created=%v err=%v", createdGrant, err)
+	}
+	again, err := repo.GrantRole(ctx, ports.GrantRoleInput{
+		CommunityID: created.ID, UserID: member, RoleID: r1.ID,
+		GrantID: uuid.Must(uuid.NewV7()), ActorUserID: owner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(5 * time.Second),
+	})
+	if err != nil || again {
+		t.Fatalf("idempotent grant again=%v err=%v", again, err)
+	}
+
+	tx2, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx2.Rollback() }()
+	if _, err := tx2.Exec(`SET LOCAL enable_seqscan = off`); err != nil {
+		t.Fatal(err)
+	}
+	erows2, err := tx2.Query(`
+		EXPLAIN (FORMAT TEXT)
+		SELECT g.membership_id, m.user_id, g.granted_at, g.expires_at
+		FROM community.membership_role_grants g
+		JOIN community.community_memberships m ON m.id = g.membership_id
+		WHERE g.role_id = $1 AND g.community_id = $2
+		  AND (g.expires_at IS NULL OR g.expires_at > now())
+		ORDER BY g.membership_id
+		LIMIT 50`, r1.ID, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Reset()
+	for erows2.Next() {
+		var line string
+		if err := erows2.Scan(&line); err != nil {
+			erows2.Close()
+			t.Fatal(err)
+		}
+		plan.WriteString(line)
+		plan.WriteByte('\n')
+	}
+	erows2.Close()
+	text = plan.String()
+	if !strings.Contains(text, "idx_membership_role_grants_role_membership") {
+		t.Fatalf("role members missing idx:\n%s", text)
+	}
+	_ = tx2.Rollback()
+
+	holders, err := repo.ListRoleMembers(ctx, created.ID, r1.ID, nil, 50)
+	if err != nil || len(holders) != 1 || holders[0].UserID != member {
+		t.Fatalf("holders=%+v err=%v", holders, err)
+	}
+
+	if err := repo.RevokeRole(ctx, ports.RevokeRoleInput{
+		CommunityID: created.ID, UserID: member, RoleID: r1.ID, ActorUserID: owner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(6 * time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// seed ROLE override then delete role → override gone
+	chID := in.GeneralID
+	_, err = db.Exec(`
+		INSERT INTO community.channel_permission_overrides (
+			id, channel_id, community_id, principal_type, principal_id,
+			allow_bits, deny_bits
+		) VALUES ($1,$2,$3,'ROLE',$4,$5::bit(128),$6::bit(128))`,
+		uuid.Must(uuid.NewV7()), chID, created.ID, r1.ID,
+		role.PermissionSet{}.With(role.BitViewChannel).BitString(),
+		role.PermissionSet{}.BitString(),
+	)
+	if err != nil {
+		t.Fatalf("seed override: %v", err)
+	}
+	if _, err := repo.GrantRole(ctx, ports.GrantRoleInput{
+		CommunityID: created.ID, UserID: member, RoleID: r1.ID,
+		GrantID: uuid.Must(uuid.NewV7()), ActorUserID: owner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(7 * time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := repo.DeleteRole(ctx, ports.DeleteRoleInput{
+		CommunityID: created.ID, RoleID: r1.ID, ActorUserID: owner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(8 * time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var ovCount, grantCount int
+	if err := db.QueryRow(`
+		SELECT count(*) FROM community.channel_permission_overrides
+		WHERE principal_type='ROLE' AND principal_id=$1`, r1.ID).Scan(&ovCount); err != nil || ovCount != 0 {
+		t.Fatalf("overrides left=%d err=%v", ovCount, err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM community.membership_role_grants WHERE role_id=$1`, r1.ID).Scan(&grantCount); err != nil || grantCount != 0 {
+		t.Fatalf("grants left=%d err=%v", grantCount, err)
+	}
+	header, err = repo.GetHeaderByID(ctx, created.ID)
+	if err != nil || header.PolicyVersion < basePV+3 {
+		t.Fatalf("policy_version=%d want >= %d err=%v", header.PolicyVersion, basePV+3, err)
+	}
+	var deletedOutbox int
+	if err := db.QueryRow(`SELECT count(*) FROM community.outbox_events WHERE event_type='role.deleted'`).Scan(&deletedOutbox); err != nil || deletedOutbox < 1 {
+		t.Fatalf("role.deleted outbox=%d err=%v", deletedOutbox, err)
+	}
+
+	snap, err := repo.LoadAuthzSnapshot(ctx, created.ID, member, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, er := range snap.Roles {
+		if er.ID == r1.ID {
+			t.Fatal("deleted role still in authz snapshot")
+		}
+	}
+
+	// concurrent reorder → one VERSION_CONFLICT
+	r2loaded, err := repo.GetRole(ctx, created.ID, r2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var okCount, conflictCount atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(pri int) {
+			defer wg.Done()
+			err := repo.ReorderRoles(ctx, ports.ReorderRolesInput{
+				CommunityID: created.ID,
+				Items: []ports.RoleOrderItem{{
+					RoleID: r2.ID, Priority: pri, ExpectedVersion: r2loaded.Version,
+				}},
+				ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+				Now: time.Now().UTC(),
+			})
+			switch {
+			case err == nil:
+				okCount.Add(1)
+			case errors.Is(err, postgres.ErrVersionConflict):
+				conflictCount.Add(1)
+			default:
+				t.Errorf("unexpected reorder err: %v", err)
+			}
+		}(30 + i)
+	}
+	wg.Wait()
+	if okCount.Load() != 1 || conflictCount.Load() != 1 {
+		t.Fatalf("reorder ok=%d conflict=%d want 1/1", okCount.Load(), conflictCount.Load())
+	}
+
+	_, err = repo.CreateRole(ctx, ports.CreateRoleInput{
+		CommunityID: created.ID, RoleID: uuid.Must(uuid.NewV7()),
+		Name: "Helper", Priority: 10, ActorUserID: owner,
+		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+		Now: now.Add(9 * time.Second),
+	})
+	if !errors.Is(err, postgres.ErrRoleNameTaken) {
+		t.Fatalf("duplicate name want ErrRoleNameTaken, got %v", err)
+	}
+}
+
 func seedCommunities(t *testing.T, db *sql.DB, owner uuid.UUID, n int) {
 	t.Helper()
 	allow := role.EveryoneDefaultAllow.BitString()

@@ -13,4 +13,6 @@ var (
 	ErrNotMember       = errors.New("postgres: not a member")
 	ErrPendingMember   = errors.New("postgres: pending member")
 	ErrAlreadyBanned   = errors.New("postgres: already banned")
+	ErrRoleNameTaken   = errors.New("postgres: role name taken")
+	ErrQuotaExceeded   = errors.New("postgres: quota exceeded")
 )

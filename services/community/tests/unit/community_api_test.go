@@ -221,11 +221,21 @@ type memRepo struct {
 	previews       map[uuid.UUID]ports.PreviewData
 	banned         map[string]bool // community|user
 	banRecords     []memBanRecord
+	roleRows       map[uuid.UUID][]ports.RoleRow // community → roles
+	grants         map[string]memGrant           // community|user|role → grant
 }
 
 type memBanRecord struct {
 	CommunityID uuid.UUID
 	Row         ports.BanRecordRow
+}
+
+type memGrant struct {
+	MembershipID uuid.UUID
+	UserID       uuid.UUID
+	RoleID       uuid.UUID
+	GrantedAt    time.Time
+	ExpiresAt    *time.Time
 }
 
 func newMemRepo() *memRepo {
@@ -244,6 +254,8 @@ func newMemRepo() *memRepo {
 		previews:       map[uuid.UUID]ports.PreviewData{},
 		banned:         map[string]bool{},
 		banRecords:     nil,
+		roleRows:       map[uuid.UUID][]ports.RoleRow{},
+		grants:         map[string]memGrant{},
 	}
 }
 
@@ -273,7 +285,11 @@ func (m *memRepo) CreateCommunity(_ context.Context, in ports.CreateCommunityInp
 		ID: in.MembershipID, UserID: in.OwnerUserID, JoinedAt: in.Now, RoleIDs: []uuid.UUID{},
 	}
 	m.roles[in.ID] = []role.RoleBits{{Allow: in.EveryoneAllow}}
-	m.evalRoles[in.ID] = []role.EvalRole{{ID: in.RoleID, Allow: in.EveryoneAllow, IsDefault: true}}
+	m.evalRoles[in.ID] = []role.EvalRole{{ID: in.RoleID, Allow: in.EveryoneAllow, IsDefault: true, Priority: 0}}
+	m.roleRows[in.ID] = []ports.RoleRow{{
+		ID: in.RoleID, Name: "@everyone", Priority: 0, AllowBits: in.EveryoneAllow,
+		IsDefault: true, IsManaged: true, Version: 1,
+	}}
 	m.sidebar[in.OwnerUserID] = append(m.sidebar[in.OwnerUserID], ports.SidebarRow{
 		ID: in.ID, Slug: in.Slug, Name: in.Name, MemberCount: 1, JoinedAt: in.Now,
 	})
@@ -766,6 +782,233 @@ func (m *memRepo) ListBanHistory(_ context.Context, communityID, userID uuid.UUI
 		for j := i + 1; j < len(out); j++ {
 			if out[j].StartsAt.After(out[i].StartsAt) ||
 				(out[j].StartsAt.Equal(out[i].StartsAt) && out[j].ID.String() > out[i].ID.String()) {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+func (m *memRepo) ListRoles(_ context.Context, communityID uuid.UUID) ([]ports.RoleRow, int64, error) {
+	h, ok := m.headers[communityID]
+	if !ok {
+		return nil, 0, postgres.ErrNotFound
+	}
+	rows := append([]ports.RoleRow(nil), m.roleRows[communityID]...)
+	for i := 0; i < len(rows); i++ {
+		for j := i + 1; j < len(rows); j++ {
+			if rows[j].Priority > rows[i].Priority ||
+				(rows[j].Priority == rows[i].Priority && rows[j].ID.String() < rows[i].ID.String()) {
+				rows[i], rows[j] = rows[j], rows[i]
+			}
+		}
+	}
+	return rows, h.PolicyVersion, nil
+}
+func (m *memRepo) GetRole(_ context.Context, communityID, roleID uuid.UUID) (ports.RoleRow, error) {
+	for _, r := range m.roleRows[communityID] {
+		if r.ID == roleID {
+			return r, nil
+		}
+	}
+	return ports.RoleRow{}, postgres.ErrNotFound
+}
+func (m *memRepo) CreateRole(_ context.Context, in ports.CreateRoleInput) (ports.RoleRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h, ok := m.headers[in.CommunityID]
+	if !ok {
+		return ports.RoleRow{}, postgres.ErrNotFound
+	}
+	if len(m.roleRows[in.CommunityID]) >= apperrors.MaxRolesPerCommunity {
+		return ports.RoleRow{}, postgres.ErrQuotaExceeded
+	}
+	for _, r := range m.roleRows[in.CommunityID] {
+		if r.Name == in.Name {
+			return ports.RoleRow{}, postgres.ErrRoleNameTaken
+		}
+	}
+	row := ports.RoleRow{
+		ID: in.RoleID, Name: in.Name, Priority: in.Priority,
+		AllowBits: in.AllowBits, DenyBits: in.DenyBits, ColorHex: in.ColorHex, Version: 1,
+	}
+	m.roleRows[in.CommunityID] = append(m.roleRows[in.CommunityID], row)
+	h.PolicyVersion++
+	m.headers[in.CommunityID] = h
+	return row, nil
+}
+func (m *memRepo) PatchRole(_ context.Context, in ports.PatchRoleInput) (ports.RoleRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows := m.roleRows[in.CommunityID]
+	for i, r := range rows {
+		if r.ID != in.RoleID {
+			continue
+		}
+		if r.Version != in.ExpectedVersion {
+			return ports.RoleRow{}, postgres.ErrVersionConflict
+		}
+		if r.IsDefault {
+			if in.SetName && in.Name != "@everyone" {
+				return ports.RoleRow{}, postgres.ErrInvalidState
+			}
+			if in.SetPriority && in.Priority != 0 {
+				return ports.RoleRow{}, postgres.ErrInvalidState
+			}
+		}
+		if in.SetName {
+			for _, o := range rows {
+				if o.ID != r.ID && o.Name == in.Name {
+					return ports.RoleRow{}, postgres.ErrRoleNameTaken
+				}
+			}
+			r.Name = in.Name
+		}
+		if in.SetPriority {
+			r.Priority = in.Priority
+		}
+		if in.SetColor {
+			r.ColorHex = in.ColorHex
+		}
+		if in.SetAllow {
+			r.AllowBits = in.AllowBits
+		}
+		if in.SetDeny {
+			r.DenyBits = in.DenyBits
+		}
+		r.Version++
+		rows[i] = r
+		m.roleRows[in.CommunityID] = rows
+		h := m.headers[in.CommunityID]
+		h.PolicyVersion++
+		m.headers[in.CommunityID] = h
+		return r, nil
+	}
+	return ports.RoleRow{}, postgres.ErrNotFound
+}
+func (m *memRepo) DeleteRole(_ context.Context, in ports.DeleteRoleInput) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows := m.roleRows[in.CommunityID]
+	for i, r := range rows {
+		if r.ID != in.RoleID {
+			continue
+		}
+		if r.IsDefault || r.IsManaged {
+			return postgres.ErrInvalidState
+		}
+		m.roleRows[in.CommunityID] = append(rows[:i], rows[i+1:]...)
+		for k, g := range m.grants {
+			if g.RoleID == in.RoleID {
+				delete(m.grants, k)
+			}
+		}
+		h := m.headers[in.CommunityID]
+		h.PolicyVersion++
+		m.headers[in.CommunityID] = h
+		return nil
+	}
+	return postgres.ErrNotFound
+}
+func (m *memRepo) ReorderRoles(_ context.Context, in ports.ReorderRolesInput) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows := m.roleRows[in.CommunityID]
+	for _, item := range in.Items {
+		found := false
+		for i, r := range rows {
+			if r.ID != item.RoleID {
+				continue
+			}
+			found = true
+			if r.IsDefault && item.Priority != 0 {
+				return postgres.ErrInvalidState
+			}
+			if r.Version != item.ExpectedVersion {
+				return postgres.ErrVersionConflict
+			}
+			r.Priority = item.Priority
+			r.Version++
+			rows[i] = r
+		}
+		if !found {
+			return postgres.ErrNotFound
+		}
+	}
+	m.roleRows[in.CommunityID] = rows
+	h := m.headers[in.CommunityID]
+	h.PolicyVersion++
+	m.headers[in.CommunityID] = h
+	return nil
+}
+func (m *memRepo) GrantRole(_ context.Context, in ports.GrantRoleInput) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := in.CommunityID.String() + "|" + in.UserID.String()
+	mem, ok := m.memberships[key]
+	if !ok || mem.Status != "ACTIVE" {
+		return false, postgres.ErrNotMember
+	}
+	roleRow, err := m.GetRole(context.Background(), in.CommunityID, in.RoleID)
+	if err != nil {
+		return false, err
+	}
+	if roleRow.IsDefault {
+		return false, postgres.ErrInvalidState
+	}
+	gkey := key + "|" + in.RoleID.String()
+	if _, exists := m.grants[gkey]; exists {
+		return false, nil
+	}
+	m.grants[gkey] = memGrant{
+		MembershipID: mem.ID, UserID: in.UserID, RoleID: in.RoleID,
+		GrantedAt: in.Now, ExpiresAt: in.ExpiresAt,
+	}
+	return true, nil
+}
+func (m *memRepo) RevokeRole(_ context.Context, in ports.RevokeRoleInput) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := in.CommunityID.String() + "|" + in.UserID.String()
+	mem, ok := m.memberships[key]
+	if !ok || mem.Status != "ACTIVE" {
+		return postgres.ErrNotMember
+	}
+	_ = mem
+	gkey := key + "|" + in.RoleID.String()
+	if _, exists := m.grants[gkey]; !exists {
+		return postgres.ErrNotFound
+	}
+	delete(m.grants, gkey)
+	return nil
+}
+func (m *memRepo) ListRoleMembers(_ context.Context, communityID, roleID uuid.UUID, cursorMembershipID *uuid.UUID, limit int) ([]ports.RoleMemberRow, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	now := time.Now().UTC()
+	out := make([]ports.RoleMemberRow, 0)
+	prefix := communityID.String() + "|"
+	for k, g := range m.grants {
+		if g.RoleID != roleID || len(k) < len(prefix) || k[:len(prefix)] != prefix {
+			continue
+		}
+		if g.ExpiresAt != nil && !g.ExpiresAt.After(now) {
+			continue
+		}
+		if cursorMembershipID != nil && !(g.MembershipID.String() > cursorMembershipID.String()) {
+			continue
+		}
+		out = append(out, ports.RoleMemberRow{
+			MembershipID: g.MembershipID, UserID: g.UserID,
+			GrantedAt: g.GrantedAt, ExpiresAt: g.ExpiresAt,
+		})
+	}
+	for i := 0; i < len(out); i++ {
+		for j := i + 1; j < len(out); j++ {
+			if out[j].MembershipID.String() < out[i].MembershipID.String() {
 				out[i], out[j] = out[j], out[i]
 			}
 		}

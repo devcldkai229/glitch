@@ -21,10 +21,14 @@ var (
 	ErrCommunityFull      = errors.New("community: member limit reached")
 	ErrHierarchyViolation = errors.New("community: hierarchy violation")
 	ErrAlreadyBanned      = errors.New("community: already banned")
+	ErrRoleNameTaken      = errors.New("community: role name taken")
 )
 
 // MaxOwnedCommunities is D9 hard cap.
 const MaxOwnedCommunities = 200
+
+// MaxRolesPerCommunity is D9 hard cap (plan §3).
+const MaxRolesPerCommunity = 250
 
 // DeleteReauthWindow is the max age of auth_time for DELETE (#10).
 const DeleteReauthWindow = 5 * time.Minute

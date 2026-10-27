@@ -87,6 +87,17 @@ func (p PermissionSet) AndNot(other PermissionSet) PermissionSet {
 	return PermissionSet{p[0] &^ other[0], p[1] &^ other[1]}
 }
 
+// Covers reports whether every bit in subset is also set in p (F-014).
+func (p PermissionSet) Covers(subset PermissionSet) bool {
+	cleared := subset.AndNot(p)
+	return cleared[0] == 0 && cleared[1] == 0
+}
+
+// Disjoint reports whether p and other share no bits.
+func (p PermissionSet) Disjoint(other PermissionSet) bool {
+	return p[0]&other[0] == 0 && p[1]&other[1] == 0
+}
+
 // BitString returns the PostgreSQL bit(128) literal form.
 func (p PermissionSet) BitString() string {
 	return p.toBitString()

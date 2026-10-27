@@ -359,6 +359,114 @@ type UnbanMemberInput struct {
 	Now         time.Time
 }
 
+// RoleRow is one community role projection (#25–#28).
+type RoleRow struct {
+	ID        uuid.UUID
+	Name      string
+	Priority  int
+	AllowBits role.PermissionSet
+	DenyBits  role.PermissionSet
+	IsDefault bool
+	IsManaged bool
+	ColorHex  *string
+	Version   int64
+}
+
+// CreateRoleInput drives #26.
+type CreateRoleInput struct {
+	CommunityID uuid.UUID
+	RoleID      uuid.UUID
+	Name        string
+	Priority    int
+	AllowBits   role.PermissionSet
+	DenyBits    role.PermissionSet
+	ColorHex    *string
+	ActorUserID uuid.UUID
+	AuditID     uuid.UUID
+	OutboxID    uuid.UUID
+	Now         time.Time
+}
+
+// PatchRoleInput drives #27.
+type PatchRoleInput struct {
+	CommunityID     uuid.UUID
+	RoleID          uuid.UUID
+	ExpectedVersion int64
+	SetName         bool
+	Name            string
+	SetPriority     bool
+	Priority        int
+	SetColor        bool
+	ColorHex        *string
+	SetAllow        bool
+	AllowBits       role.PermissionSet
+	SetDeny         bool
+	DenyBits        role.PermissionSet
+	ActorUserID     uuid.UUID
+	AuditID         uuid.UUID
+	OutboxID        uuid.UUID
+	Now             time.Time
+}
+
+// DeleteRoleInput drives #28 (§5.8).
+type DeleteRoleInput struct {
+	CommunityID uuid.UUID
+	RoleID      uuid.UUID
+	ActorUserID uuid.UUID
+	AuditID     uuid.UUID
+	OutboxID    uuid.UUID
+	Now         time.Time
+}
+
+// RoleOrderItem is one row in #29 reorder.
+type RoleOrderItem struct {
+	RoleID          uuid.UUID
+	Priority        int
+	ExpectedVersion int64
+}
+
+// ReorderRolesInput drives #29.
+type ReorderRolesInput struct {
+	CommunityID uuid.UUID
+	Items       []RoleOrderItem
+	ActorUserID uuid.UUID
+	AuditID     uuid.UUID
+	OutboxID    uuid.UUID
+	Now         time.Time
+}
+
+// GrantRoleInput drives #30.
+type GrantRoleInput struct {
+	CommunityID uuid.UUID
+	UserID      uuid.UUID
+	RoleID      uuid.UUID
+	GrantID     uuid.UUID
+	ExpiresAt   *time.Time
+	ActorUserID uuid.UUID
+	AuditID     uuid.UUID
+	OutboxID    uuid.UUID
+	Now         time.Time
+}
+
+// RevokeRoleInput drives #31.
+type RevokeRoleInput struct {
+	CommunityID uuid.UUID
+	UserID      uuid.UUID
+	RoleID      uuid.UUID
+	ActorUserID uuid.UUID
+	AuditID     uuid.UUID
+	OutboxID    uuid.UUID
+	Now         time.Time
+}
+
+// RoleMemberRow is one holder of a role (#32).
+type RoleMemberRow struct {
+	MembershipID uuid.UUID
+	UserID       uuid.UUID
+	GrantedAt    time.Time
+	ExpiresAt    *time.Time
+}
+
 // AuthzSnapshot is §5.2 batch load for permission evaluation.
 type AuthzSnapshot struct {
 	MembershipID   uuid.UUID
@@ -405,4 +513,13 @@ type CommunityRepository interface {
 	UnbanMember(ctx context.Context, in UnbanMemberInput) error
 	ListActiveBans(ctx context.Context, communityID uuid.UUID, cursorUserID *uuid.UUID, limit int) ([]BanRecordRow, error)
 	ListBanHistory(ctx context.Context, communityID, userID uuid.UUID, cursor *BanHistoryCursor, limit int) ([]BanRecordRow, error)
+	ListRoles(ctx context.Context, communityID uuid.UUID) ([]RoleRow, int64, error)
+	GetRole(ctx context.Context, communityID, roleID uuid.UUID) (RoleRow, error)
+	CreateRole(ctx context.Context, in CreateRoleInput) (RoleRow, error)
+	PatchRole(ctx context.Context, in PatchRoleInput) (RoleRow, error)
+	DeleteRole(ctx context.Context, in DeleteRoleInput) error
+	ReorderRoles(ctx context.Context, in ReorderRolesInput) error
+	GrantRole(ctx context.Context, in GrantRoleInput) (created bool, err error)
+	RevokeRole(ctx context.Context, in RevokeRoleInput) error
+	ListRoleMembers(ctx context.Context, communityID, roleID uuid.UUID, cursorMembershipID *uuid.UUID, limit int) ([]RoleMemberRow, error)
 }

@@ -55,6 +55,8 @@ func writeAppError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusForbidden, "HIERARCHY_VIOLATION", "insufficient role hierarchy")
 	case errors.Is(err, apperrors.ErrAlreadyBanned):
 		writeError(w, http.StatusConflict, "ALREADY_BANNED", "user already has an active ban")
+	case errors.Is(err, apperrors.ErrRoleNameTaken):
+		writeError(w, http.StatusConflict, "ROLE_NAME_TAKEN", "role name is already taken")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "unexpected error")
 	}

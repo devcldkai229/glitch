@@ -22,3 +22,21 @@ func CanModerate(actorIsOwner bool, actorTop, targetTop int, targetIsOwner bool)
 	}
 	return actorTop > targetTop
 }
+
+// CanAssignRoleBits reports whether actor may set allow/deny on a role (F-014).
+// Owner is exempt; otherwise actor must cover every allow and deny bit.
+func CanAssignRoleBits(actorIsOwner bool, actor, allow, deny PermissionSet) bool {
+	if actorIsOwner {
+		return true
+	}
+	return actor.Covers(allow) && actor.Covers(deny)
+}
+
+// CanManageRolesHierarchy reports whether a non-owner with MANAGE_ROLES
+// may mutate roles (must hold priority above @everyone's 0).
+func CanManageRolesHierarchy(actorIsOwner bool, actorTop int) bool {
+	if actorIsOwner {
+		return true
+	}
+	return actorTop > 0
+}
