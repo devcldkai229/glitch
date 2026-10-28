@@ -28,7 +28,8 @@ export function SessionsPanel() {
           Sessions &amp; security
         </h2>
         <p className="mt-1 text-sm text-glitch-muted">
-          Illustrative session history. Device labels only — no IP addresses,
+          Sessions from Identity audit list when live. Revoke is not available
+          yet (Identity has no session-revoke write API). No IP addresses,
           hashes, or tokens are shown.
         </p>
       </div>
@@ -69,8 +70,8 @@ export function SessionsPanel() {
                   variant="secondary"
                   onClick={() =>
                     showNotice(
-                      "Design preview",
-                      "Revoke is illustrative only. No session cookies or Cognito tokens were changed.",
+                      "Not available",
+                      "Identity does not expose session revoke yet. Sign out ends this browser session only.",
                     )
                   }
                 >

@@ -114,6 +114,48 @@ func TestPatchForbiddenForNonManager(t *testing.T) {
 	}
 }
 
+func TestPatchRulesOwner(t *testing.T) {
+	t.Parallel()
+	owner := uuid.Must(uuid.NewV7())
+	users := &identityclient.MemoryResolver{Users: map[string]struct {
+		ID     uuid.UUID
+		Status string
+	}{
+		identityclient.Key(testIssuer, "owner"): {ID: owner, Status: "ACTIVE"},
+	}}
+	cid := uuid.Must(uuid.NewV7())
+	repo := newMemRepo()
+	repo.headers[cid] = ports.CommunityHeader{
+		ID: cid, OwnerUserID: owner, Slug: "rules-lab", Name: "Rules Lab",
+		Visibility: "PUBLIC", State: "ACTIVE", Version: 1, RulesVersion: 1,
+	}
+	h := &updatecommunity.Handler{Users: users, Repo: repo}
+	rules := []string{"Be kind", "No spam"}
+	out, err := h.Handle(context.Background(), updatecommunity.Input{
+		Issuer: testIssuer, Subject: "owner", CommunityID: cid, ExpectedVersion: 1, Rules: &rules,
+	})
+	if err != nil {
+		t.Fatalf("patch rules: %v", err)
+	}
+	if out.Version != 2 || out.RulesVersion != 2 {
+		t.Fatalf("want version=2 rules_version=2, got version=%d rules_version=%d", out.Version, out.RulesVersion)
+	}
+	if len(out.Rules) != 2 || out.Rules[0] != "Be kind" {
+		t.Fatalf("unexpected rules %#v", out.Rules)
+	}
+
+	tooMany := make([]string, 21)
+	for i := range tooMany {
+		tooMany[i] = "r"
+	}
+	_, err = h.Handle(context.Background(), updatecommunity.Input{
+		Issuer: testIssuer, Subject: "owner", CommunityID: cid, ExpectedVersion: 2, Rules: &tooMany,
+	})
+	if err != apperrors.ErrInvalidInput {
+		t.Fatalf("want invalid for >20 rules, got %v", err)
+	}
+}
+
 func TestMuxCreateAndMeWithFixtureJWT(t *testing.T) {
 	t.Parallel()
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -184,6 +226,20 @@ func TestMuxCreateAndMeWithFixtureJWT(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "general") || !strings.Contains(rec.Body.String(), `"categories"`) {
 		t.Fatalf("preview body=%s", rec.Body.String())
+	}
+
+	// Guest (no Bearer) discover + preview
+	req = httptest.NewRequest(http.MethodGet, "/v1/communities/discover?limit=10", nil)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("guest discover=%d body=%s", rec.Code, rec.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodGet, "/v1/communities/"+created.ID+"/preview", nil)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("guest preview=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -434,6 +490,25 @@ func (m *memRepo) PatchCommunity(_ context.Context, in ports.PatchCommunityInput
 	}
 	if in.Name != nil {
 		h.Name = *in.Name
+	}
+	if in.Description != nil {
+		h.Description = in.Description
+	}
+	if in.Visibility != nil {
+		h.Visibility = *in.Visibility
+	}
+	if in.JoinPolicy != nil {
+		h.JoinPolicy = *in.JoinPolicy
+	}
+	if in.IconObjectKey != nil {
+		h.IconObjectKey = in.IconObjectKey
+	}
+	if in.BannerObjectKey != nil {
+		h.BannerObjectKey = in.BannerObjectKey
+	}
+	if in.Rules != nil {
+		h.Rules = append([]string(nil), (*in.Rules)...)
+		h.RulesVersion++
 	}
 	h.Version++
 	h.UpdatedAt = in.Now

@@ -48,10 +48,13 @@ type Handler struct {
 	Repo  ports.CommunityRepository
 }
 
-// Handle resolves the actor then returns a guest-filtered tree.
+// Handle returns a guest-filtered tree for PUBLIC ACTIVE communities.
+// Guest (empty issuer/subject) is allowed. Authenticated callers still Resolve.
 func (h *Handler) Handle(ctx context.Context, issuer, subject, idOrSlug, ifNoneMatch string) (Result, error) {
-	if _, _, err := h.Users.Resolve(ctx, issuer, subject); err != nil {
-		return Result{}, mapResolveErr(err)
+	if issuer != "" && subject != "" {
+		if _, _, err := h.Users.Resolve(ctx, issuer, subject); err != nil {
+			return Result{}, mapResolveErr(err)
+		}
 	}
 
 	asUUID := false

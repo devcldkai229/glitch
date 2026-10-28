@@ -2,11 +2,14 @@
 
 import type { ReactNode } from "react";
 import { useEffect } from "react";
+import { useSession } from "next-auth/react";
+import { useRouter } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell/app-shell";
 import { ProfileNav } from "@/components/profile/profile-nav";
 import { ProfilePreviewBanner } from "@/components/profile/profile-preview-banner";
 import { getHomeDataset } from "@/data/home/home-fixtures";
+import { isProfileLive } from "@/lib/profile/profile-client";
 import { useProfileDemoStore } from "@/stores/profile-demo-store";
 
 type ProfileShellProps = {
@@ -16,19 +19,43 @@ type ProfileShellProps = {
 
 /**
  * Profile experience chrome: App Shell + secondary profile nav.
- * Hydrates view models from FakeIdentityClient (API-shaped mock).
+ * Live mode hydrates from Identity with the session access token.
  */
 export function ProfileShell({ title, children }: ProfileShellProps) {
   const dataset = getHomeDataset("returning");
+  const { data: session, status: authStatus } = useSession();
+  const router = useRouter();
   const hydrate = useProfileDemoStore((s) => s.hydrate);
+  const setAccessToken = useProfileDemoStore((s) => s.setAccessToken);
   const status = useProfileDemoStore((s) => s.hydrateStatus);
   const error = useProfileDemoStore((s) => s.hydrateError);
+  const live = isProfileLive();
 
   useEffect(() => {
-    if (status === "idle") {
+    if (live) {
+      if (authStatus === "loading") return;
+      if (authStatus !== "authenticated" || !session?.accessToken) {
+        router.replace(
+          `/login?callbackUrl=${encodeURIComponent("/app/profile")}`,
+        );
+        return;
+      }
+      setAccessToken(session.accessToken);
+    } else {
+      setAccessToken(null);
+    }
+    if (status === "idle" || status === "error") {
       void hydrate();
     }
-  }, [status, hydrate]);
+  }, [
+    live,
+    authStatus,
+    session?.accessToken,
+    setAccessToken,
+    status,
+    hydrate,
+    router,
+  ]);
 
   return (
     <AppShell dataset={dataset} title={title}>
@@ -39,14 +66,17 @@ export function ProfileShell({ title, children }: ProfileShellProps) {
               Your identity · Your interests · Your space
             </p>
             <p className="text-[11px] text-glitch-muted/80">
-              Profile data is loaded from a mock Identity client (same DTO
-              contracts as the real API).
+              {live
+                ? "Profile data from Identity (session access token)."
+                : "Profile data from mock Identity client (offline mode)."}
             </p>
             <h1 className="sr-only">{title}</h1>
             <ProfileNav />
           </header>
           <ProfilePreviewBanner />
-          {status === "loading" || status === "idle" ? (
+          {authStatus === "loading" ||
+          status === "loading" ||
+          status === "idle" ? (
             <p className="py-12 text-center text-sm text-glitch-muted">
               Loading profile…
             </p>

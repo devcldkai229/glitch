@@ -2,7 +2,8 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useReducedMotion } from "motion/react";
-import { useMemo } from "react";
+import { useSession } from "next-auth/react";
+import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 
 import { AvatarUploader } from "@/components/onboarding/avatar-uploader";
@@ -11,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { TypewriterEffectSmooth } from "@/components/ui/typewriter-effect";
+import { checkHandleAvailability } from "@/lib/api/identity";
 import { defaultDicebearAvatar, dicebearPreviewUrl } from "@/lib/dicebear";
 import {
   identityStepSchema,
@@ -21,6 +23,7 @@ import { useOnboardingStore } from "@/stores/onboarding-store";
 
 export function IdentityStep() {
   const reduced = useReducedMotion();
+  const { data: session } = useSession();
   const {
     displayName,
     username,
@@ -30,11 +33,16 @@ export function IdentityStep() {
     setAvatar,
     setStep,
   } = useOnboardingStore();
+  const [handleStatus, setHandleStatus] = useState<
+    "idle" | "checking" | "available" | "taken" | "error"
+  >("idle");
 
   const {
     register,
     handleSubmit,
     setValue,
+    setError,
+    clearErrors,
     formState: { errors },
   } = useForm<IdentityStepValues>({
     resolver: zodResolver(identityStepSchema),
@@ -42,15 +50,53 @@ export function IdentityStep() {
   });
 
   const handlePreview = displayName.trim() || "Your name";
-  const handleAt = useMemo(() => {
-    const n = normalizeUsername(username || "");
-    return n ? `@${n}` : "@your_username";
-  }, [username]);
+  const normalizedHandle = useMemo(
+    () => normalizeUsername(username || ""),
+    [username],
+  );
+  const handleAt = normalizedHandle ? `@${normalizedHandle}` : "@your_username";
+  const canCheckHandle =
+    normalizedHandle.length >= 3 && Boolean(session?.accessToken);
+  const effectiveHandleStatus = canCheckHandle ? handleStatus : "idle";
+
+  useEffect(() => {
+    if (!canCheckHandle) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      setHandleStatus("checking");
+      void checkHandleAvailability(session!.accessToken!, normalizedHandle)
+        .then((res) => {
+          if (cancelled) return;
+          if (res.available) {
+            setHandleStatus("available");
+            clearErrors("username");
+          } else {
+            setHandleStatus("taken");
+            setError("username", { message: "That username is taken." });
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setHandleStatus("error");
+        });
+    }, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    canCheckHandle,
+    normalizedHandle,
+    session,
+    setError,
+    clearErrors,
+  ]);
 
   const selectedDiceSeed =
     avatar.type === "dicebear" ? avatar.seed : null;
 
   const onContinue = handleSubmit((values) => {
+    if (effectiveHandleStatus === "taken") return;
     setDisplayName(values.displayName.trim());
     setUsername(normalizeUsername(values.username));
     setStep(2, 1);
@@ -171,8 +217,14 @@ export function IdentityStep() {
             />
             <p className="font-mono text-sm text-glitch-accent">{handleAt}</p>
             <p className="text-xs text-glitch-muted">
-              Your unique handle across GLITCH. Availability is checked when
-              Cognito is wired — not in this preview.
+              Your unique handle across GLITCH.
+              {effectiveHandleStatus === "checking"
+                ? " Checking availability…"
+                : effectiveHandleStatus === "available"
+                  ? " Available."
+                  : effectiveHandleStatus === "error"
+                    ? " Could not check availability — you can still continue."
+                    : ""}
             </p>
             {errors.username && (
               <p className="text-sm text-destructive" role="alert">

@@ -13,24 +13,76 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { CommunityWorld } from "@/data/community/types";
+import type { CommunityWorld, MembershipStatus } from "@/data/community/types";
+import {
+  newIdempotencyKey,
+  useCommunityAccessToken,
+} from "@/hooks/use-community-access-token";
+import { IdentityApiError } from "@/lib/api/errors";
+import { getCommunityClient } from "@/lib/community/community-client";
+import { isCommunityLive } from "@/lib/community/community-data-source";
 import { joinCtaFor } from "@/lib/community/membership";
 import { cn } from "@/lib/utils";
 import { useCommunityPreviewStore } from "@/stores/community-preview-store";
 
-export function JoinActionBar({ community }: { community: CommunityWorld }) {
-  const membership = useCommunityPreviewStore((s) => s.membershipOf(community.id));
+export function JoinActionBar({
+  community,
+  liveMembership,
+}: {
+  community: CommunityWorld;
+  /** When live hydrate already knows membership */
+  liveMembership?: MembershipStatus;
+}) {
+  const live = isCommunityLive();
+  const { accessToken } = useCommunityAccessToken();
+  const membershipStore = useCommunityPreviewStore((s) =>
+    s.membershipOf(community.id),
+  );
   const join = useCommunityPreviewStore((s) => s.join);
   const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [liveStatus, setLiveStatus] = useState<MembershipStatus | null>(null);
+
+  const membership =
+    liveStatus ?? liveMembership ?? (live ? "NONE" : membershipStore);
   const cta = joinCtaFor(community, membership);
 
   const workspaceHref = `/app/communities/${community.slug}/workspace`;
 
-  function runJoin() {
-    const result = join(community.id);
-    setFeedback(result.message);
-    setOpen(false);
+  async function runJoin() {
+    if (!live) {
+      const result = join(community.id);
+      setFeedback(result.message);
+      setOpen(false);
+      return;
+    }
+    if (!accessToken) {
+      setFeedback("Sign in to join this community.");
+      setOpen(false);
+      return;
+    }
+    setBusy(true);
+    try {
+      const out = await getCommunityClient().joinCommunity(
+        accessToken,
+        community.id,
+        newIdempotencyKey(),
+      );
+      const status = (out.status as MembershipStatus) || "ACTIVE";
+      setLiveStatus(status === "PENDING" ? "PENDING" : "ACTIVE");
+      setFeedback(
+        status === "PENDING"
+          ? "Join request submitted."
+          : "You joined the community.",
+      );
+    } catch (err) {
+      const e = err instanceof IdentityApiError ? err : null;
+      setFeedback(e?.message ?? "Join failed.");
+    } finally {
+      setBusy(false);
+      setOpen(false);
+    }
   }
 
   return (
@@ -87,9 +139,13 @@ export function JoinActionBar({ community }: { community: CommunityWorld }) {
               {cta.kind === "request" ? "Request to join?" : "Join community?"}
             </DialogTitle>
             <DialogDescription className="text-glitch-muted">
-              {cta.kind === "request"
-                ? `Hosts of ${community.name} will review your request. This is a local preview — nothing is sent to the server.`
-                : `You will join ${community.name} in this preview session only. Refresh clears local state.`}
+              {live
+                ? cta.kind === "request"
+                  ? `Hosts of ${community.name} will review your request.`
+                  : `Join ${community.name} with your signed-in account.`
+                : cta.kind === "request"
+                  ? `Hosts of ${community.name} will review your request. This is a local preview — nothing is sent to the server.`
+                  : `You will join ${community.name} in this preview session only. Refresh clears local state.`}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2">
@@ -99,9 +155,10 @@ export function JoinActionBar({ community }: { community: CommunityWorld }) {
             <Button
               type="button"
               className="bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90"
-              onClick={runJoin}
+              disabled={busy}
+              onClick={() => void runJoin()}
             >
-              Confirm
+              {busy ? "Working…" : "Confirm"}
             </Button>
           </DialogFooter>
         </DialogContent>

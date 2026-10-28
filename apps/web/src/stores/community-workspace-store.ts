@@ -17,13 +17,16 @@ import type {
   ChannelFormDraft,
   ChannelNode,
   CommunityWorkspaceBundle,
+  PermissionBit,
   WorkspacePersonaKind,
 } from "@/data/community/types";
+import { isCommunityLive } from "@/lib/community/community-data-source";
 import { nextPosition } from "@/lib/community/channel-tree";
 import { normalizeCommunitySlug, isValidCommunitySlug } from "@/lib/community/slug";
 import { moveStep } from "@/lib/community/reorder";
 
 function cloneBundles(): Record<string, CommunityWorkspaceBundle> {
+  if (isCommunityLive()) return {};
   const map: Record<string, CommunityWorkspaceBundle> = {};
   for (const b of WORKSPACE_BUNDLES) {
     const copy = initialWorkspaceBundle(b.communityId);
@@ -50,6 +53,17 @@ type WorkspaceState = {
   lightboxSrc: string | null;
   setLightboxSrc: (src: string | null) => void;
   bundles: Record<string, CommunityWorkspaceBundle>;
+  /** When set (live hydrate), shell gates prefer these bits over persona. */
+  livePermissionBits: PermissionBit[] | null;
+  setLivePermissionBits: (bits: PermissionBit[] | null) => void;
+  hydrateFromApi: (
+    communityId: string,
+    payload: {
+      categories: CategoryNode[];
+      channels: ChannelNode[];
+      permissions: PermissionBit[];
+    },
+  ) => void;
   lastNotice: string | null;
   conflictNotice: string | null;
   clearNotices: () => void;
@@ -132,12 +146,32 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
   lightboxSrc: null,
   setLightboxSrc: (src) => set({ lightboxSrc: src }),
   bundles: cloneBundles(),
+  livePermissionBits: null,
+  setLivePermissionBits: (bits) => set({ livePermissionBits: bits }),
+  hydrateFromApi: (communityId, payload) => {
+    const prev = get().bundles[communityId];
+    set({
+      livePermissionBits: payload.permissions,
+      bundles: {
+        ...get().bundles,
+        [communityId]: {
+          communityId,
+          categories: payload.categories,
+          channels: payload.channels,
+          members: prev?.members ?? [],
+          messages: prev?.messages ?? [],
+          threadReplies: prev?.threadReplies ?? [],
+        },
+      },
+    });
+  },
   lastNotice: null,
   conflictNotice: null,
   clearNotices: () => set({ lastNotice: null, conflictNotice: null }),
   ensureBundle: (communityId) => {
     const existing = get().bundles[communityId];
     if (existing) return existing;
+    // Live: empty shell only (hydrateFromApi fills tree). Never invent cw-* seed data.
     const seeded = emptyWorkspaceBundle(communityId);
     set((s) => ({ bundles: { ...s.bundles, [communityId]: seeded } }));
     return seeded;

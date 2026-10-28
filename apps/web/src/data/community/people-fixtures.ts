@@ -39,9 +39,18 @@ const MOD_BITS: PermissionBit[] = [
 
 function role(
   communityId: string,
-  partial: Omit<CommunityRole, "communityId" | "version"> & { version?: number },
+  partial: Omit<CommunityRole, "communityId" | "version" | "denyBits"> & {
+    version?: number;
+    denyBits?: PermissionBit[];
+  },
 ): CommunityRole {
-  return { communityId, version: 1, ...partial };
+  const { denyBits, version, ...rest } = partial;
+  return {
+    communityId,
+    version: version ?? 1,
+    denyBits: denyBits ?? [],
+    ...rest,
+  };
 }
 
 function member(
@@ -363,7 +372,11 @@ export function initialPeopleBundle(
   if (!found) return undefined;
   return {
     communityId: found.communityId,
-    roles: found.roles.map((r) => ({ ...r, allowBits: [...r.allowBits] })),
+    roles: found.roles.map((r) => ({
+      ...r,
+      allowBits: [...r.allowBits],
+      denyBits: [...r.denyBits],
+    })),
     members: found.members.map((m) => ({ ...m, roleIds: [...m.roleIds] })),
     joinRequests: found.joinRequests.map((j) => ({ ...j })),
     bans: found.bans.map((b) => ({ ...b })),

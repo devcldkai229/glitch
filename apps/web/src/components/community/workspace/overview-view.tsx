@@ -10,27 +10,35 @@ import { buttonVariants } from "@/components/ui/button";
 import { memberById, messagesForChannel } from "@/data/community/workspace-fixtures";
 import type { CommunityWorld } from "@/data/community/types";
 import { overviewEntryPoints } from "@/lib/community/channel-tree";
+import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
 import {
   canCreateInvite,
   canManageChannels,
   canManageCommunity,
   canViewChannel,
+  hasEffectiveCapability,
 } from "@/lib/community/permissions";
 import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 export function OverviewView({ community }: { community: CommunityWorld }) {
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
+  const { live, can, persona, liveBits } = useLiveCommunityGate();
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
   const bundle = ensureBundle(community.id);
   const entries = overviewEntryPoints(bundle, (ch) =>
-    canViewChannel(persona, ch),
+    live
+      ? hasEffectiveCapability(persona, liveBits, "VIEW_CHANNEL")
+      : canViewChannel(persona, ch),
   );
   const announceMsgs = entries.announcements
     ? messagesForChannel(bundle, entries.announcements.id).filter((m) => m.pinned)
     : [];
 
-  const isOwner = canManageCommunity(persona);
+  const isOwner = live ? can("MANAGE_COMMUNITY") : canManageCommunity(persona);
+  const canManageCh = live
+    ? can("MANAGE_CHANNELS")
+    : canManageChannels(persona);
+  const canInvite = live ? can("CREATE_INVITE") : canCreateInvite(persona);
   const isNew = community.demoCreated || bundle.messages.length === 0;
 
   return (
@@ -49,7 +57,9 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
           <div className="mb-2 flex flex-wrap gap-2">
             <StatusBadge tone="accent">{community.visibility}</StatusBadge>
             <LifecycleBadges communityId={community.id} />
-            <StatusBadge>Preview persona: {persona}</StatusBadge>
+            {!live ? (
+              <StatusBadge>Preview persona: {persona}</StatusBadge>
+            ) : null}
           </div>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-glitch-text sm:text-4xl">
             {community.name}
@@ -173,14 +183,18 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
         </h2>
         <ul className="mt-3 space-y-2 text-sm text-glitch-muted">
           <li>✓ Browse the channel tree on the left</li>
-          <li>✓ Switch preview persona to see gated actions</li>
+          {!live ? (
+            <li>✓ Switch preview persona to see gated actions</li>
+          ) : (
+            <li>✓ Actions follow your live Community permissions</li>
+          )}
           {entries.general ? (
             <li>✓ Say hello conceptually in #general (local draft only)</li>
           ) : null}
           {isOwner ? <li>✓ Invite members and configure channels</li> : null}
         </ul>
         <div className="mt-4 flex flex-wrap gap-2">
-          {isOwner || canManageChannels(persona) ? (
+          {isOwner || canManageCh ? (
             <Link
               href={`/app/communities/${community.slug}/manage`}
               className={cn(
@@ -191,9 +205,13 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
               Manage channels
             </Link>
           ) : null}
-          {canCreateInvite(persona) ? (
+          {canInvite ? (
             <Link
-              href="/invite/demo-open"
+              href={
+                live
+                  ? `/app/communities/${community.slug}/settings/invites`
+                  : "/invite/demo-open"
+              }
               className={cn(
                 buttonVariants({ variant: "outline" }),
                 "border-glitch-border",
@@ -202,7 +220,7 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
               Invite friends
             </Link>
           ) : null}
-          {!canManageChannels(persona) ? (
+          {!canManageCh ? (
             <Link
               href={
                 entries.general

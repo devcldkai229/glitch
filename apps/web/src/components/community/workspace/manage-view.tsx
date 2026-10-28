@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 
 import { StatusBadge } from "@/components/community/status-badge";
+import { LiveManageView } from "@/components/community/workspace/live-manage-view";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
@@ -28,6 +29,7 @@ import type {
   ChannelVisibility,
   CommunityWorld,
 } from "@/data/community/types";
+import { isCommunityLive } from "@/lib/community/community-data-source";
 import { canManageChannels, channelTypeLabel } from "@/lib/community/permissions";
 import { slugFromName } from "@/lib/community/slug";
 import { cn } from "@/lib/utils";
@@ -46,6 +48,13 @@ const emptyDraft = (categoryId: string | null): ChannelFormDraft => ({
 });
 
 export function ManageView({ community }: { community: CommunityWorld }) {
+  if (isCommunityLive()) {
+    return <LiveManageView community={community} />;
+  }
+  return <FixtureManageView community={community} />;
+}
+
+function FixtureManageView({ community }: { community: CommunityWorld }) {
   const persona = useCommunityWorkspaceStore((s) => s.persona);
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
   const createCategory = useCommunityWorkspaceStore((s) => s.createCategory);
@@ -73,8 +82,10 @@ export function ManageView({ community }: { community: CommunityWorld }) {
           Manage channels
         </h1>
         <p className="mt-2 text-sm text-glitch-muted">
-          Requires MANAGE_CHANNELS. Switch the preview persona to Owner or
-          Moderator.
+          Requires MANAGE_CHANNELS
+          {isCommunityLive()
+            ? "."
+            : ". Switch the preview persona to Owner or Moderator."}
         </p>
         <Link
           href={`/app/communities/${community.slug}/overview`}

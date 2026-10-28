@@ -178,6 +178,8 @@ func handleGetMember(h *getmember.Handler) http.HandlerFunc {
 		body := map[string]any{
 			"user_id":   out.UserID.String(),
 			"joined_at": out.JoinedAt.UTC().Format(time.RFC3339),
+			"status":    out.Status,
+			"version":   out.Version,
 			"role_ids":  uuidStrings(out.RoleIDs),
 		}
 		if out.Nickname != nil {

@@ -25,6 +25,7 @@ import { buildVisibleTree } from "@/lib/community/channel-tree";
 import {
   canManageChannels,
   canViewChannel,
+  hasPermissionBit,
 } from "@/lib/community/permissions";
 import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
@@ -45,12 +46,22 @@ function TypeIcon({ channel }: { channel: ChannelNode }) {
 export function ChannelTree({ community }: { community: CommunityWorld }) {
   const pathname = usePathname();
   const persona = useCommunityWorkspaceStore((s) => s.persona);
+  const liveBits = useCommunityWorkspaceStore((s) => s.livePermissionBits);
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
   const collapsed = useCommunityWorkspaceStore((s) => s.collapsed);
   const toggleCollapsed = useCommunityWorkspaceStore((s) => s.toggleCollapsed);
   const bundle = ensureBundle(community.id);
-  const tree = buildVisibleTree(bundle, (ch) => canViewChannel(persona, ch));
-  const canManage = canManageChannels(persona);
+  // Live #33 tree is already ACL-filtered; only drop DELETED + require VIEW_CHANNEL.
+  const tree = buildVisibleTree(bundle, (ch) => {
+    if (liveBits) {
+      if (ch.state === "DELETED") return false;
+      return hasPermissionBit(liveBits, "VIEW_CHANNEL");
+    }
+    return canViewChannel(persona, ch);
+  });
+  const canManage = liveBits
+    ? hasPermissionBit(liveBits, "MANAGE_CHANNELS")
+    : canManageChannels(persona);
 
   return (
     <nav aria-label="Channels" className="flex flex-col gap-1">

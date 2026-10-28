@@ -21,10 +21,14 @@ import type {
 import { getFakeObjectPreview } from "@/lib/api/fake-identity-client";
 import { DICEBEAR_STYLE, dicebearPreviewUrl } from "@/lib/dicebear";
 
-export function avatarPreviewFromMe(me: MeProfile): ProfileAvatar {
+export function avatarPreviewFromMe(
+  me: MeProfile,
+  signedObjectUrl?: string | null,
+): ProfileAvatar {
   if (me.avatar_kind === "OBJECT" && me.avatar_object_key) {
     const preview =
-      getFakeObjectPreview(me.avatar_object_key) ??
+      signedObjectUrl ||
+      getFakeObjectPreview(me.avatar_object_key) ||
       dicebearPreviewUrl(me.avatar_seed ?? "nexus");
     return {
       kind: "OBJECT",
@@ -45,6 +49,7 @@ export function avatarPreviewFromMe(me: MeProfile): ProfileAvatar {
 export function meToIdentityView(
   me: MeProfile,
   interests: string[],
+  signedObjectUrl?: string | null,
 ): ProfileIdentity {
   return {
     id: me.id,
@@ -56,7 +61,7 @@ export function meToIdentityView(
     status: me.status as UserStatus,
     visibility: me.profile_visibility as ProfileVisibility,
     createdAt: me.created_at,
-    avatar: avatarPreviewFromMe(me),
+    avatar: avatarPreviewFromMe(me, signedObjectUrl),
     interests: interests as TopicKey[],
   };
 }

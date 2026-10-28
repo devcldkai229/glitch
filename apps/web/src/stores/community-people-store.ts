@@ -27,10 +27,12 @@ import {
   applyUnban,
 } from "@/lib/community/moderation";
 import { applyOverrideBit } from "@/lib/community/effective-permissions";
+import { isCommunityLive } from "@/lib/community/community-data-source";
 import { canEditRole, canGrantBit } from "@/lib/community/permissions";
 import { useCommunityPreviewStore } from "@/stores/community-preview-store";
 
 function cloneBundles(): Record<string, CommunityPeopleBundle> {
+  if (isCommunityLive()) return {};
   const map: Record<string, CommunityPeopleBundle> = {};
   for (const b of PEOPLE_BUNDLES) {
     const copy = initialPeopleBundle(b.communityId);
@@ -170,6 +172,7 @@ export const useCommunityPeopleStore = create<PeopleState>((set, get) => ({
       isDefault: false,
       isManaged: false,
       allowBits: [],
+      denyBits: [],
       memberCountApprox: 0,
       version: 1,
     };

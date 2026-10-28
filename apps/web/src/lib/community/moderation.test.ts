@@ -50,6 +50,7 @@ describe("hierarchy / grant", () => {
       isDefault: true,
       isManaged: true,
       allowBits: [],
+      denyBits: [],
       memberCountApprox: 1,
       version: 1,
     };
@@ -130,6 +131,7 @@ describe("channel overrides", () => {
         isDefault: true,
         isManaged: true,
         allowBits: ["VIEW_CHANNEL", "SEND_MESSAGES"],
+        denyBits: [],
         memberCountApprox: 1,
         version: 1,
       },

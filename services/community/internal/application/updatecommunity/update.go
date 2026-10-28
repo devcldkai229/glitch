@@ -14,6 +14,11 @@ import (
 	"github.com/google/uuid"
 )
 
+const (
+	maxRulesCount = 20
+	maxRuleLen    = 280
+)
+
 // Input for PATCH /v1/communities/{id}.
 type Input struct {
 	Issuer          string
@@ -26,6 +31,7 @@ type Input struct {
 	JoinPolicy      *string
 	IconObjectKey   *string
 	BannerObjectKey *string
+	Rules           *[]string
 }
 
 // Handler patches community fields with MANAGE_COMMUNITY / owner authz.
@@ -64,6 +70,13 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.CommunityHeader, 
 		}
 		in.JoinPolicy = &j
 	}
+	if in.Rules != nil {
+		normalized, err := normalizeRules(*in.Rules)
+		if err != nil {
+			return ports.CommunityHeader{}, err
+		}
+		in.Rules = &normalized
+	}
 
 	header, mem, roles, err := h.Repo.GetHeaderBatch(ctx, in.CommunityID.String(), true, userID)
 	if err != nil {
@@ -88,6 +101,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.CommunityHeader, 
 		JoinPolicy:      in.JoinPolicy,
 		IconObjectKey:   in.IconObjectKey,
 		BannerObjectKey: in.BannerObjectKey,
+		Rules:           in.Rules,
 		ActorUserID:     userID,
 		AuditID:         uuid.Must(uuid.NewV7()),
 		OutboxID:        uuid.Must(uuid.NewV7()),
@@ -98,6 +112,21 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.CommunityHeader, 
 			return ports.CommunityHeader{}, apperrors.ErrVersionConflict
 		}
 		return ports.CommunityHeader{}, err
+	}
+	return out, nil
+}
+
+func normalizeRules(raw []string) ([]string, error) {
+	if len(raw) > maxRulesCount {
+		return nil, apperrors.ErrInvalidInput
+	}
+	out := make([]string, 0, len(raw))
+	for _, r := range raw {
+		s := strings.TrimSpace(r)
+		if s == "" || len(s) > maxRuleLen {
+			return nil, apperrors.ErrInvalidInput
+		}
+		out = append(out, s)
 	}
 	return out, nil
 }

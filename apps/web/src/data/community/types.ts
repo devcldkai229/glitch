@@ -1,6 +1,10 @@
 /**
- * Presentation models for Community CE01–CE03 (Discover + Workspace + People).
- * Fixtures only — not Community API DTOs. Later map from §4.1–4.5 / §6.
+ * Presentation models for Community CE01–CE04.
+ * Wire DTOs: `src/lib/api/community-types.ts`. Mappers: `src/lib/community/mappers.ts`.
+ *
+ * Non-wire (fixture / local only until API or Messaging owns them):
+ * - `ChannelNode.unread` — Messaging-owned; never hydrate from #33
+ * - persona caps — demo gating; replace with #15 bitstring via mappers
  */
 
 import type { TopicCategory } from "../onboarding/topics";
@@ -115,6 +119,8 @@ export type CommunityRole = {
   isDefault: boolean;
   isManaged: boolean;
   allowBits: PermissionBit[];
+  /** Wire `deny_bits`; empty when fixture/API omit deny. */
+  denyBits: PermissionBit[];
   memberCountApprox: number;
   version: number;
 };
@@ -284,6 +290,8 @@ export type CategoryNode = {
   communityId: string;
   name: string;
   position: number;
+  /** OCC version from tree #33 / create-category */
+  version?: number;
   collapsedDefault?: boolean;
   archived?: boolean;
 };
@@ -302,8 +310,11 @@ export type ChannelNode = {
   retentionDays: number | null;
   state: ChannelState;
   position: number;
+  /** Local / Messaging only — not returned by Community #33. */
   unread: boolean;
   version: number;
+  /** From tree/detail wire; tree list may omit until detail fetch. */
+  permissionVersion?: number;
 };
 
 export type WorkspaceMember = {

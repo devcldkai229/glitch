@@ -100,10 +100,9 @@ func handleDiscover(h *discovercommunities.Handler) http.HandlerFunc {
 			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
 			return
 		}
-		p, ok := auth.PrincipalFrom(r.Context())
-		if !ok {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "missing principal")
-			return
+		issuer, subject := "", ""
+		if p, ok := auth.PrincipalFrom(r.Context()); ok {
+			issuer, subject = p.Issuer, p.Subject
 		}
 		limit := 20
 		if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -111,7 +110,7 @@ func handleDiscover(h *discovercommunities.Handler) http.HandlerFunc {
 				limit = n
 			}
 		}
-		rows, next, err := h.Handle(r.Context(), p.Issuer, p.Subject, r.URL.Query().Get("cursor"), limit)
+		rows, next, err := h.Handle(r.Context(), issuer, subject, r.URL.Query().Get("cursor"), limit)
 		if err != nil {
 			writeAppError(w, err)
 			return
@@ -144,12 +143,11 @@ func handlePreviewCommunity(h *previewcommunity.Handler) http.HandlerFunc {
 			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
 			return
 		}
-		p, ok := auth.PrincipalFrom(r.Context())
-		if !ok {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "missing principal")
-			return
+		issuer, subject := "", ""
+		if p, ok := auth.PrincipalFrom(r.Context()); ok {
+			issuer, subject = p.Issuer, p.Subject
 		}
-		out, err := h.Handle(r.Context(), p.Issuer, p.Subject, r.PathValue("idOrSlug"), r.Header.Get("If-None-Match"))
+		out, err := h.Handle(r.Context(), issuer, subject, r.PathValue("idOrSlug"), r.Header.Get("If-None-Match"))
 		if err != nil {
 			writeAppError(w, err)
 			return
@@ -191,6 +189,10 @@ func handlePreviewCommunity(h *previewcommunity.Handler) http.HandlerFunc {
 			}
 			cats = append(cats, catBody)
 		}
+		rules := hdr.Rules
+		if rules == nil {
+			rules = []string{}
+		}
 		body := map[string]any{
 			"id":             hdr.ID.String(),
 			"slug":           hdr.Slug,
@@ -200,6 +202,8 @@ func handlePreviewCommunity(h *previewcommunity.Handler) http.HandlerFunc {
 			"member_count":   hdr.MemberCount,
 			"state":          hdr.State,
 			"policy_version": hdr.PolicyVersion,
+			"rules":          rules,
+			"rules_version":  hdr.RulesVersion,
 			"categories":     cats,
 		}
 		if hdr.Description != nil {
@@ -273,13 +277,14 @@ func handleGetCommunity(h *getcommunity.Handler) http.HandlerFunc {
 }
 
 type patchRequest struct {
-	Version         int64   `json:"version"`
-	Name            *string `json:"name"`
-	Description     *string `json:"description"`
-	Visibility      *string `json:"visibility"`
-	JoinPolicy      *string `json:"join_policy"`
-	IconObjectKey   *string `json:"icon_object_key"`
-	BannerObjectKey *string `json:"banner_object_key"`
+	Version         int64     `json:"version"`
+	Name            *string   `json:"name"`
+	Description     *string   `json:"description"`
+	Visibility      *string   `json:"visibility"`
+	JoinPolicy      *string   `json:"join_policy"`
+	IconObjectKey   *string   `json:"icon_object_key"`
+	BannerObjectKey *string   `json:"banner_object_key"`
+	Rules           *[]string `json:"rules"`
 }
 
 func handlePatchCommunity(h *updatecommunity.Handler) http.HandlerFunc {
@@ -319,6 +324,7 @@ func handlePatchCommunity(h *updatecommunity.Handler) http.HandlerFunc {
 			JoinPolicy:      req.JoinPolicy,
 			IconObjectKey:   req.IconObjectKey,
 			BannerObjectKey: req.BannerObjectKey,
+			Rules:           req.Rules,
 		})
 		if err != nil {
 			writeAppError(w, err)
@@ -517,6 +523,10 @@ func handleDeleteCommunity(h *deletecommunity.Handler) http.HandlerFunc {
 }
 
 func headerJSON(h ports.CommunityHeader) map[string]any {
+	rules := h.Rules
+	if rules == nil {
+		rules = []string{}
+	}
 	body := map[string]any{
 		"id":             h.ID.String(),
 		"owner_user_id":  h.OwnerUserID.String(),
@@ -527,6 +537,8 @@ func headerJSON(h ports.CommunityHeader) map[string]any {
 		"member_count":   h.MemberCount,
 		"state":          h.State,
 		"policy_version": h.PolicyVersion,
+		"rules":          rules,
+		"rules_version":  h.RulesVersion,
 		"version":        h.Version,
 		"created_at":     h.CreatedAt.UTC().Format(time.RFC3339),
 		"updated_at":     h.UpdatedAt.UTC().Format(time.RFC3339),

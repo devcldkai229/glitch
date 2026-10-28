@@ -243,6 +243,36 @@ export async function avatarAccess(accessToken: string) {
   );
 }
 
+export async function checkHandleAvailability(
+  accessToken: string,
+  handle: string,
+) {
+  return unwrap(() =>
+    api.get<{ available: boolean }>("/identity/users/handle-availability", {
+      headers: authHeaders(accessToken),
+      params: { handle },
+    }),
+  );
+}
+
+export async function listOnboardingTopics(accessToken: string) {
+  return unwrap(() =>
+    api.get<{ topics: Array<{ key: string; label: string }> }>(
+      "/identity/onboarding/topics",
+      { headers: authHeaders(accessToken) },
+    ),
+  );
+}
+
+export async function getUserByHandle(accessToken: string, handle: string) {
+  return unwrap(() =>
+    api.get<MeProfile>(
+      `/identity/users/by-handle/${encodeURIComponent(handle)}`,
+      { headers: authHeaders(accessToken) },
+    ),
+  );
+}
+
 export async function uploadFileToPresignedUrl(
   uploadUrl: string,
   file: File,

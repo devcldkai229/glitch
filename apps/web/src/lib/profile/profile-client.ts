@@ -3,14 +3,17 @@ import { fakeIdentityClient } from "@/lib/api/fake-identity-client";
 import { liveIdentityClient } from "@/lib/api/identity";
 
 /**
- * Profile uses mock by default. Set NEXT_PUBLIC_IDENTITY_PROFILE_MODE=live
- * only when intentionally wiring real Identity (out of scope for this task).
+ * Profile Identity client. Default `live` (real session token required).
+ * Set NEXT_PUBLIC_IDENTITY_PROFILE_MODE=mock for offline UI without Cognito.
  */
+export function isProfileLive(): boolean {
+  return (process.env.NEXT_PUBLIC_IDENTITY_PROFILE_MODE ?? "live") === "live";
+}
+
 export function getProfileIdentityClient(): IdentityClient {
-  const mode = process.env.NEXT_PUBLIC_IDENTITY_PROFILE_MODE ?? "mock";
-  if (mode === "live") return liveIdentityClient;
+  if (isProfileLive()) return liveIdentityClient;
   return fakeIdentityClient;
 }
 
-/** Demo token — fake client ignores it; live mode needs a real session token. */
+/** Used only when profile mode is mock. Live mode requires session accessToken. */
 export const PROFILE_MOCK_TOKEN = "mock-profile-token";

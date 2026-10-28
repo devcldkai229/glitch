@@ -3,16 +3,23 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Compass, Plus, Search } from "lucide-react";
 
 import { StatusBadge } from "@/components/community/status-badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spotlight } from "@/components/ui/spotlight";
+import type { CommunityWorld } from "@/data/community/types";
 import type { TopicCategory } from "@/data/onboarding/topics";
 import { ONBOARDING_TOPICS } from "@/data/onboarding/topics";
+import { useCommunityAccessToken } from "@/hooks/use-community-access-token";
+import { getCommunityClient } from "@/lib/community/community-client";
+import { isCommunityLive } from "@/lib/community/community-data-source";
 import { featuredCommunities, filterCommunities } from "@/lib/community/discover";
+import { discoverItemToWorld } from "@/lib/community/discover-live";
 import { joinCtaFor } from "@/lib/community/membership";
+import { communityQueryKeys } from "@/lib/community/query-keys";
 import { communityAccentClass } from "@/lib/home/community-accent";
 import { cn } from "@/lib/utils";
 import { useCommunityPreviewStore } from "@/stores/community-preview-store";
@@ -28,15 +35,40 @@ const CATEGORIES: { id: TopicCategory | "all"; label: string }[] = [
 ];
 
 export function DiscoverView() {
-  const worlds = useCommunityPreviewStore((s) => s.worlds);
+  const live = isCommunityLive();
+  const { accessToken, status: authStatus } = useCommunityAccessToken();
+  const fixtureWorlds = useCommunityPreviewStore((s) => s.worlds);
   const membershipOf = useCommunityPreviewStore((s) => s.membershipOf);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<TopicCategory | "all">("all");
   const [topicKey, setTopicKey] = useState<string | null>(null);
 
+  const discoverQ = useQuery({
+    queryKey: communityQueryKeys.discover(),
+    queryFn: async () =>
+      getCommunityClient().discover(accessToken ?? "", { limit: 50 }),
+    enabled: live && authStatus !== "loading",
+    staleTime: 60_000,
+  });
+
+  const worlds: CommunityWorld[] = useMemo(() => {
+    if (!live) return fixtureWorlds;
+    return (discoverQ.data?.items ?? []).map(discoverItemToWorld);
+  }, [live, fixtureWorlds, discoverQ.data?.items]);
+
   const filtered = useMemo(
-    () => filterCommunities(worlds, { query, category, topicKey }),
-    [worlds, query, category, topicKey],
+    () =>
+      live
+        ? worlds.filter((c) => {
+            const q = query.trim().toLowerCase();
+            if (!q) return true;
+            return (
+              c.name.toLowerCase().includes(q) ||
+              c.slug.toLowerCase().includes(q)
+            );
+          })
+        : filterCommunities(worlds, { query, category, topicKey }),
+    [live, worlds, query, category, topicKey],
   );
   const featured = useMemo(() => featuredCommunities(filtered), [filtered]);
   const hero = featured[0] ?? filtered[0];
@@ -47,12 +79,30 @@ export function DiscoverView() {
     return ONBOARDING_TOPICS.filter((t) => t.category === category).slice(0, 10);
   }, [category]);
 
+  if (live && (discoverQ.isLoading || authStatus === "loading")) {
+    return (
+      <div className="flex min-h-[40vh] items-center justify-center text-sm text-glitch-muted">
+        Loading discover…
+      </div>
+    );
+  }
+
+  if (live && discoverQ.isError) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-16 text-center text-sm text-glitch-muted">
+        {discoverQ.error instanceof Error
+          ? discoverQ.error.message
+          : "Discover failed."}
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
       <header className="mb-10 max-w-2xl">
         <p className="mb-2 flex items-center gap-2 text-sm text-glitch-muted">
           <Compass className="size-4 text-glitch-accent" aria-hidden />
-          Discover
+          Discover{live ? " · live" : ""}
         </p>
         <h1 className="font-display text-3xl font-semibold tracking-tight text-glitch-text sm:text-4xl">
           Find your next corner of GLITCH.
@@ -87,44 +137,53 @@ export function DiscoverView() {
         </div>
       </header>
 
-      <div className="mb-4 flex flex-wrap gap-2">
-        {CATEGORIES.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            onClick={() => {
-              setCategory(c.id);
-              setTopicKey(null);
-            }}
-            className={cn(
-              "rounded-full px-3 py-1 text-xs font-medium transition-colors",
-              category === c.id
-                ? "bg-glitch-accent/20 text-glitch-accent ring-1 ring-glitch-accent/40"
-                : "bg-glitch-surface text-glitch-muted ring-1 ring-glitch-border hover:text-glitch-text",
-            )}
-          >
-            {c.label}
-          </button>
-        ))}
-      </div>
+      {!live ? (
+        <>
+          <div className="mb-4 flex flex-wrap gap-2">
+            {CATEGORIES.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => {
+                  setCategory(c.id);
+                  setTopicKey(null);
+                }}
+                className={cn(
+                  "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                  category === c.id
+                    ? "bg-glitch-accent/20 text-glitch-accent ring-1 ring-glitch-accent/40"
+                    : "bg-glitch-surface text-glitch-muted ring-1 ring-glitch-border hover:text-glitch-text",
+                )}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
 
-      <div className="mb-8 flex flex-wrap gap-2">
-        {topicChips.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => setTopicKey(topicKey === t.key ? null : t.key)}
-            className={cn(
-              "rounded-md px-2.5 py-1 text-[11px] transition-colors",
-              topicKey === t.key
-                ? "bg-glitch-surface text-glitch-text ring-1 ring-glitch-accent/50"
-                : "text-glitch-muted hover:bg-glitch-surface/80 hover:text-glitch-text",
-            )}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+          <div className="mb-8 flex flex-wrap gap-2">
+            {topicChips.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setTopicKey(topicKey === t.key ? null : t.key)}
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-[11px] transition-colors",
+                  topicKey === t.key
+                    ? "bg-glitch-surface text-glitch-text ring-1 ring-glitch-accent/50"
+                    : "text-glitch-muted hover:bg-glitch-surface/80 hover:text-glitch-text",
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : (
+        <p className="mb-8 text-xs text-glitch-muted">
+          Live discover lists public communities from Community #7 (topic filters
+          are fixture-only).
+        </p>
+      )}
 
       {hero ? (
         <Link

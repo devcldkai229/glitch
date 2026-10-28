@@ -29,6 +29,31 @@ http:
       service: community
       middlewares: [community-public]
       priority: 100
+    # Guest public Community GETs (no ForwardAuth) — higher priority than community-api
+    community-discover-get:
+      rule: >-
+        Host(`api.localhost`) && Method(`GET`) &&
+        Path(`/community/v1/communities/discover`)
+      entryPoints: [web]
+      service: community
+      middlewares: [community-guest-get]
+      priority: 100
+    community-preview-get:
+      rule: >-
+        Host(`api.localhost`) && Method(`GET`) &&
+        PathRegexp(`^/community/v1/communities/[^/]+/preview$`)
+      entryPoints: [web]
+      service: community
+      middlewares: [community-guest-get]
+      priority: 100
+    community-invite-preview-get:
+      rule: >-
+        Host(`api.localhost`) && Method(`GET`) &&
+        PathRegexp(`^/community/v1/invites/[^/]+$`)
+      entryPoints: [web]
+      service: community
+      middlewares: [community-guest-get]
+      priority: 100
     messaging-health:
       rule: Host(`api.localhost`) && PathPrefix(`/messaging/health`)
       entryPoints: [web]

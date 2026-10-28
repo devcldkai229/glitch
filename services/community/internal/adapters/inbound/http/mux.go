@@ -134,11 +134,13 @@ func NewMux(deps Deps) http.Handler {
 	mux.HandleFunc("GET /health/live", handleLive)
 
 	authMW := RequireAccessToken(deps.Verifier)
+	optAuthMW := OptionalAccessToken(deps.Verifier)
 	// Static / more-specific paths before {idOrSlug}.
 	mux.Handle("POST /v1/communities", authMW(http.HandlerFunc(handleCreateCommunity(deps.Create))))
 	mux.Handle("GET /v1/communities/slug-availability", authMW(http.HandlerFunc(handleSlugAvailability(deps.SlugAvailability))))
-	mux.Handle("GET /v1/communities/discover", authMW(http.HandlerFunc(handleDiscover(deps.Discover))))
-	mux.Handle("GET /v1/communities/{idOrSlug}/preview", authMW(http.HandlerFunc(handlePreviewCommunity(deps.Preview))))
+	// Guest public reads (#7 discover, #8 preview) — optional Bearer like invite preview.
+	mux.Handle("GET /v1/communities/discover", optAuthMW(http.HandlerFunc(handleDiscover(deps.Discover))))
+	mux.Handle("GET /v1/communities/{idOrSlug}/preview", optAuthMW(http.HandlerFunc(handlePreviewCommunity(deps.Preview))))
 	mux.Handle("POST /v1/communities/{id}/archive", authMW(http.HandlerFunc(handleArchiveCommunity(deps.Archive))))
 	mux.Handle("POST /v1/communities/{id}/restore", authMW(http.HandlerFunc(handleRestoreCommunity(deps.Restore))))
 	mux.Handle("POST /v1/communities/{id}/join", authMW(http.HandlerFunc(handleJoinCommunity(deps.Join))))

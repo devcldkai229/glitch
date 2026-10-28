@@ -127,10 +127,13 @@ func TestMuxMembershipModerationBans(t *testing.T) {
 		t.Fatalf("#13 list %d %s", rec.Code, rec.Body.String())
 	}
 
-	// #14 get member card
+	// #14 get member card (must expose version for mute OCC)
 	rec = do(http.MethodGet, "/v1/communities/"+cid+"/members/"+member.String(), ownerTok, "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), member.String()) {
 		t.Fatalf("#14 get %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"version"`) {
+		t.Fatalf("#14 get missing version: %s", rec.Body.String())
 	}
 
 	// #15 me/permissions

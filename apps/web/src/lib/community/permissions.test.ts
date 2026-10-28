@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 
 import type { ChannelNode } from "../../data/community/types.ts";
 import {
+  ALL_PERMISSION_BITS,
   canPublishAnnouncement,
   canSendInChannel,
   canViewChannel,
@@ -31,6 +32,42 @@ function channel(
     ...overrides,
   };
 }
+
+describe("ALL_PERMISSION_BITS order", () => {
+  it("matches Go domain/role/bits.go §6 indices", () => {
+    const expected = [
+      "VIEW_CHANNEL",
+      "READ_HISTORY",
+      "SEND_MESSAGES",
+      "SEND_IN_THREADS",
+      "CREATE_THREADS",
+      "ADD_REACTIONS",
+      "ATTACH_FILES",
+      "EMBED_LINKS",
+      "MENTION_EVERYONE",
+      "MANAGE_MESSAGES",
+      "MANAGE_THREADS",
+      "CREATE_INVITE",
+      "MANAGE_INVITES",
+      "CHANGE_NICKNAME",
+      "MANAGE_NICKNAMES",
+      "MODERATE_MEMBERS",
+      "KICK_MEMBERS",
+      "BAN_MEMBERS",
+      "MANAGE_MEMBERS",
+      "MANAGE_CHANNELS",
+      "MANAGE_ROLES",
+      "MANAGE_COMMUNITY",
+      "VIEW_AUDIT_LOG",
+      "START_LIVE",
+      "ADMINISTRATOR",
+    ];
+    assert.deepEqual(ALL_PERMISSION_BITS, expected);
+    assert.equal(ALL_PERMISSION_BITS.indexOf("CREATE_INVITE"), 11);
+    assert.equal(ALL_PERMISSION_BITS.indexOf("MODERATE_MEMBERS"), 15);
+    assert.equal(ALL_PERMISSION_BITS.indexOf("ADMINISTRATOR"), 24);
+  });
+});
 
 describe("hasCapability", () => {
   it("owner has manage; member does not", () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSession } from "next-auth/react";
 
 import { PolaroidCollectionStage } from "@/components/onboarding/polaroid-collection-stage";
 import { SelectedInterestsFan } from "@/components/onboarding/selected-interests-fan";
@@ -11,6 +12,7 @@ import {
   pickCollection,
   type TopicKey,
 } from "@/data/onboarding/topics";
+import { listOnboardingTopics } from "@/lib/api/identity";
 import { useOnboardingStore } from "@/stores/onboarding-store";
 import { cn } from "@/lib/utils";
 
@@ -20,6 +22,7 @@ const MOBILE_COUNT = 5;
 type ViewMode = "photos" | "list";
 
 export function InterestsStep() {
+  const { data: session } = useSession();
   const { selectedTopicKeys, toggleTopic, setStep } = useOnboardingStore();
   const [enableDrag, setEnableDrag] = useState(false);
   const [mobile, setMobile] = useState(false);
@@ -32,6 +35,7 @@ export function InterestsStep() {
   const [seen, setSeen] = useState<Set<string>>(
     () => new Set(pickCollection(new Set(), DESKTOP_COUNT, 42)),
   );
+  const [catalogNote, setCatalogNote] = useState<string | null>(null);
 
   useEffect(() => {
     const mqDrag = window.matchMedia("(min-width: 768px) and (pointer: fine)");
@@ -47,6 +51,31 @@ export function InterestsStep() {
       mqMobile.removeEventListener("change", onMobileChange);
     };
   }, []);
+
+  useEffect(() => {
+    if (!session?.accessToken) return;
+    let cancelled = false;
+    void listOnboardingTopics(session.accessToken)
+      .then((res) => {
+        if (cancelled) return;
+        const remote = new Set(res.topics.map((t) => t.key));
+        const local = allTopicKeys();
+        const overlap = local.filter((k) => remote.has(k));
+        if (overlap.length > 0) {
+          setCatalogNote(
+            `Topic catalog synced with Identity (${overlap.length} keys overlap local UI).`,
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCatalogNote("Using local topic catalog (Identity topics unavailable).");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.accessToken]);
 
   const displayKeys = useMemo(
     () => visibleKeys.slice(0, mobile ? MOBILE_COUNT : DESKTOP_COUNT),
@@ -87,6 +116,9 @@ export function InterestsStep() {
         <p className="mt-1 max-w-xl text-sm text-glitch-muted">
           A world of interests. Pick yours.
         </p>
+        {catalogNote ? (
+          <p className="mt-1 text-xs text-glitch-muted/80">{catalogNote}</p>
+        ) : null}
       </div>
 
       <div className="relative min-h-0 flex-1 overflow-hidden">

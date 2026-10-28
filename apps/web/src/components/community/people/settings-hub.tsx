@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 
 import type { CommunityWorld } from "@/data/community/types";
+import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
 import {
   canBanMembers,
   canCreateInvite,
@@ -28,7 +29,6 @@ import {
   canModerateMembers,
   canViewAuditLog,
 } from "@/lib/community/permissions";
-import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 const LINKS = [
   {
@@ -78,7 +78,7 @@ const LINKS = [
     label: "Permission simulator",
     hint: "View as member",
     icon: Sparkles,
-    gate: "any" as const,
+    gate: "simulator" as const,
   },
   {
     href: "moderation",
@@ -118,12 +118,30 @@ const LINKS = [
 ];
 
 export function SettingsHub({ community }: { community: CommunityWorld }) {
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
+  const { live, can, persona, liveBits } = useLiveCommunityGate();
   const base = `/app/communities/${community.slug}/settings`;
+  const isOwnerLive =
+    live &&
+    Boolean(liveBits?.length) &&
+    can("MANAGE_COMMUNITY") &&
+    can("MANAGE_ROLES") &&
+    can("BAN_MEMBERS");
 
   function allowed(gate: (typeof LINKS)[number]["gate"]) {
+    if (gate === "simulator") return !live;
+    if (live) {
+      if (gate === "owner") return isOwnerLive || can("MANAGE_COMMUNITY");
+      if (gate === "manage") return can("MANAGE_COMMUNITY");
+      if (gate === "roles") return can("MANAGE_ROLES");
+      if (gate === "members") return can("MANAGE_MEMBERS");
+      if (gate === "mod") return can("MODERATE_MEMBERS");
+      if (gate === "ban") return can("BAN_MEMBERS");
+      if (gate === "invites")
+        return can("CREATE_INVITE") || can("MANAGE_INVITES");
+      if (gate === "audit") return can("VIEW_AUDIT_LOG");
+      return false;
+    }
     if (persona === "owner") return true;
-    if (gate === "any") return true;
     if (gate === "owner") return false;
     if (gate === "manage") return canManageCommunity(persona);
     if (gate === "roles") return canManageRoles(persona);
@@ -142,7 +160,8 @@ export function SettingsHub({ community }: { community: CommunityWorld }) {
         Community settings
       </h1>
       <p className="mt-2 text-sm text-glitch-muted">
-        Admin, people, and lifecycle for {community.name} — local preview.
+        Admin, people, and lifecycle for {community.name}
+        {live ? " — live permissions from Community." : " — local preview."}
       </p>
       <ul className="mt-8 space-y-2">
         <li>

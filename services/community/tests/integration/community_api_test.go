@@ -258,6 +258,182 @@ func TestExplainHotPaths(t *testing.T) {
 	}
 }
 
+func TestExplainAuthzSnapshot(t *testing.T) {
+	// §5.2 Q1–Q4 plan nodes (FORMAT TEXT; modest seed — not ANALYZE 50K).
+	dsn, cleanup := startPostgres(t)
+	t.Cleanup(cleanup)
+	migrateCommunity(t, dsn)
+	repo := openRepo(t, dsn)
+	ctx := context.Background()
+
+	owner := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	generalID := uuid.Must(uuid.NewV7())
+	created, err := repo.CreateCommunity(ctx, ports.CreateCommunityInput{
+		ID: uuid.Must(uuid.NewV7()), OwnerUserID: owner,
+		Slug: "authz-explain", SlugNormalized: "authz-explain", Name: "Authz Explain",
+		Visibility: "PUBLIC", JoinPolicy: "OPEN",
+		EveryoneAllow: role.EveryoneDefaultAllow,
+		RoleID:        uuid.Must(uuid.NewV7()), MembershipID: uuid.Must(uuid.NewV7()),
+		CategoryID: uuid.Must(uuid.NewV7()), GeneralID: generalID,
+		AnnouncementsID: uuid.Must(uuid.NewV7()), AuditID: uuid.Must(uuid.NewV7()),
+		OutboxCommunity: uuid.Must(uuid.NewV7()), OutboxGeneral: uuid.Must(uuid.NewV7()),
+		OutboxAnnounce: uuid.Must(uuid.NewV7()), Now: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed a few grants/overrides so join paths are realistic.
+	for i := 0; i < 20; i++ {
+		uid := uuid.Must(uuid.NewV7())
+		if _, err := repo.JoinCommunity(ctx, ports.JoinInput{
+			CommunityID: created.ID, UserID: uid, MembershipID: uuid.Must(uuid.NewV7()),
+			TargetStatus: "ACTIVE", AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+			Now: time.Now().UTC(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(`ANALYZE community.communities`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`ANALYZE community.community_memberships`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`ANALYZE community.community_roles`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`ANALYZE community.channels`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`ANALYZE community.channel_permission_overrides`); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name        string
+		sql         string
+		args        []any
+		mustHave    []string
+		mustHaveAny [][]string // at least one needle per group (planner may pick either index on small seed)
+	}{
+		{
+			name: "q1_membership_community",
+			sql: `EXPLAIN (FORMAT TEXT)
+				SELECT m.id, m.status, m.banned_until, m.muted_until, m.roles_version,
+				       c.owner_user_id, c.state, c.policy_version
+				FROM community.community_memberships m
+				JOIN community.communities c ON c.id = m.community_id
+				WHERE m.community_id = $1 AND m.user_id = $2 AND c.deleted_at IS NULL`,
+			args: []any{created.ID, owner},
+			// Unique (community,user) or user-status index — both Index Scan; modest seed often picks the latter.
+			mustHaveAny: [][]string{{
+				"uq_community_memberships_community_user",
+				"idx_community_memberships_user_status_joined",
+			}},
+		},
+		{
+			name: "q2_default_role",
+			sql: `EXPLAIN (FORMAT TEXT)
+				SELECT r.id, r.allow_bits, r.deny_bits, r.is_default, r.priority
+				FROM community.community_roles r
+				WHERE r.community_id = $1 AND r.is_default`,
+			args:     []any{created.ID},
+			mustHave: []string{"uq_community_roles_default"},
+		},
+		{
+			name: "q2_granted_roles",
+			sql: `EXPLAIN (FORMAT TEXT)
+				SELECT r.id, r.allow_bits, r.deny_bits, r.is_default, r.priority
+				FROM community.community_memberships m
+				JOIN community.membership_role_grants g ON g.membership_id = m.id
+				JOIN community.community_roles r ON r.id = g.role_id
+				WHERE m.community_id = $1 AND m.user_id = $2
+				  AND (g.expires_at IS NULL OR g.expires_at > now())`,
+			args: []any{created.ID, owner},
+			mustHaveAny: [][]string{{
+				"uq_community_memberships_community_user",
+				"idx_community_memberships_user_status_joined",
+			}},
+		},
+		{
+			name:     "q3_channel_pk",
+			sql:      `EXPLAIN (FORMAT TEXT) SELECT id, community_id, visibility, state, channel_type, permission_version FROM community.channels WHERE id = $1`,
+			args:     []any{generalID},
+			mustHave: []string{"channels_pkey"},
+		},
+		{
+			name:     "q4_overrides_by_channel",
+			sql:      `EXPLAIN (FORMAT TEXT) SELECT principal_type, principal_id, allow_bits, deny_bits FROM community.channel_permission_overrides WHERE channel_id = $1`,
+			args:     []any{generalID},
+			mustHave: []string{"uq_channel_permission_overrides_channel_principal"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tx, err := db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback() }()
+			if _, err := tx.Exec(`SET LOCAL enable_seqscan = off`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(`SET LOCAL enable_mergejoin = off`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(`SET LOCAL enable_hashjoin = off`); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := tx.Query(tc.sql, tc.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var plan strings.Builder
+			for rows.Next() {
+				var line string
+				if err := rows.Scan(&line); err != nil {
+					t.Fatal(err)
+				}
+				plan.WriteString(line)
+				plan.WriteByte('\n')
+			}
+			text := plan.String()
+			if !strings.Contains(text, "Index Scan") && !strings.Contains(text, "Index Only Scan") {
+				t.Fatalf("expected Index Scan / Index Only Scan:\n%s", text)
+			}
+			for _, needle := range tc.mustHave {
+				if !strings.Contains(text, needle) {
+					t.Fatalf("plan missing %q:\n%s", needle, text)
+				}
+			}
+			for _, group := range tc.mustHaveAny {
+				found := false
+				for _, needle := range group {
+					if strings.Contains(text, needle) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Fatalf("plan missing any of %v:\n%s", group, text)
+				}
+			}
+			if strings.Contains(text, "Seq Scan") {
+				t.Fatalf("unexpected Seq Scan:\n%s", text)
+			}
+		})
+	}
+}
+
 func TestPreviewGuestTree(t *testing.T) {
 	dsn, cleanup := startPostgres(t)
 	t.Cleanup(cleanup)

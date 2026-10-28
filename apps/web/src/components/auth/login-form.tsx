@@ -3,6 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Eye, EyeOff } from "lucide-react";
+import { signIn } from "next-auth/react";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -192,6 +193,13 @@ export function LoginForm() {
       </p>
 
       <div className="mt-8 flex flex-col gap-3">
+        <Button
+          type="button"
+          className="h-11 w-full justify-center gap-2"
+          onClick={() => void signIn("cognito", { callbackUrl: "/app" })}
+        >
+          Continue with Cognito
+        </Button>
         <Button
           type="button"
           variant="outline"

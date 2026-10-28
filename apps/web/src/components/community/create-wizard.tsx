@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Check } from "lucide-react";
 
 import { StatusBadge } from "@/components/community/status-badge";
@@ -14,6 +15,15 @@ import type {
   CreateCommunityDraft,
   JoinPolicy,
 } from "@/data/community/types";
+import {
+  newIdempotencyKey,
+  useCommunityAccessToken,
+} from "@/hooks/use-community-access-token";
+import { IdentityApiError } from "@/lib/api/errors";
+import { getCommunityClient } from "@/lib/community/community-client";
+import { isCommunityLive } from "@/lib/community/community-data-source";
+import { createCommunityBodyFromDraft } from "@/lib/community/mappers";
+import { communityQueryKeys } from "@/lib/community/query-keys";
 import {
   isValidCommunitySlug,
   normalizeCommunitySlug,
@@ -26,7 +36,10 @@ const STEPS = ["Identity", "Access", "Review"] as const;
 
 export function CreateWizard() {
   const router = useRouter();
-  const createCommunity = useCommunityPreviewStore((s) => s.createCommunity);
+  const live = isCommunityLive();
+  const { accessToken, status: authStatus } = useCommunityAccessToken();
+  const queryClient = useQueryClient();
+  const createCommunityLocal = useCommunityPreviewStore((s) => s.createCommunity);
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -37,6 +50,8 @@ export function CreateWizard() {
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
   const [iconPreview, setIconPreview] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [slugHint, setSlugHint] = useState<string | null>(null);
 
   const effectiveSlug = slugTouched ? normalizeCommunitySlug(slug) : slugFromName(name);
 
@@ -69,8 +84,9 @@ export function CreateWizard() {
     setError(null);
   }
 
-  function next() {
+  async function next() {
     setError(null);
+    setSlugHint(null);
     if (step === 0) {
       if (!name.trim()) {
         setError("Name is required.");
@@ -80,17 +96,64 @@ export function CreateWizard() {
         setError("Slug must be 2–48 lowercase letters, numbers, and hyphens.");
         return;
       }
+      if (live) {
+        if (!accessToken) {
+          setError("Sign in to check slug availability.");
+          return;
+        }
+        setBusy(true);
+        try {
+          const avail = await getCommunityClient().checkSlug(
+            accessToken,
+            effectiveSlug,
+          );
+          if (!avail.available) {
+            setError(`Slug "${avail.normalized}" is not available.`);
+            return;
+          }
+          setSlugHint(`Slug "${avail.normalized}" is available.`);
+        } catch (err) {
+          const e = err instanceof IdentityApiError ? err : null;
+          setError(e?.message ?? "Slug check failed.");
+          return;
+        } finally {
+          setBusy(false);
+        }
+      }
     }
     setStep((s) => Math.min(s + 1, STEPS.length - 1));
   }
 
-  function submit() {
-    const result = createCommunity(draft);
-    if (!result.ok || !result.community) {
-      setError(result.message);
+  async function submit() {
+    setError(null);
+    if (!live) {
+      const result = createCommunityLocal(draft);
+      if (!result.ok || !result.community) {
+        setError(result.message);
+        return;
+      }
+      router.push(`/app/communities/${result.community.slug}/workspace`);
       return;
     }
-    router.push(`/app/communities/${result.community.slug}/workspace`);
+    if (!accessToken) {
+      setError("Sign in to create a community.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const created = await getCommunityClient().createCommunity(
+        accessToken,
+        createCommunityBodyFromDraft(draft),
+        newIdempotencyKey(),
+      );
+      void queryClient.invalidateQueries({ queryKey: communityQueryKeys.all });
+      router.push(`/app/communities/${created.slug}/workspace`);
+    } catch (err) {
+      const e = err instanceof IdentityApiError ? err : null;
+      setError(e?.message ?? "Create community failed.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -107,8 +170,15 @@ export function CreateWizard() {
         Create a community
       </h1>
       <p className="mt-2 text-sm text-glitch-muted">
-        Preview only — nothing is uploaded or saved to Community Service.
+        {live
+          ? "Creates via Community Service (#1). Cover/icon stay local until upload (#5)."
+          : "Preview only — nothing is uploaded or saved to Community Service."}
       </p>
+      {live && authStatus === "unauthenticated" ? (
+        <p className="mt-2 text-sm text-amber-200/90" role="status">
+          Sign in to create a live community.
+        </p>
+      ) : null}
 
       <ol className="mt-8 flex gap-2">
         {STEPS.map((label, i) => (
@@ -140,17 +210,30 @@ export function CreateWizard() {
                 className="border-glitch-border bg-glitch-surface/60"
               />
             </Field>
-            <Field label="Slug" hint="Local format check only — not a global availability claim.">
+            <Field
+              label="Slug"
+              hint={
+                live
+                  ? "Checked against Community #2 when you continue."
+                  : "Local format check only — not a global availability claim."
+              }
+            >
               <Input
                 value={slugTouched ? slug : effectiveSlug}
                 onChange={(e) => {
                   setSlugTouched(true);
                   setSlug(e.target.value);
+                  setSlugHint(null);
                 }}
                 placeholder="signal-lab"
                 className="border-glitch-border bg-glitch-surface/60"
               />
             </Field>
+            {slugHint ? (
+              <p className="text-xs text-emerald-300/90" role="status">
+                {slugHint}
+              </p>
+            ) : null}
             <Field label="Description">
               <textarea
                 value={description}
@@ -259,7 +342,9 @@ export function CreateWizard() {
                 <StatusBadge>{joinPolicy.replaceAll("_", " ")}</StatusBadge>
               </div>
               <div className="rounded-lg bg-glitch-bg/60 p-3 text-xs text-glitch-muted ring-1 ring-glitch-border">
-                <p className="mb-1 font-medium text-glitch-text">Preview defaults (not created in DB)</p>
+                <p className="mb-1 font-medium text-glitch-text">
+                  {live ? "Community Service defaults" : "Preview defaults (not created in DB)"}
+                </p>
                 <ul className="list-disc space-y-1 pl-4">
                   <li>@everyone role</li>
                   <li>Owner membership (you)</li>
@@ -291,18 +376,20 @@ export function CreateWizard() {
           <Button
             type="button"
             className="gap-1.5 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90"
-            onClick={next}
+            disabled={busy}
+            onClick={() => void next()}
           >
-            Continue
+            {busy ? "Checking…" : "Continue"}
             <ArrowRight className="size-4" aria-hidden />
           </Button>
         ) : (
           <Button
             type="button"
             className="bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90"
-            onClick={submit}
+            disabled={busy || (live && !accessToken)}
+            onClick={() => void submit()}
           >
-            Create community
+            {busy ? "Creating…" : "Create community"}
           </Button>
         )}
       </div>

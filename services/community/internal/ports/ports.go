@@ -83,6 +83,8 @@ type CommunityHeader struct {
 	MemberLimit     *int
 	State           string
 	PolicyVersion   int64
+	Rules           []string
+	RulesVersion    int
 	Version         int64
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
@@ -353,10 +355,12 @@ type PatchCommunityInput struct {
 	JoinPolicy      *string
 	IconObjectKey   *string
 	BannerObjectKey *string
-	ActorUserID     uuid.UUID
-	AuditID         uuid.UUID
-	OutboxID        uuid.UUID
-	Now             time.Time
+	// Rules when non-nil replaces settings.rules and bumps rules_version.
+	Rules       *[]string
+	ActorUserID uuid.UUID
+	AuditID     uuid.UUID
+	OutboxID    uuid.UUID
+	Now         time.Time
 }
 
 // LifecycleAction is archive | restore | delete.

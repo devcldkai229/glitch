@@ -11,32 +11,33 @@ import type {
   WorkspacePersonaKind,
 } from "../../data/community/types";
 
+/** Index order must match Go `domain/role/bits.go` §6 (bitstring codecs depend on this). */
 export const ALL_PERMISSION_BITS: PermissionBit[] = [
-  "VIEW_CHANNEL",
-  "READ_HISTORY",
-  "SEND_MESSAGES",
-  "SEND_IN_THREADS",
-  "CREATE_THREADS",
-  "ADD_REACTIONS",
-  "ATTACH_FILES",
-  "EMBED_LINKS",
-  "MENTION_EVERYONE",
-  "MANAGE_MESSAGES",
-  "MANAGE_THREADS",
-  "MODERATE_MEMBERS",
-  "KICK_MEMBERS",
-  "BAN_MEMBERS",
-  "MANAGE_MEMBERS",
-  "CREATE_INVITE",
-  "MANAGE_INVITES",
-  "CHANGE_NICKNAME",
-  "MANAGE_NICKNAMES",
-  "MANAGE_CHANNELS",
-  "MANAGE_ROLES",
-  "MANAGE_COMMUNITY",
-  "VIEW_AUDIT_LOG",
-  "START_LIVE",
-  "ADMINISTRATOR",
+  "VIEW_CHANNEL", // 0
+  "READ_HISTORY", // 1
+  "SEND_MESSAGES", // 2
+  "SEND_IN_THREADS", // 3
+  "CREATE_THREADS", // 4
+  "ADD_REACTIONS", // 5
+  "ATTACH_FILES", // 6
+  "EMBED_LINKS", // 7
+  "MENTION_EVERYONE", // 8
+  "MANAGE_MESSAGES", // 9
+  "MANAGE_THREADS", // 10
+  "CREATE_INVITE", // 11
+  "MANAGE_INVITES", // 12
+  "CHANGE_NICKNAME", // 13
+  "MANAGE_NICKNAMES", // 14
+  "MODERATE_MEMBERS", // 15
+  "KICK_MEMBERS", // 16
+  "BAN_MEMBERS", // 17
+  "MANAGE_MEMBERS", // 18
+  "MANAGE_CHANNELS", // 19
+  "MANAGE_ROLES", // 20
+  "MANAGE_COMMUNITY", // 21
+  "VIEW_AUDIT_LOG", // 22
+  "START_LIVE", // 23
+  "ADMINISTRATOR", // 24
 ];
 
 const PERSONA_CAPS: Record<WorkspacePersonaKind, ReadonlySet<PermissionBit>> = {
@@ -90,6 +91,31 @@ export function hasCapability(
   const caps = PERSONA_CAPS[persona];
   if (caps.has("ADMINISTRATOR")) return true;
   return caps.has(bit);
+}
+
+/** Live #15 bitstring (or fixture bits) — ADMINISTRATOR grants all. */
+export function hasPermissionBit(
+  bits: ReadonlySet<PermissionBit> | readonly PermissionBit[] | null | undefined,
+  bit: PermissionBit,
+): boolean {
+  if (!bits) return false;
+  const set = bits instanceof Set ? bits : new Set(bits);
+  if (set.has("ADMINISTRATOR")) return true;
+  return set.has(bit);
+}
+
+/**
+ * Prefer live bits when present; otherwise persona demo caps.
+ */
+export function hasEffectiveCapability(
+  persona: WorkspacePersonaKind,
+  liveBits: readonly PermissionBit[] | null | undefined,
+  bit: PermissionBit,
+): boolean {
+  if (liveBits && liveBits.length > 0) {
+    return hasPermissionBit(liveBits, bit);
+  }
+  return hasCapability(persona, bit);
 }
 
 /** Private channels: only owner/moderator in this preview (ops-style). */

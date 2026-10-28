@@ -42,10 +42,12 @@ import {
   findPendingTransfer,
   proposeTransfer,
 } from "@/lib/community/ownership";
+import { isCommunityLive } from "@/lib/community/community-data-source";
 import { useCommunityPeopleStore } from "@/stores/community-people-store";
 import { useCommunityPreviewStore } from "@/stores/community-preview-store";
 
 function cloneBundles(): Record<string, CommunityAdminBundle> {
+  if (isCommunityLive()) return {};
   const map: Record<string, CommunityAdminBundle> = {};
   for (const b of ADMIN_BUNDLES) {
     const copy = initialAdminBundle(b.meta.communityId);
@@ -163,12 +165,14 @@ export const useCommunityAdminStore = create<AdminState>((set, get) => ({
   ensureBundle: (communityId) => {
     const existing = get().bundles[communityId];
     if (existing) return existing;
-    const fromSeed = initialAdminBundle(communityId);
-    if (fromSeed) {
-      set((s) => ({
-        bundles: { ...s.bundles, [communityId]: fromSeed },
-      }));
-      return fromSeed;
+    if (!isCommunityLive()) {
+      const fromSeed = initialAdminBundle(communityId);
+      if (fromSeed) {
+        set((s) => ({
+          bundles: { ...s.bundles, [communityId]: fromSeed },
+        }));
+        return fromSeed;
+      }
     }
     const world = useCommunityPreviewStore.getState().getById(communityId);
     const empty = emptyAdminBundle(communityId, {
@@ -176,7 +180,9 @@ export const useCommunityAdminStore = create<AdminState>((set, get) => ({
       slug: world?.slug ?? communityId,
       description: world?.description ?? "",
       coverImage: world?.coverImage ?? "/topics/tech.programming.webp",
-      ownerUserId: OWNER_IDS[communityId] ?? `wm-owner-${communityId.slice(-4)}`,
+      ownerUserId: isCommunityLive()
+        ? ""
+        : (OWNER_IDS[communityId] ?? `wm-owner-${communityId.slice(-4)}`),
     });
     set((s) => ({
       bundles: { ...s.bundles, [communityId]: empty },

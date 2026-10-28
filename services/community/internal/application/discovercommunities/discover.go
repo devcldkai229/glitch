@@ -24,9 +24,13 @@ type cursorPayload struct {
 }
 
 // Handle returns discover rows and an opaque next cursor when more may exist.
+// Guest (empty issuer/subject) is allowed — PUBLIC ACTIVE communities only via Repo.Discover.
+// When authenticated, Resolve still gates inactive Identity accounts.
 func (h *Handler) Handle(ctx context.Context, issuer, subject, rawCursor string, limit int) ([]ports.DiscoverRow, string, error) {
-	if _, _, err := h.Users.Resolve(ctx, issuer, subject); err != nil {
-		return nil, "", mapResolveErr(err)
+	if issuer != "" && subject != "" {
+		if _, _, err := h.Users.Resolve(ctx, issuer, subject); err != nil {
+			return nil, "", mapResolveErr(err)
+		}
 	}
 	var cur *ports.DiscoverCursor
 	if rawCursor != "" {

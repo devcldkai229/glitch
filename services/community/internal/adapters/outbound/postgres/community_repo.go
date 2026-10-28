@@ -210,31 +210,31 @@ func (r *CommunityRepo) ListSidebar(ctx context.Context, userID uuid.UUID) ([]po
 	return out, rows.Err()
 }
 
-// GetHeaderByID loads a community by PK.
-func (r *CommunityRepo) GetHeaderByID(ctx context.Context, id uuid.UUID) (ports.CommunityHeader, error) {
-	return r.scanHeader(ctx, `
+const communityHeaderSelect = `
 		SELECT id, owner_user_id, slug, name, description, icon_object_key, banner_object_key,
 		       visibility, join_policy, member_count, member_limit, state, policy_version,
-		       version, created_at, updated_at
-		FROM community.communities WHERE id = $1 AND deleted_at IS NULL`, id)
+		       rules_version, settings, version, created_at, updated_at
+		FROM community.communities`
+
+// GetHeaderByID loads a community by PK.
+func (r *CommunityRepo) GetHeaderByID(ctx context.Context, id uuid.UUID) (ports.CommunityHeader, error) {
+	return r.scanHeader(ctx, communityHeaderSelect+`
+		WHERE id = $1 AND deleted_at IS NULL`, id)
 }
 
 // GetHeaderBySlug loads via uq_communities_slug_active.
 func (r *CommunityRepo) GetHeaderBySlug(ctx context.Context, slugNormalized string) (ports.CommunityHeader, error) {
-	return r.scanHeader(ctx, `
-		SELECT id, owner_user_id, slug, name, description, icon_object_key, banner_object_key,
-		       visibility, join_policy, member_count, member_limit, state, policy_version,
-		       version, created_at, updated_at
-		FROM community.communities
+	return r.scanHeader(ctx, communityHeaderSelect+`
 		WHERE slug_normalized = $1 AND deleted_at IS NULL`, slugNormalized)
 }
 
 func (r *CommunityRepo) scanHeader(ctx context.Context, sql string, arg any) (ports.CommunityHeader, error) {
 	var h ports.CommunityHeader
+	var settings []byte
 	err := r.pool.QueryRow(ctx, sql, arg).Scan(
 		&h.ID, &h.OwnerUserID, &h.Slug, &h.Name, &h.Description, &h.IconObjectKey, &h.BannerObjectKey,
 		&h.Visibility, &h.JoinPolicy, &h.MemberCount, &h.MemberLimit, &h.State, &h.PolicyVersion,
-		&h.Version, &h.CreatedAt, &h.UpdatedAt,
+		&h.RulesVersion, &settings, &h.Version, &h.CreatedAt, &h.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.CommunityHeader{}, ErrNotFound
@@ -242,6 +242,11 @@ func (r *CommunityRepo) scanHeader(ctx context.Context, sql string, arg any) (po
 	if err != nil {
 		return ports.CommunityHeader{}, err
 	}
+	rules, err := rulesFromSettings(settings)
+	if err != nil {
+		return ports.CommunityHeader{}, err
+	}
+	h.Rules = rules
 	return h, nil
 }
 
@@ -253,21 +258,14 @@ func (r *CommunityRepo) GetHeaderBatch(ctx context.Context, idOrSlug string, asU
 		if err != nil {
 			return ports.CommunityHeader{}, ports.MembershipProbe{}, nil, ErrNotFound
 		}
-		batch.Queue(`
-			SELECT id, owner_user_id, slug, name, description, icon_object_key, banner_object_key,
-			       visibility, join_policy, member_count, member_limit, state, policy_version,
-			       version, created_at, updated_at
-			FROM community.communities WHERE id = $1 AND deleted_at IS NULL`, id)
+		batch.Queue(communityHeaderSelect+`
+			WHERE id = $1 AND deleted_at IS NULL`, id)
 		batch.Queue(`
 			SELECT id, status FROM community.community_memberships
 			WHERE community_id = $1 AND user_id = $2`, id, userID)
 		batch.Queue(rolesSQL, id, userID)
 	} else {
-		batch.Queue(`
-			SELECT id, owner_user_id, slug, name, description, icon_object_key, banner_object_key,
-			       visibility, join_policy, member_count, member_limit, state, policy_version,
-			       version, created_at, updated_at
-			FROM community.communities
+		batch.Queue(communityHeaderSelect+`
 			WHERE slug_normalized = $1 AND deleted_at IS NULL`, idOrSlug)
 		batch.Queue(`
 			SELECT m.id, m.status
@@ -321,15 +319,24 @@ WHERE m.community_id = $1 AND m.user_id = $2
 
 func scanHeaderRow(br pgx.BatchResults) (ports.CommunityHeader, error) {
 	var h ports.CommunityHeader
+	var settings []byte
 	err := br.QueryRow().Scan(
 		&h.ID, &h.OwnerUserID, &h.Slug, &h.Name, &h.Description, &h.IconObjectKey, &h.BannerObjectKey,
 		&h.Visibility, &h.JoinPolicy, &h.MemberCount, &h.MemberLimit, &h.State, &h.PolicyVersion,
-		&h.Version, &h.CreatedAt, &h.UpdatedAt,
+		&h.RulesVersion, &settings, &h.Version, &h.CreatedAt, &h.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.CommunityHeader{}, ErrNotFound
 	}
-	return h, err
+	if err != nil {
+		return ports.CommunityHeader{}, err
+	}
+	rules, err := rulesFromSettings(settings)
+	if err != nil {
+		return ports.CommunityHeader{}, err
+	}
+	h.Rules = rules
+	return h, nil
 }
 
 func scanMembership(br pgx.BatchResults) (ports.MembershipProbe, error) {
@@ -370,11 +377,8 @@ func (r *CommunityRepo) GetPreviewBatch(ctx context.Context, idOrSlug string, as
 		if err != nil {
 			return ports.PreviewData{}, ErrNotFound
 		}
-		batch.Queue(`
-			SELECT id, owner_user_id, slug, name, description, icon_object_key, banner_object_key,
-			       visibility, join_policy, member_count, member_limit, state, policy_version,
-			       version, created_at, updated_at
-			FROM community.communities WHERE id = $1 AND deleted_at IS NULL`, id)
+		batch.Queue(communityHeaderSelect+`
+			WHERE id = $1 AND deleted_at IS NULL`, id)
 		batch.Queue(`
 			SELECT id, allow_bits, deny_bits
 			FROM community.community_roles
@@ -396,11 +400,7 @@ func (r *CommunityRepo) GetPreviewBatch(ctx context.Context, idOrSlug string, as
 			  ON r.id = o.principal_id AND r.community_id = o.community_id AND r.is_default
 			WHERE o.community_id = $1 AND o.principal_type = 'ROLE'`, id)
 	} else {
-		batch.Queue(`
-			SELECT id, owner_user_id, slug, name, description, icon_object_key, banner_object_key,
-			       visibility, join_policy, member_count, member_limit, state, policy_version,
-			       version, created_at, updated_at
-			FROM community.communities
+		batch.Queue(communityHeaderSelect+`
 			WHERE slug_normalized = $1 AND deleted_at IS NULL`, idOrSlug)
 		batch.Queue(`
 			SELECT r.id, r.allow_bits, r.deny_bits
@@ -588,6 +588,26 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 		if in.BannerObjectKey != nil {
 			updates["banner_object_key"] = *in.BannerObjectKey
 		}
+		if in.Rules != nil {
+			var cur struct {
+				Settings []byte `gorm:"column:settings"`
+			}
+			if err := tx.Table("community.communities").
+				Select("settings").
+				Where("id = ? AND version = ? AND deleted_at IS NULL", in.ID, in.ExpectedVersion).
+				Take(&cur).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrVersionConflict
+				}
+				return err
+			}
+			merged, err := mergeSettingsRules(cur.Settings, *in.Rules)
+			if err != nil {
+				return err
+			}
+			updates["settings"] = merged
+			updates["rules_version"] = gorm.Expr("rules_version + 1")
+		}
 		res := tx.Table("community.communities").
 			Where("id = ? AND version = ? AND deleted_at IS NULL", in.ID, in.ExpectedVersion).
 			Updates(updates)
@@ -612,12 +632,14 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			MemberLimit     *int
 			State           string
 			PolicyVersion   int64
+			RulesVersion    int
+			Settings        []byte
 			Version         int64
 			CreatedAt       time.Time
 			UpdatedAt       time.Time
 		}
 		if err := tx.Table("community.communities").
-			Select("id, owner_user_id, slug, name, description, icon_object_key, banner_object_key, visibility, join_policy, member_count, member_limit, state, policy_version, version, created_at, updated_at").
+			Select("id, owner_user_id, slug, name, description, icon_object_key, banner_object_key, visibility, join_policy, member_count, member_limit, state, policy_version, rules_version, settings, version, created_at, updated_at").
 			Where("id = ?", in.ID).
 			Take(&row).Error; err != nil {
 			return err
@@ -646,11 +668,16 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			return err
 		}
 
+		rules, err := rulesFromSettings(row.Settings)
+		if err != nil {
+			return err
+		}
 		result = ports.CommunityHeader{
 			ID: row.ID, OwnerUserID: row.OwnerUserID, Slug: row.Slug, Name: row.Name,
 			Description: row.Description, IconObjectKey: row.IconObjectKey, BannerObjectKey: row.BannerObjectKey,
 			Visibility: row.Visibility, JoinPolicy: row.JoinPolicy, MemberCount: row.MemberCount,
 			MemberLimit: row.MemberLimit, State: row.State, PolicyVersion: row.PolicyVersion,
+			Rules: rules, RulesVersion: row.RulesVersion,
 			Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		}
 		return nil
@@ -1034,6 +1061,7 @@ func (r *CommunityRepo) LeaveCommunity(ctx context.Context, in ports.LeaveInput)
 }
 
 // ListMembers implements IX-1 keyset + grants batch (§5.5 member list).
+// ListMembers returns ACTIVE members with role ids in one RTT (CTE page + grants join; IX-1).
 func (r *CommunityRepo) ListMembers(ctx context.Context, communityID uuid.UUID, cursor *ports.MemberCursor, limit int) ([]ports.MemberListRow, error) {
 	if limit <= 0 {
 		limit = 50
@@ -1042,23 +1070,31 @@ func (r *CommunityRepo) ListMembers(ctx context.Context, communityID uuid.UUID, 
 		limit = 100
 	}
 
-	var rows pgx.Rows
-	var err error
+	// Dependent Batch cannot reduce RTT (grants need membership ids). One SQL CTE keeps 1 RTT.
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	const selectSQL = `
+		WITH page AS (
+			SELECT id, user_id, nickname, joined_at, muted_until
+			FROM community.community_memberships
+			WHERE community_id = $1 AND status = 'ACTIVE' AND joined_at IS NOT NULL
+			  %s
+			ORDER BY joined_at, id
+			LIMIT $%d
+		)
+		SELECT p.id, p.user_id, p.nickname, p.joined_at, p.muted_until, g.role_id
+		FROM page p
+		LEFT JOIN community.membership_role_grants g ON g.membership_id = p.id
+		ORDER BY p.joined_at, p.id`
+
 	if cursor == nil {
-		rows, err = r.pool.Query(ctx, `
-			SELECT id, user_id, nickname, joined_at, muted_until
-			FROM community.community_memberships
-			WHERE community_id = $1 AND status = 'ACTIVE' AND joined_at IS NOT NULL
-			ORDER BY joined_at, id
-			LIMIT $2`, communityID, limit)
+		q := fmt.Sprintf(selectSQL, "", 2)
+		rows, err = r.pool.Query(ctx, q, communityID, limit)
 	} else {
-		rows, err = r.pool.Query(ctx, `
-			SELECT id, user_id, nickname, joined_at, muted_until
-			FROM community.community_memberships
-			WHERE community_id = $1 AND status = 'ACTIVE' AND joined_at IS NOT NULL
-			  AND (joined_at, id) > ($2, $3)
-			ORDER BY joined_at, id
-			LIMIT $4`, communityID, cursor.JoinedAt, cursor.ID, limit)
+		q := fmt.Sprintf(selectSQL, "AND (joined_at, id) > ($2, $3)", 4)
+		rows, err = r.pool.Query(ctx, q, communityID, cursor.JoinedAt, cursor.ID, limit)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list members: %w", err)
@@ -1066,46 +1102,33 @@ func (r *CommunityRepo) ListMembers(ctx context.Context, communityID uuid.UUID, 
 	defer rows.Close()
 
 	out := make([]ports.MemberListRow, 0, limit)
-	ids := make([]uuid.UUID, 0, limit)
+	index := make(map[uuid.UUID]int, limit)
 	for rows.Next() {
-		var row ports.MemberListRow
-		if err := rows.Scan(&row.ID, &row.UserID, &row.Nickname, &row.JoinedAt, &row.MutedUntil); err != nil {
+		var (
+			id, userID uuid.UUID
+			nickname   *string
+			joinedAt   time.Time
+			mutedUntil *time.Time
+			roleID     *uuid.UUID
+		)
+		if err := rows.Scan(&id, &userID, &nickname, &joinedAt, &mutedUntil, &roleID); err != nil {
 			return nil, err
 		}
-		out = append(out, row)
-		ids = append(ids, row.ID)
+		i, ok := index[id]
+		if !ok {
+			i = len(out)
+			index[id] = i
+			out = append(out, ports.MemberListRow{
+				ID: id, UserID: userID, Nickname: nickname, JoinedAt: joinedAt, MutedUntil: mutedUntil,
+				RoleIDs: []uuid.UUID{},
+			})
+		}
+		if roleID != nil {
+			out[i].RoleIDs = append(out[i].RoleIDs, *roleID)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
-	}
-	if len(ids) == 0 {
-		return out, nil
-	}
-
-	grows, err := r.pool.Query(ctx, `
-		SELECT membership_id, role_id
-		FROM community.membership_role_grants
-		WHERE membership_id = ANY($1)`, ids)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: list member grants: %w", err)
-	}
-	defer grows.Close()
-	byMem := make(map[uuid.UUID][]uuid.UUID, len(ids))
-	for grows.Next() {
-		var mid, rid uuid.UUID
-		if err := grows.Scan(&mid, &rid); err != nil {
-			return nil, err
-		}
-		byMem[mid] = append(byMem[mid], rid)
-	}
-	if err := grows.Err(); err != nil {
-		return nil, err
-	}
-	for i := range out {
-		out[i].RoleIDs = byMem[out[i].ID]
-		if out[i].RoleIDs == nil {
-			out[i].RoleIDs = []uuid.UUID{}
-		}
 	}
 	return out, nil
 }

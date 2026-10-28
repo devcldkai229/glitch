@@ -31,6 +31,8 @@ export type CommunityPreview = {
   coverImage?: string;
   /** Illustrative unread activity count for rail / sidebar */
   unreadCount?: number;
+  /** Community slug when sourced from live #6 (for Open links) */
+  slug?: string;
 };
 
 export type ConversationPreview = {

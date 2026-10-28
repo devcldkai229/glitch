@@ -20,12 +20,14 @@ type Input struct {
 	TargetUser  uuid.UUID
 }
 
-// Result is the member card.
+// Result is the member card (includes OCC version for PATCH #16/#17).
 type Result struct {
 	UserID     uuid.UUID
 	Nickname   *string
 	JoinedAt   time.Time
 	MutedUntil *time.Time
+	Status     string
+	Version    int64
 	RoleIDs    []uuid.UUID
 }
 
@@ -70,7 +72,8 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	}
 	return Result{
 		UserID: card.UserID, Nickname: card.Nickname, JoinedAt: card.JoinedAt,
-		MutedUntil: card.MutedUntil, RoleIDs: card.RoleIDs,
+		MutedUntil: card.MutedUntil, Status: card.Status, Version: card.Version,
+		RoleIDs: card.RoleIDs,
 	}, nil
 }
 

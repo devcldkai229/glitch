@@ -59,6 +59,7 @@ func handleListChannels(h *listchannels.Handler) http.HandlerFunc {
 		for _, c := range out.Categories {
 			cats = append(cats, map[string]any{
 				"id": c.ID.String(), "name": c.Name, "position": c.Position,
+				"version": c.Version,
 			})
 		}
 		chs := make([]map[string]any, 0, len(out.Channels))

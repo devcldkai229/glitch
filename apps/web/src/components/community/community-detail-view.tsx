@@ -2,11 +2,18 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Hash, Megaphone, Radio } from "lucide-react";
 
 import { JoinActionBar } from "@/components/community/join-action-bar";
 import { StatusBadge } from "@/components/community/status-badge";
+import type { CommunityWorld, MembershipStatus } from "@/data/community/types";
+import { useCommunityAccessToken } from "@/hooks/use-community-access-token";
+import { getCommunityClient } from "@/lib/community/community-client";
+import { isCommunityLive } from "@/lib/community/community-data-source";
+import { communityPreviewToWorld } from "@/lib/community/mappers";
 import { canShowPublicChannels } from "@/lib/community/membership";
+import { communityQueryKeys } from "@/lib/community/query-keys";
 import { communityAccentClass } from "@/lib/home/community-accent";
 import { cn } from "@/lib/utils";
 import { useCommunityPreviewStore } from "@/stores/community-preview-store";
@@ -18,6 +25,60 @@ const channelIcon = {
 } as const;
 
 export function CommunityDetailView({ idOrSlug }: { idOrSlug: string }) {
+  const live = isCommunityLive();
+  if (live) {
+    return <LiveCommunityDetailView idOrSlug={idOrSlug} />;
+  }
+  return <FixtureCommunityDetailView idOrSlug={idOrSlug} />;
+}
+
+function LiveCommunityDetailView({ idOrSlug }: { idOrSlug: string }) {
+  const { accessToken, status } = useCommunityAccessToken();
+
+  const previewQ = useQuery({
+    queryKey: communityQueryKeys.preview(idOrSlug),
+    queryFn: async () =>
+      getCommunityClient().getCommunityPreview(accessToken ?? "", idOrSlug),
+    enabled: status !== "loading",
+  });
+
+  if (status === "loading" || previewQ.isLoading) {
+    return (
+      <div className="flex min-h-[50vh] items-center justify-center text-sm text-glitch-muted">
+        Loading preview…
+      </div>
+    );
+  }
+
+  if (previewQ.isError || !previewQ.data) {
+    return (
+      <div className="mx-auto flex min-h-[50vh] max-w-md flex-col items-center justify-center px-4 text-center">
+        <h1 className="font-display text-xl font-semibold text-glitch-text">
+          Community not found
+        </h1>
+        <p className="mt-2 text-sm text-glitch-muted">
+          {previewQ.error instanceof Error
+            ? previewQ.error.message
+            : `No preview for “${idOrSlug}”.`}
+        </p>
+        <Link
+          href="/app/discover/communities"
+          className="mt-4 text-sm text-glitch-accent hover:underline"
+        >
+          Back to Discover
+        </Link>
+      </div>
+    );
+  }
+
+  const community = communityPreviewToWorld(previewQ.data);
+  // Preview tree is already public-only; treat as non-member for channel gate.
+  const membership: MembershipStatus = "NONE";
+
+  return <DetailBody community={community} membership={membership} live />;
+}
+
+function FixtureCommunityDetailView({ idOrSlug }: { idOrSlug: string }) {
   const getBySlug = useCommunityPreviewStore((s) => s.getBySlug);
   const getById = useCommunityPreviewStore((s) => s.getById);
   const membershipOf = useCommunityPreviewStore((s) => s.membershipOf);
@@ -43,19 +104,43 @@ export function CommunityDetailView({ idOrSlug }: { idOrSlug: string }) {
   }
 
   const membership = membershipOf(community.id);
+  return (
+    <DetailBody community={community} membership={membership} live={false} />
+  );
+}
+
+function DetailBody({
+  community,
+  membership,
+  live,
+}: {
+  community: CommunityWorld;
+  membership: MembershipStatus;
+  live: boolean;
+}) {
   const showChannels = canShowPublicChannels(community, membership);
 
   return (
     <div className="min-h-full">
       <div className="relative h-56 w-full sm:h-72 lg:h-80">
-        <Image
-          src={community.coverImage}
-          alt=""
-          fill
-          priority
-          className="object-cover"
-          sizes="100vw"
-        />
+        {community.coverImage ? (
+          <Image
+            src={community.coverImage}
+            alt=""
+            fill
+            priority
+            className="object-cover"
+            sizes="100vw"
+          />
+        ) : (
+          <div
+            className={cn(
+              "absolute inset-0",
+              communityAccentClass(community.accent),
+            )}
+            aria-hidden
+          />
+        )}
         <div className="absolute inset-0 bg-gradient-to-t from-glitch-bg via-glitch-bg/50 to-glitch-bg/10" />
         <Link
           href="/app/discover/communities"
@@ -75,7 +160,12 @@ export function CommunityDetailView({ idOrSlug }: { idOrSlug: string }) {
             )}
           >
             {community.iconImage ? (
-              <Image src={community.iconImage} alt="" fill className="object-cover" />
+              <Image
+                src={community.iconImage}
+                alt=""
+                fill
+                className="object-cover"
+              />
             ) : (
               community.lettermark
             )}
@@ -89,11 +179,15 @@ export function CommunityDetailView({ idOrSlug }: { idOrSlug: string }) {
               {community.memberLimit != null
                 ? ` / ${community.memberLimit}`
                 : ""}
+              {live ? " · live #8" : ""}
             </p>
           </div>
         </div>
 
-        <JoinActionBar community={community} />
+        <JoinActionBar
+          community={community}
+          liveMembership={live ? membership : undefined}
+        />
 
         <p className="mt-8 text-base leading-relaxed text-glitch-text/90">
           {community.description}
@@ -106,12 +200,22 @@ export function CommunityDetailView({ idOrSlug }: { idOrSlug: string }) {
         </div>
 
         <section className="mt-10">
-          <h2 className="font-display text-lg font-semibold text-glitch-text">Rules</h2>
-          <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-glitch-muted">
-            {community.rules.map((rule) => (
-              <li key={rule}>{rule}</li>
-            ))}
-          </ol>
+          <h2 className="font-display text-lg font-semibold text-glitch-text">
+            Rules
+          </h2>
+          {community.rules.length === 0 ? (
+            <p className="mt-3 text-sm text-glitch-muted">
+              {live
+                ? "Rules are not returned by preview #8 yet."
+                : "No rules listed."}
+            </p>
+          ) : (
+            <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-glitch-muted">
+              {community.rules.map((rule) => (
+                <li key={rule}>{rule}</li>
+              ))}
+            </ol>
+          )}
         </section>
 
         <section className="mt-10">
@@ -121,7 +225,7 @@ export function CommunityDetailView({ idOrSlug }: { idOrSlug: string }) {
           {showChannels ? (
             <ul className="mt-3 space-y-2">
               {community.publicChannels.map((ch) => {
-                const Icon = channelIcon[ch.channelType];
+                const Icon = channelIcon[ch.channelType] ?? Hash;
                 return (
                   <li
                     key={ch.id}

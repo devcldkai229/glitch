@@ -1,14 +1,15 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 
 import { AppShell } from "@/components/app-shell/app-shell";
 import { CommunityPreviewProvider } from "@/components/community/community-preview-provider";
 import { getHomeDataset } from "@/data/home/home-fixtures";
+import { useHomeDatasetLive } from "@/hooks/use-home-dataset-live";
 
 /**
  * App chrome for Community CE01 routes under /app/*.
- * Uses home fixtures for shell user rail only — community data is separate.
+ * Rail communities overlay from #6 when live; otherwise home fixtures.
  */
 export function CommunityShell({
   title,
@@ -17,7 +18,8 @@ export function CommunityShell({
   title: string;
   children: ReactNode;
 }) {
-  const dataset = getHomeDataset("returning");
+  const base = useMemo(() => getHomeDataset("returning"), []);
+  const dataset = useHomeDatasetLive(base);
   return (
     <AppShell dataset={dataset} title={title}>
       <CommunityPreviewProvider>
