@@ -10,20 +10,187 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/devcldkai229/glitch/services/identity/internal/bootstrap"
-	"github.com/devcldkai229/glitch/services/identity/internal/httpserver"
+	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/resendmail"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/s3store"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/createblock"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getpreferences"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getuserstatus"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/listsessions"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/requestdeletion"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebatch"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebyoidc"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/unblock"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/updatepreferences"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
+	"github.com/devcldkai229/glitch/services/identity/internal/auth"
+	"github.com/devcldkai229/glitch/services/identity/internal/config"
 )
 
 func main() {
-	cfg := bootstrap.Load(bootstrap.DefaultPort)
+	cfg, err := config.Load(config.DefaultPort)
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
+
+	ctx := context.Background()
+	db, err := postgres.Open(ctx, postgres.OpenConfig{DatabaseURL: cfg.DatabaseURL, MaxConns: 10})
+	if err != nil {
+		log.Fatalf("db: %v", err)
+	}
+	defer db.Close()
+
+	cognitoClient, err := cognito.NewClient(ctx, cfg.Region, cfg.ClientID)
+	if err != nil {
+		log.Fatalf("cognito: %v", err)
+	}
+
+	var store *s3store.Client
+	if cfg.S3Configured() {
+		store, err = s3store.New(s3store.Config{
+			Endpoint:        cfg.S3Endpoint,
+			PresignEndpoint: cfg.S3PresignEndpoint,
+			Region:          cfg.S3Region,
+			Bucket:          cfg.S3Bucket,
+			AccessKeyID:     cfg.S3AccessKeyID,
+			SecretAccessKey: cfg.S3SecretAccessKey,
+			PresignTTL:      cfg.S3PresignTTL,
+		})
+		if err != nil {
+			log.Fatalf("s3: %v", err)
+		}
+	} else {
+		log.Printf("s3: not configured (avatar upload disabled until S3_ENDPOINT+S3_BUCKET set)")
+	}
+
+	repo := postgres.NewProfileRepo(db)
+	interestRepo := postgres.NewInterestRepo(db)
+	prefRepo := postgres.NewPreferenceRepo(db)
+	blockRepo := postgres.NewBlockRepo(db)
+	sessionRepo := postgres.NewSessionRepo(db)
+	deletionRepo := postgres.NewDeletionRepo(db)
+	syncH := &syncprofile.Handler{Repo: repo, Preferences: prefRepo}
+	getMeH := &getme.Handler{Repo: repo, Sync: syncH}
+	provisionH := &provision.Handler{Sync: syncH}
+	getProfileH := &getprofile.Handler{Repo: repo}
+	handleAvailH := &handleavailability.Handler{Repo: repo}
+	getPrefsH := &getpreferences.Handler{Profiles: repo, Preferences: prefRepo}
+	updatePrefsH := &updatepreferences.Handler{
+		Profiles: repo, Preferences: prefRepo, PrivacyPolicyVersion: cfg.PrivacyPolicyVersion,
+	}
+	createBlockH := &createblock.Handler{Profiles: repo, Blocks: blockRepo}
+	listBlocksH := &listblocks.Handler{Profiles: repo, Blocks: blockRepo}
+	unblockH := &unblock.Handler{Profiles: repo, Blocks: blockRepo}
+	listSessionsH := &listsessions.Handler{Profiles: repo, Sessions: sessionRepo}
+	requestDeletionH := &requestdeletion.Handler{
+		Profiles: repo, Deletions: deletionRepo, GraceDays: cfg.AccountDeletionGraceDays,
+	}
+	resolveBatchH := &resolvebatch.Handler{Profiles: repo}
+	resolveByOIDCH := &resolvebyoidc.Handler{Profiles: repo}
+	getUserStatusH := &getuserstatus.Handler{Profiles: repo}
+	registerH := &register.Handler{Pool: cognitoClient}
+	verifyH := &verifyemail.Handler{Pool: cognitoClient}
+	resendH := &resendverification.Handler{Pool: cognitoClient}
+	loginH := &login.Handler{Pool: cognitoClient}
+	forgotH := &forgotpassword.Handler{Pool: cognitoClient}
+	var mail *resendmail.Client
+	if cfg.ResendConfigured() {
+		mail, err = resendmail.New(cfg.ResendAPIKey, cfg.ResendFromEmail)
+		if err != nil {
+			log.Fatalf("resend: %v", err)
+		}
+	} else {
+		log.Printf("resend: not configured (confirm-password-reset emails disabled until RESEND_API_KEY+RESEND_FROM_EMAIL set)")
+	}
+	confirmResetH := &confirmreset.Handler{Pool: cognitoClient, Mail: mail}
+	updateH := &updateprofile.Handler{Repo: repo}
+	listTopicsH := &interests.ListTopicsHandler{Interests: interestRepo}
+	getInterestsH := &interests.GetHandler{Profiles: repo, Interests: interestRepo}
+	putInterestsH := &interests.PutHandler{Profiles: repo, Interests: interestRepo}
+	getOnboardingH := &getonboarding.Handler{Profiles: repo, Interests: interestRepo}
+	completeH := &completeonboarding.Handler{Repo: repo}
+	avatarDiceBear := &avatar.DiceBearHandler{Profiles: repo}
+
+	var avatarIntent *avatar.IntentHandler
+	var avatarComplete *avatar.CompleteHandler
+	var avatarAccess *avatar.AccessHandler
+	if store != nil {
+		avatarIntent = &avatar.IntentHandler{Profiles: repo, Store: store}
+		avatarComplete = &avatar.CompleteHandler{Profiles: repo, Store: store}
+		avatarAccess = &avatar.AccessHandler{Profiles: repo, Store: store}
+	}
+
+	verifier := &auth.JWKSVerifier{
+		Issuer:     cfg.Issuer,
+		ClientID:   cfg.ClientID,
+		JWKSURL:    cfg.JWKSURL,
+		TTL:        cfg.JWKSCacheTTL,
+		MinRefresh: time.Minute,
+		Client:     &http.Client{Timeout: 10 * time.Second},
+	}
+
+	mux := httpapi.NewMux(httpapi.Deps{
+		Verifier:           verifier,
+		InternalKey:        cfg.InternalAPIKey,
+		GetMe:              getMeH,
+		Sync:               syncH,
+		Provision:          provisionH,
+		GetProfile:         getProfileH,
+		HandleAvailability: handleAvailH,
+		Register:           registerH,
+		Verify:             verifyH,
+		Resend:             resendH,
+		Login:              loginH,
+		ForgotPassword:     forgotH,
+		ConfirmReset:       confirmResetH,
+		UpdateProfile:      updateH,
+		GetPreferences:     getPrefsH,
+		UpdatePreferences:  updatePrefsH,
+		CreateBlock:        createBlockH,
+		ListBlocks:         listBlocksH,
+		Unblock:            unblockH,
+		ListSessions:       listSessionsH,
+		RequestDeletion:    requestDeletionH,
+		ResolveBatch:       resolveBatchH,
+		ResolveByOIDC:      resolveByOIDCH,
+		GetUserStatus:      getUserStatusH,
+		ListTopics:         listTopicsH,
+		GetInterests:       getInterestsH,
+		PutInterests:       putInterestsH,
+		GetOnboarding:      getOnboardingH,
+		CompleteOnboarding: completeH,
+		AvatarIntent:       avatarIntent,
+		AvatarComplete:     avatarComplete,
+		AvatarDiceBear:     avatarDiceBear,
+		AvatarAccess:       avatarAccess,
+	})
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           httpserver.NewMux(),
+		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
 	go func() {
-		log.Printf("identity listening on %s", srv.Addr)
+		log.Printf("identity listening on %s issuer=%s", srv.Addr, cfg.Issuer)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("listen: %v", err)
 		}
@@ -33,9 +200,9 @@ func main() {
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
+	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
 }

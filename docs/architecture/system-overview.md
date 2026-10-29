@@ -1,8 +1,8 @@
 # GLITCH — System Overview
 
 > **Trạng thái:** Design baseline / tài liệu định hướng cho Cursor — **không xác nhận code hoặc AWS đã được triển khai**.  
-> **Cập nhật:** 2026-10-19 · **Ngôn ngữ:** Tiếng Việt · **Version:** 1.0  
-> **Đọc cùng:** [Service Boundaries](service-boundaries.md) · [Architecture Decisions](architecture-decisions.md) · [Requirements Index](../requirements/requirements-index.md) · [Database Overview](../database/database-overview.md)
+> **Cập nhật:** 2026-10-23 · **Ngôn ngữ:** Tiếng Việt · **Version:** 1.1  
+> **Đọc cùng:** [Service Boundaries](service-boundaries.md) · [Architecture Decisions](architecture-decisions.md) · [Next.js BFF](nextjs-bff.md) · [Requirements Index](../requirements/requirements-index.md) · [Database Overview](../database/database-overview.md)
 
 ## 1. Cách sử dụng tài liệu này
 
@@ -36,16 +36,27 @@ GLITCH là **AI-native real-time community & collaboration platform** lấy cả
 
 ```mermaid
 flowchart TB
-    U[Web client / Next.js] --> G[Traefik Edge / Gateway API]
-    G --> I[Identity API]
-    G --> C[Community & Access API]
-    G --> M[Messaging API]
-    G --> W[Realtime Gateway / WebSocket]
-    G --> S[Search API]
-    G --> D[Other domain APIs when built]
-    M --> PG[(PostgreSQL: Messaging-owned data)]
-    C --> CPG[(PostgreSQL: Community-owned data)]
-    I --> IPG[(PostgreSQL: Identity-owned data)]
+    Browser[Browser]
+    BFF[Nextjs BFF apps/web]
+    G[Traefik Edge / Gateway API]
+    I[Identity API]
+    C[Community and Access API]
+    M[Messaging API]
+    W[Realtime Gateway / WebSocket]
+    S[Search API]
+    D[Other domain APIs when built]
+    Browser -->|"UI + session cookie"| BFF
+    BFF -->|"aggregate parallel timeouts"| G
+    Browser -. "direct when contracted / WS" .-> G
+    G --> I
+    G --> C
+    G --> M
+    G --> W
+    G --> S
+    G --> D
+    M --> PG[(PostgreSQL Messaging)]
+    C --> CPG[(PostgreSQL Community)]
+    I --> IPG[(PostgreSQL Identity)]
     M --> OUT[Transactional outbox relay]
     OUT --> BUS[Durable event transport]
     BUS --> W
@@ -55,11 +66,13 @@ flowchart TB
     S --> ES
     S -. permission recheck .-> C
     M -. authorization / entitlement .-> C
-    AI[Python Intelligence - async/capped] --> ES
-    OME[OvenMediaEngine - separate media plane] -. API grants .-> D
+    AI[Python Intelligence async] --> ES
+    OME[OvenMediaEngine media plane] -. API grants .-> D
 ```
 
 Sơ đồ là **logical view**, không phải kê khai các Pods/containers đang chạy. `Realtime Gateway`, `Outbox Relay` và `Search Indexer` là **technical deployment boundaries**, không tự động là bounded contexts nghiệp vụ.
+
+**Next.js BFF (GL-ADR-026):** aggregate + parallel upstream + shaping + timeouts; streaming/Suspense tránh waterfall UI; TanStack Query cache client-side. Chi tiết: [nextjs-bff.md](nextjs-bff.md).
 
 ### Ownership và critical path
 
@@ -106,10 +119,10 @@ Sơ đồ là **logical view**, không phải kê khai các Pods/containers đan
 | Edge | **Traefik** + Docker Compose | **Traefik + Gateway API + Helm** | Load balancer phù hợp + Traefik nếu có lý do |
 | Persistence | PostgreSQL, per-context schema/credentials | Postgres local/test riêng | RDS khi đã duyệt chi phí và DR requirements |
 | Ephemeral | Redis (presence/cache) | Redis workload riêng | Managed cache chỉ khi cần |
-| Events | SQS-compatible emulator hoặc adapter local | Queue adapter có thử nghiệm failure modes | SQS/EventBridge khi được phê duyệt |
+| Events | LocalStack SNS/SQS, Terraform `live/local` | Queue adapter có thử nghiệm failure modes | SQS/EventBridge khi được phê duyệt |
 | Search | **ELK = Elasticsearch, Logstash, Kibana** | Tài nguyên/index lifecycle theo chi phí lab | Không tự thay bằng OpenSearch |
-| Identity | JWT/JWKS fixtures trong tests cô lập; app local không có IdP riêng | OIDC/JWT | Cognito User Pools duy nhất; login/refresh thật cần cloud approval, không dùng Keycloak |
-| Object storage | MinIO | Object storage tương thích | S3 khi được duyệt |
+| Identity | Cognito User Pools thật qua OIDC/JWKS; fixture chỉ cho test cô lập | OIDC/JWT | Cognito User Pools duy nhất; không dùng Keycloak hoặc Cognito LocalStack |
+| Object storage | LocalStack S3, Terraform `live/local` | Object storage tương thích | S3 khi được duyệt |
 | AI/ML | Python workers, hạn mức tài nguyên | Inference/training separated | GPU/managed AI không bật mặc định |
 | Media | OME riêng và optional | Separate media workload | Self-host theo bandwidth estimate |
 | Observability | OpenTelemetry + Prometheus/Grafana + ELK logs | SLO/alerts/OBSERVA | Cloud metrics sau khi có ngân sách |
@@ -143,7 +156,7 @@ Sơ đồ là **logical view**, không phải kê khai các Pods/containers đan
 ## 8. Trình tự hiện thực hóa (vertical slices)
 
 1. **Repository/CI**: xác định tree thực tế, docs/ADRs, contracts, Go tests và không có cloud apply.
-2. **Local platform**: Traefik + PostgreSQL; thêm Redis/queue emulator khi use case cần; health/metrics. Không có Keycloak. Auth tests offline dùng fixtures cô lập; Cognito integration thật là bước riêng có approval.
+2. **Local platform**: Traefik + PostgreSQL + Redis + LocalStack SNS/SQS/S3; health/metrics. Không có Keycloak hoặc Cognito emulator; runtime auth dùng Cognito thật, fixtures chỉ dùng cho test cô lập.
 3. **R1**: Identity → Community/RBAC/Channels → Messaging transaction/outbox → Realtime reconnect.
 4. **R2**: Moderation thủ công, subscription simulator, attachment, notification, keyword search.
 5. **R3**: consented analytics, async AI moderation, ACL-aware RAG, recommendation.

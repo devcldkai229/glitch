@@ -1,14 +1,21 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist_Mono, Manrope, Syne } from "next/font/google";
 import type { ReactNode } from "react";
 
 import { AppProviders } from "@/providers/app-providers";
 
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const syne = Syne({
+  variable: "--font-syne",
   subsets: ["latin"],
+  weight: ["500", "600", "700", "800"],
+});
+
+const manrope = Manrope({
+  variable: "--font-manrope",
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
 });
 
 const geistMono = Geist_Mono({
@@ -17,17 +24,34 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Glitch",
-  description: "Glitch web application",
+  title: {
+    default: "GLITCH — Make room for your people",
+    template: "%s · GLITCH",
+  },
+  description:
+    "GLITCH is an AI-native, real-time community platform. Build communities around what matters, keep conversations organized, and connect in real time.",
+  openGraph: {
+    title: "GLITCH — Make room for your people",
+    description:
+      "Build communities around what matters. Keep conversations organized, connect in real time, and give great ideas a place to grow.",
+    type: "website",
+    siteName: "GLITCH",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "GLITCH — Make room for your people",
+    description:
+      "Build communities around what matters. Keep conversations organized, connect in real time.",
+  },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`dark ${syne.variable} ${manrope.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="flex min-h-full flex-col">
+      <body className="flex min-h-full flex-col bg-glitch-bg text-glitch-text">
         <AppProviders>{children}</AppProviders>
       </body>
     </html>

@@ -1,0 +1,24 @@
+{
+  "name": "@glitch/source",
+  "version": "0.0.0",
+  "private": true,
+  "packageManager": "pnpm@10.20.0",
+  "scripts": {
+    "graph": "nx graph",
+    "affected": "nx affected",
+    "affected:ci": "nx affected --targets=\"lint,vet,typecheck,test-unit,test-integration,build\" --parallel=5",
+    "ci:all": "nx run-many --targets=\"lint,vet,typecheck,test-unit,test-integration,build\" --all --parallel=5",
+    "services:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/stop-all.ps1",
+    "services:migrate": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/migrate-all.ps1",
+    "services:run": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/run-all.ps1",
+    "services:run:visible": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/run-all.ps1 -Visible",
+    "services:logs": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/tail-logs.ps1",
+    "services:restart": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/restart-all.ps1"
+  },
+  "devDependencies": {
+    "nx": "21.2.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["nx", "sharp", "unrs-resolver"]
+  }
+}

@@ -1,0 +1,101 @@
+# GLITCH — Next.js BFF & client data loading
+
+> Status: Living · 2026-10-23 · GL-ADR-026  
+> Audience: Web + Cursor agents implementing Community / Messaging UI.  
+> **Target pattern** — do not assume every route already aggregates; land BFF handlers with the feature that needs them.
+
+## 1. Vai trò Next.js BFF (`apps/web`)
+
+Next.js App Router trong `apps/web` **là** BFF của GLITCH (không có microservice tên `bff` riêng). Ngoài auth session (NextAuth / password-login / logout), BFF còn:
+
+| Trách nhiệm | Ý nghĩa |
+|-------------|---------|
+| **Một request tổng hợp** | Client gọi 1 Route Handler / Server Component fetch; BFF fan-out sang nhiều domain |
+| **Parallel calls** | `Promise.all` (hoặc tương đương) tới Identity / Community / Messaging khi không phụ thuộc nhau |
+| **Response shaping** | Trả DTO tối ưu UI (bỏ field thừa, gộp sidebar + header), không leak raw multi-service envelopes |
+| **Timeouts / partial failure** | Mỗi upstream có timeout bound; một service chậm/fail không được treo cả page nếu phần khác đã sẵn |
+| **Secrets & tokens** | Giữ Cognito refresh trong cookie HttpOnly; gắn Bearer access khi gọi Traefik/`api.localhost` từ server |
+
+```mermaid
+flowchart LR
+  Client[NextjsClient]
+  BFF[NextjsBFF]
+  I[Identity]
+  C[Community]
+  M[Messaging]
+  Client -->|"1 aggregated request"| BFF
+  BFF -->|"parallel + timeouts"| I
+  BFF -->|"parallel + timeouts"| C
+  BFF -->|"parallel + timeouts"| M
+  BFF -->|"shaped JSON / RSC stream"| Client
+```
+
+**Không** thay Community làm authority RBAC: BFF chỉ aggregate + shape; mọi lệnh nhạy cảm và ACL search/RAG vẫn recheck ở service owner (GL-ADR-010).
+
+## 2. Tránh API waterfall — streaming + Suspense
+
+App Router: Server Components + `loading.tsx` + `<Suspense>` để **không bắt user chờ toàn trang**.
+
+### Ví dụ Community page
+
+| Hiển thị sớm (shell) | Tải sau (độc lập) |
+|----------------------|-------------------|
+| Community name | Message history (infinite / cursor) |
+| Channel sidebar | Heavy media / reactions summaries nếu chậm |
+| Navigation | |
+
+Streaming từng boundary Suspense: user thấy và tương tác phần sẵn sàng trước khi request chậm xong. Ưu tiên load **content cần thiết cho layout/navigation** trước history.
+
+## 3. Parallel fetching — làm ngay khi độc lập
+
+Nếu A không cần kết quả của B:
+
+```ts
+const [community, channels, me] = await Promise.all([
+  fetchCommunity(id),
+  fetchChannels(id),
+  fetchMe(),
+]);
+```
+
+Tuần tự chỉ khi thật sự phụ thuộc (ví dụ: cần `channelId` từ URL đã validate trước khi fetch messages). Waterfall giả tạo (await A rồi mới start B khi không cần) bị coi là regression UX.
+
+## 4. TanStack Query — cache phía client
+
+Dùng **TanStack Query** (đã có trong `apps/web`) cho dữ liệu client-interactive: invalidate theo mutation/event, không thay server ACL.
+
+### Ví dụ chính sách ban đầu (TTL khởi điểm — chưa benchmark)
+
+| Loại dữ liệu | Chiến lược đề xuất |
+|--------------|-------------------|
+| Community metadata | Cache 1–5 phút; invalidate khi update |
+| Channel list | Cache 30–60 giây; invalidate theo event |
+| User profile | Cache ngắn; invalidate khi sửa profile |
+| Permissions | **Luôn verify ở backend**; UI cache không phải nguồn quyền |
+| Message history | Infinite query + cursor pagination |
+| Realtime messages | WebSocket updates + cache reconciliation |
+| Presence | WebSocket/Redis; **không** poll mỗi giây |
+
+> Những khoảng thời gian trên là giá trị khởi điểm để thử nghiệm, **không** phải TTL đã benchmark.
+
+## 5. Ranh giới với edge Traefik
+
+- Browser → Next BFF (same-origin `/api/...` hoặc RSC) cho session + aggregate UI reads.
+- Browser → Traefik/`api.localhost` trực tiếp chỉ khi contract cho phép (ví dụ public register) hoặc client đã có access token từ session và gọi domain API có chủ đích.
+- Realtime: WebSocket tới Realtime gateway; BFF không fan-out từng message qua HTTP polling.
+
+## 6. Checklist khi thêm màn hình domain
+
+1. Liệt kê upstream (Identity / Community / Messaging / …) và dependency graph.
+2. Aggregate ở BFF hoặc RSC parallel nếu ≥2 call độc lập.
+3. Chia Suspense: shell vs history vs secondary.
+4. Gắn TanStack Query key + invalidate policy theo bảng §4 (hoặc ADR cập nhật TTL sau benchmark).
+5. Permissions: không tin cache UI; backend recheck.
+6. Timeout + partial error UX (skeleton / retry) — không blank cả page.
+
+## 7. Liên quan
+
+- ADR: [GL-ADR-026](architecture-decisions.md) trong decision register  
+- Auth BFF hiện có: [contracts/auth-login.md](../../contracts/auth-login.md)  
+- Boundaries: [service-boundaries.md](service-boundaries.md)  
+- Overview: [system-overview.md](system-overview.md)

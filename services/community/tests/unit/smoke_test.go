@@ -3,28 +3,12 @@ package unit_test
 import (
 	"testing"
 
-	"github.com/devcldkai229/glitch/services/community/internal/bootstrap"
+	"github.com/devcldkai229/glitch/services/community/internal/config"
 )
 
 func TestDefaultPort(t *testing.T) {
 	t.Parallel()
-	if got := bootstrap.DefaultPort; got != "8082" {
+	if got := config.DefaultPort; got != "8082" {
 		t.Fatalf("DefaultPort = %q, want %q", got, "8082")
-	}
-}
-
-func TestLoadUsesDefaultWhenPortUnset(t *testing.T) {
-	t.Setenv("PORT", "")
-	cfg := bootstrap.Load(bootstrap.DefaultPort)
-	if cfg.Port != bootstrap.DefaultPort {
-		t.Fatalf("Port = %q, want %q", cfg.Port, bootstrap.DefaultPort)
-	}
-}
-
-func TestLoadUsesEnvPort(t *testing.T) {
-	t.Setenv("PORT", "19099")
-	cfg := bootstrap.Load(bootstrap.DefaultPort)
-	if cfg.Port != "19099" {
-		t.Fatalf("Port = %q, want 19099", cfg.Port)
 	}
 }

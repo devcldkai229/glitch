@@ -1,0 +1,100 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Search } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import type { CommunityWorld } from "@/data/community/types";
+import { visibleChannels } from "@/lib/community/channel-tree";
+import { canViewChannel } from "@/lib/community/permissions";
+import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+
+export function ChannelSwitcher({ community }: { community: CommunityWorld }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const router = useRouter();
+  const persona = useCommunityWorkspaceStore((s) => s.persona);
+  const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
+  const bundle = ensureBundle(community.id);
+
+  const channels = useMemo(() => {
+    const list = visibleChannels(bundle, (ch) =>
+      canViewChannel(persona, ch),
+    ).filter(
+      (c) => c.state === "ACTIVE" || c.state === "ARCHIVED",
+    );
+    const query = q.trim().toLowerCase();
+    if (!query) return list;
+    return list.filter(
+      (c) =>
+        c.name.toLowerCase().includes(query) ||
+        c.slug.toLowerCase().includes(query) ||
+        c.topic.toLowerCase().includes(query),
+    );
+  }, [bundle, persona, q]);
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="icon-sm"
+        className="size-8 border-glitch-border"
+        aria-label="Quick channel switcher"
+        onClick={() => setOpen(true)}
+      >
+        <Search className="size-3.5" />
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Jump to channel</DialogTitle>
+          </DialogHeader>
+          <Input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search channels…"
+            autoFocus
+            className="mb-2"
+          />
+          <ul className="max-h-64 overflow-y-auto" role="listbox">
+            {channels.map((c) => (
+              <li key={c.id}>
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-glitch-surface"
+                  onClick={() => {
+                    setOpen(false);
+                    setQ("");
+                    router.push(
+                      `/app/communities/${community.slug}/channels/${c.id}`,
+                    );
+                  }}
+                >
+                  <span className="text-glitch-muted">#</span>
+                  <span className="truncate text-glitch-text">{c.name}</span>
+                  <span className="ml-auto text-[10px] text-glitch-muted">
+                    {c.channelType}
+                  </span>
+                </button>
+              </li>
+            ))}
+            {channels.length === 0 ? (
+              <li className="px-2 py-4 text-center text-sm text-glitch-muted">
+                No channels match.
+              </li>
+            ) : null}
+          </ul>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

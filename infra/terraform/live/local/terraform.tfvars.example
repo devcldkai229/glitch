@@ -1,0 +1,8 @@
+# LocalStack connection. Keep this endpoint loopback-only.
+aws_region          = "ap-southeast-1"
+localstack_endpoint = "http://localhost:4566"
+
+# Optional local names:
+# sns_topic_name      = "glitch-local-domain-events"
+# uploads_bucket_name = "glitch-local-uploads"
+# assets_bucket_name  = "glitch-local-assets"

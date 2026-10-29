@@ -1,6 +1,6 @@
 # GLITCH — Architecture Decision Register (ADR Index)
 
-> **Trạng thái:** Living decision register · **Cập nhật:** 2026-10-19.  
+> **Trạng thái:** Living decision register · **Cập nhật:** 2026-10-23 (GL-ADR-026).  
 > Mục đích: khi Cursor gặp **mâu thuẫn giữa bản Word cũ và quyết định mới**, dùng bảng này để tìm đúng authority. `Accepted` là **chủ trương kiến trúc đã chọn**, không có nghĩa đã code/test/deploy.
 
 ## 0. Quy tắc xác định nguồn sự thật (precedence)
@@ -37,6 +37,13 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-017 | **Accepted** | Layout monorepo: `apps/`, `services/`, `deploy/local/`, `infra/terraform/`, `platform/kubernetes/`, `contracts/`, `docs/` | Closes P08; service folder = `services/identity` (không `iam`); không tạo thư mục rỗng |
 | GL-ADR-018 | **Accepted** | Go toolchain: Go 1.24+, stdlib `net/http`, pgx/goose/UUIDv7 deferred until first DB feature; Cognito per ADR-019 | Scaffold services must match; CI uses `go-version-file` |
 | GL-ADR-019 | **Accepted** | AWS Cognito User Pools là identity provider duy nhất; không dùng Keycloak | Thay baseline Keycloak local → Cognito tương lai; không cấp phép tạo AWS resources hoặc chạy cloud integration tests |
+| GL-ADR-020 | **Accepted** | Persistence: goose SQL = schema source of truth; GORM mapping/CRUD only (no AutoMigrate); pgx for hot-path native SQL; enums as `text + CHECK` | Closes deferred DB choices in ADR-018 for first entity PR |
+| GL-ADR-021 | **Accepted** | Edge: Traefik file provider under `deploy/gateway/` + ForwardAuth JWT via `services/gateway-auth`; Community remains RBAC authority | Local fixture JWKS/JWT only for Compose/tests — not Cognito E2E |
+| GL-ADR-022 | **Accepted — updated** | `live/dev` owns real AWS; isolated `live/local` owns disposable LocalStack SNS/SQS/S3 and contains no Cognito | Emulator state/resources never share ownership with AWS Cognito |
+| GL-ADR-023 | **Accepted — updated** | `live/dev`: Cognito-first (`enable_cognito=true`); messaging/storage modules gated off by default; Google Hosted UI + email/password SRP | Apply needs explicit per-plan approval |
+| GL-ADR-024 | **Accepted** | Onboarding Identity-owned: PATCH/me, interests, complete; DiceBear vs LocalStack `glitch-local-assets`; NextAuth Cognito PKCE after verify | No AWS S3; no Terraform apply in onboarding slice |
+| GL-ADR-025 | **Accepted** | First-party Login UI + Identity `POST /auth/login` (`USER_PASSWORD_AUTH`) via NextAuth Credentials BFF; refresh never to browser | Cognito App Client flag PLAN_ONLY until apply approved |
+| GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
 
@@ -126,7 +133,7 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 
   | Concern | Choice | Notes |
   |---|---|---|
-  | Go | `go 1.24` in each service `go.mod` | CI/`go-version-file`; local toolchain may be newer |
+  | Go | `go 1.24+` in each service `go.mod` | Core entity services currently pin `go 1.25` (testcontainers); CI/`go-version-file`; local toolchain may be newer |
   | Router | stdlib `net/http` ServeMux | No chi until middleware needs justify |
   | DB driver | `jackc/pgx/v5` when first DB feature | Not in scaffold |
   | SQL | Hand-written in repositories | sqlc optional later |
@@ -157,6 +164,134 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 - **Sources:** yêu cầu trực tiếp của owner ngày 2026-10-19: “không dùng keycloak ... chỉ dùng aws cognito”; FR-001/004/006.
 - **Supersedes:** các hướng dẫn Keycloak local/Cognito optional trong README, system overview, Word-derived Markdown 01–04 và Cursor guidance; dòng Keycloak image của ADR-018. Các phần khác của ADR-018 vẫn **Proposed**; AWS approval gate GL-ADR-006 giữ nguyên.
 - **Rollback / migration:** chưa có provider integration hay dữ liệu IdP đã triển khai được xác nhận trong repository. Không có migration runtime trong thay đổi tài liệu này; đổi provider về sau cần ADR và kế hoạch identity mapping riêng.
+
+## 3.4 GL-ADR-020 — Persistence stack (goose + GORM + pgx)
+
+- **Status:** Accepted
+- **Date:** 2026-10-19
+- **Context:** First physical schema for Identity, Community, Messaging, Subscription, Notification. ADR-018 deferred pgx/goose/UUIDv7 until first DB feature; entity mapping and high-throughput native queries need an explicit split of responsibilities.
+- **Decision:**
+  - **goose** embedded SQL migrations under `services/<name>/migrations/` are the **only** schema authority. Version table lives in the owning schema (`<schema>.goose_db_version`).
+  - **GORM** maps structs ↔ rows for CRUD and simple queries. **AutoMigrate is forbidden** in runtime and tests that claim production schema parity.
+  - **pgx/v5** (`pgxpool`) is the connection pool; GORM uses `stdlib.OpenDBFromPool`. Hot paths (sequence allocation, outbox `FOR UPDATE SKIP LOCKED`, keyset history, guarded counters) use parameterized SQL via pgx.
+  - Enums are stored as **`text` + `CHECK`**, not PostgreSQL `CREATE TYPE ... AS ENUM`, so value additions stay expand/contract-friendly and GORM maps to Go string types.
+  - Business IDs are **UUIDv7 generated in the application** (`google/uuid` NewV7); PostgreSQL 16 has no built-in `uuidv7()`.
+  - Domain packages stay free of GORM tags; adapters own `models/` + mappers.
+- **Alternatives considered:** GORM AutoMigrate as schema source (rejected: cannot express partial unique, `NULLS NOT DISTINCT`, composite tenant FKs, or expand/contract safely); sqlc-only (deferred: optional later for typed query codegen); native PG ENUM (rejected: painful ALTER under deploy).
+- **Consequences:** Each service carries goose + GORM + pgx deps; dual API surface must stay consistent with migrations; repository code must not invent columns outside goose.
+- **Validation:** Integration tests run goose up/down/up against PostgreSQL 16 (testcontainers when Docker available); constraint tests assert catalogue invariants; GORM CRUD round-trip for one aggregate per schema.
+- **Revisit trigger:** Measured need for sqlc; PostgreSQL version upgrade enabling native uuidv7; evidence that GORM overhead blocks messaging write SLO.
+- **Sources:** Owner-approved entity plan 2026-10-19; GL-ADR-007/009/018; GLITCH_03 catalogue; glitch-database-design skill.
+- **Supersedes:** ADR-018 deferred rows for “DB driver / SQL / Migrations / IDs” as applied to the five core write services.
+
+## 3.5 GL-ADR-021 — Traefik edge + ForwardAuth JWT
+
+- **Status:** Accepted
+- **Date:** 2026-10-20
+- **Context:** Local Compose needed a single HTTP/WS edge for six Go APIs with Cognito-compatible access-token verification before RBAC. Traefik cannot natively validate Cognito JWTs; Docker labels alone would scatter routing ownership.
+- **Decision:**
+  - All Traefik static/dynamic config lives under **`deploy/gateway/`** (file provider owns routes). Compose mounts that directory; do not put path rules under `deploy/docker/traefik/`.
+  - **`services/gateway-auth`** implements ForwardAuth: verify Bearer JWT (JWKS, issuer, `client_id`/`token_use`, expiry, RS256 allowlist). Success sets `X-Glitch-Subject`, `X-Glitch-Issuer`, `X-Glitch-Token-Use` for upstream. Failure is `401`. No production auth bypass.
+  - Host `api.localhost` with PathPrefix per service (`/identity`, …) and stripPrefix; public `…/health` without ForwardAuth; WebSocket handshake on `/realtime/ws` uses the same auth middleware.
+  - **Community remains the RBAC / ACL authority.** Edge auth establishes actor identity only.
+  - **`AUTH_MODE=fixture`** embeds offline JWKS/JWT for local Compose and unit tests — aligned with GL-ADR-019 local-first fixtures, **not** Cognito E2E or a substitute IdP.
+- **Alternatives considered:** Traefik JWT middleware plugins (ecosystem/version risk); per-service JWT verify without edge (duplication, inconsistent 401); Keycloak/local IdP (rejected by ADR-019).
+- **Consequences:** One more deployable (`gateway-auth`); upstreams must not trust client `user_id`; Cognito `jwks` mode still needs approved AWS/network before claiming E2E.
+- **Validation:** `go test` on gateway-auth (valid/expired/`alg=none`/wrong issuer/audience); Compose smoke: public health `200`, protected path without Bearer `401`, fixture Bearer accepted by ForwardAuth.
+- **Revisit trigger:** Move to Kubernetes Gateway API / Traefik CRDs; split auth into shared library; evidence that ForwardAuth latency breaks SLO.
+- **Sources:** Owner-approved Traefik gateway plan; GL-ADR-004/019; security-standards (actor from verified context).
+- **Supersedes:** Informal “labels-only Traefik” notes in early `deploy/docker` docs for API path ownership.
+
+## 3.6 GL-ADR-022 — Separate real AWS and LocalStack ownership
+
+- **Status:** Accepted — updated 2026-10-22
+- **Date:** 2026-10-22
+- **Context:** Cognito now exists in real AWS, while local development needs inspectable SNS/SQS/S3 resources without enabling their real-AWS feature flags or emulating identity.
+- **Decision:**
+  - `infra/terraform/live/dev` is the sole **real AWS** root. Its provider uses `profile` + `allowed_account_ids`; it has no LocalStack endpoints. Cognito remains enabled while real SNS/SQS/S3 flags stay off by default.
+  - `infra/terraform/live/local` is an isolated LocalStack root. It reuses the `messaging` and `storage` modules to create SNS/SQS/DLQs/subscriptions and S3 buckets at `localhost:4566`.
+  - `live/local` contains no Cognito module, variable or endpoint. LocalStack Compose enables only `sns,sqs,s3`; authentication continues against the real Cognito issuer/JWKS.
+  - Real and emulated resources use separate provider configurations and state files. A single Terraform state must never mix both environments.
+  - `live/dev` uses the local backend under `%USERPROFILE%\.glitch\tfstate\dev\` (path via `tf-dev.ps1`). `live/local` keeps disposable, Git-ignored state in its own root.
+  - Compose init does not create resources imperatively; Terraform is the idempotent owner for local resources.
+- **Alternatives considered:** Route selected modules from the `live/dev` state to LocalStack (rejected because it mixes real and disposable ownership); shell `awslocal create-*` bootstrap (rejected because it duplicates module definitions); Cognito on LocalStack Community (unsupported and explicitly excluded).
+- **Consequences:** Local resources can be recreated without AWS cost and inspected through Commander. Developers must run `terraform apply` in `live/local` after resetting the LocalStack volume. Real SNS/SQS/S3 still require their own approved `live/dev` plan.
+- **Validation:** CI runs `fmt`/`validate` for both roots, asserts `live/dev` has no LocalStack provider settings and asserts `live/local` has no Cognito references. Local smoke lists one topic, eight queues, subscriptions and two buckets.
+- **Revisit trigger:** Shared remote state; staging/prod roots.
+- **Sources:** Owner Cognito-first plan 2026-10-20; owner LocalStack SNS/SQS/S3 decision 2026-10-22; GL-ADR-005/006/011/019/023.
+- **Supersedes:** The 2026-10-20 statement that `live/local` was removed. It does not change Cognito ownership or authorize real AWS messaging/storage resources.
+
+## 3.7 GL-ADR-023 — Cognito-first in `live/dev` (+ Google Hosted UI)
+
+- **Status:** Accepted — updated 2026-10-20 (HCL/static; apply gated)
+- **Date:** 2026-10-20
+- **Context:** Need real Cognito User Pools (Lite) with email/password and Google federation before enabling other AWS services.
+- **Decision:**
+  - Cognito lives in `live/dev` (not a separate cognito-only root). Module: Lite tier, `deletion_protection=ACTIVE`, `prevent_destroy` on pool/client/domain/Google IdP.
+  - Auth: email/password via `ALLOW_USER_SRP_AUTH` + refresh; Google IdP via Hosted UI prefix domain; App Client OAuth Code+PKCE (`openid email profile`); `supported_identity_providers = ["COGNITO","Google"]` when Google enabled.
+  - Google OAuth client secret is stored in Terraform state when IdP is enabled — never commit real `terraform.tfvars`.
+  - Wrapper: `tf-dev.ps1` (blocks destroy/import/state/`-auto-approve`/`-replace`/`-target`; apply needs saved plan + typed account ID); `backup-dev-state.ps1`.
+  - gateway-auth `AUTH_MODE=jwks` verifies **access** tokens only (`token_use=access`, `client_id`), HTTPS Cognito issuer/JWKS; JWKS infra outage → ForwardAuth **503** (bad token stays **401**).
+  - Identity re-verifies the same access token (defense in depth on host-published ports), maps `(iss, sub)` → `user_profiles`, exposes `GET /me` (lazy sync) and `POST /me/sync`.
+  - Public `POST /identity/auth/register|verify-email|resend-verification` proxy Cognito SignUp/ConfirmSignUp/ResendConfirmationCode (no password stored in Identity). NextAuth Cognito OIDC (Hosted UI PKCE) establishes the session after verify; onboarding APIs are Identity-owned (GL-ADR-024).
+  - Apply/destroy never from Compose or CI; each plan needs explicit approval (GL-ADR-006). Messaging/storage require flag flip + separate approval.
+- **Alternatives considered:** LocalStack Pro Cognito; Credentials stub forever; separate `aws-cognito-dev` root (superseded by consolidation).
+- **Consequences:** Small Cognito MAU cost after apply; Hosted UI URL in outputs for a future NextAuth PR; Google secret in state.
+- **Validation:** Static `fmt`/`validate` `live/dev`; wrapper refusal tests; gateway-auth + identity unit tests; smoke `GET /identity/me` with Cognito access Bearer.
+- **Revisit trigger:** Essentials/Plus tier; remote state; enable messaging/storage in AWS.
+- **Sources:** Owner live/dev Cognito-first plan 2026-10-20; GL-ADR-006/019/021/022.
+- **Supersedes:** Dedicated `live/aws-cognito-dev` root and LocalStack messaging ownership split.
+
+## 3.8 GL-ADR-024 — Onboarding + LocalStack avatars (Identity-owned)
+
+- **Status:** Accepted
+- **Date:** 2026-10-22
+- **Context:** Frontend Register/Verify/Onboarding UI existed as preview; Identity had Cognito SignUp/Confirm and lazy `GET /me` but no profile PATCH, interests, or avatar upload.
+- **Decision:**
+  - After ConfirmSignUp, user signs in via NextAuth Cognito Hosted UI (Authorization Code + PKCE, public client). No USER_PASSWORD_AUTH; no invented sessions.
+  - Identity owns onboarding: `PATCH /me`, `GET /onboarding/topics`, `GET|PUT /me/interests` (EXPLICIT only), `POST /me/onboarding/complete`, avatar upload-intent/complete/access.
+  - DiceBear: `avatar_kind=DICEBEAR` + style/seed. Uploads: LocalStack bucket `glitch-local-assets` only; dual endpoint (process vs browser); refuse `amazonaws.com`.
+  - Topic catalog seeded in Identity (`topic_catalog`, 49 keys aligned with web). No SQS for avatar. No Terraform apply in this slice.
+- **Alternatives considered:** Credentials password grant; Media service for avatars; Community-owned topics (deferred).
+- **Consequences:** LocalStack must be up for custom avatar upload; Hosted UI required for session after email verify.
+- **Validation:** Identity unit tests with mock pool/S3 config reject; web typecheck/build; manual Cognito + LocalStack smoke outside CI.
+- **Revisit trigger:** Dedicated media service; `/app` dashboard destination.
+- **Sources:** `prompt.md` integration brief; GL-ADR-019/022/023.
+
+## 3.9 GL-ADR-025 — Custom UI password login via Identity + NextAuth BFF
+
+- **Status:** Accepted
+- **Date:** 2026-10-23
+- **Context:** Product wants GLITCH Login UI (email/password), not Cognito Hosted UI for the default path. App Client previously had `USER_PASSWORD_AUTH` off; Hosted UI PKCE alone could not fill the form.
+- **Decision:**
+  - Identity exposes public `POST /auth/login` → Cognito `InitiateAuth` + `USER_PASSWORD_AUTH`; returns tokens for **BFF only**.
+  - Web: NextAuth **Credentials** provider; `authorize` calls Identity server-side; JWT cookie holds access/refresh; session exposes `accessToken` / onboarding flags only (no refresh to client).
+  - Terraform `enable_user_password_auth=true` documented in `terraform.tfvars.example` as **PLAN_ONLY / BLOCKED_FOR_APPLY** until explicit owner approval (GL-ADR-006). No apply from this ADR alone.
+  - Hosted UI / `signIn("cognito")` remains for federation (Google). Forgot/confirm password stay Cognito proxies.
+- **Alternatives considered:** Browser axios to `/auth/login` (rejected — refresh in JS); Amplify SRP in browser; enable only Hosted UI.
+- **Consequences:** Password crosses Next.js BFF → Identity → Cognito over TLS; App Client must enable password auth in AWS before smoke works.
+- **Validation:** Identity unit tests with mock pool; web typecheck/build; no live Cognito user in CI.
+- **Revisit trigger:** Move to SRP-only; confidential client; remove public `/auth/login` once private BFF network path exists.
+- **Sources:** Owner request custom UI + backend login; GL-ADR-019/023/024; `contracts/auth-login.md`.
+- **Amends:** GL-ADR-024 “No USER_PASSWORD_AUTH / Hosted UI required for session after verify” for the email/password path.
+
+## 3.10 GL-ADR-026 — Next.js BFF aggregation, streaming, TanStack Query
+
+- **Status:** Accepted
+- **Date:** 2026-10-23
+- **Context:** Auth already uses Next.js as BFF. Community/Messaging UI risks API waterfalls if the browser fans out serially to Identity + Community + Messaging. Need a documented pattern before those screens land.
+- **Decision:**
+  - `apps/web` **is** the GLITCH BFF (no dedicated `bff` microservice). Responsibilities beyond auth: **one aggregated client request**, **parallel** server calls to Identity / Community / Messaging (when independent), **response shaping**, **per-upstream timeouts** and partial-failure UX.
+  - Prefer App Router **Server Components + `loading.tsx` + `<Suspense>`** so shells (community name, channel sidebar, nav) stream early; slow data (message history) loads in a later boundary — users are not blocked on the full page.
+  - Independent fetches must start in parallel (`Promise.all` or equivalent); invented waterfalls are regressions.
+  - **TanStack Query** caches client-interactive reads with starting TTLs in [`nextjs-bff.md`](nextjs-bff.md) (not benchmarked). **Permissions are never authoritative from UI cache** — backend rechecks (GL-ADR-010).
+  - Realtime messages/presence: WebSocket + cache reconciliation; no 1s HTTP polling for presence.
+- **Alternatives considered:** Browser-only multi-fetch; GraphQL gateway service; separate Node BFF deployable.
+- **Consequences:** More Route Handlers / RSC data loaders in `apps/web`; must not move domain writes or ACL into the BFF as source of truth.
+- **Validation:** Doc + future feature PRs cite this ADR; add contract tests when first community aggregate route lands.
+- **Revisit trigger:** Dedicated BFF deployable; measured TTLs replace starter values; BFF becomes write authority (forbidden without new ADR).
+- **Sources:** Owner guidance 2026-10-23; `docs/architecture/nextjs-bff.md`.
+- **Extends:** GL-ADR-025 auth BFF role.
 
 ## 4. Cách thêm/sửa ADR
 

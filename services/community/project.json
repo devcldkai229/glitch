@@ -1,0 +1,46 @@
+{
+  "name": "community",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "root": "services/community",
+  "sourceRoot": "services/community",
+  "tags": ["type:service", "lang:go", "scope:community"],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/community",
+        "command": "node ../../tools/gofmt-check.mjs"
+      }
+    },
+    "vet": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/community",
+        "command": "go vet ./..."
+      }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/community",
+        "command": "go test ./tests/unit/..."
+      }
+    },
+    "test-integration": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/community",
+        "command": "node ./tools/test-integration.mjs"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": ["{projectRoot}/bin"],
+      "options": {
+        "cwd": "services/community",
+        "command": "go build -o bin/api ./cmd/api"
+      }
+    }
+  }
+}

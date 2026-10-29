@@ -1,0 +1,39 @@
+{
+  "name": "gateway-auth",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "root": "services/gateway-auth",
+  "sourceRoot": "services/gateway-auth",
+  "tags": ["type:service", "lang:go", "scope:gateway"],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/gateway-auth",
+        "command": "node ../../tools/gofmt-check.mjs"
+      }
+    },
+    "vet": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/gateway-auth",
+        "command": "go vet ./..."
+      }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/gateway-auth",
+        "command": "go test ./tests/unit/..."
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": ["{projectRoot}/bin"],
+      "options": {
+        "cwd": "services/gateway-auth",
+        "command": "go build -o bin/api ./cmd/api"
+      }
+    }
+  }
+}

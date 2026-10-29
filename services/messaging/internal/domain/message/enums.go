@@ -1,0 +1,135 @@
+package message
+
+// BodyFormat is how message body text is interpreted.
+type BodyFormat string
+
+const (
+	BodyFormatPlain    BodyFormat = "PLAIN"
+	BodyFormatMarkdown BodyFormat = "MARKDOWN"
+)
+
+// Valid reports whether f is an allowed BodyFormat.
+func (f BodyFormat) Valid() bool {
+	switch f {
+	case BodyFormatPlain, BodyFormatMarkdown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Kind classifies the message author/source.
+type Kind string
+
+const (
+	KindUser   Kind = "USER"
+	KindSystem Kind = "SYSTEM"
+	KindBot    Kind = "BOT"
+)
+
+// Valid reports whether k is an allowed Kind.
+func (k Kind) Valid() bool {
+	switch k {
+	case KindUser, KindSystem, KindBot:
+		return true
+	default:
+		return false
+	}
+}
+
+// Status is the visibility/lifecycle of a message row.
+type Status string
+
+const (
+	StatusActive  Status = "ACTIVE"
+	StatusDeleted Status = "DELETED"
+	StatusHidden  Status = "HIDDEN"
+)
+
+// Valid reports whether s is an allowed Status.
+func (s Status) Valid() bool {
+	switch s {
+	case StatusActive, StatusDeleted, StatusHidden:
+		return true
+	default:
+		return false
+	}
+}
+
+// DeleteReason explains why a message was deleted.
+type DeleteReason string
+
+const (
+	DeleteReasonUser      DeleteReason = "USER"
+	DeleteReasonModerator DeleteReason = "MODERATOR"
+	DeleteReasonRetention DeleteReason = "RETENTION"
+	DeleteReasonLegal     DeleteReason = "LEGAL"
+)
+
+// Valid reports whether r is an allowed DeleteReason.
+func (r DeleteReason) Valid() bool {
+	switch r {
+	case DeleteReasonUser, DeleteReasonModerator, DeleteReasonRetention, DeleteReasonLegal:
+		return true
+	default:
+		return false
+	}
+}
+
+// ModerationState is content moderation visibility.
+type ModerationState string
+
+const (
+	ModerationVisible    ModerationState = "VISIBLE"
+	ModerationPending    ModerationState = "PENDING"
+	ModerationRestricted ModerationState = "RESTRICTED"
+)
+
+// Valid reports whether m is an allowed ModerationState.
+func (m ModerationState) Valid() bool {
+	switch m {
+	case ModerationVisible, ModerationPending, ModerationRestricted:
+		return true
+	default:
+		return false
+	}
+}
+
+// MentionType classifies an @-mention target.
+type MentionType string
+
+const (
+	MentionTypeUser     MentionType = "USER"
+	MentionTypeRole     MentionType = "ROLE"
+	MentionTypeEveryone MentionType = "EVERYONE"
+)
+
+// Valid reports whether t is an allowed MentionType.
+func (t MentionType) Valid() bool {
+	switch t {
+	case MentionTypeUser, MentionTypeRole, MentionTypeEveryone:
+		return true
+	default:
+		return false
+	}
+}
+
+// ScanState is antivirus/quarantine state for attachments and assets.
+type ScanState string
+
+const (
+	ScanStatePending     ScanState = "PENDING"
+	ScanStateClean       ScanState = "CLEAN"
+	ScanStateQuarantined ScanState = "QUARANTINED"
+	ScanStateFailed      ScanState = "FAILED"
+)
+
+// Valid reports whether s is an allowed ScanState.
+func (s ScanState) Valid() bool {
+	switch s {
+	case ScanStatePending, ScanStateClean, ScanStateQuarantined, ScanStateFailed:
+		return true
+	default:
+		return false
+	}
+}

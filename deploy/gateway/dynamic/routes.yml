@@ -1,0 +1,159 @@
+# Upstream targets are host-published Go APIs (pnpm services:run).
+# Traefik runs in Docker and reaches the host via host.docker.internal.
+http:
+  routers:
+    # --- Public health (no ForwardAuth) ---
+    identity-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/identity/health`)
+      entryPoints: [web]
+      service: identity
+      middlewares: [identity-public]
+      priority: 100
+    # Cognito register / email verify (no Bearer; no profile onboarding)
+    identity-auth:
+      rule: Host(`api.localhost`) && PathPrefix(`/identity/auth`)
+      entryPoints: [web]
+      service: identity
+      middlewares: [identity-public]
+      priority: 100
+    # Service-to-service provision (X-Glitch-Internal-Key; no ForwardAuth)
+    identity-internal:
+      rule: Host(`api.localhost`) && PathPrefix(`/identity/internal`)
+      entryPoints: [web]
+      service: identity
+      middlewares: [identity-public]
+      priority: 100
+    community-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/community/health`)
+      entryPoints: [web]
+      service: community
+      middlewares: [community-public]
+      priority: 100
+    # Guest public Community GETs (no ForwardAuth) — higher priority than community-api
+    community-discover-get:
+      rule: >-
+        Host(`api.localhost`) && Method(`GET`) &&
+        Path(`/community/v1/communities/discover`)
+      entryPoints: [web]
+      service: community
+      middlewares: [community-guest-get]
+      priority: 100
+    community-preview-get:
+      rule: >-
+        Host(`api.localhost`) && Method(`GET`) &&
+        PathRegexp(`^/community/v1/communities/[^/]+/preview$`)
+      entryPoints: [web]
+      service: community
+      middlewares: [community-guest-get]
+      priority: 100
+    community-invite-preview-get:
+      rule: >-
+        Host(`api.localhost`) && Method(`GET`) &&
+        PathRegexp(`^/community/v1/invites/[^/]+$`)
+      entryPoints: [web]
+      service: community
+      middlewares: [community-guest-get]
+      priority: 100
+    messaging-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/messaging/health`)
+      entryPoints: [web]
+      service: messaging
+      middlewares: [messaging-public]
+      priority: 100
+    realtime-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/realtime/health`)
+      entryPoints: [web]
+      service: realtime
+      middlewares: [realtime-public]
+      priority: 100
+    notification-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/notification/health`)
+      entryPoints: [web]
+      service: notification
+      middlewares: [notification-public]
+      priority: 100
+    subscription-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/subscription/health`)
+      entryPoints: [web]
+      service: subscription
+      middlewares: [subscription-public]
+      priority: 100
+
+    # --- WebSocket (auth on handshake) ---
+    realtime-ws:
+      rule: Host(`api.localhost`) && PathPrefix(`/realtime/ws`)
+      entryPoints: [web]
+      service: realtime
+      middlewares: [realtime-protected]
+      priority: 90
+
+    # --- Protected APIs ---
+    identity-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/identity`)
+      entryPoints: [web]
+      service: identity
+      middlewares: [identity-protected]
+      priority: 10
+    community-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/community`)
+      entryPoints: [web]
+      service: community
+      middlewares: [community-protected]
+      priority: 10
+    messaging-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/messaging`)
+      entryPoints: [web]
+      service: messaging
+      middlewares: [messaging-protected]
+      priority: 10
+    realtime-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/realtime`)
+      entryPoints: [web]
+      service: realtime
+      middlewares: [realtime-protected]
+      priority: 10
+    notification-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/notification`)
+      entryPoints: [web]
+      service: notification
+      middlewares: [notification-protected]
+      priority: 10
+    subscription-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/subscription`)
+      entryPoints: [web]
+      service: subscription
+      middlewares: [subscription-protected]
+      priority: 10
+
+    # Traefik dashboard
+    dashboard:
+      rule: Host(`traefik.localhost`)
+      entryPoints: [web]
+      service: api@internal
+      priority: 1
+
+  services:
+    identity:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8081
+    community:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8082
+    messaging:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8083
+    realtime:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8084
+    notification:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8085
+    subscription:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8086

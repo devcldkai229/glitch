@@ -1,0 +1,417 @@
+/**
+ * Presentation models for Community CE01–CE04.
+ * Wire DTOs: `src/lib/api/community-types.ts`. Mappers: `src/lib/community/mappers.ts`.
+ *
+ * Non-wire (fixture / local only until API or Messaging owns them):
+ * - `ChannelNode.unread` — Messaging-owned; never hydrate from #33
+ * - persona caps — demo gating; replace with #15 bitstring via mappers
+ */
+
+import type { TopicCategory } from "../onboarding/topics";
+
+export type CommunityVisibility = "PUBLIC" | "PRIVATE";
+export type JoinPolicy = "OPEN" | "APPROVAL" | "INVITE_ONLY";
+export type MembershipStatus = "NONE" | "ACTIVE" | "PENDING" | "BANNED";
+
+export type ChannelType = "TEXT" | "ANNOUNCEMENT" | "LIVE";
+/** D1: INHERIT = community base permissions — no category override UI in v1. */
+export type ChannelVisibility = "PUBLIC" | "PRIVATE" | "INHERIT";
+export type ChannelState = "ACTIVE" | "ARCHIVED" | "DELETED";
+
+export type PublicChannelPreview = {
+  id: string;
+  name: string;
+  slug: string;
+  channelType: ChannelType;
+};
+
+export type CommunityWorld = {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  /** Short mark for emblem fallback */
+  lettermark: string;
+  /** Accent key for local surfaces (workshop, arcade, …) */
+  accent: string;
+  visibility: CommunityVisibility;
+  joinPolicy: JoinPolicy;
+  memberCount: number;
+  memberLimit: number | null;
+  topicKeys: string[];
+  topicCategory: TopicCategory;
+  coverImage: string;
+  iconImage?: string;
+  rules: string[];
+  /** Channels visible on public/preview surfaces */
+  publicChannels: PublicChannelPreview[];
+  featured?: boolean;
+  /** Demo-only flag for communities created in this session */
+  demoCreated?: boolean;
+};
+
+export type InvitePreview = {
+  code: string;
+  communityId: string;
+  status: "VALID" | "EXPIRED" | "EXHAUSTED" | "REVOKED";
+  requireApproval: boolean;
+  /** ISO — presentation only */
+  expiresAt: string | null;
+  usesRemaining: number | null;
+  maxUses: number | null;
+};
+
+export type PreviewPersona = {
+  id: string;
+  displayName: string;
+  handle: string;
+};
+
+export type CreateCommunityDraft = {
+  name: string;
+  slug: string;
+  description: string;
+  visibility: CommunityVisibility;
+  joinPolicy: JoinPolicy;
+  /** Object URL or /topics path for local preview */
+  coverPreview: string | null;
+  iconPreview: string | null;
+};
+
+/** Community API Plan §6 bits (presentation). */
+export type PermissionBit =
+  | "VIEW_CHANNEL"
+  | "READ_HISTORY"
+  | "SEND_MESSAGES"
+  | "SEND_IN_THREADS"
+  | "CREATE_THREADS"
+  | "ADD_REACTIONS"
+  | "ATTACH_FILES"
+  | "EMBED_LINKS"
+  | "MENTION_EVERYONE"
+  | "MANAGE_MESSAGES"
+  | "MANAGE_THREADS"
+  | "MODERATE_MEMBERS"
+  | "KICK_MEMBERS"
+  | "BAN_MEMBERS"
+  | "MANAGE_MEMBERS"
+  | "CREATE_INVITE"
+  | "MANAGE_INVITES"
+  | "CHANGE_NICKNAME"
+  | "MANAGE_NICKNAMES"
+  | "MANAGE_CHANNELS"
+  | "MANAGE_ROLES"
+  | "MANAGE_COMMUNITY"
+  | "VIEW_AUDIT_LOG"
+  | "START_LIVE"
+  | "ADMINISTRATOR";
+
+export type OverrideState = "INHERIT" | "ALLOW" | "DENY";
+
+export type MemberStatus = "ACTIVE" | "PENDING" | "LEFT" | "BANNED";
+
+export type CommunityRole = {
+  id: string;
+  communityId: string;
+  name: string;
+  color: string;
+  priority: number;
+  isDefault: boolean;
+  isManaged: boolean;
+  allowBits: PermissionBit[];
+  /** Wire `deny_bits`; empty when fixture/API omit deny. */
+  denyBits: PermissionBit[];
+  memberCountApprox: number;
+  version: number;
+};
+
+export type MemberRecord = {
+  id: string;
+  communityId: string;
+  displayName: string;
+  handle: string;
+  nickname: string | null;
+  lettermark: string;
+  joinedAt: string;
+  status: MemberStatus;
+  roleIds: string[];
+  mutedUntil: string | null;
+  isOwner: boolean;
+};
+
+export type JoinRequest = {
+  id: string;
+  communityId: string;
+  displayName: string;
+  handle: string;
+  lettermark: string;
+  submittedAt: string;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+};
+
+export type BanRecord = {
+  id: string;
+  communityId: string;
+  userId: string;
+  displayName: string;
+  handle: string;
+  status: "ACTIVE" | "REVOKED" | "EXPIRED";
+  reason: string;
+  createdAt: string;
+  expiresAt: string | null;
+};
+
+export type ChannelOverride = {
+  id: string;
+  communityId: string;
+  channelId: string;
+  principalType: "ROLE" | "MEMBER";
+  principalId: string;
+  bits: Partial<Record<PermissionBit, OverrideState>>;
+};
+
+export type CommunityPeopleBundle = {
+  communityId: string;
+  roles: CommunityRole[];
+  members: MemberRecord[];
+  joinRequests: JoinRequest[];
+  bans: BanRecord[];
+  overrides: ChannelOverride[];
+};
+
+/** CE04 — community admin / lifecycle (presentation). */
+export type CommunityLifecycleState = "ACTIVE" | "ARCHIVED" | "DELETING";
+
+export type CommunityAdminMeta = {
+  communityId: string;
+  name: string;
+  slug: string;
+  description: string;
+  visibility: CommunityVisibility;
+  joinPolicy: JoinPolicy;
+  rules: string[];
+  coverImage: string;
+  iconImage?: string;
+  ownerUserId: string;
+  version: number;
+  lifecycleState: CommunityLifecycleState;
+};
+
+export type ManagedInviteStatus =
+  | "ACTIVE"
+  | "REVOKED"
+  | "EXPIRED"
+  | "EXHAUSTED";
+
+export type ManagedInvite = {
+  id: string;
+  communityId: string;
+  /** Short non-secret prefix for list UI */
+  codePrefix: string;
+  status: ManagedInviteStatus;
+  maxUses: number | null;
+  usesRemaining: number | null;
+  expiresAt: string | null;
+  requireApproval: boolean;
+  createdAt: string;
+  creatorId: string;
+};
+
+export type InviteRedemption = {
+  id: string;
+  inviteId: string;
+  communityId: string;
+  redeemerDisplayName: string;
+  redeemerHandle: string;
+  redeemedAt: string;
+};
+
+export type OwnershipTransferState =
+  | "PENDING"
+  | "ACCEPTED"
+  | "CANCELLED"
+  | "EXPIRED";
+
+export type OwnershipTransfer = {
+  id: string;
+  communityId: string;
+  fromUserId: string;
+  toUserId: string;
+  state: OwnershipTransferState;
+  createdAt: string;
+  expiresAt: string;
+  version: number;
+};
+
+export type AuditEvent = {
+  id: string;
+  communityId: string;
+  actorId: string;
+  actorLabel: string;
+  action: string;
+  resourceType: string;
+  resourceId: string;
+  summary: string;
+  createdAt: string;
+};
+
+export type CommunityAdminBundle = {
+  meta: CommunityAdminMeta;
+  invites: ManagedInvite[];
+  redemptions: InviteRedemption[];
+  transfers: OwnershipTransfer[];
+  audit: AuditEvent[];
+  /** Ephemeral: raw codes from create — never rehydrated from list */
+  revealedCodes: Record<string, string>;
+};
+
+export type CommunitySettingsDraft = {
+  name: string;
+  slug: string;
+  description: string;
+  visibility: CommunityVisibility;
+  joinPolicy: JoinPolicy;
+  rules: string[];
+  coverImage: string;
+  iconImage?: string;
+  /** Snapshot version when draft was opened */
+  baseVersion: number;
+};
+
+export type WorkspacePersonaKind =
+  | "owner"
+  | "moderator"
+  | "member"
+  | "restricted"
+  | "visitor";
+
+export type CategoryNode = {
+  id: string;
+  communityId: string;
+  name: string;
+  position: number;
+  /** OCC version from tree #33 / create-category */
+  version?: number;
+  collapsedDefault?: boolean;
+  archived?: boolean;
+};
+
+export type ChannelNode = {
+  id: string;
+  communityId: string;
+  categoryId: string | null;
+  name: string;
+  slug: string;
+  channelType: ChannelType;
+  visibility: ChannelVisibility;
+  topic: string;
+  slowmodeSeconds: number;
+  nsfw: boolean;
+  retentionDays: number | null;
+  state: ChannelState;
+  position: number;
+  /** Local / Messaging only — not returned by Community #33. */
+  unread: boolean;
+  version: number;
+  /** From tree/detail wire; tree list may omit until detail fetch. */
+  permissionVersion?: number;
+};
+
+export type WorkspaceMember = {
+  id: string;
+  communityId: string;
+  displayName: string;
+  handle: string;
+  roleLabel: string;
+  lettermark: string;
+};
+
+export type SampleReaction = {
+  emoji: string;
+  count: number;
+  /** Local toggle — actor reacted in this session */
+  me?: boolean;
+};
+
+export type SampleAttachment =
+  | {
+      id: string;
+      kind: "image";
+      src: string;
+      alt: string;
+    }
+  | {
+      id: string;
+      kind: "link_preview";
+      url: string;
+      title: string;
+      description: string;
+      domain: string;
+      imageSrc?: string;
+    }
+  | {
+      id: string;
+      kind: "code";
+      language: string;
+      code: string;
+    }
+  | {
+      id: string;
+      kind: "file";
+      filename: string;
+      sizeLabel: string;
+      /** Optional local path when a real asset exists */
+      href?: string;
+    };
+
+export type SampleContentBlock =
+  | { type: "heading"; text: string }
+  | { type: "paragraph"; text: string }
+  | { type: "list"; items: string[] };
+
+export type SampleMessage = {
+  id: string;
+  channelId: string;
+  authorId: string;
+  body: string;
+  createdAt: string;
+  reactions: SampleReaction[];
+  attachments: SampleAttachment[];
+  pinned?: boolean;
+  threadReplyCount?: number;
+  /** Structured announcement / rich body */
+  blocks?: SampleContentBlock[];
+  mentions?: string[];
+  /** Render an unread divider above this message */
+  isUnreadBoundary?: boolean;
+};
+
+export type SampleThreadReply = {
+  id: string;
+  parentMessageId: string;
+  authorId: string;
+  body: string;
+  createdAt: string;
+  reactions: SampleReaction[];
+};
+
+export type CommunityWorkspaceBundle = {
+  communityId: string;
+  categories: CategoryNode[];
+  channels: ChannelNode[];
+  members: WorkspaceMember[];
+  messages: SampleMessage[];
+  threadReplies: SampleThreadReply[];
+};
+
+export type ChannelFormDraft = {
+  name: string;
+  slug: string;
+  channelType: ChannelType;
+  categoryId: string | null;
+  topic: string;
+  visibility: ChannelVisibility;
+  slowmodeSeconds: number;
+  nsfw: boolean;
+  retentionDays: number | null;
+};

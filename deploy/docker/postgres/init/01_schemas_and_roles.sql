@@ -1,0 +1,127 @@
+-- Local-only bootstrap: schemas + roles for Go services (GORM + pgx / goose).
+-- Passwords match deploy/docker/.env.example defaults. Never reuse in cloud.
+-- Runs once on first volume init.
+
+\set ON_ERROR_STOP on
+
+-- Bounded-context schemas (GL-ADR-007 / GL-ADR-020)
+CREATE SCHEMA IF NOT EXISTS identity;
+CREATE SCHEMA IF NOT EXISTS community;
+CREATE SCHEMA IF NOT EXISTS messaging;
+CREATE SCHEMA IF NOT EXISTS subscription;
+CREATE SCHEMA IF NOT EXISTS notification;
+CREATE SCHEMA IF NOT EXISTS realtime;
+
+-- Migration owners (DDL) and runtime app roles (DML) per context
+DO $$
+DECLARE
+  local_pw text := 'glitch_local_dev';
+BEGIN
+  -- identity
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'identity_migrate') THEN
+    EXECUTE format('CREATE ROLE identity_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'identity_app') THEN
+    EXECUTE format('CREATE ROLE identity_app LOGIN PASSWORD %L', local_pw);
+  END IF;
+
+  -- community
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'community_migrate') THEN
+    EXECUTE format('CREATE ROLE community_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'community_app') THEN
+    EXECUTE format('CREATE ROLE community_app LOGIN PASSWORD %L', local_pw);
+  END IF;
+
+  -- messaging
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'messaging_migrate') THEN
+    EXECUTE format('CREATE ROLE messaging_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'messaging_app') THEN
+    EXECUTE format('CREATE ROLE messaging_app LOGIN PASSWORD %L', local_pw);
+  END IF;
+
+  -- subscription
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'subscription_migrate') THEN
+    EXECUTE format('CREATE ROLE subscription_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'subscription_app') THEN
+    EXECUTE format('CREATE ROLE subscription_app LOGIN PASSWORD %L', local_pw);
+  END IF;
+
+  -- notification
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'notification_migrate') THEN
+    EXECUTE format('CREATE ROLE notification_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'notification_app') THEN
+    EXECUTE format('CREATE ROLE notification_app LOGIN PASSWORD %L', local_pw);
+  END IF;
+
+  -- realtime (schema reserved; few durable tables today)
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'realtime_migrate') THEN
+    EXECUTE format('CREATE ROLE realtime_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'realtime_app') THEN
+    EXECUTE format('CREATE ROLE realtime_app LOGIN PASSWORD %L', local_pw);
+  END IF;
+END
+$$;
+
+-- migrate CLIs may run CREATE SCHEMA IF NOT EXISTS (needs DB CREATE)
+GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate;
+
+-- Ownership + grants: migrate owns schema; app has DML only after migrations
+GRANT USAGE, CREATE ON SCHEMA identity TO identity_migrate;
+GRANT USAGE ON SCHEMA identity TO identity_app;
+ALTER SCHEMA identity OWNER TO identity_migrate;
+
+GRANT USAGE, CREATE ON SCHEMA community TO community_migrate;
+GRANT USAGE ON SCHEMA community TO community_app;
+ALTER SCHEMA community OWNER TO community_migrate;
+
+GRANT USAGE, CREATE ON SCHEMA messaging TO messaging_migrate;
+GRANT USAGE ON SCHEMA messaging TO messaging_app;
+ALTER SCHEMA messaging OWNER TO messaging_migrate;
+
+GRANT USAGE, CREATE ON SCHEMA subscription TO subscription_migrate;
+GRANT USAGE ON SCHEMA subscription TO subscription_app;
+ALTER SCHEMA subscription OWNER TO subscription_migrate;
+
+GRANT USAGE, CREATE ON SCHEMA notification TO notification_migrate;
+GRANT USAGE ON SCHEMA notification TO notification_app;
+ALTER SCHEMA notification OWNER TO notification_migrate;
+
+GRANT USAGE, CREATE ON SCHEMA realtime TO realtime_migrate;
+GRANT USAGE ON SCHEMA realtime TO realtime_app;
+ALTER SCHEMA realtime OWNER TO realtime_migrate;
+
+-- Default privileges so future tables created by migrate are usable by app
+ALTER DEFAULT PRIVILEGES FOR ROLE identity_migrate IN SCHEMA identity
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO identity_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE identity_migrate IN SCHEMA identity
+  GRANT USAGE, SELECT ON SEQUENCES TO identity_app;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE community_migrate IN SCHEMA community
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO community_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE community_migrate IN SCHEMA community
+  GRANT USAGE, SELECT ON SEQUENCES TO community_app;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE messaging_migrate IN SCHEMA messaging
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO messaging_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE messaging_migrate IN SCHEMA messaging
+  GRANT USAGE, SELECT ON SEQUENCES TO messaging_app;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE subscription_migrate IN SCHEMA subscription
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO subscription_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE subscription_migrate IN SCHEMA subscription
+  GRANT USAGE, SELECT ON SEQUENCES TO subscription_app;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE notification_migrate IN SCHEMA notification
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO notification_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE notification_migrate IN SCHEMA notification
+  GRANT USAGE, SELECT ON SEQUENCES TO notification_app;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE realtime_migrate IN SCHEMA realtime
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO realtime_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE realtime_migrate IN SCHEMA realtime
+  GRANT USAGE, SELECT ON SEQUENCES TO realtime_app;

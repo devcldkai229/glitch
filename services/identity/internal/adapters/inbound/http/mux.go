@@ -1,0 +1,120 @@
+package httpapi
+
+import (
+	"net/http"
+
+	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/createblock"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getpreferences"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getuserstatus"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/listsessions"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/requestdeletion"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebatch"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebyoidc"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/syncprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/unblock"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/updatepreferences"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
+	"github.com/devcldkai229/glitch/services/identity/internal/auth"
+)
+
+// Deps wires Identity HTTP handlers.
+type Deps struct {
+	Verifier           auth.Verifier
+	InternalKey        string
+	GetMe              *getme.Handler
+	Sync               *syncprofile.Handler
+	Provision          *provision.Handler
+	GetProfile         *getprofile.Handler
+	HandleAvailability *handleavailability.Handler
+	Register           *register.Handler
+	Verify             *verifyemail.Handler
+	Resend             *resendverification.Handler
+	Login              *login.Handler
+	ForgotPassword     *forgotpassword.Handler
+	ConfirmReset       *confirmreset.Handler
+	UpdateProfile      *updateprofile.Handler
+	GetPreferences     *getpreferences.Handler
+	UpdatePreferences  *updatepreferences.Handler
+	CreateBlock        *createblock.Handler
+	ListBlocks         *listblocks.Handler
+	Unblock            *unblock.Handler
+	ListSessions       *listsessions.Handler
+	RequestDeletion    *requestdeletion.Handler
+	ResolveBatch       *resolvebatch.Handler
+	ResolveByOIDC      *resolvebyoidc.Handler
+	GetUserStatus      *getuserstatus.Handler
+	ListTopics         *interests.ListTopicsHandler
+	GetInterests       *interests.GetHandler
+	PutInterests       *interests.PutHandler
+	GetOnboarding      *getonboarding.Handler
+	CompleteOnboarding *completeonboarding.Handler
+	AvatarIntent       *avatar.IntentHandler
+	AvatarComplete     *avatar.CompleteHandler
+	AvatarDiceBear     *avatar.DiceBearHandler
+	AvatarAccess       *avatar.AccessHandler
+}
+
+// NewMux returns the HTTP handler for Identity.
+func NewMux(deps Deps) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health/live", handleLive)
+
+	mux.HandleFunc("POST /auth/register", handleRegister(deps.Register))
+	mux.HandleFunc("POST /auth/verify-email", handleVerifyEmail(deps.Verify))
+	mux.HandleFunc("POST /auth/resend-verification", handleResendVerification(deps.Resend))
+	mux.HandleFunc("POST /auth/login", handleLogin(deps.Login))
+	mux.HandleFunc("POST /auth/forgot-password", handleForgotPassword(deps.ForgotPassword))
+	mux.HandleFunc("POST /auth/confirm-password-reset", handleConfirmPasswordReset(deps.ConfirmReset))
+
+	internalMW := RequireInternalKey(deps.InternalKey)
+	mux.Handle("POST /internal/users/provision", internalMW(http.HandlerFunc(handleProvision(deps.Provision))))
+	mux.Handle("POST /internal/users/resolve-batch", internalMW(http.HandlerFunc(handleResolveBatch(deps.ResolveBatch))))
+	mux.Handle("GET /internal/users/by-oidc", internalMW(http.HandlerFunc(handleResolveByOIDC(deps.ResolveByOIDC))))
+	mux.Handle("GET /internal/users/{id}/status", internalMW(http.HandlerFunc(handleGetUserStatus(deps.GetUserStatus))))
+
+	authMW := RequireAccessToken(deps.Verifier)
+	mux.Handle("GET /me", authMW(http.HandlerFunc(handleGetMe(deps.GetMe))))
+	mux.Handle("POST /me/sync", authMW(http.HandlerFunc(handleSyncMe(deps.Sync))))
+	mux.Handle("PATCH /me", authMW(http.HandlerFunc(handlePatchMe(deps.UpdateProfile))))
+	mux.Handle("GET /me/preferences", authMW(http.HandlerFunc(handleGetPreferences(deps.GetPreferences))))
+	mux.Handle("PATCH /me/preferences", authMW(http.HandlerFunc(handlePatchPreferences(deps.UpdatePreferences))))
+	mux.Handle("GET /me/blocks", authMW(http.HandlerFunc(handleListBlocks(deps.ListBlocks))))
+	mux.Handle("POST /me/blocks", authMW(http.HandlerFunc(handlePostBlock(deps.CreateBlock))))
+	mux.Handle("DELETE /me/blocks/{userId}", authMW(http.HandlerFunc(handleDeleteBlock(deps.Unblock))))
+	mux.Handle("GET /me/sessions", authMW(http.HandlerFunc(handleListSessions(deps.ListSessions))))
+	mux.Handle("POST /me/deletion-requests", authMW(http.HandlerFunc(handlePostDeletionRequest(deps.RequestDeletion))))
+	mux.Handle("GET /users/handle-availability", authMW(http.HandlerFunc(handleHandleAvailability(deps.HandleAvailability))))
+	mux.Handle("GET /users/by-handle/{handle}", authMW(http.HandlerFunc(handleGetByHandle(deps.GetProfile))))
+	mux.Handle("GET /users/{id}", authMW(http.HandlerFunc(handleGetByID(deps.GetProfile))))
+	mux.Handle("GET /onboarding/topics", authMW(http.HandlerFunc(handleListTopics(deps.ListTopics))))
+	mux.Handle("GET /me/interests", authMW(http.HandlerFunc(handleGetInterests(deps.GetInterests))))
+	mux.Handle("PUT /me/interests", authMW(http.HandlerFunc(handlePutInterests(deps.PutInterests))))
+	mux.Handle("GET /me/onboarding", authMW(http.HandlerFunc(handleGetOnboarding(deps.GetOnboarding))))
+	mux.Handle("POST /me/onboarding/complete", authMW(http.HandlerFunc(handleCompleteOnboarding(deps.CompleteOnboarding))))
+	mux.Handle("POST /me/avatar/upload-intent", authMW(http.HandlerFunc(handleAvatarUploadIntent(deps.AvatarIntent))))
+	mux.Handle("POST /me/avatar/complete", authMW(http.HandlerFunc(handleAvatarComplete(deps.AvatarComplete))))
+	mux.Handle("PUT /me/avatar/dicebear", authMW(http.HandlerFunc(handleAvatarDiceBear(deps.AvatarDiceBear))))
+	mux.Handle("GET /me/avatar/access", authMW(http.HandlerFunc(handleAvatarAccess(deps.AvatarAccess))))
+	return mux
+}
+
+func handleLive(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ok"))
+}

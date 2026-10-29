@@ -16,6 +16,10 @@ build/
 *.tsbuildinfo
 coverage/
 .turbo/
+.nx/cache/
+.nx/workspace-data/
+.nx/installation/
+tools/run-logs/
 
 # Environment and secrets (commit *.example only — never real values)
 .env
@@ -121,3 +125,6 @@ __pycache__/
 
 # Cursor / agent local (keep project skills and rules)
 .cursor/plans/
+# Claude Code personal files (shared harness in .claude/ is committed)
+CLAUDE.local.md
+.claude/settings.local.json

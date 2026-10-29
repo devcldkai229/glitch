@@ -1,0 +1,173 @@
+http:
+  middlewares:
+    glitch-compress:
+      compress: {}
+
+    glitch-secure-headers:
+      headers:
+        browserXssFilter: true
+        contentTypeNosniff: true
+        frameDeny: true
+        referrerPolicy: no-referrer
+        customResponseHeaders:
+          X-Glitch-Gateway: traefik
+
+    glitch-rate-limit:
+      rateLimit:
+        average: 100
+        burst: 50
+
+    # Browser (Next.js :3000) → api.localhost CORS for Identity auth + onboarding.
+    glitch-cors:
+      headers:
+        accessControlAllowMethods:
+          - GET
+          - POST
+          - PUT
+          - PATCH
+          - DELETE
+          - OPTIONS
+        accessControlAllowHeaders:
+          - Authorization
+          - Content-Type
+          - Accept
+        accessControlAllowOriginList:
+          - http://localhost:3000
+        accessControlMaxAge: 100
+        addVaryHeader: true
+
+    # ForwardAuth → host gateway-auth (JWT verify). AuthResponseHeaders forwarded upstream.
+    glitch-auth:
+      forwardAuth:
+        address: http://host.docker.internal:8080/forward-auth
+        authResponseHeaders:
+          - X-Glitch-Subject
+          - X-Glitch-Issuer
+          - X-Glitch-Token-Use
+        trustForwardHeader: true
+
+    strip-identity:
+      stripPrefix:
+        prefixes:
+          - /identity
+    strip-community:
+      stripPrefix:
+        prefixes:
+          - /community
+    strip-messaging:
+      stripPrefix:
+        prefixes:
+          - /messaging
+    strip-realtime:
+      stripPrefix:
+        prefixes:
+          - /realtime
+    strip-notification:
+      stripPrefix:
+        prefixes:
+          - /notification
+    strip-subscription:
+      stripPrefix:
+        prefixes:
+          - /subscription
+
+    # Public health / auth: strip + headers (no ForwardAuth)
+    identity-public:
+      chain:
+        middlewares:
+          - glitch-cors
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-identity
+    community-public:
+      chain:
+        middlewares:
+          - glitch-cors
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-community
+
+    # Guest GET discover / preview / invite — CORS + rate limit, no ForwardAuth
+    community-guest-get:
+      chain:
+        middlewares:
+          - glitch-cors
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - strip-community
+    messaging-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-messaging
+    realtime-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-realtime
+    notification-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-notification
+    subscription-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-subscription
+
+    # Protected API: CORS + auth then strip
+    identity-protected:
+      chain:
+        middlewares:
+          - glitch-cors
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-identity
+    community-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-community
+    messaging-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-messaging
+    realtime-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-realtime
+    notification-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-notification
+    subscription-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-subscription
