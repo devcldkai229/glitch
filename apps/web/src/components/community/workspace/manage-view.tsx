@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 
 import { StatusBadge } from "@/components/community/status-badge";
+import { CommunityChannelQuotaHint } from "@/components/subscription/entitlement-hint";
 import { LiveManageView } from "@/components/community/workspace/live-manage-view";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -216,6 +217,12 @@ function FixtureManageView({ community }: { community: CommunityWorld }) {
             <Plus className="size-4" />
             Create channel
           </Button>
+        </div>
+        <div className="mb-3">
+          <CommunityChannelQuotaHint
+            communityId={community.id}
+            communitySlug={community.slug}
+          />
         </div>
         <ul className="space-y-2">
           {channels.map((ch) => (

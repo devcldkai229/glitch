@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { Paperclip, SendHorizontal, Smile, X } from "lucide-react";
 
+import { AttachmentQuotaHint } from "@/components/subscription/entitlement-hint";
 import { Button } from "@/components/ui/button";
 import type {
   AttachmentDraft,
@@ -433,6 +434,7 @@ export function MessageComposer({
           {lastNotice}
         </p>
       ) : null}
+      {canAttach ? <AttachmentQuotaHint communityId={communityId} /> : null}
     </footer>
   );
 }

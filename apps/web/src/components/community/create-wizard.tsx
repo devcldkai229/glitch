@@ -8,6 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Check } from "lucide-react";
 
 import { StatusBadge } from "@/components/community/status-badge";
+import { OwnedCommunityQuotaHint } from "@/components/subscription/entitlement-hint";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type {
@@ -352,6 +353,7 @@ export function CreateWizard() {
                   <li>#general and #announcements</li>
                 </ul>
               </div>
+              <OwnedCommunityQuotaHint />
             </div>
           </div>
         ) : null}

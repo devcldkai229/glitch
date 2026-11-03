@@ -15,6 +15,7 @@ import {
   TriangleAlert,
   UserCog,
   Users,
+  WalletCards,
 } from "lucide-react";
 
 import type { CommunityWorld } from "@/data/community/types";
@@ -106,6 +107,13 @@ const LINKS = [
     label: "Ownership",
     hint: "Transfer propose / accept",
     icon: Crown,
+    gate: "owner" as const,
+  },
+  {
+    href: "membership",
+    label: "Membership",
+    hint: "Plans, usage, invoices (preview)",
+    icon: WalletCards,
     gate: "owner" as const,
   },
   {

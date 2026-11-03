@@ -109,6 +109,19 @@ services/<svc>/
 
 Identity's application packages import `adapters/outbound/postgres` for `ErrNotFound` (see drift report).
 
+## 5c. Membership Studio local preview (EXPERIENCE 05, fixture-only)
+
+| Piece | Path |
+|---|---|
+| Gateway / personal explore | `/app/membership`, `/app/membership/personal` |
+| Personal hub / usage / activity / invoices | `/app/profile/settings/membership/**` |
+| Community hub / plans / usage / invoices | `/app/communities/[idOrSlug]/settings/membership/**` |
+| Store + fixtures | `stores/subscription-preview-store.ts`, `data/subscription/*` |
+| Pure reducers / selectors | `lib/subscription/{mutations,selectors,format}.ts` |
+| UI | `components/subscription/*` |
+
+**Limitations:** in-memory only; DEMO pricing; FREE = no subscription row; `scheduled_plan_version_id` / `next_transition_at` are preview extras for proposed `00007` (not claimed migrated). No Subscription HTTP, Stripe, or BFF billing routes. Personal Plus never unlocks Community Pro caps (and vice versa).
+
 ## 5b. Messaging UI local preview (fixture-only handoff)
 
 | Piece | Path |

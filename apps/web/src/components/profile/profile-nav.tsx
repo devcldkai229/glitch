@@ -71,6 +71,7 @@ export function ProfileNav() {
 const SETTINGS = [
   { href: "/app/profile/settings/privacy", label: "Privacy" },
   { href: "/app/profile/settings/notifications", label: "Notifications" },
+  { href: "/app/profile/settings/membership", label: "Membership" },
   { href: "/app/profile/settings/blocked", label: "Blocked" },
   { href: "/app/profile/settings/sessions", label: "Sessions" },
   { href: "/app/profile/settings/account", label: "Account" },
