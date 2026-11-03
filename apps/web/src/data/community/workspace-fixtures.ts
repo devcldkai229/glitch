@@ -11,6 +11,10 @@ import type {
   SampleThreadReply,
   WorkspaceMember,
 } from "./types";
+import {
+  mainTimelineMessages,
+  normalizeWorkspaceBundle,
+} from "@/lib/community/messaging-normalize";
 
 function cat(
   communityId: string,
@@ -131,7 +135,9 @@ const signalLab: CommunityWorkspaceBundle = {
       name: "ideas",
       slug: "ideas",
       channelType: "TEXT",
+      topic: "Quiet channel — sparse history for empty-adjacent UX",
       position: 1024,
+      slowmodeSeconds: 15,
     }),
     ch({
       id: "ch-sl-archive-log",
@@ -381,6 +387,82 @@ const signalLab: CommunityWorkspaceBundle = {
           sizeLabel: "240 KB",
         },
       ],
+    },
+    {
+      id: "msg-sl-g10",
+      channelId: "ch-sl-general",
+      authorId: "wm-iris",
+      body: "Scan demo: this image is quarantined in the fixture — members should not see it; mods see a SIMULATED badge.",
+      createdAt: "2026-10-26T18:35:00.000Z",
+      reactions: [],
+      attachments: [
+        {
+          id: "att-sl-g10-q",
+          kind: "image",
+          src: "/topics/tech.gadgets.webp",
+          alt: "Quarantined fixture image",
+          scanState: "QUARANTINED",
+        },
+        {
+          id: "att-sl-g10-ok",
+          kind: "file",
+          filename: "scan-policy-notes.txt",
+          sizeLabel: "12 KB",
+          scanState: "CLEAN",
+        },
+      ],
+    },
+    {
+      id: "msg-sl-g11",
+      channelId: "ch-sl-general",
+      authorId: "wm-maya",
+      body: "Edited once for revision viewer demos.",
+      createdAt: "2026-10-26T18:40:00.000Z",
+      reactions: [{ emoji: "📝", count: 2 }],
+      attachments: [],
+      editedAt: "2026-10-26T18:45:00.000Z",
+      contentRevision: 2,
+      version: 2,
+      revisions: [
+        {
+          revision: 1,
+          body: "Draft wording before the edit (kept for mod revisions).",
+          editedAt: "2026-10-26T18:45:00.000Z",
+        },
+      ],
+    },
+    {
+      id: "msg-sl-g12",
+      channelId: "ch-sl-general",
+      authorId: "wm-noah",
+      body: "",
+      createdAt: "2026-10-26T18:50:00.000Z",
+      reactions: [],
+      attachments: [],
+      status: "DELETED",
+      deletedAt: "2026-10-26T18:52:00.000Z",
+      version: 2,
+    },
+    // --- ideas (quiet) ---
+    {
+      id: "msg-sl-i1",
+      channelId: "ch-sl-ideas",
+      authorId: "wm-sam",
+      body: "Parking lot: keyboard jump-to-seq when Messaging history API exists.",
+      createdAt: "2026-10-22T10:00:00.000Z",
+      reactions: [{ emoji: "💡", count: 3 }],
+      attachments: [],
+    },
+    // --- archive ---
+    {
+      id: "msg-sl-arch1",
+      channelId: "ch-sl-archive-log",
+      authorId: "wm-iris",
+      body: "Final standup archive note — channel is read-only now.",
+      createdAt: "2026-09-01T09:00:00.000Z",
+      reactions: [],
+      attachments: [],
+      pinned: true,
     },
     // --- build-in-public ---
     {
@@ -1080,7 +1162,7 @@ export function initialWorkspaceBundle(
 ): CommunityWorkspaceBundle | undefined {
   const found = WORKSPACE_BUNDLES.find((b) => b.communityId === communityId);
   if (!found) return undefined;
-  return {
+  return normalizeWorkspaceBundle({
     communityId: found.communityId,
     categories: found.categories.map((c) => ({ ...c })),
     channels: found.channels.map((c) => ({ ...c })),
@@ -1098,11 +1180,11 @@ export function initialWorkspaceBundle(
       ...t,
       reactions: t.reactions.map((r) => ({ ...r })),
     })),
-  };
+  });
 }
 
 export function emptyWorkspaceBundle(communityId: string): CommunityWorkspaceBundle {
-  return {
+  return normalizeWorkspaceBundle({
     communityId,
     categories: [
       cat(communityId, `${communityId}-cat-welcome`, "Welcome", 1024),
@@ -1131,7 +1213,7 @@ export function emptyWorkspaceBundle(communityId: string): CommunityWorkspaceBun
     members: membersFor(communityId),
     messages: [],
     threadReplies: [],
-  };
+  });
 }
 
 export function threadRepliesFor(
@@ -1154,7 +1236,5 @@ export function messagesForChannel(
   bundle: CommunityWorkspaceBundle,
   channelId: string,
 ): SampleMessage[] {
-  return bundle.messages
-    .filter((m) => m.channelId === channelId)
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return mainTimelineMessages(bundle.messages, channelId);
 }

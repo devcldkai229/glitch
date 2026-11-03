@@ -333,41 +333,66 @@ export type SampleReaction = {
   me?: boolean;
 };
 
+export type AttachmentScanState =
+  | "PENDING"
+  | "CLEAN"
+  | "QUARANTINED"
+  | "FAILED";
+
 export type SampleAttachment =
   | {
-      id: string;
+      id?: string;
       kind: "image";
       src: string;
       alt: string;
+      scanState?: AttachmentScanState;
     }
   | {
-      id: string;
+      id?: string;
       kind: "link_preview";
       url: string;
       title: string;
       description: string;
       domain: string;
       imageSrc?: string;
+      scanState?: AttachmentScanState;
     }
   | {
-      id: string;
+      id?: string;
       kind: "code";
       language: string;
       code: string;
+      scanState?: AttachmentScanState;
     }
   | {
-      id: string;
+      id?: string;
       kind: "file";
       filename: string;
       sizeLabel: string;
       /** Optional local path when a real asset exists */
       href?: string;
+      scanState?: AttachmentScanState;
     };
 
 export type SampleContentBlock =
   | { type: "heading"; text: string }
   | { type: "paragraph"; text: string }
   | { type: "list"; items: string[] };
+
+/** Aligns Messaging plan §2 kind (presentation). */
+export type MessageKind = "USER" | "SYSTEM" | "BOT";
+export type MessageFormat = "PLAIN" | "MARKDOWN";
+export type MessageStatus = "ACTIVE" | "DELETED" | "HIDDEN";
+export type MessageSendState = "LOCAL" | "PENDING" | "FAILED";
+export type MessageModerationState = "VISIBLE" | "PENDING" | "RESTRICTED";
+export type ThreadState = "OPEN" | "LOCKED" | "ARCHIVED";
+
+export type MessageReplyPreview = {
+  id: string;
+  seq: number;
+  authorId: string;
+  excerpt: string;
+};
 
 export type SampleMessage = {
   id: string;
@@ -384,6 +409,23 @@ export type SampleMessage = {
   mentions?: string[];
   /** Render an unread divider above this message */
   isUnreadBoundary?: boolean;
+  /** Channel sequence (Messaging plan seq). Assigned when missing on hydrate. */
+  seq?: number;
+  clientMessageId?: string;
+  kind?: MessageKind;
+  format?: MessageFormat;
+  status?: MessageStatus;
+  version?: number;
+  contentRevision?: number;
+  editedAt?: string | null;
+  deletedAt?: string | null;
+  replyTo?: MessageReplyPreview | null;
+  /** Null/undefined = main timeline root; set = thread reply (excluded from main list). */
+  threadRootId?: string | null;
+  sendState?: MessageSendState;
+  moderationState?: MessageModerationState;
+  /** Local edit history for mod revisions viewer */
+  revisions?: Array<{ revision: number; body: string; editedAt: string }>;
 };
 
 export type SampleThreadReply = {
@@ -393,6 +435,45 @@ export type SampleThreadReply = {
   body: string;
   createdAt: string;
   reactions: SampleReaction[];
+  seq?: number;
+  clientMessageId?: string;
+  sendState?: MessageSendState;
+};
+
+export type SampleThread = {
+  id: string;
+  channelId: string;
+  rootMessageId: string;
+  name: string;
+  state: ThreadState;
+  replyCount: number;
+  lastReplySeq: number;
+  createdById?: string;
+};
+
+export type AttachmentDraft = {
+  id: string;
+  fileName: string;
+  mime: string;
+  sizeBytes: number;
+  objectUrl: string;
+  progress: number;
+  scanState: AttachmentScanState;
+};
+
+/** Fixture entitlement for composer validation (not a backend call). */
+export type MessagingEntitlement = {
+  maxBodyChars: number;
+  maxAttachments: number;
+  maxAttachmentBytes: number;
+  maxEmojiKeys: number;
+};
+
+export const DEFAULT_MESSAGING_ENTITLEMENT: MessagingEntitlement = {
+  maxBodyChars: 4000,
+  maxAttachments: 10,
+  maxAttachmentBytes: 8 * 1024 * 1024,
+  maxEmojiKeys: 20,
 };
 
 export type CommunityWorkspaceBundle = {
@@ -402,6 +483,11 @@ export type CommunityWorkspaceBundle = {
   members: WorkspaceMember[];
   messages: SampleMessage[];
   threadReplies: SampleThreadReply[];
+  /** Optional structured threads (plan-aligned). Derived from messages when empty. */
+  threads?: SampleThread[];
+  /** Per-channel last_read_seq (approximate unread). */
+  lastReadSeq?: Record<string, number>;
+  entitlement?: MessagingEntitlement;
 };
 
 export type ChannelFormDraft = {

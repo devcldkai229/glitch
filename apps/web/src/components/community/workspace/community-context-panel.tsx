@@ -9,6 +9,7 @@ import type {
   SampleMessage,
 } from "@/data/community/types";
 import { formatMessageTime } from "@/lib/community/message-layout";
+import { hasCapability } from "@/lib/community/permissions";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 export function CommunityContextPanel({
@@ -22,6 +23,10 @@ export function CommunityContextPanel({
 }) {
   const mode = useCommunityWorkspaceStore((s) => s.contextPanel);
   const setMode = useCommunityWorkspaceStore((s) => s.setContextPanel);
+  const persona = useCommunityWorkspaceStore((s) => s.persona);
+  const pinMessage = useCommunityWorkspaceStore((s) => s.pinMessage);
+  const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
+  const canManage = hasCapability(persona, "MANAGE_MESSAGES");
 
   if (!mode) return null;
 
@@ -92,6 +97,30 @@ export function CommunityContextPanel({
                     {p.blocks?.find((b) => b.type === "heading")?.text ??
                       p.body}
                   </p>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-[10px]"
+                      onClick={() => jumpToMessage(p.id)}
+                    >
+                      Jump
+                    </Button>
+                    {canManage ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 text-[10px] text-glitch-muted"
+                        onClick={() =>
+                          pinMessage(bundle.communityId, p.id, false)
+                        }
+                      >
+                        Unpin
+                      </Button>
+                    ) : null}
+                  </div>
                 </li>
               ))
             )}
@@ -114,6 +143,20 @@ export function CommunityContextPanel({
               <dt className="text-[11px] uppercase text-glitch-muted">Type</dt>
               <dd className="text-glitch-text">{channel.channelType}</dd>
             </div>
+            {channel.slowmodeSeconds > 0 ? (
+              <div>
+                <dt className="text-[11px] uppercase text-glitch-muted">
+                  Slowmode
+                </dt>
+                <dd className="text-glitch-text">
+                  {channel.slowmodeSeconds}s (preview hint only)
+                </dd>
+              </div>
+            ) : null}
+            <p className="text-[10px] text-glitch-muted">
+              Open threads from a message’s “View thread” control. Server thread
+              search is not wired in this local preview.
+            </p>
           </dl>
         ) : null}
       </div>

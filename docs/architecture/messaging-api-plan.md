@@ -1,0 +1,385 @@
+# GLITCH — Messaging Service API Plan (query-first, index-driven)
+
+> **Status:** PROPOSED · 2026-11-02 · Owner review required
+> **Scope:** `services/messaging` (:8083, edge `api.localhost/messaging`). Durable messages, history, threads, reactions, pins, attachments, read cursors.
+> **Evidence:** `services/messaging/migrations/00002–00006` (DDL thật), GLITCH_03 §03 Messaging + §5/§6/§8, GLITCH_02 FR-018, FR-021…FR-034, FR-047…FR-049, NFR-03/04/06, F-001…F-003, F-017…F-020, GL-ADR-009/010.
+> **Trạng thái code (VERIFIED `963cdfd`):** PARTIAL. Có schema, domain (message, thread, sequence, readcursor, asset, retention) và GORM models. HTTP mới có `/health/live`, chưa có use case nào. `cmd/outbox-relay/` đang rỗng.
+> **Phụ thuộc bắt buộc:** [event-backbone-plan.md](event-backbone-plan.md) §3 (Community internal authz) và §2 (relay).
+
+---
+
+## 0. Nguyên tắc riêng của Messaging
+
+Áp dụng toàn bộ P1–P12 trong [community-api-plan.md](community-api-plan.md) §0, cộng thêm:
+
+| # | Nguyên tắc | Lý do |
+|---|---|---|
+| M1 | **Mọi việc không cần lock làm trước BEGIN**: authz, validate, parse mention, dedup lookup | Row `channel_sequences` bị khoá từ lúc `UPDATE` tới lúc COMMIT. Lock càng ngắn thì channel càng chịu được nhiều người gửi |
+| M2 | **Cấp seq càng muộn càng tốt trong tx**; ngay sau đó INSERT message và outbox, rồi COMMIT. Gửi các statement này bằng `pgx.Batch` | Thời gian giữ lock khoảng 1 RTT thay vì N RTT |
+| M3 | **Không bao giờ để lỗ trong sequence**: nếu gặp conflict sau khi đã cấp seq thì ROLLBACK cả tx | Gap detector phía client dựa trên việc seq liên tục (F-019) |
+| M4 | **History trả cả tombstone** (body = null), không lọc `status` | Nếu lọc đi message đã xoá thì client thấy lỗ ở đó và sẽ backfill mãi |
+| M5 | **ACK chỉ gửi sau COMMIT**. Realtime fan-out chạy sau qua relay | GL-ADR-009, NFR-06 |
+| M6 | `community_id` của message **lấy từ response authz**, không lấy từ client | Chặn IDOR và chống ghi sai tenant |
+
+---
+
+## 1. Index inventory (VERIFIED) và đánh giá
+
+| Table | Index | Phục vụ | Giữ / Đổi |
+|---|---|---|---|
+| channel_sequences | `UNIQUE(channel_id)` | cấp seq | Giữ |
+| messages | PK(id) | edit/delete/get | Giữ |
+| | **`uq_messages_id UNIQUE(id)`** | — | **DROP: trùng hoàn toàn với PK**, mỗi INSERT phải ghi thêm 1 B-tree mà không đem lại gì (MX-1) |
+| | `uq_messages_channel_seq (channel_id, channel_seq)` | history (đọc ngược), backfill (đọc xuôi), jump | Giữ. Đây là index chính của service |
+| | `uq_messages_client_dedup (channel_id, author_user_id, client_message_id)` | idempotent send (F-001) | Giữ |
+| | `idx_messages_author_created (author_user_id, created_at DESC)` | xoá nội dung khi user xoá tài khoản (ARCH-AP-19) | Giữ (cần cho deletion), nhưng ghi nhận là tốn thêm 1 ghi cho mỗi message |
+| message_revisions | `UNIQUE(message_id, revision)` | lịch sử edit | Giữ |
+| message_idempotency_keys | UNIQUE triple + `(expires_at)` | — | **Không dùng ở v1** (xem §5.1). Giữ bảng cho lúc partition `messages` |
+| threads | `UNIQUE(root_message_id)`, `(channel_id, state, updated_at DESC)` | lấy thread theo root, list thread active | Giữ; keyset cần tie-break → đổi thành `(channel_id, state, updated_at DESC, id DESC)` (MX-5) |
+| message_reactions | `UNIQUE(message_id, user_id, emoji_key)` | toggle reaction | Giữ |
+| | `(message_id, emoji_key) WHERE active` | "ai đã react" | **Đổi** thành `(message_id, emoji_key, user_id) WHERE active`: phân trang keyset theo `user_id` bằng Index Only Scan, không phải Sort (MX-3) |
+| message_reaction_counts | `UNIQUE(message_id, emoji_key)` | render reaction | Giữ |
+| message_mentions | UNIQUE NULLS NOT DISTINCT | dedup mention | Giữ |
+| uploaded_assets | `UNIQUE(bucket, key)`, `(owner, created_at DESC)` | finalize, quota upload | Giữ |
+| | `(scan_state, created_at)` | scanner | **Đổi** thành partial `(created_at) WHERE scan_state='PENDING'`. Index hiện tại phủ cả hàng triệu row CLEAN không bao giờ query tới (MX-4) |
+| | — | janitor xoá upload mồ côi | **Thêm** partial `(created_at) WHERE upload_state IN ('INITIATED','UPLOADED')` (MX-4) |
+| message_attachments | `UNIQUE(message_id, asset_id)`, `(asset_id)` | render, xoá asset | Giữ |
+| message_pins | `UNIQUE(channel_id, message_id)`, `(channel_id, pinned_at DESC)` | list pins | Giữ |
+| read_cursors | `UNIQUE(user_id, channel_id)` | unread, đánh dấu đã đọc | Giữ |
+| | **`(channel_id, last_read_seq)`** | read receipt (GLITCH không có tính năng này) | **DROP** (MX-2). Index có `last_read_seq` → **mọi** lần cập nhật cursor đều không thể là HOT update và phải ghi thêm 1 index. Đây là bảng ghi nhiều thứ 2 sau `messages` |
+| retention_jobs | partial `(state, created_at)` | worker | Giữ |
+
+### Migration đề xuất `00007_api_access_paths.sql` (PROPOSED)
+
+```sql
+-- +goose Up
+-- MX-1 redundant with PK
+ALTER TABLE messaging.messages DROP CONSTRAINT uq_messages_id;
+
+-- MX-2 read_cursors: không có access pattern; cho phép HOT update
+DROP INDEX messaging.idx_read_cursors_channel_last_read;
+ALTER TABLE messaging.read_cursors SET (fillfactor = 80);
+
+-- MX-3 reactor list keyset, index-only
+DROP INDEX messaging.idx_message_reactions_message_emoji_active;
+CREATE INDEX idx_message_reactions_reactors
+    ON messaging.message_reactions (message_id, emoji_key, user_id) WHERE active;
+
+-- MX-4 scanner + janitor: chỉ index tập đang cần xử lý
+DROP INDEX messaging.idx_uploaded_assets_scan_created;
+CREATE INDEX idx_uploaded_assets_scan_pending
+    ON messaging.uploaded_assets (created_at) WHERE scan_state = 'PENDING';
+CREATE INDEX idx_uploaded_assets_unattached
+    ON messaging.uploaded_assets (created_at) WHERE upload_state IN ('INITIATED', 'UPLOADED');
+
+-- MX-5 thread list keyset tie-break
+DROP INDEX messaging.idx_threads_channel_state_updated;
+CREATE INDEX idx_threads_channel_state_updated
+    ON messaging.threads (channel_id, state, updated_at DESC, id DESC);
+
+-- MX-6 thread replies (DB-AP-08) — chỉ chứa row là reply trong thread, nhỏ
+CREATE INDEX idx_messages_thread_replies
+    ON messaging.messages (thread_root_message_id, channel_seq)
+    WHERE thread_root_message_id IS NOT NULL;
+
+-- Hot row: chừa chỗ trong page để UPDATE last_seq là HOT update
+ALTER TABLE messaging.channel_sequences SET (fillfactor = 50);
+ALTER TABLE messaging.message_reaction_counts SET (fillfactor = 70);
+ALTER TABLE messaging.threads SET (fillfactor = 80);
+
+-- Outbox (event-backbone §2.1, §2.4)
+UPDATE messaging.outbox_events SET next_attempt_at = created_at WHERE next_attempt_at IS NULL;
+ALTER TABLE messaging.outbox_events
+    ALTER COLUMN next_attempt_at SET DEFAULT now(),
+    ALTER COLUMN next_attempt_at SET NOT NULL;
+CREATE INDEX idx_messaging_outbox_created_brin ON messaging.outbox_events USING brin (created_at);
+-- +goose Down  (đảo ngược từng lệnh)
+```
+
+**Cố ý KHÔNG thêm:**
+
+- Không thêm `INDEX(channel_id, channel_seq DESC) INCLUDE(...)`. Bản catalog có đề xuất, nhưng DR-10 đã kết luận UNIQUE là đủ; chỉ thêm khi EXPLAIN cho thấy heap fetch đáng kể.
+- Không thêm partial index cho timeline chính (`WHERE thread_root_message_id IS NULL`); lý do ở §5.3.
+- Không thêm index trên `message_mentions(mentioned_user_id)`: inbox mention thuộc về Notification.
+
+**Lưu ý FK:** `fk_messages_reply_to` và `fk_messages_thread_root` trỏ về `messages(id)`. Khi chỉ dùng tombstone thì không sao. Nếu sau này retention **hard delete**, PostgreSQL sẽ phải quét toàn bảng để kiểm tra FK cho mỗi row bị xoá (GLITCH_03 §5.14). Lúc đó cần bỏ 2 FK này, hoặc thêm index cho `reply_to_message_id`. Quyết định cùng job retention.
+
+---
+
+## 2. API conventions
+
+Giống Community (`{error,message}`, `If-Match`, `Idempotency-Key`, cursor opaque, 404 để che sự tồn tại của tài nguyên không có quyền), cộng thêm:
+
+- Path luôn có `channel_id`, ví dụ `/v1/channels/{channelId}/messages/{messageId}`. Mọi query đều `WHERE id=$m AND channel_id=$c` để chặn IDOR chéo channel.
+- **Cursor theo `channel_seq`** (số nguyên công khai, không cần mã hoá): `?before_seq=`, `?after_seq=`, `?around_seq=`.
+- Giới hạn: body ≤ 4 000 ký tự, kiểm tra **trước khi** xuống DB (FR-031). Tối đa 10 attachment mỗi message, 20 emoji khác nhau mỗi message, 50 pin mỗi channel.
+- Mọi response message dùng chung một DTO:
+  `{id, channel_id, seq, author_id, kind, body|null, format, reply_to:{id,seq,author_id}|null, thread:{id,reply_count,last_reply_seq}|null, attachments:[…], reactions:[{emoji,count,me}], edited_at, deleted:bool, pinned:bool, created_at, version}`.
+- Profile của tác giả **không** nằm trong DTO. BFF lấy bằng Identity `resolve-batch` (gom distinct author ids của cả trang, 1 call).
+
+---
+
+## 3. API catalog
+
+Phase: **M1** = chat chạy end-to-end · **M2** = threads, pins, revisions, moderation · **M3** = retention, admin.
+Perm = bit của Community (`bits.go`).
+
+### 3.1 Messages
+
+| # | Method & path | Mục đích | Perm | Query / index | Phase |
+|---|---|---|---|---|---|
+| 1 | `POST /v1/channels/{cid}/messages` | Gửi message `{client_message_id, body, format, reply_to_id?, attachment_ids?}` | SEND_MESSAGES (+ATTACH_FILES, +MENTION_EVERYONE) | §5.1 | M1 |
+| 2 | `GET /v1/channels/{cid}/messages?before_seq=&limit=50` | History mới nhất / cuộn lên | VIEW_CHANNEL + READ_HISTORY | §5.2, `uq_messages_channel_seq` đọc ngược | M1 |
+| 3 | `GET /v1/channels/{cid}/messages?after_seq=&limit=200` | Backfill sau reconnect hoặc khi có gap (FR-024) | như #2 | §5.2, cùng index, đọc xuôi | M1 |
+| 4 | `GET /v1/channels/{cid}/messages?around_seq=` | Nhảy tới reply, pin, kết quả search | như #2 | 2 range scan (25 trước, 25 sau) gộp bằng UNION ALL | M2 |
+| 5 | `GET /v1/channels/{cid}/messages/{mid}` | Lấy 1 message (deep link) | như #2 | PK + channel_id | M1 |
+| 6 | `PATCH /v1/channels/{cid}/messages/{mid}` | Sửa message của mình, `If-Match` (FR-025, F-017) | tác giả + SEND_MESSAGES (người đang bị mute không sửa được) | §5.4 | M1 |
+| 7 | `DELETE /v1/channels/{cid}/messages/{mid}` | Tombstone; tác giả hoặc mod (FR-026) | tác giả / MANAGE_MESSAGES | §5.4 | M1 |
+| 8 | `GET /v1/channels/{cid}/messages/{mid}/revisions` | Lịch sử sửa (FR-032) | MANAGE_MESSAGES | `UNIQUE(message_id, revision)` | M2 |
+
+### 3.2 Reactions
+
+| # | Method & path | Mục đích | Perm | Query / index | Phase |
+|---|---|---|---|---|---|
+| 9 | `PUT /v1/channels/{cid}/messages/{mid}/reactions/{emoji}/@me` | Thêm reaction, idempotent (FR-029) | ADD_REACTIONS | §5.5 | M1 |
+| 10 | `DELETE …/reactions/{emoji}/@me` | Bỏ reaction | VIEW_CHANNEL | §5.5 | M1 |
+| 11 | `GET …/reactions/{emoji}?cursor=` | Ai đã react | READ_HISTORY | MX-3, index-only theo `user_id` | M2 |
+| 12 | `DELETE …/reactions/{emoji}` | Mod xoá toàn bộ reaction của 1 emoji | MANAGE_MESSAGES | `UNIQUE(message_id,…)` prefix | M3 |
+
+### 3.3 Threads (FR-018, FR-027)
+
+| # | Method & path | Mục đích | Perm | Query / index | Phase |
+|---|---|---|---|---|---|
+| 13 | `POST /v1/channels/{cid}/messages/{mid}/thread` | Mở thread từ root `{name}` | CREATE_THREADS | `UNIQUE(root_message_id)`; ON CONFLICT trả về thread đã có | M2 |
+| 14 | `GET /v1/channels/{cid}/threads?state=OPEN&cursor=` | List thread trong channel | READ_HISTORY | MX-5 | M2 |
+| 15 | `GET /v1/threads/{tid}/messages?after_seq=&limit=50` | Reply trong thread | READ_HISTORY của channel cha | MX-6 | M2 |
+| 16 | `POST /v1/threads/{tid}/messages` | Reply trong thread (idempotent) | SEND_IN_THREADS, thread đang `OPEN` | §5.1 + `UPDATE threads` (§5.3) | M2 |
+| 17 | `PATCH /v1/threads/{tid}` | Đổi tên, lock, archive, reopen | người tạo / MANAGE_THREADS | PK + version | M2 |
+
+### 3.4 Pins
+
+| # | Method & path | Mục đích | Perm | Query / index | Phase |
+|---|---|---|---|---|---|
+| 18 | `PUT /v1/channels/{cid}/pins/{mid}` | Pin (tối đa 50) | MANAGE_MESSAGES | tx: `INSERT pins ON CONFLICT DO NOTHING` + `UPDATE messages SET pinned_at` | M2 |
+| 19 | `DELETE /v1/channels/{cid}/pins/{mid}` | Unpin | MANAGE_MESSAGES | `UNIQUE(channel_id, message_id)` | M2 |
+| 20 | `GET /v1/channels/{cid}/pins` | List pin (≤ 50, không phân trang) | READ_HISTORY | `idx_message_pins_channel_pinned` → PK messages, 1 batch | M2 |
+
+### 3.5 Read state & unread
+
+| # | Method & path | Mục đích | Perm | Query / index | Phase |
+|---|---|---|---|---|---|
+| 21 | `PUT /v1/channels/{cid}/read` `{seq}` | Đánh dấu đã đọc tới seq (client debounce ≥ 1s) | VIEW_CHANNEL | §5.6, chỉ ghi khi cursor tiến lên | M1 |
+| 22 | `POST /v1/read-states/query` `{channel_ids:[≤500]}` | Badge unread cho sidebar / workspace | (channel ids lấy từ tree #33 đã được Community lọc quyền) | §5.6, 2 query trong 1 batch | M1 |
+
+### 3.6 Attachments (FR-047…FR-049)
+
+| # | Method & path | Mục đích | Perm | Query / index | Phase |
+|---|---|---|---|---|---|
+| 23 | `POST /v1/channels/{cid}/uploads` `{filename, content_type, size}` | Tạo asset `INITIATED` + presigned PUT (5 phút, ràng buộc `Content-Length` và `Content-Type`) | ATTACH_FILES | INSERT `uploaded_assets`; quota `(owner, created_at DESC)` | M1 |
+| 24 | `POST /v1/uploads/{assetId}/complete` | HEAD object, khớp size/type → `UPLOADED`, đưa vào hàng chờ scan | chủ sở hữu asset | PK + version | M1 |
+| 25 | `GET /v1/attachments/{assetId}/url` | Presigned GET (5 phút). Chỉ cấp khi `scan_state='CLEAN'`; riêng uploader được xem cả lúc `PENDING` | READ_HISTORY của channel chứa message | `idx_message_attachments_asset_id` → message → authz | M1 |
+
+### 3.7 Internal (không qua public router)
+
+| # | Route | Consumer | Mục đích |
+|---|---|---|---|
+| 26 | `POST /internal/v1/channels/last-seq` `{channel_ids}` | BFF Home (Community Activity) | Channel nào có hoạt động mới (`channel_sequences.updated_at_source`) |
+| 27 | `POST /internal/v1/messages/batch-get` `{ids}` | Notification (click-through), Search | DTO message, Messaging không tự kiểm ACL, caller phải recheck |
+| 28 | `POST /internal/v1/users/{uid}/content-deletion` | Identity deletion workflow | Ẩn hoặc xoá message của user, xử lý theo batch bằng `idx_messages_author_created` |
+
+---
+
+## 4. Domain events (outbox)
+
+`message.created` (payload: DTO đầy đủ + `mentions:{user_ids, role_ids, everyone}` + `reply_to_author_id` + `thread_id`), `message.edited`, `message.deleted`, `reaction.changed {message_id, emoji, count, actor_id, op}`, `thread.created`, `thread.updated {reply_count, last_reply_seq}`, `message.pinned|unpinned`, `read_cursor.advanced` (chỉ đi `rt:user`, không qua SNS).
+
+Payload của realtime **mang luôn DTO đầy đủ**. Client không phải gọi lại HTTP cho mỗi event, nhờ vậy tránh được thundering herd khi một channel có hàng nghìn người online.
+
+---
+
+## 5. Hot paths — query chi tiết
+
+### 5.1 SendMessage (FR-021/022, F-001…F-003, NFR-04)
+
+**Trước BEGIN** (không giữ lock nào):
+
+1. Validate body và kích thước; parse mention theo cú pháp `<@uid>`, `<@&rid>`, `@everyone`.
+2. Gọi authz: Community #57, có cache 5s, yêu cầu `SEND_MESSAGES` (+ `ATTACH_FILES` / `MENTION_EVERYONE` nếu dùng). Kết quả trả kèm `community_id`, `channel_type`, `slowmode_seconds`, `muted_until`.
+3. Kiểm tra slowmode và rate limit trên Redis bằng `SET NX EX`. Redis lỗi thì cho qua (fail-open) và ghi log, vì đây là chống spam chứ không phải kiểm soát bảo mật.
+4. Kiểm tra dedup nhanh bằng 1 lần dò `uq_messages_client_dedup`:
+   ```sql
+   SELECT id, channel_seq, body_text FROM messaging.messages
+    WHERE channel_id=$1 AND author_user_id=$2 AND client_message_id=$3;
+   ```
+   Nếu tìm thấy và body giống nhau thì trả **200 với message cũ**. Nếu body khác thì trả `409 IDEMPOTENCY_MISMATCH`.
+
+**Transaction** — gửi bằng 1 `pgx.Batch`. Lần đầu message được gửi vào channel, row sequence được tạo luôn trong lúc cấp seq:
+
+```sql
+BEGIN;
+-- (a) cấp seq; tạo row channel_sequences nếu chưa có → không phụ thuộc event channel.created
+INSERT INTO messaging.channel_sequences (id, channel_id, community_id, last_seq, updated_at_source)
+VALUES ($seq_row_id, $cid, $community_id, 1, now())
+ON CONFLICT (channel_id) DO UPDATE
+   SET last_seq = messaging.channel_sequences.last_seq + 1,
+       updated_at_source = now()
+RETURNING last_seq;
+
+-- (b) message (unique dedup là lưới an toàn khi 2 request trùng chạy song song)
+INSERT INTO messaging.messages (id, community_id, channel_id, channel_seq, author_user_id,
+       client_message_id, body_text, body_format, reply_to_message_id, thread_root_message_id,
+       kind, attachments_count)
+VALUES (…);
+
+-- (c) có attachment: chỉ asset của chính author, đã UPLOADED, cùng community, chưa gắn vào message nào
+UPDATE messaging.uploaded_assets SET upload_state='FINALIZED', version=version+1
+ WHERE id = ANY($asset_ids) AND owner_user_id=$uid AND community_id=$community_id
+   AND upload_state='UPLOADED'
+RETURNING id;                    -- số row trả về ≠ len($asset_ids) → ROLLBACK, 422
+INSERT INTO messaging.message_attachments (…) SELECT … FROM unnest($ids, $positions);
+
+-- (d) mentions (chỉ khi có), multi-row INSERT
+-- (e) outbox + notify
+INSERT INTO messaging.outbox_events (…) VALUES (…);
+SELECT pg_notify('messaging_outbox', '');
+COMMIT;
+```
+
+- Nếu (b) vi phạm `uq_messages_client_dedup` (2 request trùng chạy song song): **ROLLBACK toàn bộ**. Seq vừa cấp cũng rollback theo nên không tạo lỗ. Sau đó đọc lại message đã có và trả 200 (F-001).
+- Không dùng `message_idempotency_keys` ở v1. Unique trên `messages` đã đủ khi bảng chưa partition (GLITCH_03 §5.8). Chỉ dùng tới registry này khi partition theo thời gian.
+- Lock trên row `channel_sequences` chỉ giữ trong khoảng (a) → COMMIT, gần như 1 RTT khi dùng pipeline. **Hot channel (F-008):** đo `pg_stat_activity.wait_event = 'transactionid'`. Sequencer trong bộ nhớ dùng `epoch` fencing là ADR riêng, chỉ làm khi có số đo.
+
+### 5.2 History / backfill (FR-023/024, NFR-03)
+
+```sql
+-- RTT 1: trang message (đọc ngược trên uq_messages_channel_seq, dừng sau LIMIT)
+SELECT id, channel_seq, author_user_id, kind, status, body_text, body_format,
+       reply_to_message_id, thread_root_message_id, attachments_count,
+       pinned_at, edited_at, created_at, version
+  FROM messaging.messages
+ WHERE channel_id = $1 AND channel_seq < $2
+   AND thread_root_message_id IS NULL            -- §5.3
+ ORDER BY channel_seq DESC
+ LIMIT 50;
+
+-- RTT 2: 1 pgx.Batch, chỉ gửi các query thật sự cần (dựa vào cột của RTT 1)
+SELECT message_id, emoji_key, count FROM messaging.message_reaction_counts
+ WHERE message_id = ANY($ids) AND count > 0;                                   -- UNIQUE prefix
+SELECT message_id, emoji_key FROM messaging.message_reactions
+ WHERE message_id = ANY($ids) AND user_id = $me AND active;                    -- UNIQUE prefix
+SELECT a.message_id, a.position, u.id, u.content_type, u.size_bytes, u.width_px, u.height_px,
+       u.original_filename, u.scan_state
+  FROM messaging.message_attachments a JOIN messaging.uploaded_assets u ON u.id = a.asset_id
+ WHERE a.message_id = ANY($ids_with_attachments);                              -- bỏ qua nếu rỗng
+SELECT root_message_id, id, reply_count, last_reply_seq, state FROM messaging.threads
+ WHERE root_message_id = ANY($ids);                                            -- UNIQUE
+SELECT id, channel_seq, author_user_id, left(body_text, 120) FROM messaging.messages
+ WHERE id = ANY($reply_to_ids);                                                -- PK, preview của reply
+```
+
+- Tombstone: trả `deleted:true, body:null`; giữ nguyên seq (M4).
+- Body của message bị `moderation_state <> 'VISIBLE'` chỉ trả cho tác giả hoặc mod.
+- `after_seq` (backfill): dùng `channel_seq > $2 ORDER BY channel_seq ASC LIMIT 200` và **không lọc thread replies**, vì gap detector đếm mọi seq của channel. Nếu `last_seq - after_seq > 1000` thì trả `{reset:true}` để client tải lại trang mới nhất thay vì backfill hàng nghìn row.
+- Gate **P01** (xem history từ lúc tạo hay từ lúc join): đề xuất xem toàn bộ history nếu có READ_HISTORY. Nếu owner chọn "từ lúc join" thì authz phải trả thêm `history_floor_seq` và query thêm `AND channel_seq >= $floor` (cùng index, không tốn thêm gì).
+
+### 5.3 Threads dùng chung sequence của channel
+
+- Reply trong thread vẫn lấy `channel_seq` của channel cha. Như vậy chỉ có 1 bộ cấp seq, 1 subscription realtime, và gap detection vẫn đúng.
+- Timeline chính lọc `thread_root_message_id IS NULL` **trên chính unique index**, không cần partial index riêng. Nếu thread replies chiếm dưới khoảng 20% tổng message, LIMIT 50 chỉ đọc khoảng 55–65 entry. **Đo tỉ lệ này**; nếu vượt 30% thì mới thêm partial timeline index.
+- Reply thread: `WHERE thread_root_message_id=$root AND channel_seq > $cursor ORDER BY channel_seq LIMIT 50` dùng MX-6. Index này nhỏ vì chỉ chứa reply.
+- Ngay sau INSERT reply, chạy `UPDATE threads SET reply_count=reply_count+1, last_reply_seq=$seq, updated_at=now() WHERE root_message_id=$root AND state='OPEN' RETURNING id` trong **cùng tx**. Nếu trả về 0 row (thread đã khoá) thì ROLLBACK và trả 409.
+
+### 5.4 Edit / Delete (F-017, F-018)
+
+```sql
+BEGIN;
+UPDATE messaging.messages
+   SET body_text=$new, content_revision=content_revision+1, edited_at=now(),
+       version=version+1, updated_at=now()
+ WHERE id=$mid AND channel_id=$cid AND author_user_id=$uid
+   AND status='ACTIVE' AND version=$if_match
+RETURNING content_revision, version;          -- 0 row → 409 (hoặc 404 nếu không tồn tại)
+INSERT INTO messaging.message_revisions (id, message_id, revision, editor_user_id, previous_body, new_body, edited_at) …;
+-- mentions mới → INSERT ON CONFLICT DO NOTHING; outbox message.edited {content_revision}
+COMMIT;
+```
+
+- Delete: set `status='DELETED', body_text=NULL, deleted_at, delete_reason`. Đồng thời **xoá body trong revisions** (`UPDATE message_revisions SET previous_body=NULL, new_body=NULL WHERE message_id=$1`), vì nội dung đã xoá không được tồn tại ở bảng khác. Unpin luôn nếu message đang được pin.
+- Consumer (Search, Realtime) dùng `content_revision` làm external version. Event đến trễ có revision cũ hơn thì không thể làm message sống lại (F-018).
+
+### 5.5 Reactions (FR-029)
+
+```sql
+BEGIN;
+INSERT INTO messaging.message_reactions (id, message_id, user_id, emoji_key, active, reacted_at)
+VALUES ($id, $mid, $uid, $emoji, true, now())
+ON CONFLICT (message_id, user_id, emoji_key) DO UPDATE
+   SET active=true, reacted_at=now(), removed_at=NULL, version=message_reactions.version+1
+ WHERE NOT message_reactions.active
+RETURNING id;                                  -- 0 row → đã react rồi → COMMIT, 204, không đếm lại
+INSERT INTO messaging.message_reaction_counts (id, message_id, emoji_key, count)
+VALUES ($cid, $mid, $emoji, 1)
+ON CONFLICT (message_id, emoji_key) DO UPDATE SET count = message_reaction_counts.count + 1
+RETURNING count;
+-- outbox reaction.changed (chỉ Redis)
+COMMIT;
+```
+
+- Giới hạn 20 emoji khác nhau mỗi message: dò `UNIQUE(message_id, emoji_key)` trước khi thêm emoji mới.
+- Message viral: tất cả cùng cập nhật 1 row `count`. Chấp nhận vì việc này chỉ xảy ra trong 1 transaction ngắn. Nếu đo thấy contention thì chuyển sang ghi delta và gộp mỗi giây.
+
+### 5.6 Read state & unread (FR-052)
+
+```sql
+-- #21: chỉ ghi khi cursor tiến lên; không đổi cột nào có index → HOT update
+INSERT INTO messaging.read_cursors (id, user_id, channel_id, last_read_seq, read_at)
+VALUES ($id, $uid, $cid, $seq, now())
+ON CONFLICT (user_id, channel_id) DO UPDATE
+   SET last_read_seq = EXCLUDED.last_read_seq, read_at = now(),
+       device_sync_version = read_cursors.device_sync_version + 1, updated_at = now()
+ WHERE read_cursors.last_read_seq < EXCLUDED.last_read_seq
+RETURNING device_sync_version;                 -- 0 row → no-op, không publish
+
+-- #22: 1 batch, 2 range lookup trên index unique
+SELECT channel_id, last_seq, updated_at_source FROM messaging.channel_sequences WHERE channel_id = ANY($ids);
+SELECT channel_id, last_read_seq FROM messaging.read_cursors WHERE user_id = $uid AND channel_id = ANY($ids);
+```
+
+- `unread = last_seq − last_read_seq`, hiển thị dạng "99+". Đây là số **xấp xỉ** vì có tính cả thread reply và message đã xoá. Chấp nhận như vậy để tránh phải COUNT trên `messages`.
+- **Badge mention** (số đỏ) lấy từ Notification, không tính ở Messaging.
+- `read_cursor.advanced` publish lên `rt:user:{uid}` để các thiết bị khác của user tắt badge (FR-043).
+
+---
+
+## 6. Quyết định cần owner chốt
+
+| ID | Câu hỏi | Đề xuất |
+|---|---|---|
+| D-M1 | P01: history từ lúc tạo channel hay từ lúc join | Toàn bộ history với READ_HISTORY. Index không đổi, chỉ thêm 1 điều kiện nếu chọn phương án còn lại |
+| D-M2 | Thread reply dùng chung `channel_seq` | Dùng chung (§5.3) |
+| D-M3 | Chưa có virus scanner, trong khi asset `PENDING` thì không ai tải được | Dev: worker "scanner" chỉ kiểm tra MIME sniff + allowlist rồi đặt `CLEAN`, và được **gắn nhãn rõ đây không phải AV**. ClamAV là ADR riêng |
+| D-M4 | `channels.message_count/last_message_id` bên Community | Không cập nhật theo từng message (D3 của community plan). Home lấy từ #26 |
+| D-M5 | Hard delete khi retention xử lý FK tự tham chiếu | Quyết định cùng job retention (M3) |
+
+## 7. Thứ tự build
+
+0. **P0 của event-backbone**: Community internal #57/#59, relay, Redis.
+1. Migration `00007`, auth middleware (copy từ Community: `auth/verify.go` + `identityclient`), authz client có cache.
+2. #1 send, #2/#3 history/backfill, #5 get → chat cơ bản có thể chạy (kèm relay để realtime có dữ liệu).
+3. #21/#22 read state → sidebar unread.
+4. #6/#7 edit/delete, #9/#10 reactions.
+5. #23–#25 attachments + scanner stub.
+6. M2: threads, pins, revisions, around.
+
+## 8. Definition of done
+
+- **Concurrency:**
+  - F-001: 100 request gửi song song với cùng `client_message_id` → chỉ có 1 row, và mọi ACK trả cùng id/seq.
+  - 50 người gửi đồng thời vào 1 channel → seq liên tục, không lỗ.
+  - F-017: 2 lần edit song song → 1 thành công, 1 nhận 409.
+  - React và bỏ react song song → `count` khớp với số row `active`.
+- **Failure:**
+  - F-002: drop response sau khi commit → client retry nhận lại đúng message cũ.
+  - F-003: kill DB trước commit → không có ACK, không có event ma.
+- **EXPLAIN (ANALYZE, BUFFERS):** seed 10M message, 1 channel 1M message, 20% là thread reply. Các query §5.1–§5.6 **không được có Seq Scan hay Sort node**. Ghi lại `shared hit/read` và p95 vào PR. NFR-03: p99 history ≤ 300ms; NFR-04: p99 send ≤ 500ms.
+- Cập nhật `current-repository-map.md` theo từng nhóm route.

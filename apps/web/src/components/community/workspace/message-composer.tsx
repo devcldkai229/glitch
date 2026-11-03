@@ -1,51 +1,386 @@
 "use client";
 
-import { Paperclip, SendHorizontal, Smile } from "lucide-react";
+import { useRef, useState } from "react";
+import { Paperclip, SendHorizontal, Smile, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import type { ChannelNode } from "@/data/community/types";
+import type {
+  AttachmentDraft,
+  ChannelNode,
+  WorkspacePersonaKind,
+} from "@/data/community/types";
 import {
   canAttachFiles,
   canPublishAnnouncement,
   canSendInChannel,
+  hasCapability,
 } from "@/lib/community/permissions";
+import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
-export function MessageComposer({ channel }: { channel: ChannelNode }) {
+const EMOJI_QUICK = ["👍", "❤️", "😄", "🎉", "👀", "🔥"];
+
+export function MessageComposer({
+  channel,
+  communityId,
+  threadRootId,
+}: {
+  channel: ChannelNode;
+  communityId: string;
+  threadRootId?: string | null;
+}) {
   const persona = useCommunityWorkspaceStore((s) => s.persona);
-  const draft = useCommunityWorkspaceStore((s) => s.drafts[channel.id] ?? "");
+  const draftKey = threadRootId ?? channel.id;
+  const draft = useCommunityWorkspaceStore(
+    (s) =>
+      (threadRootId
+        ? s.threadDrafts[threadRootId]
+        : s.drafts[channel.id]) ?? "",
+  );
   const setDraft = useCommunityWorkspaceStore((s) => s.setDraft);
-  const canSend = canSendInChannel(persona, channel);
+  const setThreadDraft = useCommunityWorkspaceStore((s) => s.setThreadDraft);
+  const sendMessage = useCommunityWorkspaceStore((s) => s.sendMessage);
+  const replyTargetId = useCommunityWorkspaceStore((s) => s.replyTargetId);
+  const setReplyTargetId = useCommunityWorkspaceStore((s) => s.setReplyTargetId);
+  const editTargetId = useCommunityWorkspaceStore((s) => s.editTargetId);
+  const setEditTargetId = useCommunityWorkspaceStore((s) => s.setEditTargetId);
+  const editMessage = useCommunityWorkspaceStore((s) => s.editMessage);
+  const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
+  const attachmentDrafts = useCommunityWorkspaceStore(
+    (s) => s.attachmentDrafts[channel.id] ?? [],
+  );
+  const addAttachmentDraft = useCommunityWorkspaceStore((s) => s.addAttachmentDraft);
+  const removeAttachmentDraft = useCommunityWorkspaceStore(
+    (s) => s.removeAttachmentDraft,
+  );
+  const lastNotice = useCommunityWorkspaceStore((s) => s.lastNotice);
+
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [mentionOpen, setMentionOpen] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const bundle = ensureBundle(communityId);
+  const canSend = threadRootId
+    ? hasCapability(persona, "SEND_IN_THREADS") && channel.state !== "ARCHIVED"
+    : canSendInChannel(persona, channel);
   const isAnnounce = channel.channelType === "ANNOUNCEMENT";
   const canAttach = canAttachFiles(persona) && canSend;
+  const entitlement = bundle.entitlement;
+  const maxChars = entitlement?.maxBodyChars ?? 4000;
+
+  const editing = editTargetId
+    ? bundle.messages.find((m) => m.id === editTargetId)
+    : undefined;
+  const replyTo =
+    replyTargetId && !threadRootId
+      ? bundle.messages.find((m) => m.id === replyTargetId)
+      : undefined;
+
+  function updateDraft(text: string) {
+    if (threadRootId) setThreadDraft(threadRootId, text);
+    else setDraft(channel.id, text);
+    setMentionOpen(text.endsWith("@") || /(?:^|\s)@[\w]*$/.test(text));
+  }
+
+  function onSend() {
+    if (editing) {
+      const res = editMessage(
+        communityId,
+        editing.id,
+        draft,
+        editing.version ?? 1,
+      );
+      if (res.ok) updateDraft("");
+      return;
+    }
+    if (!canSend || (!draft.trim() && attachmentDrafts.length === 0)) return;
+    const res = sendMessage(communityId, channel.id, draft, {
+      replyToId: replyTargetId,
+      threadRootId: threadRootId ?? null,
+    });
+    if (res.ok && threadRootId) setThreadDraft(threadRootId, "");
+  }
+
+  function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      onSend();
+    }
+  }
+
+  function onFiles(files: FileList | null) {
+    if (!files || !canAttach) return;
+    for (const file of Array.from(files)) {
+      const objectUrl = URL.createObjectURL(file);
+      const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const draftAtt: AttachmentDraft = {
+        id,
+        fileName: file.name,
+        mime: file.type || "application/octet-stream",
+        sizeBytes: file.size,
+        objectUrl,
+        progress: 0,
+        scanState: "PENDING",
+      };
+      const res = addAttachmentDraft(communityId, channel.id, draftAtt);
+      if (!res.ok) {
+        URL.revokeObjectURL(objectUrl);
+        continue;
+      }
+      // Simulated upload + scan — user-triggered, labeled in tray.
+      window.setTimeout(() => {
+        useCommunityWorkspaceStore.setState((s) => {
+          const list = s.attachmentDrafts[channel.id] ?? [];
+          return {
+            attachmentDrafts: {
+              ...s.attachmentDrafts,
+              [channel.id]: list.map((d) =>
+                d.id === id ? { ...d, progress: 55 } : d,
+              ),
+            },
+          };
+        });
+      }, 280);
+      window.setTimeout(() => {
+        useCommunityWorkspaceStore.setState((s) => {
+          const list = s.attachmentDrafts[channel.id] ?? [];
+          return {
+            attachmentDrafts: {
+              ...s.attachmentDrafts,
+              [channel.id]: list.map((d) =>
+                d.id === id
+                  ? { ...d, progress: 100, scanState: "CLEAN" as const }
+                  : d,
+              ),
+            },
+          };
+        });
+      }, 700);
+    }
+  }
+
+  function markDraftQuarantine(draftId: string) {
+    useCommunityWorkspaceStore.setState((s) => {
+      const list = s.attachmentDrafts[channel.id] ?? [];
+      return {
+        attachmentDrafts: {
+          ...s.attachmentDrafts,
+          [channel.id]: list.map((d) =>
+            d.id === draftId
+              ? { ...d, scanState: "QUARANTINED" as const, progress: 100 }
+              : d,
+          ),
+        },
+        lastNotice: "Attachment marked QUARANTINED (SIMULATED scan).",
+      };
+    });
+  }
+
+  const members = bundle.members.slice(0, 8);
 
   return (
     <footer className="shrink-0 border-t border-glitch-border/70 bg-glitch-bg/90 px-3 py-3 backdrop-blur sm:px-5">
-      {isAnnounce && !canPublishAnnouncement(persona) ? (
+      {isAnnounce && !canPublishAnnouncement(persona) && !threadRootId ? (
         <p className="mb-2 text-xs text-glitch-muted">
           Announcement publishing requires MANAGE_MESSAGES.
         </p>
       ) : null}
-      <div className="rounded-2xl border border-glitch-border/80 bg-glitch-surface/35 focus-within:border-glitch-accent/40">
-        <label className="sr-only" htmlFor={`composer-${channel.id}`}>
+      {channel.slowmodeSeconds > 0 && canSend ? (
+        <p className="mb-2 text-xs text-glitch-muted">
+          Slowmode preview: {channel.slowmodeSeconds}s between sends (not
+          enforced remotely).
+        </p>
+      ) : null}
+
+      {replyTo ? (
+        <div className="mb-2 flex items-center gap-2 rounded-lg border border-glitch-border/60 bg-glitch-surface/30 px-3 py-2 text-xs">
+          <span className="text-glitch-muted">Replying to</span>
+          <span className="truncate text-glitch-text">{replyTo.body.slice(0, 80)}</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="ml-auto h-6 w-6 p-0"
+            aria-label="Cancel reply"
+            onClick={() => setReplyTargetId(null)}
+          >
+            <X className="size-3.5" />
+          </Button>
+        </div>
+      ) : null}
+
+      {editing ? (
+        <div className="mb-2 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs">
+          <span className="text-amber-100/90">Editing message</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="ml-auto h-6 w-6 p-0"
+            aria-label="Cancel edit"
+            onClick={() => {
+              setEditTargetId(null);
+              updateDraft("");
+            }}
+          >
+            <X className="size-3.5" />
+          </Button>
+        </div>
+      ) : null}
+
+      {attachmentDrafts.length > 0 ? (
+        <ul className="mb-2 flex flex-wrap gap-2">
+          {attachmentDrafts.map((a) => (
+            <li
+              key={a.id}
+              className="flex flex-col gap-1 rounded-lg border border-glitch-border/60 bg-glitch-surface/40 px-2 py-1.5 text-xs text-glitch-muted"
+            >
+              <div className="flex items-center gap-2">
+                <span className="max-w-[10rem] truncate">{a.fileName}</span>
+                <span className="text-[10px]">
+                  {a.progress < 100
+                    ? `${a.progress}%`
+                    : a.scanState === "QUARANTINED"
+                      ? "SIMULATED · quarantine"
+                      : a.scanState}
+                </span>
+                {a.progress >= 100 && a.scanState === "CLEAN" ? (
+                  <button
+                    type="button"
+                    className="text-[10px] text-amber-200/90 underline"
+                    onClick={() => markDraftQuarantine(a.id)}
+                  >
+                    Simulate quarantine
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="ml-auto text-glitch-muted hover:text-glitch-text"
+                  aria-label={`Remove ${a.fileName}`}
+                  onClick={() => removeAttachmentDraft(channel.id, a.id)}
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+              {a.progress < 100 ? (
+                <span
+                  className="h-1 overflow-hidden rounded-full bg-glitch-border/60"
+                  aria-hidden
+                >
+                  <span
+                    className="block h-full bg-glitch-accent transition-[width]"
+                    style={{ width: `${a.progress}%` }}
+                  />
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      <div
+        className={cn(
+          "rounded-2xl border border-glitch-border/80 bg-glitch-surface/35 focus-within:border-glitch-accent/40",
+          !canSend && "opacity-70",
+        )}
+        onDragOver={(e) => {
+          if (!canAttach) return;
+          e.preventDefault();
+        }}
+        onDrop={(e) => {
+          if (!canAttach) return;
+          e.preventDefault();
+          onFiles(e.dataTransfer.files);
+        }}
+      >
+        <label className="sr-only" htmlFor={`composer-${draftKey}`}>
           Message draft
         </label>
         <textarea
-          id={`composer-${channel.id}`}
+          id={`composer-${draftKey}`}
           rows={2}
-          disabled={!canSend}
+          disabled={!canSend && !editing}
           value={draft}
-          onChange={(e) => setDraft(channel.id, e.target.value)}
+          maxLength={maxChars}
+          onChange={(e) => updateDraft(e.target.value)}
+          onKeyDown={onKeyDown}
           placeholder={
-            canSend
-              ? `Message #${channel.name}`
+            canSend || editing
+              ? threadRootId
+                ? "Reply in thread…"
+                : `Message #${channel.name}`
               : channel.state === "ARCHIVED"
                 ? "Archived — read only"
                 : "You cannot send in this channel"
           }
           className="min-h-[2.75rem] w-full resize-none bg-transparent px-3.5 pt-3 text-[15px] text-glitch-text placeholder:text-glitch-muted focus:outline-none disabled:opacity-50"
         />
+
+        {mentionOpen && canSend ? (
+          <ul className="mx-2 mb-1 max-h-36 overflow-y-auto rounded-lg border border-glitch-border/60 bg-glitch-bg py-1 text-sm">
+            {canMentionEveryone(persona) ? (
+              <li>
+                <button
+                  type="button"
+                  className="w-full px-3 py-1.5 text-left hover:bg-glitch-surface/50"
+                  onClick={() => {
+                    updateDraft(draft.replace(/@[\w]*$/, "@everyone "));
+                    setMentionOpen(false);
+                  }}
+                >
+                  @everyone
+                </button>
+              </li>
+            ) : null}
+            {members.map((m) => (
+              <li key={m.id}>
+                <button
+                  type="button"
+                  className="w-full px-3 py-1.5 text-left hover:bg-glitch-surface/50"
+                  onClick={() => {
+                    updateDraft(
+                      draft.replace(/@[\w]*$/, `@${m.handle} `),
+                    );
+                    setMentionOpen(false);
+                  }}
+                >
+                  @{m.handle}{" "}
+                  <span className="text-glitch-muted">{m.displayName}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+
+        {emojiOpen ? (
+          <div className="mx-2 mb-1 flex flex-wrap gap-1 rounded-lg border border-glitch-border/60 bg-glitch-bg p-2">
+            {EMOJI_QUICK.map((em) => (
+              <button
+                key={em}
+                type="button"
+                className="rounded px-1.5 text-lg hover:bg-glitch-surface/50"
+                onClick={() => {
+                  updateDraft(draft + em);
+                  setEmojiOpen(false);
+                }}
+              >
+                {em}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
         <div className="flex items-center gap-1 px-2 pb-2">
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              onFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
           <Button
             type="button"
             variant="ghost"
@@ -58,6 +393,7 @@ export function MessageComposer({ channel }: { channel: ChannelNode }) {
                 ? "Attach — local preview only"
                 : "ATTACH_FILES not available"
             }
+            onClick={() => fileRef.current?.click()}
           >
             <Paperclip className="size-4" />
           </Button>
@@ -66,28 +402,41 @@ export function MessageComposer({ channel }: { channel: ChannelNode }) {
             variant="ghost"
             size="sm"
             className="h-8 w-8 p-0 text-glitch-muted"
-            disabled={!canSend}
+            disabled={!canSend && !editing}
             aria-label="Emoji"
-            title="Emoji — local preview only"
+            title="Emoji — local preview"
+            onClick={() => setEmojiOpen((o) => !o)}
           >
             <Smile className="size-4" />
           </Button>
           <span className="ml-auto mr-2 text-[10px] text-glitch-muted">
-            Draft only
+            {draft.length}/{maxChars} · Local preview
           </span>
           <Button
             type="button"
             size="sm"
-            disabled={!canSend || !draft.trim()}
+            disabled={
+              (!canSend && !editing) ||
+              (!draft.trim() && attachmentDrafts.length === 0)
+            }
             className="h-8 gap-1 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90"
-            onClick={() => setDraft(channel.id, "")}
-            title="Clears local draft — not published"
+            onClick={onSend}
+            title="Updates local fixture only — not Messaging Service"
           >
             <SendHorizontal className="size-3.5" aria-hidden />
-            Send
+            {editing ? "Save" : "Send"}
           </Button>
         </div>
       </div>
+      {lastNotice ? (
+        <p className="mt-1.5 text-[10px] text-glitch-muted" role="status">
+          {lastNotice}
+        </p>
+      ) : null}
     </footer>
   );
+}
+
+function canMentionEveryone(persona: WorkspacePersonaKind) {
+  return hasCapability(persona, "MENTION_EVERYONE");
 }

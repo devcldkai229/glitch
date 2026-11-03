@@ -5,6 +5,7 @@ import { MessageAttachments } from "@/components/community/workspace/message-att
 import { MessageHoverActions } from "@/components/community/workspace/message-hover-actions";
 import { MessageReactions } from "@/components/community/workspace/message-reactions";
 import { RichMessageContent } from "@/components/community/workspace/rich-message-content";
+import { Button } from "@/components/ui/button";
 import type {
   CommunityWorkspaceBundle,
   SampleMessage,
@@ -26,8 +27,17 @@ export function MessageGroup({
   announcement?: boolean;
 }) {
   const setThread = useCommunityWorkspaceStore((s) => s.setOpenThreadId);
+  const openThreadOnMessage = useCommunityWorkspaceStore(
+    (s) => s.openThreadOnMessage,
+  );
+  const retrySend = useCommunityWorkspaceStore((s) => s.retrySend);
+  const highlightMessageId = useCommunityWorkspaceStore(
+    (s) => s.highlightMessageId,
+  );
   const author = memberById(bundle, message.authorId);
   const participants = threadParticipantMarks(bundle, message);
+  const deleted = message.status === "DELETED";
+  const highlighted = highlightMessageId === message.id;
 
   return (
     <article
@@ -38,13 +48,17 @@ export function MessageGroup({
           "rounded-2xl border border-glitch-border/50 bg-glitch-surface/20 px-4 py-4 hover:bg-glitch-surface/30",
         message.pinned && announcement && "ring-1 ring-glitch-accent/35",
         !showHeader && !announcement && "pl-[3.25rem]",
+        highlighted && "ring-1 ring-glitch-accent/50 bg-glitch-accent/5",
+        message.sendState === "FAILED" && "opacity-80",
       )}
     >
-      <MessageHoverActions
-        communityId={bundle.communityId}
-        messageId={message.id}
-        hasThread={Boolean(message.threadReplyCount)}
-      />
+      {!deleted ? (
+        <MessageHoverActions
+          communityId={bundle.communityId}
+          message={message}
+          hasThread={Boolean(message.threadReplyCount)}
+        />
+      ) : null}
       <div className={cn("flex items-start gap-3", announcement && "gap-4")}>
         {showHeader || announcement ? (
           <span
@@ -79,27 +93,77 @@ export function MessageGroup({
               >
                 {formatMessageTime(message.createdAt)}
               </time>
+              {message.editedAt && !deleted ? (
+                <span className="text-[10px] text-glitch-muted">(edited)</span>
+              ) : null}
               {message.pinned ? (
                 <StatusBadge tone="accent">Pinned</StatusBadge>
+              ) : null}
+              {message.sendState === "PENDING" ? (
+                <StatusBadge>Pending</StatusBadge>
+              ) : null}
+              {message.sendState === "FAILED" ? (
+                <StatusBadge tone="danger">Failed</StatusBadge>
+              ) : null}
+              {message.sendState === "LOCAL" &&
+              message.clientMessageId?.startsWith("cli-") ? (
+                <span className="text-[10px] text-glitch-muted">Local preview</span>
               ) : null}
             </div>
           ) : null}
 
-          <RichMessageContent message={message} announcement={announcement} />
-          <MessageAttachments
-            attachments={message.attachments}
-            large={announcement}
-          />
-          <MessageReactions
-            communityId={bundle.communityId}
-            messageId={message.id}
-            reactions={message.reactions}
-          />
+          {message.replyTo ? (
+            <button
+              type="button"
+              className="mb-1 w-full rounded-md border-l-2 border-glitch-accent/50 bg-glitch-surface/25 px-2 py-1 text-left text-xs text-glitch-muted"
+              onClick={() =>
+                useCommunityWorkspaceStore.getState().jumpToMessage(message.replyTo!.id)
+              }
+            >
+              <span className="font-medium text-glitch-text/80">Reply</span>
+              {" · "}
+              {message.replyTo.excerpt || "Original message"}
+            </button>
+          ) : null}
+
+          {deleted ? (
+            <p className="mt-0.5 italic text-sm text-glitch-muted">
+              Message deleted
+            </p>
+          ) : (
+            <>
+              <RichMessageContent message={message} announcement={announcement} />
+              <MessageAttachments
+                attachments={message.attachments}
+                large={announcement}
+              />
+              <MessageReactions
+                communityId={bundle.communityId}
+                messageId={message.id}
+                reactions={message.reactions}
+              />
+            </>
+          )}
+
+          {message.sendState === "FAILED" ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="mt-2 h-7 text-xs"
+              onClick={() => retrySend(bundle.communityId, message.id)}
+            >
+              Retry send
+            </Button>
+          ) : null}
 
           {message.threadReplyCount ? (
             <button
               type="button"
-              onClick={() => setThread(message.id)}
+              onClick={() => {
+                openThreadOnMessage(bundle.communityId, message.id);
+                setThread(message.id);
+              }}
               className="mt-2 inline-flex items-center gap-2 rounded-lg px-1.5 py-1 text-xs font-medium text-glitch-accent transition hover:bg-glitch-accent/10"
             >
               <span className="flex -space-x-1.5">
@@ -130,9 +194,8 @@ function threadParticipantMarks(
   const replies = bundle.threadReplies.filter(
     (t) => t.parentMessageId === message.id,
   );
-  const ids = [message.authorId, ...replies.map((r) => r.authorId)];
-  const unique = [...new Set(ids)].slice(0, 3);
-  return unique.map(
+  const ids = [...new Set(replies.map((r) => r.authorId))].slice(0, 3);
+  return ids.map(
     (id) => memberById(bundle, id)?.lettermark ?? "?",
   );
 }

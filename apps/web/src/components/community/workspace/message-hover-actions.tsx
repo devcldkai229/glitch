@@ -1,41 +1,84 @@
 "use client";
 
-import { MessageSquare, MoreHorizontal, Smile } from "lucide-react";
+import {
+  Copy,
+  History,
+  Link2,
+  MessageSquare,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  Smile,
+  Trash2,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { canAddReactions } from "@/lib/community/permissions";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import type { SampleMessage } from "@/data/community/types";
+import {
+  canAddReactions,
+  hasCapability,
+} from "@/lib/community/permissions";
+import { actorMemberId } from "@/lib/community/messaging-mutations";
 import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useShell } from "@/components/app-shell/shell-context";
 
 export function MessageHoverActions({
   communityId,
-  messageId,
+  message,
   hasThread,
 }: {
   communityId: string;
-  messageId: string;
+  message: SampleMessage;
   hasThread?: boolean;
 }) {
   const persona = useCommunityWorkspaceStore((s) => s.persona);
   const toggle = useCommunityWorkspaceStore((s) => s.toggleReaction);
   const setThread = useCommunityWorkspaceStore((s) => s.setOpenThreadId);
+  const openThreadOnMessage = useCommunityWorkspaceStore(
+    (s) => s.openThreadOnMessage,
+  );
+  const setReplyTargetId = useCommunityWorkspaceStore((s) => s.setReplyTargetId);
+  const setEditTargetId = useCommunityWorkspaceStore((s) => s.setEditTargetId);
+  const setDraft = useCommunityWorkspaceStore((s) => s.setDraft);
+  const deleteMessage = useCommunityWorkspaceStore((s) => s.deleteMessage);
+  const pinMessage = useCommunityWorkspaceStore((s) => s.pinMessage);
+  const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
+  const setRevisionsMessageId = useCommunityWorkspaceStore(
+    (s) => s.setRevisionsMessageId,
+  );
+  const { showNotice } = useShell();
+
   const canReact = canAddReactions(persona);
+  const canManage = hasCapability(persona, "MANAGE_MESSAGES");
+  const bundle = ensureBundle(communityId);
+  const isOwn = message.authorId === actorMemberId(bundle, persona);
+  const deleted = message.status === "DELETED";
+  const hasRevisions = (message.revisions?.length ?? 0) > 0;
 
   return (
     <div
       className={cn(
         "absolute -top-3 right-2 z-10 flex items-center gap-0.5 rounded-lg border border-glitch-border/80 bg-glitch-bg/95 p-0.5 opacity-0 shadow-lg backdrop-blur",
         "transition group-hover:opacity-100 group-focus-within:opacity-100",
+        "max-sm:opacity-100",
       )}
     >
-      {canReact ? (
+      {canReact && !deleted ? (
         <Button
           type="button"
           variant="ghost"
           size="sm"
           className="h-7 w-7 p-0 text-glitch-muted"
           aria-label="Add reaction"
-          onClick={() => toggle(communityId, messageId, "👍")}
+          onClick={() => toggle(communityId, message.id, "👍")}
         >
           <Smile className="size-3.5" />
         </Button>
@@ -45,8 +88,9 @@ export function MessageHoverActions({
         variant="ghost"
         size="sm"
         className="h-7 w-7 p-0 text-glitch-muted"
-        aria-label={hasThread ? "View thread" : "Reply in thread"}
-        onClick={() => setThread(messageId)}
+        aria-label="Reply"
+        disabled={deleted}
+        onClick={() => setReplyTargetId(message.id)}
       >
         <MessageSquare className="size-3.5" />
       </Button>
@@ -55,12 +99,113 @@ export function MessageHoverActions({
         variant="ghost"
         size="sm"
         className="h-7 w-7 p-0 text-glitch-muted"
-        aria-label="More"
-        disabled
-        title="More actions — Messaging not wired"
+        aria-label={hasThread ? "View thread" : "Open thread"}
+        disabled={deleted}
+        onClick={() => {
+          openThreadOnMessage(communityId, message.id);
+          setThread(message.id);
+        }}
       >
-        <MoreHorizontal className="size-3.5" />
+        <MessageSquare className="size-3.5 opacity-80" />
       </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 p-0 text-glitch-muted"
+              aria-label="More actions"
+            />
+          }
+        >
+          <MoreHorizontal className="size-3.5" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-44">
+          <DropdownMenuItem
+            onClick={() => {
+              void navigator.clipboard.writeText(message.body);
+              showNotice("Copied", "Message text copied (local).");
+            }}
+            disabled={deleted || !message.body}
+          >
+            <Copy className="mr-2 size-3.5" />
+            Copy text
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onClick={() => {
+              const url = `${window.location.pathname}#msg-${message.id}`;
+              void navigator.clipboard.writeText(url);
+              showNotice("Copied", "Message link copied (local).");
+            }}
+          >
+            <Link2 className="mr-2 size-3.5" />
+            Copy link
+          </DropdownMenuItem>
+          {isOwn && !deleted ? (
+            <DropdownMenuItem
+              onClick={() => {
+                setEditTargetId(message.id);
+                setDraft(message.channelId, message.body);
+              }}
+            >
+              <Pencil className="mr-2 size-3.5" />
+              Edit
+            </DropdownMenuItem>
+          ) : null}
+          {(isOwn || canManage) && !deleted ? (
+            <DropdownMenuItem
+              className="text-red-300"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "Delete this message? It becomes a tombstone in the timeline (local preview).",
+                  )
+                ) {
+                  deleteMessage(communityId, message.id);
+                }
+              }}
+            >
+              <Trash2 className="mr-2 size-3.5" />
+              Delete
+            </DropdownMenuItem>
+          ) : null}
+          {canManage ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={() =>
+                  pinMessage(communityId, message.id, !message.pinned)
+                }
+                disabled={deleted}
+              >
+                <Pin className="mr-2 size-3.5" />
+                {message.pinned ? "Unpin" : "Pin"}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setRevisionsMessageId(message.id)}
+                disabled={!hasRevisions && !deleted}
+                title={
+                  hasRevisions || deleted
+                    ? "Local revision history"
+                    : "No local revisions yet"
+                }
+              >
+                <History className="mr-2 size-3.5" />
+                View revisions
+              </DropdownMenuItem>
+            </>
+          ) : null}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            disabled
+            title="Report requires moderation integration"
+          >
+            Report (preview only)
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }

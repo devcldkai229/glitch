@@ -33,7 +33,7 @@ Not present: `platform/kubernetes/`, Helm charts, any Python service, any `packa
 | `apps/web` UI (landing, register, verify, login, forgot-password, onboarding, home, profile/settings) | IMPLEMENTED (UI) | `apps/web/src/app/**`, `apps/web/src/components/**` |
 | Web auth: NextAuth Credentials → Identity `/auth/login`; Cognito Hosted UI provider | IMPLEMENTED, Cognito E2E UNVERIFIED in CI | [auth.ts](../../apps/web/src/lib/auth.ts), [password-login route](../../apps/web/src/app/api/auth/password-login/route.ts), [contracts/auth-login.md](../../contracts/auth-login.md) |
 | Web home feed | PARTIAL — fixtures only | [home-app.tsx](../../apps/web/src/app/app/home-app.tsx) imports `@/data/home/home-fixtures` |
-| Web Community CE01–CE04 (discover, workspace, people, admin settings) | PARTIAL — fixture default; live under `NEXT_PUBLIC_COMMUNITY_DATA_SOURCE=live` (Phase 1–2d + guest Traefik GET discover/preview/invite; persona/simulator hidden when live; Cognito step-up on ownership/delete 403). Messaging UI still deferred | `apps/web/src/components/community/**`, `lib/api/community*.ts`, `lib/community/**`, `stores/community-*-store.ts` |
+| Web Community CE01–CE04 (discover, workspace, people, admin settings) | PARTIAL — fixture default; live under `NEXT_PUBLIC_COMMUNITY_DATA_SOURCE=live` (Phase 1–2d + guest Traefik GET discover/preview/invite; persona/simulator hidden when live; Cognito step-up on ownership/delete 403). **Messaging channel viewport = local fixture preview only** (composer/send/threads/pins/reactions/attachments/read cursor; no Messaging HTTP/WS/BFF) | `apps/web/src/components/community/**`, `lib/api/community*.ts`, `lib/community/messaging-*.ts`, `stores/community-*-store.ts` |
 | Web profile/settings data | PARTIAL — `NEXT_PUBLIC_IDENTITY_PROFILE_MODE=live` default in `.env.example`; session accessToken (no mock token); `/app/*` middleware gate; home `/me` overlay; handle availability; public by-handle; Cognito login; sessions list-only | [profile-client.ts](../../apps/web/src/lib/profile/profile-client.ts), [middleware.ts](../../apps/web/src/middleware.ts) |
 | `services/gateway-auth` (:8080) | IMPLEMENTED | ForwardAuth `GET/HEAD /forward-auth`; `AUTH_MODE=fixture\|jwks` ([config.go](../../services/gateway-auth/internal/config/config.go)); unit tests only |
 | `services/identity` (:8081) | IMPLEMENTED | 30+ routes in [mux.go](../../services/identity/internal/adapters/inbound/http/mux.go); 7 migrations; unit + integration tests |
@@ -108,6 +108,18 @@ services/<svc>/
 ```
 
 Identity's application packages import `adapters/outbound/postgres` for `ErrNotFound` (see drift report).
+
+## 5b. Messaging UI local preview (fixture-only handoff)
+
+| Piece | Path |
+|---|---|
+| Route | `apps/web/src/app/app/communities/[idOrSlug]/(space)/channels/[channelId]/` → `ChannelViewport` |
+| Viewport / list / composer / threads / pins | `components/community/workspace/channel-*.tsx`, `message-*.tsx`, `thread-panel.tsx`, `community-context-panel.tsx` |
+| Store mutations | `stores/community-workspace-store.ts` (in-memory; refresh resets) |
+| Pure mutations + DTO stub | `lib/community/messaging-mutations.ts`, `messaging-normalize.ts`, `messaging-mappers.ts` |
+| Fixtures | `data/community/workspace-fixtures.ts` (busy/quiet/private/archived/announce/live shells) |
+
+**Limitations (intentional):** no Messaging Service HTTP, BFF routes, WebSocket, S3, or remote persistence. Unread badges are approximate (`last_seq − last_read_seq`). Live Community hydrate does not replace messaging fixtures. Badge copy: “Local preview” / “SIMULATED CONNECTION”.
 
 ## 6. Where to look before editing
 

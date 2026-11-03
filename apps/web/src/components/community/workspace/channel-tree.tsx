@@ -23,6 +23,11 @@ import {
 import type { ChannelNode, CommunityWorld } from "@/data/community/types";
 import { buildVisibleTree } from "@/lib/community/channel-tree";
 import {
+  approximateUnread,
+  channelLastSeq,
+  unreadBadgeLabel,
+} from "@/lib/community/messaging-normalize";
+import {
   canManageChannels,
   canViewChannel,
   hasPermissionBit,
@@ -50,7 +55,10 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
   const collapsed = useCommunityWorkspaceStore((s) => s.collapsed);
   const toggleCollapsed = useCommunityWorkspaceStore((s) => s.toggleCollapsed);
-  const bundle = ensureBundle(community.id);
+  const bundleFromStore = useCommunityWorkspaceStore(
+    (s) => s.bundles[community.id],
+  );
+  const bundle = bundleFromStore ?? ensureBundle(community.id);
   // Live #33 tree is already ACL-filtered; only drop DELETED + require VIEW_CHANNEL.
   const tree = buildVisibleTree(bundle, (ch) => {
     if (liveBits) {
@@ -91,6 +99,12 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
               {group.channels.map((channel) => {
                 const href = `/app/communities/${community.slug}/channels/${channel.id}`;
                 const active = pathname === href;
+                const lastSeq = channelLastSeq(bundle.messages, channel.id);
+                const lastRead = bundle.lastReadSeq?.[channel.id] ?? lastSeq;
+                const unreadApprox = approximateUnread(lastSeq, lastRead);
+                const unreadLabel = unreadBadgeLabel(unreadApprox);
+                const showUnread =
+                  !active && (channel.unread || unreadApprox > 0);
                 return (
                   <Tooltip key={channel.id}>
                     <TooltipTrigger
@@ -101,7 +115,7 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
                             "group relative flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-glitch-accent",
                             active
                               ? "bg-glitch-accent/10 font-medium text-glitch-text"
-                              : channel.unread
+                              : showUnread
                                 ? "font-medium text-glitch-text hover:bg-glitch-surface/60"
                                 : "text-glitch-muted hover:bg-glitch-surface/60 hover:text-glitch-text",
                             channel.state === "ARCHIVED" && "opacity-60",
@@ -120,11 +134,21 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
                       <span className="min-w-0 flex-1 truncate">
                         {channel.name}
                       </span>
-                      {channel.unread && !active ? (
-                        <span
-                          aria-label="Unread"
-                          className="size-2 shrink-0 rounded-full bg-glitch-accent"
-                        />
+                      {showUnread ? (
+                        unreadLabel ? (
+                          <span
+                            aria-label={`Approx unread ${unreadLabel}`}
+                            className="min-w-4 rounded-full bg-glitch-accent/90 px-1 text-center text-[10px] font-semibold text-glitch-bg"
+                            title="Approximate unread (last_seq − last_read_seq)"
+                          >
+                            {unreadLabel}
+                          </span>
+                        ) : (
+                          <span
+                            aria-label="Unread"
+                            className="size-2 shrink-0 rounded-full bg-glitch-accent"
+                          />
+                        )
                       ) : null}
                     </TooltipTrigger>
                     <TooltipContent side="right">

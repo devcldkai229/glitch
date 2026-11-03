@@ -5,6 +5,7 @@ import {
   Archive,
   Hash,
   Megaphone,
+  MessageSquare,
   Pin,
   Radio,
   Search,
@@ -84,29 +85,39 @@ export function ChannelHeader({
         ) : null}
       </div>
       <div className="flex flex-wrap items-center gap-1">
-        {pinnedCount > 0 ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className={cn(
-              "h-8 gap-1 text-xs text-glitch-muted",
-              contextPanel === "pins" && "bg-glitch-surface text-glitch-text",
-            )}
-            onClick={() => toggle("pins")}
-          >
-            <Pin className="size-3.5" aria-hidden />
-            {pinnedCount}
-          </Button>
-        ) : null}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className={cn(
+            "h-8 gap-1 text-xs text-glitch-muted",
+            contextPanel === "pins" && "bg-glitch-surface text-glitch-text",
+          )}
+          onClick={() => toggle("pins")}
+          title="Pinned messages"
+        >
+          <Pin className="size-3.5" aria-hidden />
+          {pinnedCount > 0 ? pinnedCount : null}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-8 gap-1 text-xs text-glitch-muted"
+          aria-label="Threads"
+          title="Open a message’s thread from the timeline"
+          onClick={() => toggle("channel")}
+        >
+          <MessageSquare className="size-3.5" aria-hidden />
+        </Button>
         <Button
           type="button"
           variant="ghost"
           size="sm"
           className="h-8 w-8 p-0 text-glitch-muted"
-          aria-label="Search (preview)"
+          aria-label="Jump / search (preview)"
           disabled
-          title="Search — not wired in this preview"
+          title="Server search not implemented — use in-channel scroll"
         >
           <Search className="size-3.5" />
         </Button>

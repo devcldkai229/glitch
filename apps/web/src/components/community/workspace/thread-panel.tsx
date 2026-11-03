@@ -1,9 +1,11 @@
 "use client";
 
-import { X } from "lucide-react";
+import { Lock, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { MessageComposer } from "@/components/community/workspace/message-composer";
 import { MessageReactions } from "@/components/community/workspace/message-reactions";
+import { StatusBadge } from "@/components/community/status-badge";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -19,9 +21,12 @@ import {
   memberById,
   threadRepliesFor,
 } from "@/data/community/workspace-fixtures";
+import { findChannel } from "@/lib/community/channel-tree";
 import { formatMessageTime } from "@/lib/community/message-layout";
-import { canSendInThreads } from "@/lib/community/permissions";
-import { cn } from "@/lib/utils";
+import {
+  canSendInThreads,
+  hasCapability,
+} from "@/lib/community/permissions";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 export function ThreadPanel({
@@ -90,16 +95,73 @@ function ThreadBody({
   parent: SampleMessage;
 }) {
   const persona = useCommunityWorkspaceStore((s) => s.persona);
-  const draft = useCommunityWorkspaceStore(
-    (s) => s.threadDrafts[parent.id] ?? "",
+  const patchThreadState = useCommunityWorkspaceStore((s) => s.patchThreadState);
+  const liveBundle = useCommunityWorkspaceStore(
+    (s) => s.bundles[bundle.communityId] ?? bundle,
   );
-  const setDraft = useCommunityWorkspaceStore((s) => s.setThreadDraft);
-  const replies = threadRepliesFor(bundle, parent.id);
-  const author = memberById(bundle, parent.authorId);
+  const replies = threadRepliesFor(liveBundle, parent.id);
+  const author = memberById(liveBundle, parent.authorId);
   const canReply = canSendInThreads(persona);
+  const canManage = hasCapability(persona, "MANAGE_THREADS");
+  const thread = (liveBundle.threads ?? []).find(
+    (t) => t.rootMessageId === parent.id,
+  );
+  const channel = findChannel(liveBundle, parent.channelId, () => true);
+  const locked = thread?.state === "LOCKED" || thread?.state === "ARCHIVED";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-wrap items-center gap-2 border-b border-glitch-border/50 px-3 py-2">
+        {thread ? (
+          <StatusBadge
+            tone={
+              thread.state === "OPEN"
+                ? "ok"
+                : thread.state === "LOCKED"
+                  ? "warn"
+                  : "neutral"
+            }
+          >
+            {thread.state}
+          </StatusBadge>
+        ) : null}
+        {canManage && thread ? (
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1 text-[10px]"
+              onClick={() =>
+                patchThreadState(
+                  liveBundle.communityId,
+                  parent.id,
+                  thread.state === "LOCKED" ? "OPEN" : "LOCKED",
+                )
+              }
+            >
+              <Lock className="size-3" />
+              {thread.state === "LOCKED" ? "Unlock" : "Lock"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 text-[10px]"
+              onClick={() =>
+                patchThreadState(
+                  liveBundle.communityId,
+                  parent.id,
+                  thread.state === "ARCHIVED" ? "OPEN" : "ARCHIVED",
+                )
+              }
+            >
+              {thread.state === "ARCHIVED" ? "Reopen" : "Archive"}
+            </Button>
+          </>
+        ) : null}
+      </div>
+
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div className="rounded-xl border border-glitch-border/50 bg-glitch-surface/25 p-3">
           <div className="flex items-baseline gap-2">
@@ -111,13 +173,15 @@ function ThreadBody({
             </time>
           </div>
           <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-glitch-text/90">
-            {parent.body}
+            {parent.status === "DELETED" ? "Message deleted" : parent.body}
           </p>
-          <MessageReactions
-            communityId={bundle.communityId}
-            messageId={parent.id}
-            reactions={parent.reactions}
-          />
+          {parent.status !== "DELETED" ? (
+            <MessageReactions
+              communityId={liveBundle.communityId}
+              messageId={parent.id}
+              reactions={parent.reactions}
+            />
+          ) : null}
         </div>
 
         <p className="text-[11px] font-medium uppercase tracking-wide text-glitch-muted">
@@ -125,7 +189,7 @@ function ThreadBody({
         </p>
 
         {replies.map((r) => {
-          const a = memberById(bundle, r.authorId);
+          const a = memberById(liveBundle, r.authorId);
           return (
             <div key={r.id} className="flex gap-2.5">
               <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-glitch-surface text-[10px] font-semibold text-glitch-text">
@@ -143,39 +207,25 @@ function ThreadBody({
                 <p className="mt-0.5 text-sm leading-relaxed text-glitch-text/90">
                   {r.body}
                 </p>
-                {r.reactions.length > 0 ? (
-                  <div className="mt-1 flex gap-1">
-                    {r.reactions.map((rx) => (
-                      <span
-                        key={rx.emoji}
-                        className="rounded-full border border-glitch-border/60 px-1.5 py-0.5 text-[11px] text-glitch-muted"
-                      >
-                        {rx.emoji} {rx.count}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
               </div>
             </div>
           );
         })}
       </div>
 
-      <div className="border-t border-glitch-border/70 p-3">
-        <textarea
-          rows={2}
-          disabled={!canReply}
-          value={draft}
-          onChange={(e) => setDraft(parent.id, e.target.value)}
-          placeholder={
-            canReply ? "Reply in thread (draft only)" : "Cannot reply"
-          }
-          className={cn(
-            "w-full resize-none rounded-xl border border-glitch-border bg-glitch-surface/40 px-3 py-2 text-sm text-glitch-text placeholder:text-glitch-muted disabled:opacity-50",
-          )}
+      {channel && canReply && !locked ? (
+        <MessageComposer
+          channel={channel}
+          communityId={liveBundle.communityId}
+          threadRootId={parent.id}
         />
-        <p className="mt-1 text-[10px] text-glitch-muted">Draft only — not published.</p>
-      </div>
+      ) : (
+        <p className="border-t border-glitch-border/70 px-3 py-3 text-xs text-glitch-muted">
+          {locked
+            ? "Thread is locked or archived — replies disabled (local)."
+            : "Cannot reply in this thread."}
+        </p>
+      )}
     </div>
   );
 }
