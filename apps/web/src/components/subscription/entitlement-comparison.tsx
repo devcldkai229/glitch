@@ -17,7 +17,7 @@ const LABELS: Partial<Record<FeatureKey, string>> = {
 function fmt(key: FeatureKey, limit: number | null, availability: string) {
   if (availability === "PLANNED") return "Planned";
   if (limit === null) return "—";
-  if (key.includes("mb")) return formatStorageMb(limit);
+  if (key.includes("_mb") || key.endsWith(".mb")) return formatStorageMb(limit);
   return formatQuota(limit);
 }
 

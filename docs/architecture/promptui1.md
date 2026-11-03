@@ -1,84 +1,618 @@
-GLITCH — EXPERIENCE 04 / MESSAGING, THREADS & CONTENT INTERACTION
-Full Cursor implementation prompt • UI-only with typed local fixtures • 03 Nov 2026
-Act as a Principal Product Designer, Senior Next.js/React Engineer, Interaction Architect, and Accessibility Specialist. IMPLEMENT a COMPLETE and visually exceptional GLITCH Messaging frontend experience. This is a continuation of GLITCH's existing Community Workspace and Identity-powered shell, NOT a new app and NOT a Discord skin.
-0. Mandatory repository and specification audit BEFORE making edits
-Read the actual repository and relevant current documents, in this priority:
-1. messaging-api-plan.md (PROPOSED, 2026-11-02): §§0–3, §§5.1–5.6, §6; exact DTO, permissions, pagination, tombstones, threads, statuses, attachments.
-2. community-api-plan.md: community/channel tree, permission bit constants, channel types TEXT/ANNOUNCEMENT/LIVE, role-aware UI.
-3. nextjs-bff.md: existing Next.js App Router architecture. This project is UI-only today: DO NOT implement its network integration yet.
-4. GLITCH Features/FR/NFR: FR-018, FR-021–034, FR-047–049; database Master Entity Dictionary §03 Messaging; updated ADRs.
-5. Current app shell, community fixture provider, community overview/channel UI, routes, typography/tokens, icons, and Identity profile implementation. Check which features already exist. Extend them; never wholesale replace or duplicate them.
-6. Find and read installed make-ui-not-ai (or closest genuinely installed design skill); report the actual skill used, not an invented one.
-Before coding, write a short implementation map: existing routes/components, proposed extension points, UI-state inventory, and design direction. Resolve route conflicts by preserving established real routes; routes listed below are recommendations, not authority over actual repo.
-1. Hard boundary / architecture
-FRONTEND + deterministic, typed local fixture state ONLY. NO fetch, axios, network clients, BFF Route Handlers, MSW, fake HTTP, real WebSocket, S3 upload, backend/database migration, Terraform, Cognito, new authentication flows, production subscription usage, or modified server permissions. DO NOT accidentally replace an already working real Identity User Profile.
-- Preserve existing global GLITCH rail, community-specific channel sidebar, community header, member panels, and home/discover navigation.
-- Reuse current preview persona and community fixtures; one coherent fixture store across list/thread/reaction/pin/read states.
-- Model future API DTO and presentation view-model separately; use an explicit future mapper interface, not real API code. Do not claim messages are delivered/stored remotely.
-- Use locally generated stable IDs, deterministically seeded timestamps/avatars, persistent-in-navigation in-memory state. Page refresh resets the demo; clear non-production preview disclosure.
-- Exact API plan is PROPOSED; do not mistake it for deployed contracts. Add NO new Go/SQL fields, enums or domain services.
-2. Art direction: "Conversations worth staying for"
-The visual goal: a place where serious community discussions feel alive, beautifully readable, and personal. Premium dark graphite shell, restrained GLITCH electric-blue/periwinkle navigation accent, community-specific visual identity, warm off-white text, refined type rhythm, soft boundary lines, human avatars, beautiful attached photography. Richer than a generic chat UI, but quieter and more efficient than an experimental landing page.
-- Main channel viewport must feel wide and balanced. Compact content density with breathable message groups, compelling pinned announcements, selective image/media previews, coherent timestamps, lightweight typography hierarchy. Never fill blank areas with decorative KPI cards.
-- Make the composer a signature interaction: calm and precise, distinct focus, excellent keyboard behavior; not a huge glowing glass input.
-- Interaction primitives: shadcn Resizable, ScrollArea, Sidebar, Sheet, Dialog, Drawer, Popover, ContextMenu, Command, Tooltip, Avatar, Tabs, Skeleton, AlertDialog, Textarea.
-- Explore Aceternity Animated Tabs, Link Preview, Expandable Cards, File Upload, subtle Card Spotlight only where it truly improves UX (media/feature preview). Do NOT use animated beams/particles, constant 3D tilt, parallax, or massive glassmorphism inside daily chat.
-- Reuse established icon set, components, app CSS variables, spacing scale and motion. Do not copy screenshots or clone Discord layout pixel-for-pixel.
-3. Required experience / route inventory — COMPLETE all, in existing Community workspace
-A. Channel conversation • existing /communities/[idOrSlug]/channels/[channelId]
-- Rich channel header: icon by type, title, topic, scoped controls for Search/jump-to-message, Pinned, Threads, channel info and member context. Respond to permission and archived/read-only states.
-- Main message timeline grouped thoughtfully by day/author, with readable author avatar/name, timestamps, message kind, edited/deleted indicators, links rendered safely, reply preview, compact reaction chips, attachment thumbnails, context hover toolbar.
-- Timeline virtual layout may be unnecessary for demo; still avoid re-rendering whole channel on small reactions. Preserve scroll on edit/react/thread drawer; scroll anchoring when older messages are prepended.
-- Channel history: initial page, load older (before_seq), jump to message (around_seq), deep-link highlight, unread divider, back-to-latest, empty channel, unavailable channel, permissions denied.
-- One-to-many avatar hydration in future uses Identity ResolveBatch, but local fixture records are already resolved. Do not create request waterfalls.
-B. Composer: text + rich interaction
-- Multiline Textarea, Enter send / Shift+Enter new line (configurable if existing convention), keyboard focus, disabled states, 4,000-character display/limit, markdown-safe preview, mention autocomplete for user/role and @everyone when allowed, emoji selection, attachment draft tray, reply-to bar, edit mode, cancellation and confirmation.
-- On 'send' update local in-memory demo only; mark LOCAL PREVIEW (subtle and clear) rather than delivered-to-server. Show optimistic local pending/failed/retry scenarios as a demo simulation, with stable client_message_id across retry; no fake real network activity.
-- Slowmode and muted restrictions preview with explanatory copy. ANNOUNCEMENT channels are author/restricted posting areas; only authorized persona sees composer. Archived/read-only channels show no active composer.
-- Draft preservation per channel during navigation in local state; copy feedback and keyboard behavior correct.
-C. Message context actions
-- React/unreact, Reply, Open thread, Copy link, Copy text, Edit own message, Delete own message, Pin/unpin (privileged), View edit history (moderator), and Report (only if linked moderation feature exists; otherwise clearly nonfunctional preview).
-- Confirm destructive action. Delete is TOMBSTONE: replace body with Message deleted, retain the item position and channel sequence. Editing increments local version and content_revision; demonstrate version conflict locally without claiming backend 409.
-- Reaction chip count and me state stay consistent with reactions drawer; no duplicate count on double click; 20 emoji keys max if modeling exact documented cap.
-D. Threads • side panel / responsive mobile drawer
-- Open from root message, list channel threads, thread root context, reply_count, last reply, open/locked/archived visual states, local reply composer, lock/archive/reopen controls for authorized persona, and thread state feedback.
-- Thread replies share parent's channel_seq in the API plan, but MAIN timeline excludes thread replies. Keep fixture model consistent: sequence ordering and gap backfill must recognize both root messages and replies. Don't invent a separate unrelated sequence domain.
-- Thread sidebar preferred desktop; mobile use full-screen Sheet/Drawer. Deep links from reply preview/pinned/search (search backend NOT implemented).
-E. Pins and message details
-- Pinned messages as a compact drawer/panel, not giant hero cards; source author, excerpt/media, pinning actor/time when sample supports, jump-to-source, unpin permission.
-- Around-message navigation and focused highlight; revisions viewer shown only to allowed moderator persona. Revisions respect deleted-content redaction.
-F. Attachments and media
-- Local-only drag-drop / file picker preview with filename, MIME, file size, progress simulation (never S3), validation and remove; max 10 attachments/message; size cap shown from a fixture entitlement (e.g., community attachment limit, not invented backend call).
-- Photo viewer/lightbox with aspect ratio, keyboard escape, next/prev, accessible alt; link cards and file rows. Use curated local assets, no broken remote images.
-- Simulate INITIATED → UPLOADED → PENDING → CLEAN and QUARANTINED/FAILED only in dedicated demo controls if needed. Label scanner simulation; DO NOT call it actual AV detection or let unauthorized personas see non-clean assets.
-G. Read state, unread and channel navigation integration
-- Unread badges and last read position in the existing channel tree; local last_read_seq monotonic, navigational read state consistent between channel viewport, sidebar, and Home/Community preview if those fixtures share provider.
-- Unread count is APPROXIMATE (last_seq – last_read_seq may include thread replies/tombstones), badge 99+; mention count is separate Notification domain, never infer it as exact from unread.
-- Command-based switcher, keyboard navigation, channel collapse and mobile Sheet must continue working.
-H. Failure/edge-case view states
-- No messages, loading-like skeleton, no access to a private channel (do not display its name), archived channel, muted member, slowmode, banned/restricted persona, deleted root, edited/version conflict, failed local send/retry, attachment too large, quarantined media, message removed while deep-linking.
-- A local "connection preview" toggle may demonstrate reconnect, gap and backfill behavior without any WebSocket; label SIMULATED CONNECTION. Do not display false live presence or pretend remote participants are typing.
-- TEXT is the full scope. ANNOUNCEMENT gets distinctive author/content treatment with restricted posting. LIVE retains only the existing Community/Media placeholder; do not invent functioning streaming.
-4. Sample domain shape and exact alignment
-Read real schemas before choosing TS types. Representation guidelines (do not create SQL):
-- messages: id, community_id, channel_id, channel_seq (UI DTO seq), author_user_id (UI author_id), client_message_id, body_text, body_format, reply_to_message_id, thread_root_message_id, kind, status, content_revision, edited_at, deleted_at, moderation_state, created_at, version.
-- threads: id, channel_id, root_message_id, name, state, reply_count, last_reply_seq.
-- message_reactions, message_reaction_counts, message_attachments / uploaded_assets, message_pins, read_cursors.
-- Server response DTO documented in plan: {id, channel_id, seq, author_id, kind, body|null, format, reply_to, thread, attachments, reactions:[{emoji,count,me}], edited_at, deleted, pinned, created_at, version}. UI fixtures can be richer but map clearly to these concepts.
-- Permission vocabulary: VIEW_CHANNEL, READ_HISTORY, SEND_MESSAGES, SEND_IN_THREADS, CREATE_THREADS, ADD_REACTIONS, ATTACH_FILES, MENTION_EVERYONE, MANAGE_MESSAGES, MANAGE_THREADS.
-- Cross-context user_id and channel_id logical references; Community owns ACL, Messaging owns persisted message order, Realtime only transports updates. Never treat UI permission flags as production authorization.
-Provide 4–6 distinct community/channel story environments with realistic, consistent message samples (not lorem ipsum): e.g., Workshop engineering discussion, Pixel Arcade playtest announcement, Model Lab benchmark thread, Design Commons visual critique. Each community gets its own palette and imagery. Seed 1–2 busy channels, a quiet channel, a new channel, a private channel inaccessible to a restricted preview persona, and an archived channel. Avoid fake production stats.
-5. Interactions and data architecture
-- Introduce small, strongly typed fixture selectors/reducers in a feature-local CommunityMessagingPreviewProvider ONLY if existing shared Community provider cannot be extended. Prefer one source of truth, with stable IDs and foreign references.
-- Every local action must affect all relevant surfaces coherently: edit/delete ↔ timeline/thread/pins; react ↔ aggregate chip/participant list; read ↔ sidebar; archive/permission ↔ disabled composer.
-- Keep profile/avatar display joined via fixture view-model; no Identity network call in this task. Do not merge fixture type with production API types.
-- Separate presentational components from reducers and from future network adapters. No setTimeout pretending to call an HTTP API; optional local scenario transitions can be user-triggered.
-- Keep browser-only APIs in client components where necessary. Local File objects must be cleaned up (revoke object URLs).
-6. Deliverables and non-negotiable quality bar
-Implement every required page/panel/state with production-level fit-and-finish in the existing app; do not stop at a static screenshot. Real actions must visibly modify local state. Provide route map, component map, fixture model, design summary, key files changed, and known mock-only limitations.
+# GLITCH — Design & Implement a Premium Community Messaging Experience
 
-Verify app lint, TypeScript and build using existing project commands. Check mobile 390×844 and 320px, tablet 768px, desktop 1440×900, keyboard, Escape/focus traps, reduced motion, overflow, contrast, image loading, accessibility semantics, empty/error/destructive states. Include screenshots or precise visual QA observations if tooling available; never claim to have checked a screen you did not inspect.
+You are a Principal Product Designer, Senior Social Product UI Designer, Creative Frontend Engineer, and Next.js Architect.
 
-Explicit anti-patterns to reject: blank all-gray chat, giant hero above the messages, Discord clone, unreadable tiny type, random glow gradients, separate duplicated navigation, hover-only crucial actions, fake WebSocket success, fake server message persisted, always-show private channel, unread badge computed as exact unseen messages, demo data leaking into real User Profile.
+Your task is to design and implement the complete GLITCH Messaging user interface based on the project's actual Messaging API Plan and architecture documentation.
 
-SUCCESS = GLITCH's existing Community Workspace becomes a genuinely beautiful and coherent full-featured Messaging local preview, ready for later typed integration with the PROPOSED Messaging plan, without breaking production auth/profile or modifying backend.
+This is a HIGH-FIDELITY PRODUCT UI task, NOT a generic chat demo.
+
+**Use local sample data only. No real API integration and no mock HTTP APIs.**
+
+## 1. Mandatory repository and design audit
+
+Before implementation:
+
+1. Read `messaging-api-plan.md`.
+2. Read `event-backbone-plan.md`.
+3. Read the GLITCH architecture, feature specifications and database overview.
+4. Inspect the existing Community UI, Home, App Shell, navigation, Identity/Profile UI and design tokens.
+5. Inspect currently available frontend-design skills, especially `make-ui-not-ai` or the equivalent skill that rejects generic AI-generated interfaces.
+6. Use the installed skill if available; report the actual skill used.
+7. Inspect the current components and routes before creating new ones.
+
+The current Messaging plan uses:
+
+- Durable messages with channel sequencing.
+- Message history and reconnect backfill.
+- Replies and threads.
+- Reactions and emoji counts.
+- Pinned messages.
+- Attachments.
+- Read cursors and unread counts.
+- Message editing, deletion and revisions.
+- Community-based authorization.
+- Realtime delivery through a separate Realtime service.
+
+Do not invent a separate social post domain.
+
+Do not implement backend code.
+
+## 2. Product and visual direction
+
+Creative concept:
+
+**GLITCH / Conversations With Character**
+
+This should feel like a living community workspace.
+
+Combine:
+
+- Clear structured navigation.
+- Rich community personality.
+- Beautiful avatars and role identities.
+- Excellent conversation readability.
+- Media-rich discussions.
+- Expressive, tactile micro-interactions.
+- A calm but sophisticated dark environment.
+
+Take inspiration from the information richness of mature community platforms, but do not clone Discord's pixel-level layout.
+
+Avoid:
+
+- Generic AI chatbot bubbles.
+- Huge left/right alternating chat bubbles for channels.
+- Endless identical floating cards.
+- Excessive glassmorphism.
+- Random neon gradients.
+- Tiny text and empty expanses.
+- Landing-page effects inside everyday messaging.
+- A large AI assistant panel.
+
+GLITCH is human-centered and community-first.
+
+## 3. Scope and pages
+
+Implement these UI experiences:
+
+A. Community Channel Workspace.
+B. Main Channel Message Timeline.
+C. Thread Conversation Panel.
+D. Pinned Messages Panel.
+E. Message Actions and Reactions.
+F. Attachment Preview and Composer.
+G. Message Edit/Delete and Revision Preview.
+H. Unread and Read-State Presentation.
+I. Channel/Thread Empty States.
+J. Reconnect, Offline and Catch-up Preview States.
+
+Use existing routing conventions, for example community/channel routes already defined in the repository.
+
+Do not create conflicting route trees.
+
+Direct Messages are not specified by the provided community-channel Messaging API catalog. Do not silently implement full DM behavior using channel endpoints. Reuse an existing DM UI if present; otherwise leave it as a separate integration item.
+
+## 4. Desktop workspace composition
+
+Create an immersive application layout with four conceptual layers.
+
+### Far-left — Global navigation
+
+Reuse the existing GLITCH App Shell.
+
+Show existing community shortcuts and active navigation states.
+
+Do not build another separate server rail.
+
+### Community navigation sidebar
+
+Width approximately 230–270px, adjustable to the existing design.
+
+Display:
+
+- Community cover/header.
+- Community icon and identity.
+- Member role/context.
+- Channel categories.
+- Text channels.
+- Announcement channels where supported.
+- Muted/unread indicators.
+- Channel-specific unread counts.
+- Selected channel state.
+- Collapsible channel categories.
+- Quick access to pinned activity where appropriate.
+
+Use distinctive sample community imagery.
+
+The Workshop, Pixel Arcade, Model Lab and Design Commons should have coherent visual identities.
+
+The category and channel tree must feel like a real product, not a list of generic links.
+
+### Main messaging viewport
+
+This is the primary working area.
+
+The message timeline should fill the available height, with its own controlled scroll container.
+
+Display:
+
+- Channel name and type.
+- Channel topic.
+- Channel-specific tools.
+- Rich messages.
+- Attachments.
+- Reactions.
+- Threads.
+- Composer anchored at the bottom.
+
+### Contextual panel
+
+Open only when needed.
+
+Use for:
+
+- Thread.
+- Pinned messages.
+- Channel information.
+- Member information if the current frontend supports it.
+
+Avoid permanently occupying a large blank area.
+
+The main conversation must retain comfortable reading width.
+
+## 5. Channel Header
+
+Include:
+
+- Channel icon.
+- Channel name.
+- Short topic/description.
+- Small divider or distinction between name and topic.
+- Threads/pins controls when relevant.
+- Search trigger if the existing application has one.
+- More menu.
+
+Use shadcn Tooltip, Dropdown Menu, Separator and Buttons where appropriate.
+
+Keep the header compact and sticky.
+
+Show a tasteful unread/new-message indicator when needed.
+
+Never use a giant marketing banner in every channel header.
+
+## 6. Main Message Timeline
+
+Use realistic sample message content.
+
+Include diverse message types:
+
+1. Short casual chat.
+2. Longer technical discussion.
+3. Code snippet with syntax styling.
+4. Image attachment.
+5. Multiple-image attachment gallery.
+6. File attachment card.
+7. Reply referencing a previous message.
+8. Message with mentions.
+9. Message with several emoji reactions.
+10. Edited message.
+11. Deleted-message tombstone.
+12. Announcement-style channel message.
+13. Thread root with reply count.
+14. Pinned message.
+
+### Visual hierarchy
+
+Each message should display relevant:
+
+- Author avatar.
+- Display name.
+- Role-based accent color.
+- Timestamp.
+- Message content.
+- Reply context.
+- Attachments.
+- Reactions.
+- Edited/deleted state.
+- Thread indicator.
+
+Group adjacent messages by the same author when appropriate.
+
+Do not repeat the avatar and full name unnecessarily for every consecutive message.
+
+Use subtle hover backgrounds rather than heavy cards around every message.
+
+A selected/hovered message may reveal a compact floating action toolbar.
+
+### Rich content
+
+Support readable sample representations of:
+
+- Bold/italic text.
+- Inline code.
+- Code blocks.
+- Links.
+- Mentions.
+- Emoji.
+- Quoted replies.
+- Image and document attachments.
+
+Render content safely. Do not use unsafe raw HTML.
+
+The user should recognize the difference between a message and a thread reply.
+
+### Message tone
+
+Use believable conversations involving developers, gamers, designers and AI enthusiasts.
+
+No lorem ipsum.
+
+No repeated marketing copy.
+
+## 7. Composer — Core interaction
+
+Build a polished bottom message composer.
+
+Features:
+
+- Multiline auto-resizing textarea.
+- Enter to send in local preview mode.
+- Shift+Enter for newline.
+- Attach file control.
+- Emoji picker.
+- Mention autocomplete using local members.
+- Reply context.
+- Visible length guidance where needed.
+- Disabled/readonly states.
+- Escape to dismiss popovers or reply context.
+
+Use a maximum of 4,000 characters for the demo validation, as defined in the Messaging plan.
+
+### Local-only send behavior
+
+The user can type and interact with the composer.
+
+A sample message can be inserted into the current local preview timeline, but it must be explicitly understood as LOCAL PREVIEW CONTENT.
+
+Do not pretend a message was committed to PostgreSQL.
+
+Do not mark it as server-delivered.
+
+Do not create artificial API delays.
+
+Do not fabricate server acknowledgments or channel sequence numbers as if they were authoritative.
+
+Use local temporary IDs and distinguish locally authored previews from server-backed messages.
+
+Provide a safe reset/clear-preview action where useful.
+
+## 8. Message action toolbar
+
+On hover/focus, show a compact action toolbar.
+
+Actions:
+
+- Add reaction.
+- Reply.
+- Start/open thread.
+- Copy message link in a preview-safe manner.
+- Edit own message.
+- Delete own message.
+- Pin/unpin if permitted.
+- More menu.
+
+All controls must have meaningful local interactions.
+
+Sample permission fixtures should drive which actions appear.
+
+Do not show moderator-only actions to an ordinary member.
+
+Do not treat frontend permission checks as real security.
+
+### Editing
+
+Allow editing local sample content in a controlled state.
+
+Indicate `(edited)` after the local change.
+
+Keep a small revision-history preview for moderator fixtures.
+
+### Delete
+
+Use a confirmation where appropriate.
+
+Display a tombstone such as:
+
+**This message was deleted.**
+
+Preserve message position and sequence context in the visual model.
+
+Do not remove the row and leave a confusing gap.
+
+## 9. Reactions
+
+Implement functional local reaction toggles.
+
+Features:
+
+- Existing emoji reaction pills.
+- React/unreact.
+- Active state for the current user.
+- Count changes derived from local state.
+- Small, tasteful feedback animation.
+- Emoji picker.
+- Reactor list popover/drawer.
+- Distinct handling of reaction permission restrictions.
+
+Follow the Messaging plan semantics:
+
+- Idempotent addition/removal concept.
+- Up to 20 distinct emojis per message for demo validation.
+- Differentiate reaction summary from who reacted.
+
+Do not display fabricated global engagement claims.
+
+## 10. Thread panel
+
+Create a beautiful thread experience.
+
+When clicking a thread:
+
+- Open a contextual side panel.
+- Show the root message clearly.
+- Show reply count.
+- Show replies ordered consistently.
+- Provide a thread reply composer.
+- Allow local reply interactions.
+- Display thread name and state.
+- Support OPEN, LOCKED and ARCHIVED preview states.
+- Show a disabled composer for locked/archived threads.
+- Allow sample moderator actions where the user has permissions.
+
+Do not turn a thread into a separate social post.
+
+Replies belong to the parent channel's structured conversation model.
+
+The UI should preserve the relationship between the root message and thread replies.
+
+Ensure the panel is closable without losing channel scroll position.
+
+## 11. Pinned Messages
+
+Create a Pinned Messages panel or drawer.
+
+Display:
+
+- Pinned message preview.
+- Original author.
+- Pin timestamp.
+- Attachment thumbnail where relevant.
+- Source channel context.
+- Jump-to-message action in the local fixture timeline.
+
+Allow pin/unpin in local preview according to sample roles.
+
+Support an empty state.
+
+The plan caps pins at 50 per channel.
+
+Do not show a public community feed here.
+
+## 12. Attachments
+
+Design meaningful attachment types:
+
+- Single image.
+- Multi-image gallery.
+- PDF/document preview card.
+- Text/code file.
+- Generic download card.
+
+Use verified local assets or locally generated sample illustrations.
+
+No broken remote image URLs.
+
+### Composer attachment handling
+
+Allow selecting a local file and previewing it in the composer.
+
+Use local browser object URLs and clean them up correctly.
+
+Do not upload to S3.
+
+Do not generate fake presigned URLs.
+
+Do not claim malware scanning succeeded.
+
+Support local validation such as file type, size and count, but clearly separate frontend validation from future server validation.
+
+The future backend flow is upload intent → upload → complete → attach to message, according to the API plan.
+
+For preview states, distinguish:
+
+- Selected locally.
+- Invalid file.
+- Pending future upload.
+- Attachment available in fixture data.
+- Attachment unavailable or restricted.
+
+Use a refined image lightbox.
+
+## 13. Channel unread and navigation
+
+Implement local unread presentation based on fixture read cursors.
+
+Display:
+
+- Unread channels.
+- Small unread indicators.
+- Approximate count labels.
+- A "New messages" divider in the timeline.
+- Jump to latest.
+- Return to last read position.
+- Scroll-to-bottom affordance.
+- Pinned/date separators where relevant.
+
+Important:
+
+Messaging unread counts and Notification mention counts are different concepts.
+
+Do not use a Notification count as the entire message unread count.
+
+Never imply exact read receipts; the plan does not include per-user message read receipts.
+
+## 14. Connection and recovery states
+
+Design visible but subtle UI for:
+
+- Connected.
+- Reconnecting.
+- Catching up.
+- Offline.
+- Synchronization interrupted.
+- Access revoked.
+
+Use LOCAL fixture toggles only.
+
+Do not open a WebSocket.
+
+Do not create an authentication ticket.
+
+Do not simulate server-delivered message events.
+
+When disconnected, the user may keep a local unsent draft, but the UI must not claim the draft was delivered.
+
+Show a meaningful retry affordance in preview states.
+
+## 15. Sample data structure
+
+Use one central fixture graph with stable IDs:
+
+- Users and public profiles.
+- Communities.
+- Channel categories.
+- Channels.
+- Membership roles and permission sets.
+- Messages with channel_seq.
+- Thread roots and replies.
+- Attachments.
+- Reactions.
+- Pins.
+- Read cursors.
+
+Keep relationships internally consistent.
+
+Do not make a message reference a channel or author absent from the fixtures.
+
+Use discriminated unions where they improve type safety.
+
+Keep frontend presentation DTOs close to the documented backend response shape, but do not introduce a runtime API client in this task.
+
+## 16. Aceternity and shadcn suggestions
+
+Investigate and selectively use:
+
+- shadcn Scroll Area.
+- shadcn Resizable.
+- shadcn Tooltip.
+- shadcn Popover.
+- shadcn Dropdown Menu.
+- shadcn Context Menu.
+- shadcn Dialog and Sheet.
+- shadcn Command for mentions.
+- shadcn Avatar and Separator.
+
+Aceternity may be used for:
+- Subtle Animated Tabs.
+- Carefully restrained hover effects.
+- One tasteful media/detail reveal.
+
+Do not add Card Spotlight, giant 3D cards or glow effects to every message.
+
+Favor native-feeling interaction.
+
+## 17. Accessibility and performance
+
+Requirements:
+
+- Keyboard-accessible menus and message actions.
+- Visible focus states.
+- Correct focus restoration for thread dialogs.
+- Accessible emoji picker.
+- Screen reader labels for reactions and unread counts.
+- Proper scroll anchoring.
+- No sudden jumping while appending messages.
+- Efficient image sizing and lazy loading.
+- Stable message keys.
+- Memoization where useful.
+- Avoid unnecessary global rerenders on typing.
+- Mobile-specific navigation.
+
+Build for 1440px, 1024px, tablet, 390px and 320px widths.
+
+On mobile, channel sidebar and thread panel should become accessible drawers or views.
+
+## 18. No fake APIs or backend modifications
+
+STRICTLY FORBIDDEN:
+
+- fetch.
+- axios.
+- TanStack Query requests.
+- MSW.
+- Local mock HTTP endpoints.
+- Real WebSocket.
+- Cognito calls.
+- S3 uploads.
+- Redis/SNS/SQS interaction.
+- Go service changes.
+- Database changes.
+- Terraform changes.
+- Fake protected-session bypasses.
+
+Use local TypeScript fixtures and component state only.
+
+Preserve existing Login, Onboarding, Home, Identity and Community functionality.
+
+## 19. Verification
+
+Use browser tools to inspect actual screens.
+
+Required previews:
+
+- Full messaging workspace.
+- Image-rich channel.
+- Announcement channel.
+- Thread open.
+- Pinned messages.
+- Message hover toolbar.
+- Reaction picker.
+- Composer attachment preview.
+- Deleted message.
+- Reconnecting state.
+- Mobile workspace.
+
+Run lint, typecheck, build and relevant component tests.
+
+Verify that UI controls work, and that sample interactions never imply actual persistence.
+
+Deliver a short API integration map for future M1/M2/M3 work, but do not wire APIs now.
+
+## FINAL ACCEPTANCE
+
+The result must feel like a complete GLITCH community messaging environment.
+
+It should be visually rich, highly functional, fast, readable and distinct from generic chat applications.
+
+It must respect the Community authorization model and Messaging API concepts without pretending sample data is authoritative.
+
+Do not consider the task complete after producing only one chat screen.
+
+Report in Vietnamese:
+- Pages/views built.
+- Main visual decisions.
+- Interactive components.
+- Fixture models.
+- Files changed.
+- Screenshots inspected.
+- Tests executed.
+- Future API integration boundaries.

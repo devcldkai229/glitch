@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, MessageSquare } from "lucide-react";
+import { ArrowDown, Bookmark, MessageSquare } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { MessageGroup } from "@/components/community/workspace/message-group";
@@ -9,7 +9,11 @@ import type {
   CommunityWorkspaceBundle,
   SampleMessage,
 } from "@/data/community/types";
-import { buildMessageListItems } from "@/lib/community/message-layout";
+import { connectionBlocksHistory } from "@/lib/community/messaging-connection";
+import {
+  buildMessageListItems,
+  findUnreadBoundaryMessageId,
+} from "@/lib/community/message-layout";
 import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
@@ -29,9 +33,13 @@ export function ChannelMessageList({
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const prependOlder = useCommunityWorkspaceStore((s) => s.prependOlderPage);
-  const simulatedOffline = useCommunityWorkspaceStore((s) => s.simulatedOffline);
+  const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
+  const connectionState = useCommunityWorkspaceStore((s) => s.connectionState);
+  const historyBlocked = connectionBlocksHistory(connectionState);
   const [showJump, setShowJump] = useState(false);
   const items = buildMessageListItems(messages);
+  const unreadId = findUnreadBoundaryMessageId(messages);
+  const hasUnread = items.some((i) => i.kind === "unread");
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
@@ -57,8 +65,8 @@ export function ChannelMessageList({
           No messages yet
         </p>
         <p className="mt-1 max-w-sm text-sm text-glitch-muted">
-          This channel is quiet. When Messaging is wired, conversation starts
-          here. Composer drafts stay local.
+          This channel is quiet. Composer drafts stay local until Messaging is
+          wired.
         </p>
       </div>
     );
@@ -79,15 +87,15 @@ export function ChannelMessageList({
             size="sm"
             variant="outline"
             className="h-7 text-[11px] text-glitch-muted"
-            disabled={simulatedOffline}
+            disabled={historyBlocked}
             title={
-              simulatedOffline
-                ? "Simulated offline — gap/backfill blocked"
+              historyBlocked
+                ? `Simulated ${connectionState} — gap/backfill blocked`
                 : "Prepend older fixture page (in-memory)"
             }
             onClick={() => prependOlder(communityId, channelId)}
           >
-            {simulatedOffline
+            {historyBlocked
               ? "Gap — reconnect to backfill (sim)"
               : "Load older (local)"}
           </Button>
@@ -113,14 +121,14 @@ export function ChannelMessageList({
               <div
                 key={item.id}
                 id="unread-marker"
-                className="flex items-center gap-3 px-3 py-2"
+                className="sticky top-0 z-[5] flex items-center gap-3 bg-[#0d1015]/90 px-3 py-2 backdrop-blur-sm"
                 role="separator"
               >
-                <span className="h-px flex-1 bg-glitch-accent/50" />
+                <span className="h-px flex-1 bg-glitch-accent/55" />
                 <span className="text-[11px] font-semibold uppercase tracking-wide text-glitch-accent">
                   New messages
                 </span>
-                <span className="h-px flex-1 bg-glitch-accent/50" />
+                <span className="h-px flex-1 bg-glitch-accent/55" />
               </div>
             );
           }
@@ -136,21 +144,42 @@ export function ChannelMessageList({
         })}
         <div ref={bottomRef} />
       </div>
-      {showJump ? (
-        <Button
-          type="button"
-          size="sm"
-          className="absolute bottom-3 left-1/2 z-10 h-8 -translate-x-1/2 gap-1 rounded-full bg-glitch-surface text-xs text-glitch-text shadow-lg"
-          onClick={() =>
-            bottomRef.current?.scrollIntoView({
-              behavior: "smooth",
-              block: "end",
-            })
-          }
-        >
-          <ArrowDown className="size-3.5" aria-hidden />
-          Latest
-        </Button>
+      {showJump || hasUnread ? (
+        <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 gap-2">
+          {hasUnread && unreadId ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="pointer-events-auto h-8 gap-1 rounded-full border-glitch-accent/40 bg-glitch-bg/95 text-xs text-glitch-accent shadow-lg backdrop-blur"
+              onClick={() => {
+                document
+                  .getElementById("unread-marker")
+                  ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                jumpToMessage(unreadId);
+              }}
+            >
+              <Bookmark className="size-3.5" aria-hidden />
+              Last read
+            </Button>
+          ) : null}
+          {showJump ? (
+            <Button
+              type="button"
+              size="sm"
+              className="pointer-events-auto h-8 gap-1 rounded-full bg-glitch-surface text-xs text-glitch-text shadow-lg"
+              onClick={() =>
+                bottomRef.current?.scrollIntoView({
+                  behavior: "smooth",
+                  block: "end",
+                })
+              }
+            >
+              <ArrowDown className="size-3.5" aria-hidden />
+              Jump to latest
+            </Button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

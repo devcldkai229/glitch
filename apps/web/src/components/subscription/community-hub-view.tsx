@@ -39,10 +39,18 @@ export function CommunityHubView({ community }: { community: CommunityWorld }) {
   const planName = displayPlanName(state, "COMMUNITY", community.id);
   const plan = sub ? planForVersion(state, sub.planVersionId) : undefined;
   const pro = state.plans.find((p) => p.code === "COMMUNITY_PRO")!;
+  const expiredRow = state.subscriptions.find(
+    (s) =>
+      s.subscriberType === "COMMUNITY" &&
+      s.subscriberId === community.id &&
+      s.status === "EXPIRED",
+  );
   const status =
-    !sub || sub.status === "EXPIRED" || sub.status === "CANCELED"
-      ? ("FREE" as const)
-      : sub.status;
+    expiredRow && !sub
+      ? ("EXPIRED" as const)
+      : !sub || sub.status === "CANCELED"
+        ? ("FREE" as const)
+        : sub.status;
 
   const meters: Array<{
     key: Parameters<typeof entitlementFor>[3];
@@ -157,6 +165,7 @@ export function CommunityHubView({ community }: { community: CommunityWorld }) {
               label={m.label}
               unit={m.unit}
               consumed={u?.consumed ?? 0}
+              reserved={u?.reserved ?? 0}
               hardLimit={ent?.hardLimit ?? null}
               availability={m.availability ?? ent?.availability}
               resetLabel={u ? formatIsoDate(u.periodEnd) : undefined}
@@ -243,6 +252,8 @@ export function CommunityHubView({ community }: { community: CommunityWorld }) {
         toPlanName={pro.name}
         toPriceMinor={pro.priceMinor}
         mode={sub ? "upgrade" : "subscribe"}
+        targetLabel={community.name}
+        thumbSrc={community.coverImage}
       />
       {sub ? (
         <CancellationDialog

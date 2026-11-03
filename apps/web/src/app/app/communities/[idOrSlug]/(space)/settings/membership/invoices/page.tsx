@@ -14,19 +14,36 @@ export default function CommunityMembershipInvoicesPage({
 }) {
   const { idOrSlug } = use(params);
   const community = useCommunityFromSlug(idOrSlug);
-  const invoices = useSubscriptionPreviewStore((s) =>
-    community
-      ? s.invoices.filter(
-          (i) =>
-            i.subscriberType === "COMMUNITY" &&
-            i.subscriberId === community.id,
-        )
-      : [],
+  const canManage = useSubscriptionPreviewStore(
+    (s) => s.canManageCommunityBilling,
   );
+  const allInvoices = useSubscriptionPreviewStore((s) => s.invoices);
+  const invoices = community
+    ? allInvoices.filter(
+        (i) =>
+          i.subscriberType === "COMMUNITY" &&
+          i.subscriberId === community.id,
+      )
+    : [];
 
   if (!community) {
     return (
       <p className="p-6 text-sm text-glitch-muted">Community not found.</p>
+    );
+  }
+
+  if (!canManage) {
+    return (
+      <div className="space-y-4 p-6">
+        <PreviewBanner />
+        <h1 className="font-display text-xl text-glitch-text">
+          {community.name} invoices
+        </h1>
+        <p className="max-w-md text-sm text-glitch-muted">
+          Invoice history is limited to community owners in this preview.
+          Members cannot open billing documents or simulate payments.
+        </p>
+      </div>
     );
   }
 

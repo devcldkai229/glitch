@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Bell,
   Compass,
   Home,
   MessageSquare,
@@ -13,6 +12,7 @@ import { usePathname } from "next/navigation";
 
 import { useShell } from "@/components/app-shell/shell-context";
 import { UserMenu } from "@/components/app-shell/user-menu";
+import { NotificationBellPopover } from "@/components/notification/notification-bell-popover";
 import {
   Tooltip,
   TooltipContent,
@@ -134,17 +134,14 @@ export function NavigationRail() {
         >
           <MessageSquare className="size-5" aria-hidden />
         </RailButton>
-        <RailButton
-          label="Notifications"
-          onClick={() =>
-            showNotice(
-              "Notifications coming soon",
-              "Use What's New in the Home sidebar for sample activity.",
-            )
-          }
-        >
-          <Bell className="size-5" aria-hidden />
-        </RailButton>
+        <NotificationBellPopover
+          className={cn(
+            "relative flex size-11 items-center justify-center rounded-xl text-glitch-muted transition-colors outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent",
+            pathname.startsWith("/app/notifications")
+              ? "bg-glitch-surface text-glitch-text"
+              : "hover:bg-glitch-surface/70 hover:text-glitch-text",
+          )}
+        />
 
         {dataset.communities.length > 0 ? (
           <div

@@ -117,10 +117,15 @@ Identity's application packages import `adapters/outbound/postgres` for `ErrNotF
 | Personal hub / usage / activity / invoices | `/app/profile/settings/membership/**` |
 | Community hub / plans / usage / invoices | `/app/communities/[idOrSlug]/settings/membership/**` |
 | Store + fixtures | `stores/subscription-preview-store.ts`, `data/subscription/*` |
-| Pure reducers / selectors | `lib/subscription/{mutations,selectors,format}.ts` |
+| Pure reducers / selectors | `lib/subscription/{mutations,selectors,format,clock,quota,invoice-lab}.ts` |
 | UI | `components/subscription/*` |
+| Scenario Lab (DEV-only, no app nav) | `/ui-preview/membership-lab` → `components/subscription/lab/*` |
 
-**Limitations:** in-memory only; DEMO pricing; FREE = no subscription row; `scheduled_plan_version_id` / `next_transition_at` are preview extras for proposed `00007` (not claimed migrated). No Subscription HTTP, Stripe, or BFF billing routes. Personal Plus never unlocks Community Pro caps (and vice versa).
+**Scenario Lab (EXPERIENCE 05B) + visual redesign (promptui4):** same Zustand store — clock jumps, quota reserve/commit/release, invoice PAID/VOID with `event_key` idempotency, append-only lab event log, 12 scenarios, deep-links into real hubs. Consumer Personal/Community plans use split live benefit previews + Plan Choice Dialog; lab is a 3-column visual playground (always-on preview, human scenario labels, Advanced inspector collapsed). Lab-only fields (`billing_epoch`, `event_key`, `operation_key`) stay off product pages. Discoverable by URL / Dev Lab footer link only.
+
+**promptui3 fidelity (IMPLEMENTED):** gateway uses For You / For Your Community editorial tabs (membership pass + cover-led community picker); `EntitlementComparison` wired under OwnedSpaces / Capacity previews on personal explore and community plans; DEMO MONTHLY pricing only; no Subscription HTTP.
+
+**Limitations:** in-memory only; DEMO pricing; FREE = no subscription row; `scheduled_plan_version_id` / `next_transition_at` are preview extras for proposed `00007` (not claimed migrated). No Subscription HTTP, Stripe, payment-simulator, or BFF billing routes. Personal Plus never unlocks Community Pro caps (and vice versa). Mock clock has no `setInterval`.
 
 ## 5b. Messaging UI local preview (fixture-only handoff)
 
@@ -132,7 +137,22 @@ Identity's application packages import `adapters/outbound/postgres` for `ErrNotF
 | Pure mutations + DTO stub | `lib/community/messaging-mutations.ts`, `messaging-normalize.ts`, `messaging-mappers.ts` |
 | Fixtures | `data/community/workspace-fixtures.ts` (busy/quiet/private/archived/announce/live shells) |
 
-**Limitations (intentional):** no Messaging Service HTTP, BFF routes, WebSocket, S3, or remote persistence. Unread badges are approximate (`last_seq − last_read_seq`). Live Community hydrate does not replace messaging fixtures. Badge copy: “Local preview” / “SIMULATED CONNECTION”.
+**Limitations (intentional):** no Messaging Service HTTP, BFF routes, WebSocket, S3, or remote persistence. Unread badges are approximate (`last_seq − last_read_seq`). Live Community hydrate does not replace messaging fixtures. Badge copy: “Local preview” / “SIMULATED CONNECTION”. Connection chrome is a local enum (`CONNECTED`…`ACCESS_REVOKED`) with Dev Lab toggles — not Realtime tickets or seq ACKs.
+
+**promptui4 fidelity (IMPLEMENTED):** shared `components/realtime/*` (ReconnectBanner, SyncProgressNotice, AccessRevokedState, NotificationSyncIndicator, PreviewStateSwitcher); catch-up merge/dedupe by `channel_seq` + §8 event demo; ACCESS_REVOKED hides messages; `/ui-preview/connection-lab` dual-store independence — still no WebSocket/HTTP.
+
+## 5c. Notification UI local preview (fixture-only handoff)
+
+| Piece | Path |
+|---|---|
+| Center | `/app/notifications` → `components/notification/notification-center.tsx` |
+| Bell popover | App Shell rail/mobile → `notification-bell-popover.tsx` |
+| Preferences | `/app/notifications/settings` (Notification-owned scopes; profile settings redirects here; Identity `notify_*` separate) |
+| Lab | `/ui-preview/notification-lab` |
+| Store / resolve | `stores/notification-preview-store.ts`, `lib/notification/preference-resolve.ts` |
+| Fixtures | `data/notification/*` (types align with domain enums; Community world IDs) |
+
+**Limitations (intentional):** no Notification HTTP, SNS/SQS, Redis `rt:user`, email, or browser push. Unread badge derives from `read_at` / non-`CANCELLED`. Preference precedence CHANNEL > COMMUNITY > GLOBAL is local only. Click-through ACL is fixture `target.access`, not Community authz.
 
 ## 6. Where to look before editing
 

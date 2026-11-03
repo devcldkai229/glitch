@@ -25,9 +25,8 @@ export function SettingsLayout({
   );
   const [error, setError] = useState<string | null>(null);
 
-  const prefsPages =
-    pathname.includes("/settings/privacy") ||
-    pathname.includes("/settings/notifications");
+  // Notification settings use notification-preview-store (not Identity draft).
+  const prefsPages = pathname.includes("/settings/privacy");
 
   async function onSave() {
     if (!prefsPages) {

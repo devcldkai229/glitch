@@ -39,12 +39,17 @@ function dateLabel(iso: string): string {
   });
 }
 
-/** Sort ascending (oldest first) for chat timelines. */
+/** Sort ascending (oldest first) for chat timelines — prefer channel_seq. */
 export function sortMessagesAsc(messages: SampleMessage[]): SampleMessage[] {
-  return [...messages].sort(
-    (a, b) =>
-      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
-  );
+  return [...messages].sort((a, b) => {
+    const sa = a.seq ?? 0;
+    const sb = b.seq ?? 0;
+    if (sa !== sb && sa > 0 && sb > 0) return sa - sb;
+    if (sa !== sb && (sa > 0 || sb > 0)) return sa - sb;
+    return (
+      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    );
+  });
 }
 
 export function buildMessageListItems(
@@ -90,4 +95,12 @@ export function formatMessageTime(iso: string): string {
     minute: "2-digit",
     timeZone: TZ,
   });
+}
+
+/** Message id at unread boundary, or null if none. */
+export function findUnreadBoundaryMessageId(
+  messages: SampleMessage[],
+): string | null {
+  const boundary = sortMessagesAsc(messages).find((m) => m.isUnreadBoundary);
+  return boundary?.id ?? null;
 }

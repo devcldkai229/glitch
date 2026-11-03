@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { Radio, Wifi, WifiOff } from "lucide-react";
+import { Radio } from "lucide-react";
 
 import { ChannelHeader } from "@/components/community/workspace/channel-header";
 import { ChannelMessageList } from "@/components/community/workspace/channel-message-list";
@@ -11,10 +11,15 @@ import { MessageComposer } from "@/components/community/workspace/message-compos
 import { MessageRevisionsDialog } from "@/components/community/workspace/message-revisions-dialog";
 import { PinnedMessageBanner } from "@/components/community/workspace/pinned-message-banner";
 import { ThreadPanel } from "@/components/community/workspace/thread-panel";
+import { AccessRevokedState } from "@/components/realtime/access-revoked-state";
+import { PreviewStateSwitcher } from "@/components/realtime/preview-state-switcher";
+import { ReconnectBanner } from "@/components/realtime/reconnect-banner";
+import { SyncProgressNotice } from "@/components/realtime/sync-progress-notice";
 import { Button } from "@/components/ui/button";
 import { messagesForChannel } from "@/data/community/workspace-fixtures";
 import type { CommunityWorld } from "@/data/community/types";
 import { findChannel } from "@/lib/community/channel-tree";
+import { MESSAGING_CONNECTION_STATES } from "@/lib/community/messaging-connection";
 import {
   canSendInChannel,
   canViewChannel,
@@ -32,10 +37,13 @@ export function ChannelViewport({
   const clearUnread = useCommunityWorkspaceStore((s) => s.clearChannelUnread);
   const openThreadId = useCommunityWorkspaceStore((s) => s.openThreadId);
   const setOpenThreadId = useCommunityWorkspaceStore((s) => s.setOpenThreadId);
-  const setContextPanel = useCommunityWorkspaceStore((s) => s.setContextPanel);
-  const simulatedOffline = useCommunityWorkspaceStore((s) => s.simulatedOffline);
-  const setSimulatedOffline = useCommunityWorkspaceStore(
-    (s) => s.setSimulatedOffline,
+  const connectionState = useCommunityWorkspaceStore((s) => s.connectionState);
+  const setConnectionState = useCommunityWorkspaceStore(
+    (s) => s.setConnectionState,
+  );
+  const runCatchUpDemo = useCommunityWorkspaceStore((s) => s.runCatchUpDemo);
+  const runEventConsistencyDemo = useCommunityWorkspaceStore(
+    (s) => s.runEventConsistencyDemo,
   );
   const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
@@ -49,19 +57,13 @@ export function ChannelViewport({
   );
 
   useEffect(() => {
-    if (channel) clearUnread(community.id, channel.id);
-  }, [channel, community.id, clearUnread]);
+    if (!channel) return;
+    clearUnread(community.id, channel.id);
+  }, [channel?.id, community.id, clearUnread]);
 
   useEffect(() => {
     setOpenThreadId(null);
   }, [channelId, setOpenThreadId]);
-
-  useEffect(() => {
-    if (typeof window !== "undefined" && window.innerWidth >= 1440) {
-      setContextPanel("members");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- open members once on wide desktop
-  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -95,6 +97,7 @@ export function ChannelViewport({
     ? messages.find((m) => m.id === openThreadId) ??
       bundle.messages.find((m) => m.id === openThreadId)
     : undefined;
+  const accessRevoked = connectionState === "ACCESS_REVOKED";
 
   return (
     <div className="flex h-full min-h-0 flex-1">
@@ -105,26 +108,41 @@ export function ChannelViewport({
           pinnedCount={pinned.length}
         />
 
-        <div className="flex items-center gap-2 border-b border-glitch-border/40 px-4 py-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-glitch-border/40 px-3 py-1.5 sm:px-4">
           <p className="text-[10px] text-glitch-muted">
-            Messaging · local fixture preview — not Messaging Service
+            Messaging · local fixture — not Messaging Service
           </p>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="ml-auto h-7 gap-1 text-[10px] text-glitch-muted"
-            onClick={() => setSimulatedOffline(!simulatedOffline)}
-            title="SIMULATED CONNECTION — no WebSocket"
-          >
-            {simulatedOffline ? (
-              <WifiOff className="size-3.5 text-amber-300" aria-hidden />
-            ) : (
-              <Wifi className="size-3.5" aria-hidden />
-            )}
-            {simulatedOffline ? "Simulated offline" : "Connected (sim)"}
-          </Button>
+          <div className="ml-auto flex max-w-full flex-wrap items-center gap-1">
+            <PreviewStateSwitcher
+              states={MESSAGING_CONNECTION_STATES}
+              value={connectionState}
+              onChange={(state) => {
+                if (state === "CATCHING_UP") {
+                  runCatchUpDemo(community.id, channel.id);
+                } else {
+                  setConnectionState(state);
+                }
+              }}
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-6 text-[9px] text-glitch-muted"
+              onClick={() =>
+                runEventConsistencyDemo(community.id, channel.id)
+              }
+            >
+              §8 demo
+            </Button>
+          </div>
         </div>
+
+        <ReconnectBanner
+          state={connectionState}
+          onRetry={() => setConnectionState("CONNECTED")}
+        />
+        <SyncProgressNotice state={connectionState} />
 
         {isLive ? (
           <div className="flex flex-1 flex-col items-center justify-center px-4 py-16 text-center">
@@ -143,9 +161,15 @@ export function ChannelViewport({
               </p>
             ) : null}
           </div>
+        ) : accessRevoked ? (
+          <AccessRevokedState channelName={channel.name} />
         ) : (
           <>
-            <PinnedMessageBanner pinned={pinned} />
+            <PinnedMessageBanner
+              pinned={pinned}
+              communityId={community.id}
+              members={bundle.members}
+            />
             <ChannelMessageList
               communityId={community.id}
               channelId={channel.id}
@@ -158,15 +182,15 @@ export function ChannelViewport({
         )}
       </div>
 
-      {parentThread ? (
+      {parentThread && !accessRevoked ? (
         <ThreadPanel bundle={bundle} parent={parentThread} />
-      ) : (
+      ) : !accessRevoked ? (
         <CommunityContextPanel
           bundle={bundle}
           channel={channel}
           pinned={pinned}
         />
-      )}
+      ) : null}
 
       <MediaLightbox />
       <MessageRevisionsDialog communityId={community.id} />

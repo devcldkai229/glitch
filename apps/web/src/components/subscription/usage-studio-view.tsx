@@ -9,6 +9,7 @@ import type { FeatureKey, SubscriberType } from "@/data/subscription/types";
 import { formatIsoDate } from "@/lib/subscription/format";
 import {
   entitlementFor,
+  isExhausted,
   usageFor,
 } from "@/lib/subscription/selectors";
 import { cn } from "@/lib/utils";
@@ -67,6 +68,16 @@ export function UsageStudioView({
   const state = useSubscriptionPreviewStore();
   const meters =
     subscriberType === "USER" ? USER_METERS : COMMUNITY_METERS;
+  const anyExhausted = meters.some((m) => {
+    if (m.availability === "PLANNED") return false;
+    const ent = entitlementFor(state, subscriberType, subscriberId, m.key);
+    const u = usageFor(state, subscriberType, subscriberId, m.key);
+    return isExhausted(
+      u?.consumed ?? 0,
+      u?.reserved ?? 0,
+      ent?.hardLimit ?? null,
+    );
+  });
 
   return (
     <div className="space-y-6 p-6">
@@ -79,6 +90,12 @@ export function UsageStudioView({
           Consumed, reserved, and remaining are exact concepts. Unlimited, not
           metered, and planned are different states.
         </p>
+        {anyExhausted ? (
+          <p className="mt-2 rounded-lg border border-red-400/30 bg-red-500/5 px-3 py-2 text-xs text-red-100/90">
+            At least one quota is exhausted — further actions that require that
+            capacity stay disabled until reset or a higher plan (preview).
+          </p>
+        ) : null}
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {meters.map((m) => {

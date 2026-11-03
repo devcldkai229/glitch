@@ -10,6 +10,11 @@ import type {
   ChannelNode,
   WorkspacePersonaKind,
 } from "@/data/community/types";
+import { OfflineDraftNotice } from "@/components/realtime/offline-draft-notice";
+import {
+  connectionBlocksSend,
+  REACTION_EMOJI_PICKER,
+} from "@/lib/community/messaging-connection";
 import {
   canAttachFiles,
   canPublishAnnouncement,
@@ -19,7 +24,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
-const EMOJI_QUICK = ["👍", "❤️", "😄", "🎉", "👀", "🔥"];
+const EMPTY_ATTACHMENT_DRAFTS: AttachmentDraft[] = [];
 
 export function MessageComposer({
   channel,
@@ -48,24 +53,28 @@ export function MessageComposer({
   const editMessage = useCommunityWorkspaceStore((s) => s.editMessage);
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
   const attachmentDrafts = useCommunityWorkspaceStore(
-    (s) => s.attachmentDrafts[channel.id] ?? [],
+    (s) => s.attachmentDrafts[channel.id] ?? EMPTY_ATTACHMENT_DRAFTS,
   );
   const addAttachmentDraft = useCommunityWorkspaceStore((s) => s.addAttachmentDraft);
   const removeAttachmentDraft = useCommunityWorkspaceStore(
     (s) => s.removeAttachmentDraft,
   );
   const lastNotice = useCommunityWorkspaceStore((s) => s.lastNotice);
+  const connectionState = useCommunityWorkspaceStore((s) => s.connectionState);
+  const sendBlockedByConn = connectionBlocksSend(connectionState);
+  const accessRevoked = connectionState === "ACCESS_REVOKED";
 
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [mentionOpen, setMentionOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const bundle = ensureBundle(communityId);
-  const canSend = threadRootId
+  const canSendBase = threadRootId
     ? hasCapability(persona, "SEND_IN_THREADS") && channel.state !== "ARCHIVED"
     : canSendInChannel(persona, channel);
+  const canSend = canSendBase && !accessRevoked;
   const isAnnounce = channel.channelType === "ANNOUNCEMENT";
-  const canAttach = canAttachFiles(persona) && canSend;
+  const canAttach = canAttachFiles(persona) && canSend && !sendBlockedByConn;
   const entitlement = bundle.entitlement;
   const maxChars = entitlement?.maxBodyChars ?? 4000;
 
@@ -180,7 +189,13 @@ export function MessageComposer({
   const members = bundle.members.slice(0, 8);
 
   return (
-    <footer className="shrink-0 border-t border-glitch-border/70 bg-glitch-bg/90 px-3 py-3 backdrop-blur sm:px-5">
+    <footer className="shrink-0 border-t border-glitch-border/70 bg-glitch-bg/90 px-3 py-3 backdrop-blur-md sm:px-5">
+      {accessRevoked ? (
+        <p className="mb-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-100/90">
+          You no longer have access — composer disabled. Drafts are kept.
+        </p>
+      ) : null}
+      <OfflineDraftNotice state={connectionState} />
       {isAnnounce && !canPublishAnnouncement(persona) && !threadRootId ? (
         <p className="mb-2 text-xs text-glitch-muted">
           Announcement publishing requires MANAGE_MESSAGES.
@@ -281,8 +296,8 @@ export function MessageComposer({
 
       <div
         className={cn(
-          "rounded-2xl border border-glitch-border/80 bg-glitch-surface/35 focus-within:border-glitch-accent/40",
-          !canSend && "opacity-70",
+          "rounded-2xl border border-glitch-border/80 bg-glitch-surface/35 motion-safe:transition-colors motion-safe:duration-200 focus-within:border-glitch-accent/40",
+          (!canSend || sendBlockedByConn) && "opacity-70",
         )}
         onDragOver={(e) => {
           if (!canAttach) return;
@@ -300,19 +315,21 @@ export function MessageComposer({
         <textarea
           id={`composer-${draftKey}`}
           rows={2}
-          disabled={!canSend && !editing}
+          disabled={(!canSend && !editing) || accessRevoked}
           value={draft}
           maxLength={maxChars}
           onChange={(e) => updateDraft(e.target.value)}
           onKeyDown={onKeyDown}
           placeholder={
-            canSend || editing
-              ? threadRootId
-                ? "Reply in thread…"
-                : `Message #${channel.name}`
-              : channel.state === "ARCHIVED"
-                ? "Archived — read only"
-                : "You cannot send in this channel"
+            accessRevoked
+              ? "Access revoked — read only"
+              : canSend || editing
+                ? threadRootId
+                  ? "Reply in thread…"
+                  : `Message #${channel.name}`
+                : channel.state === "ARCHIVED"
+                  ? "Archived — read only"
+                  : "You cannot send in this channel"
           }
           className="min-h-[2.75rem] w-full resize-none bg-transparent px-3.5 pt-3 text-[15px] text-glitch-text placeholder:text-glitch-muted focus:outline-none disabled:opacity-50"
         />
@@ -354,12 +371,12 @@ export function MessageComposer({
         ) : null}
 
         {emojiOpen ? (
-          <div className="mx-2 mb-1 flex flex-wrap gap-1 rounded-lg border border-glitch-border/60 bg-glitch-bg p-2">
-            {EMOJI_QUICK.map((em) => (
+          <div className="mx-2 mb-1 grid grid-cols-6 gap-0.5 rounded-lg border border-glitch-border/60 bg-glitch-bg p-2">
+            {REACTION_EMOJI_PICKER.map((em) => (
               <button
                 key={em}
                 type="button"
-                className="rounded px-1.5 text-lg hover:bg-glitch-surface/50"
+                className="rounded-md p-1.5 text-lg hover:bg-glitch-surface/50"
                 onClick={() => {
                   updateDraft(draft + em);
                   setEmojiOpen(false);
@@ -417,6 +434,7 @@ export function MessageComposer({
             type="button"
             size="sm"
             disabled={
+              accessRevoked ||
               (!canSend && !editing) ||
               (!draft.trim() && attachmentDrafts.length === 0)
             }

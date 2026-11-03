@@ -188,6 +188,17 @@ function ThreadBody({
           {replies.length} {replies.length === 1 ? "reply" : "replies"}
         </p>
 
+        {replies.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-glitch-border/60 bg-glitch-surface/15 px-4 py-6 text-center">
+            <p className="text-sm text-glitch-text">No replies yet</p>
+            <p className="mt-1 text-xs text-glitch-muted">
+              {locked
+                ? "Thread is locked — new replies disabled."
+                : "Be the first to continue this thread (local preview)."}
+            </p>
+          </div>
+        ) : null}
+
         {replies.map((r) => {
           const a = memberById(liveBundle, r.authorId);
           return (

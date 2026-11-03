@@ -18,6 +18,7 @@ import type {
   ChannelFormDraft,
   ChannelNode,
   CommunityWorkspaceBundle,
+  MessagingConnectionState,
   PermissionBit,
   SampleMessage,
   ThreadState,
@@ -25,6 +26,14 @@ import type {
 } from "@/data/community/types";
 import { isCommunityLive } from "@/lib/community/community-data-source";
 import { nextPosition } from "@/lib/community/channel-tree";
+import {
+  applyCatchUpEvents,
+  buildEventConsistencyDemo,
+} from "@/lib/community/connection-catchup";
+import {
+  connectionBlocksHistory,
+  connectionBlocksSend,
+} from "@/lib/community/messaging-connection";
 import {
   actorMemberId,
   deleteMessage as deleteMessageMut,
@@ -40,6 +49,7 @@ import {
   validateAttachmentDraft,
 } from "@/lib/community/messaging-mutations";
 import { channelLastSeq } from "@/lib/community/messaging-normalize";
+import { messagesForChannel } from "@/data/community/workspace-fixtures";
 import { normalizeCommunitySlug, isValidCommunitySlug } from "@/lib/community/slug";
 import { moveStep } from "@/lib/community/reorder";
 
@@ -108,8 +118,12 @@ type WorkspaceState = {
   ) => { ok: boolean; message: string };
   removeAttachmentDraft: (channelId: string, draftId: string) => void;
   clearAttachmentDrafts: (channelId: string) => void;
-  simulatedOffline: boolean;
-  setSimulatedOffline: (v: boolean) => void;
+  /** Local connection chrome only — not Realtime / WebSocket. */
+  connectionState: MessagingConnectionState;
+  setConnectionState: (v: MessagingConnectionState) => void;
+  /** Local catch-up / §8 event-consistency demo (fixture merge by seq). */
+  runCatchUpDemo: (communityId: string, channelId: string) => void;
+  runEventConsistencyDemo: (communityId: string, channelId: string) => void;
   sendMessage: (
     communityId: string,
     channelId: string,
@@ -297,11 +311,60 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
       return { attachmentDrafts: next };
     });
   },
-  simulatedOffline: false,
-  setSimulatedOffline: (v) => set({ simulatedOffline: v }),
+  connectionState: "CONNECTED",
+  setConnectionState: (v) => set({ connectionState: v }),
+  runCatchUpDemo: (communityId, channelId) => {
+    const bundle = get().ensureBundle(communityId);
+    const channelMsgs = messagesForChannel(bundle, channelId);
+    const maxSeq = Math.max(
+      channelLastSeq(bundle.messages, channelId),
+      ...channelMsgs.map((x) => x.seq ?? 0),
+    );
+    const authorId = actorMemberId(bundle, get().persona);
+    const events = buildEventConsistencyDemo(
+      channelId,
+      Math.max(maxSeq, 1),
+      authorId,
+    );
+    const merged = applyCatchUpEvents(bundle.messages, events);
+    set((s) => ({
+      connectionState: "CATCHING_UP",
+      bundles: {
+        ...s.bundles,
+        [communityId]: { ...bundle, messages: merged },
+      },
+      lastNotice:
+        "Catch-up demo applied (local seq merge / dedupe). Not a server backfill.",
+    }));
+    if (typeof window !== "undefined") {
+      window.setTimeout(() => {
+        if (get().connectionState === "CATCHING_UP") {
+          set({ connectionState: "CONNECTED" });
+        }
+      }, 1200);
+    }
+  },
+  runEventConsistencyDemo: (communityId, channelId) => {
+    get().runCatchUpDemo(communityId, channelId);
+    set({
+      lastNotice:
+        "Event consistency demo: out-of-order, duplicate seq, gap, stale edit, tombstone (local).",
+    });
+  },
   sendMessage: (communityId, channelId, body, opts) => {
     const bundle = get().ensureBundle(communityId);
-    if (get().simulatedOffline || opts?.forceFail) {
+    if (connectionBlocksSend(get().connectionState) && !opts?.forceFail) {
+      // Scenario B — keep draft; do not insert FAILED / delivered rows.
+      set({
+        lastNotice:
+          "Send blocked (SIMULATED CONNECTION) — draft kept. Not delivered.",
+      });
+      return {
+        ok: false,
+        message: "Connection blocked — draft preserved (local preview).",
+      };
+    }
+    if (opts?.forceFail) {
       const clientMessageId =
         opts?.clientMessageId ??
         `cli-fail-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -471,6 +534,8 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
   markChannelRead: (communityId, channelId, seq) => {
     const bundle = get().ensureBundle(communityId);
     const target = seq ?? channelLastSeq(bundle.messages, channelId);
+    const prev = bundle.lastReadSeq?.[channelId] ?? 0;
+    if (target <= prev) return;
     set((s) => ({
       bundles: {
         ...s.bundles,
@@ -493,10 +558,9 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
     }, 2500);
   },
   prependOlderPage: (communityId, channelId) => {
-    if (get().simulatedOffline) {
+    if (connectionBlocksHistory(get().connectionState)) {
       set({
-        lastNotice:
-          "SIMULATED CONNECTION offline — history backfill blocked (local).",
+        lastNotice: `SIMULATED CONNECTION ${get().connectionState} — history backfill blocked (local).`,
       });
       return;
     }

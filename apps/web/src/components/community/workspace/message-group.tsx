@@ -43,12 +43,14 @@ export function MessageGroup({
     <article
       id={`msg-${message.id}`}
       className={cn(
-        "group relative rounded-lg px-2 py-1 transition hover:bg-glitch-surface/25",
+        "group relative mx-auto max-w-3xl rounded-lg px-2 py-0.5 motion-safe:transition-colors motion-safe:duration-200",
+        "hover:bg-glitch-surface/30",
         announcement &&
-          "rounded-2xl border border-glitch-border/50 bg-glitch-surface/20 px-4 py-4 hover:bg-glitch-surface/30",
+          "max-w-2xl rounded-2xl border border-glitch-border/50 bg-glitch-surface/20 px-4 py-4 hover:bg-glitch-surface/30",
         message.pinned && announcement && "ring-1 ring-glitch-accent/35",
         !showHeader && !announcement && "pl-[3.25rem]",
-        highlighted && "ring-1 ring-glitch-accent/50 bg-glitch-accent/5",
+        highlighted &&
+          "bg-glitch-accent/8 ring-1 ring-glitch-accent/45 motion-safe:duration-300",
         message.sendState === "FAILED" && "opacity-80",
       )}
     >
@@ -63,32 +65,39 @@ export function MessageGroup({
         {showHeader || announcement ? (
           <span
             className={cn(
-              "flex shrink-0 items-center justify-center rounded-full bg-glitch-surface font-display text-xs font-semibold text-glitch-text ring-1 ring-glitch-border/60",
+              "mt-0.5 flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-glitch-surface to-[#151a22] font-display text-xs font-semibold text-glitch-text ring-1 ring-glitch-border/70",
               announcement ? "size-10 text-sm" : "size-9",
             )}
             aria-hidden
           >
             {author?.lettermark ?? "?"}
           </span>
-        ) : null}
-        <div className="min-w-0 flex-1">
+        ) : (
+          <time
+            className="absolute top-1.5 left-2 w-10 text-right text-[10px] tabular-nums text-glitch-muted opacity-0 motion-safe:transition-opacity group-hover:opacity-100 max-sm:opacity-100"
+            dateTime={message.createdAt}
+          >
+            {formatMessageTime(message.createdAt)}
+          </time>
+        )}
+        <div className="min-w-0 flex-1 py-0.5">
           {showHeader || announcement ? (
             <div className="flex flex-wrap items-baseline gap-2">
               <span
                 className={cn(
-                  "font-medium text-glitch-text",
+                  "text-sm font-semibold text-glitch-text",
                   announcement && "font-display text-base",
                 )}
               >
                 {author?.displayName ?? "Member"}
               </span>
               {author?.roleLabel === "Moderator" ? (
-                <span className="text-[10px] font-medium text-glitch-accent">
+                <span className="rounded bg-glitch-accent/15 px-1 text-[10px] font-medium text-glitch-accent">
                   Mod
                 </span>
               ) : null}
               <time
-                className="text-[11px] text-glitch-muted"
+                className="text-[11px] tabular-nums text-glitch-muted"
                 dateTime={message.createdAt}
               >
                 {formatMessageTime(message.createdAt)}
@@ -107,7 +116,9 @@ export function MessageGroup({
               ) : null}
               {message.sendState === "LOCAL" &&
               message.clientMessageId?.startsWith("cli-") ? (
-                <span className="text-[10px] text-glitch-muted">Local preview</span>
+                <span className="rounded bg-glitch-surface px-1 text-[10px] text-glitch-muted">
+                  Local preview
+                </span>
               ) : null}
             </div>
           ) : null}
@@ -115,24 +126,29 @@ export function MessageGroup({
           {message.replyTo ? (
             <button
               type="button"
-              className="mb-1 w-full rounded-md border-l-2 border-glitch-accent/50 bg-glitch-surface/25 px-2 py-1 text-left text-xs text-glitch-muted"
+              className="mb-1.5 w-full rounded-md border-l-2 border-glitch-accent/55 bg-glitch-surface/30 px-2.5 py-1.5 text-left text-xs text-glitch-muted motion-safe:transition-colors hover:bg-glitch-surface/45"
               onClick={() =>
-                useCommunityWorkspaceStore.getState().jumpToMessage(message.replyTo!.id)
+                useCommunityWorkspaceStore
+                  .getState()
+                  .jumpToMessage(message.replyTo!.id)
               }
             >
-              <span className="font-medium text-glitch-text/80">Reply</span>
+              <span className="font-medium text-glitch-text/85">Reply</span>
               {" · "}
               {message.replyTo.excerpt || "Original message"}
             </button>
           ) : null}
 
           {deleted ? (
-            <p className="mt-0.5 italic text-sm text-glitch-muted">
+            <p className="mt-0.5 rounded-md border border-dashed border-glitch-border/50 bg-glitch-surface/20 px-2.5 py-1.5 text-sm italic text-glitch-muted">
               Message deleted
             </p>
           ) : (
             <>
-              <RichMessageContent message={message} announcement={announcement} />
+              <RichMessageContent
+                message={message}
+                announcement={announcement}
+              />
               <MessageAttachments
                 attachments={message.attachments}
                 large={announcement}
@@ -164,7 +180,7 @@ export function MessageGroup({
                 openThreadOnMessage(bundle.communityId, message.id);
                 setThread(message.id);
               }}
-              className="mt-2 inline-flex items-center gap-2 rounded-lg px-1.5 py-1 text-xs font-medium text-glitch-accent transition hover:bg-glitch-accent/10"
+              className="mt-2 inline-flex items-center gap-2 rounded-lg px-1.5 py-1 text-xs font-medium text-glitch-accent motion-safe:transition-colors hover:bg-glitch-accent/10"
             >
               <span className="flex -space-x-1.5">
                 {participants.map((p) => (
@@ -195,7 +211,5 @@ function threadParticipantMarks(
     (t) => t.parentMessageId === message.id,
   );
   const ids = [...new Set(replies.map((r) => r.authorId))].slice(0, 3);
-  return ids.map(
-    (id) => memberById(bundle, id)?.lettermark ?? "?",
-  );
+  return ids.map((id) => memberById(bundle, id)?.lettermark ?? "?");
 }

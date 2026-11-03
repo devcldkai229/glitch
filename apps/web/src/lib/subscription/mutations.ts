@@ -5,6 +5,7 @@
 
 import type {
   EntitlementSnapshot,
+  FeatureKey,
   InvoiceRecord,
   PlanEntitlementRecord,
   PlanRecord,
@@ -90,6 +91,39 @@ function pushTransition(
   };
 }
 
+/** Update existing usage rows only — never invent new periods. */
+function syncUsageHardLimits(
+  state: SubscriptionPreviewState,
+  subscriberType: SubscriberType,
+  subscriberId: string,
+  planVersionId: string,
+): SubscriptionPreviewState {
+  const limits = new Map<FeatureKey, number | null>();
+  for (const e of state.planEntitlements) {
+    if (e.planVersionId === planVersionId) {
+      limits.set(e.featureKey, e.quotaLimit);
+    }
+  }
+  if (limits.size === 0) return state;
+
+  let changed = false;
+  const usagePeriods = state.usagePeriods.map((p) => {
+    if (
+      p.subscriberType !== subscriberType ||
+      p.subscriberId !== subscriberId ||
+      !limits.has(p.featureKey)
+    ) {
+      return p;
+    }
+    const nextLimit = limits.get(p.featureKey) ?? p.hardLimit;
+    if (nextLimit === p.hardLimit) return p;
+    changed = true;
+    return { ...p, hardLimit: nextLimit };
+  });
+
+  return changed ? { ...state, usagePeriods } : state;
+}
+
 function refreshSnapshots(
   state: SubscriptionPreviewState,
   sub: SubscriptionRecord,
@@ -104,7 +138,7 @@ function refreshSnapshots(
         s.subscriberId === sub.subscriberId
       ),
   );
-  return {
+  const withSnaps: SubscriptionPreviewState = {
     ...state,
     snapshots: [
       ...nextSnaps,
@@ -117,6 +151,12 @@ function refreshSnapshots(
       ),
     ],
   };
+  return syncUsageHardLimits(
+    withSnaps,
+    sub.subscriberType,
+    sub.subscriberId,
+    sub.planVersionId,
+  );
 }
 
 function clearSnapshots(
@@ -124,7 +164,9 @@ function clearSnapshots(
   subscriberType: SubscriberType,
   subscriberId: string,
 ): SubscriptionPreviewState {
-  return {
+  const freeVersion =
+    subscriberType === "USER" ? PV_USER_FREE : PV_COMMUNITY_FREE;
+  const cleared: SubscriptionPreviewState = {
     ...state,
     snapshots: state.snapshots.filter(
       (s) =>
@@ -134,6 +176,12 @@ function clearSnapshots(
         ),
     ),
   };
+  return syncUsageHardLimits(
+    cleared,
+    subscriberType,
+    subscriberId,
+    freeVersion,
+  );
 }
 
 function issueInvoice(

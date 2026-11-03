@@ -331,7 +331,18 @@ export type SampleReaction = {
   count: number;
   /** Local toggle — actor reacted in this session */
   me?: boolean;
+  /** Optional fixture reactor member ids for reactor-list popover */
+  reactorIds?: string[];
 };
+
+/** Local connection chrome only — not Realtime Service. */
+export type MessagingConnectionState =
+  | "CONNECTED"
+  | "RECONNECTING"
+  | "CATCHING_UP"
+  | "OFFLINE"
+  | "SYNC_INTERRUPTED"
+  | "ACCESS_REVOKED";
 
 export type AttachmentScanState =
   | "PENDING"

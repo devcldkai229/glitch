@@ -21,6 +21,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { SampleMessage } from "@/data/community/types";
+import { REACTION_EMOJI_PICKER } from "@/lib/community/messaging-connection";
 import {
   canAddReactions,
   hasCapability,
@@ -66,22 +67,44 @@ export function MessageHoverActions({
   return (
     <div
       className={cn(
-        "absolute -top-3 right-2 z-10 flex items-center gap-0.5 rounded-lg border border-glitch-border/80 bg-glitch-bg/95 p-0.5 opacity-0 shadow-lg backdrop-blur",
-        "transition group-hover:opacity-100 group-focus-within:opacity-100",
+        "absolute -top-3 right-2 z-10 flex items-center gap-0.5 rounded-lg border border-glitch-border/80 bg-glitch-bg/95 p-0.5 opacity-0 shadow-lg backdrop-blur-md",
+        "motion-safe:transition-opacity motion-safe:duration-200",
+        "group-hover:opacity-100 group-focus-within:opacity-100",
         "max-sm:opacity-100",
       )}
     >
       {canReact && !deleted ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 w-7 p-0 text-glitch-muted"
-          aria-label="Add reaction"
-          onClick={() => toggle(communityId, message.id, "👍")}
-        >
-          <Smile className="size-3.5" />
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 w-7 p-0 text-glitch-muted"
+                aria-label="Add reaction"
+              />
+            }
+          >
+            <Smile className="size-3.5" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            className="grid w-[220px] grid-cols-6 gap-0.5 p-2"
+          >
+            {REACTION_EMOJI_PICKER.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                className="rounded-md p-1.5 text-base hover:bg-glitch-surface"
+                aria-label={`React ${emoji}`}
+                onClick={() => toggle(communityId, message.id, emoji)}
+              >
+                {emoji}
+              </button>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       ) : null}
       <Button
         type="button"

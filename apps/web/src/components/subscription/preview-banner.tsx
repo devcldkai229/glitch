@@ -1,17 +1,28 @@
 "use client";
 
-export function PreviewBanner({ children }: { children?: React.ReactNode }) {
+import { cn } from "@/lib/utils";
+
+/** Quiet one-line demo notice — consumer pages, not a hero warning. */
+export function PreviewBanner({
+  children,
+  className,
+}: {
+  children?: React.ReactNode;
+  className?: string;
+}) {
   return (
-    <div
+    <p
       role="status"
-      className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] leading-relaxed text-amber-100/90"
+      className={cn(
+        "text-[12px] leading-relaxed text-glitch-muted",
+        className,
+      )}
     >
       {children ?? (
         <>
-          Local Membership Studio preview — DEMO PRICING · NOT FINAL. No
-          network, cards, or Subscription Service calls.
+          Demo membership preview · sample prices · no real payments
         </>
       )}
-    </div>
+    </p>
   );
 }

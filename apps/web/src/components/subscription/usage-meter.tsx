@@ -100,6 +100,12 @@ export function UsageMeter({
           <span className="text-amber-200">Near limit</span>
         ) : null}
       </div>
+      {exhausted ? (
+        <p className="mt-2 text-[11px] leading-snug text-red-200/90">
+          New actions that need this quota are blocked until usage resets or the
+          plan increases capacity (preview).
+        </p>
+      ) : null}
     </div>
   );
 }

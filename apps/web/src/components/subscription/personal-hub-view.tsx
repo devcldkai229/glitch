@@ -48,10 +48,18 @@ export function PersonalHubView() {
   const transitions = state.transitions.filter(
     (t) => sub && t.subscriptionId === sub.id,
   );
+  const expiredRow = state.subscriptions.find(
+    (s) =>
+      s.subscriberType === "USER" &&
+      s.subscriberId === DEMO_USER_ID &&
+      s.status === "EXPIRED",
+  );
   const status =
-    !sub || sub.status === "EXPIRED" || sub.status === "CANCELED"
-      ? ("FREE" as const)
-      : sub.status;
+    expiredRow && !sub
+      ? ("EXPIRED" as const)
+      : !sub || sub.status === "CANCELED"
+        ? ("FREE" as const)
+        : sub.status;
 
   return (
     <div className="space-y-6">
@@ -67,7 +75,7 @@ export function PersonalHubView() {
         status={status}
         priceMinor={plan?.priceMinor}
         currency={plan?.currency}
-        periodEnd={sub?.currentPeriodEnd}
+        periodEnd={sub?.currentPeriodEnd ?? expiredRow?.currentPeriodEnd}
         trialEnd={sub?.trialEnd}
         cancelAtPeriodEnd={sub?.cancelAtPeriodEnd}
         source={ownedEnt?.source}

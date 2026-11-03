@@ -184,20 +184,52 @@ export type SubscriptionScenarioId =
   | "community-free-near-cap"
   | "community-pro-downgrade";
 
+export type LabEventKind =
+  | "applied"
+  | "skipped_duplicate"
+  | "rejected"
+  | "ignored_stale";
+
+/** Dev-only inspector log — never expose on product pages. */
+export type LabEvent = {
+  id: string;
+  at: string;
+  action: string;
+  effect: string;
+  kind: LabEventKind;
+  eventKey?: string;
+};
+
+export type UsageReservation = {
+  operationKey: string;
+  subscriberType: SubscriberType;
+  subscriberId: string;
+  featureKey: FeatureKey;
+  units: number;
+  state: "RESERVED" | "COMMITTED" | "RELEASED";
+};
+
 export type SubscriptionPreviewState = {
   scenarioClock: string;
   userScenario: SubscriptionScenarioId;
   communityScenarioById: Record<string, SubscriptionScenarioId>;
   /** Billing actor preview: owner can manage community billing */
   canManageCommunityBilling: boolean;
+  /** Lab subject selection (dev workbench). */
+  labScope: SubscriberType;
+  labSubscriberId: string;
   plans: PlanRecord[];
   planVersions: PlanVersionRecord[];
   planEntitlements: PlanEntitlementRecord[];
   subscriptions: SubscriptionRecord[];
   snapshots: EntitlementSnapshot[];
   usagePeriods: UsagePeriod[];
+  usageReservations: UsageReservation[];
   transitions: SubscriptionTransition[];
   invoices: InvoiceRecord[];
+  /** Processed simulation event keys (idempotency). */
+  processedEventKeys: string[];
+  labEvents: LabEvent[];
   /** Owned community count for USER capacity UI */
   ownedCommunityCount: number;
   notice: string | null;

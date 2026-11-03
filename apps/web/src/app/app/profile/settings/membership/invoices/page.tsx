@@ -7,10 +7,9 @@ import { DEMO_USER_ID } from "@/data/subscription/types";
 import { useSubscriptionPreviewStore } from "@/stores/subscription-preview-store";
 
 export default function ProfileMembershipInvoicesPage() {
-  const invoices = useSubscriptionPreviewStore((s) =>
-    s.invoices.filter(
-      (i) => i.subscriberType === "USER" && i.subscriberId === DEMO_USER_ID,
-    ),
+  const allInvoices = useSubscriptionPreviewStore((s) => s.invoices);
+  const invoices = allInvoices.filter(
+    (i) => i.subscriberType === "USER" && i.subscriberId === DEMO_USER_ID,
   );
 
   return (

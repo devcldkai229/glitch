@@ -91,6 +91,12 @@ export function CurrentPlanRail({
           (preview).
         </p>
       ) : null}
+      {status === "EXPIRED" ? (
+        <p className="mt-4 text-xs text-red-200/90">
+          Subscription expired — entitlements fell back to Free defaults in this
+          preview. Paid features stay locked until a new plan is active.
+        </p>
+      ) : null}
     </div>
   );
 }

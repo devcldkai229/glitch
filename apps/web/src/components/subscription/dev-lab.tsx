@@ -1,7 +1,10 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
+import Link from "next/link";
+
+import { Button, buttonVariants } from "@/components/ui/button";
 import type { SubscriptionScenarioId } from "@/data/subscription/types";
+import { cn } from "@/lib/utils";
 import { useSubscriptionPreviewStore } from "@/stores/subscription-preview-store";
 
 const USER_SCENARIOS: { id: SubscriptionScenarioId; label: string }[] = [
@@ -13,6 +16,7 @@ const USER_SCENARIOS: { id: SubscriptionScenarioId; label: string }[] = [
   { id: "user-expired", label: "User EXPIRED" },
 ];
 
+/** Thin product-page scenario switcher — full workbench lives at /ui-preview/membership-lab. */
 export function MembershipDevLab() {
   const userScenario = useSubscriptionPreviewStore((s) => s.userScenario);
   const setUserScenario = useSubscriptionPreviewStore((s) => s.setUserScenario);
@@ -44,7 +48,7 @@ export function MembershipDevLab() {
           </Button>
         ))}
       </div>
-      <div className="mt-3 flex flex-wrap gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button
           type="button"
           size="sm"
@@ -63,6 +67,15 @@ export function MembershipDevLab() {
         >
           Reset scenario
         </Button>
+        <Link
+          href="/ui-preview/membership-lab"
+          className={cn(
+            buttonVariants({ variant: "outline", size: "sm" }),
+            "h-7 text-[11px]",
+          )}
+        >
+          Open Scenario Lab
+        </Link>
       </div>
     </details>
   );
