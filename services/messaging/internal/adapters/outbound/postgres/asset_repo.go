@@ -58,18 +58,44 @@ const (
 		        FOR UPDATE SKIP LOCKED))
 		RETURNING id, object_key, COALESCE(content_type, ''), scan_attempts`
 
-	// FinishScanSQL: verdict on the asset and its denormalized attachment rows,
-	// one statement (idx_message_attachments_asset_id for the second update).
+	// FinishScanSQL: verdict on the asset, its denormalized attachment rows and the
+	// attachment.scanned outbox event in ONE statement (1 RTT, atomic):
+	//   - a:   guarded PENDING → verdict by PK (a replayed lease is a no-op, no event);
+	//   - att: attachment rows via idx_message_attachments_asset_id;
+	//   - m:   the owning message by PK (channel/community for rt:ch routing);
+	//   - ob/n: event + relay NOTIFY. Unattached assets carry no channel_id and
+	//     route to rt:user:{owner_user_id} (only the uploader can see them).
 	FinishScanSQL = `
 		WITH a AS (
 		    UPDATE messaging.uploaded_assets
 		       SET scan_state = $2, width_px = COALESCE($3, width_px), height_px = COALESCE($4, height_px),
 		           scan_lease_until = NULL, version = version + 1, updated_at = now()
 		     WHERE id = $1 AND scan_state = 'PENDING'
-		    RETURNING id)
-		UPDATE messaging.message_attachments
-		   SET scan_state = $2, version = version + 1, updated_at = now()
-		 WHERE asset_id IN (SELECT id FROM a)`
+		    RETURNING id, owner_user_id, width_px, height_px, version
+		), att AS (
+		    UPDATE messaging.message_attachments
+		       SET scan_state = $2, version = version + 1, updated_at = now()
+		     WHERE asset_id IN (SELECT id FROM a)
+		    RETURNING message_id
+		), m AS (
+		    SELECT msg.id, msg.channel_id, msg.community_id
+		    FROM messaging.messages msg
+		    WHERE msg.id = (SELECT message_id FROM att LIMIT 1)
+		), ob AS (
+		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
+		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+		    SELECT $5, 'asset', a.id, a.version, 'attachment.scanned', 1, now(), now(),
+		           jsonb_strip_nulls(jsonb_build_object(
+		               'asset_id', a.id, 'owner_user_id', a.owner_user_id, 'scan_state', $2::text,
+		               'width_px', a.width_px, 'height_px', a.height_px,
+		               'message_id', m.id, 'channel_id', m.channel_id, 'community_id', m.community_id)),
+		           now()
+		    FROM a LEFT JOIN m ON true
+		    RETURNING 1
+		), n AS (
+		    SELECT pg_notify('messaging_outbox', '') FROM ob
+		)
+		SELECT count(*) FROM n`
 
 	// FinalizeAttachmentsSQL runs inside the send TX: only the author's UPLOADED,
 	// not-yet-attached assets of this community become FINALIZED and are attached
@@ -210,8 +236,9 @@ func (r *AssetRepo) LeaseScanJobs(ctx context.Context, limit int, lease time.Dur
 
 // FinishScan implements ports.AssetRepository.
 func (r *AssetRepo) FinishScan(ctx context.Context, v ports.ScanVerdict) error {
-	_, err := r.pool.Exec(ctx, FinishScanSQL, v.ID, v.ScanState, v.WidthPx, v.HeightPx)
-	return err
+	var emitted int64
+	return r.pool.QueryRow(ctx, FinishScanSQL, v.ID, v.ScanState, v.WidthPx, v.HeightPx,
+		uuid.Must(uuid.NewV7())).Scan(&emitted)
 }
 
 // finalizeAttachments attaches assets inside the send TX; see FinalizeAttachmentsSQL.

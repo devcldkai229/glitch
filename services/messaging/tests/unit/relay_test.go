@@ -61,6 +61,62 @@ func TestBuildEnvelopeMissingChannel(t *testing.T) {
 	}
 }
 
+func TestRedisChannelForRouting(t *testing.T) {
+	t.Parallel()
+	ch, comm, user := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	cases := []struct {
+		name   string
+		target relay.Target
+		want   string
+		ok     bool
+	}{
+		{"message on channel", relay.Target{EventType: "message.created", ChannelID: ch, CommunityID: comm}, "rt:ch:" + ch, true},
+		{"read cursor is private", relay.Target{EventType: "read_cursor.advanced", ChannelID: ch, UserID: user}, "rt:user:" + user, true},
+		{"read cursor without user", relay.Target{EventType: "read_cursor.advanced", ChannelID: ch}, "", false},
+		{"scan verdict attached", relay.Target{EventType: "attachment.scanned", ChannelID: ch, UserID: user}, "rt:ch:" + ch, true},
+		{"scan verdict unattached", relay.Target{EventType: "attachment.scanned", UserID: user}, "rt:user:" + user, true},
+		{"scan verdict no target", relay.Target{EventType: "attachment.scanned"}, "", false},
+		{"community fallback", relay.Target{EventType: "community.x", CommunityID: comm}, "rt:comm:" + comm, true},
+		{"nothing", relay.Target{EventType: "message.created"}, "", false},
+	}
+	for _, tc := range cases {
+		got, ok := relay.RedisChannelFor(tc.target)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("%s: got %q %v want %q %v", tc.name, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestBuildEnvelopeUnattachedScanGoesToOwner(t *testing.T) {
+	t.Parallel()
+	owner, asset := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	payload, _ := json.Marshal(map[string]any{"asset_id": asset, "owner_user_id": owner, "scan_state": "CLEAN"})
+	env, redisCh, err := relay.BuildEnvelope(relay.Event{
+		EventID: uuid.Must(uuid.NewV7()), AggregateType: "asset", AggregateID: asset,
+		EventType: "attachment.scanned", SchemaVersion: 1, OccurredAt: time.Now().UTC(), Payload: payload,
+	})
+	if err != nil || redisCh != "rt:user:"+owner.String() || env.ChannelID != "" {
+		t.Fatalf("ch=%s env=%+v err=%v", redisCh, env, err)
+	}
+}
+
+func TestMemoryLimiterBurstPerChannel(t *testing.T) {
+	t.Parallel()
+	lim := redisx.NewMemoryLimiter()
+	ch, other, user := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	for i := 0; i < 5; i++ {
+		if err := lim.AllowSend(context.Background(), ch, user, nil); err != nil {
+			t.Fatalf("send %d: %v", i+1, err)
+		}
+	}
+	if err := lim.AllowSend(context.Background(), ch, user, nil); err != apperrors.ErrRateLimited {
+		t.Fatalf("6th: want rate limited, got %v", err)
+	}
+	if err := lim.AllowSend(context.Background(), other, user, nil); err != nil {
+		t.Fatalf("other channel: %v", err)
+	}
+}
+
 func TestMemoryLimiterSlowmodeAndRate(t *testing.T) {
 	t.Parallel()
 	lim := redisx.NewMemoryLimiter()

@@ -5,11 +5,60 @@ $script:GlitchServices = @(
   @{ Name = "gateway-auth"; Port = 8080; RelPath = "services/gateway-auth" }
   @{ Name = "identity";     Port = 8081; RelPath = "services/identity" }
   @{ Name = "community";    Port = 8082; RelPath = "services/community" }
-  @{ Name = "messaging";    Port = 8083; RelPath = "services/messaging" }
+  # Workers: extra `cmd/<name>` processes started next to cmd/api (no port).
+  @{ Name = "messaging";    Port = 8083; RelPath = "services/messaging"; Workers = @("outbox-relay", "asset-scanner") }
   @{ Name = "realtime";     Port = 8084; RelPath = "services/realtime" }
   @{ Name = "notification"; Port = 8085; RelPath = "services/notification" }
   @{ Name = "subscription"; Port = 8086; RelPath = "services/subscription" }
 )
+
+# Every process run-all starts: one per cmd/api plus one per worker.
+# Workers log as <service>-<worker> (e.g. messaging-outbox-relay).
+function Get-GlitchProcessUnits {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$Repo
+  )
+  $units = @()
+  foreach ($svc in $script:GlitchServices) {
+    $dir = Join-Path $Repo $svc.RelPath
+    if (Test-Path (Join-Path $dir "cmd/api")) {
+      $units += [pscustomobject]@{ Name = $svc.Name; Dir = $dir; Cmd = "api"; Port = [string]$svc.Port }
+    } else {
+      Write-Host "[skip] $($svc.Name): missing cmd/api" -ForegroundColor DarkYellow
+    }
+    foreach ($w in @($svc.Workers)) {
+      if (-not $w) { continue }
+      if (Test-Path (Join-Path $dir "cmd/$w")) {
+        $units += [pscustomobject]@{ Name = "$($svc.Name)-$w"; Dir = $dir; Cmd = $w; Port = "" }
+      }
+    }
+  }
+  return $units
+}
+
+# Log/display names of every unit (services first, then workers).
+function Get-GlitchUnitNames {
+  $names = @()
+  foreach ($svc in $script:GlitchServices) {
+    $names += $svc.Name
+    foreach ($w in @($svc.Workers)) {
+      if ($w) { $names += "$($svc.Name)-$w" }
+    }
+  }
+  return $names
+}
+
+# Process image names `go run` produces for our commands (api.exe, outbox-relay.exe, …).
+function Get-GlitchExeNames {
+  $exe = @("go", "api")
+  foreach ($svc in $script:GlitchServices) {
+    foreach ($w in @($svc.Workers)) {
+      if ($w) { $exe += $w }
+    }
+  }
+  return $exe | Select-Object -Unique
+}
 
 function Get-GlitchRepoRoot {
   Split-Path -Parent $PSScriptRoot

@@ -47,10 +47,17 @@ func BuildEnvelope(e Event) (Envelope, string, error) {
 	var meta struct {
 		CommunityID string `json:"community_id"`
 		ChannelID   string `json:"channel_id"`
+		UserID      string `json:"user_id"`
+		OwnerUserID string `json:"owner_user_id"`
 	}
 	_ = json.Unmarshal(payload, &meta)
-	if meta.ChannelID == "" {
-		return Envelope{}, "", fmt.Errorf("missing channel_id in payload")
+	target := Target{EventType: e.EventType, ChannelID: meta.ChannelID, CommunityID: meta.CommunityID, UserID: meta.UserID}
+	if target.UserID == "" {
+		target.UserID = meta.OwnerUserID
+	}
+	channel, ok := RedisChannelFor(target)
+	if !ok {
+		return Envelope{}, "", fmt.Errorf("no routing target in payload for %s", e.EventType)
 	}
 	env := Envelope{
 		EventID:          e.EventID.String(),
@@ -67,28 +74,47 @@ func BuildEnvelope(e Event) (Envelope, string, error) {
 	if e.Traceparent != nil {
 		env.Traceparent = *e.Traceparent
 	}
-	channel := RedisChannelFor(e.EventType, meta.ChannelID, meta.CommunityID, e.AggregateID.String())
 	return env, channel, nil
 }
 
-// RedisChannelFor picks rt:ch / rt:user / rt:comm from event type.
-func RedisChannelFor(eventType, channelID, communityID, aggregateID string) string {
-	switch eventType {
+// Target is the routing metadata read from an event payload.
+type Target struct {
+	EventType   string
+	ChannelID   string
+	CommunityID string
+	// UserID is payload user_id (or owner_user_id) for user-scoped events.
+	UserID string
+}
+
+// RedisChannelFor picks rt:ch / rt:user / rt:comm (event-backbone §5). ok=false
+// means the payload lacks the id its event type routes on (the row is parked).
+func RedisChannelFor(t Target) (string, bool) {
+	switch t.EventType {
 	case "read_cursor.advanced":
-		return "rt:user:" + aggregateID
-	case "message.created", "message.edited", "message.deleted",
-		"reaction.changed", "thread.created", "thread.updated",
-		"message.pinned", "message.unpinned":
-		return "rt:ch:" + channelID
+		// Private to the reader: never fanned out on the channel.
+		return userChannel(t.UserID)
+	case "attachment.scanned":
+		// Attached → everyone in the channel sees the verdict; unattached → uploader only.
+		if t.ChannelID != "" {
+			return "rt:ch:" + t.ChannelID, true
+		}
+		return userChannel(t.UserID)
 	default:
-		if channelID != "" {
-			return "rt:ch:" + channelID
+		if t.ChannelID != "" {
+			return "rt:ch:" + t.ChannelID, true
 		}
-		if communityID != "" {
-			return "rt:comm:" + communityID
+		if t.CommunityID != "" {
+			return "rt:comm:" + t.CommunityID, true
 		}
-		return "rt:ch:" + channelID
+		return "", false
 	}
+}
+
+func userChannel(userID string) (string, bool) {
+	if userID == "" {
+		return "", false
+	}
+	return "rt:user:" + userID, true
 }
 
 // BackoffDuration returns next_attempt delay from attempt count (plan §2.1).

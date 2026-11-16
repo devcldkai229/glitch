@@ -65,7 +65,7 @@ func main() {
 	if err != nil {
 		log.Printf("redis: unavailable, send limits fail-open: %v", err)
 	} else if rdb != nil {
-		limiter = &redisx.Limiter{Client: rdb}
+		limiter = &redisx.Limiter{Client: rdb, Send: redisx.SendPolicy{Limit: cfg.SendRateLimit, Window: cfg.SendRateWindow}}
 		defer func() { _ = rdb.Close() }()
 		log.Printf("redis: connected for send limits")
 	} else {

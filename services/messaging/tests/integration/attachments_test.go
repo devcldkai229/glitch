@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -87,6 +88,31 @@ func TestSendWithAttachmentsAtomic(t *testing.T) {
 	if a, _ := assets.GetAccess(ctx, mine); a.UploadState != "UPLOADED" || a.Attached {
 		t.Fatalf("rolled-back asset must stay UPLOADED and unattached: %+v", a)
 	}
+
+	// Scan verdict of an attached asset is a channel event (rt:ch), emitted once.
+	if err := assets.FinishScan(ctx, ports.ScanVerdict{ID: a1, ScanState: "CLEAN"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := assets.FinishScan(ctx, ports.ScanVerdict{ID: a1, ScanState: "CLEAN"}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	var ch, msgID, state string
+	if err := db.QueryRow(`
+		SELECT count(*) OVER (), payload->>'channel_id', payload->>'message_id', payload->>'scan_state'
+		FROM messaging.outbox_events WHERE event_type = 'attachment.scanned' AND aggregate_id = $1`, a1,
+	).Scan(&n, &ch, &msgID, &state); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || ch != channel.String() || msgID != m.ID.String() || state != "CLEAN" {
+		t.Fatalf("attached scan event: n=%d channel=%s message=%s state=%s", n, ch, msgID, state)
+	}
+	dtos, _ = msgs.Enrich(ctx, author, []message.Message{m})
+	for _, a := range dtos[0].Attachments {
+		if a.ID == a1 && a.ScanState != "CLEAN" {
+			t.Fatalf("denormalized attachment scan_state=%s", a.ScanState)
+		}
+	}
 }
 
 func TestUploadQuotaAndScannerLease(t *testing.T) {
@@ -142,6 +168,19 @@ func TestUploadQuotaAndScannerLease(t *testing.T) {
 		if state != "CLEAN" || width != 64 || lease != nil {
 			t.Fatalf("finish: state=%s width=%d lease=%v", state, width, lease)
 		}
+		// Unattached: the event has no channel and names the uploader (relay → rt:user).
+		var evOwner string
+		var hasChannel bool
+		var w64 int64
+		if err := db.QueryRow(`
+			SELECT payload->>'owner_user_id', payload ? 'channel_id', (payload->>'width_px')::bigint
+			FROM messaging.outbox_events WHERE event_type = 'attachment.scanned' AND aggregate_id = $1`, ready,
+		).Scan(&evOwner, &hasChannel, &w64); err != nil {
+			t.Fatal(err)
+		}
+		if evOwner != ownerID(t, db, ready) || hasChannel || w64 != 64 {
+			t.Fatalf("unattached scan event: owner=%s channel=%v width=%d", evOwner, hasChannel, w64)
+		}
 		// Expired lease is re-offered (crashed scanner).
 		stale := uploadedAsset(t, assets, owner, community)
 		if _, err := assets.LeaseScanJobs(ctx, 50, time.Minute); err != nil {
@@ -194,7 +233,7 @@ func TestExplainAttachmentQueries(t *testing.T) {
 		{"create_asset_quota", postgres.CreateAssetSQL, []any{uuid.Must(uuid.NewV7()), owner, community, "k/" + uuid.NewString(), "b", "x.png", "image/png", int64(1), 50}, "idx_uploaded_assets_owner_created"},
 		{"asset_access", postgres.GetAssetAccessSQL, []any{id}, "idx_message_attachments_asset_id"},
 		{"lease_scan_jobs", postgres.LeaseScanJobsSQL, []any{20, 60.0}, "idx_uploaded_assets_scan_pending"},
-		{"finish_scan", postgres.FinishScanSQL, []any{id, "CLEAN", nil, nil}, "idx_message_attachments_asset_id"},
+		{"finish_scan", postgres.FinishScanSQL, []any{id, "CLEAN", nil, nil, uuid.Must(uuid.NewV7())}, "idx_message_attachments_asset_id"},
 		{"enrich_attachments", postgres.EnrichAttachmentsSQL, []any{ids}, "uq_message_attachments_message_asset"},
 	}
 	for _, tc := range cases {
@@ -227,4 +266,13 @@ func TestExplainAttachmentQueries(t *testing.T) {
 			t.Logf("%s:\n%s", tc.name, plan.String())
 		})
 	}
+}
+
+func ownerID(t *testing.T, db *sql.DB, asset uuid.UUID) string {
+	t.Helper()
+	var id string
+	if err := db.QueryRow(`SELECT owner_user_id::text FROM messaging.uploaded_assets WHERE id = $1`, asset).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }

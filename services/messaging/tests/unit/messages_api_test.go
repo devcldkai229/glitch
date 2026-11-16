@@ -378,18 +378,24 @@ func TestMessagesAPI_RateLimited(t *testing.T) {
 	}{
 		identityclient.Key(testIssuer, "bob"): {ID: userID, Status: "ACTIVE"},
 	}}
+	otherChannel := uuid.Must(uuid.NewV7())
 	authz := &communityclient.MemoryAuthz{Results: map[string]ports.AuthzResult{
-		communityclient.Key(userID, channelID): {Allowed: true, CommunityID: communityID, ChannelType: "TEXT", ChannelState: "ACTIVE"},
+		communityclient.Key(userID, channelID):    {Allowed: true, CommunityID: communityID, ChannelType: "TEXT", ChannelState: "ACTIVE"},
+		communityclient.Key(userID, otherChannel): {Allowed: true, CommunityID: communityID, ChannelType: "TEXT", ChannelState: "ACTIVE"},
 	}}
-	lim := redisx.NewMemoryLimiter()
+	lim := redisx.NewMemoryLimiter() // default policy: 5 messages / 5s / user / channel
 	repo := newMemRepo()
 	mux := httpapi.NewMux(httpapi.Deps{
 		Verifier: verifier,
 		Send:     &sendmessage.Handler{Users: users, Authz: authz, Limiter: lim, Repo: repo},
 	})
 	tok := signAccess(t, priv, "bob")
+	var sendTo func(ch, clientID uuid.UUID, body string) *httptest.ResponseRecorder
 	do := func(clientID uuid.UUID, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/v1/channels/"+channelID.String()+"/messages",
+		return sendTo(channelID, clientID, body)
+	}
+	sendTo = func(ch, clientID uuid.UUID, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/channels/"+ch.String()+"/messages",
 			strings.NewReader(fmt.Sprintf(`{"client_message_id":%q,"body":%q,"format":"PLAIN"}`, clientID.String(), body)))
 		req.Header.Set("Authorization", "Bearer "+tok)
 		req.Header.Set("Content-Type", "application/json")
@@ -397,13 +403,17 @@ func TestMessagesAPI_RateLimited(t *testing.T) {
 		mux.ServeHTTP(rec, req)
 		return rec
 	}
-	rec := do(uuid.Must(uuid.NewV7()), "first")
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("first=%d %s", rec.Code, rec.Body.String())
+	for i := 1; i <= 5; i++ {
+		if rec := do(uuid.Must(uuid.NewV7()), fmt.Sprintf("burst %d", i)); rec.Code != http.StatusCreated {
+			t.Fatalf("message %d=%d %s", i, rec.Code, rec.Body.String())
+		}
 	}
-	rec = do(uuid.Must(uuid.NewV7()), "second")
-	if rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("second=%d want 429 body=%s", rec.Code, rec.Body.String())
+	if rec := do(uuid.Must(uuid.NewV7()), "sixth"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("sixth=%d want 429 body=%s", rec.Code, rec.Body.String())
+	}
+	// The budget is per channel: another channel is unaffected.
+	if rec := sendTo(otherChannel, uuid.Must(uuid.NewV7()), "elsewhere"); rec.Code != http.StatusCreated {
+		t.Fatalf("other channel=%d %s", rec.Code, rec.Body.String())
 	}
 	_ = apperrors.ErrRateLimited
 }

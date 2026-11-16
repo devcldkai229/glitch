@@ -175,7 +175,8 @@ type AssetRepository interface {
 	GetAccess(ctx context.Context, assetID uuid.UUID) (AssetAccess, error)
 	// LeaseScanJobs claims up to limit PENDING uploaded assets for lease (no TX held afterwards).
 	LeaseScanJobs(ctx context.Context, limit int, lease time.Duration) ([]ScanJob, error)
-	// FinishScan writes the verdict to the asset and its attachment rows in one short TX.
+	// FinishScan writes the verdict to the asset, its attachment rows and the
+	// attachment.scanned event in one statement (no-op when no longer PENDING).
 	FinishScan(ctx context.Context, v ScanVerdict) error
 }
 

@@ -5,7 +5,10 @@
 
 .DESCRIPTION
   Calls stop-all first so ports are free. Loads each service `.env` if present,
-  forces PORT from the catalogue, runs `go run ./cmd/api`.
+  forces PORT from the catalogue, runs `go run ./cmd/api`, then each worker of
+  the service (`go run ./cmd/<worker>`, e.g. messaging outbox-relay and
+  asset-scanner) with the same env file. Worker process trees are recorded in
+  tools/run-logs/workers.pids so stop-all can end them (they have no port).
 
   Default: hidden windows; stdout/stderr → tools/run-logs/<service>.log|.err.log
   -Visible: one PowerShell window per service (live logs in that terminal).
@@ -49,18 +52,18 @@ $modeLabel = if ($Visible) { "VISIBLE windows" } else { "hidden + run-logs" }
 Write-Host "=== GLITCH run-all (host, $modeLabel) ===" -ForegroundColor Cyan
 
 $started = @()
-foreach ($svc in $script:GlitchServices) {
-  $dir = Join-Path $repo $svc.RelPath
-  if (-not (Test-Path (Join-Path $dir "cmd\api"))) {
-    Write-Host "[skip] $($svc.Name): missing cmd/api" -ForegroundColor DarkYellow
-    continue
-  }
-
-  $logPath = Join-Path $logDir "$($svc.Name).log"
-  $errPath = Join-Path $logDir "$($svc.Name).err.log"
+$workerPids = @()
+foreach ($unit in Get-GlitchProcessUnits -Repo $repo) {
+  $dir = $unit.Dir
+  $logPath = Join-Path $logDir "$($unit.Name).log"
+  $errPath = Join-Path $logDir "$($unit.Name).err.log"
   $envPath = Join-Path $dir ".env"
-  $port = [string]$svc.Port
-  $title = "glitch-$($svc.Name):$port"
+  $port = $unit.Port
+  $cmd = "./cmd/$($unit.Cmd)"
+  $isWorker = $port -eq ""
+  $title = if ($isWorker) { "glitch-$($unit.Name)" } else { "glitch-$($unit.Name):$port" }
+  # APIs get the catalogue port; workers listen on nothing.
+  $portLine = if ($isWorker) { "" } else { "`$env:PORT = '$port'" }
 
   # Fresh log files for this launch.
   "" | Set-Content -LiteralPath $logPath -Encoding utf8
@@ -75,14 +78,14 @@ foreach ($svc in $script:GlitchServices) {
 Set-Location -LiteralPath '$dir'
 . '$PSScriptRoot\services.ps1'
 Import-GlitchDotEnv -Path '$envPath'
-`$env:PORT = '$port'
-Write-Host '[start] $($svc.Name) :$port  (Ctrl+C stops this service only)' -ForegroundColor Cyan
+$portLine
+Write-Host '[start] $title  (Ctrl+C stops this process only)' -ForegroundColor Cyan
 Write-Host '---' -ForegroundColor DarkGray
-& go run ./cmd/api 2>&1 | ForEach-Object {
+& go run $cmd 2>&1 | ForEach-Object {
   `$_ | Tee-Object -FilePath '$logPath' -Append | Write-Host
 }
 Write-Host ''
-Write-Host '[exit] $($svc.Name) stopped. Press Enter to close.' -ForegroundColor Yellow
+Write-Host '[exit] $($unit.Name) stopped. Press Enter to close.' -ForegroundColor Yellow
 Read-Host | Out-Null
 "@
     $proc = Start-Process -FilePath "powershell.exe" `
@@ -102,9 +105,9 @@ Read-Host | Out-Null
 Set-Location -LiteralPath '$dir'
 . '$PSScriptRoot\services.ps1'
 Import-GlitchDotEnv -Path '$envPath'
-`$env:PORT = '$port'
-Write-Host '[start] $($svc.Name) :$port'
-& go run ./cmd/api
+$portLine
+Write-Host '[start] $title'
+& go run $cmd
 "@
     $proc = Start-Process -FilePath "powershell.exe" `
       -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", $runner) `
@@ -115,14 +118,22 @@ Write-Host '[start] $($svc.Name) :$port'
       -PassThru
   }
 
-  $started += [pscustomobject]@{
-    Name = $svc.Name
-    Port = $port
-    Pid  = $proc.Id
-    Log  = $logPath
+  if ($isWorker) {
+    $workerPids += $proc.Id
+    Write-Host "[start] $($unit.Name) hostPID=$($proc.Id) (worker)" -ForegroundColor Green
+  } else {
+    $started += [pscustomobject]@{
+      Name = $unit.Name
+      Port = $port
+      Pid  = $proc.Id
+      Log  = $logPath
+    }
+    Write-Host "[start] $($unit.Name) hostPID=$($proc.Id) port=$port" -ForegroundColor Green
   }
-  Write-Host "[start] $($svc.Name) hostPID=$($proc.Id) port=$port" -ForegroundColor Green
   Start-Sleep -Milliseconds 250
+}
+if ($workerPids.Count -gt 0) {
+  $workerPids | Set-Content -LiteralPath (Join-Path $logDir "workers.pids") -Encoding ascii
 }
 
 Start-Sleep -Seconds 2
@@ -143,7 +154,7 @@ foreach ($s in $started) {
 }
 
 Write-Host ""
-Write-Host "run-all launched $($started.Count) service(s). Stop with: pnpm services:stop" -ForegroundColor Cyan
+Write-Host "run-all launched $($started.Count) service(s) and $($workerPids.Count) worker(s). Stop with: pnpm services:stop" -ForegroundColor Cyan
 if ($Visible) {
   Write-Host "Each service has its own window titled glitch-<name>:<port>." -ForegroundColor DarkGray
 } else {

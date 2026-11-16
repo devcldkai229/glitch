@@ -2,7 +2,6 @@ package redisx
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -13,11 +12,47 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const sendRateLimitTTL = 10 * time.Second
+// SendPolicy is the per-user, per-channel send budget: at most Limit new
+// messages per fixed Window (owner decision: 5 / 5s). Slowmode is separate and
+// comes from the channel (Community authz).
+type SendPolicy struct {
+	Limit  int
+	Window time.Duration
+}
 
-// Limiter enforces slowmode and send rate-limit via Redis SET NX EX (fail-open).
+// DefaultSendPolicy is used when a limiter has no explicit policy.
+var DefaultSendPolicy = SendPolicy{Limit: 5, Window: 5 * time.Second}
+
+func (p SendPolicy) orDefault() SendPolicy {
+	if p.Limit <= 0 || p.Window <= 0 {
+		return DefaultSendPolicy
+	}
+	return p
+}
+
+// sendKeys share the {channel:user} hash tag so the script touches one slot
+// (Redis Cluster safe).
+func sendKeys(channelID, userID uuid.UUID) (slow, rate string) {
+	tag := "{" + channelID.String() + ":" + userID.String() + "}"
+	return "slow:" + tag, "rl:send:" + tag
+}
+
+// sendScript decides slowmode and the rate window atomically in one RTT.
+// Returns 0 allowed, 1 slowmode, 2 rate limited. A refused send never arms
+// slowmode, and slowmode refusals do not consume the rate budget.
+var sendScript = redis.NewScript(`
+local slow = tonumber(ARGV[1])
+if slow > 0 and redis.call('EXISTS', KEYS[1]) == 1 then return 1 end
+local n = redis.call('INCR', KEYS[2])
+if n == 1 then redis.call('PEXPIRE', KEYS[2], ARGV[3]) end
+if n > tonumber(ARGV[2]) then return 2 end
+if slow > 0 then redis.call('SET', KEYS[1], '1', 'EX', slow) end
+return 0`)
+
+// Limiter enforces slowmode and the send rate window with one Lua call (fail-open).
 type Limiter struct {
 	Client *redis.Client
+	Send   SendPolicy
 }
 
 // AllowSend implements ports.SendLimiter.
@@ -25,25 +60,26 @@ func (l *Limiter) AllowSend(ctx context.Context, channelID, userID uuid.UUID, sl
 	if l == nil || l.Client == nil {
 		return nil
 	}
+	p := l.Send.orDefault()
+	slow := 0
 	if slowmodeSeconds != nil && *slowmodeSeconds > 0 {
-		key := fmt.Sprintf("slow:%s:%s", channelID.String(), userID.String())
-		ok, err := l.Client.SetNX(ctx, key, "1", time.Duration(*slowmodeSeconds)*time.Second).Result()
-		if err != nil {
-			log.Printf("redisx: slowmode SET NX failed (fail-open): %v", err)
-		} else if !ok {
-			return apperrors.ErrSlowmode
-		}
+		slow = *slowmodeSeconds
 	}
-	rlKey := fmt.Sprintf("rl:send:%s", userID.String())
-	ok, err := l.Client.SetNX(ctx, rlKey, "1", sendRateLimitTTL).Result()
+	slowKey, rateKey := sendKeys(channelID, userID)
+	res, err := sendScript.Run(ctx, l.Client, []string{slowKey, rateKey},
+		slow, p.Limit, p.Window.Milliseconds()).Int()
 	if err != nil {
-		log.Printf("redisx: rate-limit SET NX failed (fail-open): %v", err)
+		log.Printf("redisx: send limit script failed (fail-open): %v", err)
 		return nil
 	}
-	if !ok {
+	switch res {
+	case 1:
+		return apperrors.ErrSlowmode
+	case 2:
 		return apperrors.ErrRateLimited
+	default:
+		return nil
 	}
-	return nil
 }
 
 // Allow implements ports.RateLimiter: fixed window via INCR + EXPIRE NX pipelined
@@ -82,6 +118,8 @@ func (NoopLimiter) Allow(context.Context, string, int, time.Duration) error { re
 
 // MemoryLimiter is an in-process limiter for unit tests (safe for concurrent use).
 type MemoryLimiter struct {
+	Send SendPolicy
+
 	mu      sync.Mutex
 	keys    map[string]time.Time
 	windows map[string]memWindow
@@ -117,30 +155,34 @@ func (m *MemoryLimiter) Allow(_ context.Context, key string, limit int, window t
 	return nil
 }
 
-// AllowSend mirrors Redis SET NX semantics in memory.
+// AllowSend mirrors sendScript in memory.
 func (m *MemoryLimiter) AllowSend(_ context.Context, channelID, userID uuid.UUID, slowmodeSeconds *int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.keys == nil {
 		m.keys = map[string]time.Time{}
 	}
+	if m.windows == nil {
+		m.windows = map[string]memWindow{}
+	}
 	now := time.Now()
-	for k, exp := range m.keys {
-		if now.After(exp) {
-			delete(m.keys, k)
-		}
+	slowKey, rateKey := sendKeys(channelID, userID)
+	slow := slowmodeSeconds != nil && *slowmodeSeconds > 0
+	if exp, ok := m.keys[slowKey]; slow && ok && now.Before(exp) {
+		return apperrors.ErrSlowmode
 	}
-	if slowmodeSeconds != nil && *slowmodeSeconds > 0 {
-		key := fmt.Sprintf("slow:%s:%s", channelID.String(), userID.String())
-		if exp, ok := m.keys[key]; ok && now.Before(exp) {
-			return apperrors.ErrSlowmode
-		}
-		m.keys[key] = now.Add(time.Duration(*slowmodeSeconds) * time.Second)
+	p := m.Send.orDefault()
+	w := m.windows[rateKey]
+	if now.After(w.reset) {
+		w = memWindow{reset: now.Add(p.Window)}
 	}
-	rlKey := fmt.Sprintf("rl:send:%s", userID.String())
-	if exp, ok := m.keys[rlKey]; ok && now.Before(exp) {
+	w.count++
+	m.windows[rateKey] = w
+	if w.count > p.Limit {
 		return apperrors.ErrRateLimited
 	}
-	m.keys[rlKey] = now.Add(sendRateLimitTTL)
+	if slow {
+		m.keys[slowKey] = now.Add(time.Duration(*slowmodeSeconds) * time.Second)
+	}
 	return nil
 }

@@ -27,6 +27,10 @@ type Config struct {
 	// RedisURL is optional; empty disables Redis-backed limits and relay pub (fail-open).
 	RedisURL string
 
+	// SendRateLimit new messages per SendRateWindow per (user, channel); 5 / 5s by default.
+	SendRateLimit  int
+	SendRateWindow time.Duration
+
 	Storage Storage
 }
 
@@ -102,6 +106,13 @@ func Load(defaultPort string) (Config, error) {
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
 	}
+	var err error
+	if cfg.SendRateLimit, err = positiveInt("SEND_RATE_LIMIT", 5); err != nil {
+		return Config{}, err
+	}
+	if cfg.SendRateWindow, err = positiveDuration("SEND_RATE_WINDOW", 5*time.Second); err != nil {
+		return Config{}, err
+	}
 	if cfg.Issuer == "" || cfg.ClientID == "" || cfg.JWKSURL == "" {
 		return Config{}, fmt.Errorf("COGNITO_ISSUER, COGNITO_CLIENT_ID, and JWKS_URL are required")
 	}
@@ -112,6 +123,30 @@ func Load(defaultPort string) (Config, error) {
 		cfg.CommunityBaseURL = "http://127.0.0.1:8082"
 	}
 	return cfg, nil
+}
+
+func positiveInt(name string, def int) (int, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer", name)
+	}
+	return n, nil
+}
+
+func positiveDuration(name string, def time.Duration) (time.Duration, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("%s must be a positive duration (e.g. 5s)", name)
+	}
+	return d, nil
 }
 
 // DefaultPort is the local development listen port.

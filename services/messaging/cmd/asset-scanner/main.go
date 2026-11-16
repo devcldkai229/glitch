@@ -20,13 +20,16 @@ import (
 const idlePoll = 2 * time.Second
 
 func main() {
+	storage := config.LoadStorage()
+	if !storage.Configured() {
+		// Attachments are optional locally (the API answers 503 on upload routes),
+		// so a missing S3 config disables the scanner instead of failing run-all.
+		log.Printf("asset-scanner: S3_ENDPOINT/S3_BUCKET unset, scanner disabled")
+		return
+	}
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		log.Fatal("DATABASE_URL is required")
-	}
-	storage := config.LoadStorage()
-	if !storage.Configured() {
-		log.Fatal("S3_ENDPOINT and S3_BUCKET are required for asset-scanner")
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
