@@ -31,6 +31,7 @@ type ChannelEval struct {
 	State             string
 	ChannelType       string
 	PermissionVersion int64
+	SlowmodeSeconds   *int
 }
 
 // EffectiveInput is the full §5.2 evaluation input.

@@ -37,15 +37,15 @@ Not present: `platform/kubernetes/`, Helm charts, any Python service, any `packa
 | Web profile/settings data | PARTIAL — `NEXT_PUBLIC_IDENTITY_PROFILE_MODE=live` default in `.env.example`; session accessToken (no mock token); `/app/*` middleware gate; home `/me` overlay; handle availability; public by-handle; Cognito login; sessions list-only | [profile-client.ts](../../apps/web/src/lib/profile/profile-client.ts), [middleware.ts](../../apps/web/src/middleware.ts) |
 | `services/gateway-auth` (:8080) | IMPLEMENTED | ForwardAuth `GET/HEAD /forward-auth`; `AUTH_MODE=fixture\|jwks` ([config.go](../../services/gateway-auth/internal/config/config.go)); unit tests only |
 | `services/identity` (:8081) | IMPLEMENTED | 30+ routes in [mux.go](../../services/identity/internal/adapters/inbound/http/mux.go); 7 migrations; unit + integration tests |
-| `services/community` (:8082) | PARTIAL — 4.1–4.6 #1–#56 IMPLEMENTED | 8 migrations (00007 IX-1–IX-4, 00008 invite code_prefix); JWT + Identity by-oidc; communities + membership/moderation/bans + roles/grants + channels/overrides + invites + ownership + audit-log; internal authz (#57–#62) / outbox relay still PARTIAL. Pre-fetch audit: [community-api-audit-1-56.md](community-api-audit-1-56.md) |
-| `services/messaging` (:8083) | PARTIAL | 6 migrations (sequences, messages, idempotency, outbox); domain + models; health only |
+| `services/community` (:8082) | PARTIAL — 4.1–4.6 #1–#56 + internal #57/#59 IMPLEMENTED | 8 migrations (00007 IX-1–IX-4, 00008 invite code_prefix); JWT + Identity by-oidc; communities + membership/moderation/bans + roles/grants + channels/overrides + invites + ownership + audit-log; `#57` authz/check + `#59` internal channel; `#58/#60–#62` / outbox relay still PARTIAL. Pre-fetch audit: [community-api-audit-1-56.md](community-api-audit-1-56.md) |
+| `services/messaging` (:8083) | PARTIAL — M1 messages §3.1 #1–3,#5–7 + outbox-relay Redis IMPLEMENTED | 7 migrations; JWT + Identity by-oidc + Community #57 cache; send/history/get/edit/delete with seq+outbox in TX; `cmd/outbox-relay` LISTEN/NOTIFY → Redis `rt:ch:*` (SNS Noop); Redis slowmode/`rl:send` fail-open; reactions / read / uploads / BFF still PARTIAL |
 | `services/notification` (:8085) | PARTIAL | 4 migrations; domain + models; health only |
 | `services/subscription` (:8086) | PARTIAL | 6 migrations; domain + models; health only |
 | `services/realtime` (:8084) | SCAFFOLD | health only; no WebSocket, no DB |
-| Outbox tables (`<schema>.outbox_events`, `consumer_inbox`) | PARTIAL | Identity writes rows in the same TX (consent, blocks); **no relay/publisher exists** |
-| SNS/SQS/S3 on LocalStack | PARTIAL | Terraform `live/local` defines them; Go code uses only S3 (Identity avatars). No SNS/SQS client in any service |
+| Outbox tables (`<schema>.outbox_events`, `consumer_inbox`) | PARTIAL | Identity/Community/Messaging write in TX; Messaging `cmd/outbox-relay` publishes Redis Pub/Sub; Community/Notification relays still missing; SNS publisher Noop |
+| SNS/SQS/S3 on LocalStack | PARTIAL | Terraform `live/local` defines them; Go code uses only S3 (Identity avatars). Messaging relay SNS is Noop (no AWS client) |
 | Real AWS Cognito | IMPLEMENTED in `live/dev` (applied by the owner) | [modules/cognito](../../infra/terraform/modules/cognito/main.tf); state lives outside the repo |
-| Redis | Container only | Compose service; no Go/web client code |
+| Redis | PARTIAL | Compose Redis; Messaging API uses `REDIS_URL` for slowmode/rate-limit; Messaging relay PUBLISH `rt:ch:*`; Realtime subscriber still missing |
 | Elasticsearch / ELK, Python intelligence, OME media, Moderation, Search, Recommendation | PLANNED | docs only |
 | Kubernetes / Helm / Gateway API | PLANNED | no `platform/` tree |
 
@@ -58,7 +58,8 @@ flowchart LR
   W -->|"server-side, IDENTITY_INTERNAL_URL :8081"| I[Identity]
   T -->|"ForwardAuth"| GA[gateway-auth :8080]
   T -->|"/identity strip"| I
-  T --> C[community C1 APIs / messaging health only]
+  T --> C[community C1 APIs]
+  T --> M[messaging M1 messages]
   I -->|"SignUp/InitiateAuth/..."| CG[(AWS Cognito - real)]
   GA -. "JWKS (jwks mode)" .-> CG
   I -. "JWKS re-verify" .-> CG
@@ -69,8 +70,8 @@ flowchart LR
 - **Authentication** = Cognito. Identity proxies `register/verify-email/resend-verification/login/forgot-password/confirm-password-reset` ([mux.go:75-80](../../services/identity/internal/adapters/inbound/http/mux.go#L75-L80)); it never stores passwords.
 - **Edge verification** = `gateway-auth` checks the Bearer access token (`token_use=access`, `client_id`, issuer, RS256, expiry) and sets `X-Glitch-Subject/Issuer/Token-Use`. JWKS outage → 503, bad token → 401.
 - **Service verification** = Identity re-verifies the same token and rejects mismatching forward-auth headers ([auth.go](../../services/identity/internal/adapters/inbound/http/auth.go)). The principal is `(issuer, subject)` → `identity.user_profiles` (`UNIQUE (oidc_issuer, oidc_subject)`).
-- **Authorization** = per-use-case checks in Identity (own profile, ACTIVE status). Community uses `EvaluateBase` for MANAGE_COMMUNITY, channel/role mods, invites, VIEW_AUDIT_LOG; ownership transfer is owner/recipient gated with re-auth; internal authz (#57–#60) still PARTIAL.
-- **Internal APIs** `/internal/users/*` use `X-Glitch-Internal-Key` (constant-time compare; 503 when unset). Traefik routes `/identity/internal` publicly without ForwardAuth.
+- **Authorization** = per-use-case checks in Identity (own profile, ACTIVE status). Community uses `EvaluateBase`/`EvaluateEffective` for MANAGE_COMMUNITY, channel/role mods, invites, VIEW_AUDIT_LOG; ownership transfer is owner/recipient gated with re-auth; Messaging calls Community `#57` (cache TTL 5s, fail-closed on writes). Internal `#58/#60–#62` still PARTIAL.
+- **Internal APIs** Identity `/internal/users/*` and Community `/internal/v1/authz/check` + `/internal/v1/channels/{id}` use `X-Glitch-Internal-Key` (constant-time compare; 503 when unset). Traefik routes `/identity/internal` publicly without ForwardAuth; Community internal is host-to-host only (not on Traefik public router).
 - **Refresh tokens** stay in the NextAuth HttpOnly JWT cookie; the browser session exposes only `accessToken` and onboarding flags.
 - Web middleware gates `/onboarding*` only ([middleware.ts](../../apps/web/src/middleware.ts)); `/app/*` is not gated (fixture UI).
 

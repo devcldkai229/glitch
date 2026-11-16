@@ -645,6 +645,10 @@ func (m *memRepo) LoadAuthzSnapshot(_ context.Context, communityID, userID uuid.
 			snap.Channel = &role.ChannelEval{
 				ID: ch.ID, CommunityID: communityID, Visibility: ch.Visibility,
 				State: ch.State, ChannelType: ch.ChannelType, PermissionVersion: ch.PermissionVersion,
+				SlowmodeSeconds: ch.SlowmodeSeconds,
+			}
+			if row, ok := m.memberRows[communityID.String()+"|"+userID.String()]; ok {
+				snap.MutedUntil = row.MutedUntil
 			}
 			for _, o := range m.treeOverrides[communityID] {
 				if o.ChannelID == *channelID {

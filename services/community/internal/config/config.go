@@ -21,6 +21,9 @@ type Config struct {
 	IdentityBaseURL     string
 	IdentityInternalKey string
 
+	// InternalAPIKey authenticates service-to-service calls into Community (#57/#59).
+	InternalAPIKey string
+
 	S3Endpoint        string
 	S3PresignEndpoint string
 	S3Bucket          string
@@ -59,6 +62,7 @@ func Load(defaultPort string) (Config, error) {
 		JWKSCacheTTL:        ttl,
 		IdentityBaseURL:     strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_URL")),
 		IdentityInternalKey: strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_API_KEY")),
+		InternalAPIKey:      strings.TrimSpace(os.Getenv("COMMUNITY_INTERNAL_API_KEY")),
 		S3Endpoint:          strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
 		S3PresignEndpoint:   strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
 		S3Bucket:            strings.TrimSpace(os.Getenv("S3_BUCKET")),

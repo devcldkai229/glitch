@@ -25,6 +25,8 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/getcommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getpendingownershiptransfer"
+	"github.com/devcldkai229/glitch/services/community/internal/application/internalauthz"
+	"github.com/devcldkai229/glitch/services/community/internal/application/internalchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/grantrole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/joincommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/kickmember"
@@ -68,6 +70,9 @@ import (
 // Deps wires Community HTTP handlers.
 type Deps struct {
 	Verifier                    auth.Verifier
+	InternalKey                 string
+	InternalAuthz               *internalauthz.Handler
+	InternalChannel             *internalchannel.Handler
 	Create                      *createcommunity.Handler
 	SlugAvailability            *slugavailability.Handler
 	Discover                    *discovercommunities.Handler
@@ -132,6 +137,10 @@ type Deps struct {
 func NewMux(deps Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", handleLive)
+
+	internalMW := RequireInternalKey(deps.InternalKey)
+	mux.Handle("POST /internal/v1/authz/check", internalMW(http.HandlerFunc(handleInternalAuthzCheck(deps.InternalAuthz))))
+	mux.Handle("GET /internal/v1/channels/{id}", internalMW(http.HandlerFunc(handleInternalGetChannel(deps.InternalChannel))))
 
 	authMW := RequireAccessToken(deps.Verifier)
 	optAuthMW := OptionalAccessToken(deps.Verifier)

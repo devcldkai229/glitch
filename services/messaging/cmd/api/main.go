@@ -11,14 +11,80 @@ import (
 	"time"
 
 	httpapi "github.com/devcldkai229/glitch/services/messaging/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/communityclient"
+	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/identityclient"
+	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/redisx"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/deletemessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/listhistory"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/sendmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/auth"
 	"github.com/devcldkai229/glitch/services/messaging/internal/config"
+	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
 )
 
 func main() {
-	cfg := config.Load(config.DefaultPort)
+	cfg, err := config.Load(config.DefaultPort)
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
+
+	ctx := context.Background()
+	db, err := postgres.Open(ctx, postgres.OpenConfig{DatabaseURL: cfg.DatabaseURL, MaxConns: 20})
+	if err != nil {
+		log.Fatalf("db: %v", err)
+	}
+	defer db.Close()
+
+	repo := postgres.NewMessageRepo(db.Pool)
+	users := &identityclient.Resolver{
+		BaseURL:     cfg.IdentityBaseURL,
+		InternalKey: cfg.IdentityInternalKey,
+		Client:      &http.Client{Timeout: 5 * time.Second},
+		TTL:         60 * time.Second,
+	}
+	authz := &communityclient.AuthzClient{
+		BaseURL:     cfg.CommunityBaseURL,
+		InternalKey: cfg.CommunityInternalKey,
+		Client:      &http.Client{Timeout: 5 * time.Second},
+		DefaultTTL:  5 * time.Second,
+	}
+
+	var limiter ports.SendLimiter = redisx.NoopLimiter{}
+	rdb, err := redisx.Open(ctx, cfg.RedisURL)
+	if err != nil {
+		log.Printf("redis: unavailable, send limits fail-open: %v", err)
+	} else if rdb != nil {
+		limiter = &redisx.Limiter{Client: rdb}
+		defer func() { _ = rdb.Close() }()
+		log.Printf("redis: connected for send limits")
+	} else {
+		log.Printf("redis: REDIS_URL unset, send limits fail-open")
+	}
+
+	verifier := &auth.JWKSVerifier{
+		Issuer:     cfg.Issuer,
+		ClientID:   cfg.ClientID,
+		JWKSURL:    cfg.JWKSURL,
+		TTL:        cfg.JWKSCacheTTL,
+		MinRefresh: time.Minute,
+		Client:     &http.Client{Timeout: 10 * time.Second},
+	}
+
+	mux := httpapi.NewMux(httpapi.Deps{
+		Verifier: verifier,
+		Send:     &sendmessage.Handler{Users: users, Authz: authz, Limiter: limiter, Repo: repo},
+		List:     &listhistory.Handler{Users: users, Authz: authz, Repo: repo},
+		Get:      &getmessage.Handler{Users: users, Authz: authz, Repo: repo},
+		Edit:     &editmessage.Handler{Users: users, Authz: authz, Repo: repo},
+		Delete:   &deletemessage.Handler{Users: users, Authz: authz, Repo: repo},
+	})
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           httpapi.NewMux(),
+		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -33,9 +99,9 @@ func main() {
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
+	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
 }

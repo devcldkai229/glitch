@@ -64,4 +64,30 @@ func TestMessagingSchemaConstraints(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected unique client_message_id violation")
 	}
+
+	// 00007: outbox next_attempt_at NOT NULL + MX-6 thread replies index
+	var nextNotNull bool
+	err = db.QueryRow(`
+		SELECT is_nullable = 'NO'
+		FROM information_schema.columns
+		WHERE table_schema='messaging' AND table_name='outbox_events' AND column_name='next_attempt_at'`).Scan(&nextNotNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !nextNotNull {
+		t.Fatal("outbox next_attempt_at should be NOT NULL after 00007")
+	}
+
+	var idxExists bool
+	err = db.QueryRow(`
+		SELECT EXISTS (
+			SELECT 1 FROM pg_indexes
+			WHERE schemaname='messaging' AND indexname='idx_messages_thread_replies'
+		)`).Scan(&idxExists)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !idxExists {
+		t.Fatal("expected idx_messages_thread_replies from 00007")
+	}
 }

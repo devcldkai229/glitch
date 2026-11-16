@@ -1,0 +1,51 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/apperrors"
+)
+
+type errorBody struct {
+	Error   string `json:"error"`
+	Message string `json:"message"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, errorBody{Error: code, Message: message})
+}
+
+func writeAppError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, apperrors.ErrInvalidInput):
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request")
+	case errors.Is(err, apperrors.ErrForbidden):
+		writeError(w, http.StatusForbidden, "FORBIDDEN", "forbidden")
+	case errors.Is(err, apperrors.ErrNotFound):
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "resource not found")
+	case errors.Is(err, apperrors.ErrInactive):
+		writeError(w, http.StatusForbidden, "FORBIDDEN", "account is not active")
+	case errors.Is(err, apperrors.ErrUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "dependency temporarily unavailable")
+	case errors.Is(err, apperrors.ErrIdempotencyMismatch):
+		writeError(w, http.StatusConflict, "IDEMPOTENCY_MISMATCH", "client_message_id reused with different body")
+	case errors.Is(err, apperrors.ErrVersionConflict):
+		writeError(w, http.StatusPreconditionFailed, "VERSION_CONFLICT", "resource was updated concurrently")
+	case errors.Is(err, apperrors.ErrAttachmentsUnsupported):
+		writeError(w, http.StatusUnprocessableEntity, "ATTACHMENTS_UNSUPPORTED", "attachments not available in this release")
+	case errors.Is(err, apperrors.ErrSlowmode):
+		writeError(w, http.StatusTooManyRequests, "SLOWMODE", "slowmode active for this channel")
+	case errors.Is(err, apperrors.ErrRateLimited):
+		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "send rate limit exceeded")
+	default:
+		writeError(w, http.StatusInternalServerError, "internal_error", "unexpected error")
+	}
+}

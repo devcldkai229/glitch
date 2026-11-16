@@ -1197,7 +1197,7 @@ func (r *CommunityRepo) LoadAuthzSnapshot(ctx context.Context, communityID, user
 	hasChannel := channelID != nil && *channelID != uuid.Nil
 	if hasChannel {
 		batch.Queue(`
-			SELECT id, community_id, visibility, state, channel_type, permission_version
+			SELECT id, community_id, visibility, state, channel_type, permission_version, slowmode_seconds
 			FROM community.channels WHERE id = $1`, *channelID)
 		batch.Queue(`
 			SELECT principal_type, principal_id, allow_bits, deny_bits
@@ -1242,7 +1242,9 @@ func (r *CommunityRepo) LoadAuthzSnapshot(ctx context.Context, communityID, user
 
 	if hasChannel {
 		var ch role.ChannelEval
-		err = br.QueryRow().Scan(&ch.ID, &ch.CommunityID, &ch.Visibility, &ch.State, &ch.ChannelType, &ch.PermissionVersion)
+		err = br.QueryRow().Scan(
+			&ch.ID, &ch.CommunityID, &ch.Visibility, &ch.State, &ch.ChannelType, &ch.PermissionVersion, &ch.SlowmodeSeconds,
+		)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ports.AuthzSnapshot{}, ErrNotFound

@@ -1,11 +1,37 @@
 package httpapi
 
-import "net/http"
+import (
+	"net/http"
 
-// NewMux returns the HTTP handler for this service scaffold.
-func NewMux() http.Handler {
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/deletemessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/listhistory"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/sendmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/auth"
+)
+
+// Deps wires Messaging HTTP handlers.
+type Deps struct {
+	Verifier auth.Verifier
+	Send     *sendmessage.Handler
+	List     *listhistory.Handler
+	Get      *getmessage.Handler
+	Edit     *editmessage.Handler
+	Delete   *deletemessage.Handler
+}
+
+// NewMux returns the HTTP handler for Messaging.
+func NewMux(deps Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", handleLive)
+
+	authMW := RequireAccessToken(deps.Verifier)
+	mux.Handle("POST /v1/channels/{cid}/messages", authMW(http.HandlerFunc(handleSendMessage(deps.Send))))
+	mux.Handle("GET /v1/channels/{cid}/messages/{mid}", authMW(http.HandlerFunc(handleGetMessage(deps.Get))))
+	mux.Handle("PATCH /v1/channels/{cid}/messages/{mid}", authMW(http.HandlerFunc(handleEditMessage(deps.Edit))))
+	mux.Handle("DELETE /v1/channels/{cid}/messages/{mid}", authMW(http.HandlerFunc(handleDeleteMessage(deps.Delete))))
+	mux.Handle("GET /v1/channels/{cid}/messages", authMW(http.HandlerFunc(handleListMessages(deps.List))))
 	return mux
 }
 
