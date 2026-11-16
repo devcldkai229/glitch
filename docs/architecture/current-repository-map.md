@@ -41,11 +41,11 @@ Not present: `platform/kubernetes/`, Helm charts, any Python service, any `packa
 | `services/messaging` (:8083) | PARTIAL — M1 messages §3.1 #1–3,#5–7 + outbox-relay Redis IMPLEMENTED | 7 migrations; JWT + Identity by-oidc + Community #57 cache; send/history/get/edit/delete with seq+outbox in TX; `cmd/outbox-relay` LISTEN/NOTIFY → Redis `rt:ch:*` (SNS Noop); Redis slowmode/`rl:send` fail-open; reactions / read / uploads / BFF still PARTIAL |
 | `services/notification` (:8085) | PARTIAL | 4 migrations; domain + models; health only |
 | `services/subscription` (:8086) | PARTIAL | 6 migrations; domain + models; health only |
-| `services/realtime` (:8084) | SCAFFOLD | health only; no WebSocket, no DB |
+| `services/realtime` (:8084) | PARTIAL — RT1/RT2 core IMPLEMENTED | no DB; `POST /v1/tickets` (Redis `rt:ticket:{sha256}` 30s, GETDEL single-use), `GET /ws` (coder/websocket, ticket-only, origin allowlist), protocol v1 `hello/ping/sub/unsub/ev/resync/reconnect`, Community `#58` batch authz (5s cache), sharded hub with encode-once fan-out, bounded queue → `resync`/4008, Redis reconnect → `resync`, close 4401 at token expiry, graceful drain. Not yet: `reauth`, `typing`, `focus`/`rt:comm` revocation, presence, admission, `rt:user`, stats |
 | Outbox tables (`<schema>.outbox_events`, `consumer_inbox`) | PARTIAL | Identity/Community/Messaging write in TX; Messaging `cmd/outbox-relay` publishes Redis Pub/Sub; Community/Notification relays still missing; SNS publisher Noop |
 | SNS/SQS/S3 on LocalStack | PARTIAL | Terraform `live/local` defines them; Go code uses only S3 (Identity avatars). Messaging relay SNS is Noop (no AWS client) |
 | Real AWS Cognito | IMPLEMENTED in `live/dev` (applied by the owner) | [modules/cognito](../../infra/terraform/modules/cognito/main.tf); state lives outside the repo |
-| Redis | PARTIAL | Compose Redis; Messaging API uses `REDIS_URL` for slowmode/rate-limit; Messaging relay PUBLISH `rt:ch:*`; Realtime subscriber still missing |
+| Redis | PARTIAL | Compose Redis; Messaging API uses `REDIS_URL` for slowmode/rate-limit; Messaging relay PUBLISH `rt:ch:*`; Realtime SUBSCRIBEs `rt:ch:*` per local subscriber and stores WS tickets |
 | Elasticsearch / ELK, Python intelligence, OME media, Moderation, Search, Recommendation | PLANNED | docs only |
 | Kubernetes / Helm / Gateway API | PLANNED | no `platform/` tree |
 

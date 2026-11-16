@@ -1,0 +1,173 @@
+package hub
+
+import (
+	"sync"
+	"time"
+
+	"github.com/devcldkai229/glitch/services/realtime/internal/protocol"
+	"github.com/google/uuid"
+)
+
+// Client is one connection as seen by the hub. It owns a bounded send queue;
+// the transport (WS adapter) is the only reader of Send/Kick/Dead.
+type Client struct {
+	ID     string
+	UserID uuid.UUID
+
+	send chan []byte
+	kick chan struct{} // cap 1: wakes the writer to flush pending resyncs
+	dead chan struct{}
+
+	deadOnce    sync.Once
+	closeCode   int
+	closeReason string
+
+	maxDrops   int
+	dropWindow time.Duration
+
+	mu     sync.Mutex
+	subs   map[uuid.UUID]struct{}
+	resync map[uuid.UUID]struct{}
+	drops  []time.Time
+}
+
+func newClient(id string, userID uuid.UUID, queue, maxDrops int, dropWindow time.Duration) *Client {
+	return &Client{
+		ID: id, UserID: userID,
+		send:       make(chan []byte, queue),
+		kick:       make(chan struct{}, 1),
+		dead:       make(chan struct{}),
+		maxDrops:   maxDrops,
+		dropWindow: dropWindow,
+		subs:       make(map[uuid.UUID]struct{}),
+		resync:     make(map[uuid.UUID]struct{}),
+	}
+}
+
+// Send is the frame queue the transport writes to the socket.
+func (c *Client) Send() <-chan []byte { return c.send }
+
+// Kick fires when resync frames are pending (see TakeResync).
+func (c *Client) Kick() <-chan struct{} { return c.kick }
+
+// Dead is closed once the hub or transport decided to close this client.
+func (c *Client) Dead() <-chan struct{} { return c.dead }
+
+// CloseStatus is the WS close code/reason chosen by Kill.
+func (c *Client) CloseStatus() (int, string) {
+	<-c.dead
+	return c.closeCode, c.closeReason
+}
+
+// Kill marks the client dead (first call wins). It never blocks, so it is safe
+// from fan-out paths that hold registry locks.
+func (c *Client) Kill(code int, reason string) {
+	c.deadOnce.Do(func() {
+		c.closeCode, c.closeReason = code, reason
+		close(c.dead)
+	})
+}
+
+// Enqueue offers a control frame (pong, sub_ok, …) without blocking. A full
+// queue means the peer is not reading: it is closed as a slow consumer.
+func (c *Client) Enqueue(frame []byte) bool {
+	select {
+	case c.send <- frame:
+		return true
+	default:
+		c.Kill(protocol.CloseSlowConsumer, "slow consumer")
+		return false
+	}
+}
+
+// deliver offers an event frame; on overflow the event is dropped and the
+// channel is marked for resync (R3). Too many drops in the window closes the client.
+// It reports whether the frame was dropped.
+func (c *Client) deliver(frame []byte, channelID uuid.UUID, now time.Time) (dropped bool) {
+	select {
+	case c.send <- frame:
+		return false
+	default:
+	}
+	c.mu.Lock()
+	c.resync[channelID] = struct{}{}
+	c.drops = append(c.drops, now)
+	cutoff := now.Add(-c.dropWindow)
+	keep := c.drops[:0]
+	for _, t := range c.drops {
+		if t.After(cutoff) {
+			keep = append(keep, t)
+		}
+	}
+	c.drops = keep
+	tooMany := len(c.drops) > c.maxDrops
+	c.mu.Unlock()
+	if tooMany {
+		c.Kill(protocol.CloseSlowConsumer, "slow consumer")
+		return true
+	}
+	c.wake()
+	return true
+}
+
+// markResyncAll flags every subscribed channel (broker reconnect: unknown loss).
+func (c *Client) markResyncAll() {
+	c.mu.Lock()
+	for id := range c.subs {
+		c.resync[id] = struct{}{}
+	}
+	n := len(c.resync)
+	c.mu.Unlock()
+	if n > 0 {
+		c.wake()
+	}
+}
+
+func (c *Client) wake() {
+	select {
+	case c.kick <- struct{}{}:
+	default:
+	}
+}
+
+// TakeResync returns and clears the channels that need a resync frame.
+func (c *Client) TakeResync() []uuid.UUID {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.resync) == 0 {
+		return nil
+	}
+	out := make([]uuid.UUID, 0, len(c.resync))
+	for id := range c.resync {
+		if _, still := c.subs[id]; still {
+			out = append(out, id)
+		}
+		delete(c.resync, id)
+	}
+	return out
+}
+
+// Subscribed reports whether the client already listens to a channel.
+func (c *Client) Subscribed(id uuid.UUID) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.subs[id]
+	return ok
+}
+
+// SubCount is the number of channel subscriptions.
+func (c *Client) SubCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.subs)
+}
+
+func (c *Client) subscribedIDs() []uuid.UUID {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]uuid.UUID, 0, len(c.subs))
+	for id := range c.subs {
+		out = append(out, id)
+	}
+	return out
+}

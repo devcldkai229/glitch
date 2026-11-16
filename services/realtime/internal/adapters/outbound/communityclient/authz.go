@@ -1,0 +1,194 @@
+// Package communityclient calls Community internal authz (#58 check-batch).
+package communityclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/devcldkai229/glitch/services/realtime/internal/ports"
+	"github.com/google/uuid"
+)
+
+// subscribeNeed: receiving channel events is reading the channel's history.
+var subscribeNeed = []string{"VIEW_CHANNEL", "READ_HISTORY"}
+
+const (
+	maxBatch        = 100
+	maxCacheEntries = 100_000
+)
+
+// BatchAuthz implements ports.Authorizer with a per-(user, channel) TTL cache.
+// Cache misses of one call go to Community in a single request.
+type BatchAuthz struct {
+	BaseURL     string
+	InternalKey string
+	Client      *http.Client
+	DefaultTTL  time.Duration
+	Now         func() time.Time
+
+	mu    sync.Mutex
+	cache map[cacheKey]cacheEntry
+}
+
+var _ ports.Authorizer = (*BatchAuthz)(nil)
+
+type cacheKey struct {
+	user, channel uuid.UUID
+}
+
+type cacheEntry struct {
+	allowed bool
+	expires time.Time
+}
+
+type batchRequest struct {
+	UserID     string   `json:"user_id"`
+	ChannelIDs []string `json:"channel_ids"`
+	Need       []string `json:"need"`
+}
+
+type batchResponse struct {
+	Items []struct {
+		ChannelID string `json:"channel_id"`
+		Allowed   bool   `json:"allowed"`
+	} `json:"items"`
+	TTLMS int `json:"ttl_ms"`
+}
+
+// CheckBatch returns allowed per channel; any failure is ports.ErrUnavailable (callers deny).
+func (a *BatchAuthz) CheckBatch(ctx context.Context, userID uuid.UUID, channelIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
+	if len(channelIDs) > maxBatch {
+		return nil, fmt.Errorf("communityclient: batch of %d exceeds %d", len(channelIDs), maxBatch)
+	}
+	now := a.now()
+	out := make(map[uuid.UUID]bool, len(channelIDs))
+	var misses []uuid.UUID
+	a.mu.Lock()
+	for _, id := range channelIDs {
+		if e, ok := a.cache[cacheKey{userID, id}]; ok && now.Before(e.expires) {
+			out[id] = e.allowed
+		} else {
+			misses = append(misses, id)
+		}
+	}
+	a.mu.Unlock()
+	if len(misses) == 0 {
+		return out, nil
+	}
+
+	resp, err := a.fetch(ctx, userID, misses)
+	if err != nil {
+		return nil, err
+	}
+	ttl := a.DefaultTTL
+	if resp.TTLMS > 0 {
+		ttl = time.Duration(resp.TTLMS) * time.Millisecond
+	}
+	if ttl <= 0 {
+		ttl = 5 * time.Second
+	}
+	expires := now.Add(ttl)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cache == nil || len(a.cache) > maxCacheEntries {
+		a.cache = make(map[cacheKey]cacheEntry, len(misses))
+	}
+	for _, it := range resp.Items {
+		id, err := uuid.Parse(it.ChannelID)
+		if err != nil {
+			continue
+		}
+		out[id] = it.Allowed
+		a.cache[cacheKey{userID, id}] = cacheEntry{allowed: it.Allowed, expires: expires}
+	}
+	return out, nil
+}
+
+func (a *BatchAuthz) fetch(ctx context.Context, userID uuid.UUID, ids []uuid.UUID) (batchResponse, error) {
+	if a.BaseURL == "" || a.InternalKey == "" {
+		return batchResponse{}, fmt.Errorf("%w: community internal not configured", ports.ErrUnavailable)
+	}
+	body := batchRequest{UserID: userID.String(), ChannelIDs: make([]string, len(ids)), Need: subscribeNeed}
+	for i, id := range ids {
+		body.ChannelIDs[i] = id.String()
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return batchResponse{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.BaseURL+"/internal/v1/authz/check-batch", bytes.NewReader(raw))
+	if err != nil {
+		return batchResponse{}, fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Glitch-Internal-Key", a.InternalKey)
+	client := a.Client
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Second}
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return batchResponse{}, fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
+		return batchResponse{}, fmt.Errorf("%w: check-batch status %d", ports.ErrUnavailable, res.StatusCode)
+	}
+	var out batchResponse
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&out); err != nil {
+		return batchResponse{}, fmt.Errorf("%w: decode: %v", ports.ErrUnavailable, err)
+	}
+	return out, nil
+}
+
+func (a *BatchAuthz) now() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
+}
+
+// MemoryAuthz is a test double: Allowed[channel] decides (set before use);
+// SetErr forces failure. Safe for concurrent use.
+type MemoryAuthz struct {
+	mu      sync.Mutex
+	Allowed map[uuid.UUID]bool
+	err     error
+	calls   int
+}
+
+// SetErr makes subsequent calls fail with err (nil restores).
+func (m *MemoryAuthz) SetErr(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.err = err
+}
+
+// Calls is the number of CheckBatch calls so far.
+func (m *MemoryAuthz) Calls() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.calls
+}
+
+// CheckBatch implements ports.Authorizer.
+func (m *MemoryAuthz) CheckBatch(_ context.Context, _ uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls++
+	if m.err != nil {
+		return nil, m.err
+	}
+	out := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		out[id] = m.Allowed[id]
+	}
+	return out, nil
+}

@@ -84,7 +84,7 @@ http:
       rule: Host(`api.localhost`) && PathPrefix(`/realtime/ws`)
       entryPoints: [web]
       service: realtime
-      middlewares: [realtime-protected]
+      middlewares: [realtime-ws-chain]
       priority: 90
 
     # --- Protected APIs ---
