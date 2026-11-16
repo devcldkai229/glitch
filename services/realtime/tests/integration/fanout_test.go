@@ -216,6 +216,10 @@ func TestBrokerReconnectSendsResync(t *testing.T) {
 	if err := json.Unmarshal(d, &rs); err != nil || rs.ChannelID != channelID.String() {
 		t.Fatalf("resync=%s", d)
 	}
+	// The per-user stream lost events too: the client refetches read states.
+	if d := expectOp(t, conn, "resync"); !strings.Contains(string(d), `"scope":"user"`) {
+		t.Fatalf("user resync=%s", d)
+	}
 
 	// After re-subscribe, events flow again.
 	env, _ := json.Marshal(map[string]any{
@@ -259,5 +263,67 @@ func TestTicketStoreSingleUseAndTTL(t *testing.T) {
 	}
 	if err := rdb.Get(ctx, "rt:ticket:"+hash).Err(); err != redis.Nil {
 		t.Fatalf("key must be gone, got %v", err)
+	}
+}
+
+// TestUserStreamReachesEveryDeviceAcrossNodes: read_cursor.advanced is published on
+// rt:user:{id} by the relay; both devices of that user (on different nodes) get it
+// without any sub, and another user's connection does not.
+func TestUserStreamReachesEveryDeviceAcrossNodes(t *testing.T) {
+	url := startRedis(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	authz := &communityclient.MemoryAuthz{Allowed: map[uuid.UUID]bool{}}
+	n1, n2 := startNode(t, ctx, url, authz), startNode(t, ctx, url, authz)
+
+	me, stranger := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	laptop, phone := connect(t, ctx, n1, me), connect(t, ctx, n2, me)
+	other := connect(t, ctx, n1, stranger)
+	for _, c := range []*websocket.Conn{laptop, phone, other} {
+		expectOp(t, c, "hello")
+	}
+
+	pub, err := redisx.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pub.Close() })
+	channelID := uuid.Must(uuid.NewV7())
+	env, _ := json.Marshal(map[string]any{
+		"event_id": uuid.Must(uuid.NewV7()).String(), "event_type": "read_cursor.advanced", "schema_version": 1,
+		"aggregate_type": "read_cursor", "aggregate_id": me.String(), "channel_id": channelID.String(),
+		"occurred_at": time.Now().UTC().Format(time.RFC3339Nano),
+		"payload":     map[string]any{"user_id": me.String(), "channel_id": channelID.String(), "last_read_seq": 41},
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		n, err := pub.Publish(ctx, "rt:user:"+me.String(), env).Result()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d user-stream subscribers after 5s", n)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for i, c := range []*websocket.Conn{laptop, phone} {
+		var ev struct {
+			Type    string `json:"type"`
+			Payload struct {
+				LastReadSeq int64 `json:"last_read_seq"`
+			} `json:"payload"`
+		}
+		d := expectOp(t, c, "ev")
+		if err := json.Unmarshal(d, &ev); err != nil || ev.Type != "read_cursor.advanced" || ev.Payload.LastReadSeq != 41 {
+			t.Fatalf("device %d ev=%s err=%v", i+1, d, err)
+		}
+	}
+	rctx, rcancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer rcancel()
+	if _, data, err := other.Read(rctx); err == nil {
+		t.Fatalf("another user's event leaked: %s", data)
 	}
 }

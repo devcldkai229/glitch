@@ -4,6 +4,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/google/uuid"
@@ -44,8 +45,21 @@ const (
 	ErrInvalidChanID = "invalid_channel_id"
 )
 
-// ChannelPrefix is the Redis channel family for channel-scoped events (event-backbone §5).
-const ChannelPrefix = "rt:ch:"
+// Broker channel families (event-backbone §5): channel-scoped events and the
+// per-user stream (read_cursor.advanced, unattached upload verdicts, …).
+const (
+	ChannelPrefix = "rt:ch:"
+	UserPrefix    = "rt:user:"
+)
+
+// Kind is the broker channel family a name belongs to.
+type Kind int
+
+// Broker channel kinds.
+const (
+	KindChannel Kind = iota + 1
+	KindUser
+)
 
 // Inbound is a decoded client frame; D stays raw until the op is known.
 type Inbound struct {
@@ -89,6 +103,11 @@ func Resync(channelID uuid.UUID) []byte {
 	return Encode(OpResync, map[string]string{"channel_id": channelID.String()}, "")
 }
 
+// ResyncUser tells the client its per-user stream lost events (refetch read states).
+func ResyncUser() []byte {
+	return Encode(OpResync, map[string]string{"scope": "user"}, "")
+}
+
 // Reconnect asks the client to reconnect after a jittered delay (graceful drain).
 func Reconnect(afterMS int) []byte {
 	return Encode(OpReconnect, map[string]int{"after_ms": afterMS}, "")
@@ -109,21 +128,26 @@ type seqProbe struct {
 type eventData struct {
 	EventID   string          `json:"event_id"`
 	Type      string          `json:"type"`
-	ChannelID string          `json:"channel_id"`
+	ChannelID string          `json:"channel_id,omitempty"`
 	Seq       *int64          `json:"seq"`
 	Payload   json.RawMessage `json:"payload"`
 }
 
 // EventFrame converts one relay envelope into an `ev` frame. It runs once per
 // broker message; the resulting bytes are shared by every subscriber.
+// channelID is uuid.Nil for user-scoped events that carry no channel.
 func EventFrame(raw []byte) (frame []byte, channelID uuid.UUID, err error) {
 	var env envelope
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return nil, uuid.Nil, err
 	}
-	channelID, err = uuid.Parse(env.ChannelID)
-	if err != nil {
-		return nil, uuid.Nil, err
+	if env.EventType == "" {
+		return nil, uuid.Nil, errMissingType
+	}
+	if env.ChannelID != "" {
+		if channelID, err = uuid.Parse(env.ChannelID); err != nil {
+			return nil, uuid.Nil, err
+		}
 	}
 	var probe seqProbe
 	if len(env.Payload) > 0 {
@@ -140,12 +164,24 @@ func EventFrame(raw []byte) (frame []byte, channelID uuid.UUID, err error) {
 // ChannelName is the broker channel for a channel id.
 func ChannelName(id uuid.UUID) string { return ChannelPrefix + id.String() }
 
-// ParseChannelName is the inverse of ChannelName.
-func ParseChannelName(name string) (uuid.UUID, bool) {
+// UserChannelName is the broker channel of a user's private stream.
+func UserChannelName(id uuid.UUID) string { return UserPrefix + id.String() }
+
+// ParseName maps a broker channel name back to its family and id.
+func ParseName(name string) (Kind, uuid.UUID, bool) {
+	kind := KindChannel
 	rest, ok := strings.CutPrefix(name, ChannelPrefix)
 	if !ok {
-		return uuid.Nil, false
+		if rest, ok = strings.CutPrefix(name, UserPrefix); !ok {
+			return 0, uuid.Nil, false
+		}
+		kind = KindUser
 	}
 	id, err := uuid.Parse(rest)
-	return id, err == nil
+	if err != nil {
+		return 0, uuid.Nil, false
+	}
+	return kind, id, true
 }
+
+var errMissingType = errors.New("protocol: event_type missing")

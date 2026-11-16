@@ -16,6 +16,7 @@ import (
 	"github.com/devcldkai229/glitch/services/realtime/internal/domain/ticket"
 	"github.com/devcldkai229/glitch/services/realtime/internal/hub"
 	"github.com/devcldkai229/glitch/services/realtime/internal/ports"
+	"github.com/devcldkai229/glitch/services/realtime/internal/protocol"
 )
 
 // Deps wires Realtime HTTP handlers. Nil dependencies make their routes answer 503.
@@ -126,8 +127,14 @@ func handleWS(d Deps) http.HandlerFunc {
 			return // Accept already wrote the HTTP error
 		}
 		conn.SetReadLimit(d.MaxFrame)
+		client, err := d.Hub.Register(r.Context(), t.UserID)
+		if err != nil {
+			// Broker down: without the user stream the session would silently miss events.
+			_ = conn.Close(websocket.StatusInternalError, protocol.ErrBrokerDown)
+			return
+		}
 		session := &ws.Session{
-			Conn: conn, Client: d.Hub.Register(t.UserID), Hub: d.Hub, Authz: d.Authz,
+			Conn: conn, Client: client, Hub: d.Hub, Authz: d.Authz,
 			TokenExp: t.TokenExp, MaxSubs: d.MaxSubs, Heartbeat: d.Heartbeat, IdleTimeout: d.IdleTimeout,
 		}
 		session.Run(r.Context())

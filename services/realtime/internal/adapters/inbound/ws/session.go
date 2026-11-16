@@ -93,6 +93,9 @@ func (s *Session) writeLoop(ctx context.Context) {
 				return
 			}
 		}
+		if c.TakeUserResync() && !s.write(ctx, protocol.ResyncUser()) {
+			return
+		}
 	}
 }
 

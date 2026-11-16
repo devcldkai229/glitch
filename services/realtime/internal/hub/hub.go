@@ -38,6 +38,8 @@ type Hub struct {
 	opts Options
 
 	shards [shardCount]shard
+	// users is the per-user stream registry (rt:user:{id}), keyed by user id.
+	users [shardCount]shard
 
 	// subMu orders "registry change + broker (UN)SUBSCRIBE" so a last-unsubscribe
 	// and a first-subscribe of the same channel cannot reach Redis out of order.
@@ -69,39 +71,96 @@ func New(ps ports.PubSub, opts Options) *Hub {
 	h := &Hub{ps: ps, opts: opts, clients: make(map[*Client]struct{})}
 	for i := range h.shards {
 		h.shards[i].subs = make(map[uuid.UUID]map[*Client]struct{})
+		h.users[i].subs = make(map[uuid.UUID]map[*Client]struct{})
 	}
 	return h
 }
 
-func (h *Hub) shardFor(id uuid.UUID) *shard {
+func (h *Hub) shardFor(id uuid.UUID) *shard { return &h.shards[shardIndex(id)] }
+
+func (h *Hub) userShardFor(id uuid.UUID) *shard { return &h.users[shardIndex(id)] }
+
+func shardIndex(id uuid.UUID) uint32 {
 	f := fnv.New32a()
 	_, _ = f.Write(id[:])
-	return &h.shards[f.Sum32()%shardCount]
+	return f.Sum32() % shardCount
 }
 
 // Draining reports whether the node stopped accepting connections.
 func (h *Hub) Draining() bool { return h.draining.Load() }
 
-// Register creates a client for a verified user.
-func (h *Hub) Register(userID uuid.UUID) *Client {
+// Register creates a client for a verified user and attaches it to the user's
+// private stream. The first local connection of a user SUBSCRIBEs rt:user:{id};
+// on broker failure nothing is registered (the caller closes the socket).
+// No authz is needed: the stream belongs to the ticket holder.
+func (h *Hub) Register(ctx context.Context, userID uuid.UUID) (*Client, error) {
 	id := uuid.Must(uuid.NewV7()).String()
 	c := newClient(id, userID, h.opts.SendQueue, h.opts.MaxDrops, h.opts.DropWindow)
+
+	h.subMu.Lock()
+	s := h.userShardFor(userID)
+	s.mu.Lock()
+	set := s.subs[userID]
+	if set == nil {
+		set = make(map[*Client]struct{})
+		s.subs[userID] = set
+	}
+	set[c] = struct{}{}
+	first := len(set) == 1
+	s.mu.Unlock()
+	if first {
+		if err := h.ps.Subscribe(ctx, protocol.UserChannelName(userID)); err != nil {
+			h.removeUserLocked(c)
+			h.subMu.Unlock()
+			return nil, err
+		}
+	}
+	h.subMu.Unlock()
+
 	h.clientsMu.Lock()
 	h.clients[c] = struct{}{}
 	h.clientsMu.Unlock()
-	return c
+	return c, nil
 }
 
-// Unregister removes all subscriptions of a closed client.
+// Unregister removes all subscriptions of a closed client, including its user stream.
 func (h *Hub) Unregister(ctx context.Context, c *Client) {
 	if ids := c.subscribedIDs(); len(ids) > 0 {
 		if err := h.Unsubscribe(ctx, c, ids); err != nil {
 			log.Printf("realtime: unsubscribe on close: %v", err)
 		}
 	}
+	h.subMu.Lock()
+	if h.removeUserLocked(c) {
+		if err := h.ps.Unsubscribe(ctx, protocol.UserChannelName(c.UserID)); err != nil {
+			log.Printf("realtime: unsubscribe user stream on close: %v", err)
+		}
+	}
+	h.subMu.Unlock()
 	h.clientsMu.Lock()
 	delete(h.clients, c)
 	h.clientsMu.Unlock()
+}
+
+// removeUserLocked drops c from its user stream and reports whether it was the
+// last local connection of that user. Caller holds subMu.
+func (h *Hub) removeUserLocked(c *Client) (last bool) {
+	s := h.userShardFor(c.UserID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	set := s.subs[c.UserID]
+	if set == nil {
+		return false
+	}
+	if _, ok := set[c]; !ok {
+		return false
+	}
+	delete(set, c)
+	if len(set) == 0 {
+		delete(s.subs, c.UserID)
+		return true
+	}
+	return false
 }
 
 // Subscribe adds already-authorized channels. Channels that gain their first
@@ -189,7 +248,7 @@ func (h *Hub) removeLocked(c *Client, ids []uuid.UUID) []string {
 // Dispatch implements ports.Sink: decode/encode once, enqueue to every local
 // subscriber without blocking (a slow client never delays the others).
 func (h *Hub) Dispatch(channel string, payload []byte) {
-	id, ok := protocol.ParseChannelName(channel)
+	kind, id, ok := protocol.ParseName(channel)
 	if !ok {
 		return
 	}
@@ -200,9 +259,18 @@ func (h *Hub) Dispatch(channel string, payload []byte) {
 	}
 	now := h.opts.Now()
 	s := h.shardFor(id)
+	if kind == protocol.KindUser {
+		s = h.userShardFor(id)
+	}
 	s.mu.RLock()
 	for c := range s.subs[id] {
-		if c.deliver(frame, id, now) {
+		var dropped bool
+		if kind == protocol.KindUser {
+			dropped = c.deliverUser(frame, now)
+		} else {
+			dropped = c.deliver(frame, id, now)
+		}
+		if dropped {
 			h.dropped.Add(1)
 		}
 	}
@@ -242,6 +310,18 @@ func (h *Hub) ClientCount() int {
 	h.clientsMu.Lock()
 	defer h.clientsMu.Unlock()
 	return len(h.clients)
+}
+
+// UserCount is the number of users with at least one local connection.
+func (h *Hub) UserCount() int {
+	n := 0
+	for i := range h.users {
+		s := &h.users[i]
+		s.mu.RLock()
+		n += len(s.subs)
+		s.mu.RUnlock()
+	}
+	return n
 }
 
 // ChannelCount is the number of channels with at least one local subscriber.

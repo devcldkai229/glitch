@@ -28,7 +28,10 @@ type Client struct {
 	mu     sync.Mutex
 	subs   map[uuid.UUID]struct{}
 	resync map[uuid.UUID]struct{}
-	drops  []time.Time
+	// userResync: an event on the user stream was dropped (or the broker
+	// reconnected); the client refetches read states (#22).
+	userResync bool
+	drops      []time.Time
 }
 
 func newClient(id string, userID uuid.UUID, queue, maxDrops int, dropWindow time.Duration) *Client {
@@ -84,13 +87,24 @@ func (c *Client) Enqueue(frame []byte) bool {
 // channel is marked for resync (R3). Too many drops in the window closes the client.
 // It reports whether the frame was dropped.
 func (c *Client) deliver(frame []byte, channelID uuid.UUID, now time.Time) (dropped bool) {
+	return c.offer(frame, now, func() { c.resync[channelID] = struct{}{} })
+}
+
+// deliverUser is deliver for the per-user stream (no channel seq to resync from).
+func (c *Client) deliverUser(frame []byte, now time.Time) (dropped bool) {
+	return c.offer(frame, now, func() { c.userResync = true })
+}
+
+// offer enqueues without blocking; on overflow mark runs under c.mu and the
+// drop counts toward the slow-consumer threshold.
+func (c *Client) offer(frame []byte, now time.Time, mark func()) (dropped bool) {
 	select {
 	case c.send <- frame:
 		return false
 	default:
 	}
 	c.mu.Lock()
-	c.resync[channelID] = struct{}{}
+	mark()
 	c.drops = append(c.drops, now)
 	cutoff := now.Add(-c.dropWindow)
 	keep := c.drops[:0]
@@ -116,11 +130,18 @@ func (c *Client) markResyncAll() {
 	for id := range c.subs {
 		c.resync[id] = struct{}{}
 	}
-	n := len(c.resync)
+	c.userResync = true
 	c.mu.Unlock()
-	if n > 0 {
-		c.wake()
-	}
+	c.wake()
+}
+
+// TakeUserResync reports and clears a pending user-stream resync.
+func (c *Client) TakeUserResync() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v := c.userResync
+	c.userResync = false
+	return v
 }
 
 func (c *Client) wake() {

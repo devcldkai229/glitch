@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -39,10 +40,41 @@ func (f *fakePubSub) Unsubscribe(_ context.Context, ch ...string) error {
 	return nil
 }
 
-func (f *fakePubSub) counts() (int, int) {
+// counts reports channel-scoped (rt:ch:*) broker commands only.
+func (f *fakePubSub) counts() (int, int) { return f.countsWith(protocol.ChannelPrefix) }
+
+// userCounts reports per-user stream (rt:user:*) broker commands.
+func (f *fakePubSub) userCounts() (int, int) { return f.countsWith(protocol.UserPrefix) }
+
+func (f *fakePubSub) countsWith(prefix string) (s, u int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.subs), len(f.unsub)
+	for _, c := range f.subs {
+		if strings.HasPrefix(c, prefix) {
+			s++
+		}
+	}
+	for _, c := range f.unsub {
+		if strings.HasPrefix(c, prefix) {
+			u++
+		}
+	}
+	return s, u
+}
+
+func (f *fakePubSub) setErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Err = err
+}
+
+func register(t *testing.T, h *hub.Hub, userID uuid.UUID) *hub.Client {
+	t.Helper()
+	c, err := h.Register(context.Background(), userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
 
 // relayEnvelope is byte-compatible with services/messaging/internal/relay.Envelope.
@@ -65,7 +97,7 @@ func TestHubSubscribeRefCountsBroker(t *testing.T) {
 	ps := &fakePubSub{}
 	h := hub.New(ps, hub.Options{})
 	ch := uuid.Must(uuid.NewV7())
-	a, b := h.Register(uuid.Must(uuid.NewV7())), h.Register(uuid.Must(uuid.NewV7()))
+	a, b := register(t, h, uuid.Must(uuid.NewV7())), register(t, h, uuid.Must(uuid.NewV7()))
 	ctx := context.Background()
 
 	for _, c := range []*hub.Client{a, b, a} { // a twice: idempotent
@@ -93,9 +125,10 @@ func TestHubSubscribeRefCountsBroker(t *testing.T) {
 
 func TestHubSubscribeRollsBackOnBrokerError(t *testing.T) {
 	t.Parallel()
-	ps := &fakePubSub{Err: errors.New("redis down")}
+	ps := &fakePubSub{}
 	h := hub.New(ps, hub.Options{})
-	c := h.Register(uuid.Must(uuid.NewV7()))
+	c := register(t, h, uuid.Must(uuid.NewV7()))
+	ps.setErr(errors.New("redis down"))
 	ch := uuid.Must(uuid.NewV7())
 	if err := h.Subscribe(context.Background(), c, []uuid.UUID{ch}); err == nil {
 		t.Fatal("expected broker error")
@@ -111,7 +144,7 @@ func TestHubDispatchEncodesOnceAndFansOut(t *testing.T) {
 	ch, other := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
 	clients := make([]*hub.Client, 5)
 	for i := range clients {
-		clients[i] = h.Register(uuid.Must(uuid.NewV7()))
+		clients[i] = register(t, h, uuid.Must(uuid.NewV7()))
 		if err := h.Subscribe(context.Background(), clients[i], []uuid.UUID{ch}); err != nil {
 			t.Fatal(err)
 		}
@@ -158,7 +191,7 @@ func TestHubSlowConsumerResyncThenClose(t *testing.T) {
 	t.Parallel()
 	h := hub.New(&fakePubSub{}, hub.Options{SendQueue: 2, MaxDrops: 3, DropWindow: time.Minute})
 	ch := uuid.Must(uuid.NewV7())
-	slow, fast := h.Register(uuid.Must(uuid.NewV7())), h.Register(uuid.Must(uuid.NewV7()))
+	slow, fast := register(t, h, uuid.Must(uuid.NewV7())), register(t, h, uuid.Must(uuid.NewV7()))
 	for _, c := range []*hub.Client{slow, fast} {
 		if err := h.Subscribe(context.Background(), c, []uuid.UUID{ch}); err != nil {
 			t.Fatal(err)
@@ -200,7 +233,7 @@ func TestHubSlowConsumerResyncThenClose(t *testing.T) {
 func TestHubResyncAllAfterBrokerReconnect(t *testing.T) {
 	t.Parallel()
 	h := hub.New(&fakePubSub{}, hub.Options{})
-	c := h.Register(uuid.Must(uuid.NewV7()))
+	c := register(t, h, uuid.Must(uuid.NewV7()))
 	ids := []uuid.UUID{uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())}
 	if err := h.Subscribe(context.Background(), c, ids); err != nil {
 		t.Fatal(err)
@@ -214,7 +247,7 @@ func TestHubResyncAllAfterBrokerReconnect(t *testing.T) {
 func TestHubDrainSendsReconnectAndClosesStragglers(t *testing.T) {
 	t.Parallel()
 	h := hub.New(&fakePubSub{}, hub.Options{})
-	c := h.Register(uuid.Must(uuid.NewV7()))
+	c := register(t, h, uuid.Must(uuid.NewV7()))
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 	h.Drain(ctx)
@@ -247,7 +280,10 @@ func TestHubConcurrentSubscribeUnsubscribe(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			c := h.Register(uuid.Must(uuid.NewV7()))
+			c, err := h.Register(context.Background(), uuid.Must(uuid.NewV7()))
+			if err != nil {
+				panic(fmt.Sprint(err))
+			}
 			for j := 0; j < 20; j++ {
 				if err := h.Subscribe(context.Background(), c, []uuid.UUID{ch}); err != nil {
 					panic(fmt.Sprint(err))
@@ -265,4 +301,125 @@ func TestHubConcurrentSubscribeUnsubscribe(t *testing.T) {
 	if s != u || h.ChannelCount() != 0 || h.ClientCount() != 0 {
 		t.Fatalf("subscribe=%d unsubscribe=%d channels=%d clients=%d", s, u, h.ChannelCount(), h.ClientCount())
 	}
+}
+
+func TestHubUserStreamRefCountsAndFansOut(t *testing.T) {
+	t.Parallel()
+	ps := &fakePubSub{}
+	h := hub.New(ps, hub.Options{})
+	ctx := context.Background()
+	me, other := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	laptop, phone := register(t, h, me), register(t, h, me)
+	stranger := register(t, h, other)
+	if s, _ := ps.userCounts(); s != 2 {
+		t.Fatalf("user SUBSCRIBE calls=%d, want 2 (one per distinct user)", s)
+	}
+
+	ch := uuid.Must(uuid.NewV7())
+	ev := userEnvelope(t, "read_cursor.advanced", me, ch)
+	h.Dispatch(protocol.UserChannelName(me), ev)
+	for name, c := range map[string]*hub.Client{"laptop": laptop, "phone": phone} {
+		select {
+		case f := <-c.Send():
+			var got struct {
+				Op string `json:"op"`
+				D  struct {
+					Type string `json:"type"`
+				} `json:"d"`
+			}
+			if err := json.Unmarshal(f, &got); err != nil || got.Op != "ev" || got.D.Type != "read_cursor.advanced" {
+				t.Fatalf("%s frame=%s err=%v", name, f, err)
+			}
+		default:
+			t.Fatalf("%s did not receive its user event", name)
+		}
+	}
+	select {
+	case f := <-stranger.Send():
+		t.Fatalf("another user's stream leaked: %s", f)
+	default:
+	}
+
+	h.Unregister(ctx, laptop)
+	if _, u := ps.userCounts(); u != 0 {
+		t.Fatal("UNSUBSCRIBE while another device of the user is still connected")
+	}
+	h.Unregister(ctx, phone)
+	if _, u := ps.userCounts(); u != 1 {
+		t.Fatalf("user UNSUBSCRIBE calls=%d, want 1", u)
+	}
+	if h.UserCount() != 1 {
+		t.Fatalf("users=%d want 1 (stranger)", h.UserCount())
+	}
+}
+
+func TestHubRegisterFailsWhenBrokerDown(t *testing.T) {
+	t.Parallel()
+	ps := &fakePubSub{Err: errors.New("redis down")}
+	h := hub.New(ps, hub.Options{})
+	if _, err := h.Register(context.Background(), uuid.Must(uuid.NewV7())); err == nil {
+		t.Fatal("expected broker error")
+	}
+	if h.ClientCount() != 0 || h.UserCount() != 0 {
+		t.Fatal("failed register must leave no client or user stream behind")
+	}
+}
+
+func TestHubUserStreamOverflowMarksUserResync(t *testing.T) {
+	t.Parallel()
+	h := hub.New(&fakePubSub{}, hub.Options{SendQueue: 1, MaxDrops: 10})
+	me := uuid.Must(uuid.NewV7())
+	c := register(t, h, me)
+	ch := uuid.Must(uuid.NewV7())
+	for i := 0; i < 3; i++ {
+		h.Dispatch(protocol.UserChannelName(me), userEnvelope(t, "read_cursor.advanced", me, ch))
+	}
+	if h.Dropped() != 2 {
+		t.Fatalf("dropped=%d want 2", h.Dropped())
+	}
+	if !c.TakeUserResync() {
+		t.Fatal("dropped user event must request a user-scope resync")
+	}
+	if c.TakeUserResync() {
+		t.Fatal("TakeUserResync must clear the flag")
+	}
+	if got := c.TakeResync(); len(got) != 0 {
+		t.Fatalf("user drops must not resync channels: %v", got)
+	}
+}
+
+func TestEventFrameAcceptsUserScopedEnvelope(t *testing.T) {
+	t.Parallel()
+	b, _ := json.Marshal(map[string]any{
+		"event_id": uuid.NewString(), "event_type": "attachment.scanned", "schema_version": 1,
+		"payload": map[string]any{"asset_id": uuid.NewString(), "scan_state": "CLEAN"},
+	})
+	frame, ch, err := protocol.EventFrame(b)
+	if err != nil || ch != uuid.Nil || !strings.Contains(string(frame), `"attachment.scanned"`) || strings.Contains(string(frame), `"channel_id"`) {
+		t.Fatalf("frame=%s ch=%v err=%v", frame, ch, err)
+	}
+	if _, _, err := protocol.EventFrame([]byte(`{"payload":{}}`)); err == nil {
+		t.Fatal("envelope without event_type must be rejected")
+	}
+	if k, id, ok := protocol.ParseName("rt:user:" + uuid.Nil.String()); !ok || k != protocol.KindUser || id != uuid.Nil {
+		t.Fatal("ParseName rt:user")
+	}
+	if _, _, ok := protocol.ParseName("rt:comm:" + uuid.NewString()); ok {
+		t.Fatal("unknown family must not parse")
+	}
+}
+
+// userEnvelope is byte-compatible with the relay envelope of read_cursor.advanced.
+func userEnvelope(t *testing.T, eventType string, userID, channelID uuid.UUID) []byte {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{
+		"event_id": uuid.Must(uuid.NewV7()).String(), "event_type": eventType, "schema_version": 1,
+		"aggregate_type": "read_cursor", "aggregate_id": userID.String(), "channel_id": channelID.String(),
+		"occurred_at": time.Now().UTC().Format(time.RFC3339Nano),
+		"payload":     map[string]any{"user_id": userID.String(), "channel_id": channelID.String(), "last_read_seq": 9},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
