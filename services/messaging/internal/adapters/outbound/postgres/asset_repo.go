@@ -97,9 +97,10 @@ const (
 		)
 		SELECT count(*) FROM n`
 
-	// FinalizeAttachmentsSQL runs inside the send TX: only the author's UPLOADED,
+	// FinalizeAttachmentsSQL runs in the send pipeline: only the author's UPLOADED,
 	// not-yet-attached assets of this community become FINALIZED and are attached
-	// in request order. Fewer rows than ids → the caller rolls back the whole send.
+	// in request order. Fewer rows than ids ($7) raises ATTACHMENT_INVALID, which
+	// aborts the whole send batch (seq included).
 	FinalizeAttachmentsSQL = `
 		WITH f AS (
 		    UPDATE messaging.uploaded_assets
@@ -107,11 +108,14 @@ const (
 		     WHERE id = ANY($1) AND owner_user_id = $2 AND community_id = $3
 		       AND upload_state = 'UPLOADED' AND deleted_at IS NULL
 		    RETURNING id, original_filename, content_type, scan_state)
-		INSERT INTO messaging.message_attachments (id, message_id, asset_id, position,
+		, ins AS (
+		    INSERT INTO messaging.message_attachments (id, message_id, asset_id, position,
 		    filename_snapshot, mime_snapshot, scan_state, created_at, updated_at)
 		SELECT u.att_id, $4, f.id, (u.pos - 1)::smallint, f.original_filename, f.content_type, f.scan_state, $5, $5
-		FROM unnest($1::uuid[], $6::uuid[]) WITH ORDINALITY AS u(asset_id, att_id, pos)
-		JOIN f ON f.id = u.asset_id`
+		    FROM unnest($1::uuid[], $6::uuid[]) WITH ORDINALITY AS u(asset_id, att_id, pos)
+		    JOIN f ON f.id = u.asset_id
+		    RETURNING 1)
+		SELECT messaging.assert_true((SELECT count(*) FROM ins) = $7, 'ATTACHMENT_INVALID')`
 )
 
 // EnrichAttachmentsSQL loads attachment metadata for a history page (plan §5.2).
@@ -239,24 +243,4 @@ func (r *AssetRepo) FinishScan(ctx context.Context, v ports.ScanVerdict) error {
 	var emitted int64
 	return r.pool.QueryRow(ctx, FinishScanSQL, v.ID, v.ScanState, v.WidthPx, v.HeightPx,
 		uuid.Must(uuid.NewV7())).Scan(&emitted)
-}
-
-// finalizeAttachments attaches assets inside the send TX; see FinalizeAttachmentsSQL.
-func finalizeAttachments(ctx context.Context, tx pgx.Tx, in ports.SendInput) error {
-	if len(in.AttachmentIDs) == 0 {
-		return nil
-	}
-	attIDs := make([]uuid.UUID, len(in.AttachmentIDs))
-	for i := range attIDs {
-		attIDs[i] = uuid.Must(uuid.NewV7())
-	}
-	tag, err := tx.Exec(ctx, FinalizeAttachmentsSQL,
-		in.AttachmentIDs, in.AuthorUserID, in.CommunityID, in.MessageID, in.Now, attIDs)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() != int64(len(in.AttachmentIDs)) {
-		return ports.ErrAttachmentInvalid
-	}
-	return nil
 }

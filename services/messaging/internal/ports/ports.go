@@ -104,6 +104,16 @@ var (
 	// ErrAttachmentInvalid means attachment ids did not all resolve to the caller's
 	// UPLOADED, unattached assets in this community.
 	ErrAttachmentInvalid = errors.New("messaging: attachment invalid")
+	// ErrThreadClosed means the thread is LOCKED or ARCHIVED (reply refused, nothing written).
+	ErrThreadClosed = errors.New("messaging: thread closed")
+	// ErrReplyInvalid means reply_to does not name a message of the same channel.
+	ErrReplyInvalid = errors.New("messaging: reply target invalid")
+	// ErrConflict means an optimistic-concurrency (If-Match) check failed.
+	ErrConflict = errors.New("messaging: version conflict")
+	// ErrLimitReached means a per-resource cap is full (e.g. 50 pins per channel).
+	ErrLimitReached = errors.New("messaging: limit reached")
+	// ErrNotThreadable means the message cannot root a thread (it is itself a reply).
+	ErrNotThreadable = errors.New("messaging: message cannot start a thread")
 )
 
 // ObjectStore is LocalStack-only object storage (presign, verify, sniff).
@@ -207,7 +217,11 @@ type SendInput struct {
 	Mentions        []ParsedMention
 	// AttachmentIDs are validated (≤10, unique) and attached atomically in the send TX.
 	AttachmentIDs []uuid.UUID
-	Now           time.Time
+	// ThreadID/ThreadRootID are set for a thread reply (#16): the reply shares the
+	// parent channel's seq and bumps the thread counters in the same transaction.
+	ThreadID     *uuid.UUID
+	ThreadRootID *uuid.UUID
+	Now          time.Time
 }
 
 // MessageRow is a message loaded for API responses.
@@ -273,6 +287,9 @@ type MessageDTO struct {
 type HistoryPage struct {
 	Items []MessageDTO
 	Reset bool
+	// HasMoreBefore/HasMoreAfter are set by around_seq pages (#4).
+	HasMoreBefore bool
+	HasMoreAfter  bool
 }
 
 // MessageRepository is the messaging hot-path store (pgx).
@@ -286,4 +303,128 @@ type MessageRepository interface {
 	Enrich(ctx context.Context, viewerID uuid.UUID, msgs []message.Message) ([]MessageDTO, error)
 	Edit(ctx context.Context, channelID, messageID, authorID uuid.UUID, newBody string, expectedVersion int64, revisionID, outboxID uuid.UUID, now time.Time) (message.Message, error)
 	Delete(ctx context.Context, channelID, messageID uuid.UUID, actorID uuid.UUID, asModerator bool, outboxID uuid.UUID, now time.Time) (message.Message, error)
+}
+
+// AroundPage is #4: messages on both sides of an anchor seq (newest first).
+type AroundPage struct {
+	Messages      []message.Message
+	HasMoreBefore bool
+	HasMoreAfter  bool
+}
+
+// AroundReader pages the main timeline around a seq (two range scans, 1 RTT).
+type AroundReader interface {
+	ListAround(ctx context.Context, channelID uuid.UUID, seq int64, older, newer int) (AroundPage, error)
+}
+
+// Revision is one edit of a message (FR-032). Bodies are NULL once the message is deleted.
+type Revision struct {
+	Revision     int32
+	EditorUserID *uuid.UUID
+	PreviousBody *string
+	NewBody      *string
+	EditedAt     time.Time
+}
+
+// RevisionRepository reads messaging.message_revisions (#8).
+type RevisionRepository interface {
+	// ListRevisions returns found=false when the message is not an ACTIVE message of the channel.
+	ListRevisions(ctx context.Context, channelID, messageID uuid.UUID, before int32, limit int) (found bool, revs []Revision, err error)
+}
+
+// Thread is a thread row as the API sees it.
+type Thread struct {
+	ID            uuid.UUID
+	CommunityID   uuid.UUID
+	ChannelID     uuid.UUID
+	RootMessageID uuid.UUID
+	CreatedBy     uuid.UUID
+	Name          *string
+	State         string
+	ReplyCount    int64
+	LastReplySeq  *int64
+	ArchivedAt    *time.Time
+	LockedAt      *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	Version       int64
+}
+
+// CreateThreadInput opens a thread on a root message (#13).
+type CreateThreadInput struct {
+	ThreadID      uuid.UUID // used only when the row is created
+	OutboxEventID uuid.UUID
+	CommunityID   uuid.UUID // from authz (M6), never from the client
+	ChannelID     uuid.UUID
+	RootMessageID uuid.UUID
+	UserID        uuid.UUID
+	Name          *string
+	Now           time.Time
+}
+
+// ThreadCursor is the keyset position of #14 (updated_at DESC, id DESC).
+type ThreadCursor struct {
+	UpdatedAt time.Time
+	ID        uuid.UUID
+}
+
+// UpdateThreadInput is #17. Nil fields are left unchanged.
+type UpdateThreadInput struct {
+	ThreadID        uuid.UUID
+	OutboxEventID   uuid.UUID
+	ExpectedVersion int64
+	Name            *string
+	ClearName       bool
+	State           *string
+	Now             time.Time
+}
+
+// ThreadGetter loads a thread by id (PK).
+type ThreadGetter interface {
+	GetThread(ctx context.Context, threadID uuid.UUID) (Thread, error)
+}
+
+// ThreadRepository owns messaging.threads.
+type ThreadRepository interface {
+	// CreateThread returns the thread and created=false when the root already had one.
+	// ErrNotFound: root missing/deleted/other channel; ErrNotThreadable: root is a reply.
+	CreateThread(ctx context.Context, in CreateThreadInput) (t Thread, created bool, err error)
+	GetThread(ctx context.Context, threadID uuid.UUID) (Thread, error)
+	ListThreads(ctx context.Context, channelID uuid.UUID, state string, after *ThreadCursor, limit int) ([]Thread, error)
+	// ListReplies loads the thread and its replies after afterSeq in one round trip.
+	ListReplies(ctx context.Context, threadID uuid.UUID, afterSeq int64, limit int) (Thread, []message.Message, error)
+	// UpdateThread: ErrNotFound when missing, ErrConflict on a stale version.
+	UpdateThread(ctx context.Context, in UpdateThreadInput) (Thread, error)
+}
+
+// PinInput pins or unpins one message (#18/#19).
+type PinInput struct {
+	PinID         uuid.UUID // used only when the row is created
+	OutboxEventID uuid.UUID
+	ChannelID     uuid.UUID
+	MessageID     uuid.UUID
+	UserID        uuid.UUID
+	Max           int
+	Now           time.Time
+}
+
+// PinOutcome reports what one atomic pin statement did.
+type PinOutcome struct {
+	MessageFound bool
+	LimitReached bool
+	Changed      bool
+}
+
+// PinnedMessage is one #20 item.
+type PinnedMessage struct {
+	Message  message.Message
+	PinnedAt time.Time
+	PinnedBy uuid.UUID
+}
+
+// PinRepository owns messaging.message_pins (+ messages.pinned_at).
+type PinRepository interface {
+	Pin(ctx context.Context, in PinInput) (PinOutcome, error)
+	Unpin(ctx context.Context, in PinInput) (PinOutcome, error)
+	ListPins(ctx context.Context, channelID uuid.UUID, limit int) ([]PinnedMessage, error)
 }

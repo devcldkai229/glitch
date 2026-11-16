@@ -53,6 +53,14 @@ func writeAppError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "UPLOAD_INCOMPLETE", "object not found in storage; upload it first")
 	case errors.Is(err, apperrors.ErrScanPending):
 		writeError(w, http.StatusConflict, "SCAN_PENDING", "attachment is still being processed")
+	case errors.Is(err, apperrors.ErrThreadClosed):
+		writeError(w, http.StatusConflict, "THREAD_CLOSED", "thread is locked or archived")
+	case errors.Is(err, apperrors.ErrReplyInvalid):
+		writeError(w, http.StatusUnprocessableEntity, "REPLY_INVALID", "reply_to_id must be a message of this channel")
+	case errors.Is(err, apperrors.ErrNotThreadable):
+		writeError(w, http.StatusUnprocessableEntity, "NOT_THREADABLE", "a thread reply cannot start a thread")
+	case errors.Is(err, apperrors.ErrPinLimit):
+		writeError(w, http.StatusUnprocessableEntity, "PIN_LIMIT", "this channel already has the maximum number of pins")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "unexpected error")
 	}

@@ -1,0 +1,199 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/devcldkai229/glitch/services/messaging/internal/domain/message"
+	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// Send pipeline (plan §5.1, M2): every statement is queued in ONE pgx.Batch sent
+// without BEGIN. PostgreSQL runs a pipeline up to its Sync as one implicit
+// transaction, so the whole send is 1 RTT and atomic: any failing statement
+// (dedup unique violation, messaging.assert_true) rolls back the allocated seq,
+// the message, mentions, attachments, thread counters and outbox together (M3).
+// The row lock on channel_sequences is held only for the server-side execution
+// of the batch, never across a client round trip.
+const (
+	// SendMessageSQL allocates the seq (upsert on uq channel_id) and inserts the
+	// message with it. r enforces that reply_to targets a message of the same
+	// channel (PK probe), so a reply preview can never leak another channel.
+	SendMessageSQL = `
+		WITH s AS (
+		    INSERT INTO messaging.channel_sequences (id, channel_id, community_id, last_seq, updated_at_source, created_at, updated_at)
+		    VALUES ($1, $3, $2, 1, $11, $11, $11)
+		    ON CONFLICT (channel_id) DO UPDATE
+		       SET last_seq = messaging.channel_sequences.last_seq + 1,
+		           updated_at_source = EXCLUDED.updated_at_source,
+		           updated_at = EXCLUDED.updated_at,
+		           version = messaging.channel_sequences.version + 1
+		    RETURNING last_seq
+		), r AS (
+		    SELECT messaging.assert_true($9::uuid IS NULL OR EXISTS (
+		        SELECT 1 FROM messaging.messages WHERE id = $9 AND channel_id = $3), 'REPLY_INVALID') AS ok
+		)
+		INSERT INTO messaging.messages (
+		    id, community_id, channel_id, channel_seq, author_user_id, client_message_id,
+		    body_text, body_format, reply_to_message_id, thread_root_message_id, kind, status,
+		    attachments_count, created_at, updated_at)
+		SELECT $4, $2, $3, s.last_seq, $5, $6, $7, $8, $9, $10, 'USER', 'ACTIVE', $12, $11, $11
+		FROM s, r
+		RETURNING channel_seq`
+
+	// SendMentionsSQL inserts all mentions in one statement (was N round trips).
+	SendMentionsSQL = `
+		INSERT INTO messaging.message_mentions (
+		    id, message_id, mentioned_user_id, mention_type, mentioned_role_id, created_at, updated_at)
+		SELECT u.id, $1, u.user_id, u.mtype, u.role_id, $2, $2
+		FROM unnest($3::uuid[], $4::text[], $5::uuid[], $6::uuid[]) AS u(id, mtype, user_id, role_id)
+		ON CONFLICT DO NOTHING`
+
+	// SendThreadReplySQL bumps the thread counters (PK) only while the thread is
+	// OPEN and emits thread.updated; a locked/archived thread aborts the send.
+	SendThreadReplySQL = `
+		WITH u AS (
+		    UPDATE messaging.threads
+		       SET reply_count = reply_count + 1,
+		           last_reply_seq = (SELECT channel_seq FROM messaging.messages WHERE id = $2),
+		           updated_at = $4, version = version + 1
+		     WHERE id = $1 AND channel_id = $3 AND state = 'OPEN'
+		    RETURNING id, community_id, channel_id, root_message_id, reply_count, last_reply_seq, state, version
+		), ob AS (
+		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
+		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+		    SELECT $5, 'thread', u.id, u.version, 'thread.updated', 1, $4, $4,
+		           jsonb_build_object('thread_id', u.id, 'channel_id', u.channel_id, 'community_id', u.community_id,
+		               'root_message_id', u.root_message_id, 'reply_count', u.reply_count,
+		               'last_reply_seq', u.last_reply_seq, 'state', u.state, 'version', u.version),
+		           $4
+		    FROM u
+		    RETURNING 1
+		)
+		SELECT messaging.assert_true(EXISTS (SELECT 1 FROM ob), 'THREAD_CLOSED')`
+
+	// SendOutboxSQL writes message.created with the allocated seq merged into
+	// the payload server-side (PK probe), then wakes the relay.
+	SendOutboxSQL = `
+		WITH ob AS (
+		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
+		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+		    SELECT $1, 'message', m.id, 1, 'message.created', 1, $3, $3,
+		           $4::jsonb || jsonb_build_object('seq', m.channel_seq), $3
+		    FROM messaging.messages m WHERE m.id = $2
+		    RETURNING 1
+		)
+		SELECT pg_notify('messaging_outbox', '') FROM ob`
+)
+
+// Invariant codes raised by messaging.assert_true (SQLSTATE GL001).
+const (
+	assertSQLState        = "GL001"
+	assertAttachmentCode  = "ATTACHMENT_INVALID"
+	assertThreadCode      = "THREAD_CLOSED"
+	assertReplyTargetCode = "REPLY_INVALID"
+)
+
+// Send allocates seq and commits message, mentions, attachments, thread
+// counters and outbox in one round trip (see the pipeline comment above).
+func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Message, error) {
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	body := in.BodyText
+	payload := map[string]any{
+		"id": in.MessageID.String(), "channel_id": in.ChannelID.String(),
+		"community_id": in.CommunityID.String(),
+		"author_id":    in.AuthorUserID.String(), "body": body, "format": string(in.BodyFormat),
+		"attachment_ids": in.AttachmentIDs,
+	}
+	if in.ReplyToID != nil {
+		payload["reply_to_id"] = in.ReplyToID.String()
+	}
+	if in.ThreadID != nil {
+		payload["thread_id"] = in.ThreadID.String()
+		payload["thread_root_id"] = in.ThreadRootID.String()
+	}
+	payloadJSON, err := json.Marshal(payload)
+	if err != nil {
+		return message.Message{}, err
+	}
+
+	batch := &pgx.Batch{}
+	batch.Queue(SendMessageSQL,
+		uuid.Must(uuid.NewV7()), in.CommunityID, in.ChannelID, in.MessageID, in.AuthorUserID, in.ClientMessageID,
+		body, string(in.BodyFormat), in.ReplyToID, in.ThreadRootID, now, int16(len(in.AttachmentIDs)))
+	if len(in.Mentions) > 0 {
+		ids := make([]uuid.UUID, len(in.Mentions))
+		types := make([]string, len(in.Mentions))
+		users := make([]*uuid.UUID, len(in.Mentions))
+		roles := make([]*uuid.UUID, len(in.Mentions))
+		for i, m := range in.Mentions {
+			ids[i], types[i], users[i], roles[i] = uuid.Must(uuid.NewV7()), string(m.Type), m.UserID, m.RoleID
+		}
+		batch.Queue(SendMentionsSQL, in.MessageID, now, ids, types, users, roles)
+	}
+	if n := len(in.AttachmentIDs); n > 0 {
+		attIDs := make([]uuid.UUID, n)
+		for i := range attIDs {
+			attIDs[i] = uuid.Must(uuid.NewV7())
+		}
+		batch.Queue(FinalizeAttachmentsSQL,
+			in.AttachmentIDs, in.AuthorUserID, in.CommunityID, in.MessageID, now, attIDs, n)
+	}
+	if in.ThreadID != nil {
+		batch.Queue(SendThreadReplySQL, *in.ThreadID, in.MessageID, in.ChannelID, now, uuid.Must(uuid.NewV7()))
+	}
+	batch.Queue(SendOutboxSQL, in.OutboxEventID, in.MessageID, now, payloadJSON)
+
+	br := r.pool.SendBatch(ctx, batch)
+	var seq int64
+	err = br.QueryRow().Scan(&seq)
+	for i := 1; err == nil && i < batch.Len(); i++ {
+		_, err = br.Exec()
+	}
+	if cerr := br.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return message.Message{}, mapSendErr(err)
+	}
+
+	author, client := in.AuthorUserID, in.ClientMessageID
+	return message.Message{
+		ID: in.MessageID, CommunityID: in.CommunityID, ChannelID: in.ChannelID, ChannelSeq: seq,
+		AuthorUserID: &author, ClientMessageID: &client, BodyText: &body, BodyFormat: in.BodyFormat,
+		ReplyToMessageID: in.ReplyToID, ThreadRootMessageID: in.ThreadRootID,
+		Kind: message.KindUser, Status: message.StatusActive,
+		AttachmentsCount: int16(len(in.AttachmentIDs)),
+		ContentRevision:  1, ModerationState: message.ModerationVisible,
+		CreatedAt: now, UpdatedAt: now, Version: 1,
+	}, nil
+}
+
+// mapSendErr turns batch failures into domain errors. Any of them means the
+// implicit transaction rolled back as a whole.
+func mapSendErr(err error) error {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return err
+	}
+	switch {
+	case pgErr.Code == "23505" && pgErr.ConstraintName == "uq_messages_client_dedup":
+		return errDedupConflict
+	case pgErr.Code == assertSQLState && pgErr.Message == assertAttachmentCode:
+		return ports.ErrAttachmentInvalid
+	case pgErr.Code == assertSQLState && pgErr.Message == assertThreadCode:
+		return ports.ErrThreadClosed
+	case pgErr.Code == assertSQLState && pgErr.Message == assertReplyTargetCode:
+		return ports.ErrReplyInvalid
+	default:
+		return err
+	}
+}

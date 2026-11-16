@@ -58,6 +58,7 @@ type memRepo struct {
 	seq      map[uuid.UUID]int64
 	outbox   int
 	versions map[uuid.UUID]int64
+	sent     []ports.SendInput // every durable send, for assertions
 }
 
 func newMemRepo() *memRepo {
@@ -149,6 +150,7 @@ func (m *memRepo) Send(_ context.Context, in ports.SendInput) (message.Message, 
 	if _, ok := m.dedup[key]; ok {
 		return message.Message{}, postgres.ErrNotFound // shouldn't happen; use unique path
 	}
+	m.sent = append(m.sent, in)
 	m.seq[in.ChannelID]++
 	seq := m.seq[in.ChannelID]
 	author := in.AuthorUserID
@@ -157,8 +159,10 @@ func (m *memRepo) Send(_ context.Context, in ports.SendInput) (message.Message, 
 	msg := message.Message{
 		ID: in.MessageID, CommunityID: in.CommunityID, ChannelID: in.ChannelID, ChannelSeq: seq,
 		AuthorUserID: &author, ClientMessageID: &client, BodyText: &body, BodyFormat: in.BodyFormat,
-		ReplyToMessageID: in.ReplyToID, Kind: message.KindUser, Status: message.StatusActive,
-		ContentRevision: 1, ModerationState: message.ModerationVisible,
+		ReplyToMessageID: in.ReplyToID, ThreadRootMessageID: in.ThreadRootID,
+		Kind: message.KindUser, Status: message.StatusActive,
+		AttachmentsCount: int16(len(in.AttachmentIDs)),
+		ContentRevision:  1, ModerationState: message.ModerationVisible,
 		CreatedAt: in.Now, UpdatedAt: in.Now, Version: 1,
 	}
 	m.byID[msg.ID] = msg

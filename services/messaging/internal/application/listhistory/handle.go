@@ -12,6 +12,7 @@ import (
 const (
 	maxBeforeLimit = 50
 	maxAfterLimit  = 200
+	maxAroundLimit = 50
 	resetGap       = 1000
 )
 
@@ -21,6 +22,8 @@ type Direction int
 const (
 	Before Direction = iota
 	After
+	// Around centers the page on Cursor (#4: jump to a reply, pin or search hit).
+	Around
 )
 
 // Input for GET /v1/channels/{cid}/messages.
@@ -38,6 +41,8 @@ type Handler struct {
 	Users ports.UserResolver
 	Authz ports.AuthzChecker
 	Repo  ports.MessageRepository
+	// Around serves around_seq; nil makes it unavailable.
+	Around ports.AroundReader
 }
 
 // Handle authorizes VIEW+READ then pages on uq_messages_channel_seq.
@@ -92,6 +97,26 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.HistoryPage, erro
 		if err != nil {
 			return ports.HistoryPage{}, err
 		}
+	case Around:
+		if h.Around == nil {
+			return ports.HistoryPage{}, apperrors.ErrUnavailable
+		}
+		if limit <= 0 || limit > maxAroundLimit {
+			limit = maxAroundLimit
+		}
+		// The anchor counts on the older side: limit 50 → anchor + 24 older + 25 newer.
+		older := (limit + 1) / 2
+		page, err := h.Around.ListAround(ctx, in.ChannelID, in.Cursor, older, limit-older)
+		if err != nil {
+			return ports.HistoryPage{}, err
+		}
+		if msgs, err = h.Repo.Enrich(ctx, userID, page.Messages); err != nil {
+			return ports.HistoryPage{}, err
+		}
+		if msgs == nil {
+			msgs = []ports.MessageDTO{}
+		}
+		return ports.HistoryPage{Items: msgs, HasMoreBefore: page.HasMoreBefore, HasMoreAfter: page.HasMoreAfter}, nil
 	default:
 		return ports.HistoryPage{}, apperrors.ErrInvalidInput
 	}

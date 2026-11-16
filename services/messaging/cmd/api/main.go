@@ -20,9 +20,12 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/listhistory"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/pin"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/readstate"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/revisions"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sendmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/thread"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/upload"
 	"github.com/devcldkai229/glitch/services/messaging/internal/auth"
 	"github.com/devcldkai229/glitch/services/messaging/internal/config"
@@ -103,10 +106,11 @@ func main() {
 		log.Printf("s3: S3_ENDPOINT/S3_BUCKET unset, attachment routes answer 503")
 	}
 
+	threads := postgres.NewThreadRepo(db.Pool)
 	mux := httpapi.NewMux(httpapi.Deps{
 		Verifier:   verifier,
-		Send:       &sendmessage.Handler{Users: users, Authz: authz, Limiter: limiter, Repo: repo},
-		List:       &listhistory.Handler{Users: users, Authz: authz, Repo: repo},
+		Send:       &sendmessage.Handler{Users: users, Authz: authz, Limiter: limiter, Repo: repo, Threads: threads},
+		List:       &listhistory.Handler{Users: users, Authz: authz, Repo: repo, Around: repo},
 		Get:        &getmessage.Handler{Users: users, Authz: authz, Repo: repo},
 		Edit:       &editmessage.Handler{Users: users, Authz: authz, Repo: repo},
 		Delete:     &deletemessage.Handler{Users: users, Authz: authz, Repo: repo},
@@ -116,6 +120,9 @@ func main() {
 		Uploads:    uploads,
 		Completes:  completes,
 		AssetURLs:  assetURLs,
+		Revisions:  &revisions.Handler{Users: users, Authz: authz, Repo: postgres.NewRevisionRepo(db.Pool)},
+		Threads:    &thread.Handler{Users: users, Authz: authz, Threads: threads, Messages: repo},
+		Pins:       &pin.Handler{Users: users, Authz: authz, Pins: postgres.NewPinRepo(db.Pool), Messages: repo},
 	})
 
 	srv := &http.Server{

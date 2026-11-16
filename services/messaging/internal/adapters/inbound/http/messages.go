@@ -104,48 +104,62 @@ func handleSendMessage(h *sendmessage.Handler) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid_input", "channel id must be a UUID")
 			return
 		}
-		var body sendBody
-		if !decodeJSON(w, r, &body) {
+		in, ok := decodeSendInput(w, r)
+		if !ok {
 			return
 		}
-		clientID, err := uuid.Parse(body.ClientMessageID)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_input", "client_message_id must be a UUID")
-			return
-		}
-		var replyTo *uuid.UUID
-		if body.ReplyToID != nil && *body.ReplyToID != "" {
-			id, err := uuid.Parse(*body.ReplyToID)
-			if err != nil {
-				writeError(w, http.StatusBadRequest, "invalid_input", "reply_to_id must be a UUID")
-				return
-			}
-			replyTo = &id
-		}
-		var attachments []uuid.UUID
-		for _, s := range body.AttachmentIDs {
-			id, err := uuid.Parse(s)
-			if err != nil {
-				writeError(w, http.StatusBadRequest, "invalid_input", "attachment_ids must be UUIDs")
-				return
-			}
-			attachments = append(attachments, id)
-		}
-		out, err := h.Handle(r.Context(), sendmessage.Input{
-			Issuer: p.Issuer, Subject: p.Subject, ChannelID: cid,
-			ClientMessageID: clientID, Body: body.Body, Format: body.Format,
-			ReplyToID: replyTo, AttachmentIDs: attachments,
-		})
-		if err != nil {
-			writeAppError(w, err)
-			return
-		}
-		status := http.StatusCreated
-		if out.Replayed {
-			status = http.StatusOK
-		}
-		writeJSON(w, status, messageJSON(out.DTO))
+		in.Issuer, in.Subject, in.ChannelID = p.Issuer, p.Subject, cid
+		writeSendResult(w, h, r, in)
 	}
+}
+
+// decodeSendInput parses the shared body of #1 and #16 (target ids come from the path).
+func decodeSendInput(w http.ResponseWriter, r *http.Request) (sendmessage.Input, bool) {
+	var body sendBody
+	if !decodeJSON(w, r, &body) {
+		return sendmessage.Input{}, false
+	}
+	clientID, err := uuid.Parse(body.ClientMessageID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_input", "client_message_id must be a UUID")
+		return sendmessage.Input{}, false
+	}
+	var replyTo *uuid.UUID
+	if body.ReplyToID != nil && *body.ReplyToID != "" {
+		id, err := uuid.Parse(*body.ReplyToID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "reply_to_id must be a UUID")
+			return sendmessage.Input{}, false
+		}
+		replyTo = &id
+	}
+	var attachments []uuid.UUID
+	for _, s := range body.AttachmentIDs {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "attachment_ids must be UUIDs")
+			return sendmessage.Input{}, false
+		}
+		attachments = append(attachments, id)
+	}
+	return sendmessage.Input{
+		ClientMessageID: clientID, Body: body.Body, Format: body.Format,
+		ReplyToID: replyTo, AttachmentIDs: attachments,
+	}, true
+}
+
+// writeSendResult runs the send and answers 201 (created) or 200 (idempotent replay).
+func writeSendResult(w http.ResponseWriter, h *sendmessage.Handler, r *http.Request, in sendmessage.Input) {
+	out, err := h.Handle(r.Context(), in)
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
+	status := http.StatusCreated
+	if out.Replayed {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, messageJSON(out.DTO))
 }
 
 func handleListMessages(h *listhistory.Handler) http.HandlerFunc {
@@ -165,10 +179,15 @@ func handleListMessages(h *listhistory.Handler) http.HandlerFunc {
 			return
 		}
 		q := r.URL.Query()
-		before := q.Get("before_seq")
-		after := q.Get("after_seq")
-		if before != "" && after != "" {
-			writeError(w, http.StatusBadRequest, "invalid_input", "specify before_seq or after_seq, not both")
+		before, after, around := q.Get("before_seq"), q.Get("after_seq"), q.Get("around_seq")
+		set := 0
+		for _, v := range []string{before, after, around} {
+			if v != "" {
+				set++
+			}
+		}
+		if set > 1 {
+			writeError(w, http.StatusBadRequest, "invalid_input", "specify at most one of before_seq, after_seq, around_seq")
 			return
 		}
 		limit, _ := strconv.Atoi(q.Get("limit"))
@@ -181,6 +200,9 @@ func handleListMessages(h *listhistory.Handler) http.HandlerFunc {
 		case after != "":
 			dir = listhistory.After
 			cursor, err = strconv.ParseInt(after, 10, 64)
+		case around != "":
+			dir = listhistory.Around
+			cursor, err = strconv.ParseInt(around, 10, 64)
 		default:
 			// Default: newest page via before_seq = MaxInt64
 			dir = listhistory.Before
@@ -202,7 +224,11 @@ func handleListMessages(h *listhistory.Handler) http.HandlerFunc {
 		for _, it := range page.Items {
 			items = append(items, messageJSON(it))
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"items": items, "reset": page.Reset})
+		out := map[string]any{"items": items, "reset": page.Reset}
+		if dir == listhistory.Around {
+			out["has_more_before"], out["has_more_after"] = page.HasMoreBefore, page.HasMoreAfter
+		}
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 

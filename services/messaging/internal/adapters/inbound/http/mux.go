@@ -7,9 +7,12 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/listhistory"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/pin"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/readstate"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/revisions"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sendmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/thread"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/upload"
 	"github.com/devcldkai229/glitch/services/messaging/internal/auth"
 )
@@ -28,6 +31,9 @@ type Deps struct {
 	Uploads    *upload.Create
 	Completes  *upload.Complete
 	AssetURLs  *upload.URL
+	Revisions  *revisions.Handler
+	Threads    *thread.Handler
+	Pins       *pin.Handler
 }
 
 // NewMux returns the HTTP handler for Messaging.
@@ -48,6 +54,16 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("POST /v1/channels/{cid}/uploads", authMW(http.HandlerFunc(handleCreateUpload(deps.Uploads))))
 	mux.Handle("POST /v1/uploads/{assetId}/complete", authMW(http.HandlerFunc(handleCompleteUpload(deps.Completes))))
 	mux.Handle("GET /v1/attachments/{assetId}/url", authMW(http.HandlerFunc(handleAttachmentURL(deps.AssetURLs))))
+	// M2: revisions, threads (replies share the send use case), pins.
+	mux.Handle("GET /v1/channels/{cid}/messages/{mid}/revisions", authMW(http.HandlerFunc(handleListRevisions(deps.Revisions))))
+	mux.Handle("POST /v1/channels/{cid}/messages/{mid}/thread", authMW(http.HandlerFunc(handleCreateThread(deps.Threads))))
+	mux.Handle("GET /v1/channels/{cid}/threads", authMW(http.HandlerFunc(handleListThreads(deps.Threads))))
+	mux.Handle("GET /v1/threads/{tid}/messages", authMW(http.HandlerFunc(handleThreadReplies(deps.Threads))))
+	mux.Handle("POST /v1/threads/{tid}/messages", authMW(http.HandlerFunc(handleThreadReply(deps.Send))))
+	mux.Handle("PATCH /v1/threads/{tid}", authMW(http.HandlerFunc(handleUpdateThread(deps.Threads))))
+	mux.Handle("PUT /v1/channels/{cid}/pins/{mid}", authMW(http.HandlerFunc(handlePin(deps.Pins, true))))
+	mux.Handle("DELETE /v1/channels/{cid}/pins/{mid}", authMW(http.HandlerFunc(handlePin(deps.Pins, false))))
+	mux.Handle("GET /v1/channels/{cid}/pins", authMW(http.HandlerFunc(handleListPins(deps.Pins))))
 	return mux
 }
 

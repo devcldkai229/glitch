@@ -36,16 +36,17 @@ const messageSelectCols = `
 	content_revision, edited_at, deleted_at, delete_reason, pinned_at, attachments_count,
 	expires_at, moderation_state, created_at, updated_at, version`
 
-func scanMessage(row pgx.Row) (message.Message, error) {
+// scanMessage scans messageSelectCols; prefix receives columns selected before them.
+func scanMessage(row pgx.Row, prefix ...any) (message.Message, error) {
 	var m message.Message
 	var bodyFormat, kind, status, modState string
 	var deleteReason *string
-	err := row.Scan(
+	err := row.Scan(append(prefix,
 		&m.ID, &m.CommunityID, &m.ChannelID, &m.ChannelSeq, &m.AuthorUserID, &m.ClientMessageID,
 		&m.BodyText, &bodyFormat, &m.ReplyToMessageID, &m.ThreadRootMessageID, &kind, &status,
 		&m.ContentRevision, &m.EditedAt, &m.DeletedAt, &deleteReason, &m.PinnedAt, &m.AttachmentsCount,
 		&m.ExpiresAt, &modState, &m.CreatedAt, &m.UpdatedAt, &m.Version,
-	)
+	)...)
 	if err != nil {
 		return message.Message{}, err
 	}
@@ -138,104 +139,6 @@ func collectMessages(rows pgx.Rows) ([]message.Message, error) {
 	return out, rows.Err()
 }
 
-// Send allocates seq + inserts message + mentions + outbox in one TX (plan §5.1).
-func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Message, error) {
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return message.Message{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	now := in.Now
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	seqRowID := uuid.Must(uuid.NewV7())
-
-	batch := &pgx.Batch{}
-	batch.Queue(`
-		INSERT INTO messaging.channel_sequences (id, channel_id, community_id, last_seq, updated_at_source, created_at, updated_at)
-		VALUES ($1, $2, $3, 1, $4, $4, $4)
-		ON CONFLICT (channel_id) DO UPDATE
-		   SET last_seq = messaging.channel_sequences.last_seq + 1,
-		       updated_at_source = EXCLUDED.updated_at_source,
-		       updated_at = EXCLUDED.updated_at,
-		       version = messaging.channel_sequences.version + 1
-		RETURNING last_seq`, seqRowID, in.ChannelID, in.CommunityID, now)
-	br := tx.SendBatch(ctx, batch)
-	var seq int64
-	if err := br.QueryRow().Scan(&seq); err != nil {
-		_ = br.Close()
-		return message.Message{}, err
-	}
-	if err := br.Close(); err != nil {
-		return message.Message{}, err
-	}
-
-	body := in.BodyText
-	_, err = tx.Exec(ctx, `
-		INSERT INTO messaging.messages (
-			id, community_id, channel_id, channel_seq, author_user_id, client_message_id,
-			body_text, body_format, reply_to_message_id, kind, status, attachments_count, created_at, updated_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'USER','ACTIVE',$11,$10,$10)`,
-		in.MessageID, in.CommunityID, in.ChannelID, seq, in.AuthorUserID, in.ClientMessageID,
-		body, string(in.BodyFormat), in.ReplyToID, now, int16(len(in.AttachmentIDs)),
-	)
-	if err != nil {
-		if isUniqueViolation(err) {
-			return message.Message{}, errDedupConflict
-		}
-		return message.Message{}, err
-	}
-
-	for _, ment := range in.Mentions {
-		mid := uuid.Must(uuid.NewV7())
-		_, err = tx.Exec(ctx, `
-			INSERT INTO messaging.message_mentions (
-				id, message_id, mentioned_user_id, mention_type, mentioned_role_id, created_at, updated_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$6)
-			ON CONFLICT DO NOTHING`,
-			mid, in.MessageID, ment.UserID, string(ment.Type), ment.RoleID, now,
-		)
-		if err != nil {
-			return message.Message{}, err
-		}
-	}
-
-	in.Now = now
-	// After the message row (FK) and before COMMIT: a bad id rolls back the seq too (M3).
-	if err := finalizeAttachments(ctx, tx, in); err != nil {
-		return message.Message{}, err
-	}
-
-	if err := insertOutbox(ctx, tx, outboxEvent{
-		ID: in.OutboxEventID, AggregateType: "message", AggregateID: in.MessageID,
-		AggregateVersion: int64Ptr(1), EventType: "message.created", At: now,
-		Payload: map[string]any{
-			"id": in.MessageID.String(), "channel_id": in.ChannelID.String(),
-			"community_id": in.CommunityID.String(), "seq": seq,
-			"author_id": in.AuthorUserID.String(), "body": body, "format": string(in.BodyFormat),
-			"attachment_ids": in.AttachmentIDs,
-		},
-	}); err != nil {
-		return message.Message{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return message.Message{}, err
-	}
-
-	author := in.AuthorUserID
-	client := in.ClientMessageID
-	return message.Message{
-		ID: in.MessageID, CommunityID: in.CommunityID, ChannelID: in.ChannelID, ChannelSeq: seq,
-		AuthorUserID: &author, ClientMessageID: &client, BodyText: &body, BodyFormat: in.BodyFormat,
-		ReplyToMessageID: in.ReplyToID, Kind: message.KindUser, Status: message.StatusActive,
-		AttachmentsCount: int16(len(in.AttachmentIDs)),
-		ContentRevision:  1, ModerationState: message.ModerationVisible,
-		CreatedAt: now, UpdatedAt: now, Version: 1,
-	}, nil
-}
-
 var errDedupConflict = errors.New("postgres: client dedup conflict")
 
 // IsDedupConflict reports a unique violation on client_message_id.
@@ -275,7 +178,7 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 		WHERE message_id = ANY($1) AND user_id = $2 AND active`, ids, viewerID)
 	if len(replyIDs) > 0 {
 		batch.Queue(`
-			SELECT id, channel_seq, author_user_id, left(COALESCE(body_text,''), 120)
+			SELECT id, channel_id, channel_seq, author_user_id, left(COALESCE(body_text,''), 120)
 			FROM messaging.messages WHERE id = ANY($1)`, replyIDs)
 	}
 	batch.Queue(`
@@ -338,15 +241,19 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 		return nil, err
 	}
 
-	replies := map[uuid.UUID]ports.ReplyPreview{}
+	type preview struct {
+		ports.ReplyPreview
+		channelID uuid.UUID
+	}
+	replies := map[uuid.UUID]preview{}
 	if len(replyIDs) > 0 {
 		rows, err = br.Query()
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
-			var p ports.ReplyPreview
-			if err := rows.Scan(&p.ID, &p.Seq, &p.AuthorID, &p.Snippet); err != nil {
+			var p preview
+			if err := rows.Scan(&p.ID, &p.channelID, &p.Seq, &p.AuthorID, &p.Snippet); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -390,8 +297,10 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 	for _, m := range msgs {
 		dto := toDTO(m)
 		if m.ReplyToMessageID != nil {
-			if p, ok := replies[*m.ReplyToMessageID]; ok {
-				dto.ReplyTo = &p
+			// Defense in depth (send already enforces it): never preview another channel.
+			if p, ok := replies[*m.ReplyToMessageID]; ok && p.channelID == m.ChannelID {
+				rp := p.ReplyPreview
+				dto.ReplyTo = &rp
 			}
 		}
 		if th, ok := threads[m.ID]; ok {
@@ -431,144 +340,6 @@ func toDTO(m message.Message) ports.MessageDTO {
 		EditedAt: m.EditedAt, Deleted: deleted, Pinned: m.PinnedAt != nil,
 		CreatedAt: m.CreatedAt, Version: m.Version, Attachments: []ports.AttachmentDTO{}, Reactions: []ports.ReactionSummary{},
 	}
-}
-
-// Edit updates body with If-Match version and writes a revision + outbox.
-func (r *MessageRepo) Edit(ctx context.Context, channelID, messageID, authorID uuid.UUID, newBody string, expectedVersion int64, revisionID, outboxID uuid.UUID, now time.Time) (message.Message, error) {
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return message.Message{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	cur, err := scanMessage(tx.QueryRow(ctx, `
-		SELECT `+messageSelectCols+`
-		FROM messaging.messages
-		WHERE id=$1 AND channel_id=$2 FOR UPDATE`, messageID, channelID))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return message.Message{}, ErrNotFound
-	}
-	if err != nil {
-		return message.Message{}, err
-	}
-	if cur.AuthorUserID == nil || *cur.AuthorUserID != authorID || cur.Status != message.StatusActive {
-		return message.Message{}, ErrNotFound
-	}
-	if cur.Version != expectedVersion {
-		return message.Message{}, ErrVersionConflict
-	}
-	prev := ""
-	if cur.BodyText != nil {
-		prev = *cur.BodyText
-	}
-	tag, err := tx.Exec(ctx, `
-		UPDATE messaging.messages
-		   SET body_text=$1, content_revision=content_revision+1, edited_at=$2,
-		       version=version+1, updated_at=$2
-		 WHERE id=$3 AND channel_id=$4 AND version=$5`,
-		newBody, now, messageID, channelID, expectedVersion)
-	if err != nil {
-		return message.Message{}, err
-	}
-	if tag.RowsAffected() == 0 {
-		return message.Message{}, ErrVersionConflict
-	}
-	_, err = tx.Exec(ctx, `
-		INSERT INTO messaging.message_revisions (
-			id, message_id, revision, editor_user_id, previous_body, new_body, edited_at, created_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$7)`,
-		revisionID, messageID, cur.ContentRevision, authorID, prev, newBody, now,
-	)
-	if err != nil {
-		return message.Message{}, err
-	}
-	if err := insertOutbox(ctx, tx, outboxEvent{
-		ID: outboxID, AggregateType: "message", AggregateID: messageID,
-		AggregateVersion: int64Ptr(int64(cur.ContentRevision) + 1), EventType: "message.edited", At: now,
-		Payload: map[string]any{
-			"id": messageID.String(), "channel_id": channelID.String(),
-			"content_revision": cur.ContentRevision + 1, "body": newBody,
-		},
-	}); err != nil {
-		return message.Message{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return message.Message{}, err
-	}
-	cur.BodyText = &newBody
-	cur.ContentRevision++
-	cur.Version++
-	cur.EditedAt = &now
-	cur.UpdatedAt = now
-	return cur, nil
-}
-
-// Delete tombstones a message (author or moderator).
-func (r *MessageRepo) Delete(ctx context.Context, channelID, messageID, actorID uuid.UUID, asModerator bool, outboxID uuid.UUID, now time.Time) (message.Message, error) {
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return message.Message{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	cur, err := scanMessage(tx.QueryRow(ctx, `
-		SELECT `+messageSelectCols+`
-		FROM messaging.messages
-		WHERE id=$1 AND channel_id=$2 FOR UPDATE`, messageID, channelID))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return message.Message{}, ErrNotFound
-	}
-	if err != nil {
-		return message.Message{}, err
-	}
-	if cur.Status == message.StatusDeleted {
-		return cur, nil
-	}
-	isAuthor := cur.AuthorUserID != nil && *cur.AuthorUserID == actorID
-	if !isAuthor && !asModerator {
-		return message.Message{}, ErrNotFound
-	}
-	reason := message.DeleteReasonUser
-	if asModerator && !isAuthor {
-		reason = message.DeleteReasonModerator
-	}
-	_, err = tx.Exec(ctx, `
-		UPDATE messaging.messages
-		   SET status='DELETED', body_text=NULL, deleted_at=$1, delete_reason=$2,
-		       pinned_at=NULL, version=version+1, updated_at=$1
-		 WHERE id=$3 AND channel_id=$4`,
-		now, string(reason), messageID, channelID)
-	if err != nil {
-		return message.Message{}, err
-	}
-	_, _ = tx.Exec(ctx, `
-		UPDATE messaging.message_revisions
-		   SET previous_body=NULL, new_body=NULL
-		 WHERE message_id=$1`, messageID)
-	_, _ = tx.Exec(ctx, `
-		DELETE FROM messaging.message_pins WHERE channel_id=$1 AND message_id=$2`, channelID, messageID)
-
-	if err := insertOutbox(ctx, tx, outboxEvent{
-		ID: outboxID, AggregateType: "message", AggregateID: messageID,
-		AggregateVersion: int64Ptr(cur.Version + 1), EventType: "message.deleted", At: now,
-		Payload: map[string]any{
-			"id": messageID.String(), "channel_id": channelID.String(),
-			"seq": cur.ChannelSeq, "deleted": true,
-		},
-	}); err != nil {
-		return message.Message{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return message.Message{}, err
-	}
-	cur.Status = message.StatusDeleted
-	cur.BodyText = nil
-	cur.DeletedAt = &now
-	cur.DeleteReason = &reason
-	cur.PinnedAt = nil
-	cur.Version++
-	cur.UpdatedAt = now
-	return cur, nil
 }
 
 // Ensure MessageRepo satisfies the port (compile-time).

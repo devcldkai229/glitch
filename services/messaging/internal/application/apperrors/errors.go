@@ -21,4 +21,12 @@ var (
 	ErrUploadIncomplete = errors.New("upload incomplete")
 	// ErrScanPending: the attachment is still being checked (only its uploader may view it).
 	ErrScanPending = errors.New("scan pending")
+	// ErrThreadClosed: the thread is LOCKED or ARCHIVED; replies are refused.
+	ErrThreadClosed = errors.New("thread closed")
+	// ErrReplyInvalid: reply_to_id is not a message of the same channel.
+	ErrReplyInvalid = errors.New("reply target invalid")
+	// ErrNotThreadable: a thread reply cannot root another thread.
+	ErrNotThreadable = errors.New("not threadable")
+	// ErrPinLimit: the channel already has the maximum number of pins.
+	ErrPinLimit = errors.New("pin limit reached")
 )

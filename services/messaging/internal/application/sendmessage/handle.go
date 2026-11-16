@@ -19,11 +19,14 @@ import (
 
 const maxBodyRunes = 4000
 
-// Input for POST /v1/channels/{cid}/messages.
+// Input for POST /v1/channels/{cid}/messages (#1) and POST /v1/threads/{tid}/messages (#16).
+// Exactly one of ChannelID and ThreadID is set; a thread reply takes its
+// channel from the thread, never from the client.
 type Input struct {
 	Issuer          string
 	Subject         string
 	ChannelID       uuid.UUID
+	ThreadID        *uuid.UUID
 	ClientMessageID uuid.UUID
 	Body            string
 	Format          string
@@ -44,11 +47,13 @@ type Handler struct {
 	Authz   ports.AuthzChecker
 	Limiter ports.SendLimiter
 	Repo    ports.MessageRepository
+	// Threads is required for thread replies only.
+	Threads ports.ThreadGetter
 }
 
 // Handle validates, authorizes, dedups, then commits seq+message+outbox.
 func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
-	if in.ChannelID == uuid.Nil || in.ClientMessageID == uuid.Nil {
+	if in.ClientMessageID == uuid.Nil || (in.ChannelID == uuid.Nil) == (in.ThreadID == nil) {
 		return Result{}, apperrors.ErrInvalidInput
 	}
 	if err := validateAttachments(in.AttachmentIDs); err != nil {
@@ -71,8 +76,18 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		return Result{}, access.MapResolveErr(err)
 	}
 
-	parsed := mentions.Parse(body)
+	var thread *ports.Thread
 	need := []string{"SEND_MESSAGES"}
+	if in.ThreadID != nil {
+		t, err := h.thread(ctx, *in.ThreadID)
+		if err != nil {
+			return Result{}, err
+		}
+		thread, in.ChannelID = &t, t.ChannelID
+		need = []string{"SEND_IN_THREADS"}
+	}
+
+	parsed := mentions.Parse(body)
 	if mentions.NeedsEveryone(parsed) {
 		need = append(need, "MENTION_EVERYONE")
 	}
@@ -85,6 +100,15 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	}
 	if !az.Allowed || az.CommunityID == uuid.Nil {
 		return Result{}, apperrors.ErrNotFound
+	}
+	if thread != nil {
+		if thread.CommunityID != az.CommunityID {
+			return Result{}, apperrors.ErrNotFound
+		}
+		// Fail fast; the send pipeline re-checks OPEN atomically with the insert.
+		if thread.State != "OPEN" {
+			return Result{}, apperrors.ErrThreadClosed
+		}
 	}
 
 	existing, err := h.Repo.FindByClientDedup(ctx, in.ChannelID, userID, in.ClientMessageID)
@@ -116,11 +140,17 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	now := time.Now().UTC()
 	msgID := uuid.Must(uuid.NewV7())
 	outboxID := uuid.Must(uuid.NewV7())
-	sent, err := h.Repo.Send(ctx, ports.SendInput{
+	sendIn := ports.SendInput{
 		MessageID: msgID, OutboxEventID: outboxID, CommunityID: az.CommunityID,
 		ChannelID: in.ChannelID, AuthorUserID: userID, ClientMessageID: in.ClientMessageID,
-		BodyText: body, BodyFormat: format, ReplyToID: in.ReplyToID, Mentions: parsed, Now: now,
-	})
+		BodyText: body, BodyFormat: format, ReplyToID: in.ReplyToID, Mentions: parsed,
+		AttachmentIDs: in.AttachmentIDs, Now: now,
+	}
+	if thread != nil {
+		tid, root := thread.ID, thread.RootMessageID
+		sendIn.ThreadID, sendIn.ThreadRootID = &tid, &root
+	}
+	sent, err := h.Repo.Send(ctx, sendIn)
 	if err != nil {
 		if postgres.IsDedupConflict(err) {
 			existing, err2 := h.Repo.FindByClientDedup(ctx, in.ChannelID, userID, in.ClientMessageID)
@@ -133,8 +163,13 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 			}
 			return Result{DTO: dtos[0], Replayed: true}, nil
 		}
-		if errors.Is(err, ports.ErrAttachmentInvalid) {
+		switch {
+		case errors.Is(err, ports.ErrAttachmentInvalid):
 			return Result{}, apperrors.ErrAttachmentInvalid
+		case errors.Is(err, ports.ErrThreadClosed):
+			return Result{}, apperrors.ErrThreadClosed
+		case errors.Is(err, ports.ErrReplyInvalid):
+			return Result{}, apperrors.ErrReplyInvalid
 		}
 		return Result{}, err
 	}
@@ -143,6 +178,17 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		return Result{}, err
 	}
 	return Result{DTO: dtos[0], Created: true}, nil
+}
+
+func (h *Handler) thread(ctx context.Context, id uuid.UUID) (ports.Thread, error) {
+	if h.Threads == nil || id == uuid.Nil {
+		return ports.Thread{}, apperrors.ErrInvalidInput
+	}
+	t, err := h.Threads.GetThread(ctx, id)
+	if errors.Is(err, ports.ErrNotFound) {
+		return ports.Thread{}, apperrors.ErrNotFound
+	}
+	return t, err
 }
 
 // validateAttachments caps and de-duplicates ids before any I/O; ownership,

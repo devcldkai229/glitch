@@ -131,11 +131,11 @@ Perm = bit của Community (`bits.go`).
 | 1 | `POST /v1/channels/{cid}/messages` | Gửi message `{client_message_id, body, format, reply_to_id?, attachment_ids?}` | SEND_MESSAGES (+ATTACH_FILES, +MENTION_EVERYONE) | §5.1 | M1 |
 | 2 | `GET /v1/channels/{cid}/messages?before_seq=&limit=50` | History mới nhất / cuộn lên | VIEW_CHANNEL + READ_HISTORY | §5.2, `uq_messages_channel_seq` đọc ngược | M1 |
 | 3 | `GET /v1/channels/{cid}/messages?after_seq=&limit=200` | Backfill sau reconnect hoặc khi có gap (FR-024) | như #2 | §5.2, cùng index, đọc xuôi | M1 |
-| 4 | `GET /v1/channels/{cid}/messages?around_seq=` | Nhảy tới reply, pin, kết quả search | như #2 | 2 range scan (25 trước, 25 sau) gộp bằng UNION ALL | M2 |
+| 4 | `GET /v1/channels/{cid}/messages?around_seq=` | Nhảy tới reply, pin, kết quả search | như #2 | 2 range scan (25 trước, 25 sau) gộp bằng UNION ALL | M2 — IMPLEMENTED |
 | 5 | `GET /v1/channels/{cid}/messages/{mid}` | Lấy 1 message (deep link) | như #2 | PK + channel_id | M1 |
 | 6 | `PATCH /v1/channels/{cid}/messages/{mid}` | Sửa message của mình, `If-Match` (FR-025, F-017) | tác giả + SEND_MESSAGES (người đang bị mute không sửa được) | §5.4 | M1 |
 | 7 | `DELETE /v1/channels/{cid}/messages/{mid}` | Tombstone; tác giả hoặc mod (FR-026) | tác giả / MANAGE_MESSAGES | §5.4 | M1 |
-| 8 | `GET /v1/channels/{cid}/messages/{mid}/revisions` | Lịch sử sửa (FR-032) | MANAGE_MESSAGES | `UNIQUE(message_id, revision)` | M2 |
+| 8 | `GET /v1/channels/{cid}/messages/{mid}/revisions` | Lịch sử sửa (FR-032) | MANAGE_MESSAGES | `UNIQUE(message_id, revision)` | M2 — IMPLEMENTED |
 
 ### 3.2 Reactions
 
@@ -150,19 +150,19 @@ Perm = bit của Community (`bits.go`).
 
 | # | Method & path | Mục đích | Perm | Query / index | Phase |
 |---|---|---|---|---|---|
-| 13 | `POST /v1/channels/{cid}/messages/{mid}/thread` | Mở thread từ root `{name}` | CREATE_THREADS | `UNIQUE(root_message_id)`; ON CONFLICT trả về thread đã có | M2 |
-| 14 | `GET /v1/channels/{cid}/threads?state=OPEN&cursor=` | List thread trong channel | READ_HISTORY | MX-5 | M2 |
-| 15 | `GET /v1/threads/{tid}/messages?after_seq=&limit=50` | Reply trong thread | READ_HISTORY của channel cha | MX-6 | M2 |
-| 16 | `POST /v1/threads/{tid}/messages` | Reply trong thread (idempotent) | SEND_IN_THREADS, thread đang `OPEN` | §5.1 + `UPDATE threads` (§5.3) | M2 |
-| 17 | `PATCH /v1/threads/{tid}` | Đổi tên, lock, archive, reopen | người tạo / MANAGE_THREADS | PK + version | M2 |
+| 13 | `POST /v1/channels/{cid}/messages/{mid}/thread` | Mở thread từ root `{name}` | CREATE_THREADS | `UNIQUE(root_message_id)`; ON CONFLICT trả về thread đã có | M2 — IMPLEMENTED |
+| 14 | `GET /v1/channels/{cid}/threads?state=OPEN&cursor=` | List thread trong channel | READ_HISTORY | MX-5 | M2 — IMPLEMENTED |
+| 15 | `GET /v1/threads/{tid}/messages?after_seq=&limit=50` | Reply trong thread | READ_HISTORY của channel cha | MX-6 | M2 — IMPLEMENTED |
+| 16 | `POST /v1/threads/{tid}/messages` | Reply trong thread (idempotent) | SEND_IN_THREADS, thread đang `OPEN` | §5.1 + `UPDATE threads` (§5.3) | M2 — IMPLEMENTED |
+| 17 | `PATCH /v1/threads/{tid}` | Đổi tên, lock, archive, reopen | người tạo / MANAGE_THREADS | PK + version | M2 — IMPLEMENTED |
 
 ### 3.4 Pins
 
 | # | Method & path | Mục đích | Perm | Query / index | Phase |
 |---|---|---|---|---|---|
-| 18 | `PUT /v1/channels/{cid}/pins/{mid}` | Pin (tối đa 50) | MANAGE_MESSAGES | tx: `INSERT pins ON CONFLICT DO NOTHING` + `UPDATE messages SET pinned_at` | M2 |
-| 19 | `DELETE /v1/channels/{cid}/pins/{mid}` | Unpin | MANAGE_MESSAGES | `UNIQUE(channel_id, message_id)` | M2 |
-| 20 | `GET /v1/channels/{cid}/pins` | List pin (≤ 50, không phân trang) | READ_HISTORY | `idx_message_pins_channel_pinned` → PK messages, 1 batch | M2 |
+| 18 | `PUT /v1/channels/{cid}/pins/{mid}` | Pin (tối đa 50) | MANAGE_MESSAGES | tx: `INSERT pins ON CONFLICT DO NOTHING` + `UPDATE messages SET pinned_at` | M2 — IMPLEMENTED |
+| 19 | `DELETE /v1/channels/{cid}/pins/{mid}` | Unpin | MANAGE_MESSAGES | `UNIQUE(channel_id, message_id)` | M2 — IMPLEMENTED |
+| 20 | `GET /v1/channels/{cid}/pins` | List pin (≤ 50, không phân trang) | READ_HISTORY | `idx_message_pins_channel_pinned` → PK messages, 1 batch | M2 — IMPLEMENTED |
 
 ### 3.5 Read state & unread
 
@@ -288,6 +288,31 @@ SELECT id, channel_seq, author_user_id, left(body_text, 120) FROM messaging.mess
 - Timeline chính lọc `thread_root_message_id IS NULL` **trên chính unique index**, không cần partial index riêng. Nếu thread replies chiếm dưới khoảng 20% tổng message, LIMIT 50 chỉ đọc khoảng 55–65 entry. **Đo tỉ lệ này**; nếu vượt 30% thì mới thêm partial timeline index.
 - Reply thread: `WHERE thread_root_message_id=$root AND channel_seq > $cursor ORDER BY channel_seq LIMIT 50` dùng MX-6. Index này nhỏ vì chỉ chứa reply.
 - Ngay sau INSERT reply, chạy `UPDATE threads SET reply_count=reply_count+1, last_reply_seq=$seq, updated_at=now() WHERE root_message_id=$root AND state='OPEN' RETURNING id` trong **cùng tx**. Nếu trả về 0 row (thread đã khoá) thì ROLLBACK và trả 409.
+
+### 5.3b M2 as built (IMPLEMENTED)
+
+- **Send = 1 RTT.** Toàn bộ send nằm trong một `pgx.Batch`, không có `BEGIN`; PostgreSQL chạy pipeline đến Sync như một implicit transaction:
+  1. Cấp seq và insert message trong cùng một CTE, kèm kiểm `reply_to` thuộc cùng channel.
+  2. Mentions: 1 statement `unnest`.
+  3. Attachments.
+  4. Bộ đếm thread, kèm outbox `thread.updated`.
+  5. Outbox `message.created` (seq gộp vào payload phía server), rồi `pg_notify`.
+- **Hàm `messaging.assert_true`** (migration `00009`) raise `GL001` khi invariant sai: `ATTACHMENT_INVALID`, `THREAD_CLOSED`, `REPLY_INVALID`. Lỗi này abort cả batch, nên seq, message, outbox đều rollback và không tạo lỗ (M3).
+- **Edit và delete** mỗi thao tác là 1 batch (CTE `FOR UPDATE`, rồi đọc lại theo PK): revision, xoá body, gỡ pin, outbox, tất cả trong 1 RTT.
+- **Pin:** `pg_advisory_xact_lock` theo channel trong cùng batch, nên giới hạn 50 pin là **chính xác** (60 request pin song song thì đúng 50 thành công). `pinned_at` không làm tăng `version` để edit của tác giả không bị 409. Update là HOT.
+- **`reply_to`:** phải là message cùng channel; Enrich chỉ hiện preview khi cùng channel. Trước đây preview 120 ký tự có thể lộ sang channel khác.
+- **Đổi state thread:** người tạo được đổi tên và archive thread của mình. Lock, reopen, hoặc sửa thread của người khác cần `MANAGE_THREADS`. Reply vào thread ARCHIVED vẫn trả 409 (chưa tự mở lại).
+- **EXPLAIN** (ANALYZE, BUFFERS) với `enable_seqscan=off`, seed 20k message trong 1 channel (20% là reply), 50 channel × 400 message, 3k thread, 60 pin. Không query nào có Seq Scan hay Sort node.
+
+| Query | Index | Buffers | Thời gian |
+|---|---|---|---|
+| around | `uq_messages_channel_seq` | 9 | 0.06 ms |
+| thread list | MX-5 | 3–4 | 0.03–0.05 ms |
+| thread replies | MX-6 | 14 | 0.05 ms |
+| revisions | Index Scan Backward | 3 | 0.02 ms |
+| pins list | — | 147 | 0.12 ms |
+| send | — | 20 | 0.28 ms |
+| pin | — | 24 | 0.39 ms |
 
 ### 5.4 Edit / Delete (F-017, F-018)
 

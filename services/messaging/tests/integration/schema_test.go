@@ -2,9 +2,11 @@ package integration_test
 
 import (
 	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
@@ -101,5 +103,17 @@ func TestMessagingSchemaConstraints(t *testing.T) {
 	}
 	if leaseCols != 2 {
 		t.Fatalf("expected scan_attempts NOT NULL + scan_lease_until NULL from 00008, got %d", leaseCols)
+	}
+
+	// 00009: assert_true raises GL001 with the code as message (send pipeline).
+	if _, err := db.Exec(`SELECT messaging.assert_true(true, 'OK')`); err != nil {
+		t.Fatalf("assert_true(true) must pass: %v", err)
+	}
+	for _, v := range []string{"false", "NULL"} {
+		_, err := db.Exec(`SELECT messaging.assert_true(` + v + `, 'THREAD_CLOSED')`)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "GL001" || pgErr.Message != "THREAD_CLOSED" {
+			t.Fatalf("assert_true(%s) err=%v", v, err)
+		}
 	}
 }

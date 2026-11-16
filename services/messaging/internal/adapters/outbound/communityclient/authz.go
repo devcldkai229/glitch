@@ -292,19 +292,31 @@ func (c *AuthzClient) fetch(ctx context.Context, userID, channelID uuid.UUID, ne
 // MemoryAuthz is an in-memory AuthzChecker for unit tests.
 type MemoryAuthz struct {
 	Results map[string]ports.AuthzResult
+	// Lacking lists permission names the user does NOT hold on a channel (key
+	// = Key(user, channel)); a request needing any of them is denied.
+	Lacking map[string][]string
 	Err     error
 }
 
 // Check implements ports.AuthzChecker.
-func (m *MemoryAuthz) Check(_ context.Context, userID, channelID uuid.UUID, _ []string) (ports.AuthzResult, error) {
+func (m *MemoryAuthz) Check(_ context.Context, userID, channelID uuid.UUID, need []string) (ports.AuthzResult, error) {
 	if m.Err != nil {
 		return ports.AuthzResult{}, m.Err
 	}
 	key := userID.String() + "|" + channelID.String()
-	if r, ok := m.Results[key]; ok {
-		return r, nil
+	r, ok := m.Results[key]
+	if !ok {
+		return ports.AuthzResult{Allowed: false}, nil
 	}
-	return ports.AuthzResult{Allowed: false}, nil
+	for _, lack := range m.Lacking[key] {
+		for _, n := range need {
+			if n == lack {
+				r.Allowed = false
+				return r, nil
+			}
+		}
+	}
+	return r, nil
 }
 
 // CheckBatch implements ports.AuthzBatchChecker from the same Results map.
