@@ -39,8 +39,8 @@ func writeAppError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "IDEMPOTENCY_MISMATCH", "client_message_id reused with different body")
 	case errors.Is(err, apperrors.ErrVersionConflict):
 		writeError(w, http.StatusPreconditionFailed, "VERSION_CONFLICT", "resource was updated concurrently")
-	case errors.Is(err, apperrors.ErrAttachmentsUnsupported):
-		writeError(w, http.StatusUnprocessableEntity, "ATTACHMENTS_UNSUPPORTED", "attachments not available in this release")
+	case errors.Is(err, apperrors.ErrAttachmentInvalid):
+		writeError(w, http.StatusUnprocessableEntity, "ATTACHMENT_INVALID", "attachments must be your own completed uploads in this community")
 	case errors.Is(err, apperrors.ErrSlowmode):
 		writeError(w, http.StatusTooManyRequests, "SLOWMODE", "slowmode active for this channel")
 	case errors.Is(err, apperrors.ErrRateLimited):
@@ -49,6 +49,10 @@ func writeAppError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusUnprocessableEntity, "REACTION_LIMIT", "too many distinct reactions on this message")
 	case errors.Is(err, apperrors.ErrUnsupported):
 		writeError(w, http.StatusUnprocessableEntity, "UNSUPPORTED", "not available in this release")
+	case errors.Is(err, apperrors.ErrUploadIncomplete):
+		writeError(w, http.StatusConflict, "UPLOAD_INCOMPLETE", "object not found in storage; upload it first")
+	case errors.Is(err, apperrors.ErrScanPending):
+		writeError(w, http.StatusConflict, "SCAN_PENDING", "attachment is still being processed")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "unexpected error")
 	}

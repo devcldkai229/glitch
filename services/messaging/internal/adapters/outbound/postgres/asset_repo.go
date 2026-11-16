@@ -1,0 +1,235 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"time"
+
+	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Exported so integration tests EXPLAIN the exact statements.
+const (
+	// CreateAssetSQL (#23): insert + hourly quota in one statement. The quota count
+	// walks idx_uploaded_assets_owner_created (owner_user_id, created_at DESC) and
+	// stops at $9 rows (bounded), never a full count.
+	CreateAssetSQL = `
+		INSERT INTO messaging.uploaded_assets (id, owner_user_id, community_id, object_key, storage_bucket,
+		    original_filename, content_type, size_bytes, scan_state, upload_state)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', 'INITIATED'
+		WHERE (SELECT count(*) FROM (
+		          SELECT 1 FROM messaging.uploaded_assets
+		          WHERE owner_user_id = $2 AND created_at > now() - interval '1 hour'
+		          LIMIT $9) q) < $9
+		RETURNING id`
+
+	// GetAssetAccessSQL (#25): asset by PK, its message through
+	// idx_message_attachments_asset_id, the message by PK — one round trip.
+	GetAssetAccessSQL = `
+		SELECT u.owner_user_id, u.object_key, COALESCE(u.content_type, ''), COALESCE(u.original_filename, ''),
+		       u.scan_state, u.upload_state, m.channel_id, m.status
+		FROM messaging.uploaded_assets u
+		LEFT JOIN LATERAL (
+		    SELECT msg.channel_id, msg.status
+		    FROM messaging.message_attachments a
+		    JOIN messaging.messages msg ON msg.id = a.message_id
+		    WHERE a.asset_id = u.id
+		    LIMIT 1) m ON true
+		WHERE u.id = $1 AND u.deleted_at IS NULL`
+
+	// LeaseScanJobsSQL (scanner): ordered walk of the partial index
+	// idx_uploaded_assets_scan_pending (created_at) WHERE scan_state = 'PENDING',
+	// SKIP LOCKED so several scanners never take the same row; the lease replaces a
+	// transaction held across the S3 read. id = ANY(ARRAY(...)) makes the update a
+	// PK probe per claimed row whatever join the planner would otherwise pick.
+	LeaseScanJobsSQL = `
+		UPDATE messaging.uploaded_assets
+		   SET scan_lease_until = now() + make_interval(secs => $2), scan_attempts = scan_attempts + 1
+		 WHERE id = ANY (ARRAY(
+		        SELECT id FROM messaging.uploaded_assets
+		        WHERE scan_state = 'PENDING' AND upload_state IN ('UPLOADED', 'FINALIZED')
+		          AND (scan_lease_until IS NULL OR scan_lease_until < now())
+		        ORDER BY created_at
+		        LIMIT $1
+		        FOR UPDATE SKIP LOCKED))
+		RETURNING id, object_key, COALESCE(content_type, ''), scan_attempts`
+
+	// FinishScanSQL: verdict on the asset and its denormalized attachment rows,
+	// one statement (idx_message_attachments_asset_id for the second update).
+	FinishScanSQL = `
+		WITH a AS (
+		    UPDATE messaging.uploaded_assets
+		       SET scan_state = $2, width_px = COALESCE($3, width_px), height_px = COALESCE($4, height_px),
+		           scan_lease_until = NULL, version = version + 1, updated_at = now()
+		     WHERE id = $1 AND scan_state = 'PENDING'
+		    RETURNING id)
+		UPDATE messaging.message_attachments
+		   SET scan_state = $2, version = version + 1, updated_at = now()
+		 WHERE asset_id IN (SELECT id FROM a)`
+
+	// FinalizeAttachmentsSQL runs inside the send TX: only the author's UPLOADED,
+	// not-yet-attached assets of this community become FINALIZED and are attached
+	// in request order. Fewer rows than ids → the caller rolls back the whole send.
+	FinalizeAttachmentsSQL = `
+		WITH f AS (
+		    UPDATE messaging.uploaded_assets
+		       SET upload_state = 'FINALIZED', version = version + 1, updated_at = $5
+		     WHERE id = ANY($1) AND owner_user_id = $2 AND community_id = $3
+		       AND upload_state = 'UPLOADED' AND deleted_at IS NULL
+		    RETURNING id, original_filename, content_type, scan_state)
+		INSERT INTO messaging.message_attachments (id, message_id, asset_id, position,
+		    filename_snapshot, mime_snapshot, scan_state, created_at, updated_at)
+		SELECT u.att_id, $4, f.id, (u.pos - 1)::smallint, f.original_filename, f.content_type, f.scan_state, $5, $5
+		FROM unnest($1::uuid[], $6::uuid[]) WITH ORDINALITY AS u(asset_id, att_id, pos)
+		JOIN f ON f.id = u.asset_id`
+)
+
+// EnrichAttachmentsSQL loads attachment metadata for a history page (plan §5.2).
+const EnrichAttachmentsSQL = `
+	SELECT a.message_id, a.position, u.id, COALESCE(u.original_filename, ''), COALESCE(u.content_type, ''),
+	       COALESCE(u.size_bytes, 0), u.width_px, u.height_px, u.scan_state
+	FROM messaging.message_attachments a
+	JOIN messaging.uploaded_assets u ON u.id = a.asset_id
+	WHERE a.message_id = ANY($1)`
+
+func scanEnrichAttachments(br pgx.BatchResults) (map[uuid.UUID][]ports.AttachmentDTO, error) {
+	rows, err := br.Query()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[uuid.UUID][]ports.AttachmentDTO{}
+	for rows.Next() {
+		var mid uuid.UUID
+		var a ports.AttachmentDTO
+		if err := rows.Scan(&mid, &a.Position, &a.ID, &a.Filename, &a.ContentType, &a.SizeBytes,
+			&a.WidthPx, &a.HeightPx, &a.ScanState); err != nil {
+			return nil, err
+		}
+		out[mid] = append(out[mid], a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, as := range out { // ≤ asset.MaxPerMessage per message
+		sort.Slice(as, func(i, j int) bool { return as[i].Position < as[j].Position })
+	}
+	return out, nil
+}
+
+// AssetRepo implements ports.AssetRepository.
+type AssetRepo struct {
+	pool *pgxpool.Pool
+}
+
+// NewAssetRepo constructs an AssetRepo.
+func NewAssetRepo(pool *pgxpool.Pool) *AssetRepo { return &AssetRepo{pool: pool} }
+
+var _ ports.AssetRepository = (*AssetRepo)(nil)
+
+// CreateAsset implements ports.AssetRepository.
+func (r *AssetRepo) CreateAsset(ctx context.Context, a ports.NewAsset) (bool, error) {
+	var id uuid.UUID
+	err := r.pool.QueryRow(ctx, CreateAssetSQL,
+		a.ID, a.OwnerUserID, a.CommunityID, a.ObjectKey, a.Bucket, a.OriginalFilename, a.ContentType, a.SizeBytes, a.QuotaPerHour,
+	).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// GetForComplete implements ports.AssetRepository (PK + owner: another user's asset is not found).
+func (r *AssetRepo) GetForComplete(ctx context.Context, assetID, ownerID uuid.UUID) (ports.AssetForComplete, error) {
+	var out ports.AssetForComplete
+	err := r.pool.QueryRow(ctx, `
+		SELECT object_key, COALESCE(content_type, ''), COALESCE(size_bytes, 0), upload_state
+		FROM messaging.uploaded_assets
+		WHERE id = $1 AND owner_user_id = $2 AND deleted_at IS NULL`, assetID, ownerID,
+	).Scan(&out.ObjectKey, &out.ContentType, &out.SizeBytes, &out.UploadState)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ports.AssetForComplete{}, ports.ErrNotFound
+	}
+	return out, err
+}
+
+// MarkUploaded implements ports.AssetRepository (guarded transition, no lost update).
+func (r *AssetRepo) MarkUploaded(ctx context.Context, assetID, ownerID uuid.UUID) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE messaging.uploaded_assets
+		   SET upload_state = 'UPLOADED', version = version + 1, updated_at = now()
+		 WHERE id = $1 AND owner_user_id = $2 AND upload_state = 'INITIATED'`, assetID, ownerID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// GetAccess implements ports.AssetRepository.
+func (r *AssetRepo) GetAccess(ctx context.Context, assetID uuid.UUID) (ports.AssetAccess, error) {
+	var out ports.AssetAccess
+	var channelID *uuid.UUID
+	var status *string
+	err := r.pool.QueryRow(ctx, GetAssetAccessSQL, assetID).Scan(
+		&out.OwnerUserID, &out.ObjectKey, &out.ContentType, &out.OriginalFilename,
+		&out.ScanState, &out.UploadState, &channelID, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ports.AssetAccess{}, ports.ErrNotFound
+	}
+	if err != nil {
+		return ports.AssetAccess{}, err
+	}
+	if channelID != nil {
+		out.Attached, out.ChannelID = true, *channelID
+		out.MessageDeleted = status != nil && *status == "DELETED"
+	}
+	return out, nil
+}
+
+// LeaseScanJobs implements ports.AssetRepository.
+func (r *AssetRepo) LeaseScanJobs(ctx context.Context, limit int, lease time.Duration) ([]ports.ScanJob, error) {
+	rows, err := r.pool.Query(ctx, LeaseScanJobsSQL, limit, lease.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ports.ScanJob
+	for rows.Next() {
+		var j ports.ScanJob
+		if err := rows.Scan(&j.ID, &j.ObjectKey, &j.ContentType, &j.Attempts); err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
+// FinishScan implements ports.AssetRepository.
+func (r *AssetRepo) FinishScan(ctx context.Context, v ports.ScanVerdict) error {
+	_, err := r.pool.Exec(ctx, FinishScanSQL, v.ID, v.ScanState, v.WidthPx, v.HeightPx)
+	return err
+}
+
+// finalizeAttachments attaches assets inside the send TX; see FinalizeAttachmentsSQL.
+func finalizeAttachments(ctx context.Context, tx pgx.Tx, in ports.SendInput) error {
+	if len(in.AttachmentIDs) == 0 {
+		return nil
+	}
+	attIDs := make([]uuid.UUID, len(in.AttachmentIDs))
+	for i := range attIDs {
+		attIDs[i] = uuid.Must(uuid.NewV7())
+	}
+	tag, err := tx.Exec(ctx, FinalizeAttachmentsSQL,
+		in.AttachmentIDs, in.AuthorUserID, in.CommunityID, in.MessageID, in.Now, attIDs)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != int64(len(in.AttachmentIDs)) {
+		return ports.ErrAttachmentInvalid
+	}
+	return nil
+}

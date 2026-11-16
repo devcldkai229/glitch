@@ -32,7 +32,7 @@ func messageJSON(d ports.MessageDTO) map[string]any {
 	out := map[string]any{
 		"id": d.ID.String(), "channel_id": d.ChannelID.String(), "seq": d.Seq,
 		"kind": d.Kind, "body": d.Body, "format": d.Format,
-		"attachments": d.Attachments, "reactions": reactionJSON(d.Reactions),
+		"attachments": attachmentJSON(d.Attachments), "reactions": reactionJSON(d.Reactions),
 		"edited_at": formatTimePtr(d.EditedAt), "deleted": d.Deleted, "pinned": d.Pinned,
 		"created_at": d.CreatedAt.UTC().Format(time.RFC3339Nano), "version": d.Version,
 	}
@@ -58,6 +58,17 @@ func messageJSON(d ports.MessageDTO) map[string]any {
 		}
 	} else {
 		out["thread"] = nil
+	}
+	return out
+}
+
+func attachmentJSON(as []ports.AttachmentDTO) []map[string]any {
+	out := make([]map[string]any, 0, len(as))
+	for _, a := range as {
+		out = append(out, map[string]any{
+			"id": a.ID.String(), "position": a.Position, "filename": a.Filename, "content_type": a.ContentType,
+			"size": a.SizeBytes, "width": a.WidthPx, "height": a.HeightPx, "scan_state": a.ScanState,
+		})
 	}
 	return out
 }

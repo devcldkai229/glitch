@@ -90,4 +90,16 @@ func TestMessagingSchemaConstraints(t *testing.T) {
 	if !idxExists {
 		t.Fatal("expected idx_messages_thread_replies from 00007")
 	}
+
+	// 00008: scanner lease columns (match models.UploadedAsset)
+	var leaseCols int
+	if err := db.QueryRow(`
+		SELECT count(*) FROM information_schema.columns
+		WHERE table_schema='messaging' AND table_name='uploaded_assets'
+		  AND ((column_name='scan_attempts' AND is_nullable='NO') OR (column_name='scan_lease_until' AND is_nullable='YES'))`).Scan(&leaseCols); err != nil {
+		t.Fatal(err)
+	}
+	if leaseCols != 2 {
+		t.Fatalf("expected scan_attempts NOT NULL + scan_lease_until NULL from 00008, got %d", leaseCols)
+	}
 }

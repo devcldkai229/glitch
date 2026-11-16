@@ -43,6 +43,8 @@ type UploadedAsset struct {
 	HeightPx         *int32
 	ScanState        message.ScanState
 	UploadState      UploadState
+	ScanAttempts     int32
+	ScanLeaseUntil   *time.Time
 	StorageClass     *string
 	RetentionUntil   *time.Time
 	DeletedAt        *time.Time

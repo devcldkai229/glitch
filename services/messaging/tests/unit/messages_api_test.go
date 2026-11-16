@@ -180,7 +180,7 @@ func (m *memRepo) Enrich(_ context.Context, _ uuid.UUID, msgs []message.Message)
 			Kind: string(msg.Kind), Body: body, Format: string(msg.BodyFormat),
 			EditedAt: msg.EditedAt, Deleted: deleted, Pinned: msg.PinnedAt != nil,
 			CreatedAt: msg.CreatedAt, Version: msg.Version,
-			Attachments: []any{}, Reactions: []ports.ReactionSummary{},
+			Attachments: []ports.AttachmentDTO{}, Reactions: []ports.ReactionSummary{},
 		})
 	}
 	return out, nil

@@ -49,6 +49,14 @@
         "cwd": "services/messaging",
         "command": "go build -o bin/outbox-relay ./cmd/outbox-relay"
       }
+    },
+    "build-scanner": {
+      "executor": "nx:run-commands",
+      "outputs": ["{projectRoot}/bin"],
+      "options": {
+        "cwd": "services/messaging",
+        "command": "go build -o bin/asset-scanner ./cmd/asset-scanner"
+      }
     }
   }
 }

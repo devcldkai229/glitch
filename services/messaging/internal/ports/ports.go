@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/messaging/internal/domain/message"
@@ -93,6 +94,91 @@ type ReactionRepository interface {
 	RemoveReaction(ctx context.Context, in ReactionInput) (ReactionOutcome, error)
 }
 
+var (
+	// ErrObjectMissing means the object is not in storage (upload never completed).
+	ErrObjectMissing = errors.New("messaging: object missing")
+	// ErrStorageUnavailable means object storage cannot be reached.
+	ErrStorageUnavailable = errors.New("messaging: storage unavailable")
+	// ErrNotFound is returned by repositories added after DRIFT-11 when a row is absent.
+	ErrNotFound = errors.New("messaging: not found")
+	// ErrAttachmentInvalid means attachment ids did not all resolve to the caller's
+	// UPLOADED, unattached assets in this community.
+	ErrAttachmentInvalid = errors.New("messaging: attachment invalid")
+)
+
+// ObjectStore is LocalStack-only object storage (presign, verify, sniff).
+type ObjectStore interface {
+	PresignPut(ctx context.Context, objectKey, contentType string, contentLength int64) (string, error)
+	PresignGet(ctx context.Context, objectKey, contentType, filename string, inline bool) (string, error)
+	HeadObject(ctx context.Context, objectKey string) (contentType string, size int64, err error)
+	GetObjectHeadBytes(ctx context.Context, objectKey string, n int) ([]byte, error)
+}
+
+// NewAsset is an upload intent row (#23): INITIATED, PENDING.
+type NewAsset struct {
+	ID               uuid.UUID
+	OwnerUserID      uuid.UUID
+	CommunityID      uuid.UUID
+	ObjectKey        string
+	Bucket           string
+	OriginalFilename string
+	ContentType      string
+	SizeBytes        int64
+	QuotaPerHour     int
+}
+
+// AssetForComplete is what #24 needs to verify an upload.
+type AssetForComplete struct {
+	ObjectKey   string
+	ContentType string
+	SizeBytes   int64
+	UploadState string
+}
+
+// AssetAccess is what #25 needs to decide and sign a download.
+type AssetAccess struct {
+	OwnerUserID      uuid.UUID
+	ObjectKey        string
+	ContentType      string
+	OriginalFilename string
+	ScanState        string
+	UploadState      string
+	// Attached is set when the asset belongs to a message; ChannelID/MessageDeleted describe it.
+	Attached       bool
+	ChannelID      uuid.UUID
+	MessageDeleted bool
+}
+
+// ScanJob is one leased PENDING asset for the scanner.
+type ScanJob struct {
+	ID          uuid.UUID
+	ObjectKey   string
+	ContentType string
+	Attempts    int32
+}
+
+// ScanVerdict finalizes a scan job.
+type ScanVerdict struct {
+	ID        uuid.UUID
+	ScanState string // CLEAN | QUARANTINED | FAILED
+	WidthPx   *int32
+	HeightPx  *int32
+}
+
+// AssetRepository owns messaging.uploaded_assets (+ attachment scan_state copy).
+type AssetRepository interface {
+	// CreateAsset inserts the intent if the owner is under QuotaPerHour; ok=false means over quota.
+	CreateAsset(ctx context.Context, a NewAsset) (ok bool, err error)
+	GetForComplete(ctx context.Context, assetID, ownerID uuid.UUID) (AssetForComplete, error)
+	// MarkUploaded moves INITIATED → UPLOADED; false if it was not INITIATED.
+	MarkUploaded(ctx context.Context, assetID, ownerID uuid.UUID) (bool, error)
+	GetAccess(ctx context.Context, assetID uuid.UUID) (AssetAccess, error)
+	// LeaseScanJobs claims up to limit PENDING uploaded assets for lease (no TX held afterwards).
+	LeaseScanJobs(ctx context.Context, limit int, lease time.Duration) ([]ScanJob, error)
+	// FinishScan writes the verdict to the asset and its attachment rows in one short TX.
+	FinishScan(ctx context.Context, v ScanVerdict) error
+}
+
 // SendLimiter enforces ephemeral slowmode / send rate-limit (Redis SET NX EX).
 // Fail-open implementations return nil on infrastructure errors.
 type SendLimiter interface {
@@ -118,7 +204,9 @@ type SendInput struct {
 	BodyFormat      message.BodyFormat
 	ReplyToID       *uuid.UUID
 	Mentions        []ParsedMention
-	Now             time.Time
+	// AttachmentIDs are validated (≤10, unique) and attached atomically in the send TX.
+	AttachmentIDs []uuid.UUID
+	Now           time.Time
 }
 
 // MessageRow is a message loaded for API responses.
@@ -148,6 +236,18 @@ type ThreadSummary struct {
 	LastReplySeq *int64
 }
 
+// AttachmentDTO is attachment metadata in a message (no URL: #25 signs on demand).
+type AttachmentDTO struct {
+	ID          uuid.UUID
+	Position    int16
+	Filename    string
+	ContentType string
+	SizeBytes   int64
+	WidthPx     *int32
+	HeightPx    *int32
+	ScanState   string
+}
+
 // MessageDTO is the shared HTTP message shape (plan §2).
 type MessageDTO struct {
 	ID          uuid.UUID
@@ -159,7 +259,7 @@ type MessageDTO struct {
 	Format      string
 	ReplyTo     *ReplyPreview
 	Thread      *ThreadSummary
-	Attachments []any
+	Attachments []AttachmentDTO
 	Reactions   []ReactionSummary
 	EditedAt    *time.Time
 	Deleted     bool

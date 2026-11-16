@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -25,6 +26,51 @@ type Config struct {
 
 	// RedisURL is optional; empty disables Redis-backed limits and relay pub (fail-open).
 	RedisURL string
+
+	Storage Storage
+}
+
+// Storage is LocalStack S3 for attachments (optional: unset → upload routes answer 503).
+type Storage struct {
+	Endpoint        string
+	PresignEndpoint string
+	Bucket          string
+	Region          string
+	AccessKeyID     string
+	SecretAccessKey string
+	PresignTTL      time.Duration
+	MaxBytes        int64
+}
+
+// Configured reports whether S3 env is present.
+func (s Storage) Configured() bool { return s.Endpoint != "" && s.Bucket != "" }
+
+// LoadStorage reads S3_* and ATTACHMENT_MAX_BYTES (shared by the API and cmd/asset-scanner).
+func LoadStorage() Storage {
+	s := Storage{
+		Endpoint:        strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
+		PresignEndpoint: strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
+		Bucket:          strings.TrimSpace(os.Getenv("S3_BUCKET")),
+		Region:          strings.TrimSpace(os.Getenv("S3_REGION")),
+		AccessKeyID:     strings.TrimSpace(os.Getenv("S3_ACCESS_KEY_ID")),
+		SecretAccessKey: strings.TrimSpace(os.Getenv("S3_SECRET_ACCESS_KEY")),
+		PresignTTL:      5 * time.Minute,
+		MaxBytes:        25 << 20,
+	}
+	if s.PresignEndpoint == "" {
+		s.PresignEndpoint = s.Endpoint
+	}
+	if v := strings.TrimSpace(os.Getenv("S3_PRESIGN_TTL")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			s.PresignTTL = d
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("ATTACHMENT_MAX_BYTES")); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			s.MaxBytes = n
+		}
+	}
+	return s
 }
 
 // Load reads configuration from the environment.
@@ -51,6 +97,7 @@ func Load(defaultPort string) (Config, error) {
 		CommunityBaseURL:     strings.TrimSpace(os.Getenv("COMMUNITY_INTERNAL_URL")),
 		CommunityInternalKey: strings.TrimSpace(os.Getenv("COMMUNITY_INTERNAL_API_KEY")),
 		RedisURL:             strings.TrimSpace(os.Getenv("REDIS_URL")),
+		Storage:              LoadStorage(),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")

@@ -15,6 +15,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/redisx"
+	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/s3store"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/deletemessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
@@ -22,6 +23,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/readstate"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sendmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/upload"
 	"github.com/devcldkai229/glitch/services/messaging/internal/auth"
 	"github.com/devcldkai229/glitch/services/messaging/internal/config"
 	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
@@ -79,6 +81,28 @@ func main() {
 		Client:     &http.Client{Timeout: 10 * time.Second},
 	}
 
+	var (
+		uploads   *upload.Create
+		completes *upload.Complete
+		assetURLs *upload.URL
+	)
+	if st := cfg.Storage; st.Configured() {
+		store, err := s3store.New(s3store.Config{
+			Endpoint: st.Endpoint, PresignEndpoint: st.PresignEndpoint, Region: st.Region, Bucket: st.Bucket,
+			AccessKeyID: st.AccessKeyID, SecretAccessKey: st.SecretAccessKey, PresignTTL: st.PresignTTL,
+		})
+		if err != nil {
+			log.Fatalf("s3: %v", err)
+		}
+		assets := postgres.NewAssetRepo(db.Pool)
+		uploads = &upload.Create{Users: users, Authz: authz, Repo: assets, Store: store, Bucket: st.Bucket, MaxBytes: st.MaxBytes}
+		completes = &upload.Complete{Users: users, Repo: assets, Store: store}
+		assetURLs = &upload.URL{Users: users, Authz: authz, Repo: assets, Store: store}
+		log.Printf("s3: attachments enabled (bucket=%s)", st.Bucket)
+	} else {
+		log.Printf("s3: S3_ENDPOINT/S3_BUCKET unset, attachment routes answer 503")
+	}
+
 	mux := httpapi.NewMux(httpapi.Deps{
 		Verifier:   verifier,
 		Send:       &sendmessage.Handler{Users: users, Authz: authz, Limiter: limiter, Repo: repo},
@@ -89,6 +113,9 @@ func main() {
 		MarkRead:   &readstate.Advance{Users: users, Authz: authz, Repo: readRepo},
 		ReadStates: &readstate.Query{Users: users, Authz: authz, Repo: readRepo},
 		Reactions:  &reaction.Handler{Users: users, Authz: authz, Limiter: limiter, Repo: postgres.NewReactionRepo(db.Pool)},
+		Uploads:    uploads,
+		Completes:  completes,
+		AssetURLs:  assetURLs,
 	})
 
 	srv := &http.Server{

@@ -176,10 +176,10 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 	_, err = tx.Exec(ctx, `
 		INSERT INTO messaging.messages (
 			id, community_id, channel_id, channel_seq, author_user_id, client_message_id,
-			body_text, body_format, reply_to_message_id, kind, status, created_at, updated_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'USER','ACTIVE',$10,$10)`,
+			body_text, body_format, reply_to_message_id, kind, status, attachments_count, created_at, updated_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'USER','ACTIVE',$11,$10,$10)`,
 		in.MessageID, in.CommunityID, in.ChannelID, seq, in.AuthorUserID, in.ClientMessageID,
-		body, string(in.BodyFormat), in.ReplyToID, now,
+		body, string(in.BodyFormat), in.ReplyToID, now, int16(len(in.AttachmentIDs)),
 	)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -202,6 +202,12 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 		}
 	}
 
+	in.Now = now
+	// After the message row (FK) and before COMMIT: a bad id rolls back the seq too (M3).
+	if err := finalizeAttachments(ctx, tx, in); err != nil {
+		return message.Message{}, err
+	}
+
 	if err := insertOutbox(ctx, tx, outboxEvent{
 		ID: in.OutboxEventID, AggregateType: "message", AggregateID: in.MessageID,
 		AggregateVersion: int64Ptr(1), EventType: "message.created", At: now,
@@ -209,6 +215,7 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 			"id": in.MessageID.String(), "channel_id": in.ChannelID.String(),
 			"community_id": in.CommunityID.String(), "seq": seq,
 			"author_id": in.AuthorUserID.String(), "body": body, "format": string(in.BodyFormat),
+			"attachment_ids": in.AttachmentIDs,
 		},
 	}); err != nil {
 		return message.Message{}, err
@@ -223,7 +230,8 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 		ID: in.MessageID, CommunityID: in.CommunityID, ChannelID: in.ChannelID, ChannelSeq: seq,
 		AuthorUserID: &author, ClientMessageID: &client, BodyText: &body, BodyFormat: in.BodyFormat,
 		ReplyToMessageID: in.ReplyToID, Kind: message.KindUser, Status: message.StatusActive,
-		ContentRevision: 1, ModerationState: message.ModerationVisible,
+		AttachmentsCount: int16(len(in.AttachmentIDs)),
+		ContentRevision:  1, ModerationState: message.ModerationVisible,
 		CreatedAt: now, UpdatedAt: now, Version: 1,
 	}, nil
 }
@@ -247,10 +255,14 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 	}
 	ids := make([]uuid.UUID, 0, len(msgs))
 	replyIDs := make([]uuid.UUID, 0)
+	var withAttachments []uuid.UUID
 	for _, m := range msgs {
 		ids = append(ids, m.ID)
 		if m.ReplyToMessageID != nil {
 			replyIDs = append(replyIDs, *m.ReplyToMessageID)
+		}
+		if m.AttachmentsCount > 0 && m.Status != message.StatusDeleted {
+			withAttachments = append(withAttachments, m.ID)
 		}
 	}
 
@@ -269,6 +281,11 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 	batch.Queue(`
 		SELECT root_message_id, id, reply_count, last_reply_seq, state
 		FROM messaging.threads WHERE root_message_id = ANY($1)`, ids)
+	if len(withAttachments) > 0 {
+		// Only messages whose attachments_count > 0 (plan §5.2): prefix of
+		// uq_message_attachments_message_asset, assets by PK. Ordered in Go.
+		batch.Queue(EnrichAttachmentsSQL, withAttachments)
+	}
 
 	br := r.pool.SendBatch(ctx, batch)
 	defer br.Close()
@@ -362,6 +379,13 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 		return nil, err
 	}
 
+	attachments := map[uuid.UUID][]ports.AttachmentDTO{}
+	if len(withAttachments) > 0 {
+		if attachments, err = scanEnrichAttachments(br); err != nil {
+			return nil, err
+		}
+	}
+
 	out := make([]ports.MessageDTO, 0, len(msgs))
 	for _, m := range msgs {
 		dto := toDTO(m)
@@ -387,8 +411,8 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 			}
 			dto.Reactions = reacts
 		}
-		if dto.Attachments == nil {
-			dto.Attachments = []any{}
+		if as := attachments[m.ID]; len(as) > 0 {
+			dto.Attachments = as
 		}
 		out = append(out, dto)
 	}
@@ -405,7 +429,7 @@ func toDTO(m message.Message) ports.MessageDTO {
 		ID: m.ID, ChannelID: m.ChannelID, Seq: m.ChannelSeq, AuthorID: m.AuthorUserID,
 		Kind: string(m.Kind), Body: body, Format: string(m.BodyFormat),
 		EditedAt: m.EditedAt, Deleted: deleted, Pinned: m.PinnedAt != nil,
-		CreatedAt: m.CreatedAt, Version: m.Version, Attachments: []any{}, Reactions: []ports.ReactionSummary{},
+		CreatedAt: m.CreatedAt, Version: m.Version, Attachments: []ports.AttachmentDTO{}, Reactions: []ports.ReactionSummary{},
 	}
 }
 

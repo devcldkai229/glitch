@@ -163,6 +163,8 @@ type UploadedAsset struct {
 	HeightPx         *int32     `gorm:"column:height_px"`
 	ScanState        string     `gorm:"column:scan_state"`
 	UploadState      string     `gorm:"column:upload_state"`
+	ScanAttempts     int32      `gorm:"column:scan_attempts"`
+	ScanLeaseUntil   *time.Time `gorm:"column:scan_lease_until"`
 	StorageClass     *string    `gorm:"column:storage_class"`
 	RetentionUntil   *time.Time `gorm:"column:retention_until"`
 	DeletedAt        *time.Time `gorm:"column:deleted_at"`

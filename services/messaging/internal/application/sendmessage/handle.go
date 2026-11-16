@@ -11,6 +11,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/access"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/apperrors"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/mentions"
+	"github.com/devcldkai229/glitch/services/messaging/internal/domain/asset"
 	"github.com/devcldkai229/glitch/services/messaging/internal/domain/message"
 	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
 	"github.com/google/uuid"
@@ -50,8 +51,12 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	if in.ChannelID == uuid.Nil || in.ClientMessageID == uuid.Nil {
 		return Result{}, apperrors.ErrInvalidInput
 	}
+	if err := validateAttachments(in.AttachmentIDs); err != nil {
+		return Result{}, err
+	}
 	body := strings.TrimSpace(in.Body)
-	if body == "" || utf8.RuneCountInString(body) > maxBodyRunes {
+	// A file-only message has no text; otherwise body is required.
+	if (body == "" && len(in.AttachmentIDs) == 0) || utf8.RuneCountInString(body) > maxBodyRunes {
 		return Result{}, apperrors.ErrInvalidInput
 	}
 	format := message.BodyFormat(strings.ToUpper(strings.TrimSpace(in.Format)))
@@ -61,10 +66,6 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	if !format.Valid() {
 		return Result{}, apperrors.ErrInvalidInput
 	}
-	if len(in.AttachmentIDs) > 0 {
-		return Result{}, apperrors.ErrAttachmentsUnsupported
-	}
-
 	userID, _, err := h.Users.Resolve(ctx, in.Issuer, in.Subject)
 	if err != nil {
 		return Result{}, access.MapResolveErr(err)
@@ -74,6 +75,9 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	need := []string{"SEND_MESSAGES"}
 	if mentions.NeedsEveryone(parsed) {
 		need = append(need, "MENTION_EVERYONE")
+	}
+	if len(in.AttachmentIDs) > 0 {
+		need = append(need, "ATTACH_FILES")
 	}
 	az, err := h.Authz.Check(ctx, userID, in.ChannelID, need)
 	if err != nil {
@@ -129,6 +133,9 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 			}
 			return Result{DTO: dtos[0], Replayed: true}, nil
 		}
+		if errors.Is(err, ports.ErrAttachmentInvalid) {
+			return Result{}, apperrors.ErrAttachmentInvalid
+		}
 		return Result{}, err
 	}
 	dtos, err := h.Repo.Enrich(ctx, userID, []message.Message{sent})
@@ -136,4 +143,23 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		return Result{}, err
 	}
 	return Result{DTO: dtos[0], Created: true}, nil
+}
+
+// validateAttachments caps and de-duplicates ids before any I/O; ownership,
+// state and community are enforced atomically inside the send transaction.
+func validateAttachments(ids []uuid.UUID) error {
+	if len(ids) > asset.MaxPerMessage {
+		return apperrors.ErrInvalidInput
+	}
+	seen := make(map[uuid.UUID]struct{}, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil {
+			return apperrors.ErrInvalidInput
+		}
+		if _, dup := seen[id]; dup {
+			return apperrors.ErrInvalidInput
+		}
+		seen[id] = struct{}{}
+	}
+	return nil
 }
