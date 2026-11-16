@@ -581,6 +581,16 @@ func TestExplainM2Queries(t *testing.T) {
 		INSERT INTO messaging.message_revisions (id, message_id, revision, editor_user_id, previous_body, new_body, edited_at)
 		SELECT gen_random_uuid(), $1, r, $2, 'a', 'b', now() FROM generate_series(3, 80) r`, target, author)
 	mustExec(t, db, `UPDATE messaging.messages SET content_revision = 81 WHERE id = $1`, target)
+	// 2k reactors on the target, 20 keys across the channel: realistic reactor-list stats.
+	mustExec(t, db, `
+		INSERT INTO messaging.message_reactions (id, message_id, user_id, emoji_key, active, reacted_at)
+		SELECT gen_random_uuid(), $1, gen_random_uuid(), 'u:👍', g % 10 <> 0, now() FROM generate_series(1, 2000) g`, target)
+	mustExec(t, db, `
+		INSERT INTO messaging.message_reactions (id, message_id, user_id, emoji_key, active, reacted_at)
+		SELECT gen_random_uuid(), m.id, gen_random_uuid(), 'u:' || chr(128512 + (g % 20)), true, now()
+		FROM messaging.messages m, generate_series(1, 3) g
+		WHERE m.channel_id = $1 AND m.channel_seq BETWEEN 2 AND 3000`, channel)
+	mustExec(t, db, `ANALYZE messaging.message_reactions`)
 	mustExec(t, db, `ANALYZE messaging.message_revisions`)
 	now := time.Now().UTC()
 
@@ -603,6 +613,7 @@ func TestExplainM2Queries(t *testing.T) {
 		{"pin", postgres.PinSQL, []any{channel, target, uuid.Must(uuid.NewV7()), author, now, 50, uuid.Must(uuid.NewV7())}, "uq_message_pins_channel_message"},
 		{"unpin", postgres.UnpinSQL, []any{channel, target, uuid.Must(uuid.NewV7()), now, author}, "uq_message_pins_channel_message"},
 		{"list_pins", postgres.ListPinsSQL, []any{channel, 50}, "idx_message_pins_channel_pinned"},
+		{"list_reactors", postgres.ListReactorsSQL, []any{target, "u:👍", uuid.Nil, 51}, "Index Only Scan using idx_message_reactions_reactors"},
 		{"edit_message", postgres.EditMessageSQL, []any{target, channel, "new", author, int64(1), now, uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())}, messagesPK},
 		{"delete_message", postgres.DeleteMessageSQL, []any{target, channel, author, now, false, uuid.Must(uuid.NewV7())}, "uq_message_revisions_message_revision"},
 	}
@@ -695,5 +706,115 @@ func TestSendMentionsInOneStatement(t *testing.T) {
 	}
 	if users != 1 || roles != 1 || everyone != 1 {
 		t.Fatalf("mentions users=%d roles=%d everyone=%d", users, roles, everyone)
+	}
+}
+
+// TestArchivedThreadReopensOnReply: replying to an ARCHIVED thread reopens it in
+// the same atomic send; LOCKED keeps refusing.
+func TestArchivedThreadReopensOnReply(t *testing.T) {
+	pool, db := migrated(t)
+	ctx := context.Background()
+	msgs := postgres.NewMessageRepo(pool)
+	threads := postgres.NewThreadRepo(pool)
+	community, channel, author := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	root, err := msgs.Send(ctx, sendInput(community, channel, author, "root"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, _, err := threads.CreateThread(ctx, ports.CreateThreadInput{ThreadID: uuid.Must(uuid.NewV7()),
+		OutboxEventID: uuid.Must(uuid.NewV7()), CommunityID: community, ChannelID: channel,
+		RootMessageID: root.ID, UserID: author, Now: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived := "ARCHIVED"
+	th, err = threads.UpdateThread(ctx, ports.UpdateThreadInput{ThreadID: th.ID, OutboxEventID: uuid.Must(uuid.NewV7()),
+		ExpectedVersion: th.Version, State: &archived, Now: time.Now().UTC()})
+	if err != nil || th.ArchivedAt == nil {
+		t.Fatalf("archive: %+v %v", th, err)
+	}
+	reply := sendInput(community, channel, author, "revive")
+	reply.ThreadID, reply.ThreadRootID = &th.ID, &root.ID
+	m, err := msgs.Send(ctx, reply)
+	if err != nil {
+		t.Fatalf("reply to archived thread: %v", err)
+	}
+	got, _ := threads.GetThread(ctx, th.ID)
+	if got.State != "OPEN" || got.ArchivedAt != nil || got.ReplyCount != 1 || got.LastReplySeq == nil || *got.LastReplySeq != m.ChannelSeq {
+		t.Fatalf("reopened thread=%+v", got)
+	}
+	if n := countRows(t, db, `SELECT count(*) FROM messaging.outbox_events
+		WHERE event_type='thread.updated' AND aggregate_id=$1 AND (payload->>'reopened')::bool AND payload->>'state'='OPEN'`, th.ID); n != 1 {
+		t.Fatalf("reopen events=%d", n)
+	}
+	// A further reply on the now-OPEN thread is not a reopen.
+	again := sendInput(community, channel, author, "again")
+	again.ThreadID, again.ThreadRootID = &th.ID, &root.ID
+	if _, err := msgs.Send(ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, db, `SELECT count(*) FROM messaging.outbox_events
+		WHERE event_type='thread.updated' AND aggregate_id=$1 AND NOT (payload->>'reopened')::bool`, th.ID); n != 1 {
+		t.Fatalf("plain reply events=%d", n)
+	}
+	locked := "LOCKED"
+	got, _ = threads.GetThread(ctx, th.ID)
+	if _, err := threads.UpdateThread(ctx, ports.UpdateThreadInput{ThreadID: th.ID, OutboxEventID: uuid.Must(uuid.NewV7()),
+		ExpectedVersion: got.Version, State: &locked, Now: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	late := sendInput(community, channel, author, "locked out")
+	late.ThreadID, late.ThreadRootID = &th.ID, &root.ID
+	if _, err := msgs.Send(ctx, late); !errors.Is(err, ports.ErrThreadClosed) {
+		t.Fatalf("locked reply: %v", err)
+	}
+}
+
+// TestReactorsKeysetPaging: 120 reactors (+ removed ones) page 50/50/20 by user id.
+func TestReactorsKeysetPaging(t *testing.T) {
+	pool, _ := migrated(t)
+	ctx := context.Background()
+	msgs := postgres.NewMessageRepo(pool)
+	reactions := postgres.NewReactionRepo(pool)
+	community, channel := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	m := sendN(t, msgs, community, channel, 1)[0]
+	var removed uuid.UUID
+	for i := 0; i < 125; i++ {
+		u := uuid.Must(uuid.NewV7())
+		if _, err := reactions.AddReaction(ctx, reactionInput(channel, m.ID, u, "u:👍")); err != nil {
+			t.Fatal(err)
+		}
+		if i >= 120 {
+			if _, err := reactions.RemoveReaction(ctx, reactionInput(channel, m.ID, u, "u:👍")); err != nil {
+				t.Fatal(err)
+			}
+			removed = u
+		}
+	}
+	seen := map[uuid.UUID]bool{}
+	after := uuid.Nil
+	var sizes []int
+	for {
+		found, page, err := reactions.ListReactors(ctx, channel, m.ID, "u:👍", after, 50)
+		if err != nil || !found {
+			t.Fatalf("found=%v err=%v", found, err)
+		}
+		sizes = append(sizes, len(page))
+		for _, u := range page {
+			if seen[u] {
+				t.Fatalf("duplicate reactor %s", u)
+			}
+			seen[u] = true
+		}
+		if len(page) < 50 {
+			break
+		}
+		after = page[len(page)-1]
+	}
+	if fmt.Sprint(sizes) != "[50 50 20]" || len(seen) != 120 || seen[removed] {
+		t.Fatalf("pages=%v total=%d removedListed=%v", sizes, len(seen), seen[removed])
+	}
+	if found, _, _ := reactions.ListReactors(ctx, uuid.Must(uuid.NewV7()), m.ID, "u:👍", uuid.Nil, 50); found {
+		t.Fatal("reactors through another channel must be not found")
 	}
 }

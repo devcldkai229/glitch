@@ -20,6 +20,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/listhistory"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/pin"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/revisions"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sendmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/thread"
@@ -172,6 +173,26 @@ func (m *memRevisions) ListRevisions(_ context.Context, _, _ uuid.UUID, before i
 	return true, out, nil
 }
 
+type memReactors struct {
+	found  bool
+	users  []uuid.UUID
+	gotKey string
+}
+
+func (m *memReactors) ListReactors(_ context.Context, _, _ uuid.UUID, key string, after uuid.UUID, limit int) (bool, []uuid.UUID, error) {
+	m.gotKey = key
+	if !m.found {
+		return false, nil, nil
+	}
+	out := []uuid.UUID{}
+	for _, u := range m.users {
+		if u.String() > after.String() && len(out) < limit {
+			out = append(out, u)
+		}
+	}
+	return true, out, nil
+}
+
 type memAround struct {
 	older, newer int
 	page         ports.AroundPage
@@ -198,6 +219,7 @@ type m2Env struct {
 	pins      *memPins
 	revs      *memRevisions
 	around    *memAround
+	reactors  *memReactors
 }
 
 func newM2Env(t *testing.T) *m2Env {
@@ -211,7 +233,7 @@ func newM2Env(t *testing.T) *m2Env {
 		channel: uuid.Must(uuid.NewV7()), community: uuid.Must(uuid.NewV7()),
 		repo: newMemRepo(), threads: newMemThreads(),
 		pins: &memPins{pinned: map[uuid.UUID]bool{}, known: map[uuid.UUID]bool{}},
-		revs: &memRevisions{}, around: &memAround{},
+		revs: &memRevisions{}, around: &memAround{}, reactors: &memReactors{},
 	}
 	ok := ports.AuthzResult{Allowed: true, CommunityID: e.community, ChannelType: "TEXT", ChannelState: "ACTIVE"}
 	e.authz = &communityclient.MemoryAuthz{
@@ -240,6 +262,7 @@ func newM2Env(t *testing.T) *m2Env {
 		Revisions: &revisions.Handler{Users: users, Authz: e.authz, Repo: e.revs},
 		Threads:   &thread.Handler{Users: users, Authz: e.authz, Threads: e.threads, Messages: e.repo},
 		Pins:      &pin.Handler{Users: users, Authz: e.authz, Pins: e.pins, Messages: e.repo},
+		Reactors:  &reaction.Reactors{Users: users, Authz: e.authz, Repo: e.reactors},
 	})
 	return e
 }
@@ -343,6 +366,18 @@ func TestThreadReplyRefusals(t *testing.T) {
 	st := "LOCKED"
 	if _, err := e.threads.UpdateThread(context.Background(), ports.UpdateThreadInput{ThreadID: locked.ID, ExpectedVersion: 1, State: &st}); err != nil {
 		t.Fatal(err)
+	}
+	archived, _, _ := e.threads.CreateThread(context.Background(), ports.CreateThreadInput{
+		ThreadID: uuid.Must(uuid.NewV7()), CommunityID: e.community, ChannelID: e.channel,
+		RootMessageID: uuid.Must(uuid.NewV7()), UserID: e.user, Now: time.Now(),
+	})
+	ar := "ARCHIVED"
+	if _, err := e.threads.UpdateThread(context.Background(), ports.UpdateThreadInput{ThreadID: archived.ID, ExpectedVersion: 1, State: &ar}); err != nil {
+		t.Fatal(err)
+	}
+	// A reply to an ARCHIVED thread is accepted (the send pipeline reopens it).
+	if rec := e.do("alice", http.MethodPost, "/v1/threads/"+archived.ID.String()+"/messages", sendJSON("revive"), nil); rec.Code != http.StatusCreated {
+		t.Fatalf("reply to archived thread: %d %s", rec.Code, rec.Body.String())
 	}
 	otherChannel, _, _ := e.threads.CreateThread(context.Background(), ports.CreateThreadInput{
 		ThreadID: uuid.Must(uuid.NewV7()), CommunityID: e.community, ChannelID: uuid.Must(uuid.NewV7()),
@@ -584,5 +619,54 @@ func TestAroundSeqSplitsAndFlags(t *testing.T) {
 	stranger := uuid.Must(uuid.NewV7())
 	if rec := e.do("alice", http.MethodGet, "/v1/channels/"+stranger.String()+"/messages?around_seq=5", "", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("around in hidden channel: %d", rec.Code)
+	}
+}
+
+func TestReactorsListAuthzKeyAndPaging(t *testing.T) {
+	t.Parallel()
+	e := newM2Env(t)
+	base := "/v1/channels/" + e.channel.String() + "/messages/" + uuid.NewString() + "/reactions/"
+	if rec := e.do("alice", http.MethodGet, base+"%F0%9F%91%8D", "", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown message: %d", rec.Code)
+	}
+	e.reactors.found = true
+	for i := 0; i < 5; i++ {
+		e.reactors.users = append(e.reactors.users, uuid.Must(uuid.NewV7()))
+	}
+	rec := e.do("alice", http.MethodGet, base+"%E2%9D%A4%EF%B8%8F?limit=2", "", nil) // ❤️ with VS16
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reactors: %d %s", rec.Code, rec.Body.String())
+	}
+	if e.reactors.gotKey != "u:\u2764" {
+		t.Fatalf("key must be canonical (VS16 stripped), got %q", e.reactors.gotKey)
+	}
+	page := decodeMap(t, rec)
+	if len(page["user_ids"].([]any)) != 2 || page["next_cursor"] == nil {
+		t.Fatalf("page1=%v", page)
+	}
+	seen := len(page["user_ids"].([]any))
+	cursor := page["next_cursor"].(string)
+	for cursor != "" {
+		page = decodeMap(t, e.do("alice", http.MethodGet, base+"%E2%9D%A4?limit=2&cursor="+cursor, "", nil))
+		seen += len(page["user_ids"].([]any))
+		cursor, _ = page["next_cursor"].(string)
+	}
+	if seen != 5 {
+		t.Fatalf("paged %d reactors, want 5", seen)
+	}
+	for name, tc := range map[string]struct {
+		path string
+		sub  string
+		want int
+	}{
+		"bad cursor":       {base + "%F0%9F%91%8D?cursor=!!", "alice", http.StatusBadRequest},
+		"garbage key":      {base + "notanemoji", "alice", http.StatusBadRequest},
+		"custom emoji off": {base + "c:" + uuid.NewString(), "alice", http.StatusUnprocessableEntity},
+		"no token":         {base + "%F0%9F%91%8D", "", http.StatusUnauthorized},
+		"hidden channel":   {"/v1/channels/" + uuid.NewString() + "/messages/" + uuid.NewString() + "/reactions/%F0%9F%91%8D", "alice", http.StatusNotFound},
+	} {
+		if rec := e.do(tc.sub, http.MethodGet, tc.path, "", nil); rec.Code != tc.want {
+			t.Errorf("%s: got %d want %d", name, rec.Code, tc.want)
+		}
 	}
 }

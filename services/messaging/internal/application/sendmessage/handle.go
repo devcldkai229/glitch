@@ -105,8 +105,9 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		if thread.CommunityID != az.CommunityID {
 			return Result{}, apperrors.ErrNotFound
 		}
-		// Fail fast; the send pipeline re-checks OPEN atomically with the insert.
-		if thread.State != "OPEN" {
+		// Fail fast on LOCKED; the send pipeline re-checks atomically. A reply to
+		// an ARCHIVED thread is allowed and reopens it (Discord-like).
+		if thread.State == "LOCKED" {
 			return Result{}, apperrors.ErrThreadClosed
 		}
 	}

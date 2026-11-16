@@ -428,3 +428,10 @@ type PinRepository interface {
 	Unpin(ctx context.Context, in PinInput) (PinOutcome, error)
 	ListPins(ctx context.Context, channelID uuid.UUID, limit int) ([]PinnedMessage, error)
 }
+
+// ReactorReader pages the users who reacted with one key (#11).
+type ReactorReader interface {
+	// ListReactors returns found=false when the message is not in the channel.
+	// Users are ordered by id, strictly after `after` (uuid.Nil = first page).
+	ListReactors(ctx context.Context, channelID, messageID uuid.UUID, key string, after uuid.UUID, limit int) (found bool, users []uuid.UUID, err error)
+}

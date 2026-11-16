@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
@@ -156,5 +157,49 @@ func handleReaction(h *reaction.Handler, add bool) http.HandlerFunc {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// GET /v1/channels/{cid}/messages/{mid}/reactions/{key}?cursor=&limit= (#11)
+func handleListReactors(h *reaction.Reactors) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		ids, ok := pathUUIDs(w, r, "cid", "mid")
+		if !ok {
+			return
+		}
+		limit := 0
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 0 {
+				writeError(w, http.StatusBadRequest, "invalid_input", "limit must be a non-negative integer")
+				return
+			}
+			limit = n
+		}
+		page, err := h.Handle(r.Context(), reaction.ReactorsInput{
+			Issuer: p.Issuer, Subject: p.Subject, ChannelID: ids[0], MessageID: ids[1],
+			Key: r.PathValue("key"), Cursor: r.URL.Query().Get("cursor"), Limit: limit,
+		})
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		users := make([]string, len(page.UserIDs))
+		for i, id := range page.UserIDs {
+			users[i] = id.String()
+		}
+		var next any
+		if page.NextCursor != "" {
+			next = page.NextCursor
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"emoji": page.Key, "user_ids": users, "next_cursor": next})
 	}
 }

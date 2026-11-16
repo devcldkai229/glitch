@@ -107,6 +107,7 @@ func main() {
 	}
 
 	threads := postgres.NewThreadRepo(db.Pool)
+	reactions := postgres.NewReactionRepo(db.Pool)
 	mux := httpapi.NewMux(httpapi.Deps{
 		Verifier:   verifier,
 		Send:       &sendmessage.Handler{Users: users, Authz: authz, Limiter: limiter, Repo: repo, Threads: threads},
@@ -116,7 +117,8 @@ func main() {
 		Delete:     &deletemessage.Handler{Users: users, Authz: authz, Repo: repo},
 		MarkRead:   &readstate.Advance{Users: users, Authz: authz, Repo: readRepo},
 		ReadStates: &readstate.Query{Users: users, Authz: authz, Repo: readRepo},
-		Reactions:  &reaction.Handler{Users: users, Authz: authz, Limiter: limiter, Repo: postgres.NewReactionRepo(db.Pool)},
+		Reactions:  &reaction.Handler{Users: users, Authz: authz, Limiter: limiter, Repo: reactions},
+		Reactors:   &reaction.Reactors{Users: users, Authz: authz, Repo: reactions},
 		Uploads:    uploads,
 		Completes:  completes,
 		AssetURLs:  assetURLs,

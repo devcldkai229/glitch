@@ -28,6 +28,7 @@ type Deps struct {
 	MarkRead   *readstate.Advance
 	ReadStates *readstate.Query
 	Reactions  *reaction.Handler
+	Reactors   *reaction.Reactors
 	Uploads    *upload.Create
 	Completes  *upload.Complete
 	AssetURLs  *upload.URL
@@ -49,6 +50,7 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("GET /v1/channels/{cid}/messages", authMW(http.HandlerFunc(handleListMessages(deps.List))))
 	mux.Handle("PUT /v1/channels/{cid}/messages/{mid}/reactions/{key}/@me", authMW(http.HandlerFunc(handleReaction(deps.Reactions, true))))
 	mux.Handle("DELETE /v1/channels/{cid}/messages/{mid}/reactions/{key}/@me", authMW(http.HandlerFunc(handleReaction(deps.Reactions, false))))
+	mux.Handle("GET /v1/channels/{cid}/messages/{mid}/reactions/{key}", authMW(http.HandlerFunc(handleListReactors(deps.Reactors))))
 	mux.Handle("PUT /v1/channels/{cid}/read", authMW(http.HandlerFunc(handleMarkRead(deps.MarkRead))))
 	mux.Handle("POST /v1/read-states/query", authMW(http.HandlerFunc(handleQueryReadStates(deps.ReadStates))))
 	mux.Handle("POST /v1/channels/{cid}/uploads", authMW(http.HandlerFunc(handleCreateUpload(deps.Uploads))))

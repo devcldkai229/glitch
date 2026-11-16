@@ -54,15 +54,20 @@ const (
 		FROM unnest($3::uuid[], $4::text[], $5::uuid[], $6::uuid[]) AS u(id, mtype, user_id, role_id)
 		ON CONFLICT DO NOTHING`
 
-	// SendThreadReplySQL bumps the thread counters (PK) only while the thread is
-	// OPEN and emits thread.updated; a locked/archived thread aborts the send.
+	// SendThreadReplySQL bumps the thread counters (PK) and emits thread.updated.
+	// A reply to an ARCHIVED thread reopens it (state OPEN, archived_at cleared,
+	// reopened=true in the event); a LOCKED thread matches no row and aborts the
+	// whole send. prev reads the pre-update state from the statement snapshot.
 	SendThreadReplySQL = `
-		WITH u AS (
+		WITH prev AS (
+		    SELECT state FROM messaging.threads WHERE id = $1
+		), u AS (
 		    UPDATE messaging.threads
 		       SET reply_count = reply_count + 1,
 		           last_reply_seq = (SELECT channel_seq FROM messaging.messages WHERE id = $2),
+		           state = 'OPEN', archived_at = NULL,
 		           updated_at = $4, version = version + 1
-		     WHERE id = $1 AND channel_id = $3 AND state = 'OPEN'
+		     WHERE id = $1 AND channel_id = $3 AND state IN ('OPEN', 'ARCHIVED')
 		    RETURNING id, community_id, channel_id, root_message_id, reply_count, last_reply_seq, state, version
 		), ob AS (
 		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
@@ -70,7 +75,8 @@ const (
 		    SELECT $5, 'thread', u.id, u.version, 'thread.updated', 1, $4, $4,
 		           jsonb_build_object('thread_id', u.id, 'channel_id', u.channel_id, 'community_id', u.community_id,
 		               'root_message_id', u.root_message_id, 'reply_count', u.reply_count,
-		               'last_reply_seq', u.last_reply_seq, 'state', u.state, 'version', u.version),
+		               'last_reply_seq', u.last_reply_seq, 'state', u.state, 'version', u.version,
+		               'reopened', COALESCE((SELECT state FROM prev) = 'ARCHIVED', false)),
 		           $4
 		    FROM u
 		    RETURNING 1

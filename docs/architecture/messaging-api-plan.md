@@ -143,7 +143,7 @@ Perm = bit của Community (`bits.go`).
 |---|---|---|---|---|---|
 | 9 | `PUT /v1/channels/{cid}/messages/{mid}/reactions/{emoji}/@me` | Thêm reaction, idempotent (FR-029) | ADD_REACTIONS | §5.5 | M1 |
 | 10 | `DELETE …/reactions/{emoji}/@me` | Bỏ reaction | VIEW_CHANNEL | §5.5 | M1 |
-| 11 | `GET …/reactions/{emoji}?cursor=` | Ai đã react | READ_HISTORY | MX-3, index-only theo `user_id` | M2 |
+| 11 | `GET …/reactions/{emoji}?cursor=` | Ai đã react | READ_HISTORY | MX-3, index-only theo `user_id` | M2 — IMPLEMENTED |
 | 12 | `DELETE …/reactions/{emoji}` | Mod xoá toàn bộ reaction của 1 emoji | MANAGE_MESSAGES | `UNIQUE(message_id,…)` prefix | M3 |
 
 ### 3.3 Threads (FR-018, FR-027)
@@ -301,7 +301,14 @@ SELECT id, channel_seq, author_user_id, left(body_text, 120) FROM messaging.mess
 - **Edit và delete** mỗi thao tác là 1 batch (CTE `FOR UPDATE`, rồi đọc lại theo PK): revision, xoá body, gỡ pin, outbox, tất cả trong 1 RTT.
 - **Pin:** `pg_advisory_xact_lock` theo channel trong cùng batch, nên giới hạn 50 pin là **chính xác** (60 request pin song song thì đúng 50 thành công). `pinned_at` không làm tăng `version` để edit của tác giả không bị 409. Update là HOT.
 - **`reply_to`:** phải là message cùng channel; Enrich chỉ hiện preview khi cùng channel. Trước đây preview 120 ký tự có thể lộ sang channel khác.
-- **Đổi state thread:** người tạo được đổi tên và archive thread của mình. Lock, reopen, hoặc sửa thread của người khác cần `MANAGE_THREADS`. Reply vào thread ARCHIVED vẫn trả 409 (chưa tự mở lại).
+- **Đổi state thread:** người tạo được đổi tên và archive thread của mình. Lock, reopen bằng PATCH, hoặc sửa thread của người khác cần `MANAGE_THREADS`.
+- **Reply vào thread ARCHIVED thì thread tự mở lại** (kiểu Discord). Ai có `SEND_IN_THREADS` cũng làm được.
+  - Thao tác này atomic trong send batch: `state=OPEN`, `archived_at=NULL`.
+  - `thread.updated` có thêm `reopened:true`.
+  - Thread LOCKED vẫn trả 409 `THREAD_CLOSED` và rollback cả seq.
+- **#11 ai đã react:** gồm một gate theo PK và Index Only Scan trên MX-3 (`message_id, emoji_key, user_id) WHERE active`), phân trang keyset theo `user_id`, cursor opaque.
+  - Key được chuẩn hoá giống add/remove, nên `❤️` và `❤` là một.
+  - Response chỉ có `user_ids`; profile do BFF gộp.
 - **EXPLAIN** (ANALYZE, BUFFERS) với `enable_seqscan=off`, seed 20k message trong 1 channel (20% là reply), 50 channel × 400 message, 3k thread, 60 pin. Không query nào có Seq Scan hay Sort node.
 
 | Query | Index | Buffers | Thời gian |
