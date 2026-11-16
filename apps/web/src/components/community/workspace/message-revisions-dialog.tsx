@@ -1,9 +1,11 @@
 "use client";
 
 import { X } from "lucide-react";
+import { useEffect } from "react";
 
 import { Button } from "@/components/ui/button";
 import { formatMessageTime } from "@/lib/community/message-layout";
+import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 export function MessageRevisionsDialog({
@@ -15,6 +17,12 @@ export function MessageRevisionsDialog({
   const setId = useCommunityWorkspaceStore((s) => s.setRevisionsMessageId);
   const bundle = useCommunityWorkspaceStore((s) => s.bundles[communityId]);
   const message = bundle?.messages.find((m) => m.id === messageId);
+  const loadRevisions = useCommunityWorkspaceStore((s) => s.live?.loadRevisions);
+  const messagingLive = isMessagingLive();
+
+  useEffect(() => {
+    if (messageId && loadRevisions) void loadRevisions(communityId, messageId);
+  }, [communityId, messageId, loadRevisions]);
 
   if (!messageId || !message) return null;
 
@@ -41,7 +49,7 @@ export function MessageRevisionsDialog({
             id="revisions-title"
             className="font-display text-sm font-semibold text-glitch-text"
           >
-            Revisions (local)
+            {messagingLive ? "Edit history" : "Revisions (local)"}
           </h2>
           <Button
             type="button"
@@ -56,7 +64,9 @@ export function MessageRevisionsDialog({
         </div>
         <div className="max-h-[60vh] space-y-3 overflow-y-auto px-4 py-3">
           <p className="text-[11px] text-glitch-muted">
-            Moderation-only preview. Not Messaging Service revision API.
+            {messagingLive
+              ? "Visible to moderators only. Deleted messages keep no history."
+              : "Moderation-only preview. Not Messaging Service revision API."}
           </p>
           {deleted ? (
             <div className="rounded-lg border border-glitch-border/60 bg-glitch-surface/30 p-3 text-sm italic text-glitch-muted">
@@ -72,7 +82,9 @@ export function MessageRevisionsDialog({
             </div>
           )}
           {revisions.length === 0 ? (
-            <p className="text-sm text-glitch-muted">No prior revisions stored locally.</p>
+            <p className="text-sm text-glitch-muted">
+              {messagingLive ? "No earlier versions." : "No prior revisions stored locally."}
+            </p>
           ) : (
             [...revisions].reverse().map((r) => (
               <div

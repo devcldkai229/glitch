@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { Radio } from "lucide-react";
+import { Loader2, Radio } from "lucide-react";
 
 import { ChannelHeader } from "@/components/community/workspace/channel-header";
 import { ChannelMessageList } from "@/components/community/workspace/channel-message-list";
@@ -23,7 +23,10 @@ import { MESSAGING_CONNECTION_STATES } from "@/lib/community/messaging-connectio
 import {
   canSendInChannel,
   canViewChannel,
+  hasEffectiveCapability,
 } from "@/lib/community/permissions";
+import { useLiveChannel } from "@/hooks/messaging/use-live-messaging";
+import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 export function ChannelViewport({
@@ -51,15 +54,33 @@ export function ChannelViewport({
     (s) => s.bundles[community.id],
   );
   const bundle = bundleFromStore ?? ensureBundle(community.id);
+  const liveBits = useCommunityWorkspaceStore((s) => s.livePermissionBits);
+  const messagingLive = isMessagingLive();
 
+  // Live: the Community tree is already filtered by the server for this user.
   const channel = findChannel(bundle, channelId, (ch) =>
-    canViewChannel(persona, ch),
+    messagingLive
+      ? ch.state !== "DELETED" && hasEffectiveCapability(persona, liveBits, "VIEW_CHANNEL")
+      : canViewChannel(persona, ch),
+  );
+  const resolvedChannelId = channel?.id;
+  const liveChannel = useLiveChannel(community.id, resolvedChannelId);
+  const newestSeq = useCommunityWorkspaceStore((s) =>
+    messagingLive && resolvedChannelId
+      ? (s.bundles[community.id]?.messages ?? []).reduce(
+          (max, m) =>
+            m.channelId === resolvedChannelId && !m.sendState ? Math.max(max, m.seq ?? 0) : max,
+          0,
+        )
+      : 0,
   );
 
+  // Fixture: on open. Live: also whenever a newer server message arrives
+  // (#21: the store debounces 1s and only sends forward progress).
   useEffect(() => {
-    if (!channel) return;
-    clearUnread(community.id, channel.id);
-  }, [channel?.id, community.id, clearUnread]);
+    if (!resolvedChannelId) return;
+    clearUnread(community.id, resolvedChannelId);
+  }, [resolvedChannelId, community.id, clearUnread, newestSeq]);
 
   useEffect(() => {
     setOpenThreadId(null);
@@ -89,8 +110,15 @@ export function ChannelViewport({
   }
 
   const messages = messagesForChannel(bundle, channel.id);
-  const pinned = messages.filter((m) => m.pinned && m.status !== "DELETED");
-  const canSend = canSendInChannel(persona, channel);
+  // Live pins come from #20 (they may be older than the loaded page).
+  const pinned = messagingLive
+    ? (bundle.pinnedByChannel?.[channel.id] ?? []).filter((m) => m.status !== "DELETED")
+    : messages.filter((m) => m.pinned && m.status !== "DELETED");
+  const canSend = messagingLive
+    ? channel.state !== "ARCHIVED" &&
+      channel.state !== "DELETED" &&
+      hasEffectiveCapability(persona, liveBits, "SEND_MESSAGES")
+    : canSendInChannel(persona, channel);
   const isLive = channel.channelType === "LIVE";
   const isAnnounce = channel.channelType === "ANNOUNCEMENT";
   const parentThread = openThreadId
@@ -108,6 +136,7 @@ export function ChannelViewport({
           pinnedCount={pinned.length}
         />
 
+        {messagingLive ? null : (
         <div className="flex flex-wrap items-center gap-1.5 border-b border-glitch-border/40 px-3 py-1.5 sm:px-4">
           <p className="text-[10px] text-glitch-muted">
             Messaging · local fixture — not Messaging Service
@@ -137,6 +166,7 @@ export function ChannelViewport({
             </Button>
           </div>
         </div>
+        )}
 
         <ReconnectBanner
           state={connectionState}
@@ -163,6 +193,21 @@ export function ChannelViewport({
           </div>
         ) : accessRevoked ? (
           <AccessRevokedState channelName={channel.name} />
+        ) : liveChannel.loading ? (
+          <div
+            className="flex flex-1 items-center justify-center gap-2 text-sm text-glitch-muted"
+            role="status"
+          >
+            <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
+            Loading messages…
+          </div>
+        ) : liveChannel.error && messages.length === 0 ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
+            <p className="text-sm text-glitch-text">{liveChannel.error}</p>
+            <Button type="button" size="sm" variant="outline" onClick={liveChannel.retry}>
+              Try again
+            </Button>
+          </div>
         ) : (
           <>
             <PinnedMessageBanner

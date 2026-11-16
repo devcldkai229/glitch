@@ -22,6 +22,8 @@ import {
   hasCapability,
 } from "@/lib/community/permissions";
 import { cn } from "@/lib/utils";
+import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
+import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 const EMPTY_ATTACHMENT_DRAFTS: AttachmentDraft[] = [];
@@ -69,12 +71,18 @@ export function MessageComposer({
   const fileRef = useRef<HTMLInputElement>(null);
 
   const bundle = ensureBundle(communityId);
-  const canSendBase = threadRootId
-    ? hasCapability(persona, "SEND_IN_THREADS") && channel.state !== "ARCHIVED"
-    : canSendInChannel(persona, channel);
+  const can = useMessagingCan();
+  const messagingLive = isMessagingLive();
+  const channelOpen = channel.state !== "ARCHIVED" && channel.state !== "DELETED";
+  const canSendBase = messagingLive
+    ? channelOpen && can(threadRootId ? "SEND_IN_THREADS" : "SEND_MESSAGES")
+    : threadRootId
+      ? hasCapability(persona, "SEND_IN_THREADS") && channel.state !== "ARCHIVED"
+      : canSendInChannel(persona, channel);
   const canSend = canSendBase && !accessRevoked;
   const isAnnounce = channel.channelType === "ANNOUNCEMENT";
-  const canAttach = canAttachFiles(persona) && canSend && !sendBlockedByConn;
+  // Live uploads (#23–#25) are not wired in the web yet.
+  const canAttach = !messagingLive && canAttachFiles(persona) && canSend && !sendBlockedByConn;
   const entitlement = bundle.entitlement;
   const maxChars = entitlement?.maxBodyChars ?? 4000;
 

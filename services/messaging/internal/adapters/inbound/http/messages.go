@@ -42,7 +42,7 @@ func messageJSON(d ports.MessageDTO) map[string]any {
 		out["author_id"] = nil
 	}
 	if d.ReplyTo != nil {
-		rp := map[string]any{"id": d.ReplyTo.ID.String(), "seq": d.ReplyTo.Seq}
+		rp := map[string]any{"id": d.ReplyTo.ID.String(), "seq": d.ReplyTo.Seq, "snippet": d.ReplyTo.Snippet}
 		if d.ReplyTo.AuthorID != nil {
 			rp["author_id"] = d.ReplyTo.AuthorID.String()
 		} else {

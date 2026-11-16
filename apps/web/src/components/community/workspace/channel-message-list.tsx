@@ -15,6 +15,7 @@ import {
   findUnreadBoundaryMessageId,
 } from "@/lib/community/message-layout";
 import { cn } from "@/lib/utils";
+import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 export function ChannelMessageList({
@@ -35,7 +36,12 @@ export function ChannelMessageList({
   const prependOlder = useCommunityWorkspaceStore((s) => s.prependOlderPage);
   const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
   const connectionState = useCommunityWorkspaceStore((s) => s.connectionState);
-  const historyBlocked = connectionBlocksHistory(connectionState);
+  const messagingLive = isMessagingLive();
+  // Live mode has no simulated connection: history is never blocked here.
+  const historyBlocked = !messagingLive && connectionBlocksHistory(connectionState);
+  const hasMoreBefore = useCommunityWorkspaceStore(
+    (s) => s.bundles[communityId]?.hasMoreBefore?.[channelId],
+  );
   const [showJump, setShowJump] = useState(false);
   const items = buildMessageListItems(messages);
   const unreadId = findUnreadBoundaryMessageId(messages);
@@ -44,6 +50,13 @@ export function ChannelMessageList({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
   }, [channelId, bundle.communityId]);
+
+  // New messages (own send or a poll) follow the bottom unless the reader scrolled up.
+  const lastId = messages.at(-1)?.id;
+  useEffect(() => {
+    if (!showJump) bottomRef.current?.scrollIntoView({ block: "end" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the newest message changes
+  }, [lastId]);
 
   useEffect(() => {
     const el = scrollerRef.current;
@@ -65,8 +78,9 @@ export function ChannelMessageList({
           No messages yet
         </p>
         <p className="mt-1 max-w-sm text-sm text-glitch-muted">
-          This channel is quiet. Composer drafts stay local until Messaging is
-          wired.
+          {messagingLive
+            ? "This channel is quiet. Say hello to start the conversation."
+            : "This channel is quiet. Composer drafts stay local until Messaging is wired."}
         </p>
       </div>
     );
@@ -81,6 +95,11 @@ export function ChannelMessageList({
           announcement && "space-y-4 px-3 sm:px-5",
         )}
       >
+        {messagingLive && hasMoreBefore === false ? (
+          <p className="px-3 pb-2 text-center text-[11px] text-glitch-muted">
+            Beginning of the channel
+          </p>
+        ) : (
         <div className="flex justify-center px-3 pb-2">
           <Button
             type="button"
@@ -91,15 +110,20 @@ export function ChannelMessageList({
             title={
               historyBlocked
                 ? `Simulated ${connectionState} — gap/backfill blocked`
-                : "Prepend older fixture page (in-memory)"
+                : messagingLive
+                  ? "Load the previous 50 messages"
+                  : "Prepend older fixture page (in-memory)"
             }
             onClick={() => prependOlder(communityId, channelId)}
           >
             {historyBlocked
               ? "Gap — reconnect to backfill (sim)"
-              : "Load older (local)"}
+              : messagingLive
+                ? "Load older messages"
+                : "Load older (local)"}
           </Button>
         </div>
+        )}
         {items.map((item) => {
           if (item.kind === "date") {
             return (

@@ -460,6 +460,8 @@ export type SampleThread = {
   replyCount: number;
   lastReplySeq: number;
   createdById?: string;
+  /** Live Messaging optimistic-concurrency version (If-Match on PATCH #17). */
+  version?: number;
 };
 
 export type AttachmentDraft = {
@@ -499,6 +501,12 @@ export type CommunityWorkspaceBundle = {
   /** Per-channel last_read_seq (approximate unread). */
   lastReadSeq?: Record<string, number>;
   entitlement?: MessagingEntitlement;
+  /** Live Messaging: the signed-in Identity user id (author of own messages). */
+  actorId?: string;
+  /** Live Messaging: every pin of a channel (may be older than the loaded page). */
+  pinnedByChannel?: Record<string, SampleMessage[]>;
+  /** Live Messaging: whether older history exists before the loaded page. */
+  hasMoreBefore?: Record<string, boolean>;
 };
 
 export type ChannelFormDraft = {

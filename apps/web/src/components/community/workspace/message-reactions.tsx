@@ -16,6 +16,8 @@ import { REACTION_EMOJI_PICKER } from "@/lib/community/messaging-connection";
 import { actorMemberId } from "@/lib/community/messaging-mutations";
 import { canAddReactions } from "@/lib/community/permissions";
 import { cn } from "@/lib/utils";
+import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
+import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 export function MessageReactions({
@@ -30,7 +32,10 @@ export function MessageReactions({
   const persona = useCommunityWorkspaceStore((s) => s.persona);
   const toggle = useCommunityWorkspaceStore((s) => s.toggleReaction);
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
-  const allowed = canAddReactions(persona);
+  const can = useMessagingCan();
+  const messagingLive = isMessagingLive();
+  const allowed = messagingLive ? can("ADD_REACTIONS") : canAddReactions(persona);
+  const loadReactors = useCommunityWorkspaceStore((s) => s.live?.loadReactors);
   const bundle = ensureBundle(communityId);
   const actorId = actorMemberId(bundle, persona);
 
@@ -43,6 +48,8 @@ export function MessageReactions({
           members={bundle.members}
           actorId={actorId}
           allowed={allowed}
+          live={messagingLive}
+          onOpen={() => loadReactors?.(communityId, messageId, r.emoji)}
           onToggle={() => toggle(communityId, messageId, r.emoji)}
         />
       ))}
@@ -88,21 +95,25 @@ function ReactionChip({
   members,
   actorId,
   allowed,
+  live,
+  onOpen,
   onToggle,
 }: {
   reaction: SampleReaction;
   members: WorkspaceMember[];
   actorId: string;
   allowed: boolean;
+  live: boolean;
+  onOpen: () => void;
   onToggle: () => void;
 }) {
   const reactors = useMemo(
-    () => resolveReactors(reaction, members, actorId),
-    [reaction, members, actorId],
+    () => resolveReactors(reaction, members, actorId, live),
+    [reaction, members, actorId, live],
   );
 
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={(open) => open && live && onOpen()}>
       <DropdownMenuTrigger
         render={
           <button
@@ -125,6 +136,11 @@ function ReactionChip({
         <p className="px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-glitch-muted">
           Reacted with {reaction.emoji}
         </p>
+        {live && !reaction.reactorIds ? (
+          <p className="px-2 py-1.5 text-xs text-glitch-muted" role="status">
+            Loading…
+          </p>
+        ) : null}
         {reactors.map((m) => (
           <div
             key={m.id}
@@ -149,9 +165,11 @@ function ReactionChip({
         >
           {reaction.me ? "Remove your reaction" : "Add your reaction"}
         </DropdownMenuItem>
-        <p className="px-2 pb-1 text-[10px] text-glitch-muted">
-          Fixture members · not live presence
-        </p>
+        {live ? null : (
+          <p className="px-2 pb-1 text-[10px] text-glitch-muted">
+            Fixture members · not live presence
+          </p>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -161,13 +179,21 @@ function resolveReactors(
   reaction: SampleReaction,
   members: WorkspaceMember[],
   actorId: string,
+  live: boolean,
 ): WorkspaceMember[] {
   if (reaction.reactorIds?.length) {
     return reaction.reactorIds
-      .map((id) => members.find((m) => m.id === id))
+      .map(
+        (id) =>
+          members.find((m) => m.id === id) ??
+          // Live: a reactor without a resolved profile still shows up.
+          (live ? { id, communityId: "", displayName: "Member", handle: "", roleLabel: "", lettermark: "?" } : undefined),
+      )
       .filter((m): m is WorkspaceMember => Boolean(m))
       .slice(0, reaction.count);
   }
+  // Live never invents reactors: the list comes from #11 when the menu opens.
+  if (live) return [];
   const out: WorkspaceMember[] = [];
   if (reaction.me) {
     const me = members.find((m) => m.id === actorId);

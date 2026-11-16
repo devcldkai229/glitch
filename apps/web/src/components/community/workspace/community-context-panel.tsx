@@ -11,6 +11,8 @@ import type {
 import { memberById } from "@/data/community/workspace-fixtures";
 import { formatMessageTime } from "@/lib/community/message-layout";
 import { hasCapability } from "@/lib/community/permissions";
+import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
+import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 export function CommunityContextPanel({
@@ -27,7 +29,8 @@ export function CommunityContextPanel({
   const persona = useCommunityWorkspaceStore((s) => s.persona);
   const pinMessage = useCommunityWorkspaceStore((s) => s.pinMessage);
   const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
-  const canManage = hasCapability(persona, "MANAGE_MESSAGES");
+  const can = useMessagingCan();
+  const canManage = isMessagingLive() ? can("MANAGE_MESSAGES") : hasCapability(persona, "MANAGE_MESSAGES");
 
   if (!mode) return null;
 

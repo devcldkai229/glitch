@@ -28,6 +28,8 @@ import {
 } from "@/lib/community/permissions";
 import { actorMemberId } from "@/lib/community/messaging-mutations";
 import { cn } from "@/lib/utils";
+import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
+import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useShell } from "@/components/app-shell/shell-context";
 
@@ -57,12 +59,17 @@ export function MessageHoverActions({
   );
   const { showNotice } = useShell();
 
-  const canReact = canAddReactions(persona);
-  const canManage = hasCapability(persona, "MANAGE_MESSAGES");
+  const can = useMessagingCan();
+  const messagingLive = isMessagingLive();
+  const canReact = messagingLive ? can("ADD_REACTIONS") : canAddReactions(persona);
+  const canManage = messagingLive ? can("MANAGE_MESSAGES") : hasCapability(persona, "MANAGE_MESSAGES");
   const bundle = ensureBundle(communityId);
   const isOwn = message.authorId === actorMemberId(bundle, persona);
   const deleted = message.status === "DELETED";
-  const hasRevisions = (message.revisions?.length ?? 0) > 0;
+  // Live revisions load on demand (#8), so any edited message offers them.
+  const hasRevisions = messagingLive
+    ? Boolean(message.editedAt) && !message.sendState
+    : (message.revisions?.length ?? 0) > 0;
 
   return (
     <div

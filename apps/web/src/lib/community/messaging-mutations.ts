@@ -432,6 +432,8 @@ export function actorMemberId(
   bundle: CommunityWorkspaceBundle,
   persona: string,
 ): string {
+  // Live Messaging: the signed-in user is the actor, never a persona fixture.
+  if (bundle.actorId) return bundle.actorId;
   if (persona === "owner") {
     return (
       bundle.members.find((m) => m.roleLabel === "Owner")?.id ??

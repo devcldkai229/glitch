@@ -78,6 +78,24 @@ Dùng **TanStack Query** (đã có trong `apps/web`) cho dữ liệu client-inte
 
 > Những khoảng thời gian trên là giá trị khởi điểm để thử nghiệm, **không** phải TTL đã benchmark.
 
+### Messaging BFF (IMPLEMENTED)
+
+**Route:** `app/api/messaging/[...path]/route.ts`. Đây là proxy **có allowlist**, rule nằm trong `lib/messaging/bff-routes.ts` và có test `node --test`.
+- Segment UUID được kiểm bằng regex. Key reaction được encode lại; segment `..` hoặc có `/` không match.
+- Query param ngoài danh sách cho phép bị loại.
+- Body tối đa 64 KiB.
+- Chỉ forward `If-Match`, `Idempotency-Key`, `Content-Type`.
+- Token lấy từ session phía server. Route ngoài allowlist → 404, chưa đăng nhập → 401.
+
+**Profile:** response có user (message, pin, reactor, revision, thread) được gom id rồi gọi Identity `resolve-batch` **đúng 1 lần**, gộp thành `profiles`.
+- Hai bước này buộc phải tuần tự: message → profile.
+- Identity lỗi thì trả `profiles: {}`, UI vẫn hiện được.
+
+**Client** (`lib/messaging/live-client.ts`, `hooks/messaging/use-live-messaging.ts`):
+- TanStack Query poll trang mới nhất mỗi 4s khi tab đang hiển thị; pins poll 30s.
+- Lệnh ghi đi qua `stores/live-messaging.ts`: optimistic → BFF → reconcile hoặc rollback. Lỗi được map ở một chỗ duy nhất (`lib/messaging/errors.ts`).
+- Gặp 401 thì chuyển về `/login`.
+
 ## 5. Ranh giới với edge Traefik
 
 - Browser → Next BFF (same-origin `/api/...` hoặc RSC) cho session + aggregate UI reads.

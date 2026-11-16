@@ -27,6 +27,10 @@ import {
   canSendInThreads,
   hasCapability,
 } from "@/lib/community/permissions";
+import { useLiveThread } from "@/hooks/messaging/use-live-messaging";
+import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
+import { actorMemberId } from "@/lib/community/messaging-mutations";
+import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 export function ThreadPanel({
@@ -99,15 +103,24 @@ function ThreadBody({
   const liveBundle = useCommunityWorkspaceStore(
     (s) => s.bundles[bundle.communityId] ?? bundle,
   );
+  const messagingLive = isMessagingLive();
+  const can = useMessagingCan();
+  const liveThread = useLiveThread(liveBundle.communityId, parent.id);
   const replies = threadRepliesFor(liveBundle, parent.id);
   const author = memberById(liveBundle, parent.authorId);
-  const canReply = canSendInThreads(persona);
-  const canManage = hasCapability(persona, "MANAGE_THREADS");
+  const canReply = messagingLive ? can("SEND_IN_THREADS") : canSendInThreads(persona);
+  const canManage = messagingLive ? can("MANAGE_THREADS") : hasCapability(persona, "MANAGE_THREADS");
   const thread = (liveBundle.threads ?? []).find(
     (t) => t.rootMessageId === parent.id,
   );
   const channel = findChannel(liveBundle, parent.channelId, () => true);
-  const locked = thread?.state === "LOCKED" || thread?.state === "ARCHIVED";
+  // Live: a reply reopens an ARCHIVED thread (Messaging); only LOCKED blocks replies.
+  const archived = thread?.state === "ARCHIVED";
+  const locked = thread?.state === "LOCKED" || (!messagingLive && archived);
+  // The creator may archive their own thread; everything else needs MANAGE_THREADS.
+  const isCreator =
+    Boolean(thread?.createdById) && thread?.createdById === actorMemberId(liveBundle, persona);
+  const canArchiveOwn = messagingLive && isCreator && thread?.state === "OPEN";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -124,6 +137,17 @@ function ThreadBody({
           >
             {thread.state}
           </StatusBadge>
+        ) : null}
+        {!canManage && canArchiveOwn && thread ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-7 text-[10px]"
+            onClick={() => patchThreadState(liveBundle.communityId, parent.id, "ARCHIVED")}
+          >
+            Archive
+          </Button>
         ) : null}
         {canManage && thread ? (
           <>
@@ -187,6 +211,16 @@ function ThreadBody({
         <p className="text-[11px] font-medium uppercase tracking-wide text-glitch-muted">
           {replies.length} {replies.length === 1 ? "reply" : "replies"}
         </p>
+        {liveThread.loading ? (
+          <p className="text-xs text-glitch-muted" role="status">
+            Loading replies…
+          </p>
+        ) : null}
+        {liveThread.error ? (
+          <p className="text-xs text-glitch-muted" role="alert">
+            {liveThread.error}
+          </p>
+        ) : null}
 
         {replies.length === 0 ? (
           <div className="rounded-xl border border-dashed border-glitch-border/60 bg-glitch-surface/15 px-4 py-6 text-center">
@@ -194,7 +228,9 @@ function ThreadBody({
             <p className="mt-1 text-xs text-glitch-muted">
               {locked
                 ? "Thread is locked — new replies disabled."
-                : "Be the first to continue this thread (local preview)."}
+                : messagingLive
+                  ? "Be the first to reply in this thread."
+                  : "Be the first to continue this thread (local preview)."}
             </p>
           </div>
         ) : null}
@@ -225,15 +261,24 @@ function ThreadBody({
       </div>
 
       {channel && canReply && !locked ? (
-        <MessageComposer
-          channel={channel}
-          communityId={liveBundle.communityId}
-          threadRootId={parent.id}
-        />
+        <>
+          {messagingLive && archived ? (
+            <p className="border-t border-glitch-border/70 px-3 pt-2 text-[11px] text-glitch-muted">
+              This thread is archived — replying will reopen it.
+            </p>
+          ) : null}
+          <MessageComposer
+            channel={channel}
+            communityId={liveBundle.communityId}
+            threadRootId={parent.id}
+          />
+        </>
       ) : (
         <p className="border-t border-glitch-border/70 px-3 py-3 text-xs text-glitch-muted">
           {locked
-            ? "Thread is locked or archived — replies disabled (local)."
+            ? messagingLive
+              ? "Thread is locked — replies disabled."
+              : "Thread is locked or archived — replies disabled (local)."
             : "Cannot reply in this thread."}
         </p>
       )}

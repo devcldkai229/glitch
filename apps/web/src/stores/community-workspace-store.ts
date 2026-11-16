@@ -52,6 +52,8 @@ import { channelLastSeq } from "@/lib/community/messaging-normalize";
 import { messagesForChannel } from "@/data/community/workspace-fixtures";
 import { normalizeCommunitySlug, isValidCommunitySlug } from "@/lib/community/slug";
 import { moveStep } from "@/lib/community/reorder";
+import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
+import { createLiveMessaging, type LiveMessaging } from "@/stores/live-messaging";
 
 function cloneBundles(): Record<string, CommunityWorkspaceBundle> {
   if (isCommunityLive()) return {};
@@ -155,6 +157,10 @@ type WorkspaceState = {
   prependOlderPage: (communityId: string, channelId: string) => void;
   revisionsMessageId: string | null;
   setRevisionsMessageId: (id: string | null) => void;
+  /** Live Messaging commands + server-data appliers (null in fixture mode). */
+  live: LiveMessaging | null;
+  /** Live Messaging got a 401: the session is gone. */
+  authExpired: boolean;
   createCategory: (communityId: string, name: string) => { ok: boolean; message: string };
   renameCategory: (
     communityId: string,
@@ -200,7 +206,12 @@ function newCategoryId(): string {
   return `cat-demo-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => ({
+export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => {
+  // Live Messaging runs behind the same actions (DIP); fixture mode keeps the preview mutations.
+  const live = isMessagingLive() ? createLiveMessaging(set, get) : null;
+  return {
+  live,
+  authExpired: false,
   persona: "member",
   setPersona: (persona) => set({ persona }),
   collapsed: {},
@@ -258,6 +269,7 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
   },
   getBundle: (communityId) => get().bundles[communityId],
   toggleReaction: (communityId, messageId, emoji) => {
+    if (live) return live.react(communityId, messageId, emoji);
     const bundle = get().ensureBundle(communityId);
     const { bundle: next, error } = toggleReactionCap(bundle, messageId, emoji);
     set((s) => ({
@@ -352,6 +364,7 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
     });
   },
   sendMessage: (communityId, channelId, body, opts) => {
+    if (live) return live.send(communityId, channelId, body, opts);
     const bundle = get().ensureBundle(communityId);
     if (connectionBlocksSend(get().connectionState) && !opts?.forceFail) {
       // Scenario B — keep draft; do not insert FAILED / delivered rows.
@@ -457,6 +470,7 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
     return { ok: true, message: "Sent.", messageId: message.id };
   },
   retrySend: (communityId, messageId) => {
+    if (live) return live.retry(communityId, messageId);
     const bundle = get().ensureBundle(communityId);
     set((s) => ({
       bundles: {
@@ -467,6 +481,7 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
     }));
   },
   editMessage: (communityId, messageId, body, expectedVersion) => {
+    if (live) return live.edit(communityId, messageId, body, expectedVersion);
     const bundle = get().ensureBundle(communityId);
     const result = editMessageMut(bundle, messageId, body, expectedVersion);
     if (result.error) {
@@ -492,6 +507,7 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
     return { ok: true, message: "Edited." };
   },
   deleteMessage: (communityId, messageId) => {
+    if (live) return live.remove(communityId, messageId);
     const bundle = get().ensureBundle(communityId);
     set((s) => ({
       bundles: {
@@ -502,6 +518,7 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
     }));
   },
   pinMessage: (communityId, messageId, pinned) => {
+    if (live) return live.pin(communityId, messageId, pinned);
     const bundle = get().ensureBundle(communityId);
     set((s) => ({
       bundles: {
@@ -512,6 +529,7 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
     }));
   },
   openThreadOnMessage: (communityId, rootMessageId) => {
+    if (live) return live.openThread(communityId, rootMessageId);
     const bundle = get().ensureBundle(communityId);
     set((s) => ({
       bundles: {
@@ -522,6 +540,7 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
     }));
   },
   patchThreadState: (communityId, rootMessageId, state) => {
+    if (live) return live.patchThread(communityId, rootMessageId, state);
     const bundle = get().ensureBundle(communityId);
     set((s) => ({
       bundles: {
@@ -532,6 +551,7 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
     }));
   },
   markChannelRead: (communityId, channelId, seq) => {
+    if (live) return live.markRead(communityId, channelId, seq);
     const bundle = get().ensureBundle(communityId);
     const target = seq ?? channelLastSeq(bundle.messages, channelId);
     const prev = bundle.lastReadSeq?.[channelId] ?? 0;
@@ -558,6 +578,10 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
     }, 2500);
   },
   prependOlderPage: (communityId, channelId) => {
+    if (live) {
+      void live.loadOlder(communityId, channelId);
+      return;
+    }
     if (connectionBlocksHistory(get().connectionState)) {
       set({
         lastNotice: `SIMULATED CONNECTION ${get().connectionState} — history backfill blocked (local).`,
@@ -835,4 +859,5 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
     }));
     return { ok: true, message: "Deleted." };
   },
-}));
+};
+});
