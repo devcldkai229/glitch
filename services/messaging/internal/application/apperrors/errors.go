@@ -13,4 +13,8 @@ var (
 	ErrAttachmentsUnsupported = errors.New("attachments unsupported")
 	ErrSlowmode               = errors.New("slowmode")
 	ErrRateLimited            = errors.New("rate limited")
+	// ErrReactionLimit: the message already has the maximum number of distinct reactions.
+	ErrReactionLimit = errors.New("reaction limit reached")
+	// ErrUnsupported: valid input for a feature that is not enabled yet (e.g. custom emoji).
+	ErrUnsupported = errors.New("unsupported")
 )

@@ -2,8 +2,8 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/messaging/internal/domain/message"
@@ -202,25 +202,15 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 		}
 	}
 
-	payload, err := json.Marshal(map[string]any{
-		"id": in.MessageID.String(), "channel_id": in.ChannelID.String(),
-		"community_id": in.CommunityID.String(), "seq": seq,
-		"author_id": in.AuthorUserID.String(), "body": body, "format": string(in.BodyFormat),
-	})
-	if err != nil {
-		return message.Message{}, err
-	}
-	_, err = tx.Exec(ctx, `
-		INSERT INTO messaging.outbox_events (
-			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1,'message',$2,1,'message.created',1,$3,$3,$4,$3)`,
-		in.OutboxEventID, in.MessageID, now, payload,
-	)
-	if err != nil {
-		return message.Message{}, err
-	}
-	if _, err := tx.Exec(ctx, `SELECT pg_notify('messaging_outbox', '')`); err != nil {
+	if err := insertOutbox(ctx, tx, outboxEvent{
+		ID: in.OutboxEventID, AggregateType: "message", AggregateID: in.MessageID,
+		AggregateVersion: int64Ptr(1), EventType: "message.created", At: now,
+		Payload: map[string]any{
+			"id": in.MessageID.String(), "channel_id": in.ChannelID.String(),
+			"community_id": in.CommunityID.String(), "seq": seq,
+			"author_id": in.AuthorUserID.String(), "body": body, "format": string(in.BodyFormat),
+		},
+	}); err != nil {
 		return message.Message{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -266,7 +256,7 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 
 	batch := &pgx.Batch{}
 	batch.Queue(`
-		SELECT message_id, emoji_key, count FROM messaging.message_reaction_counts
+		SELECT message_id, emoji_key, count, created_at FROM messaging.message_reaction_counts
 		WHERE message_id = ANY($1) AND count > 0`, ids)
 	batch.Queue(`
 		SELECT message_id, emoji_key FROM messaging.message_reactions
@@ -287,20 +277,25 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 		MID   uuid.UUID
 		Emoji string
 	}
-	counts := map[reactKey]int64{}
+	type tally struct {
+		emoji string
+		count int64
+		first time.Time
+	}
+	// Grouped per message during the scan: O(rows), ≤ maxDistinctReactions per message.
+	tallies := map[uuid.UUID][]tally{}
 	rows, err := br.Query()
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var mid uuid.UUID
-		var emoji string
-		var count int64
-		if err := rows.Scan(&mid, &emoji, &count); err != nil {
+		var t tally
+		if err := rows.Scan(&mid, &t.emoji, &t.count, &t.first); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		counts[reactKey{mid, emoji}] = count
+		tallies[mid] = append(tallies[mid], t)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -378,14 +373,20 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 		if th, ok := threads[m.ID]; ok {
 			dto.Thread = &th
 		}
-		var reacts []ports.ReactionSummary
-		for k, count := range counts {
-			if k.MID != m.ID {
-				continue
+		if ts := tallies[m.ID]; len(ts) > 0 {
+			// Stable order: emoji that appeared first stays first (sorted in Go: ≤20 items, no SQL Sort).
+			sort.Slice(ts, func(i, j int) bool {
+				if !ts[i].first.Equal(ts[j].first) {
+					return ts[i].first.Before(ts[j].first)
+				}
+				return ts[i].emoji < ts[j].emoji
+			})
+			reacts := make([]ports.ReactionSummary, len(ts))
+			for i, t := range ts {
+				reacts[i] = ports.ReactionSummary{Emoji: t.emoji, Count: t.count, Me: mine[reactKey{m.ID, t.emoji}]}
 			}
-			reacts = append(reacts, ports.ReactionSummary{Emoji: k.Emoji, Count: count, Me: mine[k]})
+			dto.Reactions = reacts
 		}
-		dto.Reactions = reacts
 		if dto.Attachments == nil {
 			dto.Attachments = []any{}
 		}
@@ -457,21 +458,14 @@ func (r *MessageRepo) Edit(ctx context.Context, channelID, messageID, authorID u
 	if err != nil {
 		return message.Message{}, err
 	}
-	payload, _ := json.Marshal(map[string]any{
-		"id": messageID.String(), "channel_id": channelID.String(),
-		"content_revision": cur.ContentRevision + 1, "body": newBody,
-	})
-	_, err = tx.Exec(ctx, `
-		INSERT INTO messaging.outbox_events (
-			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1,'message',$2,$3,'message.edited',1,$4,$4,$5,$4)`,
-		outboxID, messageID, cur.ContentRevision+1, now, payload,
-	)
-	if err != nil {
-		return message.Message{}, err
-	}
-	if _, err := tx.Exec(ctx, `SELECT pg_notify('messaging_outbox', '')`); err != nil {
+	if err := insertOutbox(ctx, tx, outboxEvent{
+		ID: outboxID, AggregateType: "message", AggregateID: messageID,
+		AggregateVersion: int64Ptr(int64(cur.ContentRevision) + 1), EventType: "message.edited", At: now,
+		Payload: map[string]any{
+			"id": messageID.String(), "channel_id": channelID.String(),
+			"content_revision": cur.ContentRevision + 1, "body": newBody,
+		},
+	}); err != nil {
 		return message.Message{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -530,21 +524,14 @@ func (r *MessageRepo) Delete(ctx context.Context, channelID, messageID, actorID 
 	_, _ = tx.Exec(ctx, `
 		DELETE FROM messaging.message_pins WHERE channel_id=$1 AND message_id=$2`, channelID, messageID)
 
-	payload, _ := json.Marshal(map[string]any{
-		"id": messageID.String(), "channel_id": channelID.String(),
-		"seq": cur.ChannelSeq, "deleted": true,
-	})
-	_, err = tx.Exec(ctx, `
-		INSERT INTO messaging.outbox_events (
-			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1,'message',$2,$3,'message.deleted',1,$4,$4,$5,$4)`,
-		outboxID, messageID, cur.Version+1, now, payload,
-	)
-	if err != nil {
-		return message.Message{}, err
-	}
-	if _, err := tx.Exec(ctx, `SELECT pg_notify('messaging_outbox', '')`); err != nil {
+	if err := insertOutbox(ctx, tx, outboxEvent{
+		ID: outboxID, AggregateType: "message", AggregateID: messageID,
+		AggregateVersion: int64Ptr(cur.Version + 1), EventType: "message.deleted", At: now,
+		Payload: map[string]any{
+			"id": messageID.String(), "channel_id": channelID.String(),
+			"seq": cur.ChannelSeq, "deleted": true,
+		},
+	}); err != nil {
 		return message.Message{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {

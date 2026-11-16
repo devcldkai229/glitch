@@ -19,6 +19,8 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/listhistory"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/readstate"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sendmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/auth"
 	"github.com/devcldkai229/glitch/services/messaging/internal/config"
@@ -39,6 +41,7 @@ func main() {
 	defer db.Close()
 
 	repo := postgres.NewMessageRepo(db.Pool)
+	readRepo := postgres.NewReadStateRepo(db.Pool)
 	users := &identityclient.Resolver{
 		BaseURL:     cfg.IdentityBaseURL,
 		InternalKey: cfg.IdentityInternalKey,
@@ -52,7 +55,10 @@ func main() {
 		DefaultTTL:  5 * time.Second,
 	}
 
-	var limiter ports.SendLimiter = redisx.NoopLimiter{}
+	var limiter interface {
+		ports.SendLimiter
+		ports.RateLimiter
+	} = redisx.NoopLimiter{}
 	rdb, err := redisx.Open(ctx, cfg.RedisURL)
 	if err != nil {
 		log.Printf("redis: unavailable, send limits fail-open: %v", err)
@@ -74,12 +80,15 @@ func main() {
 	}
 
 	mux := httpapi.NewMux(httpapi.Deps{
-		Verifier: verifier,
-		Send:     &sendmessage.Handler{Users: users, Authz: authz, Limiter: limiter, Repo: repo},
-		List:     &listhistory.Handler{Users: users, Authz: authz, Repo: repo},
-		Get:      &getmessage.Handler{Users: users, Authz: authz, Repo: repo},
-		Edit:     &editmessage.Handler{Users: users, Authz: authz, Repo: repo},
-		Delete:   &deletemessage.Handler{Users: users, Authz: authz, Repo: repo},
+		Verifier:   verifier,
+		Send:       &sendmessage.Handler{Users: users, Authz: authz, Limiter: limiter, Repo: repo},
+		List:       &listhistory.Handler{Users: users, Authz: authz, Repo: repo},
+		Get:        &getmessage.Handler{Users: users, Authz: authz, Repo: repo},
+		Edit:       &editmessage.Handler{Users: users, Authz: authz, Repo: repo},
+		Delete:     &deletemessage.Handler{Users: users, Authz: authz, Repo: repo},
+		MarkRead:   &readstate.Advance{Users: users, Authz: authz, Repo: readRepo},
+		ReadStates: &readstate.Query{Users: users, Authz: authz, Repo: readRepo},
+		Reactions:  &reaction.Handler{Users: users, Authz: authz, Limiter: limiter, Repo: postgres.NewReactionRepo(db.Pool)},
 	})
 
 	srv := &http.Server{

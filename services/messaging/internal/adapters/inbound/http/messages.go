@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -95,8 +94,7 @@ func handleSendMessage(h *sendmessage.Handler) http.HandlerFunc {
 			return
 		}
 		var body sendBody
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+		if !decodeJSON(w, r, &body) {
 			return
 		}
 		clientID, err := uuid.Parse(body.ClientMessageID)
@@ -258,8 +256,7 @@ func handleEditMessage(h *editmessage.Handler) http.HandlerFunc {
 			return
 		}
 		var body editBody
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+		if !decodeJSON(w, r, &body) {
 			return
 		}
 		out, err := h.Handle(r.Context(), editmessage.Input{

@@ -29,6 +29,70 @@ type AuthzChecker interface {
 	Check(ctx context.Context, userID, channelID uuid.UUID, need []string) (AuthzResult, error)
 }
 
+// AuthzBatchChecker evaluates many channels with Community #58 (chunks of 100, cached).
+type AuthzBatchChecker interface {
+	CheckBatch(ctx context.Context, userID uuid.UUID, channelIDs []uuid.UUID, need []string) (map[uuid.UUID]bool, error)
+}
+
+// RateLimiter is a fixed-window limiter (Redis INCR + EXPIRE NX, 1 RTT). It
+// returns apperrors.ErrRateLimited when over limit and fails open on Redis errors.
+type RateLimiter interface {
+	Allow(ctx context.Context, key string, limit int, window time.Duration) error
+}
+
+// AdvanceCursorInput moves a read cursor forward (#21).
+type AdvanceCursorInput struct {
+	CursorID      uuid.UUID // used only when the row is created
+	OutboxEventID uuid.UUID
+	UserID        uuid.UUID
+	ChannelID     uuid.UUID
+	Seq           int64
+	Now           time.Time
+}
+
+// ReadState is one channel's badge input (#22). LastSeq is 0 for channels without messages.
+type ReadState struct {
+	ChannelID      uuid.UUID
+	LastSeq        int64
+	LastReadSeq    int64
+	LastActivityAt *time.Time
+}
+
+// ReadStateRepository owns messaging.read_cursors.
+type ReadStateRepository interface {
+	// AdvanceReadCursor clamps seq to the channel's last_seq and only moves forward.
+	// advanced=false means nothing changed (no event emitted).
+	AdvanceReadCursor(ctx context.Context, in AdvanceCursorInput) (advanced bool, lastReadSeq int64, err error)
+	QueryReadStates(ctx context.Context, userID uuid.UUID, channelIDs []uuid.UUID) ([]ReadState, error)
+}
+
+// ReactionInput toggles one (message, user, key) reaction (#9/#10).
+type ReactionInput struct {
+	ReactionID    uuid.UUID // used only when the row is created
+	CountID       uuid.UUID // used only when the count row is created
+	OutboxEventID uuid.UUID
+	ChannelID     uuid.UUID
+	MessageID     uuid.UUID
+	UserID        uuid.UUID
+	Key           string
+	MaxDistinct   int
+	Now           time.Time
+}
+
+// ReactionOutcome reports what one atomic statement did.
+type ReactionOutcome struct {
+	MessageFound bool  // message exists in the channel (and is ACTIVE for add)
+	LimitReached bool  // add refused: MaxDistinct other keys already present
+	Changed      bool  // a reaction row flipped; Count is the new tally
+	Count        int64 // valid when Changed
+}
+
+// ReactionRepository owns message_reactions + message_reaction_counts.
+type ReactionRepository interface {
+	AddReaction(ctx context.Context, in ReactionInput) (ReactionOutcome, error)
+	RemoveReaction(ctx context.Context, in ReactionInput) (ReactionOutcome, error)
+}
+
 // SendLimiter enforces ephemeral slowmode / send rate-limit (Redis SET NX EX).
 // Fail-open implementations return nil on infrastructure errors.
 type SendLimiter interface {

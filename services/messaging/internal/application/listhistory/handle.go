@@ -2,10 +2,8 @@ package listhistory
 
 import (
 	"context"
-	"errors"
 
-	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/communityclient"
-	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/identityclient"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/access"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/apperrors"
 	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
 	"github.com/google/uuid"
@@ -49,11 +47,11 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.HistoryPage, erro
 	}
 	userID, _, err := h.Users.Resolve(ctx, in.Issuer, in.Subject)
 	if err != nil {
-		return ports.HistoryPage{}, mapResolveErr(err)
+		return ports.HistoryPage{}, access.MapResolveErr(err)
 	}
 	az, err := h.Authz.Check(ctx, userID, in.ChannelID, []string{"VIEW_CHANNEL", "READ_HISTORY"})
 	if err != nil {
-		return ports.HistoryPage{}, mapAuthzErr(err)
+		return ports.HistoryPage{}, access.MapAuthzErr(err)
 	}
 	if !az.Allowed {
 		return ports.HistoryPage{}, apperrors.ErrNotFound
@@ -101,22 +99,4 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.HistoryPage, erro
 		msgs = []ports.MessageDTO{}
 	}
 	return ports.HistoryPage{Items: msgs, Reset: reset}, nil
-}
-
-func mapResolveErr(err error) error {
-	switch {
-	case errors.Is(err, identityclient.ErrNotFound), errors.Is(err, identityclient.ErrInactive):
-		return apperrors.ErrInactive
-	case errors.Is(err, identityclient.ErrUnavailable):
-		return apperrors.ErrUnavailable
-	default:
-		return err
-	}
-}
-
-func mapAuthzErr(err error) error {
-	if errors.Is(err, communityclient.ErrUnavailable) {
-		return apperrors.ErrUnavailable
-	}
-	return err
 }

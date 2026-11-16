@@ -44,7 +44,11 @@ func writeAppError(w http.ResponseWriter, err error) {
 	case errors.Is(err, apperrors.ErrSlowmode):
 		writeError(w, http.StatusTooManyRequests, "SLOWMODE", "slowmode active for this channel")
 	case errors.Is(err, apperrors.ErrRateLimited):
-		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "send rate limit exceeded")
+		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "rate limit exceeded")
+	case errors.Is(err, apperrors.ErrReactionLimit):
+		writeError(w, http.StatusUnprocessableEntity, "REACTION_LIMIT", "too many distinct reactions on this message")
+	case errors.Is(err, apperrors.ErrUnsupported):
+		writeError(w, http.StatusUnprocessableEntity, "UNSUPPORTED", "not available in this release")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "unexpected error")
 	}

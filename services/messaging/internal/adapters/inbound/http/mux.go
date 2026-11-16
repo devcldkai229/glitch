@@ -7,18 +7,23 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/listhistory"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/readstate"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sendmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/auth"
 )
 
 // Deps wires Messaging HTTP handlers.
 type Deps struct {
-	Verifier auth.Verifier
-	Send     *sendmessage.Handler
-	List     *listhistory.Handler
-	Get      *getmessage.Handler
-	Edit     *editmessage.Handler
-	Delete   *deletemessage.Handler
+	Verifier   auth.Verifier
+	Send       *sendmessage.Handler
+	List       *listhistory.Handler
+	Get        *getmessage.Handler
+	Edit       *editmessage.Handler
+	Delete     *deletemessage.Handler
+	MarkRead   *readstate.Advance
+	ReadStates *readstate.Query
+	Reactions  *reaction.Handler
 }
 
 // NewMux returns the HTTP handler for Messaging.
@@ -32,6 +37,10 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("PATCH /v1/channels/{cid}/messages/{mid}", authMW(http.HandlerFunc(handleEditMessage(deps.Edit))))
 	mux.Handle("DELETE /v1/channels/{cid}/messages/{mid}", authMW(http.HandlerFunc(handleDeleteMessage(deps.Delete))))
 	mux.Handle("GET /v1/channels/{cid}/messages", authMW(http.HandlerFunc(handleListMessages(deps.List))))
+	mux.Handle("PUT /v1/channels/{cid}/messages/{mid}/reactions/{key}/@me", authMW(http.HandlerFunc(handleReaction(deps.Reactions, true))))
+	mux.Handle("DELETE /v1/channels/{cid}/messages/{mid}/reactions/{key}/@me", authMW(http.HandlerFunc(handleReaction(deps.Reactions, false))))
+	mux.Handle("PUT /v1/channels/{cid}/read", authMW(http.HandlerFunc(handleMarkRead(deps.MarkRead))))
+	mux.Handle("POST /v1/read-states/query", authMW(http.HandlerFunc(handleQueryReadStates(deps.ReadStates))))
 	return mux
 }
 

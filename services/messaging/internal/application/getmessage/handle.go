@@ -4,9 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/communityclient"
-	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/access"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/apperrors"
 	"github.com/devcldkai229/glitch/services/messaging/internal/domain/message"
 	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
@@ -35,11 +34,11 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.MessageDTO, error
 	}
 	userID, _, err := h.Users.Resolve(ctx, in.Issuer, in.Subject)
 	if err != nil {
-		return ports.MessageDTO{}, mapResolveErr(err)
+		return ports.MessageDTO{}, access.MapResolveErr(err)
 	}
 	az, err := h.Authz.Check(ctx, userID, in.ChannelID, []string{"VIEW_CHANNEL", "READ_HISTORY"})
 	if err != nil {
-		return ports.MessageDTO{}, mapAuthzErr(err)
+		return ports.MessageDTO{}, access.MapAuthzErr(err)
 	}
 	if !az.Allowed {
 		return ports.MessageDTO{}, apperrors.ErrNotFound
@@ -56,22 +55,4 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.MessageDTO, error
 		return ports.MessageDTO{}, err
 	}
 	return dtos[0], nil
-}
-
-func mapResolveErr(err error) error {
-	switch {
-	case errors.Is(err, identityclient.ErrNotFound), errors.Is(err, identityclient.ErrInactive):
-		return apperrors.ErrInactive
-	case errors.Is(err, identityclient.ErrUnavailable):
-		return apperrors.ErrUnavailable
-	default:
-		return err
-	}
-}
-
-func mapAuthzErr(err error) error {
-	if errors.Is(err, communityclient.ErrUnavailable) {
-		return apperrors.ErrUnavailable
-	}
-	return err
 }

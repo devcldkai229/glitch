@@ -7,9 +7,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/communityclient"
-	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/access"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/apperrors"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/mentions"
 	"github.com/devcldkai229/glitch/services/messaging/internal/domain/message"
@@ -68,7 +67,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 
 	userID, _, err := h.Users.Resolve(ctx, in.Issuer, in.Subject)
 	if err != nil {
-		return Result{}, mapResolveErr(err)
+		return Result{}, access.MapResolveErr(err)
 	}
 
 	parsed := mentions.Parse(body)
@@ -78,7 +77,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	}
 	az, err := h.Authz.Check(ctx, userID, in.ChannelID, need)
 	if err != nil {
-		return Result{}, mapAuthzErr(err)
+		return Result{}, access.MapAuthzErr(err)
 	}
 	if !az.Allowed || az.CommunityID == uuid.Nil {
 		return Result{}, apperrors.ErrNotFound
@@ -137,22 +136,4 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		return Result{}, err
 	}
 	return Result{DTO: dtos[0], Created: true}, nil
-}
-
-func mapResolveErr(err error) error {
-	switch {
-	case errors.Is(err, identityclient.ErrNotFound), errors.Is(err, identityclient.ErrInactive):
-		return apperrors.ErrInactive
-	case errors.Is(err, identityclient.ErrUnavailable):
-		return apperrors.ErrUnavailable
-	default:
-		return err
-	}
-}
-
-func mapAuthzErr(err error) error {
-	if errors.Is(err, communityclient.ErrUnavailable) {
-		return apperrors.ErrUnavailable
-	}
-	return err
 }
