@@ -39,6 +39,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/grantrole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/internalauthz"
 	"github.com/devcldkai229/glitch/services/community/internal/application/internalchannel"
+	"github.com/devcldkai229/glitch/services/community/internal/application/internalmemberships"
 	"github.com/devcldkai229/glitch/services/community/internal/application/joincommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/kickmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/leavecommunity"
@@ -135,7 +136,9 @@ func main() {
 		Verifier:                    verifier,
 		InternalKey:                 cfg.InternalAPIKey,
 		InternalAuthz:               &internalauthz.Handler{Repo: repo},
+		InternalAuthzBatch:          &internalauthz.BatchHandler{Repo: repo},
 		InternalChannel:             &internalchannel.Handler{Repo: repo},
+		InternalMemberships:         &internalmemberships.Handler{Repo: repo},
 		Create:                      &createcommunity.Handler{Users: users, Repo: repo},
 		SlugAvailability:            &slugavailability.Handler{Users: users, Repo: repo},
 		Discover:                    &discovercommunities.Handler{Users: users, Repo: repo},

@@ -25,9 +25,10 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/getcommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getpendingownershiptransfer"
+	"github.com/devcldkai229/glitch/services/community/internal/application/grantrole"
 	"github.com/devcldkai229/glitch/services/community/internal/application/internalauthz"
 	"github.com/devcldkai229/glitch/services/community/internal/application/internalchannel"
-	"github.com/devcldkai229/glitch/services/community/internal/application/grantrole"
+	"github.com/devcldkai229/glitch/services/community/internal/application/internalmemberships"
 	"github.com/devcldkai229/glitch/services/community/internal/application/joincommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/kickmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/leavecommunity"
@@ -72,7 +73,9 @@ type Deps struct {
 	Verifier                    auth.Verifier
 	InternalKey                 string
 	InternalAuthz               *internalauthz.Handler
+	InternalAuthzBatch          *internalauthz.BatchHandler
 	InternalChannel             *internalchannel.Handler
+	InternalMemberships         *internalmemberships.Handler
 	Create                      *createcommunity.Handler
 	SlugAvailability            *slugavailability.Handler
 	Discover                    *discovercommunities.Handler
@@ -140,7 +143,9 @@ func NewMux(deps Deps) http.Handler {
 
 	internalMW := RequireInternalKey(deps.InternalKey)
 	mux.Handle("POST /internal/v1/authz/check", internalMW(http.HandlerFunc(handleInternalAuthzCheck(deps.InternalAuthz))))
+	mux.Handle("POST /internal/v1/authz/check-batch", internalMW(http.HandlerFunc(handleInternalAuthzCheckBatch(deps.InternalAuthzBatch))))
 	mux.Handle("GET /internal/v1/channels/{id}", internalMW(http.HandlerFunc(handleInternalGetChannel(deps.InternalChannel))))
+	mux.Handle("GET /internal/v1/users/{id}/memberships", internalMW(http.HandlerFunc(handleInternalMemberships(deps.InternalMemberships))))
 
 	authMW := RequireAccessToken(deps.Verifier)
 	optAuthMW := OptionalAccessToken(deps.Verifier)

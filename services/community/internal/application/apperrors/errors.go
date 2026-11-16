@@ -46,5 +46,8 @@ const MaxChannelsPerCommunity = 500
 // MaxOverridesPerChannel is D9 hard cap (plan §4.4).
 const MaxOverridesPerChannel = 100
 
+// MaxAuthzBatchChannels caps #58 check-batch (Realtime max_subs per frame).
+const MaxAuthzBatchChannels = 100
+
 // DeleteReauthWindow is the max age of auth_time for DELETE (#10).
 const DeleteReauthWindow = 5 * time.Minute

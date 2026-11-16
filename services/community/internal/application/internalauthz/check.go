@@ -2,10 +2,8 @@ package internalauthz
 
 import (
 	"context"
-	"errors"
 	"time"
 
-	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/application/apperrors"
 	"github.com/devcldkai229/glitch/services/community/internal/domain/role"
 	"github.com/devcldkai229/glitch/services/community/internal/ports"
@@ -23,6 +21,7 @@ type Input struct {
 
 // Result is the authz decision for Messaging/Realtime consumers.
 type Result struct {
+	ChannelID         uuid.UUID
 	Allowed           bool
 	Bits              string
 	Missing           []string
@@ -37,9 +36,10 @@ type Result struct {
 	TTLMS             int
 }
 
-// Handler evaluates channel effective permissions for an internal caller.
+// Handler evaluates one channel (#57). It shares the 1-RTT batch loader with #58.
 type Handler struct {
 	Repo ports.CommunityRepository
+	Now  func() time.Time
 }
 
 // Handle loads the channel, evaluates §5.2, and reports whether need bits are covered.
@@ -51,61 +51,59 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	if !ok {
 		return Result{}, apperrors.ErrInvalidInput
 	}
-
-	detail, err := h.Repo.GetChannelDetail(ctx, in.ChannelID)
+	batch, err := h.Repo.LoadAuthzBatch(ctx, in.UserID, []uuid.UUID{in.ChannelID})
 	if err != nil {
-		if errors.Is(err, postgres.ErrNotFound) {
-			return deniedEmpty(), nil
-		}
 		return Result{}, err
 	}
-
-	snap, err := h.Repo.LoadAuthzSnapshot(ctx, detail.CommunityID, in.UserID, &in.ChannelID)
-	if err != nil {
-		if errors.Is(err, postgres.ErrNotFound) {
-			return deniedEmpty(), nil
-		}
-		return Result{}, err
-	}
-	if !snap.Found {
-		return deniedEmpty(), nil
-	}
-
-	bits, ok := role.EvaluateEffective(role.EffectiveInput{
-		OwnerUserID: snap.OwnerUserID, UserID: in.UserID, MembershipID: snap.MembershipID,
-		MemberStatus: snap.MemberStatus, BannedUntil: snap.BannedUntil, MutedUntil: snap.MutedUntil,
-		CommunityID: detail.CommunityID, CommunityState: snap.CommunityState,
-		Roles: snap.Roles, Channel: snap.Channel, Overrides: snap.Overrides,
-		Now: time.Now().UTC(),
-	})
-	if !ok {
-		return Result{
-			Allowed: false, Bits: role.PermissionSet{}.HexString(), Missing: role.MissingNames(role.PermissionSet{}, in.Need),
-			CommunityID: detail.CommunityID, ChannelType: detail.ChannelType, ChannelState: detail.State,
-			SlowmodeSeconds: detail.SlowmodeSeconds, MutedUntil: snap.MutedUntil,
-			PolicyVersion: snap.PolicyVersion, PermissionVersion: detail.PermissionVersion,
-			RolesVersion: snap.RolesVersion, TTLMS: defaultTTLMS,
-		}, nil
-	}
-
-	allowed := bits.Covers(needBits)
-	slow := detail.SlowmodeSeconds
-	if snap.Channel != nil && snap.Channel.SlowmodeSeconds != nil {
-		slow = snap.Channel.SlowmodeSeconds
-	}
-	return Result{
-		Allowed: allowed, Bits: bits.HexString(), Missing: role.MissingNames(bits, in.Need),
-		CommunityID: detail.CommunityID, ChannelType: detail.ChannelType, ChannelState: detail.State,
-		SlowmodeSeconds: slow, MutedUntil: snap.MutedUntil,
-		PolicyVersion: snap.PolicyVersion, PermissionVersion: detail.PermissionVersion,
-		RolesVersion: snap.RolesVersion, TTLMS: defaultTTLMS,
-	}, nil
+	return evaluate(batch, in.UserID, in.ChannelID, in.Need, needBits, now(h.Now)), nil
 }
 
-func deniedEmpty() Result {
-	return Result{
-		Allowed: false,
-		Bits:    role.PermissionSet{}.HexString(),
-		TTLMS:   defaultTTLMS,
+// evaluate turns one channel of a loaded batch into a decision. Unknown,
+// deleted, or non-member channels are indistinguishable (allowed=false, zero bits).
+func evaluate(b ports.AuthzBatch, userID, channelID uuid.UUID, need []string, needBits role.PermissionSet, at time.Time) Result {
+	ch, ok := b.Channels[channelID]
+	if !ok {
+		return deniedEmpty(channelID)
 	}
+	ca := b.Communities[ch.CommunityID]
+	if ca == nil {
+		return deniedEmpty(channelID)
+	}
+	res := Result{
+		ChannelID: channelID, CommunityID: ch.CommunityID,
+		ChannelType: ch.ChannelType, ChannelState: ch.State, SlowmodeSeconds: ch.SlowmodeSeconds,
+		MutedUntil: ca.MutedUntil, PolicyVersion: ca.PolicyVersion, PermissionVersion: ch.PermissionVersion,
+		RolesVersion: ca.RolesVersion, TTLMS: defaultTTLMS,
+	}
+	chEval := ch
+	bits, ok := role.EvaluateEffective(role.EffectiveInput{
+		OwnerUserID: ca.OwnerUserID, UserID: userID, MembershipID: ca.MembershipID,
+		MemberStatus: ca.MemberStatus, BannedUntil: ca.BannedUntil, MutedUntil: ca.MutedUntil,
+		CommunityID: ch.CommunityID, CommunityState: ca.CommunityState,
+		Roles: ca.Roles, Channel: &chEval, Overrides: b.Overrides[channelID],
+		Now: at,
+	})
+	if !ok {
+		bits = role.PermissionSet{}
+	}
+	res.Allowed = ok && bits.Covers(needBits)
+	res.Bits = bits.HexString()
+	res.Missing = role.MissingNames(bits, need)
+	return res
+}
+
+func deniedEmpty(channelID uuid.UUID) Result {
+	return Result{
+		ChannelID: channelID,
+		Allowed:   false,
+		Bits:      role.PermissionSet{}.HexString(),
+		TTLMS:     defaultTTLMS,
+	}
+}
+
+func now(f func() time.Time) time.Time {
+	if f != nil {
+		return f().UTC()
+	}
+	return time.Now().UTC()
 }

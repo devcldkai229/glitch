@@ -675,6 +675,28 @@ type AuthzSnapshot struct {
 	Found          bool
 }
 
+// CommunityAuthz is the caller's membership + roles in one community (part of AuthzBatch).
+type CommunityAuthz struct {
+	MembershipID   uuid.UUID
+	MemberStatus   string
+	BannedUntil    *time.Time
+	MutedUntil     *time.Time
+	RolesVersion   int64
+	OwnerUserID    uuid.UUID
+	CommunityState string
+	PolicyVersion  int64
+	Roles          []role.EvalRole
+}
+
+// AuthzBatch is the 1-RTT load behind #57/#58: channels that exist (not DELETED),
+// the caller's membership per community (absent = not a member), and the
+// overrides on those channels that target the caller's principals only.
+type AuthzBatch struct {
+	Channels    map[uuid.UUID]role.ChannelEval
+	Communities map[uuid.UUID]*CommunityAuthz
+	Overrides   map[uuid.UUID][]role.ChannelOverride
+}
+
 // InviteRow is metadata for list/get invite (never includes raw code).
 type InviteRow struct {
 	ID              uuid.UUID
@@ -861,6 +883,10 @@ type CommunityRepository interface {
 	ListMembers(ctx context.Context, communityID uuid.UUID, cursor *MemberCursor, limit int) ([]MemberListRow, error)
 	GetMemberCard(ctx context.Context, communityID, userID uuid.UUID) (MemberCard, error)
 	LoadAuthzSnapshot(ctx context.Context, communityID, userID uuid.UUID, channelID *uuid.UUID) (AuthzSnapshot, error)
+	// LoadAuthzBatch loads everything needed to evaluate many channels (any communities) in one pgx.Batch.
+	LoadAuthzBatch(ctx context.Context, userID uuid.UUID, channelIDs []uuid.UUID) (AuthzBatch, error)
+	// ListActiveCommunityIDs returns the communities where the user is an ACTIVE member (#60, cap 200).
+	ListActiveCommunityIDs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
 	PatchMembership(ctx context.Context, in PatchMembershipInput) (MemberCard, error)
 	ListJoinRequests(ctx context.Context, communityID uuid.UUID, cursor *JoinRequestCursor, limit int) ([]JoinRequestRow, error)
 	ResolveJoinRequest(ctx context.Context, in ResolveJoinInput) (ResolveJoinResult, error)
