@@ -101,7 +101,7 @@ Mọi frame có dạng `{"op": "...", "d": {...}, "ref": "client-generated id?"}
 1. `GETDEL rt:ticket:{sha256(ticket)}` lấy `{user_id, token_exp}`. Không có thì trả 401 và đóng.
 2. Kiểm soát admission (FR-042): token bucket cho kết nối mới trên mỗi node (ví dụ 500/s). Nếu vượt thì đóng với code `4429` và gợi ý `retry_after` có jitter.
 3. Gửi `hello`. `SET pres:u:{uid} {count} EX 75` (dùng `INCR` cho multi-device, `DECR` khi disconnect, kèm TTL làm lưới an toàn khi crash).
-4. Subscribe ngầm `rt:user:{uid}` để nhận notification và read-sync.
+4. Subscribe ngầm `rt:user:{uid}` để nhận notification và read-sync. **IMPLEMENTED:** hub đếm số connection local theo user; connection đầu tiên của user trên node thì `SUBSCRIBE`, connection cuối cùng thì `UNSUBSCRIBE`. Redis lỗi khi register thì đóng 1011. Event trên stream user bị drop (queue đầy hoặc Redis reconnect) thì gửi `{op:"resync", d:{scope:"user"}}`, client gọi lại Messaging #22. Không cần authz vì stream thuộc về chính người giữ ticket.
 5. Hẹn giờ gửi `reauth_required` tại `token_exp - 60s`. Nếu tới `token_exp` mà client chưa `reauth` thì đóng với code `4401`.
 
 ### 4.2 Subscribe (FR-036)
@@ -182,7 +182,7 @@ Khi nhận SIGTERM: ngừng nhận connection mới, gửi `{op:"reconnect", d:{
 1. Redis client, ticket #1, upgrade #2, `hello`/`ping`, presence counter.
 2. `sub`/`unsub` + authz client (Community #58) + registry + Redis fan-out.
 3. Relay Messaging publish `rt:ch:*` → end-to-end: gửi message xong thì client khác nhận được `ev`.
-4. Typing, `rt:user` (read-sync, notification).
+4. Typing, `rt:user` (read-sync, notification). — `rt:user` IMPLEMENTED; typing chưa làm.
 5. `rt:comm` + thu hồi quyền, drain, admission.
 
 ## 8. Definition of done

@@ -155,6 +155,15 @@ http:
           - glitch-rate-limit
           - glitch-auth
           - strip-messaging
+    # WS upgrade (event-backbone §4, D-B4): no glitch-auth (browsers cannot send a
+    # Bearer header on the handshake; Realtime redeems a one-time ticket instead)
+    # and no glitch-compress (would break the Upgrade response).
+    realtime-ws-chain:
+      chain:
+        middlewares:
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - strip-realtime
     realtime-protected:
       chain:
         middlewares:

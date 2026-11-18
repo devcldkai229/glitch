@@ -5,20 +5,67 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	httpapi "github.com/devcldkai229/glitch/services/realtime/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/outbound/communityclient"
+	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/outbound/identityclient"
+	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/outbound/redisx"
+	"github.com/devcldkai229/glitch/services/realtime/internal/application/issueticket"
+	"github.com/devcldkai229/glitch/services/realtime/internal/auth"
 	"github.com/devcldkai229/glitch/services/realtime/internal/config"
+	"github.com/devcldkai229/glitch/services/realtime/internal/hub"
 )
 
 func main() {
-	cfg := config.Load(config.DefaultPort)
+	cfg, err := config.Load(config.DefaultPort)
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	rdb, err := redisx.Open(ctx, cfg.RedisURL)
+	if err != nil {
+		log.Fatalf("redis: %v", err)
+	}
+	defer func() { _ = rdb.Close() }()
+
+	pubsub := redisx.NewPubSub(ctx, rdb)
+	defer func() { _ = pubsub.Close() }()
+	h := hub.New(pubsub, hub.Options{SendQueue: cfg.SendQueue})
+
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+	go pubsub.Run(runCtx, h)
+
+	verifier := &auth.JWKSVerifier{
+		Issuer: cfg.Issuer, ClientID: cfg.ClientID, JWKSURL: cfg.JWKSURL, TTL: cfg.JWKSCacheTTL,
+		Client: &http.Client{Timeout: 10 * time.Second},
+	}
+	users := &identityclient.Resolver{
+		BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
+		Client: &http.Client{Timeout: 5 * time.Second}, TTL: 60 * time.Second,
+	}
+	authz := &communityclient.BatchAuthz{
+		BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey,
+		Client: &http.Client{Timeout: 5 * time.Second}, DefaultTTL: 5 * time.Second,
+	}
+	tickets := &redisx.TicketStore{Client: rdb}
+
 	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
-		Handler:           httpapi.NewMux(),
+		Addr: ":" + cfg.Port,
+		Handler: httpapi.NewMux(httpapi.Deps{
+			Verifier: verifier,
+			IssueTicket: &issueticket.Handler{
+				Users: users, Tickets: tickets, TTL: cfg.TicketTTL, WSURL: cfg.WSPublicURL,
+			},
+			Tickets: tickets, Hub: h, Authz: authz,
+			AllowedOrigins: cfg.AllowedOrigins, MaxFrame: cfg.MaxFrame, MaxSubs: cfg.MaxSubs,
+			Heartbeat: cfg.Heartbeat, IdleTimeout: cfg.IdleTimeout,
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -29,13 +76,20 @@ func main() {
 		}
 	}()
 
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-	<-stop
+	<-ctx.Done()
+	log.Printf("realtime: draining %d connections", h.ClientCount())
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
-		log.Printf("shutdown: %v", err)
-	}
+	// Shutdown does not track hijacked (WebSocket) connections, so the hub drains them itself.
+	drainCtx, cancelDrain := context.WithTimeout(context.Background(), cfg.DrainTimeout)
+	defer cancelDrain()
+	shutdownDone := make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
+		if err := srv.Shutdown(drainCtx); err != nil {
+			log.Printf("shutdown: %v", err)
+		}
+	}()
+	h.Drain(drainCtx)
+	<-shutdownDone
+	cancelRun()
 }
