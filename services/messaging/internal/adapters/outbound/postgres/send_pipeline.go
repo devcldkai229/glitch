@@ -84,13 +84,17 @@ const (
 		SELECT messaging.assert_true(EXISTS (SELECT 1 FROM ob), 'THREAD_CLOSED')`
 
 	// SendOutboxSQL writes message.created with the allocated seq merged into
-	// the payload server-side (PK probe), then wakes the relay.
+	// the payload server-side (PK probe), plus the authors Notification needs for
+	// REPLY fan-out (reply target and thread root, PK probes; null when absent),
+	// then wakes the relay.
 	SendOutboxSQL = `
 		WITH ob AS (
 		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
 		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
 		    SELECT $1, 'message', m.id, 1, 'message.created', 1, $3, $3,
-		           $4::jsonb || jsonb_build_object('seq', m.channel_seq), $3
+		           $4::jsonb || jsonb_build_object('seq', m.channel_seq,
+		               'reply_to_author_id', (SELECT r.author_user_id FROM messaging.messages r WHERE r.id = m.reply_to_message_id),
+		               'thread_root_author_id', (SELECT t.author_user_id FROM messaging.messages t WHERE t.id = m.thread_root_message_id)), $3
 		    FROM messaging.messages m WHERE m.id = $2
 		    RETURNING 1
 		)
@@ -126,6 +130,19 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 		payload["thread_id"] = in.ThreadID.String()
 		payload["thread_root_id"] = in.ThreadRootID.String()
 	}
+	// Notification fan-out input (notification-api-plan §3): who was mentioned.
+	mentionUsers, mentionRoles, everyone := []string{}, []string{}, false
+	for _, m := range in.Mentions {
+		switch {
+		case m.Type == message.MentionTypeUser && m.UserID != nil:
+			mentionUsers = append(mentionUsers, m.UserID.String())
+		case m.Type == message.MentionTypeRole && m.RoleID != nil:
+			mentionRoles = append(mentionRoles, m.RoleID.String())
+		case m.Type == message.MentionTypeEveryone:
+			everyone = true
+		}
+	}
+	payload["mentions"] = map[string]any{"user_ids": mentionUsers, "role_ids": mentionRoles, "everyone": everyone}
 	payloadJSON, err := json.Marshal(payload)
 	if err != nil {
 		return message.Message{}, err
