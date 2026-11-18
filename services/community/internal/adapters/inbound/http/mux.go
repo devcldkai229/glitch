@@ -74,6 +74,9 @@ type Deps struct {
 	InternalKey                 string
 	InternalAuthz               *internalauthz.Handler
 	InternalAuthzBatch          *internalauthz.BatchHandler
+	InternalAuthzUsers          *internalauthz.UsersHandler
+	InternalAuthzCommunity      *internalauthz.CommunityHandler
+	InternalRoleMembers         *internalauthz.RoleMembersHandler
 	InternalChannel             *internalchannel.Handler
 	InternalMemberships         *internalmemberships.Handler
 	Create                      *createcommunity.Handler
@@ -146,6 +149,9 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("POST /internal/v1/authz/check-batch", internalMW(http.HandlerFunc(handleInternalAuthzCheckBatch(deps.InternalAuthzBatch))))
 	mux.Handle("GET /internal/v1/channels/{id}", internalMW(http.HandlerFunc(handleInternalGetChannel(deps.InternalChannel))))
 	mux.Handle("GET /internal/v1/users/{id}/memberships", internalMW(http.HandlerFunc(handleInternalMemberships(deps.InternalMemberships))))
+	mux.Handle("POST /internal/v1/authz/check-users", internalMW(http.HandlerFunc(handleInternalAuthzCheckUsers(deps.InternalAuthzUsers))))
+	mux.Handle("POST /internal/v1/authz/community-check", internalMW(http.HandlerFunc(handleInternalAuthzCommunityCheck(deps.InternalAuthzCommunity))))
+	mux.Handle("GET /internal/v1/communities/{cid}/roles/{rid}/members", internalMW(http.HandlerFunc(handleInternalRoleMembers(deps.InternalRoleMembers))))
 
 	authMW := RequireAccessToken(deps.Verifier)
 	optAuthMW := OptionalAccessToken(deps.Verifier)
