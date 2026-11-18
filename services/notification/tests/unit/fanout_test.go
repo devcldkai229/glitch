@@ -88,9 +88,10 @@ func TestPreferencePrecedenceAndMute(t *testing.T) {
 // memStore is the part of ports.Store and ports.PreferenceStore fan-out uses.
 type memStore struct {
 	ports.Store
-	rows    map[string]ports.NewNotification
-	prefs   []preference.Preference
-	changed map[uuid.UUID]*string
+	rows      map[string]ports.NewNotification
+	prefs     []preference.Preference
+	changed   map[uuid.UUID]*string
+	cancelled int
 }
 
 func (m *memStore) Insert(_ context.Context, rows []ports.NewNotification, now time.Time) ([]ports.Item, error) {
@@ -106,7 +107,12 @@ func (m *memStore) Insert(_ context.Context, rows []ports.NewNotification, now t
 	return out, nil
 }
 
-func (m *memStore) OnMessageChanged(_ context.Context, mid uuid.UUID, p *string, cancel bool, _ time.Time) (int64, error) {
+func (m *memStore) CancelMemberMessages(context.Context, uuid.UUID, uuid.UUID, time.Time) (int64, error) {
+	m.cancelled++
+	return 0, nil
+}
+
+func (m *memStore) OnMessageChanged(_ context.Context, mid uuid.UUID, _ int64, p *string, cancel bool, _ time.Time) (int64, error) {
 	if cancel {
 		s := "CANCELLED"
 		p = &s
@@ -192,7 +198,7 @@ func TestFanoutFiltersACLBlocksPrefsAndRedelivery(t *testing.T) {
 		t.Fatal("no rows on dependency failure")
 	}
 	// Edit without body (moderated) clears the preview; delete cancels.
-	if _, err := h.Handle(ctx, envelope(t, "message.edited", map[string]any{"id": msg, "channel_id": ch})); err != nil || store.changed[msg] != nil {
+	if _, err := h.Handle(ctx, envelope(t, "message.edited", map[string]any{"id": msg, "channel_id": ch, "content_revision": 2})); err != nil || store.changed[msg] != nil {
 		t.Fatalf("edit hidden: %v %v", err, store.changed[msg])
 	}
 	if _, err := h.Handle(ctx, envelope(t, "message.deleted", map[string]any{"id": msg})); err != nil || *store.changed[msg] != "CANCELLED" {
@@ -202,6 +208,12 @@ func TestFanoutFiltersACLBlocksPrefsAndRedelivery(t *testing.T) {
 	kicked := id()
 	if res, err := h.Handle(ctx, envelope(t, "member.kicked", map[string]any{"community_id": comm, "user_id": kicked, "actor_user_id": author})); err != nil || len(res.Inserted) != 1 {
 		t.Fatalf("kicked: %v", err)
+	}
+	if store.cancelled != 1 {
+		t.Fatal("kick must hide the member's message previews of that community")
+	}
+	if _, err := h.Handle(ctx, envelope(t, "message.edited", map[string]any{"id": msg})); !errors.Is(err, fanout.ErrPoison) {
+		t.Fatalf("edit without revision: %v", err)
 	}
 	for _, r := range store.rows {
 		if r.RecipientID == kicked && (r.ActorID != nil || r.Type != notification.TypeSystem) {

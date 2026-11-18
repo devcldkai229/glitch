@@ -38,13 +38,14 @@ func collectPrefs(rows pgx.Rows) ([]preference.Preference, error) {
 	return out, rows.Err()
 }
 
-// ForRecipientsSQL is §4.2: prefix user_id of uq_notification_preferences_scope,
-// at most three rows per user.
+// ForRecipientsSQL is §4.2: each branch names the full key of
+// uq_notification_preferences_scope (user_id, scope_type, community_id,
+// channel_id), so at most three rows per user are read.
 const ForRecipientsSQL = `SELECT ` + prefCols + ` FROM notification.notification_preferences
 	WHERE user_id = ANY($1)
 	  AND (scope_type = 'GLOBAL'
 	       OR (scope_type = 'COMMUNITY' AND community_id = $2)
-	       OR (scope_type = 'CHANNEL' AND channel_id = $3))`
+	       OR (scope_type = 'CHANNEL' AND community_id = $2 AND channel_id = $3))`
 
 // ForRecipients implements ports.PreferenceStore.
 func (s *Store) ForRecipients(ctx context.Context, userIDs []uuid.UUID, communityID, channelID *uuid.UUID) ([]preference.Preference, error) {
@@ -96,6 +97,10 @@ func (s *Store) Upsert(ctx context.Context, p preference.Preference, expectedVer
 	var out preference.Preference
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if expectedVersion == nil && maxRows > 0 {
+			// Serializes one user's creates so the cap check cannot race.
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('notif_pref:' || $1::text, 0))`, p.UserID); err != nil {
+				return err
+			}
 			var n int
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM notification.notification_preferences WHERE user_id = $1`, p.UserID).Scan(&n); err != nil {
 				return err

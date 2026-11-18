@@ -181,12 +181,69 @@ func TestFanoutStoreIdempotentWithOutbox(t *testing.T) {
 		(SELECT id FROM notification.notifications WHERE recipient_user_id=$1)`, e.me).Scan(&routed); err != nil || routed != e.me.String() {
 		t.Fatalf("outbox routes to recipient: %q %v", routed, err)
 	}
-	// Edit refreshes the preview, delete hides it everywhere.
-	if _, err := e.store.OnMessageChanged(context.Background(), msg, nil, true, time.Now()); err != nil {
+	ctx := context.Background()
+	preview := func() string {
+		var p sql.NullString
+		if err := e.db.QueryRow(`SELECT body_preview FROM notification.notifications WHERE recipient_user_id=$1`, e.me).Scan(&p); err != nil {
+			t.Fatal(err)
+		}
+		return p.String
+	}
+	// Out-of-order edits: rev 3 then rev 2 → rev 3 stays.
+	v3, v2 := "third", "second"
+	if _, err := e.store.OnMessageChanged(ctx, msg, 3, &v3, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.OnMessageChanged(ctx, msg, 2, &v2, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if p := preview(); p != "third" {
+		t.Fatalf("stale edit won: %q", p)
+	}
+	// Delete is final: a later (re-delivered) edit cannot restore the text,
+	// and the outbox payload no longer carries the preview.
+	if _, err := e.store.OnMessageChanged(ctx, msg, 0, nil, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	v9 := "resurrected"
+	if _, err := e.store.OnMessageChanged(ctx, msg, 9, &v9, false, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if n := e.count(`SELECT count(*) FROM notification.notifications WHERE state='CANCELLED' AND body_preview IS NULL`); n != 2 {
 		t.Fatalf("deleted message rows=%d", n)
+	}
+	if n := e.count(`SELECT count(*) FROM notification.outbox_events WHERE payload->'notification' ? 'body_preview'`); n != 0 {
+		t.Fatalf("outbox still carries %d previews", n)
+	}
+	// message.created arriving after its delete creates nothing; after an
+	// edit it keeps the edited preview.
+	late, lateEdit := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	if _, err := e.store.OnMessageChanged(ctx, late, 0, nil, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	v4 := "edited before created"
+	if _, err := e.store.OnMessageChanged(ctx, lateEdit, 4, &v4, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []uuid.UUID{late, lateEdit} {
+		payload, _ := json.Marshal(map[string]any{"id": m, "channel_id": e.ch, "community_id": e.comm, "author_id": author,
+			"body": "original", "seq": 3, "mentions": map[string]any{"user_ids": []uuid.UUID{e.other}}})
+		body, _ := json.Marshal(map[string]any{"event_id": uuid.Must(uuid.NewV7()), "event_type": "message.created", "schema_version": 1, "payload": json.RawMessage(payload)})
+		envl, _ := fanout.Decode(body)
+		if _, err := e.fan.Handle(ctx, envl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := e.count(`SELECT count(*) FROM notification.notifications WHERE object_id=$1`, late); n != 0 {
+		t.Fatal("created after delete must not create rows")
+	}
+	var p string
+	if err := e.db.QueryRow(`SELECT body_preview FROM notification.notifications WHERE object_id=$1`, lateEdit).Scan(&p); err != nil || p != v4 {
+		t.Fatalf("created after edit keeps the edit: %q %v", p, err)
+	}
+	// Kick: the member's previews of that community disappear.
+	if n, err := e.store.CancelMemberMessages(ctx, e.other, e.comm, time.Now()); err != nil || n != 1 {
+		t.Fatalf("kick: %d %v", n, err)
 	}
 }
 
@@ -353,16 +410,31 @@ func TestPreferencesHTTPAndFanoutEffect(t *testing.T) {
 	}
 }
 
+// v7At is a UUIDv7 of instant t (as if generated then).
+func v7At(t time.Time) uuid.UUID {
+	u := postgres.V7Floor(t)
+	r := uuid.New()
+	copy(u[9:], r[9:])
+	u[7] = r[7]
+	return u
+}
+
+// seedAt inserts an unread MENTION for user created at t, with a v7 id of t.
+func (e *env) seedAt(user uuid.UUID, t time.Time) {
+	e.t.Helper()
+	if _, err := e.db.Exec(`INSERT INTO notification.notifications (id, recipient_user_id, source_event_id,
+		notification_type, created_at, updated_at) VALUES ($1, $2, $3, 'MENTION', $4, $4)`,
+		v7At(t), user, uuid.New(), t); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 func TestJanitorRetention(t *testing.T) {
 	e := newEnv(t)
-	e.mention(uuid.Must(uuid.NewV7()), 1, e.me)
-	e.mention(uuid.Must(uuid.NewV7()), 2, e.other)
-	if _, err := e.db.Exec(`UPDATE notification.notifications SET created_at = now() - interval '91 days' WHERE recipient_user_id=$1`, e.me); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.db.Exec(`UPDATE notification.notifications SET created_at = now() - interval '31 days' WHERE recipient_user_id=$1`, e.other); err != nil {
-		t.Fatal(err)
-	}
+	now := time.Now()
+	e.seedAt(e.me, now.Add(-91*24*time.Hour))
+	e.seedAt(e.other, now.Add(-31*24*time.Hour))
+	e.seedAt(e.other, now.Add(-time.Hour))
 	d, a, err := (&janitor.Janitor{Store: e.store}).Sweep(context.Background())
 	if err != nil || d != 1 || a != 1 {
 		t.Fatalf("sweep: deleted=%d auto_read=%d %v", d, a, err)
@@ -421,5 +493,15 @@ func TestExplainNotificationHotPaths(t *testing.T) {
 	}
 	if p := plan(`SELECT 1 FROM notification.notifications WHERE object_id = $1 AND object_type = 'message'`, uuid.New()); !strings.Contains(p, "idx_notifications_object") {
 		t.Fatalf("object lookup:\n%s", p)
+	}
+	// Retention and auto-read walk time-ordered keys, not the heap.
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	for _, c := range []struct{ name, q, index string }{
+		{"retention", "SELECT id FROM notification.notifications WHERE id < $1 AND created_at < $2 ORDER BY id LIMIT 1000", "notifications_pkey"},
+		{"auto-read", "SELECT id FROM notification.notifications WHERE id < $1 AND created_at < $2 AND read_at IS NULL AND state <> 'CANCELLED' ORDER BY id LIMIT 1000", "idx_notifications_unread_id"},
+	} {
+		if p := plan(c.q, postgres.V7Floor(old), old); !strings.Contains(p, c.index) || strings.Contains(p, "Seq Scan") {
+			t.Fatalf("%s: want %s:\n%s", c.name, c.index, p)
+		}
 	}
 }

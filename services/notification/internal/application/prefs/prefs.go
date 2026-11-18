@@ -26,8 +26,8 @@ var (
 
 // Bounds.
 const (
-	MaxRowsPerUser = 1000
-	ListLimit      = 500
+	MaxRowsPerUser = 500
+	ListLimit      = MaxRowsPerUser // #8 returns every row
 	MaxMute        = 366 * 24 * time.Hour
 )
 

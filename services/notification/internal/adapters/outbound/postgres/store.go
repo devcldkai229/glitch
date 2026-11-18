@@ -11,6 +11,7 @@ import (
 	"github.com/devcldkai229/glitch/services/notification/internal/ports"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -80,12 +81,17 @@ const InsertSQL = `
 	    INSERT INTO notification.notifications (id, recipient_user_id, source_event_id, notification_type,
 	        community_id, channel_id, actor_user_id, object_type, object_id, object_seq, thread_id,
 	        title, body_preview, expires_at, state, created_at, updated_at)
-	    SELECT id, recipient, source_event_id, notification_type,
-	           NULLIF(community_id, '')::uuid, NULLIF(channel_id, '')::uuid, NULLIF(actor_user_id, '')::uuid,
-	           NULLIF(object_type, ''), NULLIF(object_id, '')::uuid, NULLIF(object_seq, '')::bigint,
-	           NULLIF(thread_id, '')::uuid, NULLIF(title, ''), NULLIF(body_preview, ''),
-	           NULLIF(expires_at, '')::timestamptz, 'PENDING', $15, $15
-	      FROM input
+	    SELECT i.id, i.recipient, i.source_event_id, i.notification_type,
+	           NULLIF(i.community_id, '')::uuid, NULLIF(i.channel_id, '')::uuid, NULLIF(i.actor_user_id, '')::uuid,
+	           NULLIF(i.object_type, ''), NULLIF(i.object_id, '')::uuid, NULLIF(i.object_seq, '')::bigint,
+	           NULLIF(i.thread_id, '')::uuid, NULLIF(i.title, ''),
+	           CASE WHEN ms.message_id IS NOT NULL THEN ms.preview ELSE NULLIF(i.body_preview, '') END,
+	           NULLIF(i.expires_at, '')::timestamptz, 'PENDING', $15, $15
+	      FROM input i
+	      -- Out of order: a later edit's preview wins; a deleted message creates nothing.
+	      LEFT JOIN notification.message_states ms
+	             ON i.object_type = 'message' AND ms.message_id = NULLIF(i.object_id, '')::uuid
+	     WHERE ms.deleted IS NOT TRUE
 	    ON CONFLICT ON CONSTRAINT uq_notifications_idempotency DO NOTHING
 	    RETURNING ` + itemCols + `, recipient_user_id
 	), ob AS (
@@ -142,20 +148,66 @@ func (s *Store) Insert(ctx context.Context, rows []ports.NewNotification, now ti
 	return collectItems(res)
 }
 
-// OnMessageChanged implements ports.Store (NX: idx_notifications_object).
-func (s *Store) OnMessageChanged(ctx context.Context, messageID uuid.UUID, preview *string, cancel bool, now time.Time) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE notification.notifications
-		   SET body_preview = $2,
-		       state = CASE WHEN $3 THEN 'CANCELLED' ELSE state END,
-		       version = version + 1, updated_at = $4
-		 WHERE object_id = $1 AND object_type = 'message'
-		   AND (body_preview IS DISTINCT FROM $2 OR ($3 AND state <> 'CANCELLED'))`,
-		messageID, preview, cancel, now)
-	if err != nil {
+// MessageChangedSQL records the message's latest state (an edit applies only
+// with a higher revision; a delete is final), then applies it to the
+// message's live notifications and strips the old preview from their
+// notification.created outbox payloads (published rows linger 24h).
+const MessageChangedSQL = `
+	WITH st AS (
+	    INSERT INTO notification.message_states AS s (message_id, revision, preview, deleted, updated_at)
+	    VALUES ($1, $2, CASE WHEN $4 THEN NULL ELSE $3 END, $4, $5)
+	    ON CONFLICT (message_id) DO UPDATE
+	       SET revision = GREATEST(s.revision, EXCLUDED.revision), preview = EXCLUDED.preview,
+	           deleted = EXCLUDED.deleted, updated_at = EXCLUDED.updated_at
+	     WHERE NOT s.deleted AND (EXCLUDED.deleted OR EXCLUDED.revision > s.revision)
+	    RETURNING deleted, preview
+	), upd AS (
+	    UPDATE notification.notifications n
+	       SET body_preview = st.preview, state = CASE WHEN st.deleted THEN 'CANCELLED' ELSE n.state END,
+	           version = n.version + 1, updated_at = $5
+	      FROM st
+	     WHERE n.object_type = 'message' AND n.object_id = $1 AND n.state <> 'CANCELLED'
+	    RETURNING n.id
+	), scrub AS (
+	    UPDATE notification.outbox_events o SET payload = o.payload #- '{notification,body_preview}'
+	      FROM upd
+	     WHERE o.event_id = upd.id AND o.event_type = 'notification.created'
+	    RETURNING 1
+	)
+	SELECT (SELECT count(*) FROM upd), (SELECT count(*) FROM scrub)`
+
+// OnMessageChanged implements ports.Store (idx_notifications_object).
+func (s *Store) OnMessageChanged(ctx context.Context, messageID uuid.UUID, revision int64, preview *string, deleted bool, now time.Time) (int64, error) {
+	var n, scrubbed int64
+	if err := s.pool.QueryRow(ctx, MessageChangedSQL, messageID, revision, preview, deleted, now).Scan(&n, &scrubbed); err != nil {
 		return 0, fmt.Errorf("postgres: message changed: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	return n, nil
+}
+
+// CancelMemberMessagesSQL hides a removed member's message notifications of
+// one community (previews of channels they can no longer read), NX-1 prefix.
+const CancelMemberMessagesSQL = `
+	WITH upd AS (
+	    UPDATE notification.notifications
+	       SET body_preview = NULL, state = 'CANCELLED', version = version + 1, updated_at = $3
+	     WHERE recipient_user_id = $1 AND community_id = $2 AND object_type = 'message' AND state <> 'CANCELLED'
+	    RETURNING id
+	), scrub AS (
+	    UPDATE notification.outbox_events o SET payload = o.payload #- '{notification,body_preview}'
+	      FROM upd
+	     WHERE o.event_id = upd.id AND o.event_type = 'notification.created'
+	    RETURNING 1
+	)
+	SELECT (SELECT count(*) FROM upd), (SELECT count(*) FROM scrub)`
+
+// CancelMemberMessages implements ports.Store.
+func (s *Store) CancelMemberMessages(ctx context.Context, userID, communityID uuid.UUID, now time.Time) (int64, error) {
+	var n, scrubbed int64
+	if err := s.pool.QueryRow(ctx, CancelMemberMessagesSQL, userID, communityID, now).Scan(&n, &scrubbed); err != nil {
+		return 0, fmt.Errorf("postgres: cancel member messages: %w", err)
+	}
+	return n, nil
 }
 
 // Inbox list variants (NX-1 all, NX-2 unread). Separate statements so each
@@ -326,16 +378,24 @@ const MarkReadManySQL = `
 // MarkReadMany implements ports.Store.
 func (s *Store) MarkReadMany(ctx context.Context, userID uuid.UUID, f ports.ReadFilter, now time.Time) (int64, error) {
 	var n int64
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, MarkReadManySQL, userID, f.CommunityID, f.ChannelID, f.Before, now).Scan(&n); err != nil {
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if err := tx.QueryRow(ctx, MarkReadManySQL, userID, f.CommunityID, f.ChannelID, f.Before, now).Scan(&n); err != nil {
+				return err
+			}
+			if n == 0 {
+				return nil
+			}
+			_, err := tx.Exec(ctx, readOutboxSQL, uuid.Must(uuid.NewV7()), userID, now, readPayload(userID, nil, f))
 			return err
+		})
+		// Two devices marking overlapping sets can deadlock (40P01): retry once.
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "40P01" {
+			break
 		}
-		if n == 0 {
-			return nil
-		}
-		_, err := tx.Exec(ctx, readOutboxSQL, uuid.Must(uuid.NewV7()), userID, now, readPayload(userID, nil, f))
-		return err
-	})
+	}
 	if err != nil {
 		return 0, fmt.Errorf("postgres: mark read: %w", err)
 	}
@@ -345,16 +405,27 @@ func (s *Store) MarkReadMany(ctx context.Context, userID uuid.UUID, f ports.Read
 // Hide implements ports.Store (#6); hiding twice is fine, another user's row is 404.
 func (s *Store) Hide(ctx context.Context, userID, id uuid.UUID, now time.Time) error {
 	var found bool
+	payload := readPayload(userID, &id, ports.ReadFilter{})
 	err := s.pool.QueryRow(ctx, `
 		WITH upd AS (
-		    UPDATE notification.notifications
-		       SET state = 'CANCELLED', version = version + 1, updated_at = $3
-		     WHERE id = $1 AND recipient_user_id = $2 AND state <> 'CANCELLED'
+		    UPDATE notification.notifications n
+		       SET state = 'CANCELLED', version = n.version + 1, updated_at = $3
+		      FROM (SELECT read_at AS was_read FROM notification.notifications WHERE id = $1) old
+		     WHERE n.id = $1 AND n.recipient_user_id = $2 AND n.state <> 'CANCELLED'
+		    RETURNING old.was_read
+		), ob AS (
+		    -- Other devices drop it from their badge (same event as a read).
+		    INSERT INTO notification.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
+		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+		    SELECT $4, 'notification_inbox', $2, NULL, 'notification.read', 1, $3, $3, $5::jsonb, $3
+		      FROM upd WHERE upd.was_read IS NULL
 		    RETURNING 1
+		), wake AS (
+		    SELECT pg_notify('notification_outbox', '') WHERE EXISTS (SELECT 1 FROM ob)
 		)
-		SELECT EXISTS (SELECT 1 FROM upd)
+		SELECT EXISTS (SELECT 1 FROM upd) OR (SELECT count(*) FROM wake) < 0
 		    OR EXISTS (SELECT 1 FROM notification.notifications WHERE id = $1 AND recipient_user_id = $2)`,
-		id, userID, now).Scan(&found)
+		id, userID, now, uuid.Must(uuid.NewV7()), payload).Scan(&found)
 	if err != nil {
 		return fmt.Errorf("postgres: hide: %w", err)
 	}
@@ -364,26 +435,59 @@ func (s *Store) Hide(ctx context.Context, userID, id uuid.UUID, now time.Time) e
 	return nil
 }
 
-// DeleteOlderThan implements the 90-day retention (NX-4 BRIN on created_at).
+// V7Floor is the smallest UUIDv7 of instant t: every id generated before t
+// sorts below it. Ids are UUIDv7 made at insert, so the primary key is time
+// ordered and retention needs no created_at index.
+func V7Floor(t time.Time) uuid.UUID {
+	var u uuid.UUID
+	ms := uint64(t.UnixMilli())
+	for i := 0; i < 6; i++ {
+		u[i] = byte(ms >> (40 - 8*uint(i)))
+	}
+	u[6] = 0x70 // version 7
+	u[8] = 0x80 // RFC 4122 variant
+	return u
+}
+
+// RetentionSQL deletes one batch in primary-key (time) order; created_at
+// stays as a safety filter. SKIP LOCKED lets several janitors run.
+const RetentionSQL = `
+	DELETE FROM notification.notifications
+	 WHERE id IN (SELECT id FROM notification.notifications
+	               WHERE id < $1 AND created_at < $2
+	               ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED)`
+
+// DeleteOlderThan implements the 90-day retention, plus message states past
+// their 30-day window.
 func (s *Store) DeleteOlderThan(ctx context.Context, cutoff time.Time, batch int) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `
-		DELETE FROM notification.notifications
-		 WHERE id IN (SELECT id FROM notification.notifications WHERE created_at < $1 LIMIT $2)`, cutoff, batch)
+	tag, err := s.pool.Exec(ctx, RetentionSQL, V7Floor(cutoff), cutoff, batch)
 	if err != nil {
 		return 0, fmt.Errorf("postgres: retention: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM notification.message_states
+		WHERE message_id IN (SELECT message_id FROM notification.message_states
+		                      WHERE updated_at < $1 ORDER BY updated_at LIMIT $2)`,
+		time.Now().Add(-MessageStateTTL), batch); err != nil {
+		return 0, fmt.Errorf("postgres: message states retention: %w", err)
 	}
 	return tag.RowsAffected(), nil
 }
 
+// MessageStateTTL outlives SQS retention + DLQ redrive (14 days).
+const MessageStateTTL = 30 * 24 * time.Hour
+
+// AutoReadSQL walks idx_notifications_unread_id (unread only, time order).
+const AutoReadSQL = `
+	UPDATE notification.notifications
+	   SET read_at = $3, state = 'READ', version = version + 1, updated_at = $3
+	 WHERE id IN (SELECT id FROM notification.notifications
+	               WHERE id < $1 AND read_at IS NULL AND state <> 'CANCELLED'
+	               ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED)`
+
 // AutoReadOlderThan marks stale unread rows read (D-N3); no outbox: no device
 // is waiting on a month-old badge.
 func (s *Store) AutoReadOlderThan(ctx context.Context, cutoff time.Time, batch int, now time.Time) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE notification.notifications
-		   SET read_at = $3, state = 'READ', version = version + 1, updated_at = $3
-		 WHERE id IN (SELECT id FROM notification.notifications
-		               WHERE created_at < $1 AND read_at IS NULL AND state <> 'CANCELLED'
-		               LIMIT $2 FOR UPDATE SKIP LOCKED)`, cutoff, batch, now)
+	tag, err := s.pool.Exec(ctx, AutoReadSQL, V7Floor(cutoff), batch, now)
 	if err != nil {
 		return 0, fmt.Errorf("postgres: auto-read: %w", err)
 	}
