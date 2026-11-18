@@ -11,17 +11,51 @@ import (
 	"time"
 
 	httpapi "github.com/devcldkai229/glitch/services/notification/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/communityclient"
+	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/identityclient"
+	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/notification/internal/application/inbox"
+	"github.com/devcldkai229/glitch/services/notification/internal/application/prefs"
+	"github.com/devcldkai229/glitch/services/notification/internal/auth"
 	"github.com/devcldkai229/glitch/services/notification/internal/config"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
-	cfg := config.Load(config.DefaultPort)
-	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
-		Handler:           httpapi.NewMux(),
-		ReadHeaderTimeout: 5 * time.Second,
+	cfg, err := config.Load(config.DefaultPort, true)
+	if err != nil {
+		log.Fatalf("config: %v", err)
 	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("db: %v", err)
+	}
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		log.Fatalf("db ping: %v", err)
+	}
+	if cfg.IdentityInternalKey == "" || cfg.CommunityInternalKey == "" {
+		log.Printf("internal keys unset: requests needing Identity/Community answer 503")
+	}
+	store := postgres.NewStore(pool)
+	users := &identityclient.Resolver{BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
+		Client: &http.Client{Timeout: 5 * time.Second}, TTL: 10 * time.Second}
+	community := &communityclient.Client{BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey,
+		HTTP: &http.Client{Timeout: 5 * time.Second}}
+	verifier := &auth.JWKSVerifier{Issuer: cfg.Issuer, ClientID: cfg.ClientID, JWKSURL: cfg.JWKSURL, TTL: cfg.JWKSCacheTTL,
+		MinRefresh: time.Minute, Client: &http.Client{Timeout: 10 * time.Second}}
 
+	srv := &http.Server{
+		Addr: ":" + cfg.Port,
+		Handler: httpapi.NewMux(httpapi.Deps{
+			Verifier: verifier,
+			Inbox:    &inbox.Handler{Users: users, Store: store, Community: community},
+			Prefs:    &prefs.Handler{Users: users, Store: store},
+		}),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
+		WriteTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second,
+	}
 	go func() {
 		log.Printf("notification listening on %s", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -32,10 +66,9 @@ func main() {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
+	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
 }

@@ -1,0 +1,303 @@
+// Package fanout turns domain events from the durable bus into inbox rows
+// (notification-api-plan §3, §4.1). It never fails open: when Community or
+// Identity cannot filter recipients the event is retried (SQS redelivery,
+// then DLQ), never delivered unfiltered.
+package fanout
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/devcldkai229/glitch/services/notification/internal/domain/notification"
+	"github.com/devcldkai229/glitch/services/notification/internal/domain/preference"
+	"github.com/devcldkai229/glitch/services/notification/internal/ports"
+	"github.com/google/uuid"
+)
+
+// ErrPoison marks an envelope that can never be processed (bad JSON, unknown
+// schema version, missing ids). The consumer leaves it for the DLQ.
+var ErrPoison = errors.New("fanout: poison message")
+
+// SupportedSchema is the highest envelope schema_version understood.
+const SupportedSchema = 1
+
+// RetentionTTL is how long a row lives (D-N3); stored as expires_at.
+const RetentionTTL = 90 * 24 * time.Hour
+
+// Envelope is the relay wire format (event-backbone §2.5).
+type Envelope struct {
+	EventID       string          `json:"event_id"`
+	EventType     string          `json:"event_type"`
+	SchemaVersion int             `json:"schema_version"`
+	CommunityID   string          `json:"community_id"`
+	ChannelID     string          `json:"channel_id"`
+	OccurredAt    string          `json:"occurred_at"`
+	Payload       json.RawMessage `json:"payload"`
+}
+
+// Handler processes one envelope.
+type Handler struct {
+	Store     ports.Store
+	Prefs     ports.PreferenceStore
+	Community ports.CommunityAuthz
+	Blocks    ports.Blocks
+	Now       func() time.Time
+}
+
+// Result says what one event did (logs and tests).
+type Result struct {
+	Inserted []ports.Item
+	Skipped  bool // event type not handled here
+	Updated  int64
+}
+
+func (h *Handler) now() time.Time {
+	if h.Now != nil {
+		return h.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// Decode parses a raw bus message body.
+func Decode(body []byte) (Envelope, error) {
+	var env Envelope
+	if err := json.Unmarshal(body, &env); err != nil {
+		return Envelope{}, fmt.Errorf("%w: %v", ErrPoison, err)
+	}
+	if env.SchemaVersion > SupportedSchema {
+		return Envelope{}, fmt.Errorf("%w: schema_version %d", ErrPoison, env.SchemaVersion)
+	}
+	if _, err := uuid.Parse(env.EventID); err != nil || env.EventType == "" {
+		return Envelope{}, fmt.Errorf("%w: event id/type", ErrPoison)
+	}
+	return env, nil
+}
+
+// Handle dispatches by event type. Unknown types are skipped (acked).
+func (h *Handler) Handle(ctx context.Context, env Envelope) (Result, error) {
+	switch env.EventType {
+	case "message.created":
+		return h.messageCreated(ctx, env)
+	case "message.edited":
+		return h.messageEdited(ctx, env)
+	case "message.deleted":
+		return h.messageDeleted(ctx, env)
+	case "member.kicked", "member.banned":
+		return h.system(ctx, env, "user_id", "community")
+	case "community.ownership_transferred":
+		return h.system(ctx, env, "from_user_id", "community")
+	}
+	return Result{Skipped: true}, nil
+}
+
+type mentionsPayload struct {
+	UserIDs  []string `json:"user_ids"`
+	RoleIDs  []string `json:"role_ids"`
+	Everyone bool     `json:"everyone"`
+}
+
+type messagePayload struct {
+	ID                 string          `json:"id"`
+	ChannelID          string          `json:"channel_id"`
+	CommunityID        string          `json:"community_id"`
+	AuthorID           string          `json:"author_id"`
+	Body               *string         `json:"body"`
+	Seq                int64           `json:"seq"`
+	ThreadID           string          `json:"thread_id"`
+	Mentions           mentionsPayload `json:"mentions"`
+	ReplyToAuthorID    string          `json:"reply_to_author_id"`
+	ThreadRootAuthorID string          `json:"thread_root_author_id"`
+}
+
+func parseIDs(raw []string) []uuid.UUID {
+	out := make([]uuid.UUID, 0, len(raw))
+	for _, s := range raw {
+		if id, err := uuid.Parse(s); err == nil {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func optID(s string) *uuid.UUID {
+	if id, err := uuid.Parse(s); err == nil {
+		return &id
+	}
+	return nil
+}
+
+func (h *Handler) messageCreated(ctx context.Context, env Envelope) (Result, error) {
+	var p messagePayload
+	if err := json.Unmarshal(env.Payload, &p); err != nil {
+		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
+	}
+	ev := notification.MessageEvent{
+		EventID: uuid.MustParse(env.EventID), Seq: p.Seq,
+		MentionUsers: parseIDs(p.Mentions.UserIDs), MentionRoles: parseIDs(p.Mentions.RoleIDs),
+		Everyone: p.Mentions.Everyone, ThreadID: optID(p.ThreadID),
+		ReplyToAuthorID: optID(p.ReplyToAuthorID), ThreadRootAuthorID: optID(p.ThreadRootAuthorID),
+	}
+	ids := []*uuid.UUID{optID(p.ID), optID(p.ChannelID), optID(p.CommunityID), optID(p.AuthorID)}
+	for _, id := range ids {
+		if id == nil {
+			return Result{}, fmt.Errorf("%w: message ids", ErrPoison)
+		}
+	}
+	ev.MessageID, ev.ChannelID, ev.CommunityID, ev.AuthorID = *ids[0], *ids[1], *ids[2], *ids[3]
+	if p.Body != nil {
+		ev.Body = *p.Body
+	}
+
+	// @role: expand small roles only (N3); a truncated role creates no rows.
+	var roleMembers []uuid.UUID
+	for i, rid := range ev.MentionRoles {
+		if i >= notification.MaxMentionedRoles {
+			break
+		}
+		members, truncated, err := h.Community.RoleMembers(ctx, ev.CommunityID, rid, notification.MaxRoleMembers)
+		if err != nil {
+			return Result{}, err
+		}
+		if !truncated {
+			roleMembers = append(roleMembers, members...)
+		}
+	}
+	cands := notification.MessageCandidates(ev, roleMembers)
+	if len(cands) == 0 {
+		return Result{}, nil
+	}
+	recipients, err := h.filter(ctx, ev, cands)
+	if err != nil {
+		return Result{}, err
+	}
+	if len(recipients) == 0 {
+		return Result{}, nil
+	}
+	now := h.now()
+	exp := now.Add(RetentionTTL)
+	preview := notification.Preview(ev.Body)
+	objType := "message"
+	rows := make([]ports.NewNotification, 0, len(recipients))
+	for _, c := range recipients {
+		r := ports.NewNotification{
+			ID: uuid.Must(uuid.NewV7()), RecipientID: c.UserID, SourceEventID: ev.EventID, Type: c.Type,
+			CommunityID: &ev.CommunityID, ChannelID: &ev.ChannelID, ActorID: &ev.AuthorID,
+			ObjectType: &objType, ObjectID: &ev.MessageID, ObjectSeq: &ev.Seq, ThreadID: ev.ThreadID,
+			ExpiresAt: &exp,
+		}
+		if preview != "" {
+			r.BodyPreview = &preview
+		}
+		rows = append(rows, r)
+	}
+	inserted, err := h.Store.Insert(ctx, rows, now)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Inserted: inserted}, nil
+}
+
+// filter applies, in this order: channel ACL (#64 VIEW_CHANNEL), blocks in
+// either direction (FR-005), then preferences (mute, in-app, mentions-only).
+func (h *Handler) filter(ctx context.Context, ev notification.MessageEvent, cands []notification.Candidate) ([]notification.Candidate, error) {
+	ids := make([]uuid.UUID, len(cands))
+	for i, c := range cands {
+		ids[i] = c.UserID
+	}
+	allowed, err := h.Community.CheckUsers(ctx, ev.ChannelID, ids, []string{"VIEW_CHANNEL"})
+	if err != nil {
+		return nil, err
+	}
+	visible := ids[:0:0]
+	for _, id := range ids {
+		if allowed[id] {
+			visible = append(visible, id)
+		}
+	}
+	if len(visible) == 0 {
+		return nil, nil
+	}
+	blocked, err := h.Blocks.Blocked(ctx, ev.AuthorID, visible)
+	if err != nil {
+		return nil, err
+	}
+	prefs, err := h.Prefs.ForRecipients(ctx, visible, &ev.CommunityID, &ev.ChannelID)
+	if err != nil {
+		return nil, err
+	}
+	now := h.now()
+	out := make([]notification.Candidate, 0, len(visible))
+	for _, c := range cands {
+		if !allowed[c.UserID] || blocked[c.UserID] {
+			continue
+		}
+		eff := preference.Resolve(prefs, c.UserID, ev.CommunityID, ev.ChannelID, now)
+		if !eff.AllowsActivity(c.Type == notification.TypeMention) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func (h *Handler) messageEdited(ctx context.Context, env Envelope) (Result, error) {
+	var p messagePayload
+	if err := json.Unmarshal(env.Payload, &p); err != nil {
+		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
+	}
+	id := optID(p.ID)
+	if id == nil {
+		return Result{}, fmt.Errorf("%w: message id", ErrPoison)
+	}
+	// No body = not VISIBLE any more (moderation): drop the stored preview.
+	var preview *string
+	if p.Body != nil {
+		if s := notification.Preview(*p.Body); s != "" {
+			preview = &s
+		}
+	}
+	n, err := h.Store.OnMessageChanged(ctx, *id, preview, false, h.now())
+	return Result{Updated: n}, err
+}
+
+func (h *Handler) messageDeleted(ctx context.Context, env Envelope) (Result, error) {
+	var p messagePayload
+	if err := json.Unmarshal(env.Payload, &p); err != nil {
+		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
+	}
+	id := optID(p.ID)
+	if id == nil {
+		return Result{}, fmt.Errorf("%w: message id", ErrPoison)
+	}
+	n, err := h.Store.OnMessageChanged(ctx, *id, nil, true, h.now())
+	return Result{Updated: n}, err
+}
+
+// system creates one SYSTEM row for the user named by recipientField. The
+// moderator is never recorded (plan §3: no moderator identity leak).
+func (h *Handler) system(ctx context.Context, env Envelope, recipientField, objectType string) (Result, error) {
+	var p map[string]any
+	if err := json.Unmarshal(env.Payload, &p); err != nil {
+		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
+	}
+	str := func(k string) string { s, _ := p[k].(string); return s }
+	recipient, community := optID(str(recipientField)), optID(str("community_id"))
+	if recipient == nil || community == nil {
+		return Result{}, fmt.Errorf("%w: %s ids", ErrPoison, env.EventType)
+	}
+	now := h.now()
+	exp := now.Add(RetentionTTL)
+	title := env.EventType // the client maps the event code to localized copy
+	inserted, err := h.Store.Insert(ctx, []ports.NewNotification{{
+		ID: uuid.Must(uuid.NewV7()), RecipientID: *recipient, SourceEventID: uuid.MustParse(env.EventID),
+		Type: notification.TypeSystem, CommunityID: community, ObjectType: &objectType, ObjectID: community,
+		Title: &title, ExpiresAt: &exp,
+	}}, now)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Inserted: inserted}, nil
+}

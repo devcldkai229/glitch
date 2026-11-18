@@ -1,0 +1,115 @@
+// Command worker runs the Notification background roles (D-N5):
+//
+//	worker --role=consumer   SQS glitch-local-notification → inbox rows (#11)
+//	worker --role=janitor    retention and auto-read (#13)
+//	worker --role=all        both (default; local development)
+//
+// Several consumers are safe: inserts are idempotent on
+// (recipient, source event, type) and pushes follow the insert.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"log"
+	"net/http"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/devcldkai229/glitch/services/notification/internal/adapters/inbound/sqsconsumer"
+	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/communityclient"
+	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/identityclient"
+	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/notification/internal/application/fanout"
+	"github.com/devcldkai229/glitch/services/notification/internal/application/janitor"
+	"github.com/devcldkai229/glitch/services/notification/internal/config"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const sweepEvery = time.Hour
+
+func main() {
+	role := flag.String("role", "all", "consumer | janitor | all")
+	flag.Parse()
+	if *role != "consumer" && *role != "janitor" && *role != "all" {
+		log.Fatalf("unknown --role=%q", *role)
+	}
+	cfg, err := config.Load(config.DefaultPort, false)
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("db: %v", err)
+	}
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		log.Fatalf("db ping: %v", err)
+	}
+	store := postgres.NewStore(pool)
+
+	var wg sync.WaitGroup
+	if *role != "janitor" {
+		consumer, err := sqsconsumer.New(sqsconsumer.Config{
+			Endpoint: cfg.SQSEndpoint, Region: cfg.SQSRegion, QueueURL: cfg.SQSQueueURL,
+			AccessKeyID: cfg.SQSAccessKeyID, SecretAccessKey: cfg.SQSSecretAccessKey,
+		})
+		if err != nil {
+			log.Fatalf("sqs: %v", err)
+		}
+		h := &fanout.Handler{
+			Store: store, Prefs: store,
+			Community: &communityclient.Client{BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey,
+				HTTP: &http.Client{Timeout: 2 * time.Second}},
+			Blocks: &identityclient.Blocks{BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
+				HTTP: &http.Client{Timeout: 2 * time.Second}},
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			log.Printf("notification consumer: polling %s", cfg.SQSQueueURL)
+			err := consumer.Run(ctx, func(ctx context.Context, body []byte) error {
+				env, err := fanout.Decode(body)
+				if err != nil {
+					return err // poison: redelivered until the DLQ takes it
+				}
+				res, err := h.Handle(ctx, env)
+				if err == nil && len(res.Inserted) > 0 {
+					log.Printf("notification consumer: %s %s → %d rows", env.EventType, env.EventID, len(res.Inserted))
+				}
+				return err
+			}, 15*time.Second)
+			if err != nil && !errors.Is(err, context.Canceled) {
+				log.Printf("notification consumer: %v", err)
+			}
+		}()
+	}
+	if *role != "consumer" {
+		j := &janitor.Janitor{Store: store}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				d, a, err := j.Sweep(ctx)
+				if err != nil && ctx.Err() == nil {
+					log.Printf("notification janitor: %v", err)
+				} else if d+a > 0 {
+					log.Printf("notification janitor: deleted=%d auto_read=%d", d, a)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(sweepEvery):
+				}
+			}
+		}()
+	}
+	log.Printf("notification worker started (role=%s)", *role)
+	wg.Wait()
+	log.Printf("notification worker stopped")
+}

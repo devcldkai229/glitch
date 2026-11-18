@@ -74,6 +74,14 @@ http:
       service: subscription
       middlewares: [glitch-deny-edge]
       priority: 200
+    # Notification has no internal routes today (fan-out arrives over SQS);
+    # the block keeps any future /internal path off the edge by default.
+    notification-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/notification/internal`)
+      entryPoints: [web]
+      service: notification
+      middlewares: [glitch-deny-edge]
+      priority: 200
     # Plan catalogue (#1) is public, like guest discovery.
     subscription-plans-get:
       rule: Host(`api.localhost`) && Method(`GET`) && Path(`/subscription/v1/plans`)

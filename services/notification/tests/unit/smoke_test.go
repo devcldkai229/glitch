@@ -1,6 +1,7 @@
 package unit_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/devcldkai229/glitch/services/notification/internal/config"
@@ -13,18 +14,23 @@ func TestDefaultPort(t *testing.T) {
 	}
 }
 
-func TestLoadUsesDefaultWhenPortUnset(t *testing.T) {
-	t.Setenv("PORT", "")
-	cfg := config.Load(config.DefaultPort)
-	if cfg.Port != config.DefaultPort {
-		t.Fatalf("Port = %q, want %q", cfg.Port, config.DefaultPort)
-	}
-}
-
-func TestLoadUsesEnvPort(t *testing.T) {
+func TestLoadPortAndRequiredEnv(t *testing.T) {
 	t.Setenv("PORT", "19099")
-	cfg := config.Load(config.DefaultPort)
-	if cfg.Port != "19099" {
-		t.Fatalf("Port = %q, want 19099", cfg.Port)
+	t.Setenv("DATABASE_URL", "postgres://x")
+	t.Setenv("COGNITO_ISSUER", "")
+	if _, err := config.Load(config.DefaultPort, true); err == nil {
+		t.Fatal("API config must require Cognito")
+	}
+	cfg, err := config.Load(config.DefaultPort, false)
+	if err != nil || cfg.Port != "19099" {
+		t.Fatalf("worker config: %+v %v", cfg, err)
+	}
+	t.Setenv("COMMUNITY_INTERNAL_API_KEY", "<generate-locally>")
+	if _, err := config.Load(config.DefaultPort, false); err == nil {
+		t.Fatal("placeholder internal key must be refused")
+	}
+	t.Setenv("COMMUNITY_INTERNAL_API_KEY", strings.Repeat("k", 31))
+	if _, err := config.Load(config.DefaultPort, false); err == nil {
+		t.Fatal("short internal key must be refused")
 	}
 }
