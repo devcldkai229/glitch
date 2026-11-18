@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/checkblocks"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/createblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
@@ -635,6 +636,7 @@ func writeAppError(w http.ResponseWriter, err error) {
 		errors.Is(err, listsessions.ErrInvalidInput),
 		errors.Is(err, requestdeletion.ErrInvalidInput),
 		errors.Is(err, resolvebatch.ErrInvalidInput),
+		errors.Is(err, checkblocks.ErrInvalidInput),
 		errors.Is(err, resolvebyoidc.ErrInvalidInput),
 		errors.Is(err, getuserstatus.ErrInvalidInput),
 		errors.Is(err, unblock.ErrInvalidInput):

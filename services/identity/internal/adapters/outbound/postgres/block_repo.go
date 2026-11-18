@@ -206,3 +206,39 @@ func insertBlockOutbox(tx *gorm.DB, eventType string, event *ports.BlockEventPay
 	}
 	return nil
 }
+
+// BlockRelations returns, among others, who has an active block on actor
+// (blockedBy: blocker ∈ others, blocked = actor) and whom actor has an active
+// block on (blocking: blocker = actor, blocked ∈ others). Both probes use
+// uq_user_blocks (blocker_user_id, blocked_user_id): N probes for blockedBy,
+// one prefix range for blocking. No new index (notification plan §4.1).
+func (r *BlockRepo) BlockRelations(ctx context.Context, actor uuid.UUID, others []uuid.UUID) (blockedBy, blocking []uuid.UUID, err error) {
+	if len(others) == 0 {
+		return nil, nil, nil
+	}
+	rows, err := r.db.Pool.Query(ctx, `
+		SELECT blocker_user_id, false FROM identity.user_blocks
+		 WHERE blocker_user_id = ANY($2) AND blocked_user_id = $1
+		   AND (expires_at IS NULL OR expires_at > now())
+		UNION ALL
+		SELECT blocked_user_id, true FROM identity.user_blocks
+		 WHERE blocker_user_id = $1 AND blocked_user_id = ANY($2)
+		   AND (expires_at IS NULL OR expires_at > now())`, actor, others)
+	if err != nil {
+		return nil, nil, fmt.Errorf("postgres: block relations: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var byActor bool
+		if err := rows.Scan(&id, &byActor); err != nil {
+			return nil, nil, fmt.Errorf("postgres: block relations scan: %w", err)
+		}
+		if byActor {
+			blocking = append(blocking, id)
+		} else {
+			blockedBy = append(blockedBy, id)
+		}
+	}
+	return blockedBy, blocking, rows.Err()
+}

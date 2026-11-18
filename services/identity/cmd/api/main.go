@@ -16,6 +16,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/resendmail"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/s3store"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/checkblocks"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/createblock"
@@ -170,6 +171,7 @@ func main() {
 		ListSessions:       listSessionsH,
 		RequestDeletion:    requestDeletionH,
 		ResolveBatch:       resolveBatchH,
+		CheckBlocks:        &checkblocks.Handler{Blocks: blockRepo},
 		ResolveByOIDC:      resolveByOIDCH,
 		GetUserStatus:      getUserStatusH,
 		ListTopics:         listTopicsH,
