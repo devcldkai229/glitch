@@ -22,6 +22,10 @@ var (
 	ErrQuotaExceeded = errors.New("subscription: quota exceeded")
 	// ErrReservationState means the reservation is no longer RESERVED.
 	ErrReservationState = errors.New("subscription: reservation not reserved")
+	// ErrTrialUsed means a TRIALING subscribe found an earlier subscription.
+	ErrTrialUsed = errors.New("subscription: trial already used")
+	// ErrIdempotencyMismatch means a key was reused for a different request.
+	ErrIdempotencyMismatch = errors.New("subscription: idempotency key reused")
 )
 
 // UserResolver maps Cognito (issuer, subject) to an Identity user id.

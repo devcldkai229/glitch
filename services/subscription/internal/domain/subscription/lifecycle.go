@@ -16,6 +16,13 @@ const (
 	InvoiceDue = 3 * 24 * time.Hour
 )
 
+// EntitlementDeadline is the latest instant snapshots of a period ending at
+// periodEnd may stay valid: the period, dunning and grace. Snapshots carry it
+// so entitlements lapse on time even when the lifecycle worker is down.
+func EntitlementDeadline(periodEnd time.Time) time.Time {
+	return periodEnd.Add(DunningPeriod + GracePeriod)
+}
+
 // ErrNoChange means the state does not need (or allow) a transition now.
 var ErrNoChange = errors.New("subscription: no transition due")
 
@@ -72,8 +79,13 @@ func Due(s Subscription, monthly, hasOpenInvoice bool, now time.Time) (Step, err
 		}
 		start := *s.TrialEnd
 		end := PeriodEnd(start, monthly)
-		return Step{To: StatusActive, Cause: TransitionCauseTrialEnd, NewPeriodStart: &start,
-			IssueInvoice: true, NextTransitionAt: ptr(end)}, nil
+		step := Step{To: StatusActive, Cause: TransitionCauseTrialEnd, NewPeriodStart: &start,
+			IssueInvoice: true, NextTransitionAt: ptr(end)}
+		if s.ScheduledPlanVersionID != nil {
+			// Downgraded during the trial: the first billed period is the lower plan.
+			step.ApplyScheduledPlan = true
+		}
+		return step, nil
 	case StatusActive:
 		if now.Before(s.CurrentPeriodEnd) {
 			return Step{}, ErrNoChange

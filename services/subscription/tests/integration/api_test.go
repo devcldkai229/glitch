@@ -357,8 +357,10 @@ func TestUpgradeProratedAndDowngradeScheduled(t *testing.T) {
 	if err != nil || st.Sub.CancelAtPeriodEnd {
 		t.Fatalf("resume: %v", err)
 	}
-	if n := e.count(`SELECT count(*) FROM subscription.entitlement_snapshots WHERE subscriber_id=$1 AND expires_at IS NOT NULL`, e.community); n != 0 {
-		t.Fatal("resume must lift snapshot expiry")
+	// Resume moves the expiry from the period end to the dunning+grace deadline.
+	if n := e.count(`SELECT count(*) FROM subscription.entitlement_snapshots WHERE subscriber_id=$1
+		AND (expires_at IS NULL OR expires_at <= $2)`, e.community, st.Sub.CurrentPeriodEnd); n != 0 {
+		t.Fatal("resume must push snapshot expiry past the period end")
 	}
 	// Trial ends → ACTIVE + invoice; pay it.
 	e.clock.Advance(15 * 24 * time.Hour)

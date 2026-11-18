@@ -49,7 +49,7 @@ type MultiPublisher struct {
 
 // Publish implements Publisher.
 func (m *MultiPublisher) Publish(ctx context.Context, redisChannel string, env Envelope) error {
-	if m.Redis != nil {
+	if m.Redis != nil && redisChannel != "" { // "" = durable-only event
 		if err := m.Redis.Publish(ctx, redisChannel, env); err != nil {
 			return err
 		}

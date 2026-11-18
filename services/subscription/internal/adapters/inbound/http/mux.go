@@ -44,7 +44,10 @@ func NewMux(d Deps) http.Handler {
 	mux.Handle("GET /v1/invoices", authMW(http.HandlerFunc(handleInvoices(d.Billing))))
 	mux.Handle("GET /v1/invoices/{id}", authMW(http.HandlerFunc(handleInvoice(d.Billing))))
 	mux.Handle("GET /v1/usage", authMW(http.HandlerFunc(handleUsage(d.Billing))))
-	mux.Handle("POST /v1/dev/payment-simulator/invoices/{id}", authMW(http.HandlerFunc(handlePaymentSim(d.Payments))))
+	if d.Payments != nil && d.Payments.Enabled {
+		// #12 exists only when SUBSCRIPTION_SIMULATOR=enabled; otherwise the route is absent (404).
+		mux.Handle("POST /v1/dev/payment-simulator/invoices/{id}", authMW(http.HandlerFunc(handlePaymentSim(d.Payments))))
+	}
 
 	entMW := RequireInternalKey(d.EntitlementsKey)
 	quotaMW := RequireInternalKey(d.QuotaKey)

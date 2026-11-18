@@ -37,19 +37,29 @@ func FromStep(st ports.SubState, step subscription.Step, now time.Time) ports.Su
 		ch.ClearScheduled = true
 		ch.Snapshot = ports.SnapshotRebuild
 	}
-	if step.NewPeriodStart != nil {
-		start := *step.NewPeriodStart
-		end := subscription.PeriodEnd(start, plan.Monthly())
-		ch.PeriodStart, ch.PeriodEnd = &start, &end
-		if step.IssueInvoice && plan.PriceMinor > 0 {
-			ch.IssueInvoice = PlanInvoice(plan, start, end)
-		}
-	}
+	periodEnd := st.Sub.CurrentPeriodEnd
 	if step.NextTransitionAt != nil {
 		ch.NextTransitionAt = step.NextTransitionAt
 	} else {
 		ch.ClearNextTransition = true
 	}
+	if step.NewPeriodStart != nil {
+		start := *step.NewPeriodStart
+		end := subscription.PeriodEnd(start, plan.Monthly())
+		ch.PeriodStart, ch.PeriodEnd = &start, &end
+		periodEnd = end
+		if step.IssueInvoice && plan.PriceMinor > 0 {
+			ch.IssueInvoice = PlanInvoice(plan, start, end)
+		}
+		if step.To == subscription.StatusActive && ch.NextTransitionAt != nil {
+			// The domain computed the end with the old plan's billing period;
+			// the period actually billed is the (possibly scheduled) plan's.
+			ch.NextTransitionAt = &end
+		}
+		// Every new period re-issues snapshots with a fresh deadline.
+		ch.Snapshot = ports.SnapshotRebuild
+	}
+	deadline := subscription.EntitlementDeadline(periodEnd)
 	switch {
 	case step.EndsEntitlements:
 		ch.Snapshot = ports.SnapshotClear
@@ -62,9 +72,24 @@ func FromStep(st ports.SubState, step subscription.Step, now time.Time) ports.Su
 		ch.GraceUntil = step.GraceUntil
 		ch.Snapshot = ports.SnapshotRebuild
 		ch.SnapshotExpiresAt = step.GraceUntil
-	case step.To == subscription.StatusActive && st.Sub.Status == subscription.StatusGrace:
-		ch.ClearGrace = true
+	case step.To == subscription.StatusActive &&
+		(st.Sub.Status == subscription.StatusGrace || st.Sub.Status == subscription.StatusPastDue):
+		ch.ClearGrace = st.Sub.Status == subscription.StatusGrace
 		ch.Snapshot = ports.SnapshotRebuild // lift the grace expiry
+		ch.SnapshotExpiresAt = &deadline
+	case ch.Snapshot == ports.SnapshotRebuild:
+		ch.SnapshotExpiresAt = &deadline
 	}
 	return ch
+}
+
+// Deadline is the snapshot expiry of an unchanged subscription: its period
+// end when it cancels then, otherwise period end + dunning + grace.
+func Deadline(s subscription.Subscription) *time.Time {
+	if s.CancelAtPeriodEnd {
+		end := s.CurrentPeriodEnd
+		return &end
+	}
+	d := subscription.EntitlementDeadline(s.CurrentPeriodEnd)
+	return &d
 }

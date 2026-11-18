@@ -38,7 +38,7 @@ func main() {
 	store := postgres.NewStore(db.Pool)
 	users := &identityclient.Resolver{
 		BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
-		Client: &http.Client{Timeout: 5 * time.Second}, TTL: 60 * time.Second,
+		Client: &http.Client{Timeout: 5 * time.Second}, TTL: 10 * time.Second, // short: a suspended account must stop paying/using quickly
 	}
 	community := &communityclient.Client{
 		BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey, HTTP: &http.Client{Timeout: 5 * time.Second},
@@ -70,7 +70,8 @@ func main() {
 		EntitlementsKey: cfg.EntitlementsKey,
 		QuotaKey:        cfg.QuotaKey,
 	})
-	srv := &http.Server{Addr: ":" + cfg.Port, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: ":" + cfg.Port, Handler: mux, ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
 
 	go func() {
 		log.Printf("subscription listening on %s", srv.Addr)

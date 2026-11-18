@@ -41,6 +41,12 @@ func mapStoreErr(err error) error {
 		return apperrors.ErrVersion
 	case errors.Is(err, ports.ErrCurrentExists):
 		return apperrors.ErrAlreadyCurrent
+	case errors.Is(err, ports.ErrIdempotencyMismatch):
+		return apperrors.ErrIdempotencyMismatch
+	case errors.Is(err, ports.ErrTrialUsed):
+		// HasHistory raced a concurrent subscribe; the client retries and gets
+		// the paid (no-trial) path.
+		return apperrors.ErrConflict
 	}
 	return err
 }
@@ -84,14 +90,18 @@ func (h *Handler) Subscribe(ctx context.Context, in SubscribeInput) (ports.SubSt
 	}
 	now := h.now()
 	ch := ports.SubChange{Cause: subscription.TransitionCauseSubscribe, EventID: in.IdempotencyKey,
-		ActorUserID: &actor, Snapshot: ports.SnapshotRebuild, Now: now}
+		ActorUserID: &actor, Now: now}
 	if plan.TrialDays != nil && *plan.TrialDays > 0 && !hadOne {
 		end := now.AddDate(0, 0, *plan.TrialDays)
 		ch.Status, ch.PeriodStart, ch.PeriodEnd, ch.TrialEnd, ch.NextTransitionAt = subscription.StatusTrialing, &now, &end, &end, &end
+		deadline := subscription.EntitlementDeadline(end)
+		ch.Snapshot, ch.SnapshotExpiresAt = ports.SnapshotRebuild, &deadline
 	} else {
 		end := subscription.PeriodEnd(now, plan.Monthly())
 		ch.Status, ch.PeriodStart, ch.PeriodEnd, ch.NextTransitionAt = subscription.StatusActive, &now, &end, &end
 		ch.IssueInvoice = transition.PlanInvoice(plan, now, end)
+		// No trial: entitlements start when the first invoice is paid (#12).
+		ch.Snapshot = ports.SnapshotKeep
 	}
 	st, created, err := h.Store.Subscribe(ctx, ports.SubscribeInput{
 		SubscriptionID: uuid.Must(uuid.NewV7()), IdempotencyKey: in.IdempotencyKey,
@@ -100,7 +110,8 @@ func (h *Handler) Subscribe(ctx context.Context, in SubscribeInput) (ports.SubSt
 	if err != nil {
 		return ports.SubState{}, false, mapStoreErr(err)
 	}
-	if !created && (string(st.Sub.SubscriberType) != in.SubscriberType || st.Sub.SubscriberID != in.SubscriberID) {
+	if !created && (string(st.Sub.SubscriberType) != in.SubscriberType || st.Sub.SubscriberID != in.SubscriberID ||
+		st.Plan.Code != in.PlanCode) {
 		return ports.SubState{}, false, apperrors.ErrIdempotencyMismatch
 	}
 	return st, created, nil
@@ -194,9 +205,7 @@ func (h *Handler) ChangePlan(ctx context.Context, in ChangePlanInput) (ports.Sub
 			}
 			ch.Cause, ch.PlanVersionID, ch.ClearScheduled = subscription.TransitionCauseUpgrade, &target.VersionID, true
 			ch.Snapshot = ports.SnapshotRebuild
-			if s.CancelAtPeriodEnd {
-				ch.SnapshotExpiresAt = &s.CurrentPeriodEnd
-			}
+			ch.SnapshotExpiresAt = transition.Deadline(s)
 			if s.Status == subscription.StatusActive {
 				if amount := subscription.Prorate(st.Plan.PriceMinor, target.PriceMinor, s.CurrentPeriodStart, s.CurrentPeriodEnd, now); amount > 0 {
 					ch.IssueInvoice = &ports.InvoiceDraft{
@@ -264,8 +273,12 @@ func (h *Handler) Resume(ctx context.Context, in CommandInput) (ports.SubState, 
 		if !s.CancelAtPeriodEnd {
 			return ports.SubChange{}, subscription.ErrNoChange
 		}
+		if !now.Before(s.CurrentPeriodEnd) {
+			return ports.SubChange{}, apperrors.ErrConflict // already ended; the worker cancels it
+		}
 		no := false
+		s.CancelAtPeriodEnd = false
 		return ports.SubChange{Status: s.Status, Cause: subscription.TransitionCauseResume, CancelAtPeriodEnd: &no,
-			Snapshot: ports.SnapshotRebuild}, nil
+			Snapshot: ports.SnapshotRebuild, SnapshotExpiresAt: transition.Deadline(s)}, nil
 	})
 }

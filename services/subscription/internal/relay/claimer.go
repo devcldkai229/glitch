@@ -103,7 +103,8 @@ func (c *Claimer) CleanupPublished(ctx context.Context, olderThan time.Duration,
 		DELETE FROM subscription.outbox_events
 		 WHERE event_id IN (
 		   SELECT event_id FROM subscription.outbox_events
-		    WHERE published_at IS NOT NULL AND published_at < now() - make_interval(secs => $1)
+		    WHERE created_at < now() - make_interval(secs => $1)
+			  AND published_at IS NOT NULL AND published_at < now() - make_interval(secs => $1)
 		    LIMIT $2
 		 )`, secs, batch)
 	if err != nil {

@@ -82,8 +82,11 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 			step, err := subscription.PaymentSucceeded(st.Sub, st.Plan.Monthly(), now)
 			if errors.Is(err, subscription.ErrNoChange) {
 				// Paid on time: the invoice is settled, the state is unchanged.
+				// The first paid invoice is what grants a new subscription's
+				// entitlements (Subscribe keeps FREE until then).
 				return ports.SubChange{Status: st.Sub.Status, Cause: subscription.TransitionCausePayment,
-					EventID: uuid.Must(uuid.NewV7()), PayOpenInvoice: true, Now: now}, nil
+					EventID: uuid.Must(uuid.NewV7()), PayOpenInvoice: true, Now: now,
+					Snapshot: ports.SnapshotRebuild, SnapshotExpiresAt: transition.Deadline(st.Sub)}, nil
 			}
 			if err != nil {
 				return ports.SubChange{}, err
@@ -92,10 +95,14 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 			ch.PayOpenInvoice = true
 			return ch, nil
 		})
-	if errors.Is(err, ports.ErrNotFound) {
+	switch {
+	case errors.Is(err, ports.ErrNotFound):
 		return Result{}, apperrors.ErrNotFound
-	}
-	if err != nil {
+	case errors.Is(err, ports.ErrIdempotencyMismatch):
+		return Result{}, apperrors.ErrIdempotencyMismatch
+	case errors.Is(err, ports.ErrVersion):
+		return Result{}, apperrors.ErrVersion
+	case err != nil:
 		return Result{}, err
 	}
 	return Result{Invoice: inv, State: st, Duplicate: dup}, nil

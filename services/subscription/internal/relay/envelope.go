@@ -56,6 +56,11 @@ func BuildEnvelope(e Event) (Envelope, string, error) {
 		target.UserID = meta.OwnerUserID
 	}
 	channel, ok := RedisChannelFor(target)
+	if e.EventType == "subscription.changed" && meta.CommunityID != "" {
+		// Billing state of a community is for MANAGE_COMMUNITY readers (REST #3),
+		// not every member on rt:comm: SNS only, no realtime channel.
+		channel, ok = "", true
+	}
 	if !ok {
 		return Envelope{}, "", fmt.Errorf("no routing target in payload for %s", e.EventType)
 	}

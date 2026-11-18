@@ -226,9 +226,17 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (ports.SubState, error) {
 	return loadState(ctx, s.pool, sub)
 }
 
-func isUnique(err error) bool {
+func isUniqueOn(err error, constraints ...string) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		return false
+	}
+	for _, c := range constraints {
+		if pgErr.ConstraintName == c {
+			return true
+		}
+	}
+	return false
 }
 
 func isFK(err error) bool {
@@ -255,6 +263,26 @@ func (s *Store) Subscribe(ctx context.Context, in ports.SubscribeInput) (ports.S
 	ch := in.Change
 	var out ports.SubState
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Serializes subscribes of one subscriber, so the trial check below
+		// cannot race a concurrent subscribe+cancel (released at COMMIT).
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('subscription:' || $1 || ':' || $2::text, 0))`,
+			in.SubscriberType, in.SubscriberID); err != nil {
+			return err
+		}
+		if ch.Status == subscription.StatusTrialing {
+			var had, current bool
+			if err := tx.QueryRow(ctx, `SELECT count(*) > 0, count(*) FILTER (WHERE status IN ('TRIALING','ACTIVE','PAST_DUE','GRACE')) > 0
+				FROM subscription.subscriptions WHERE subscriber_type = $1 AND subscriber_id = $2`,
+				in.SubscriberType, in.SubscriberID).Scan(&had, &current); err != nil {
+				return err
+			}
+			if current {
+				return ports.ErrCurrentExists // resolved below: replay of this key, or another current one
+			}
+			if had {
+				return ports.ErrTrialUsed
+			}
+		}
 		sub, err := scanSub(tx.QueryRow(ctx, `
 			INSERT INTO subscription.subscriptions (id, subscriber_type, subscriber_id, plan_version_id, status,
 			    started_at, current_period_start, current_period_end, trial_end, billing_epoch,
@@ -273,7 +301,7 @@ func (s *Store) Subscribe(ctx context.Context, in ports.SubscribeInput) (ports.S
 		out = st
 		return nil
 	})
-	if isUnique(err) {
+	if errors.Is(err, ports.ErrCurrentExists) || isUniqueOn(err, "uq_subscriptions_current", "uq_subscription_transitions_event_id") {
 		// Either a concurrent request with the same key won, or the subscriber
 		// already has a different current subscription.
 		if sub, e2 := subscriptionByEventID(ctx, s.pool, in.IdempotencyKey); e2 == nil {
@@ -333,21 +361,32 @@ func (s *Store) PaymentEvent(ctx context.Context, invoiceID, eventKey uuid.UUID,
 			}
 			return err
 		}
+		// Lock order: subscription first, before anything touches the invoice:
+		// the event INSERT below takes KEY SHARE on the invoice (FK check), so
+		// locking the subscription after it would deadlock two concurrent events.
+		sub, err := scanSub(tx.QueryRow(ctx, `SELECT `+subCols+` FROM subscription.subscriptions WHERE id = $1 FOR UPDATE`, subID))
+		if err != nil {
+			return err
+		}
 		var recorded uuid.UUID
-		err := tx.QueryRow(ctx, `
+		err = tx.QueryRow(ctx, `
 			INSERT INTO subscription.payment_simulator_events (id, invoice_id, event_key, simulated_status, simulated_at)
 			VALUES ($1, $2, $3, $4, $5)
 			ON CONFLICT (event_key) DO NOTHING RETURNING id`,
 			uuid.Must(uuid.NewV7()), invoiceID, eventKey, outcome, now).Scan(&recorded)
 		if errors.Is(err, pgx.ErrNoRows) {
+			var prevInvoice uuid.UUID
+			var prevOutcome string
+			if err := tx.QueryRow(ctx, `SELECT invoice_id, simulated_status FROM subscription.payment_simulator_events
+				WHERE event_key = $1`, eventKey).Scan(&prevInvoice, &prevOutcome); err != nil {
+				return err
+			}
+			if prevInvoice != invoiceID || prevOutcome != outcome {
+				return ports.ErrIdempotencyMismatch
+			}
 			duplicate = true
 			return nil
 		}
-		if err != nil {
-			return err
-		}
-		// Lock order: subscription, then invoice (same as Mutate → applyChange).
-		sub, err := scanSub(tx.QueryRow(ctx, `SELECT `+subCols+` FROM subscription.subscriptions WHERE id = $1 FOR UPDATE`, subID))
 		if err != nil {
 			return err
 		}
@@ -440,14 +479,22 @@ func sideEffects(ctx context.Context, tx pgx.Tx, before, after *ports.SubState, 
 	if open := after.OpenInvoice; open != nil {
 		switch {
 		case ch.PayOpenInvoice:
-			if _, err := tx.Exec(ctx, `UPDATE subscription.invoices SET status = 'PAID', paid_at = $2,
-				version = version + 1, updated_at = $2 WHERE id = $1 AND status = 'ISSUED'`, open.ID, ch.Now); err != nil {
+			tag, err := tx.Exec(ctx, `UPDATE subscription.invoices SET status = 'PAID', paid_at = $2,
+				version = version + 1, updated_at = $2 WHERE id = $1 AND status = 'ISSUED'`, open.ID, ch.Now)
+			if err != nil {
 				return err
 			}
+			if tag.RowsAffected() != 1 {
+				return ports.ErrVersion
+			}
 		case ch.VoidOpenInvoice:
-			if _, err := tx.Exec(ctx, `UPDATE subscription.invoices SET status = 'VOID',
-				version = version + 1, updated_at = $2 WHERE id = $1 AND status = 'ISSUED'`, open.ID, ch.Now); err != nil {
+			tag, err := tx.Exec(ctx, `UPDATE subscription.invoices SET status = 'VOID',
+				version = version + 1, updated_at = $2 WHERE id = $1 AND status = 'ISSUED'`, open.ID, ch.Now)
+			if err != nil {
 				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return ports.ErrVersion
 			}
 		}
 	}
@@ -500,10 +547,11 @@ func insertInvoice(ctx context.Context, tx pgx.Tx, sub subscription.Subscription
 		INSERT INTO subscription.invoices (id, subscriber_type, subscriber_id, subscription_id, invoice_number,
 		    status, period_start, period_end, subtotal_minor, tax_minor, total_minor, currency,
 		    issued_at, due_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4,
-		        'INV-' || to_char($8::timestamptz AT TIME ZONE 'UTC', 'YYYYMM') || '-' ||
-		            lpad(nextval('subscription.invoice_number_seq')::text, 7, '0'),
-		        'ISSUED', $5, $6, $7, 0, $7, $9, $8, $10, $8, $8)
+		SELECT $1, $2, $3, $4,
+		       'INV-' || to_char($8::timestamptz AT TIME ZONE 'UTC', 'YYYYMM') || '-' ||
+		           lpad(n.v::text, greatest(7, length(n.v::text)), '0'),
+		       'ISSUED', $5, $6, $7, 0, $7, $9, $8, $10, $8, $8
+		FROM (SELECT nextval('subscription.invoice_number_seq') AS v) n
 		RETURNING `+invoiceCols,
 		uuid.Must(uuid.NewV7()), string(sub.SubscriberType), sub.SubscriberID, sub.ID,
 		d.PeriodStart, d.PeriodEnd, subtotal, now, d.Currency, now.Add(subscription.InvoiceDue)))
