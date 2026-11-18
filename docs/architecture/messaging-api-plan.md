@@ -1,9 +1,9 @@
 # GLITCH — Messaging Service API Plan (query-first, index-driven)
 
-> **Status:** PROPOSED · 2026-11-02 · Owner review required
+> **Status:** IMPLEMENTED (M1 + M2 + M3) · cập nhật 2026-11-18 · đề xuất gốc 2026-11-02
 > **Scope:** `services/messaging` (:8083, edge `api.localhost/messaging`). Durable messages, history, threads, reactions, pins, attachments, read cursors.
 > **Evidence:** `services/messaging/migrations/00002–00006` (DDL thật), GLITCH_03 §03 Messaging + §5/§6/§8, GLITCH_02 FR-018, FR-021…FR-034, FR-047…FR-049, NFR-03/04/06, F-001…F-003, F-017…F-020, GL-ADR-009/010.
-> **Trạng thái code (VERIFIED `963cdfd`):** PARTIAL. Có schema, domain (message, thread, sequence, readcursor, asset, retention) và GORM models. HTTP mới có `/health/live`, chưa có use case nào. `cmd/outbox-relay/` đang rỗng.
+> **Trạng thái code (VERIFIED 2026-11-18, branch `feat/messaging-m3-internal`):** toàn bộ catalog §3 #1–#28 IMPLEMENTED, cộng route internal tạo retention job. 10 migration. Binary: `cmd/api`, `cmd/outbox-relay` (Redis + SNS LocalStack), `cmd/asset-scanner` (stub scan + janitor purge), `cmd/retention-worker`. Chi tiết M3 ở §5.7. Phần còn mở: §6 (D-M1) và §8 (EXPLAIN ở quy mô 10M).
 > **Phụ thuộc bắt buộc:** [event-backbone-plan.md](event-backbone-plan.md) §3 (Community internal authz) và §2 (relay).
 
 ---
@@ -53,8 +53,8 @@
 
 ```sql
 -- +goose Up
--- MX-1 redundant with PK
-ALTER TABLE messaging.messages DROP CONSTRAINT uq_messages_id;
+-- MX-1 redundant with PK — NOT applied: child FKs reference uq_messages_id
+-- (see the comment in 00007). Kept until an FK retarget migration.
 
 -- MX-2 read_cursors: không có access pattern; cho phép HOT update
 DROP INDEX messaging.idx_read_cursors_channel_last_read;
@@ -144,7 +144,7 @@ Perm = bit của Community (`bits.go`).
 | 9 | `PUT /v1/channels/{cid}/messages/{mid}/reactions/{emoji}/@me` | Thêm reaction, idempotent (FR-029) | ADD_REACTIONS | §5.5 | M1 |
 | 10 | `DELETE …/reactions/{emoji}/@me` | Bỏ reaction | VIEW_CHANNEL | §5.5 | M1 |
 | 11 | `GET …/reactions/{emoji}?cursor=` | Ai đã react | READ_HISTORY | MX-3, index-only theo `user_id` | M2 — IMPLEMENTED |
-| 12 | `DELETE …/reactions/{emoji}` | Mod xoá toàn bộ reaction của 1 emoji | MANAGE_MESSAGES | `UNIQUE(message_id,…)` prefix | M3 |
+| 12 | `DELETE …/reactions/{emoji}` | Mod xoá toàn bộ reaction của 1 emoji | MANAGE_MESSAGES | MX-3 `idx_message_reactions_reactors` | M3 — IMPLEMENTED |
 
 ### 3.3 Threads (FR-018, FR-027)
 
@@ -181,11 +181,14 @@ Perm = bit của Community (`bits.go`).
 
 ### 3.7 Internal (không qua public router)
 
+Tất cả nằm sau `X-Glitch-Internal-Key` (`MESSAGING_INTERNAL_API_KEY`; chưa cấu hình → 503). Traefik chặn `/messaging/internal/*` bằng router `messaging-internal-block` (403).
+
 | # | Route | Consumer | Mục đích |
 |---|---|---|---|
-| 26 | `POST /internal/v1/channels/last-seq` `{channel_ids}` | BFF Home (Community Activity) | Channel nào có hoạt động mới (`channel_sequences.updated_at_source`) |
-| 27 | `POST /internal/v1/messages/batch-get` `{ids}` | Notification (click-through), Search | DTO message, Messaging không tự kiểm ACL, caller phải recheck |
-| 28 | `POST /internal/v1/users/{uid}/content-deletion` | Identity deletion workflow | Ẩn hoặc xoá message của user, xử lý theo batch bằng `idx_messages_author_created` |
+| 26 | `POST /internal/v1/channels/last-seq` `{channel_ids:[≤500]}` | BFF Home (Community Activity) | Channel nào có hoạt động mới (`channel_sequences.updated_at_source`). IMPLEMENTED |
+| 27 | `POST /internal/v1/messages/batch-get` `{ids:[≤100]}` | Notification (click-through), Search | DTO message theo thứ tự request, kèm `moderation_state` chưa che; Messaging không tự kiểm ACL, caller phải recheck. IMPLEMENTED |
+| 28 | `POST /internal/v1/users/{uid}/content-deletion` `{cursor?, limit≤500}` | Identity deletion workflow | Tombstone message của user theo batch keyset trên `idx_messages_author_created`, trả `{tombstoned, done, next_cursor}`. IMPLEMENTED |
+| 29 | `POST /internal/v1/channels/{cid}/retention-jobs` `{community_id, cutoff_at}` | Community (chính sách retention), công cụ vận hành | Tạo hoặc siết job retention của channel; `cmd/retention-worker` xử lý. IMPLEMENTED (bổ sung ở M3) |
 
 ---
 
@@ -383,15 +386,36 @@ SELECT channel_id, last_read_seq FROM messaging.read_cursors WHERE user_id = $ui
 
 ---
 
+### 5.7 M3 as built (IMPLEMENTED 2026-11-18)
+
+- **Tombstone = 2 statement trong 1 transaction** cho mọi đường xoá (#7 user/mod, #28 account deletion, retention):
+  1. Khoá `FOR NO KEY UPDATE`, để FK check của reply/reaction/pin (chỉ cần `KEY SHARE`) không bị chặn. Statement này xoá body, đưa asset sang `PURGE_PENDING`, phát mỗi message một event `message.deleted` (payload thống nhất: `community_id`, `reason`), gọi `pg_notify`. Event id do app sinh (UUIDv7) và được ghép theo ordinality.
+  2. `TombstoneCleanupSQL` chạy với snapshot mới: xoá body trong `message_revisions`, gỡ pin, xoá `body` khỏi các event outbox chưa publish. Phải tách statement vì revision hoặc pin do transaction song song commit trong lúc statement 1 chờ khoá sẽ không nằm trong snapshot của statement 1 (READ COMMITTED). Có integration test cho race edit↔delete.
+  - Thứ tự khoá luôn theo `(channel_id, channel_seq)`, nên #28 và retention không deadlock nhau. 40P01/40001 được retry cả transaction (tối đa 3 lần).
+- **#28 content deletion:** batch keyset `(created_at, id) DESC` trên `idx_messages_author_created`, xoá luôn `read_cursors` của user. Gọi lại sau khi mất response là idempotent: không tombstone thêm, không phát event. Reaction giữ `user_id`, vì không chứa nội dung và Identity hiển thị tài khoản là "đã xoá"; thêm index `(user_id)` cho mỗi reaction chỉ phục vụ một thao tác hiếm, nên không làm.
+- **Retention:** `message_retention_jobs` có lease (`lease_owner`, `lease_until`), mỗi channel tối đa một job mở (`uq_message_retention_jobs_open_channel`). Mỗi window là một statement trên `uq_messages_channel_seq`, khoá theo seq, dừng tại message đầu tiên có `created_at >= cutoff`, và kiểm tra lại `status` trên dòng đã khoá nên không tombstone lại message đã bị xoá. Nếu đồng hồ giữa các instance lệch, job dừng sớm và giữ lại nhiều hơn.
+  - **Policy mới nhất thắng:** enqueue lại sẽ thay cutoff, nên nới policy (7 → 90 ngày) là dừng xoá ngay.
+  - Job mới bắt đầu từ cursor của job DONE gần nhất (`idx_message_retention_jobs_done_channel`), không quét lại từ seq 0.
+  - Guard tenant nằm ngay trong SQL: không tạo hoặc sửa job nếu `channel_sequences.community_id` hay job đang mở thuộc community khác, tức là không ghi gì rồi mới trả 404.
+  - `MinAge` là 1 giờ.
+- **D-M5 đã chốt:** retention **tombstone**, không hard delete, nên các FK tự tham chiếu `fk_messages_reply_to`/`fk_messages_thread_root` vẫn hợp lệ và không cần quét toàn bảng.
+- **Purge object S3:** `cmd/asset-scanner` chạy thêm janitor. Nó claim asset `PURGE_PENDING` có `purge_after` đã đến hạn (`idx_uploaded_assets_purge_pending`), đẩy `purge_after` lên làm lease, gọi `DeleteObject` ngoài transaction (idempotent), rồi đánh dấu `PURGED`. `purge_after` dùng đồng hồ DB.
+- **#12:** một statement (reaction → count, cùng thứ tự lock với add/remove). Count bị trừ đúng số reaction đã gỡ, không đặt cứng về 0, nên một add commit trong lúc clear chờ khoá vẫn giữ được +1 (có test race). Event `reaction.changed {op:"clear"}` mang count thật. Clear lần hai là no-op.
+- **Key internal tách theo caller:** `MESSAGING_INTERNAL_API_KEY` chỉ cho đọc (#26/#27, dùng bởi BFF và Notification). `MESSAGING_CONTENT_DELETION_KEY` chỉ cho #28 (Identity). `MESSAGING_RETENTION_KEY` chỉ cho retention (Community). Key phải ≥ 32 ký tự, không được là placeholder, và ba key phải khác nhau, nếu không service fail-fast khi khởi động. Nhờ vậy BFF bị lộ key cũng không xoá được nội dung.
+- **Moderation (§5.2):** DTO có `moderation_state` và `redacted`. Cùng quy tắc được áp cho file đính kèm (#25 trả 404 cho người không phải tác giả/mod) và cho event (`message.edited` không mang body khi message không VISIBLE). Message không `VISIBLE` bị che body và attachment với người không phải tác giả. `MANAGE_MESSAGES` chỉ được hỏi khi trang thật sự có message như vậy (1 lần gọi Community có cache cho mỗi channel); Community lỗi thì che (fail closed). Preview `reply_to` của message không `VISIBLE` luôn rỗng.
+- **SNS (event-backbone §2.5):** `cmd/outbox-relay` publish `message.*`, `thread.*` lên topic LocalStack khi có `SNS_TOPIC_ARN`, kèm attribute `event_type`, `community_id`. Client chỉ chấp nhận đúng các host LocalStack, từ chối `amazonaws.com` và mọi host khác. Redis được publish trước nên LocalStack chết không làm chậm realtime; lỗi ở bên nào cũng khiến event được retry. Consumer khử trùng theo `event_id`, client khử trùng theo seq.
+- **Migration:** 00010 chạy với `lock_timeout = 5s`, thêm CHECK ở dạng `NOT VALID`; 00011 VALIDATE trong transaction riêng (`SHARE UPDATE EXCLUSIVE`).
+- **Test:** race edit↔delete (revision), pin↔delete, retention↔user delete (giữ `reason`), clear↔add (count), body bị che trong event, outbox scrub, cô lập key, F-002 (mất response rồi retry), F-003 (`pg_terminate_backend` khi send đang chờ lock seq → không ACK, không row, không event, không lỗ seq), #28 nhiều batch + idempotent, retention dừng ở cutoff + reclaim lease hết hạn + mất lease, #12, janitor, EXPLAIN của 4 statement mới (không Seq Scan trên `messages`).
+
 ## 6. Quyết định cần owner chốt
 
 | ID | Câu hỏi | Đề xuất |
 |---|---|---|
-| D-M1 | P01: history từ lúc tạo channel hay từ lúc join | Toàn bộ history với READ_HISTORY. Index không đổi, chỉ thêm 1 điều kiện nếu chọn phương án còn lại |
-| D-M2 | Thread reply dùng chung `channel_seq` | Dùng chung (§5.3) |
-| D-M3 | Chưa có virus scanner, trong khi asset `PENDING` thì không ai tải được | Dev: worker "scanner" chỉ kiểm tra MIME sniff + allowlist rồi đặt `CLEAN`, và được **gắn nhãn rõ đây không phải AV**. ClamAV là ADR riêng |
-| D-M4 | `channels.message_count/last_message_id` bên Community | Không cập nhật theo từng message (D3 của community plan). Home lấy từ #26 |
-| D-M5 | Hard delete khi retention xử lý FK tự tham chiếu | Quyết định cùng job retention (M3) |
+| D-M1 | P01: history từ lúc tạo channel hay từ lúc join | **Đang áp dụng đề xuất** (toàn bộ history với READ_HISTORY). Vẫn là câu hỏi mở của owner: nếu chọn "từ lúc join" thì Community #57 trả `history_floor_seq` và query thêm `AND channel_seq >= $floor` |
+| D-M2 | Thread reply dùng chung `channel_seq` | **Đã làm** (§5.3b) |
+| D-M3 | Chưa có virus scanner, trong khi asset `PENDING` thì không ai tải được | **Đã làm stub** (`cmd/asset-scanner`, không phải AV). ClamAV vẫn là ADR riêng |
+| D-M4 | `channels.message_count/last_message_id` bên Community | **Đã làm**: không cập nhật theo từng message; Home lấy từ #26 |
+| D-M5 | Hard delete khi retention xử lý FK tự tham chiếu | **Đã chốt: tombstone** (§5.7). Object đính kèm bị purge khỏi storage |
 
 ## 7. Thứ tự build
 
@@ -413,5 +437,6 @@ SELECT channel_id, last_read_seq FROM messaging.read_cursors WHERE user_id = $ui
 - **Failure:**
   - F-002: drop response sau khi commit → client retry nhận lại đúng message cũ.
   - F-003: kill DB trước commit → không có ACK, không có event ma.
+- **Trạng thái (2026-11-18):** concurrency và F-001/F-002/F-003/F-017 có integration test. EXPLAIN mới chạy trên seed 20k–100k row (§5.3b, §5.7), **chưa** chạy ở quy mô 10M; p99 NFR-03/04 chưa đo.
 - **EXPLAIN (ANALYZE, BUFFERS):** seed 10M message, 1 channel 1M message, 20% là thread reply. Các query §5.1–§5.6 **không được có Seq Scan hay Sort node**. Ghi lại `shared hit/read` và p95 vào PR. NFR-03: p99 history ≤ 300ms; NFR-04: p99 send ≤ 500ms.
 - Cập nhật `current-repository-map.md` theo từng nhóm route.

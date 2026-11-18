@@ -16,12 +16,16 @@ const (
 	UploadUploaded  UploadState = "UPLOADED"
 	UploadFinalized UploadState = "FINALIZED"
 	UploadAborted   UploadState = "ABORTED"
+	// UploadPurgePending: the owning message was tombstoned; the object awaits deletion.
+	UploadPurgePending UploadState = "PURGE_PENDING"
+	// UploadPurged: the storage object was deleted (row kept for audit).
+	UploadPurged UploadState = "PURGED"
 )
 
 // Valid reports whether s is an allowed UploadState.
 func (s UploadState) Valid() bool {
 	switch s {
-	case UploadInitiated, UploadUploaded, UploadFinalized, UploadAborted:
+	case UploadInitiated, UploadUploaded, UploadFinalized, UploadAborted, UploadPurgePending, UploadPurged:
 		return true
 	default:
 		return false

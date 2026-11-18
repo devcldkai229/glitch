@@ -124,6 +124,7 @@ func (h *Handler) List(ctx context.Context, in ListInput) ([]Item, error) {
 	if err != nil {
 		return nil, err
 	}
+	access.RedactModerated(ctx, h.Authz, userID, dtos)
 	out := make([]Item, len(pins))
 	for i, p := range pins {
 		out[i] = Item{Message: dtos[i], PinnedAt: p.PinnedAt, PinnedBy: p.PinnedBy}

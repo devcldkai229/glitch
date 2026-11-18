@@ -46,6 +46,14 @@ http:
           - X-Glitch-Token-Use
         trustForwardHeader: true
 
+    # Service-to-service /internal/* routes are never served at the edge
+    # (security-auth rule, DRIFT-15). Traefik has no "deny" middleware, so an
+    # allow-list no client can match answers 403 to everyone.
+    glitch-deny-edge:
+      ipAllowList:
+        sourceRange:
+          - 192.0.2.1/32 # TEST-NET-1 (RFC 5737): never a real client
+
     strip-identity:
       stripPrefix:
         prefixes:

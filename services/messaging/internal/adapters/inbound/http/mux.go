@@ -3,6 +3,9 @@ package httpapi
 import (
 	"net/http"
 
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/batchget"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/channelactivity"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/contentdeletion"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/deletemessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
@@ -10,6 +13,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/pin"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/readstate"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/retention"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/revisions"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sendmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/thread"
@@ -35,6 +39,17 @@ type Deps struct {
 	Revisions  *revisions.Handler
 	Threads    *thread.Handler
 	Pins       *pin.Handler
+	// ClearReactions is #12 (moderator).
+	ClearReactions *reaction.Clear
+
+	// Internal (plan §3.7): service-to-service, X-Glitch-Internal-Key.
+	InternalKey        string // read routes
+	ContentDeletionKey string // #28
+	RetentionKey       string // retention jobs
+	LastSeqs           *channelactivity.Handler
+	BatchGet           *batchget.Handler
+	ContentDeletion    *contentdeletion.Handler
+	Retention          *retention.Enqueue
 }
 
 // NewMux returns the HTTP handler for Messaging.
@@ -51,6 +66,7 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("PUT /v1/channels/{cid}/messages/{mid}/reactions/{key}/@me", authMW(http.HandlerFunc(handleReaction(deps.Reactions, true))))
 	mux.Handle("DELETE /v1/channels/{cid}/messages/{mid}/reactions/{key}/@me", authMW(http.HandlerFunc(handleReaction(deps.Reactions, false))))
 	mux.Handle("GET /v1/channels/{cid}/messages/{mid}/reactions/{key}", authMW(http.HandlerFunc(handleListReactors(deps.Reactors))))
+	mux.Handle("DELETE /v1/channels/{cid}/messages/{mid}/reactions/{key}", authMW(http.HandlerFunc(handleClearReaction(deps.ClearReactions))))
 	mux.Handle("PUT /v1/channels/{cid}/read", authMW(http.HandlerFunc(handleMarkRead(deps.MarkRead))))
 	mux.Handle("POST /v1/read-states/query", authMW(http.HandlerFunc(handleQueryReadStates(deps.ReadStates))))
 	mux.Handle("POST /v1/channels/{cid}/uploads", authMW(http.HandlerFunc(handleCreateUpload(deps.Uploads))))
@@ -66,6 +82,15 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("PUT /v1/channels/{cid}/pins/{mid}", authMW(http.HandlerFunc(handlePin(deps.Pins, true))))
 	mux.Handle("DELETE /v1/channels/{cid}/pins/{mid}", authMW(http.HandlerFunc(handlePin(deps.Pins, false))))
 	mux.Handle("GET /v1/channels/{cid}/pins", authMW(http.HandlerFunc(handleListPins(deps.Pins))))
+	// One key per caller class: a leaked read key cannot delete content.
+	readMW := RequireInternalKey(deps.InternalKey)
+	deletionMW := RequireInternalKey(deps.ContentDeletionKey)
+	retentionMW := RequireInternalKey(deps.RetentionKey)
+	mux.Handle("POST /internal/v1/channels/last-seq", readMW(http.HandlerFunc(handleLastSeqs(deps.LastSeqs))))
+	mux.Handle("POST /internal/v1/messages/batch-get", readMW(http.HandlerFunc(handleBatchGet(deps.BatchGet))))
+	mux.Handle("POST /internal/v1/users/{uid}/content-deletion", deletionMW(http.HandlerFunc(handleContentDeletion(deps.ContentDeletion))))
+	mux.Handle("POST /internal/v1/channels/{cid}/retention-jobs", retentionMW(http.HandlerFunc(handleEnqueueRetention(deps.Retention))))
+
 	return mux
 }
 

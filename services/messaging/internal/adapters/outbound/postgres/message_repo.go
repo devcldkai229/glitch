@@ -178,7 +178,9 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 		WHERE message_id = ANY($1) AND user_id = $2 AND active`, ids, viewerID)
 	if len(replyIDs) > 0 {
 		batch.Queue(`
-			SELECT id, channel_id, channel_seq, author_user_id, left(COALESCE(body_text,''), 120)
+			SELECT id, channel_id, channel_seq, author_user_id,
+			       CASE WHEN status = 'ACTIVE' AND moderation_state = 'VISIBLE'
+			            THEN left(COALESCE(body_text,''), 120) ELSE '' END
 			FROM messaging.messages WHERE id = ANY($1)`, replyIDs)
 	}
 	batch.Queue(`
@@ -337,7 +339,7 @@ func toDTO(m message.Message) ports.MessageDTO {
 	return ports.MessageDTO{
 		ID: m.ID, ChannelID: m.ChannelID, Seq: m.ChannelSeq, AuthorID: m.AuthorUserID,
 		Kind: string(m.Kind), Body: body, Format: string(m.BodyFormat),
-		EditedAt: m.EditedAt, Deleted: deleted, Pinned: m.PinnedAt != nil,
+		EditedAt: m.EditedAt, Deleted: deleted, Pinned: m.PinnedAt != nil, ModerationState: string(m.ModerationState),
 		CreatedAt: m.CreatedAt, Version: m.Version, Attachments: []ports.AttachmentDTO{}, Reactions: []ports.ReactionSummary{},
 	}
 }

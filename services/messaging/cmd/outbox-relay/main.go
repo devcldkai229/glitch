@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/redisx"
+	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/snspub"
 	"github.com/devcldkai229/glitch/services/messaging/internal/relay"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -42,9 +43,19 @@ func main() {
 	}
 	defer func() { _ = rdb.Close() }()
 
-	pub := &relay.MultiPublisher{
-		Redis: &relay.RedisPublisher{Client: rdb},
-		SNS:   relay.NoopSNS{},
+	pub := &relay.MultiPublisher{Redis: &relay.RedisPublisher{Client: rdb}, SNS: relay.NoopSNS{}}
+	if topic := os.Getenv("SNS_TOPIC_ARN"); topic != "" {
+		sp, err := snspub.New(snspub.Config{
+			Endpoint: os.Getenv("SNS_ENDPOINT"), Region: os.Getenv("SNS_REGION"), TopicARN: topic,
+			AccessKeyID: os.Getenv("SNS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("SNS_SECRET_ACCESS_KEY"),
+		})
+		if err != nil {
+			log.Fatalf("sns: %v", err)
+		}
+		pub.SNS = sp
+		log.Printf("sns: durable events → %s", topic)
+	} else {
+		log.Printf("sns: SNS_TOPIC_ARN unset, Redis-only relay")
 	}
 	runner := &relay.Runner{
 		Pool:         pool,

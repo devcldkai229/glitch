@@ -1,5 +1,7 @@
 // Command asset-scanner is the D-M3 attachment scanner STUB for local/dev.
 // It is NOT an antivirus: MIME sniff + allowlist + image header only.
+// It also runs the D-M5 purge janitor: storage objects of attachments whose
+// message was tombstoned are deleted and their assets marked PURGED.
 package main
 
 import (
@@ -12,6 +14,7 @@ import (
 
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/s3store"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/purgeassets"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/scanasset"
 	"github.com/devcldkai229/glitch/services/messaging/internal/config"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -53,13 +56,18 @@ func main() {
 	}
 
 	h := &scanasset.Handler{Repo: postgres.NewAssetRepo(pool), Store: store}
-	log.Printf("asset-scanner starting — STUB, NOT antivirus (MIME sniff + allowlist only, D-M3)")
+	janitor := &purgeassets.Janitor{Repo: postgres.NewInternalRepo(pool), Store: store, Batch: 50, Lease: 5 * time.Minute}
+	log.Printf("asset-scanner starting — STUB, NOT antivirus (MIME sniff + allowlist only, D-M3); purge janitor on")
 	for {
 		n, err := h.RunOnce(ctx)
 		if err != nil && ctx.Err() == nil {
 			log.Printf("asset-scanner: %v", err)
 		}
-		if n > 0 && err == nil {
+		purged, perr := janitor.RunOnce(ctx)
+		if perr != nil && ctx.Err() == nil {
+			log.Printf("asset-scanner: purge: %v", perr)
+		}
+		if (n > 0 && err == nil) || (purged > 0 && perr == nil) {
 			continue // drain the backlog without waiting
 		}
 		select {

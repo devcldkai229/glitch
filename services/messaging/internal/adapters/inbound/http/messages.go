@@ -34,6 +34,7 @@ func messageJSON(d ports.MessageDTO) map[string]any {
 		"kind": d.Kind, "body": d.Body, "format": d.Format,
 		"attachments": attachmentJSON(d.Attachments), "reactions": reactionJSON(d.Reactions),
 		"edited_at": formatTimePtr(d.EditedAt), "deleted": d.Deleted, "pinned": d.Pinned,
+		"moderation_state": d.ModerationState, "redacted": d.Redacted,
 		"created_at": d.CreatedAt.UTC().Format(time.RFC3339Nano), "version": d.Version,
 	}
 	if d.AuthorID != nil {

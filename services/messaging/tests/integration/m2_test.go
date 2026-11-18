@@ -615,7 +615,9 @@ func TestExplainM2Queries(t *testing.T) {
 		{"list_pins", postgres.ListPinsSQL, []any{channel, 50}, "idx_message_pins_channel_pinned"},
 		{"list_reactors", postgres.ListReactorsSQL, []any{target, "u:👍", uuid.Nil, 51}, "Index Only Scan using idx_message_reactions_reactors"},
 		{"edit_message", postgres.EditMessageSQL, []any{target, channel, "new", author, int64(1), now, uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())}, messagesPK},
-		{"delete_message", postgres.DeleteMessageSQL, []any{target, channel, author, now, false, uuid.Must(uuid.NewV7())}, "uq_message_revisions_message_revision"},
+		{"delete_message", postgres.DeleteMessageSQL, []any{target, channel, author, now, false, uuid.Must(uuid.NewV7())}, messagesPK},
+		// Revisions/pins/unpublished bodies are cleared by the second statement of a delete.
+		{"tombstone_cleanup", postgres.TombstoneCleanupSQL, []any{[]uuid.UUID{target}}, "uq_message_revisions_message_revision"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

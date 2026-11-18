@@ -113,6 +113,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.HistoryPage, erro
 		if msgs, err = h.Repo.Enrich(ctx, userID, page.Messages); err != nil {
 			return ports.HistoryPage{}, err
 		}
+		access.RedactModerated(ctx, h.Authz, userID, msgs)
 		if msgs == nil {
 			msgs = []ports.MessageDTO{}
 		}
@@ -120,6 +121,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.HistoryPage, erro
 	default:
 		return ports.HistoryPage{}, apperrors.ErrInvalidInput
 	}
+	access.RedactModerated(ctx, h.Authz, userID, msgs)
 	if msgs == nil {
 		msgs = []ports.MessageDTO{}
 	}

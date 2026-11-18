@@ -16,6 +16,9 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/redisx"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/s3store"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/batchget"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/channelactivity"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/contentdeletion"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/deletemessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
@@ -23,6 +26,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/pin"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/readstate"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/retention"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/revisions"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sendmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/thread"
@@ -108,6 +112,16 @@ func main() {
 
 	threads := postgres.NewThreadRepo(db.Pool)
 	reactions := postgres.NewReactionRepo(db.Pool)
+	internalRepo := postgres.NewInternalRepo(db.Pool)
+	for name, key := range map[string]string{
+		"MESSAGING_INTERNAL_API_KEY (read #26/#27)": cfg.InternalAPIKey,
+		"MESSAGING_CONTENT_DELETION_KEY (#28)":      cfg.ContentDeletionKey,
+		"MESSAGING_RETENTION_KEY (retention jobs)":  cfg.RetentionKey,
+	} {
+		if key == "" {
+			log.Printf("internal: %s unset, those routes answer 503", name)
+		}
+	}
 	mux := httpapi.NewMux(httpapi.Deps{
 		Verifier:   verifier,
 		Send:       &sendmessage.Handler{Users: users, Authz: authz, Limiter: limiter, Repo: repo, Threads: threads},
@@ -125,6 +139,15 @@ func main() {
 		Revisions:  &revisions.Handler{Users: users, Authz: authz, Repo: postgres.NewRevisionRepo(db.Pool)},
 		Threads:    &thread.Handler{Users: users, Authz: authz, Threads: threads, Messages: repo},
 		Pins:       &pin.Handler{Users: users, Authz: authz, Pins: postgres.NewPinRepo(db.Pool), Messages: repo},
+
+		ClearReactions:     &reaction.Clear{Users: users, Authz: authz, Repo: internalRepo},
+		InternalKey:        cfg.InternalAPIKey,
+		ContentDeletionKey: cfg.ContentDeletionKey,
+		RetentionKey:       cfg.RetentionKey,
+		LastSeqs:           &channelactivity.Handler{Repo: internalRepo},
+		BatchGet:           &batchget.Handler{Repo: internalRepo, Messages: repo},
+		ContentDeletion:    &contentdeletion.Handler{Repo: internalRepo},
+		Retention:          &retention.Enqueue{Repo: internalRepo},
 	})
 
 	srv := &http.Server{

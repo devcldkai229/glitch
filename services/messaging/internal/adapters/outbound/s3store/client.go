@@ -128,16 +128,12 @@ func validateLocalEndpoint(raw string) error {
 	if strings.Contains(host, "amazonaws.com") {
 		return fmt.Errorf("%w: refusing AWS public endpoint %q", ErrInvalidConfig, raw)
 	}
+	// Exact hosts only: a substring match would accept localstack.example.com.
 	switch host {
-	case "localhost", "127.0.0.1", "localstack", "host.docker.internal":
+	case "localhost", "127.0.0.1", "::1", "localstack", "glitch-localstack", "host.docker.internal":
 		return nil
-	default:
-		// Allow docker network names containing localstack.
-		if strings.Contains(host, "localstack") {
-			return nil
-		}
-		return fmt.Errorf("%w: endpoint host %q is not LocalStack", ErrInvalidConfig, host)
 	}
+	return fmt.Errorf("%w: endpoint host %q is not LocalStack", ErrInvalidConfig, host)
 }
 
 // PresignPut returns a short-lived PUT URL for the browser.
@@ -233,4 +229,17 @@ func isNotFound(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "not found") || strings.Contains(msg, "nosuchkey") || strings.Contains(msg, "404")
+}
+
+// DeleteObject removes an object (purge janitor). A missing object is success:
+// S3 DeleteObject is idempotent and a retried purge must not fail forever.
+func (c *Client) DeleteObject(ctx context.Context, objectKey string) error {
+	_, err := c.api.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: aws.String(c.bucket),
+		Key:    aws.String(objectKey),
+	})
+	if err != nil && !isNotFound(err) {
+		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	return nil
 }

@@ -64,12 +64,14 @@ const (
 	DeleteReasonModerator DeleteReason = "MODERATOR"
 	DeleteReasonRetention DeleteReason = "RETENTION"
 	DeleteReasonLegal     DeleteReason = "LEGAL"
+	// DeleteReasonAccountDeletion: Identity account-deletion workflow (#28).
+	DeleteReasonAccountDeletion DeleteReason = "ACCOUNT_DELETION"
 )
 
 // Valid reports whether r is an allowed DeleteReason.
 func (r DeleteReason) Valid() bool {
 	switch r {
-	case DeleteReasonUser, DeleteReasonModerator, DeleteReasonRetention, DeleteReasonLegal:
+	case DeleteReasonUser, DeleteReasonModerator, DeleteReasonRetention, DeleteReasonLegal, DeleteReasonAccountDeletion:
 		return true
 	default:
 		return false

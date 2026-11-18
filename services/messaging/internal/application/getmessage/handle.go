@@ -54,5 +54,6 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.MessageDTO, error
 	if err != nil {
 		return ports.MessageDTO{}, err
 	}
+	access.RedactModerated(ctx, h.Authz, userID, dtos)
 	return dtos[0], nil
 }

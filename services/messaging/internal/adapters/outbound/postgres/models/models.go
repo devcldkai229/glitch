@@ -165,6 +165,7 @@ type UploadedAsset struct {
 	UploadState      string     `gorm:"column:upload_state"`
 	ScanAttempts     int32      `gorm:"column:scan_attempts"`
 	ScanLeaseUntil   *time.Time `gorm:"column:scan_lease_until"`
+	PurgeAfter       *time.Time `gorm:"column:purge_after"`
 	StorageClass     *string    `gorm:"column:storage_class"`
 	RetentionUntil   *time.Time `gorm:"column:retention_until"`
 	DeletedAt        *time.Time `gorm:"column:deleted_at"`
@@ -223,19 +224,22 @@ func (ReadCursor) TableName() string { return "messaging.read_cursors" }
 
 // MessageRetentionJob maps messaging.message_retention_jobs.
 type MessageRetentionJob struct {
-	ID            uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
-	CommunityID   uuid.UUID  `gorm:"column:community_id;type:uuid"`
-	ChannelID     uuid.UUID  `gorm:"column:channel_id;type:uuid"`
-	CursorSeq     int64      `gorm:"column:cursor_seq"`
-	CutoffAt      time.Time  `gorm:"column:cutoff_at"`
-	State         string     `gorm:"column:state"`
-	Attempts      int32      `gorm:"column:attempts"`
-	LastErrorCode *string    `gorm:"column:last_error_code"`
-	StartedAt     *time.Time `gorm:"column:started_at"`
-	CompletedAt   *time.Time `gorm:"column:completed_at"`
-	CreatedAt     time.Time  `gorm:"column:created_at"`
-	UpdatedAt     time.Time  `gorm:"column:updated_at"`
-	Version       int64      `gorm:"column:version"`
+	ID             uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
+	CommunityID    uuid.UUID  `gorm:"column:community_id;type:uuid"`
+	ChannelID      uuid.UUID  `gorm:"column:channel_id;type:uuid"`
+	CursorSeq      int64      `gorm:"column:cursor_seq"`
+	CutoffAt       time.Time  `gorm:"column:cutoff_at"`
+	State          string     `gorm:"column:state"`
+	Attempts       int32      `gorm:"column:attempts"`
+	LastErrorCode  *string    `gorm:"column:last_error_code"`
+	StartedAt      *time.Time `gorm:"column:started_at"`
+	CompletedAt    *time.Time `gorm:"column:completed_at"`
+	LeaseOwner     *string    `gorm:"column:lease_owner"`
+	LeaseUntil     *time.Time `gorm:"column:lease_until"`
+	ProcessedCount int64      `gorm:"column:processed_count"`
+	CreatedAt      time.Time  `gorm:"column:created_at"`
+	UpdatedAt      time.Time  `gorm:"column:updated_at"`
+	Version        int64      `gorm:"column:version"`
 }
 
 func (MessageRetentionJob) TableName() string { return "messaging.message_retention_jobs" }

@@ -183,7 +183,7 @@ func (m *memRepo) Enrich(_ context.Context, _ uuid.UUID, msgs []message.Message)
 			ID: msg.ID, ChannelID: msg.ChannelID, Seq: msg.ChannelSeq, AuthorID: msg.AuthorUserID,
 			Kind: string(msg.Kind), Body: body, Format: string(msg.BodyFormat),
 			EditedAt: msg.EditedAt, Deleted: deleted, Pinned: msg.PinnedAt != nil,
-			CreatedAt: msg.CreatedAt, Version: msg.Version,
+			ModerationState: string(msg.ModerationState), CreatedAt: msg.CreatedAt, Version: msg.Version,
 			Attachments: []ports.AttachmentDTO{}, Reactions: []ports.ReactionSummary{},
 		})
 	}

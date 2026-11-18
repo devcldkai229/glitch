@@ -31,10 +31,10 @@ const (
 	// idx_message_attachments_asset_id, the message by PK — one round trip.
 	GetAssetAccessSQL = `
 		SELECT u.owner_user_id, u.object_key, COALESCE(u.content_type, ''), COALESCE(u.original_filename, ''),
-		       u.scan_state, u.upload_state, m.channel_id, m.status
+		       u.scan_state, u.upload_state, m.channel_id, m.status, m.author_user_id, m.moderation_state
 		FROM messaging.uploaded_assets u
 		LEFT JOIN LATERAL (
-		    SELECT msg.channel_id, msg.status
+		    SELECT msg.channel_id, msg.status, msg.author_user_id, msg.moderation_state
 		    FROM messaging.message_attachments a
 		    JOIN messaging.messages msg ON msg.id = a.message_id
 		    WHERE a.asset_id = u.id
@@ -202,11 +202,11 @@ func (r *AssetRepo) MarkUploaded(ctx context.Context, assetID, ownerID uuid.UUID
 // GetAccess implements ports.AssetRepository.
 func (r *AssetRepo) GetAccess(ctx context.Context, assetID uuid.UUID) (ports.AssetAccess, error) {
 	var out ports.AssetAccess
-	var channelID *uuid.UUID
-	var status *string
+	var channelID, author *uuid.UUID
+	var status, modState *string
 	err := r.pool.QueryRow(ctx, GetAssetAccessSQL, assetID).Scan(
 		&out.OwnerUserID, &out.ObjectKey, &out.ContentType, &out.OriginalFilename,
-		&out.ScanState, &out.UploadState, &channelID, &status)
+		&out.ScanState, &out.UploadState, &channelID, &status, &author, &modState)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.AssetAccess{}, ports.ErrNotFound
 	}
@@ -216,6 +216,10 @@ func (r *AssetRepo) GetAccess(ctx context.Context, assetID uuid.UUID) (ports.Ass
 	if channelID != nil {
 		out.Attached, out.ChannelID = true, *channelID
 		out.MessageDeleted = status != nil && *status == "DELETED"
+		out.MessageAuthorID = author
+		if modState != nil {
+			out.MessageModerationState = *modState
+		}
 	}
 	return out, nil
 }

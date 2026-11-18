@@ -199,7 +199,8 @@ func (h *URL) Handle(ctx context.Context, in URLInput) (URLResult, error) {
 	}
 	owner := a.OwnerUserID == userID
 	state := asset.UploadState(a.UploadState)
-	if state == asset.UploadInitiated || state == asset.UploadAborted {
+	if state == asset.UploadInitiated || state == asset.UploadAborted ||
+		state == asset.UploadPurgePending || state == asset.UploadPurged {
 		return URLResult{}, apperrors.ErrNotFound
 	}
 	if !a.Attached {
@@ -212,6 +213,14 @@ func (h *URL) Handle(ctx context.Context, in URLInput) (URLResult, error) {
 		}
 		if _, err := access.Channel(ctx, h.Authz, userID, a.ChannelID, "VIEW_CHANNEL", "READ_HISTORY"); err != nil {
 			return URLResult{}, err
+		}
+		restricted := a.MessageModerationState != "" && a.MessageModerationState != string(message.ModerationVisible)
+		isAuthor := a.MessageAuthorID != nil && *a.MessageAuthorID == userID
+		if restricted && !isAuthor {
+			// Same rule as access.RedactModerated: moderators only, deny looks like not found.
+			if _, err := access.Channel(ctx, h.Authz, userID, a.ChannelID, "VIEW_CHANNEL", "MANAGE_MESSAGES"); err != nil {
+				return URLResult{}, apperrors.ErrNotFound
+			}
 		}
 	}
 	switch message.ScanState(a.ScanState) {

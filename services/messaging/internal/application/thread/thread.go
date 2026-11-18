@@ -212,6 +212,7 @@ func (h *Handler) Replies(ctx context.Context, in RepliesInput) (RepliesPage, er
 	if page.Items, err = h.Messages.Enrich(ctx, userID, msgs); err != nil {
 		return RepliesPage{}, err
 	}
+	access.RedactModerated(ctx, h.Authz, userID, page.Items)
 	if page.Items == nil {
 		page.Items = []ports.MessageDTO{}
 	}

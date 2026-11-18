@@ -24,6 +24,13 @@ type Config struct {
 	CommunityBaseURL     string
 	CommunityInternalKey string
 
+	// Internal route keys (X-Glitch-Internal-Key), one per caller class so the
+	// internet-facing BFF never holds a destructive key. Empty → that route group
+	// answers 503. Set keys must be ≥ 32 characters and not a placeholder.
+	InternalAPIKey     string // read: #26 last-seq, #27 batch-get (BFF, Notification)
+	ContentDeletionKey string // #28 (Identity account-deletion workflow only)
+	RetentionKey       string // retention jobs (Community only)
+
 	// RedisURL is optional; empty disables Redis-backed limits and relay pub (fail-open).
 	RedisURL string
 
@@ -100,6 +107,9 @@ func Load(defaultPort string) (Config, error) {
 		IdentityInternalKey:  strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_API_KEY")),
 		CommunityBaseURL:     strings.TrimSpace(os.Getenv("COMMUNITY_INTERNAL_URL")),
 		CommunityInternalKey: strings.TrimSpace(os.Getenv("COMMUNITY_INTERNAL_API_KEY")),
+		InternalAPIKey:       strings.TrimSpace(os.Getenv("MESSAGING_INTERNAL_API_KEY")),
+		ContentDeletionKey:   strings.TrimSpace(os.Getenv("MESSAGING_CONTENT_DELETION_KEY")),
+		RetentionKey:         strings.TrimSpace(os.Getenv("MESSAGING_RETENTION_KEY")),
 		RedisURL:             strings.TrimSpace(os.Getenv("REDIS_URL")),
 		Storage:              LoadStorage(),
 	}
@@ -115,6 +125,18 @@ func Load(defaultPort string) (Config, error) {
 	}
 	if cfg.Issuer == "" || cfg.ClientID == "" || cfg.JWKSURL == "" {
 		return Config{}, fmt.Errorf("COGNITO_ISSUER, COGNITO_CLIENT_ID, and JWKS_URL are required")
+	}
+	for name, key := range map[string]string{
+		"MESSAGING_INTERNAL_API_KEY":     cfg.InternalAPIKey,
+		"MESSAGING_CONTENT_DELETION_KEY": cfg.ContentDeletionKey,
+		"MESSAGING_RETENTION_KEY":        cfg.RetentionKey,
+	} {
+		if err := validateInternalKey(name, key); err != nil {
+			return Config{}, err
+		}
+	}
+	if cfg.InternalAPIKey != "" && (cfg.InternalAPIKey == cfg.ContentDeletionKey || cfg.InternalAPIKey == cfg.RetentionKey) {
+		return Config{}, fmt.Errorf("MESSAGING_INTERNAL_API_KEY must differ from the deletion and retention keys")
 	}
 	if cfg.IdentityBaseURL == "" {
 		cfg.IdentityBaseURL = "http://127.0.0.1:8081"
@@ -147,6 +169,21 @@ func positiveDuration(name string, def time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("%s must be a positive duration (e.g. 5s)", name)
 	}
 	return d, nil
+}
+
+// MinInternalKeyLen is the shortest accepted internal key (e.g. openssl rand -hex 16 = 32 chars).
+const MinInternalKeyLen = 32
+
+// validateInternalKey allows an empty key (route group disabled) and rejects
+// short keys and unedited .env.example placeholders.
+func validateInternalKey(name, key string) error {
+	if key == "" {
+		return nil
+	}
+	if strings.HasPrefix(key, "<") || len(key) < MinInternalKeyLen {
+		return fmt.Errorf("%s must be a generated secret of at least %d characters", name, MinInternalKeyLen)
+	}
+	return nil
 }
 
 // DefaultPort is the local development listen port.

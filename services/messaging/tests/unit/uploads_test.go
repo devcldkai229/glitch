@@ -101,6 +101,8 @@ type memAsset struct {
 	attached     bool
 	channel      uuid.UUID
 	deleted      bool
+	modState     string     // moderation_state of the owning message
+	author       *uuid.UUID // author of the owning message
 }
 
 func (r *memAssetRepo) CreateAsset(_ context.Context, a ports.NewAsset) (bool, error) {
@@ -144,6 +146,7 @@ func (r *memAssetRepo) GetAccess(_ context.Context, id uuid.UUID) (ports.AssetAc
 	return ports.AssetAccess{
 		OwnerUserID: a.OwnerUserID, ObjectKey: a.ObjectKey, ContentType: a.ContentType, OriginalFilename: a.OriginalFilename,
 		ScanState: a.scan, UploadState: a.upload, Attached: a.attached, ChannelID: a.channel, MessageDeleted: a.deleted,
+		MessageModerationState: a.modState, MessageAuthorID: a.author,
 	}, nil
 }
 
@@ -192,6 +195,9 @@ func newUpEnv(t *testing.T) *upEnv {
 	authz := &communityclient.MemoryAuthz{Results: map[string]ports.AuthzResult{
 		communityclient.Key(aliceID, channel): {Allowed: true, CommunityID: community},
 		communityclient.Key(bobID, channel):   {Allowed: true, CommunityID: community},
+	}, Lacking: map[string][]string{
+		// bob reads the channel but does not moderate it.
+		communityclient.Key(bobID, channel): {"MANAGE_MESSAGES"},
 	}}
 	repo := &memAssetRepo{assets: map[uuid.UUID]*memAsset{}}
 	store := newMemStore()
@@ -301,6 +307,27 @@ func TestUploadLifecycleAndAccess(t *testing.T) {
 	if e.store.lastGet.contentType != "image/png" || !e.store.lastGet.inline {
 		t.Fatalf("GET must pin type and inline for images: %+v", e.store.lastGet)
 	}
+	// A message moderation restricted: its files follow the same rule as its
+	// body (author and moderators only); everyone else gets 404.
+	e.repo.mu.Lock()
+	a.modState, a.author = "RESTRICTED", &e.aliceID
+	e.repo.mu.Unlock()
+	if rec := e.do(http.MethodGet, urlPath, "", e.bob); rec.Code != http.StatusNotFound {
+		t.Fatalf("restricted message file for a reader=%d (want 404)", rec.Code)
+	}
+	if rec := e.do(http.MethodGet, urlPath, "", e.alice); rec.Code != http.StatusOK {
+		t.Fatalf("restricted message file for its author=%d (want 200)", rec.Code)
+	}
+	e.repo.mu.Lock()
+	a.modState, a.upload = "VISIBLE", "PURGE_PENDING"
+	e.repo.mu.Unlock()
+	if rec := e.do(http.MethodGet, urlPath, "", e.alice); rec.Code != http.StatusNotFound {
+		t.Fatalf("purge-pending asset=%d (want 404)", rec.Code)
+	}
+	e.repo.mu.Lock()
+	a.upload = "FINALIZED"
+	e.repo.mu.Unlock()
+
 	for name, mut := range map[string]func(){
 		"quarantined": func() { a.scan = "QUARANTINED" },
 		"msg_deleted": func() { a.scan = "CLEAN"; a.deleted = true },

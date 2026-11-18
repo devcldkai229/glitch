@@ -157,6 +157,10 @@ type AssetAccess struct {
 	Attached       bool
 	ChannelID      uuid.UUID
 	MessageDeleted bool
+	// MessageAuthorID/MessageModerationState let #25 apply the same redaction
+	// as message reads: a non-VISIBLE message's files are author/moderator only.
+	MessageAuthorID        *uuid.UUID
+	MessageModerationState string
 }
 
 // ScanJob is one leased PENDING asset for the scanner.
@@ -279,8 +283,13 @@ type MessageDTO struct {
 	EditedAt    *time.Time
 	Deleted     bool
 	Pinned      bool
-	CreatedAt   time.Time
-	Version     int64
+	// ModerationState is VISIBLE | PENDING | RESTRICTED. Non-VISIBLE bodies are
+	// redacted for viewers other than the author and moderators (plan §5.2).
+	ModerationState string
+	// Redacted is set when Body/Attachments were withheld from this viewer.
+	Redacted  bool
+	CreatedAt time.Time
+	Version   int64
 }
 
 // HistoryPage is a page of messages plus optional backfill reset.
@@ -434,4 +443,120 @@ type ReactorReader interface {
 	// ListReactors returns found=false when the message is not in the channel.
 	// Users are ordered by id, strictly after `after` (uuid.Nil = first page).
 	ListReactors(ctx context.Context, channelID, messageID uuid.UUID, key string, after uuid.UUID, limit int) (found bool, users []uuid.UUID, err error)
+}
+
+// ErrLeaseLost means a worker's lease on a job was taken over (stop processing it).
+var ErrLeaseLost = errors.New("messaging: lease lost")
+
+// ChannelActivity is one #26 row: the channel's newest committed seq.
+type ChannelActivity struct {
+	ChannelID      uuid.UUID
+	LastSeq        int64
+	LastActivityAt *time.Time
+}
+
+// AuthorCursor is the #28 keyset position (created_at DESC, id DESC).
+type AuthorCursor struct {
+	CreatedAt time.Time
+	ID        uuid.UUID
+}
+
+// ContentDeletionInput is one #28 batch. EventIDs holds ≥ Limit UUIDv7s.
+type ContentDeletionInput struct {
+	UserID   uuid.UUID
+	After    *AuthorCursor
+	Limit    int
+	EventIDs []uuid.UUID
+	Now      time.Time
+}
+
+// ContentDeletionResult reports one batch; Done=false means call again with Next.
+type ContentDeletionResult struct {
+	Tombstoned int
+	Done       bool
+	Next       *AuthorCursor
+}
+
+// ClearReactionInput is #12 (moderator clears one emoji key).
+type ClearReactionInput struct {
+	OutboxEventID uuid.UUID
+	ChannelID     uuid.UUID
+	MessageID     uuid.UUID
+	ActorID       uuid.UUID
+	Key           string
+	Now           time.Time
+}
+
+// RetentionJob is a channel retention job (messaging.message_retention_jobs).
+type RetentionJob struct {
+	ID             uuid.UUID
+	CommunityID    uuid.UUID
+	ChannelID      uuid.UUID
+	CursorSeq      int64
+	CutoffAt       time.Time
+	State          string
+	Attempts       int32
+	ProcessedCount int64
+	CreatedAt      time.Time
+}
+
+// EnqueueRetentionInput creates or tightens the open job of a channel.
+type EnqueueRetentionInput struct {
+	JobID       uuid.UUID // used only when the row is created
+	CommunityID uuid.UUID
+	ChannelID   uuid.UUID
+	CutoffAt    time.Time
+	Now         time.Time
+}
+
+// RetentionBatchInput applies one window of a leased job. EventIDs holds ≥ Window UUIDv7s.
+type RetentionBatchInput struct {
+	JobID    uuid.UUID
+	Owner    string
+	Window   int
+	Lease    time.Duration
+	EventIDs []uuid.UUID
+	Now      time.Time
+}
+
+// RetentionBatchResult reports one window.
+type RetentionBatchResult struct {
+	Tombstoned     int
+	CursorSeq      int64
+	Done           bool
+	ProcessedCount int64
+}
+
+// PurgeJob is an attachment object to delete from storage.
+type PurgeJob struct {
+	AssetID   uuid.UUID
+	ObjectKey string
+}
+
+// InternalRepository serves #26–#28 and #12.
+type InternalRepository interface {
+	LastSeqs(ctx context.Context, channelIDs []uuid.UUID) ([]ChannelActivity, error)
+	BatchGet(ctx context.Context, ids []uuid.UUID) ([]message.Message, error)
+	DeleteAuthorContent(ctx context.Context, in ContentDeletionInput) (ContentDeletionResult, error)
+	ClearReaction(ctx context.Context, in ClearReactionInput) (found bool, cleared int64, err error)
+}
+
+// RetentionRepository owns messaging.message_retention_jobs.
+type RetentionRepository interface {
+	EnqueueRetention(ctx context.Context, in EnqueueRetentionInput) (RetentionJob, error)
+	ClaimRetention(ctx context.Context, owner string, lease time.Duration, now time.Time) (RetentionJob, bool, error)
+	// RetentionBatch returns ErrLeaseLost when the job is no longer leased by owner.
+	RetentionBatch(ctx context.Context, in RetentionBatchInput) (RetentionBatchResult, error)
+	FailRetention(ctx context.Context, jobID uuid.UUID, owner string, maxAttempts int, code string) error
+}
+
+// PurgeRepository queues attachment objects of tombstoned messages for deletion.
+type PurgeRepository interface {
+	LeasePurge(ctx context.Context, limit int, lease time.Duration) ([]PurgeJob, error)
+	MarkPurged(ctx context.Context, assetIDs []uuid.UUID) error
+}
+
+// ObjectDeleter removes storage objects (idempotent: a missing object is success).
+type ObjectDeleter interface {
+	DeleteObject(ctx context.Context, objectKey string) error
 }

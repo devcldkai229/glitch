@@ -2,10 +2,12 @@ package postgres
 
 import (
 	"context"
+	"errors"
 
 	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -37,8 +39,10 @@ const (
 		    ON CONFLICT (channel_id, message_id) DO NOTHING
 		    RETURNING message_id
 		), u AS (
+		    -- Re-checked on the locked row: a delete that committed while this
+		    -- statement waited must not get pinned_at (assert below rolls back the pin).
 		    UPDATE messaging.messages SET pinned_at = $5
-		     WHERE id IN (SELECT message_id FROM p)
+		     WHERE id IN (SELECT message_id FROM p) AND status = 'ACTIVE'
 		    RETURNING id, channel_seq
 		), ob AS (
 		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
@@ -52,7 +56,8 @@ const (
 		    SELECT pg_notify('messaging_outbox', '') FROM ob
 		)
 		SELECT (SELECT count(*) FROM m), EXISTS (SELECT 1 FROM existing), (SELECT n FROM cap),
-		       (SELECT count(*) FROM u), (SELECT count(*) FROM n)`
+		       (SELECT count(*) FROM u), (SELECT count(*) FROM n),
+		       messaging.assert_true((SELECT count(*) FROM p) = (SELECT count(*) FROM u), 'MESSAGE_DELETED')`
 
 	// UnpinSQL (#19): delete by uq_message_pins_channel_message, clear pinned_at,
 	// outbox message.unpinned only when a pin was removed (idempotent).
@@ -112,7 +117,11 @@ func (r *PinRepo) Pin(ctx context.Context, in ports.PinInput) (ports.PinOutcome,
 	var found, notified, changed int64
 	var existing bool
 	var count int64
-	if err := br.QueryRow().Scan(&found, &existing, &count, &changed, &notified); err != nil {
+	if err := br.QueryRow().Scan(&found, &existing, &count, &changed, &notified, nil); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == assertSQLState && pgErr.Message == "MESSAGE_DELETED" {
+			return ports.PinOutcome{}, nil // deleted while we waited: same as not found
+		}
 		return ports.PinOutcome{}, err
 	}
 	return ports.PinOutcome{

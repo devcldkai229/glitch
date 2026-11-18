@@ -29,13 +29,17 @@ func (p *RedisPublisher) Publish(ctx context.Context, redisChannel string, env E
 	return p.Client.Publish(ctx, redisChannel, raw).Err()
 }
 
-// NoopSNS is a placeholder until SNS is approved (LOCAL_ONLY).
+// NoopSNS is used when SNS_TOPIC_ARN is unset (Redis-only relay).
 type NoopSNS struct{}
 
 // PublishSNS is intentionally a no-op.
 func (NoopSNS) PublishSNS(context.Context, Envelope) error { return nil }
 
-// MultiPublisher publishes to Redis then optional SNS hook.
+// MultiPublisher publishes to Redis (realtime) and then SNS (durable consumers).
+// Either failure fails the event, which the claimer retries with backoff. Redis
+// goes first so an SNS/LocalStack outage never delays live delivery; the retry
+// re-publishes to Redis, which is harmless (clients dedupe by seq, consumers by
+// event_id).
 type MultiPublisher struct {
 	Redis Publisher
 	SNS   interface {
@@ -51,7 +55,9 @@ func (m *MultiPublisher) Publish(ctx context.Context, redisChannel string, env E
 		}
 	}
 	if m.SNS != nil {
-		_ = m.SNS.PublishSNS(ctx, env) // best-effort no-op locally
+		if err := m.SNS.PublishSNS(ctx, env); err != nil {
+			return err
+		}
 	}
 	return nil
 }

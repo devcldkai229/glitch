@@ -54,6 +54,13 @@ http:
       service: community
       middlewares: [community-guest-get]
       priority: 100
+    # Internal service-to-service routes (#26–#28, retention): blocked at the edge.
+    messaging-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/messaging/internal`)
+      entryPoints: [web]
+      service: messaging
+      middlewares: [glitch-deny-edge]
+      priority: 200
     messaging-health:
       rule: Host(`api.localhost`) && PathPrefix(`/messaging/health`)
       entryPoints: [web]
