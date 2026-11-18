@@ -54,13 +54,33 @@ http:
       service: community
       middlewares: [community-guest-get]
       priority: 100
-    # Internal service-to-service routes (#26–#28, retention): blocked at the edge.
+    # Internal service-to-service routes: blocked at the edge (callers use the
+    # service port directly, e.g. COMMUNITY_INTERNAL_URL=http://127.0.0.1:8082).
     messaging-internal-block:
       rule: Host(`api.localhost`) && PathPrefix(`/messaging/internal`)
       entryPoints: [web]
       service: messaging
       middlewares: [glitch-deny-edge]
       priority: 200
+    community-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/community/internal`)
+      entryPoints: [web]
+      service: community
+      middlewares: [glitch-deny-edge]
+      priority: 200
+    subscription-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/subscription/internal`)
+      entryPoints: [web]
+      service: subscription
+      middlewares: [glitch-deny-edge]
+      priority: 200
+    # Plan catalogue (#1) is public, like guest discovery.
+    subscription-plans-get:
+      rule: Host(`api.localhost`) && Method(`GET`) && Path(`/subscription/v1/plans`)
+      entryPoints: [web]
+      service: subscription
+      middlewares: [subscription-public]
+      priority: 100
     messaging-health:
       rule: Host(`api.localhost`) && PathPrefix(`/messaging/health`)
       entryPoints: [web]

@@ -1,9 +1,9 @@
 # GLITCH — Subscription & Entitlement Service API Plan
 
-> **Status:** PROPOSED · 2026-11-02 · Owner review required
+> **Status:** IMPLEMENTED (S1 + S2 + S3) · cập nhật 2026-11-18 · đề xuất gốc 2026-11-02
 > **Scope:** `services/subscription` (:8086, edge `api.localhost/subscription`): plan catalog, subscription lifecycle (giả lập thanh toán), entitlement, quota/usage, invoice giả lập.
 > **Evidence:** `services/subscription/migrations/00002–00006` (DDL thật), GLITCH_03 §04 (12 entity), GLITCH_02 FR-100…FR-110, F-036…F-038, design-review DR-08 (GRACE).
-> **Trạng thái code (VERIFIED `963cdfd`):** PARTIAL. Có schema, domain (plan, subscription, entitlement, usage, billing) và models. HTTP mới có `/health`. **Không có `cmd/outbox-relay`.**
+> **Trạng thái code (VERIFIED 2026-11-18, branch `feat/subscription-api`):** catalog §3 #1–#16 IMPLEMENTED. Migration `00007` (SX-1…SX-5 và seed §2). Binary: `cmd/api`, `cmd/worker --role=lifecycle|reservations|all`, `cmd/outbox-relay` (Redis + SNS LocalStack). Chi tiết ở §9. **Chưa làm:** phía consumer, tức là Community dùng #13 cho `owned_max`/`member_limit` và Messaging dùng #13 cho `attachment_max_mb` (§5, §7 bước 2).
 > **Lưu ý ưu tiên:** trong roadmap, Subscription đứng sau Messaging, Realtime và Home. Plan này tách riêng **S1 tối thiểu** (entitlement để Community/Messaging biết giới hạn) khỏi phần billing đầy đủ, tránh việc xây cả một hệ thống hoá đơn trước khi chat chạy được.
 
 ---
@@ -253,3 +253,22 @@ COMMIT;
 - **F-038:** chạy virtual time qua `grace_until` → snapshot bị xoá, #13 trả FREE, Media không cấp grant mới.
 - **SX-1:** 2 lệnh subscribe song song cho cùng 1 subscriber → 1 nhận 201, 1 nhận 409.
 - **EXPLAIN** #13 và §4.4: Index Scan trên unique, không có Seq Scan.
+
+## 9. As built (2026-11-18)
+
+- **Một `Mutate` dùng chung** cho #5–#7, worker lifecycle và payment event. Nó khoá dòng subscription trước, invoice sau; lệch `If-Match` trả 412; mỗi transition tăng `billing_epoch` (S3). Domain (`domain/subscription/lifecycle.go`) chỉ **quyết định** (`Due`, `PaymentSucceeded`, `PaymentFailed`, `Prorate`), store thì áp dụng: transition, invoice, snapshot và outbox nằm trong cùng một transaction.
+- **Lifecycle:**
+  - TRIALING → ACTIVE (có invoice), hoặc → CANCELED nếu đã huỷ trong lúc trial.
+  - ACTIVE → gia hạn (áp downgrade đã hẹn nếu có) hoặc → CANCELED (huỷ cuối kỳ). Nếu cuối kỳ còn invoice chưa trả thì → PAST_DUE, không phát hành invoice chồng.
+  - PAST_DUE (3 ngày) → GRACE (7 ngày) → EXPIRED.
+  - Thanh toán thành công trong PAST_DUE/GRACE → ACTIVE; nếu kỳ đã hết thì mở kỳ mới kèm invoice mới.
+  - Các thời lượng này là placeholder (D-S1).
+- **Một invoice mở cho mỗi subscription** (`uq_invoices_open_subscription`), nên payment event luôn chỉ đúng một khoản nợ. Event cho invoice đã PAID hay VOID được ghi lại rồi bỏ qua (F-036, có test: event trùng ×5 và FAILED đến sau SUCCEEDED).
+- **Trial chỉ một lần** cho mỗi subscriber: đã từng có subscription thì đăng ký lại sẽ ACTIVE ngay.
+- **Snapshot:** `policy_version` lấy từ sequence (tăng đơn điệu qua các lần huỷ và đăng ký lại). GRACE đặt `expires_at = grace_until`; huỷ cuối kỳ đặt `expires_at = current_period_end`. Vì vậy quyền hết hạn đúng giờ kể cả khi worker trễ (F-038, có test).
+- **Upgrade** (tier cao hơn) có hiệu lực ngay, kèm invoice prorated khi ACTIVE (D-S5); nếu còn invoice chưa trả thì trả 409. **Downgrade** được hẹn tới cuối kỳ (`scheduled_plan_version_id`).
+- **Quota (#14–#16):** dùng upsert period + reservation idempotent theo `operation_key` + UPDATE có guard (F-037: 100 request song song, còn 10 đơn vị → đúng 10 thành công, có test). Commit nhỏ hơn số đã giữ thì phần dư được trả lại; reservation hết lease do worker `reservations` trả về. Khi limit bị hạ giữa kỳ, `hard_limit` không bao giờ thấp hơn mức đã dùng hoặc đang giữ (`chk_usage_periods_capacity`).
+- **Key internal tách theo caller:** `SUBSCRIPTION_INTERNAL_API_KEY` (#13, chỉ đọc) và `SUBSCRIPTION_QUOTA_KEY` (#14–#16). Key ≥ 32 ký tự và phải khác nhau (fail-fast). Traefik chặn `/subscription/internal`. Riêng `GET /subscription/v1/plans` là public, có ETag theo scope và `Cache-Control: public, max-age=300`.
+- **Phân quyền:** subscriber USER chỉ là chính người gọi. COMMUNITY: đọc cần `MANAGE_COMMUNITY`, thay đổi trạng thái trả phí cần là owner (Community #65, fail-closed). Bị từ chối thì trả 404 để không dò được id.
+- **#12** chỉ tồn tại khi `SUBSCRIPTION_SIMULATOR=enabled`; khi tắt thì trả 404 như route không tồn tại.
+- **Test:** unit cho mọi nhánh của state machine. Integration (Postgres thật, virtual time) cho: trial → expiry, SX-1 (10 subscribe song song → 1 thành công), F-036, upgrade prorated rồi downgrade áp ở kỳ gia hạn, F-037 + commit/release/expire, hợp đồng HTTP (public, 401/404/412/428, cô lập key), EXPLAIN của #13, current và due.

@@ -24,6 +24,8 @@ type Subscription struct {
 	ProviderCustomerRef     *string
 	ProviderSubscriptionRef *string
 	BillingEpoch            int64
+	NextTransitionAt        *time.Time
+	ScheduledPlanVersionID  *uuid.UUID
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
 	Version                 int64
@@ -33,7 +35,7 @@ type Subscription struct {
 type Transition struct {
 	ID             uuid.UUID
 	SubscriptionID uuid.UUID
-	FromStatus     Status
+	FromStatus     *Status // nil for the creating transition
 	ToStatus       Status
 	EffectiveAt    time.Time
 	Cause          TransitionCause

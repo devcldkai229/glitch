@@ -1,23 +1,92 @@
 package config
 
-import "os"
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
 
-// Config holds process configuration for the API binary.
+// Config holds process configuration for the Subscription API.
 type Config struct {
 	Port        string
 	DatabaseURL string
+
+	Issuer       string
+	ClientID     string
+	JWKSURL      string
+	JWKSCacheTTL time.Duration
+
+	IdentityBaseURL      string
+	IdentityInternalKey  string
+	CommunityBaseURL     string
+	CommunityInternalKey string
+
+	// Internal route keys (X-Glitch-Internal-Key), one per caller class.
+	// Empty → that group answers 503. Set keys must be ≥ 32 characters.
+	EntitlementsKey string // #13 resolve (Community, Messaging, AI, Media)
+	QuotaKey        string // #14–#16 reserve/commit/release (metered callers)
+
+	// SimulatorEnabled exposes #12 (SUBSCRIPTION_SIMULATOR=enabled). Off by default.
+	SimulatorEnabled bool
+}
+
+// MinInternalKeyLen is the shortest accepted internal key.
+const MinInternalKeyLen = 32
+
+func validateInternalKey(name, key string) error {
+	if key == "" {
+		return nil
+	}
+	if strings.HasPrefix(key, "<") || len(key) < MinInternalKeyLen {
+		return fmt.Errorf("%s must be a generated secret of at least %d characters", name, MinInternalKeyLen)
+	}
+	return nil
 }
 
 // Load reads configuration from the environment.
-func Load(defaultPort string) Config {
+func Load(defaultPort string) (Config, error) {
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = defaultPort
 	}
-	return Config{
-		Port:        port,
-		DatabaseURL: os.Getenv("DATABASE_URL"),
+	ttl := 5 * time.Minute
+	if v := os.Getenv("JWKS_CACHE_TTL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			ttl = d
+		}
 	}
+	env := func(k string) string { return strings.TrimSpace(os.Getenv(k)) }
+	cfg := Config{
+		Port: port, DatabaseURL: env("DATABASE_URL"),
+		Issuer: env("COGNITO_ISSUER"), ClientID: env("COGNITO_CLIENT_ID"), JWKSURL: env("JWKS_URL"), JWKSCacheTTL: ttl,
+		IdentityBaseURL: env("IDENTITY_INTERNAL_URL"), IdentityInternalKey: env("IDENTITY_INTERNAL_API_KEY"),
+		CommunityBaseURL: env("COMMUNITY_INTERNAL_URL"), CommunityInternalKey: env("COMMUNITY_INTERNAL_API_KEY"),
+		EntitlementsKey: env("SUBSCRIPTION_INTERNAL_API_KEY"), QuotaKey: env("SUBSCRIPTION_QUOTA_KEY"),
+		SimulatorEnabled: env("SUBSCRIPTION_SIMULATOR") == "enabled",
+	}
+	if cfg.DatabaseURL == "" {
+		return Config{}, fmt.Errorf("DATABASE_URL is required")
+	}
+	if cfg.Issuer == "" || cfg.ClientID == "" || cfg.JWKSURL == "" {
+		return Config{}, fmt.Errorf("COGNITO_ISSUER, COGNITO_CLIENT_ID, and JWKS_URL are required")
+	}
+	if err := validateInternalKey("SUBSCRIPTION_INTERNAL_API_KEY", cfg.EntitlementsKey); err != nil {
+		return Config{}, err
+	}
+	if err := validateInternalKey("SUBSCRIPTION_QUOTA_KEY", cfg.QuotaKey); err != nil {
+		return Config{}, err
+	}
+	if cfg.EntitlementsKey != "" && cfg.EntitlementsKey == cfg.QuotaKey {
+		return Config{}, fmt.Errorf("SUBSCRIPTION_INTERNAL_API_KEY and SUBSCRIPTION_QUOTA_KEY must differ")
+	}
+	if cfg.IdentityBaseURL == "" {
+		cfg.IdentityBaseURL = "http://127.0.0.1:8081"
+	}
+	if cfg.CommunityBaseURL == "" {
+		cfg.CommunityBaseURL = "http://127.0.0.1:8082"
+	}
+	return cfg, nil
 }
 
 // DefaultPort is the local development listen port for this service.

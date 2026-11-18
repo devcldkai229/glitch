@@ -11,16 +11,66 @@ import (
 	"time"
 
 	httpapi "github.com/devcldkai229/glitch/services/subscription/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/communityclient"
+	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/identityclient"
+	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/subscription/internal/application/billing"
+	"github.com/devcldkai229/glitch/services/subscription/internal/application/entitlements"
+	"github.com/devcldkai229/glitch/services/subscription/internal/application/manage"
+	"github.com/devcldkai229/glitch/services/subscription/internal/application/paymentsim"
+	"github.com/devcldkai229/glitch/services/subscription/internal/application/quota"
+	"github.com/devcldkai229/glitch/services/subscription/internal/auth"
 	"github.com/devcldkai229/glitch/services/subscription/internal/config"
 )
 
 func main() {
-	cfg := config.Load(config.DefaultPort)
-	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
-		Handler:           httpapi.NewMux(),
-		ReadHeaderTimeout: 5 * time.Second,
+	cfg, err := config.Load(config.DefaultPort)
+	if err != nil {
+		log.Fatalf("config: %v", err)
 	}
+	ctx := context.Background()
+	db, err := postgres.Open(ctx, postgres.OpenConfig{DatabaseURL: cfg.DatabaseURL, MaxConns: 10})
+	if err != nil {
+		log.Fatalf("db: %v", err)
+	}
+	defer db.Close()
+
+	store := postgres.NewStore(db.Pool)
+	users := &identityclient.Resolver{
+		BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
+		Client: &http.Client{Timeout: 5 * time.Second}, TTL: 60 * time.Second,
+	}
+	community := &communityclient.Client{
+		BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey, HTTP: &http.Client{Timeout: 5 * time.Second},
+	}
+	resolver := &entitlements.Resolver{Store: store, Catalog: store}
+	verifier := &auth.JWKSVerifier{
+		Issuer: cfg.Issuer, ClientID: cfg.ClientID, JWKSURL: cfg.JWKSURL, TTL: cfg.JWKSCacheTTL,
+		MinRefresh: time.Minute, Client: &http.Client{Timeout: 10 * time.Second},
+	}
+	for name, key := range map[string]string{
+		"SUBSCRIPTION_INTERNAL_API_KEY (#13 entitlements)": cfg.EntitlementsKey,
+		"SUBSCRIPTION_QUOTA_KEY (#14-#16 quota)":           cfg.QuotaKey,
+	} {
+		if key == "" {
+			log.Printf("internal: %s unset, those routes answer 503", name)
+		}
+	}
+	if cfg.SimulatorEnabled {
+		log.Printf("payment simulator: ENABLED (#12) — simulated billing only, no real payments")
+	}
+
+	mux := httpapi.NewMux(httpapi.Deps{
+		Verifier:        verifier,
+		Billing:         &billing.Handler{Users: users, Community: community, Store: store, Usage: store, Resolver: resolver},
+		Manage:          &manage.Handler{Users: users, Community: community, Store: store},
+		Payments:        &paymentsim.Handler{Enabled: cfg.SimulatorEnabled, Users: users, Community: community, Store: store},
+		Entitlements:    resolver,
+		Quota:           &quota.Handler{Usage: store, Resolver: resolver},
+		EntitlementsKey: cfg.EntitlementsKey,
+		QuotaKey:        cfg.QuotaKey,
+	})
+	srv := &http.Server{Addr: ":" + cfg.Port, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 
 	go func() {
 		log.Printf("subscription listening on %s", srv.Addr)
@@ -32,10 +82,9 @@ func main() {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
+	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
 }

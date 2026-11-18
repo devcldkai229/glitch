@@ -9,7 +9,7 @@ $script:GlitchServices = @(
   @{ Name = "messaging";    Port = 8083; RelPath = "services/messaging"; Workers = @("outbox-relay", "asset-scanner", "retention-worker") }
   @{ Name = "realtime";     Port = 8084; RelPath = "services/realtime" }
   @{ Name = "notification"; Port = 8085; RelPath = "services/notification" }
-  @{ Name = "subscription"; Port = 8086; RelPath = "services/subscription" }
+  @{ Name = "subscription"; Port = 8086; RelPath = "services/subscription"; Workers = @("outbox-relay", "worker") }
 )
 
 # Every process run-all starts: one per cmd/api plus one per worker.
