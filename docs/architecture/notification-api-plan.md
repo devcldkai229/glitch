@@ -1,6 +1,6 @@
 # GLITCH — Notification Service API Plan
 
-> **Status:** PROPOSED · 2026-11-02 · Owner review required
+> **Status:** N1+N2 IMPLEMENTED · 2026-11-19 (N3 email/web push BLOCKED on D-N4) · defaults D-N1…D-N3/D-N5 applied as proposed, owner review still required
 > **Scope:** `services/notification` (:8085, edge `api.localhost/notification`): inbox in-app, preferences, mention badge, delivery worker. Webhooks/automation (bảng 4–7 của context 09) **ngoài scope v1**.
 > **Evidence:** `services/notification/migrations/00002–00004` (DDL thật), GLITCH_03 §09 (notification_preferences, notifications, notification_deliveries), GLITCH_02 FR-005, FR-011, FR-051…FR-054, F-005/F-006/F-007; `identity/migrations/00003` (`uq_user_blocks (blocker_user_id, blocked_user_id)`).
 > **Trạng thái code (VERIFIED `963cdfd`):** PARTIAL. Có schema, domain (notification, preference) và models. HTTP mới có `/health`. Không có SQS consumer. `cmd/outbox-relay/` đang rỗng.
@@ -175,7 +175,7 @@ SELECT community_id, channel_id, count(*) AS n
    AND ($community_ids IS NULL OR community_id = ANY($community_ids))
  GROUP BY community_id, channel_id;
 ```
-Plan mong đợi: Index Only Scan trên NX-2, đi qua toàn bộ unread của 1 user. Tập này nhỏ (unread bị giới hạn bởi retention và việc user đọc). BFF ghép kết quả này với unread count bên Messaging để ra sidebar hoàn chỉnh.
+Plan đo được (100k row, 3.3k unread): Bitmap Index Scan trên NX-2 rồi Bitmap Heap Scan; Index Only Scan chỉ khi visibility map đã sạch sau VACUUM, đi qua toàn bộ unread của 1 user. Tập này nhỏ (unread bị giới hạn bởi retention và việc user đọc). BFF ghép kết quả này với unread count bên Messaging để ra sidebar hoàn chỉnh.
 
 ### 4.4 Mark read
 
@@ -219,3 +219,11 @@ UPDATE notification.notifications
 - **FR-052:** channel bị mute → không có row MENTION/REPLY nào được tạo.
 - **ACL:** user bị kick khỏi channel private → không nhận mention mới, và `#7` với notification cũ trả 404.
 - **EXPLAIN** #1/#2/#3/#5 trên seed 1 user có 10K notification, 300 unread: chỉ dùng NX-1/NX-2, không có Sort node.
+
+## 8. Implementation notes (2026-11-19)
+
+- **Out-of-order events:** `notification.message_states(message_id, revision, preview, deleted)` keeps the latest state of a message for 30 days. An edit applies only with a higher `content_revision`; a delete is final; `message.created` arriving after either uses that state (deleted → no rows). Changing a preview also removes `body_preview` from the rows' `notification.created` outbox payloads.
+- **Kick/ban:** the member's message notifications of that community are cancelled and their previews cleared before the SYSTEM row is written (N5 also applies to the inbox list, not only to #7).
+- **Retention:** ids are UUIDv7 generated at insert, so retention and auto-read walk the primary key and `idx_notifications_unread_id` in time order (no BRIN on a table with UPDATEs and heap reuse). `expires_at` is not written; `created_at` is the only retention clock.
+- **Community 404** on #64/#63 means "nobody allowed" (definite), other failures are retried (fail closed).
+- **Not done:** a `notification.updated` push when an edit/delete changes previews (clients refetch the list); NX-3 waits for the delivery worker (N3).

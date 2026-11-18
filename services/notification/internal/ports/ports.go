@@ -105,9 +105,11 @@ type Store interface {
 	// same transaction, one notification.created outbox event per inserted
 	// row. Redelivered events insert (and push) nothing.
 	Insert(ctx context.Context, rows []NewNotification, now time.Time) ([]Item, error)
-	// OnMessageChanged refreshes (preview != nil), clears or cancels the
-	// stored preview of a message's notifications.
-	OnMessageChanged(ctx context.Context, messageID uuid.UUID, preview *string, cancel bool, now time.Time) (int64, error)
+	// OnMessageChanged records a message edit (applied only when revision is
+	// newer) or delete (final) and applies it to the message's notifications.
+	OnMessageChanged(ctx context.Context, messageID uuid.UUID, revision int64, preview *string, deleted bool, now time.Time) (int64, error)
+	// CancelMemberMessages hides a removed member's message notifications of a community.
+	CancelMemberMessages(ctx context.Context, userID, communityID uuid.UUID, now time.Time) (int64, error)
 
 	List(ctx context.Context, userID uuid.UUID, unreadOnly bool, after *Cursor, limit int) ([]Item, error)
 	// UnreadCount counts at most capAt unread rows.

@@ -24,9 +24,6 @@ var ErrPoison = errors.New("fanout: poison message")
 // SupportedSchema is the highest envelope schema_version understood.
 const SupportedSchema = 1
 
-// RetentionTTL is how long a row lives (D-N3); stored as expires_at.
-const RetentionTTL = 90 * 24 * time.Hour
-
 // Envelope is the relay wire format (event-backbone §2.5).
 type Envelope struct {
 	EventID       string          `json:"event_id"`
@@ -86,7 +83,7 @@ func (h *Handler) Handle(ctx context.Context, env Envelope) (Result, error) {
 	case "message.deleted":
 		return h.messageDeleted(ctx, env)
 	case "member.kicked", "member.banned":
-		return h.system(ctx, env, "user_id", "community")
+		return h.removed(ctx, env)
 	case "community.ownership_transferred":
 		return h.system(ctx, env, "from_user_id", "community")
 	}
@@ -106,6 +103,7 @@ type messagePayload struct {
 	AuthorID           string          `json:"author_id"`
 	Body               *string         `json:"body"`
 	Seq                int64           `json:"seq"`
+	ContentRevision    int64           `json:"content_revision"`
 	ThreadID           string          `json:"thread_id"`
 	Mentions           mentionsPayload `json:"mentions"`
 	ReplyToAuthorID    string          `json:"reply_to_author_id"`
@@ -177,16 +175,18 @@ func (h *Handler) messageCreated(ctx context.Context, env Envelope) (Result, err
 		return Result{}, nil
 	}
 	now := h.now()
-	exp := now.Add(RetentionTTL)
 	preview := notification.Preview(ev.Body)
+	var seq *int64
+	if ev.Seq > 0 {
+		seq = &ev.Seq
+	}
 	objType := "message"
 	rows := make([]ports.NewNotification, 0, len(recipients))
 	for _, c := range recipients {
 		r := ports.NewNotification{
 			ID: uuid.Must(uuid.NewV7()), RecipientID: c.UserID, SourceEventID: ev.EventID, Type: c.Type,
 			CommunityID: &ev.CommunityID, ChannelID: &ev.ChannelID, ActorID: &ev.AuthorID,
-			ObjectType: &objType, ObjectID: &ev.MessageID, ObjectSeq: &ev.Seq, ThreadID: ev.ThreadID,
-			ExpiresAt: &exp,
+			ObjectType: &objType, ObjectID: &ev.MessageID, ObjectSeq: seq, ThreadID: ev.ThreadID,
 		}
 		if preview != "" {
 			r.BodyPreview = &preview
@@ -259,7 +259,10 @@ func (h *Handler) messageEdited(ctx context.Context, env Envelope) (Result, erro
 			preview = &s
 		}
 	}
-	n, err := h.Store.OnMessageChanged(ctx, *id, preview, false, h.now())
+	if p.ContentRevision < 2 {
+		return Result{}, fmt.Errorf("%w: content_revision", ErrPoison) // revision 1 is the original
+	}
+	n, err := h.Store.OnMessageChanged(ctx, *id, p.ContentRevision, preview, false, h.now())
 	return Result{Updated: n}, err
 }
 
@@ -272,7 +275,7 @@ func (h *Handler) messageDeleted(ctx context.Context, env Envelope) (Result, err
 	if id == nil {
 		return Result{}, fmt.Errorf("%w: message id", ErrPoison)
 	}
-	n, err := h.Store.OnMessageChanged(ctx, *id, nil, true, h.now())
+	n, err := h.Store.OnMessageChanged(ctx, *id, 0, nil, true, h.now())
 	return Result{Updated: n}, err
 }
 
@@ -289,15 +292,38 @@ func (h *Handler) system(ctx context.Context, env Envelope, recipientField, obje
 		return Result{}, fmt.Errorf("%w: %s ids", ErrPoison, env.EventType)
 	}
 	now := h.now()
-	exp := now.Add(RetentionTTL)
 	title := env.EventType // the client maps the event code to localized copy
 	inserted, err := h.Store.Insert(ctx, []ports.NewNotification{{
 		ID: uuid.Must(uuid.NewV7()), RecipientID: *recipient, SourceEventID: uuid.MustParse(env.EventID),
 		Type: notification.TypeSystem, CommunityID: community, ObjectType: &objectType, ObjectID: community,
-		Title: &title, ExpiresAt: &exp,
+		Title: &title,
 	}}, now)
 	if err != nil {
 		return Result{}, err
 	}
 	return Result{Inserted: inserted}, nil
+}
+
+// removed handles member.kicked / member.banned: the member's message
+// notifications of that community lose their previews (they can no longer read
+// those channels, N5), then the member gets one SYSTEM row.
+func (h *Handler) removed(ctx context.Context, env Envelope) (Result, error) {
+	var p struct {
+		UserID      string `json:"user_id"`
+		CommunityID string `json:"community_id"`
+	}
+	if err := json.Unmarshal(env.Payload, &p); err != nil {
+		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
+	}
+	user, community := optID(p.UserID), optID(p.CommunityID)
+	if user == nil || community == nil {
+		return Result{}, fmt.Errorf("%w: %s ids", ErrPoison, env.EventType)
+	}
+	n, err := h.Store.CancelMemberMessages(ctx, *user, *community, h.now())
+	if err != nil {
+		return Result{}, err
+	}
+	res, err := h.system(ctx, env, "user_id", "community")
+	res.Updated = n
+	return res, err
 }

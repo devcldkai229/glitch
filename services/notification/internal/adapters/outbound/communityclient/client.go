@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,6 +30,8 @@ type Client struct {
 }
 
 var _ ports.CommunityAuthz = (*Client)(nil)
+
+var errGone = errors.New("communityclient: not found")
 
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
 	if c.BaseURL == "" || c.InternalKey == "" {
@@ -55,6 +58,12 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 		return fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		// The channel/community/role is gone: nobody is allowed (a definite
+		// answer, not an outage — retrying would only fill the DLQ).
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return errGone
+	}
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("%w: community status %d", ports.ErrUnavailable, resp.StatusCode)
@@ -80,8 +89,12 @@ func (c *Client) CheckUsers(ctx context.Context, channelID uuid.UUID, userIDs []
 				Allowed bool   `json:"allowed"`
 			} `json:"items"`
 		}
-		if err := c.do(ctx, http.MethodPost, "/internal/v1/authz/check-users",
-			map[string]any{"channel_id": channelID.String(), "user_ids": ids, "need": need}, &out); err != nil {
+		err := c.do(ctx, http.MethodPost, "/internal/v1/authz/check-users",
+			map[string]any{"channel_id": channelID.String(), "user_ids": ids, "need": need}, &out)
+		if errors.Is(err, errGone) {
+			return map[uuid.UUID]bool{}, nil
+		}
+		if err != nil {
 			return nil, err
 		}
 		for _, it := range out.Items {
@@ -101,7 +114,11 @@ func (c *Client) RoleMembers(ctx context.Context, communityID, roleID uuid.UUID,
 	}
 	path := "/internal/v1/communities/" + url.PathEscape(communityID.String()) + "/roles/" +
 		url.PathEscape(roleID.String()) + "/members?limit=" + strconv.Itoa(limit)
-	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	if errors.Is(err, errGone) {
+		return nil, false, nil
+	}
+	if err != nil {
 		return nil, false, err
 	}
 	ids := make([]uuid.UUID, 0, len(out.UserIDs))

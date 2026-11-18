@@ -55,6 +55,10 @@ func main() {
 
 	var wg sync.WaitGroup
 	if *role != "janitor" {
+		if cfg.IdentityInternalKey == "" || cfg.CommunityInternalKey == "" {
+			// Every event would fail its filters and drain into the DLQ.
+			log.Fatal("consumer needs IDENTITY_INTERNAL_API_KEY and COMMUNITY_INTERNAL_API_KEY")
+		}
 		consumer, err := sqsconsumer.New(sqsconsumer.Config{
 			Endpoint: cfg.SQSEndpoint, Region: cfg.SQSRegion, QueueURL: cfg.SQSQueueURL,
 			AccessKeyID: cfg.SQSAccessKeyID, SecretAccessKey: cfg.SQSSecretAccessKey,
