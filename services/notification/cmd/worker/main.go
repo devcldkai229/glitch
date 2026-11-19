@@ -103,8 +103,9 @@ func main() {
 					return err // poison: redelivered until the DLQ takes it
 				}
 				res, err := h.Handle(ctx, env)
-				if err == nil && len(res.Inserted) > 0 {
-					log.Printf("notification consumer: %s %s → %d rows", env.EventType, env.EventID, len(res.Inserted))
+				if err == nil {
+					// Ids and counts only: never payloads (they carry message text).
+					log.Printf("notification consumer: handled %s %s rows=%d skipped=%v", env.EventType, env.EventID, len(res.Inserted), res.Skipped)
 				}
 				return err
 			}, 15*time.Second)
