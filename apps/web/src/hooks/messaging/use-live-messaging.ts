@@ -3,21 +3,22 @@
 import { useQuery } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { isUnauthorized, messagingErrorText } from "@/lib/messaging/errors";
 import { messagingApi } from "@/lib/messaging/live-client";
 import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { messagingQueryKeys } from "@/lib/messaging/query-keys";
+import { useRealtimeChannel, useRealtimeRevoked, useRealtimeState } from "@/providers/realtime-provider";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 /**
- * No realtime WebSocket on the web yet: the newest page is re-read every 4s
- * while the tab is visible (edits, deletes and reactions on recent messages
- * arrive the same way), and mutations reconcile immediately in the store.
+ * Freshness comes from the Realtime socket: channel events invalidate these
+ * queries (coalesced, see RealtimeProvider), so an idle channel makes no
+ * requests. Only while the socket is down does a slow fallback poll run,
+ * and only for a visible tab. Mutations reconcile immediately in the store.
  */
-const POLL_MS = 4_000;
-const PINS_POLL_MS = 30_000;
+const FALLBACK_POLL_MS = 30_000;
 
 function useTabVisible(): boolean {
   const [visible, setVisible] = useState(true);
@@ -46,6 +47,9 @@ export function useLiveChannel(communityId: string, channelId: string | undefine
   const live = useCommunityWorkspaceStore((s) => s.live);
   const { data: session } = useSession();
   const visible = useTabVisible();
+  const rt = useRealtimeState();
+  const poll = visible && rt !== "open" ? FALLBACK_POLL_MS : false;
+  useRealtimeChannel(enabled ? communityId : undefined, enabled ? channelId : undefined);
 
   useEffect(() => {
     if (live && session?.userId) live.setActor(communityId, session.userId);
@@ -55,17 +59,37 @@ export function useLiveChannel(communityId: string, channelId: string | undefine
     queryKey: messagingQueryKeys.history(channelId ?? ""),
     queryFn: () => messagingApi.history(channelId!, { limit: 50 }),
     enabled,
-    refetchInterval: visible ? POLL_MS : false,
-    staleTime: 0,
+    refetchInterval: poll,
+    staleTime: 30_000,
     retry: 1,
   });
   const pins = useQuery({
     queryKey: messagingQueryKeys.pins(channelId ?? ""),
     queryFn: () => messagingApi.pins(channelId!),
     enabled,
-    refetchInterval: visible ? PINS_POLL_MS : false,
+    refetchInterval: poll,
+    staleTime: 5 * 60_000,
     retry: 1,
   });
+
+  // Real connection state drives the existing connection UI. Sends go over
+  // HTTP, so only a browser that is offline blocks the composer; a socket
+  // that is reconnecting does not.
+  const setConnectionState = useCommunityWorkspaceStore((s) => s.setConnectionState);
+  const [revokedChannel, setRevokedChannel] = useState<string | null>(null);
+  const revoked = Boolean(channelId) && revokedChannel === channelId;
+  useRealtimeRevoked(
+    useCallback(
+      (channels: string[], communities: string[]) => {
+        if (channelId && (channels.includes(channelId) || communities.includes(communityId))) setRevokedChannel(channelId);
+      },
+      [channelId, communityId],
+    ),
+  );
+  useEffect(() => {
+    if (!enabled) return;
+    setConnectionState(revoked ? "ACCESS_REVOKED" : rt === "offline" ? "OFFLINE" : "CONNECTED");
+  }, [enabled, rt, revoked, setConnectionState]);
 
   useEffect(() => {
     if (live && channelId && history.data) live.applyHistory(communityId, channelId, history.data, false);
@@ -77,6 +101,7 @@ export function useLiveChannel(communityId: string, channelId: string | undefine
 
   return {
     enabled,
+    realtime: rt,
     loading: enabled && history.isPending,
     error: history.error ? messagingErrorText(history.error) : null,
     retry: () => void history.refetch(),
@@ -92,13 +117,14 @@ export function useLiveThread(communityId: string, rootMessageId: string | null)
       : undefined,
   );
   const visible = useTabVisible();
+  const rt = useRealtimeState();
   const enabled = isMessagingLive() && Boolean(threadId);
   const replies = useQuery({
     queryKey: messagingQueryKeys.thread(threadId ?? ""),
     queryFn: () => messagingApi.threadReplies(threadId!),
     enabled,
-    refetchInterval: visible ? POLL_MS : false,
-    staleTime: 0,
+    refetchInterval: visible && rt !== "open" ? FALLBACK_POLL_MS : false,
+    staleTime: 30_000,
     retry: 1,
   });
   useEffect(() => {

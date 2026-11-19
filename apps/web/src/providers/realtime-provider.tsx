@@ -1,0 +1,142 @@
+"use client";
+
+import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { getSession, useSession } from "next-auth/react";
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+
+import { bffKeys } from "@/lib/bff/query-keys";
+import { messagingQueryKeys } from "@/lib/messaging/query-keys";
+import { RealtimeConnection, type ConnectionState } from "@/lib/realtime/connection";
+import { invalidationKey, routeEvent, routeResync, type EventData, type Invalidation } from "@/lib/realtime/routing";
+
+type RevokedListener = (channelIds: string[], communityIds: string[]) => void;
+
+type Ctx = {
+  connection: RealtimeConnection | null;
+  onRevoked: (l: RevokedListener) => () => void;
+};
+
+const RealtimeContext = createContext<Ctx>({ connection: null, onRevoked: () => () => {} });
+
+/** Coalescing window: one refetch per query per burst of events. */
+const COALESCE_MS = 250;
+
+function keysFor(i: Invalidation): QueryKey[] {
+  switch (i.kind) {
+    case "history":
+      return [messagingQueryKeys.history(i.channelId)];
+    case "pins":
+      return [messagingQueryKeys.pins(i.channelId)];
+    case "thread":
+      return [messagingQueryKeys.thread(i.threadId)];
+    case "threads":
+      return [["messaging", "threads", i.channelId]];
+    case "readStates":
+      return [["messaging", "read-states"]];
+    case "shell":
+      return [bffKeys.shell];
+    case "notifications":
+      return [["notification"]];
+    case "workspace":
+      // Hydrate is keyed by slug or id; refresh whichever is mounted.
+      return [["community", "workspace"]];
+    case "members":
+      return [["community", "members"], ["community", "members-bff"]];
+  }
+}
+
+function makeScheduler(qc: QueryClient) {
+  const pending = new Map<string, Invalidation>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const flush = () => {
+    timer = null;
+    const work = [...pending.values()];
+    pending.clear();
+    for (const i of work) for (const queryKey of keysFor(i)) void qc.invalidateQueries({ queryKey });
+  };
+  return (items: Invalidation[]) => {
+    for (const i of items) pending.set(invalidationKey(i), i);
+    if (items.length > 0 && !timer) timer = setTimeout(flush, COALESCE_MS);
+  };
+}
+
+/**
+ * Owns the tab's Realtime connection while a session exists. Events become
+ * coalesced query invalidations (active queries refetch once per burst);
+ * idle pages make no requests at all.
+ */
+export function RealtimeProvider({ children }: { children: React.ReactNode }) {
+  const qc = useQueryClient();
+  const { status } = useSession();
+  const [revokedListeners] = useState(() => new Set<RevokedListener>());
+  // Built (not started) during render when a session exists; the effect
+  // only starts and stops it, so no state is set from an effect.
+  const connection = useMemo(() => {
+    if (status !== "authenticated") return null;
+    const schedule = makeScheduler(qc);
+    const conn: RealtimeConnection = new RealtimeConnection({
+      refreshSession: () => getSession(),
+      defaultUrl: process.env.NEXT_PUBLIC_REALTIME_WS_URL,
+      onFrame: (f) => {
+        if (f.op === "ev" && f.d) schedule(routeEvent(f.d as EventData));
+        else if (f.op === "resync" && f.d) schedule(routeResync(f.d as Record<string, unknown>));
+        else if (f.op === "revoked" && f.d) {
+          const d = f.d as { channel_ids?: string[]; community_ids?: string[] };
+          conn.forget(d.channel_ids ?? [], d.community_ids ?? []);
+          revokedListeners.forEach((l) => l(d.channel_ids ?? [], d.community_ids ?? []));
+          schedule([{ kind: "shell" }]);
+        }
+      },
+    });
+    return conn;
+  }, [status, qc, revokedListeners]);
+
+  useEffect(() => {
+    if (!connection) return;
+    connection.start();
+    return () => connection.stop();
+  }, [connection]);
+
+  const value = useMemo<Ctx>(
+    () => ({
+      connection,
+      onRevoked: (l) => {
+        revokedListeners.add(l);
+        return () => revokedListeners.delete(l);
+      },
+    }),
+    [connection, revokedListeners],
+  );
+  return <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>;
+}
+
+const noopSubscribe = () => () => {};
+
+/** Live connection state ("idle" when signed out or not started). */
+export function useRealtimeState(): ConnectionState {
+  const { connection } = useContext(RealtimeContext);
+  return useSyncExternalStore(
+    connection ? (cb) => connection.onState(() => cb()) : noopSubscribe,
+    () => connection?.current ?? "idle",
+    () => "idle",
+  );
+}
+
+/** Follows a channel (and its community) while mounted. */
+export function useRealtimeChannel(communityId: string | undefined, channelId: string | undefined) {
+  const { connection } = useContext(RealtimeContext);
+  useEffect(() => {
+    if (!connection || !communityId) return;
+    return connection.followCommunity(communityId);
+  }, [connection, communityId]);
+  useEffect(() => {
+    if (!connection || !channelId) return;
+    return connection.followChannel(channelId);
+  }, [connection, channelId]);
+}
+
+/** Called when the server revokes a subscription (kick, role change). */
+export function useRealtimeRevoked(listener: RevokedListener) {
+  const { onRevoked } = useContext(RealtimeContext);
+  useEffect(() => onRevoked(listener), [onRevoked, listener]);
+}
