@@ -3,6 +3,8 @@
 import type { ReactNode } from "react";
 import { useEffect } from "react";
 import { useSession } from "next-auth/react";
+
+import { ErrorState, ListSkeleton } from "@/components/common/states";
 import { useRouter } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell/app-shell";
@@ -11,6 +13,7 @@ import { ProfilePreviewBanner } from "@/components/profile/profile-preview-banne
 import { getHomeDataset } from "@/data/home/home-fixtures";
 import { isProfileLive } from "@/lib/profile/profile-client";
 import { useProfileDemoStore } from "@/stores/profile-demo-store";
+import { sessionCredential } from "@/lib/bff/session-shape";
 
 type ProfileShellProps = {
   title: string;
@@ -30,27 +33,30 @@ export function ProfileShell({ title, children }: ProfileShellProps) {
   const status = useProfileDemoStore((s) => s.hydrateStatus);
   const error = useProfileDemoStore((s) => s.hydrateError);
   const live = isProfileLive();
+  const credential = sessionCredential(session);
 
   useEffect(() => {
     if (live) {
       if (authStatus === "loading") return;
-      if (authStatus !== "authenticated" || !session?.accessToken) {
+      if (authStatus !== "authenticated" || !credential) {
         router.replace(
           `/login?callbackUrl=${encodeURIComponent("/app/profile")}`,
         );
         return;
       }
-      setAccessToken(session.accessToken);
+      setAccessToken(credential);
     } else {
       setAccessToken(null);
     }
-    if (status === "idle" || status === "error") {
+    // Only the first load is automatic; after an error the user retries
+    // (re-running on "error" looped against a failing Identity).
+    if (status === "idle") {
       void hydrate();
     }
   }, [
     live,
     authStatus,
-    session?.accessToken,
+    credential,
     setAccessToken,
     status,
     hydrate,
@@ -62,14 +68,11 @@ export function ProfileShell({ title, children }: ProfileShellProps) {
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
           <header className="space-y-3">
-            <p className="font-display text-xs tracking-wide text-glitch-muted">
-              Your identity · Your interests · Your space
-            </p>
-            <p className="text-[11px] text-glitch-muted/80">
-              {live
-                ? "Profile data from Identity (session access token)."
-                : "Profile data from mock Identity client (offline mode)."}
-            </p>
+            {!live ? (
+              <p className="inline-flex rounded-full bg-glitch-warning/15 px-2.5 py-0.5 text-[11px] font-medium text-glitch-warning">
+                Offline demo data
+              </p>
+            ) : null}
             <h1 className="sr-only">{title}</h1>
             <ProfileNav />
           </header>
@@ -77,22 +80,16 @@ export function ProfileShell({ title, children }: ProfileShellProps) {
           {authStatus === "loading" ||
           status === "loading" ||
           status === "idle" ? (
-            <p className="py-12 text-center text-sm text-glitch-muted">
-              Loading profile…
-            </p>
-          ) : status === "error" ? (
-            <div className="space-y-3 rounded-xl border border-destructive/40 bg-destructive/5 p-4">
-              <p className="text-sm text-destructive" role="alert">
-                {error ?? "Failed to load profile"}
-              </p>
-              <button
-                type="button"
-                className="text-sm text-glitch-accent underline"
-                onClick={() => void hydrate()}
-              >
-                Retry
-              </button>
+            <div className="space-y-4 rounded-2xl border border-glitch-border/70 bg-glitch-surface p-6">
+              <ListSkeleton rows={4} />
             </div>
+          ) : status === "error" ? (
+            <ErrorState
+              title="Couldn't load your profile"
+              description={error ?? "Check your connection and try again."}
+              onRetry={() => void hydrate()}
+              className="rounded-2xl border border-glitch-border/70 bg-glitch-surface"
+            />
           ) : (
             children
           )}

@@ -49,7 +49,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html
       lang="en"
-      className={`dark ${syne.variable} ${manrope.variable} ${geistMono.variable} h-full antialiased`}
+      // next-themes sets the theme class before paint (dark by default).
+      suppressHydrationWarning
+      className={`${syne.variable} ${manrope.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="flex min-h-full flex-col bg-glitch-bg text-glitch-text">
         <AppProviders>{children}</AppProviders>

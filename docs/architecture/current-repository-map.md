@@ -33,19 +33,19 @@ Not present: `platform/kubernetes/`, Helm charts, any Python service, any `packa
 | `apps/web` UI (landing, register, verify, login, forgot-password, onboarding, home, profile/settings) | IMPLEMENTED (UI) | `apps/web/src/app/**`, `apps/web/src/components/**` |
 | Web auth: NextAuth Credentials → Identity `/auth/login`; Cognito Hosted UI provider | IMPLEMENTED, Cognito E2E UNVERIFIED in CI | [auth.ts](../../apps/web/src/lib/auth.ts), [password-login route](../../apps/web/src/app/api/auth/password-login/route.ts), [contracts/auth-login.md](../../contracts/auth-login.md) |
 | Web home feed | PARTIAL — fixtures only | [home-app.tsx](../../apps/web/src/app/app/home-app.tsx) imports `@/data/home/home-fixtures` |
-| Web Community CE01–CE04 (discover, workspace, people, admin settings) | PARTIAL — fixture default; live under `NEXT_PUBLIC_COMMUNITY_DATA_SOURCE=live` (Phase 1–2d + guest Traefik GET discover/preview/invite; persona/simulator hidden when live; Cognito step-up on ownership/delete 403). Messaging UI still deferred | `apps/web/src/components/community/**`, `lib/api/community*.ts`, `lib/community/**`, `stores/community-*-store.ts` |
+| Web Community CE01–CE04 (discover, workspace, people, admin settings) | PARTIAL — fixture default; live under `NEXT_PUBLIC_COMMUNITY_DATA_SOURCE=live` (Phase 1–2d + guest Traefik GET discover/preview/invite; persona/simulator hidden when live; Cognito step-up on ownership/delete 403). **Messaging channel viewport:** fixture preview by default; live under `NEXT_PUBLIC_MESSAGING_DATA_SOURCE=live` (+ Community live) through the allowlisted BFF `/api/messaging/[...path]` (history/older page, send with optimistic + idempotent retry, edit/delete, reactions + #11 reactor list, threads incl. reopen-on-reply, pins #18–#20, revisions #8, read cursor #21; author profiles via Identity resolve-batch). Freshness = Realtime WebSocket (ticket via `/api/realtime/ticket`, coalesced query invalidation; 30s fallback poll only while the socket is down); attachments upload and sidebar unread (#22) not wired | `apps/web/src/components/community/**`, `lib/api/community*.ts`, `lib/community/messaging-*.ts`, `stores/community-*-store.ts` |
 | Web profile/settings data | PARTIAL — `NEXT_PUBLIC_IDENTITY_PROFILE_MODE=live` default in `.env.example`; session accessToken (no mock token); `/app/*` middleware gate; home `/me` overlay; handle availability; public by-handle; Cognito login; sessions list-only | [profile-client.ts](../../apps/web/src/lib/profile/profile-client.ts), [middleware.ts](../../apps/web/src/middleware.ts) |
 | `services/gateway-auth` (:8080) | IMPLEMENTED | ForwardAuth `GET/HEAD /forward-auth`; `AUTH_MODE=fixture\|jwks` ([config.go](../../services/gateway-auth/internal/config/config.go)); unit tests only |
 | `services/identity` (:8081) | IMPLEMENTED | 30+ routes in [mux.go](../../services/identity/internal/adapters/inbound/http/mux.go); 7 migrations; unit + integration tests |
-| `services/community` (:8082) | PARTIAL — 4.1–4.6 #1–#56 IMPLEMENTED | 8 migrations (00007 IX-1–IX-4, 00008 invite code_prefix); JWT + Identity by-oidc; communities + membership/moderation/bans + roles/grants + channels/overrides + invites + ownership + audit-log; internal authz (#57–#62) / outbox relay still PARTIAL. Pre-fetch audit: [community-api-audit-1-56.md](community-api-audit-1-56.md) |
-| `services/messaging` (:8083) | PARTIAL | 6 migrations (sequences, messages, idempotency, outbox); domain + models; health only |
-| `services/notification` (:8085) | PARTIAL | 4 migrations; domain + models; health only |
-| `services/subscription` (:8086) | PARTIAL | 6 migrations; domain + models; health only |
-| `services/realtime` (:8084) | SCAFFOLD | health only; no WebSocket, no DB |
-| Outbox tables (`<schema>.outbox_events`, `consumer_inbox`) | PARTIAL | Identity writes rows in the same TX (consent, blocks); **no relay/publisher exists** |
-| SNS/SQS/S3 on LocalStack | PARTIAL | Terraform `live/local` defines them; Go code uses only S3 (Identity avatars). No SNS/SQS client in any service |
+| `services/community` (:8082) | PARTIAL — 4.1–4.6 #1–#56 + internal #57–#60 IMPLEMENTED | 8 migrations (00007 IX-1–IX-4, 00008 invite code_prefix); JWT + Identity by-oidc; communities + membership/moderation/bans + roles/grants + channels/overrides + invites + ownership + audit-log; `#57` authz/check + `#58` check-batch (1-RTT `LoadAuthzBatch`, shared by #57) + `#59` internal channel + `#60` memberships; `#61/#62` / outbox relay still PARTIAL. Pre-fetch audit: [community-api-audit-1-56.md](community-api-audit-1-56.md) |
+| `services/messaging` (:8083) | IMPLEMENTED — full plan catalog #1–#28 (M1 + M2 + M3: #12 moderator clear, internal #26 last-seq / #27 batch-get / #28 content deletion + retention-job enqueue behind `MESSAGING_INTERNAL_API_KEY`), moderation redaction, outbox-relay Redis + SNS (LocalStack), asset-scanner stub + purge janitor, `cmd/retention-worker`. Open: D-M1 (P01) and 10M-row EXPLAIN | 10 migrations (00010: `ACCOUNT_DELETION` reason, `PURGE_PENDING/PURGED` assets + `purge_after`, retention lease + one open job per channel); every tombstone path (user/mod delete, #28, retention) wipes body + revision bodies, removes pins, queues attachment objects for purge and emits `message.deleted` in one statement; Traefik blocks `/messaging/internal` (403); 9 migrations before M3 (00009 `assert_true` for the 1-RTT send pipeline; no new index) (00007 skips MX-1: `uq_messages_id` kept because child FKs reference it; 00008 scanner lease); JWT + Identity by-oidc + Community #57 cache; send = ONE pipelined implicit-tx batch (seq+message+mentions+attachments+thread counters+outbox, 1 RTT, invariants via `assert_true`), edit/delete = 1 RTT each; `reply_to` must be in the same channel; threads share the channel seq (MX-5 list keyset, MX-6 replies, creator vs `MANAGE_THREADS`, a reply reopens an ARCHIVED thread, LOCKED refuses), pins capped at exactly 50 via a per-channel advisory xact lock; `cmd/outbox-relay` LISTEN/NOTIFY → Redis `rt:ch:*` (SNS Noop); Redis slowmode + send budget 5 msg / 5s per (user, channel) in one Lua call (`SEND_RATE_LIMIT`/`SEND_RATE_WINDOW`), fail-open; reactions = 1 writable-CTE statement (reaction + count + outbox, namespaced keys `u:`/`c:`/`p:`, v1 Unicode only, cap 20, `rl:react` 30/10s); read cursor = 1 statement (clamped to last_seq, forward-only, HOT, `read_cursor.advanced` → `rt:user`); #22 filtered by Community `#58`; attachments: LocalStack-only S3 (refuses amazonaws.com), presigned PUT bound to type+length, server keys, MIME allowlist (no HTML/SVG), hourly quota in the INSERT, send attaches in the same TX (bad id → rollback incl. seq), presigned GET pins type + disposition, CLEAN-only except uploader; `cmd/asset-scanner` = STUB, NOT antivirus (sniff + allowlist, lease instead of TX across S3); verdict + `attachment.scanned` outbox in one statement (attached → `rt:ch`, unattached → uploader `rt:user`); web BFF `/api/messaging/*` IMPLEMENTED for the routes above (no uploads, no realtime) |
+| `services/notification` (:8085) | IMPLEMENTED N1+N2 (N3 email/push BLOCKED) | 5 migrations; API #1–#10 (inbox keyset, unread ≤100, badges, read one/many, hide, click-through with Community ACL recheck, preferences with If-Match); `cmd/worker --role=consumer` (LocalStack SQS → MENTION/REPLY/SYSTEM with Community #64/#63 + Identity blocks filters, fail closed), `--role=janitor` (90d retention, 30d auto-read); `cmd/outbox-relay` → `rt:user` |
+| `services/subscription` (:8086) | IMPLEMENTED — subscription-api-plan #1–#16: public plan catalogue, billing overview (user/community), subscribe/change-plan/cancel/resume with If-Match, transitions, invoices, usage, payment simulator (flag), internal entitlements resolve + quota reserve/commit/release; `cmd/worker` (lifecycle, reservations), `cmd/outbox-relay` | 7 migrations (00007: one current subscription per subscriber, one open invoice per subscription, due sweeper index, catalogue seed FREE/PLUS/COMMUNITY_FREE/COMMUNITY_PRO); consumers of #13 in Community/Messaging not wired yet |
+| `services/realtime` (:8084) | PARTIAL — RT1/RT2 core IMPLEMENTED | no DB; `POST /v1/tickets` (Redis `rt:ticket:{sha256}` 30s, GETDEL single-use), `GET /ws` (coder/websocket, ticket-only, origin allowlist), protocol v1 `hello/ping/sub/unsub/ev/resync/reconnect`, Community `#58` batch authz (5s cache), sharded hub with encode-once fan-out, bounded queue → `resync`/4008, Redis reconnect → `resync`, close 4401 at token expiry, graceful drain, implicit per-user stream `rt:user:{uid}`, community stream `rt:comm:{cid}` via `sub {community_ids}` (Community #65). Not yet: `reauth`, `typing`, presence, admission, stats |
+| Outbox tables (`<schema>.outbox_events`, `consumer_inbox`) | PARTIAL | Identity/Community/Messaging write in TX; Messaging `cmd/outbox-relay` publishes Redis Pub/Sub; Community/Notification relays still missing; SNS publisher Noop |
+| SNS/SQS/S3 on LocalStack | PARTIAL | Terraform `live/local` defines them; Go code uses only S3 (Identity avatars). Messaging relay SNS is Noop (no AWS client) |
 | Real AWS Cognito | IMPLEMENTED in `live/dev` (applied by the owner) | [modules/cognito](../../infra/terraform/modules/cognito/main.tf); state lives outside the repo |
-| Redis | Container only | Compose service; no Go/web client code |
+| Redis | PARTIAL | Compose Redis; Messaging API uses `REDIS_URL` for slowmode/rate-limit; Messaging relay PUBLISH `rt:ch:*`; Realtime SUBSCRIBEs `rt:ch:*` per local subscriber and stores WS tickets |
 | Elasticsearch / ELK, Python intelligence, OME media, Moderation, Search, Recommendation | PLANNED | docs only |
 | Kubernetes / Helm / Gateway API | PLANNED | no `platform/` tree |
 
@@ -58,7 +58,8 @@ flowchart LR
   W -->|"server-side, IDENTITY_INTERNAL_URL :8081"| I[Identity]
   T -->|"ForwardAuth"| GA[gateway-auth :8080]
   T -->|"/identity strip"| I
-  T --> C[community C1 APIs / messaging health only]
+  T --> C[community C1 APIs]
+  T --> M[messaging M1 messages]
   I -->|"SignUp/InitiateAuth/..."| CG[(AWS Cognito - real)]
   GA -. "JWKS (jwks mode)" .-> CG
   I -. "JWKS re-verify" .-> CG
@@ -69,10 +70,10 @@ flowchart LR
 - **Authentication** = Cognito. Identity proxies `register/verify-email/resend-verification/login/forgot-password/confirm-password-reset` ([mux.go:75-80](../../services/identity/internal/adapters/inbound/http/mux.go#L75-L80)); it never stores passwords.
 - **Edge verification** = `gateway-auth` checks the Bearer access token (`token_use=access`, `client_id`, issuer, RS256, expiry) and sets `X-Glitch-Subject/Issuer/Token-Use`. JWKS outage → 503, bad token → 401.
 - **Service verification** = Identity re-verifies the same token and rejects mismatching forward-auth headers ([auth.go](../../services/identity/internal/adapters/inbound/http/auth.go)). The principal is `(issuer, subject)` → `identity.user_profiles` (`UNIQUE (oidc_issuer, oidc_subject)`).
-- **Authorization** = per-use-case checks in Identity (own profile, ACTIVE status). Community uses `EvaluateBase` for MANAGE_COMMUNITY, channel/role mods, invites, VIEW_AUDIT_LOG; ownership transfer is owner/recipient gated with re-auth; internal authz (#57–#60) still PARTIAL.
-- **Internal APIs** `/internal/users/*` use `X-Glitch-Internal-Key` (constant-time compare; 503 when unset). Traefik routes `/identity/internal` publicly without ForwardAuth.
+- **Authorization** = per-use-case checks in Identity (own profile, ACTIVE status). Community uses `EvaluateBase`/`EvaluateEffective` for MANAGE_COMMUNITY, channel/role mods, invites, VIEW_AUDIT_LOG; ownership transfer is owner/recipient gated with re-auth; Messaging calls Community `#57` (cache TTL 5s, fail-closed on writes). Internal `#58` check-batch and `#60` memberships IMPLEMENTED; `#61/#62` still PARTIAL.
+- **Internal APIs** Identity `/internal/users/*` and Community `/internal/v1/authz/check` + `/internal/v1/channels/{id}` use `X-Glitch-Internal-Key` (constant-time compare; 503 when unset). Traefik routes `/identity/internal` publicly without ForwardAuth; Community internal is host-to-host only (not on Traefik public router).
 - **Refresh tokens** stay in the NextAuth HttpOnly JWT cookie; the browser session exposes only `accessToken` and onboarding flags.
-- Web middleware gates `/onboarding*` only ([middleware.ts](../../apps/web/src/middleware.ts)); `/app/*` is not gated (fixture UI).
+- Web middleware gates `/onboarding*` and every `/app/*` page ([middleware.ts](../../apps/web/src/middleware.ts)); the fixture bypass is removed. The browser holds no Cognito token: `/api/auth/session` strips it and every API call goes through the BFF (`/api/gw/*`, `/api/bff/*`, `/api/messaging/*`).
 
 ## 4. Data ownership
 
@@ -109,6 +110,51 @@ services/<svc>/
 
 Identity's application packages import `adapters/outbound/postgres` for `ErrNotFound` (see drift report).
 
+## 5c. Membership Studio local preview (EXPERIENCE 05, fixture-only)
+
+| Piece | Path |
+|---|---|
+| Gateway / personal explore | `/app/membership`, `/app/membership/personal` |
+| Personal hub / usage / activity / invoices | `/app/profile/settings/membership/**` |
+| Community hub / plans / usage / invoices | `/app/communities/[idOrSlug]/settings/membership/**` |
+| Store + fixtures | `stores/subscription-preview-store.ts`, `data/subscription/*` |
+| Pure reducers / selectors | `lib/subscription/{mutations,selectors,format,clock,quota,invoice-lab}.ts` |
+| UI | `components/subscription/*` |
+| Scenario Lab (DEV-only, no app nav) | `/ui-preview/membership-lab` → `components/subscription/lab/*` |
+
+**Scenario Lab (EXPERIENCE 05B) + visual redesign (promptui4):** same Zustand store — clock jumps, quota reserve/commit/release, invoice PAID/VOID with `event_key` idempotency, append-only lab event log, 12 scenarios, deep-links into real hubs. Consumer Personal/Community plans use split live benefit previews + Plan Choice Dialog; lab is a 3-column visual playground (always-on preview, human scenario labels, Advanced inspector collapsed). Lab-only fields (`billing_epoch`, `event_key`, `operation_key`) stay off product pages. Discoverable by URL / Dev Lab footer link only.
+
+**promptui3 fidelity (IMPLEMENTED):** gateway uses For You / For Your Community editorial tabs (membership pass + cover-led community picker); `EntitlementComparison` wired under OwnedSpaces / Capacity previews on personal explore and community plans; DEMO MONTHLY pricing only; no Subscription HTTP.
+
+**Limitations:** in-memory only; DEMO pricing; FREE = no subscription row; `scheduled_plan_version_id` / `next_transition_at` are preview extras for proposed `00007` (not claimed migrated). No Subscription HTTP, Stripe, payment-simulator, or BFF billing routes. Personal Plus never unlocks Community Pro caps (and vice versa). Mock clock has no `setInterval`.
+
+## 5b. Messaging UI local preview (fixture-only handoff)
+
+| Piece | Path |
+|---|---|
+| Route | `apps/web/src/app/app/communities/[idOrSlug]/(space)/channels/[channelId]/` → `ChannelViewport` |
+| Viewport / list / composer / threads / pins | `components/community/workspace/channel-*.tsx`, `message-*.tsx`, `thread-panel.tsx`, `community-context-panel.tsx` |
+| Store mutations | `stores/community-workspace-store.ts` (in-memory; refresh resets) |
+| Pure mutations + DTO stub | `lib/community/messaging-mutations.ts`, `messaging-normalize.ts`, `messaging-mappers.ts` |
+| Fixtures | `data/community/workspace-fixtures.ts` (busy/quiet/private/archived/announce/live shells) |
+
+**Limitations (intentional):** no Messaging Service HTTP, BFF routes, WebSocket, S3, or remote persistence. Unread badges are approximate (`last_seq − last_read_seq`). Live Community hydrate does not replace messaging fixtures. Badge copy: “Local preview” / “SIMULATED CONNECTION”. Connection chrome is a local enum (`CONNECTED`…`ACCESS_REVOKED`) with Dev Lab toggles — not Realtime tickets or seq ACKs.
+
+**promptui4 fidelity (IMPLEMENTED):** shared `components/realtime/*` (ReconnectBanner, SyncProgressNotice, AccessRevokedState, NotificationSyncIndicator, PreviewStateSwitcher); catch-up merge/dedupe by `channel_seq` + §8 event demo; ACCESS_REVOKED hides messages; `/ui-preview/connection-lab` dual-store independence — still no WebSocket/HTTP.
+
+## 5c. Notification UI local preview (fixture-only handoff)
+
+| Piece | Path |
+|---|---|
+| Center | `/app/notifications` → `components/notification/live-notification-center.tsx` (live, BFF `/api/bff/notifications`) |
+| Bell popover | App Shell rail/mobile → `notification-bell-popover.tsx` (live; badge from `/api/bff/shell`) |
+| Preferences | `/app/notifications/settings` → `live-preferences-panel.tsx` (#8–#10; Identity `notify_*` separate) |
+| Lab | `/ui-preview/notification-lab` (fixtures), `/ui-preview/live-lab` (live screens with seeded cache) |
+| Store / resolve | `stores/notification-preview-store.ts`, `lib/notification/preference-resolve.ts` |
+| Fixtures | `data/notification/*` (types align with domain enums; Community world IDs) |
+
+**Limitations (intentional):** no Notification HTTP, SNS/SQS, Redis `rt:user`, email, or browser push. Unread badge derives from `read_at` / non-`CANCELLED`. Preference precedence CHANNEL > COMMUNITY > GLOBAL is local only. Click-through ACL is fixture `target.access`, not Community authz.
+
 ## 6. Where to look before editing
 
 | Change | Read first |
@@ -131,7 +177,7 @@ Identity's application packages import `adapters/outbound/postgres` for `ErrNotF
 | Web unit tests (not in Nx/CI) | `cd apps/web && node --test --experimental-strip-types src/lib/<path>.test.ts` |
 | Affected | `pnpm exec nx show projects --affected --base=main --head=HEAD`; `pnpm run affected:ci` |
 | Local infra | `cd deploy/docker && docker compose up -d` |
-| Host APIs | `pnpm services:run` / `services:stop` / `services:logs` / `services:migrate` (PowerShell, Windows) |
+| Host APIs | `pnpm services:run` / `services:stop` / `services:logs` / `services:migrate` (PowerShell, Windows). `services:run` also starts Messaging workers `outbox-relay` and `asset-scanner` (logs `run-logs/messaging-<worker>.log`; the scanner exits when S3 is unset) |
 | Terraform static | `terraform fmt -check -recursive` (in `infra/terraform`), `terraform init -backend=false && terraform validate` per root |
 
 Toolchains pinned: Go `1.25` per `go.mod`, Next 16.4.2, React 19.3, Nx 21.2.3, Terraform 1.9.8 in CI, Postgres 17 in Compose / 16 in tests.

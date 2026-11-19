@@ -17,6 +17,8 @@ type Notification struct {
 	ActorUserID      *uuid.UUID
 	ObjectType       *string
 	ObjectID         *uuid.UUID
+	ObjectSeq        *int64     // channel seq of the message (click-through)
+	ThreadID         *uuid.UUID // thread of the message, if any
 	Title            *string
 	BodyPreview      *string
 	Priority         int16

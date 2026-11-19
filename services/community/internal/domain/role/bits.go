@@ -1,5 +1,7 @@
 package role
 
+import "fmt"
+
 // Permission bit indices (plan §6). Bit 0 is the leftmost bit of bit(128).
 const (
 	BitViewChannel     = 0
@@ -101,4 +103,9 @@ func (p PermissionSet) Disjoint(other PermissionSet) bool {
 // BitString returns the PostgreSQL bit(128) literal form.
 func (p PermissionSet) BitString() string {
 	return p.toBitString()
+}
+
+// HexString returns 32 lowercase hex characters encoding the 128-bit set (event-backbone §3).
+func (p PermissionSet) HexString() string {
+	return fmt.Sprintf("%016x%016x", p[0], p[1])
 }

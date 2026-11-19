@@ -1,0 +1,74 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/redisx"
+	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/snspub"
+	"github.com/devcldkai229/glitch/services/subscription/internal/relay"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func main() {
+	databaseURL := os.Getenv("DATABASE_URL")
+	if databaseURL == "" {
+		log.Fatal("DATABASE_URL is required")
+	}
+	redisURL := os.Getenv("REDIS_URL")
+
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		log.Fatalf("db: %v", err)
+	}
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		log.Fatalf("db ping: %v", err)
+	}
+
+	rdb, err := redisx.Open(ctx, redisURL)
+	if err != nil {
+		log.Fatalf("redis: %v", err)
+	}
+	if rdb == nil {
+		log.Fatal("REDIS_URL is required for outbox-relay")
+	}
+	defer func() { _ = rdb.Close() }()
+
+	pub := &relay.MultiPublisher{Redis: &relay.RedisPublisher{Client: rdb}, SNS: relay.NoopSNS{}}
+	if topic := os.Getenv("SNS_TOPIC_ARN"); topic != "" {
+		sp, err := snspub.New(snspub.Config{
+			Endpoint: os.Getenv("SNS_ENDPOINT"), Region: os.Getenv("SNS_REGION"), TopicARN: topic,
+			AccessKeyID: os.Getenv("SNS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("SNS_SECRET_ACCESS_KEY"),
+		})
+		if err != nil {
+			log.Fatalf("sns: %v", err)
+		}
+		pub.SNS = sp
+		log.Printf("sns: durable events → %s", topic)
+	} else {
+		log.Printf("sns: SNS_TOPIC_ARN unset, Redis-only relay")
+	}
+	runner := &relay.Runner{
+		Pool:         pool,
+		Publisher:    pub,
+		Claimer:      &relay.Claimer{Pool: pool, Limit: 100},
+		PollInterval: 500 * time.Millisecond,
+		CleanupEvery: time.Minute,
+		ListenChan:   "subscription_outbox",
+	}
+
+	log.Printf("subscription outbox-relay starting (listen=%s)", runner.ListenChan)
+	if err := runner.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		log.Fatalf("relay: %v", err)
+	}
+	log.Printf("subscription outbox-relay stopped")
+}

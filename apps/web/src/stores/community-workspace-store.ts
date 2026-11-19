@@ -13,17 +13,47 @@ import {
   WORKSPACE_BUNDLES,
 } from "@/data/community/workspace-fixtures";
 import type {
+  AttachmentDraft,
   CategoryNode,
   ChannelFormDraft,
   ChannelNode,
   CommunityWorkspaceBundle,
+  MessagingConnectionState,
   PermissionBit,
+  SampleMessage,
+  ThreadState,
   WorkspacePersonaKind,
 } from "@/data/community/types";
 import { isCommunityLive } from "@/lib/community/community-data-source";
 import { nextPosition } from "@/lib/community/channel-tree";
+import {
+  applyCatchUpEvents,
+  buildEventConsistencyDemo,
+} from "@/lib/community/connection-catchup";
+import {
+  connectionBlocksHistory,
+  connectionBlocksSend,
+} from "@/lib/community/messaging-connection";
+import {
+  actorMemberId,
+  deleteMessage as deleteMessageMut,
+  editMessage as editMessageMut,
+  markRead as markReadMut,
+  openThread as openThreadMut,
+  patchThreadState as patchThreadStateMut,
+  prependOlderPage as prependOlderPageMut,
+  retrySend as retrySendMut,
+  sendMessage as sendMessageMut,
+  setPinned as setPinnedMut,
+  toggleReactionCap,
+  validateAttachmentDraft,
+} from "@/lib/community/messaging-mutations";
+import { channelLastSeq } from "@/lib/community/messaging-normalize";
+import { messagesForChannel } from "@/data/community/workspace-fixtures";
 import { normalizeCommunitySlug, isValidCommunitySlug } from "@/lib/community/slug";
 import { moveStep } from "@/lib/community/reorder";
+import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
+import { createLiveMessaging, type LiveMessaging } from "@/stores/live-messaging";
 
 function cloneBundles(): Record<string, CommunityWorkspaceBundle> {
   if (isCommunityLive()) return {};
@@ -75,6 +105,62 @@ type WorkspaceState = {
     emoji: string,
   ) => void;
   clearChannelUnread: (communityId: string, channelId: string) => void;
+  /** Messaging local preview (not Messaging Service). */
+  replyTargetId: string | null;
+  setReplyTargetId: (id: string | null) => void;
+  editTargetId: string | null;
+  setEditTargetId: (id: string | null) => void;
+  highlightMessageId: string | null;
+  setHighlightMessageId: (id: string | null) => void;
+  attachmentDrafts: Record<string, AttachmentDraft[]>;
+  addAttachmentDraft: (
+    communityId: string,
+    channelId: string,
+    draft: AttachmentDraft,
+  ) => { ok: boolean; message: string };
+  removeAttachmentDraft: (channelId: string, draftId: string) => void;
+  clearAttachmentDrafts: (channelId: string) => void;
+  /** Local connection chrome only — not Realtime / WebSocket. */
+  connectionState: MessagingConnectionState;
+  setConnectionState: (v: MessagingConnectionState) => void;
+  /** Local catch-up / §8 event-consistency demo (fixture merge by seq). */
+  runCatchUpDemo: (communityId: string, channelId: string) => void;
+  runEventConsistencyDemo: (communityId: string, channelId: string) => void;
+  sendMessage: (
+    communityId: string,
+    channelId: string,
+    body: string,
+    opts?: {
+      clientMessageId?: string;
+      replyToId?: string | null;
+      threadRootId?: string | null;
+      forceFail?: boolean;
+    },
+  ) => { ok: boolean; message: string; messageId?: string };
+  retrySend: (communityId: string, messageId: string) => void;
+  editMessage: (
+    communityId: string,
+    messageId: string,
+    body: string,
+    expectedVersion: number,
+  ) => { ok: boolean; message: string; conflict?: boolean };
+  deleteMessage: (communityId: string, messageId: string) => void;
+  pinMessage: (communityId: string, messageId: string, pinned: boolean) => void;
+  openThreadOnMessage: (communityId: string, rootMessageId: string) => void;
+  patchThreadState: (
+    communityId: string,
+    rootMessageId: string,
+    state: ThreadState,
+  ) => void;
+  markChannelRead: (communityId: string, channelId: string, seq?: number) => void;
+  jumpToMessage: (messageId: string) => void;
+  prependOlderPage: (communityId: string, channelId: string) => void;
+  revisionsMessageId: string | null;
+  setRevisionsMessageId: (id: string | null) => void;
+  /** Live Messaging commands + server-data appliers (null in fixture mode). */
+  live: LiveMessaging | null;
+  /** Live Messaging got a 401: the session is gone. */
+  authExpired: boolean;
   createCategory: (communityId: string, name: string) => { ok: boolean; message: string };
   renameCategory: (
     communityId: string,
@@ -120,7 +206,12 @@ function newCategoryId(): string {
   return `cat-demo-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => ({
+export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => {
+  // Live Messaging runs behind the same actions (DIP); fixture mode keeps the preview mutations.
+  const live = isMessagingLive() ? createLiveMessaging(set, get) : null;
+  return {
+  live,
+  authExpired: false,
   persona: "member",
   setPersona: (persona) => set({ persona }),
   collapsed: {},
@@ -178,62 +269,337 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
   },
   getBundle: (communityId) => get().bundles[communityId],
   toggleReaction: (communityId, messageId, emoji) => {
+    if (live) return live.react(communityId, messageId, emoji);
     const bundle = get().ensureBundle(communityId);
+    const { bundle: next, error } = toggleReactionCap(bundle, messageId, emoji);
     set((s) => ({
-      bundles: {
-        ...s.bundles,
-        [communityId]: {
-          ...bundle,
-          messages: bundle.messages.map((m) => {
-            if (m.id !== messageId) return m;
-            const existing = m.reactions.find((r) => r.emoji === emoji);
-            if (!existing) {
-              return {
-                ...m,
-                reactions: [...m.reactions, { emoji, count: 1, me: true }],
-              };
-            }
-            if (existing.me) {
-              const nextCount = existing.count - 1;
-              return {
-                ...m,
-                reactions:
-                  nextCount <= 0
-                    ? m.reactions.filter((r) => r.emoji !== emoji)
-                    : m.reactions.map((r) =>
-                        r.emoji === emoji
-                          ? { ...r, count: nextCount, me: false }
-                          : r,
-                      ),
-              };
-            }
-            return {
-              ...m,
-              reactions: m.reactions.map((r) =>
-                r.emoji === emoji
-                  ? { ...r, count: r.count + 1, me: true }
-                  : r,
-              ),
-            };
-          }),
-        },
-      },
+      bundles: { ...s.bundles, [communityId]: next },
+      lastNotice: error ?? s.lastNotice,
     }));
   },
   clearChannelUnread: (communityId, channelId) => {
+    get().markChannelRead(communityId, channelId);
+  },
+  replyTargetId: null,
+  setReplyTargetId: (id) => set({ replyTargetId: id, editTargetId: null }),
+  editTargetId: null,
+  setEditTargetId: (id) => set({ editTargetId: id, replyTargetId: null }),
+  highlightMessageId: null,
+  setHighlightMessageId: (id) => set({ highlightMessageId: id }),
+  attachmentDrafts: {},
+  addAttachmentDraft: (communityId, channelId, draft) => {
+    const bundle = get().ensureBundle(communityId);
+    const current = get().attachmentDrafts[channelId] ?? [];
+    const err = validateAttachmentDraft(bundle, draft, current.length);
+    if (err) return { ok: false, message: err };
+    set((s) => ({
+      attachmentDrafts: {
+        ...s.attachmentDrafts,
+        [channelId]: [...current, draft],
+      },
+    }));
+    return { ok: true, message: "Attached (local preview)." };
+  },
+  removeAttachmentDraft: (channelId, draftId) => {
+    set((s) => {
+      const list = s.attachmentDrafts[channelId] ?? [];
+      const target = list.find((d) => d.id === draftId);
+      if (target?.objectUrl) URL.revokeObjectURL(target.objectUrl);
+      return {
+        attachmentDrafts: {
+          ...s.attachmentDrafts,
+          [channelId]: list.filter((d) => d.id !== draftId),
+        },
+      };
+    });
+  },
+  clearAttachmentDrafts: (channelId) => {
+    set((s) => {
+      for (const d of s.attachmentDrafts[channelId] ?? []) {
+        if (d.objectUrl) URL.revokeObjectURL(d.objectUrl);
+      }
+      const next = { ...s.attachmentDrafts };
+      delete next[channelId];
+      return { attachmentDrafts: next };
+    });
+  },
+  connectionState: "CONNECTED",
+  setConnectionState: (v) => set({ connectionState: v }),
+  runCatchUpDemo: (communityId, channelId) => {
+    const bundle = get().ensureBundle(communityId);
+    const channelMsgs = messagesForChannel(bundle, channelId);
+    const maxSeq = Math.max(
+      channelLastSeq(bundle.messages, channelId),
+      ...channelMsgs.map((x) => x.seq ?? 0),
+    );
+    const authorId = actorMemberId(bundle, get().persona);
+    const events = buildEventConsistencyDemo(
+      channelId,
+      Math.max(maxSeq, 1),
+      authorId,
+    );
+    const merged = applyCatchUpEvents(bundle.messages, events);
+    set((s) => ({
+      connectionState: "CATCHING_UP",
+      bundles: {
+        ...s.bundles,
+        [communityId]: { ...bundle, messages: merged },
+      },
+      lastNotice:
+        "Catch-up demo applied (local seq merge / dedupe). Not a server backfill.",
+    }));
+    if (typeof window !== "undefined") {
+      window.setTimeout(() => {
+        if (get().connectionState === "CATCHING_UP") {
+          set({ connectionState: "CONNECTED" });
+        }
+      }, 1200);
+    }
+  },
+  runEventConsistencyDemo: (communityId, channelId) => {
+    get().runCatchUpDemo(communityId, channelId);
+    set({
+      lastNotice:
+        "Event consistency demo: out-of-order, duplicate seq, gap, stale edit, tombstone (local).",
+    });
+  },
+  sendMessage: (communityId, channelId, body, opts) => {
+    if (live) return live.send(communityId, channelId, body, opts);
+    const bundle = get().ensureBundle(communityId);
+    if (connectionBlocksSend(get().connectionState) && !opts?.forceFail) {
+      // Scenario B — keep draft; do not insert FAILED / delivered rows.
+      set({
+        lastNotice:
+          "Send blocked (SIMULATED CONNECTION) — draft kept. Not delivered.",
+      });
+      return {
+        ok: false,
+        message: "Connection blocked — draft preserved (local preview).",
+      };
+    }
+    if (opts?.forceFail) {
+      const clientMessageId =
+        opts?.clientMessageId ??
+        `cli-fail-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const authorId = actorMemberId(bundle, get().persona);
+      const drafts = get().attachmentDrafts[channelId] ?? [];
+      const attachments: SampleMessage["attachments"] = drafts
+        .filter((d) => d.progress >= 100)
+        .map((d) =>
+          d.mime.startsWith("image/")
+            ? {
+                kind: "image" as const,
+                src: d.objectUrl,
+                alt: d.fileName,
+                scanState: d.scanState,
+              }
+            : {
+                kind: "file" as const,
+                filename: d.fileName,
+                sizeLabel: `${Math.round(d.sizeBytes / 1024)} KB`,
+                scanState: d.scanState,
+              },
+        );
+      const { bundle: next, message, error } = sendMessageMut(bundle, {
+        channelId,
+        authorId,
+        body,
+        clientMessageId,
+        replyToId: opts?.replyToId,
+        threadRootId: opts?.threadRootId,
+        attachments,
+        fail: true,
+      });
+      if (error || !message) {
+        return { ok: false, message: error ?? "Send failed." };
+      }
+      set((s) => ({
+        bundles: { ...s.bundles, [communityId]: next },
+        lastNotice: "Send failed (simulated). Retry when ready.",
+        replyTargetId: null,
+      }));
+      get().clearAttachmentDrafts(channelId);
+      return { ok: false, message: "Failed (local preview).", messageId: message.id };
+    }
+    const clientMessageId =
+      opts?.clientMessageId ??
+      `cli-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const authorId = actorMemberId(bundle, get().persona);
+    const drafts = get().attachmentDrafts[channelId] ?? [];
+    if (drafts.some((d) => d.progress < 100)) {
+      return {
+        ok: false,
+        message: "Wait for simulated upload to finish.",
+      };
+    }
+    const attachments: SampleMessage["attachments"] = drafts.map((d) =>
+      d.mime.startsWith("image/")
+        ? {
+            kind: "image" as const,
+            src: d.objectUrl,
+            alt: d.fileName,
+            scanState: d.scanState,
+          }
+        : {
+            kind: "file" as const,
+            filename: d.fileName,
+            sizeLabel: `${Math.round(d.sizeBytes / 1024)} KB`,
+            scanState: d.scanState,
+          },
+    );
+    const { bundle: next, message, error } = sendMessageMut(bundle, {
+      channelId,
+      authorId,
+      body,
+      clientMessageId,
+      replyToId: opts?.replyToId,
+      threadRootId: opts?.threadRootId,
+      attachments,
+    });
+    if (error || !message) {
+      return { ok: false, message: error ?? "Send failed." };
+    }
+    set((s) => ({
+      drafts: { ...s.drafts, [channelId]: "" },
+      bundles: { ...s.bundles, [communityId]: next },
+      lastNotice: "Sent — local preview only (not Messaging Service).",
+      replyTargetId: null,
+    }));
+    get().clearAttachmentDrafts(channelId);
+    get().markChannelRead(communityId, channelId, message.seq);
+    return { ok: true, message: "Sent.", messageId: message.id };
+  },
+  retrySend: (communityId, messageId) => {
+    if (live) return live.retry(communityId, messageId);
     const bundle = get().ensureBundle(communityId);
     set((s) => ({
       bundles: {
         ...s.bundles,
-        [communityId]: {
-          ...bundle,
-          channels: bundle.channels.map((c) =>
-            c.id === channelId ? { ...c, unread: false } : c,
-          ),
-        },
+        [communityId]: retrySendMut(bundle, messageId),
+      },
+      lastNotice: "Retry succeeded (local preview).",
+    }));
+  },
+  editMessage: (communityId, messageId, body, expectedVersion) => {
+    if (live) return live.edit(communityId, messageId, body, expectedVersion);
+    const bundle = get().ensureBundle(communityId);
+    const result = editMessageMut(bundle, messageId, body, expectedVersion);
+    if (result.error) {
+      set({
+        conflictNotice: result.conflict ? result.error : null,
+        lastNotice: result.error,
+      });
+      return {
+        ok: false,
+        message: result.error,
+        conflict: result.conflict,
+      };
+    }
+    set((s) => ({
+      bundles: { ...s.bundles, [communityId]: result.bundle },
+      editTargetId: null,
+      drafts: {
+        ...s.drafts,
+        // leave channel draft alone
+      },
+      lastNotice: "Edited (local preview).",
+    }));
+    return { ok: true, message: "Edited." };
+  },
+  deleteMessage: (communityId, messageId) => {
+    if (live) return live.remove(communityId, messageId);
+    const bundle = get().ensureBundle(communityId);
+    set((s) => ({
+      bundles: {
+        ...s.bundles,
+        [communityId]: deleteMessageMut(bundle, messageId),
+      },
+      lastNotice: "Message deleted (tombstone kept in timeline).",
+    }));
+  },
+  pinMessage: (communityId, messageId, pinned) => {
+    if (live) return live.pin(communityId, messageId, pinned);
+    const bundle = get().ensureBundle(communityId);
+    set((s) => ({
+      bundles: {
+        ...s.bundles,
+        [communityId]: setPinnedMut(bundle, messageId, pinned),
+      },
+      lastNotice: pinned ? "Pinned (local)." : "Unpinned (local).",
+    }));
+  },
+  openThreadOnMessage: (communityId, rootMessageId) => {
+    if (live) return live.openThread(communityId, rootMessageId);
+    const bundle = get().ensureBundle(communityId);
+    set((s) => ({
+      bundles: {
+        ...s.bundles,
+        [communityId]: openThreadMut(bundle, rootMessageId),
+      },
+      openThreadId: rootMessageId,
+    }));
+  },
+  patchThreadState: (communityId, rootMessageId, state) => {
+    if (live) return live.patchThread(communityId, rootMessageId, state);
+    const bundle = get().ensureBundle(communityId);
+    set((s) => ({
+      bundles: {
+        ...s.bundles,
+        [communityId]: patchThreadStateMut(bundle, rootMessageId, state),
+      },
+      lastNotice: `Thread ${state.toLowerCase()} (local).`,
+    }));
+  },
+  markChannelRead: (communityId, channelId, seq) => {
+    if (live) return live.markRead(communityId, channelId, seq);
+    const bundle = get().ensureBundle(communityId);
+    const target = seq ?? channelLastSeq(bundle.messages, channelId);
+    const prev = bundle.lastReadSeq?.[channelId] ?? 0;
+    if (target <= prev) return;
+    set((s) => ({
+      bundles: {
+        ...s.bundles,
+        [communityId]: markReadMut(bundle, channelId, target),
       },
     }));
   },
+  jumpToMessage: (messageId) => {
+    set({ highlightMessageId: messageId });
+    if (typeof document !== "undefined") {
+      document.getElementById(`msg-${messageId}`)?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+    window.setTimeout(() => {
+      if (get().highlightMessageId === messageId) {
+        set({ highlightMessageId: null });
+      }
+    }, 2500);
+  },
+  prependOlderPage: (communityId, channelId) => {
+    if (live) {
+      void live.loadOlder(communityId, channelId);
+      return;
+    }
+    if (connectionBlocksHistory(get().connectionState)) {
+      set({
+        lastNotice: `SIMULATED CONNECTION ${get().connectionState} — history backfill blocked (local).`,
+      });
+      return;
+    }
+    const bundle = get().ensureBundle(communityId);
+    const authorId = actorMemberId(bundle, get().persona);
+    set((s) => ({
+      bundles: {
+        ...s.bundles,
+        [communityId]: prependOlderPageMut(bundle, channelId, authorId),
+      },
+      lastNotice: "Older page prepended (local fixture).",
+    }));
+  },
+  revisionsMessageId: null,
+  setRevisionsMessageId: (id) => set({ revisionsMessageId: id }),
   createCategory: (communityId, name) => {
     const trimmed = name.trim();
     if (!trimmed) return { ok: false, message: "Category name required." };
@@ -493,4 +859,5 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => (
     }));
     return { ok: true, message: "Deleted." };
   },
-}));
+};
+});

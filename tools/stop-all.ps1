@@ -17,6 +17,32 @@ $ports = @($script:GlitchServices | ForEach-Object { [int]$_.Port })
 Write-Host "=== GLITCH stop-all (ports $($ports -join ', ')) ===" -ForegroundColor Cyan
 Stop-GlitchPortListeners -Ports $ports
 
+# Workers have no port: kill the process trees run-all recorded (host shell →
+# go run → worker binary), then any leftover worker binary built by `go run`.
+$pidFile = Join-Path $PSScriptRoot "run-logs\workers.pids"
+if (Test-Path -LiteralPath $pidFile) {
+  foreach ($line in Get-Content -LiteralPath $pidFile) {
+    $procId = 0
+    if ([int]::TryParse($line.Trim(), [ref]$procId) -and $procId -gt 0) {
+      if (Get-Process -Id $procId -ErrorAction SilentlyContinue) {
+        Write-Host "[stop] worker tree PID $procId" -ForegroundColor Yellow
+        & taskkill.exe /T /F /PID $procId | Out-Null
+      }
+    }
+  }
+  Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+}
+$workerExe = @(Get-GlitchExeNames | Where-Object { $_ -ne "go" -and $_ -ne "api" })
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+  Where-Object {
+    $workerExe -contains [System.IO.Path]::GetFileNameWithoutExtension($_.Name) -and
+    $_.ExecutablePath -and $_.ExecutablePath -like "*go-build*"
+  } |
+  ForEach-Object {
+    Write-Host "[stop] leftover worker $($_.Name) PID $($_.ProcessId)" -ForegroundColor Yellow
+    Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+  }
+
 # Also kill orphaned `go run` wrappers whose command line points at our service trees.
 $markers = @(
   $script:GlitchServices | ForEach-Object {

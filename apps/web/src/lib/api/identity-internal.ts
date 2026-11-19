@@ -68,6 +68,7 @@ export async function resolveBatchProfiles(
         displayName,
         handle,
         lettermark: displayName.slice(0, 1).toUpperCase(),
+        avatarSeed: it.avatar_kind === "DICEBEAR" ? (it.avatar_seed ?? null) : null,
       };
     }
     return out;

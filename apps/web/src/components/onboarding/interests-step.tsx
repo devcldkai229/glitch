@@ -15,6 +15,7 @@ import {
 import { listOnboardingTopics } from "@/lib/api/identity";
 import { useOnboardingStore } from "@/stores/onboarding-store";
 import { cn } from "@/lib/utils";
+import { sessionCredential } from "@/lib/bff/session-shape";
 
 const DESKTOP_COUNT = 12;
 const MOBILE_COUNT = 5;
@@ -53,9 +54,9 @@ export function InterestsStep() {
   }, []);
 
   useEffect(() => {
-    if (!session?.accessToken) return;
+    if (!sessionCredential(session)) return;
     let cancelled = false;
-    void listOnboardingTopics(session.accessToken)
+    void listOnboardingTopics(sessionCredential(session)!)
       .then((res) => {
         if (cancelled) return;
         const remote = new Set(res.topics.map((t) => t.key));
@@ -75,7 +76,7 @@ export function InterestsStep() {
     return () => {
       cancelled = true;
     };
-  }, [session?.accessToken]);
+  }, [sessionCredential(session)]);
 
   const displayKeys = useMemo(
     () => visibleKeys.slice(0, mobile ? MOBILE_COUNT : DESKTOP_COUNT),

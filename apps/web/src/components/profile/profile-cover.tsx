@@ -10,7 +10,7 @@ export function ProfileCover() {
       className="profile-cover relative h-36 overflow-hidden sm:h-44 md:h-52"
       aria-hidden
     >
-      <div className="absolute inset-0 bg-[#0e1218]" />
+      <div className="absolute inset-0 bg-glitch-bg" />
       <div
         className="absolute inset-0 opacity-90"
         style={{

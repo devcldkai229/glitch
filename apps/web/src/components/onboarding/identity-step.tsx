@@ -20,6 +20,7 @@ import {
   type IdentityStepValues,
 } from "@/lib/validations/onboarding";
 import { useOnboardingStore } from "@/stores/onboarding-store";
+import { sessionCredential } from "@/lib/bff/session-shape";
 
 export function IdentityStep() {
   const reduced = useReducedMotion();
@@ -56,7 +57,7 @@ export function IdentityStep() {
   );
   const handleAt = normalizedHandle ? `@${normalizedHandle}` : "@your_username";
   const canCheckHandle =
-    normalizedHandle.length >= 3 && Boolean(session?.accessToken);
+    normalizedHandle.length >= 3 && Boolean(sessionCredential(session));
   const effectiveHandleStatus = canCheckHandle ? handleStatus : "idle";
 
   useEffect(() => {
@@ -65,7 +66,7 @@ export function IdentityStep() {
     const timer = window.setTimeout(() => {
       if (cancelled) return;
       setHandleStatus("checking");
-      void checkHandleAvailability(session!.accessToken!, normalizedHandle)
+      void checkHandleAvailability(sessionCredential(session)!, normalizedHandle)
         .then((res) => {
           if (cancelled) return;
           if (res.available) {

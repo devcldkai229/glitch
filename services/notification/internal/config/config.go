@@ -1,23 +1,91 @@
 package config
 
-import "os"
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
 
-// Config holds process configuration for the API binary.
+// Config holds process configuration for the Notification binaries.
 type Config struct {
 	Port        string
 	DatabaseURL string
+
+	Issuer       string
+	ClientID     string
+	JWKSURL      string
+	JWKSCacheTTL time.Duration
+
+	IdentityBaseURL      string
+	IdentityInternalKey  string
+	CommunityBaseURL     string
+	CommunityInternalKey string
+
+	RedisURL string
+
+	SQSEndpoint        string
+	SQSRegion          string
+	SQSQueueURL        string
+	SQSAccessKeyID     string
+	SQSSecretAccessKey string
 }
 
-// Load reads configuration from the environment.
-func Load(defaultPort string) Config {
-	port := os.Getenv("PORT")
+// MinInternalKeyLen is the shortest accepted internal key.
+const MinInternalKeyLen = 32
+
+func validateKey(name, key string) error {
+	if key == "" {
+		return nil
+	}
+	if strings.HasPrefix(key, "<") || len(key) < MinInternalKeyLen {
+		return fmt.Errorf("%s must be a generated secret of at least %d characters", name, MinInternalKeyLen)
+	}
+	return nil
+}
+
+// Load reads the environment. API binaries need Cognito; workers do not
+// (requireAuth=false).
+func Load(defaultPort string, requireAuth bool) (Config, error) {
+	env := func(k string) string { return strings.TrimSpace(os.Getenv(k)) }
+	port := env("PORT")
 	if port == "" {
 		port = defaultPort
 	}
-	return Config{
-		Port:        port,
-		DatabaseURL: os.Getenv("DATABASE_URL"),
+	ttl := 5 * time.Minute
+	if v := env("JWKS_CACHE_TTL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			ttl = d
+		}
 	}
+	cfg := Config{
+		Port: port, DatabaseURL: env("DATABASE_URL"),
+		Issuer: env("COGNITO_ISSUER"), ClientID: env("COGNITO_CLIENT_ID"), JWKSURL: env("JWKS_URL"), JWKSCacheTTL: ttl,
+		IdentityBaseURL: env("IDENTITY_INTERNAL_URL"), IdentityInternalKey: env("IDENTITY_INTERNAL_API_KEY"),
+		CommunityBaseURL: env("COMMUNITY_INTERNAL_URL"), CommunityInternalKey: env("COMMUNITY_INTERNAL_API_KEY"),
+		RedisURL:    env("REDIS_URL"),
+		SQSEndpoint: env("SQS_ENDPOINT"), SQSRegion: env("SQS_REGION"), SQSQueueURL: env("SQS_QUEUE_URL"),
+		SQSAccessKeyID: env("SQS_ACCESS_KEY_ID"), SQSSecretAccessKey: env("SQS_SECRET_ACCESS_KEY"),
+	}
+	if cfg.DatabaseURL == "" {
+		return Config{}, fmt.Errorf("DATABASE_URL is required")
+	}
+	if requireAuth && (cfg.Issuer == "" || cfg.ClientID == "" || cfg.JWKSURL == "") {
+		return Config{}, fmt.Errorf("COGNITO_ISSUER, COGNITO_CLIENT_ID, and JWKS_URL are required")
+	}
+	if err := validateKey("IDENTITY_INTERNAL_API_KEY", cfg.IdentityInternalKey); err != nil {
+		return Config{}, err
+	}
+	if err := validateKey("COMMUNITY_INTERNAL_API_KEY", cfg.CommunityInternalKey); err != nil {
+		return Config{}, err
+	}
+	if cfg.IdentityBaseURL == "" {
+		cfg.IdentityBaseURL = "http://127.0.0.1:8081"
+	}
+	if cfg.CommunityBaseURL == "" {
+		cfg.CommunityBaseURL = "http://127.0.0.1:8082"
+	}
+	return cfg, nil
 }
 
 // DefaultPort is the local development listen port for this service.

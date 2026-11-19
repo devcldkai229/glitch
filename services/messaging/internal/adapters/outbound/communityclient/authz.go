@@ -1,0 +1,338 @@
+package communityclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
+	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
+)
+
+var (
+	// ErrUnavailable means Community could not be reached or returned 5xx.
+	ErrUnavailable = errors.New("communityclient: unavailable")
+	// ErrDenied means the check returned allowed=false (or 4xx that maps to deny).
+	ErrDenied = errors.New("communityclient: denied")
+)
+
+// AuthzClient calls Community POST /internal/v1/authz/check with TTL cache.
+type AuthzClient struct {
+	BaseURL     string
+	InternalKey string
+	Client      *http.Client
+	DefaultTTL  time.Duration
+
+	group singleflight.Group
+	mu    sync.Mutex
+	cache map[string]cacheEntry
+}
+
+type cacheEntry struct {
+	Result    ports.AuthzResult
+	ExpiresAt time.Time
+}
+
+type checkRequest struct {
+	UserID    string   `json:"user_id"`
+	ChannelID string   `json:"channel_id"`
+	Need      []string `json:"need"`
+}
+
+type checkResponse struct {
+	Allowed         bool    `json:"allowed"`
+	CommunityID     *string `json:"community_id"`
+	ChannelType     string  `json:"channel_type"`
+	ChannelState    string  `json:"channel_state"`
+	SlowmodeSeconds *int    `json:"slowmode_seconds"`
+	MutedUntil      *string `json:"muted_until"`
+	TTLMS           int     `json:"ttl_ms"`
+}
+
+// Check implements ports.AuthzChecker.
+func (c *AuthzClient) Check(ctx context.Context, userID, channelID uuid.UUID, need []string) (ports.AuthzResult, error) {
+	if c.BaseURL == "" || c.InternalKey == "" {
+		return ports.AuthzResult{}, ErrUnavailable
+	}
+	needKey := normalizeNeed(need)
+	key := userID.String() + "|" + channelID.String() + "|" + needKey
+	c.mu.Lock()
+	if e, ok := c.cache[key]; ok && time.Now().Before(e.ExpiresAt) {
+		c.mu.Unlock()
+		return e.Result, nil
+	}
+	c.mu.Unlock()
+
+	v, err, _ := c.group.Do(key, func() (any, error) {
+		// Shared by every waiter: detach from the first caller's cancellation.
+		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout)
+		defer cancel()
+		return c.fetch(fctx, userID, channelID, need)
+	})
+	if err != nil {
+		return ports.AuthzResult{}, err
+	}
+	e := v.(cacheEntry)
+	c.mu.Lock()
+	if c.cache == nil {
+		c.cache = make(map[string]cacheEntry)
+	}
+	c.cache[key] = e
+	c.mu.Unlock()
+	return e.Result, nil
+}
+
+const (
+	fetchTimeout = 5 * time.Second
+	// maxBatch is Community #58's cap per request.
+	maxBatch = 100
+)
+
+type checkBatchRequest struct {
+	UserID     string   `json:"user_id"`
+	ChannelIDs []string `json:"channel_ids"`
+	Need       []string `json:"need"`
+}
+
+type checkBatchResponse struct {
+	Items []struct {
+		ChannelID string `json:"channel_id"`
+		Allowed   bool   `json:"allowed"`
+	} `json:"items"`
+	TTLMS int `json:"ttl_ms"`
+}
+
+// CheckBatch implements ports.AuthzBatchChecker: cached decisions first, then the
+// misses in chunks of 100 sent in parallel (one Community round trip per chunk).
+// Any failure is ErrUnavailable; callers fail closed.
+func (c *AuthzClient) CheckBatch(ctx context.Context, userID uuid.UUID, channelIDs []uuid.UUID, need []string) (map[uuid.UUID]bool, error) {
+	if c.BaseURL == "" || c.InternalKey == "" {
+		return nil, ErrUnavailable
+	}
+	needKey := normalizeNeed(need)
+	out := make(map[uuid.UUID]bool, len(channelIDs))
+	var misses []uuid.UUID
+	now := time.Now()
+	c.mu.Lock()
+	for _, id := range channelIDs {
+		if e, ok := c.cache[userID.String()+"|"+id.String()+"|"+needKey]; ok && now.Before(e.ExpiresAt) {
+			out[id] = e.Result.Allowed
+		} else {
+			misses = append(misses, id)
+		}
+	}
+	c.mu.Unlock()
+
+	g, gctx := errgroup.WithContext(ctx)
+	for start := 0; start < len(misses); start += maxBatch {
+		chunk := misses[start:min(start+maxBatch, len(misses))]
+		g.Go(func() error {
+			res, err := c.fetchBatch(gctx, userID, chunk, need)
+			if err != nil {
+				return err
+			}
+			ttl := c.DefaultTTL
+			if res.TTLMS > 0 {
+				ttl = time.Duration(res.TTLMS) * time.Millisecond
+			}
+			if ttl <= 0 {
+				ttl = 5 * time.Second
+			}
+			exp := time.Now().Add(ttl)
+			c.mu.Lock()
+			if c.cache == nil {
+				c.cache = make(map[string]cacheEntry)
+			}
+			for _, it := range res.Items {
+				id, err := uuid.Parse(it.ChannelID)
+				if err != nil {
+					continue
+				}
+				c.cache[userID.String()+"|"+id.String()+"|"+needKey] = cacheEntry{
+					Result: ports.AuthzResult{Allowed: it.Allowed, TTL: ttl}, ExpiresAt: exp,
+				}
+				out[id] = it.Allowed // guarded by c.mu
+			}
+			c.mu.Unlock()
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *AuthzClient) fetchBatch(ctx context.Context, userID uuid.UUID, ids []uuid.UUID, need []string) (checkBatchResponse, error) {
+	client := c.Client
+	if client == nil {
+		client = &http.Client{Timeout: fetchTimeout}
+	}
+	body := checkBatchRequest{UserID: userID.String(), ChannelIDs: make([]string, len(ids)), Need: need}
+	for i, id := range ids {
+		body.ChannelIDs[i] = id.String()
+	}
+	payload, _ := json.Marshal(body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/internal/v1/authz/check-batch", bytes.NewReader(payload))
+	if err != nil {
+		return checkBatchResponse{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Glitch-Internal-Key", c.InternalKey)
+	resp, err := client.Do(req)
+	if err != nil {
+		return checkBatchResponse{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+		return checkBatchResponse{}, fmt.Errorf("%w: check-batch status %d", ErrUnavailable, resp.StatusCode)
+	}
+	var out checkBatchResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return checkBatchResponse{}, fmt.Errorf("%w: decode", ErrUnavailable)
+	}
+	return out, nil
+}
+
+// InvalidateChannel drops cached entries for a channel (event-driven later).
+func (c *AuthzClient) InvalidateChannel(channelID uuid.UUID) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	mid := "|" + channelID.String() + "|"
+	for k := range c.cache {
+		if strings.Contains(k, mid) {
+			delete(c.cache, k)
+		}
+	}
+}
+
+func normalizeNeed(need []string) string {
+	cp := append([]string(nil), need...)
+	for i := range cp {
+		cp[i] = strings.ToUpper(strings.TrimSpace(cp[i]))
+	}
+	sort.Strings(cp)
+	return strings.Join(cp, ",")
+}
+
+func (c *AuthzClient) fetch(ctx context.Context, userID, channelID uuid.UUID, need []string) (cacheEntry, error) {
+	client := c.Client
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Second}
+	}
+	payload, _ := json.Marshal(checkRequest{
+		UserID: userID.String(), ChannelID: channelID.String(), Need: need,
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/internal/v1/authz/check", bytes.NewReader(payload))
+	if err != nil {
+		return cacheEntry{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Glitch-Internal-Key", c.InternalKey)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return cacheEntry{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return cacheEntry{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	if resp.StatusCode >= 500 {
+		return cacheEntry{}, fmt.Errorf("%w: status %d", ErrUnavailable, resp.StatusCode)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return cacheEntry{}, fmt.Errorf("%w: status %d", ErrUnavailable, resp.StatusCode)
+	}
+	var out checkResponse
+	if err := json.Unmarshal(body, &out); err != nil {
+		return cacheEntry{}, fmt.Errorf("%w: decode", ErrUnavailable)
+	}
+	ttl := c.DefaultTTL
+	if ttl <= 0 {
+		ttl = 5 * time.Second
+	}
+	if out.TTLMS > 0 {
+		ttl = time.Duration(out.TTLMS) * time.Millisecond
+	}
+	res := ports.AuthzResult{
+		Allowed:         out.Allowed,
+		ChannelType:     out.ChannelType,
+		ChannelState:    out.ChannelState,
+		SlowmodeSeconds: out.SlowmodeSeconds,
+		TTL:             ttl,
+	}
+	if out.CommunityID != nil && *out.CommunityID != "" {
+		if id, err := uuid.Parse(*out.CommunityID); err == nil {
+			res.CommunityID = id
+		}
+	}
+	if out.MutedUntil != nil && *out.MutedUntil != "" {
+		if t, err := time.Parse(time.RFC3339Nano, *out.MutedUntil); err == nil {
+			res.MutedUntil = &t
+		} else if t, err := time.Parse(time.RFC3339, *out.MutedUntil); err == nil {
+			res.MutedUntil = &t
+		}
+	}
+	return cacheEntry{Result: res, ExpiresAt: time.Now().Add(ttl)}, nil
+}
+
+// MemoryAuthz is an in-memory AuthzChecker for unit tests.
+type MemoryAuthz struct {
+	Results map[string]ports.AuthzResult
+	// Lacking lists permission names the user does NOT hold on a channel (key
+	// = Key(user, channel)); a request needing any of them is denied.
+	Lacking map[string][]string
+	Err     error
+}
+
+// Check implements ports.AuthzChecker.
+func (m *MemoryAuthz) Check(_ context.Context, userID, channelID uuid.UUID, need []string) (ports.AuthzResult, error) {
+	if m.Err != nil {
+		return ports.AuthzResult{}, m.Err
+	}
+	key := userID.String() + "|" + channelID.String()
+	r, ok := m.Results[key]
+	if !ok {
+		return ports.AuthzResult{Allowed: false}, nil
+	}
+	for _, lack := range m.Lacking[key] {
+		for _, n := range need {
+			if n == lack {
+				r.Allowed = false
+				return r, nil
+			}
+		}
+	}
+	return r, nil
+}
+
+// CheckBatch implements ports.AuthzBatchChecker from the same Results map.
+func (m *MemoryAuthz) CheckBatch(ctx context.Context, userID uuid.UUID, ids []uuid.UUID, need []string) (map[uuid.UUID]bool, error) {
+	if m.Err != nil {
+		return nil, m.Err
+	}
+	out := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		r, _ := m.Check(ctx, userID, id, need)
+		out[id] = r.Allowed
+	}
+	return out, nil
+}
+
+// Key builds the MemoryAuthz map key.
+func Key(userID, channelID uuid.UUID) string {
+	return userID.String() + "|" + channelID.String()
+}

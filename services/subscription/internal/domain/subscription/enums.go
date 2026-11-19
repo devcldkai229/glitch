@@ -48,12 +48,17 @@ const (
 	TransitionCauseUpgrade   TransitionCause = "UPGRADE"
 	TransitionCauseDowngrade TransitionCause = "DOWNGRADE"
 	TransitionCauseTrialEnd  TransitionCause = "TRIAL_END"
+	TransitionCauseSubscribe TransitionCause = "SUBSCRIBE"
+	TransitionCauseResume    TransitionCause = "RESUME"
+	TransitionCauseDunning   TransitionCause = "DUNNING"
+	TransitionCauseExpiry    TransitionCause = "EXPIRY"
 )
 
 func (c TransitionCause) Valid() bool {
 	switch c {
 	case TransitionCauseRenewal, TransitionCauseCancel, TransitionCausePayment,
-		TransitionCauseUpgrade, TransitionCauseDowngrade, TransitionCauseTrialEnd:
+		TransitionCauseUpgrade, TransitionCauseDowngrade, TransitionCauseTrialEnd,
+		TransitionCauseSubscribe, TransitionCauseResume, TransitionCauseDunning, TransitionCauseExpiry:
 		return true
 	default:
 		return false

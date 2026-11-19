@@ -18,6 +18,12 @@
   --color-glitch-muted: var(--glitch-muted);
   --color-glitch-accent: var(--glitch-accent);
   --color-glitch-border: var(--glitch-border);
+  --color-glitch-surface-2: var(--glitch-surface-2);
+  --color-glitch-success: var(--glitch-success);
+  --color-glitch-warning: var(--glitch-warning);
+  --color-glitch-danger: var(--glitch-danger);
+  --color-glitch-mention: var(--glitch-mention);
+  --color-glitch-unread: var(--glitch-unread);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -57,12 +63,20 @@
 }
 
 :root {
+  /* Dark is the default theme (next-themes adds .dark; .light overrides below). */
   --glitch-bg: #0b0d10;
   --glitch-surface: #14181f;
+  --glitch-surface-2: #1a1f28;
   --glitch-text: #f2f0eb;
   --glitch-muted: #8b93a7;
   --glitch-accent: #7eb6ff;
   --glitch-border: #2a303c;
+  /* Semantic colours: status chips, badges, mention highlights. */
+  --glitch-success: #4ade80;
+  --glitch-warning: #fbbf24;
+  --glitch-danger: #f87171;
+  --glitch-mention: #f5b14c;
+  --glitch-unread: #ef4f6b;
 
   --background: var(--glitch-bg);
   --foreground: var(--glitch-text);
@@ -125,6 +139,54 @@
   --sidebar-accent-foreground: var(--glitch-text);
   --sidebar-border: var(--glitch-border);
   --sidebar-ring: var(--glitch-accent);
+}
+
+/* Light theme: same roles, readable contrast on white surfaces. */
+.light {
+  --glitch-bg: #f6f7f9;
+  --glitch-surface: #ffffff;
+  --glitch-surface-2: #eef1f5;
+  --glitch-text: #151922;
+  --glitch-muted: #5b6474;
+  --glitch-accent: #2563eb;
+  --glitch-border: #dfe3ea;
+  --glitch-success: #15803d;
+  --glitch-warning: #b45309;
+  --glitch-danger: #dc2626;
+  --glitch-mention: #c2410c;
+  --glitch-unread: #e11d48;
+
+  --background: var(--glitch-bg);
+  --foreground: var(--glitch-text);
+  --card: var(--glitch-surface);
+  --card-foreground: var(--glitch-text);
+  --popover: var(--glitch-surface);
+  --popover-foreground: var(--glitch-text);
+  --primary: var(--glitch-accent);
+  --primary-foreground: #ffffff;
+  --secondary: var(--glitch-surface-2);
+  --secondary-foreground: var(--glitch-text);
+  --muted: var(--glitch-surface-2);
+  --muted-foreground: var(--glitch-muted);
+  --accent: var(--glitch-surface-2);
+  --accent-foreground: var(--glitch-text);
+  --destructive: var(--glitch-danger);
+  --border: var(--glitch-border);
+  --input: var(--glitch-border);
+  --ring: var(--glitch-accent);
+  --sidebar: var(--glitch-surface);
+  --sidebar-foreground: var(--glitch-text);
+  --sidebar-primary: var(--glitch-accent);
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: var(--glitch-surface-2);
+  --sidebar-accent-foreground: var(--glitch-text);
+  --sidebar-border: var(--glitch-border);
+  --sidebar-ring: var(--glitch-accent);
+  color-scheme: light;
+}
+
+.dark {
+  color-scheme: dark;
 }
 
 @keyframes spotlight {

@@ -14,6 +14,7 @@ import { canBanMembers } from "@/lib/community/permissions";
 import { communityQueryKeys } from "@/lib/community/query-keys";
 import { useCommunityPeopleStore } from "@/stores/community-people-store";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { ListSkeleton } from "@/components/common/states";
 
 export function BanList({ community }: { community: CommunityWorld }) {
   const { live, accessToken, can } = useLiveCommunityGate();
@@ -96,7 +97,7 @@ function LiveBanList({
       {!allowed ? (
         <p className="mt-6 text-sm text-glitch-muted">Requires BAN_MEMBERS.</p>
       ) : q.isLoading ? (
-        <p className="mt-6 text-sm text-glitch-muted">Loading…</p>
+        <ListSkeleton rows={4} />
       ) : q.isError ? (
         <p className="mt-6 text-sm text-glitch-muted">
           {q.error instanceof Error ? q.error.message : "Failed to load."}

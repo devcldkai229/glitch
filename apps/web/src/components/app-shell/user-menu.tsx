@@ -1,6 +1,6 @@
 "use client";
 
-import { LogOut, Settings, UserRound } from "lucide-react";
+import { LogOut, Settings, UserRound, WalletCards } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -120,6 +120,10 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
           >
             <Settings />
             Settings
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => router.push("/app/membership")}>
+            <WalletCards />
+            Membership
           </DropdownMenuItem>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />

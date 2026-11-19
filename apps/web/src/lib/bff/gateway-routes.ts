@@ -1,0 +1,94 @@
+/**
+ * Rules for the generic BFF gateway `/api/gw/{service}/{...path}`.
+ *
+ * The gateway exists so the browser never holds or sends a Cognito token: the
+ * route handler attaches the session's access token server-side. Each service
+ * owns its authorization; this layer only refuses paths that must never be
+ * reachable from a browser (internal routes, traversal, odd characters) and
+ * says which public paths work without a session.
+ *
+ * Messaging keeps its own strict allowlist (`/api/messaging`, bff-routes.ts)
+ * because those responses are enriched with profiles.
+ * Leaf module (no imports) so node --test runs it directly.
+ */
+
+export type GatewayService = "identity" | "community" | "subscription" | "notification";
+
+export type GatewayMatch = {
+  service: GatewayService;
+  /** Upstream path, segments re-encoded, e.g. /v1/communities/abc */
+  servicePath: string;
+  /** True when the route works without a session (no token attached). */
+  public: boolean;
+};
+
+const SEGMENT = /^[A-Za-z0-9._~@:-]{1,200}$/;
+
+type ServiceRule = {
+  /** Allowed first segments (or first two joined with "/"). */
+  prefixes: string[];
+  /** Paths (joined) that need no session. */
+  publicPaths: RegExp[];
+  methods: Set<string>;
+};
+
+const ALL = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
+
+const RULES: Record<GatewayService, ServiceRule> = {
+  identity: {
+    // /auth/login and /auth/refresh are deliberately absent: the NextAuth
+    // routes own sign-in so refresh tokens never reach browser JS.
+    prefixes: ["me", "users", "onboarding", "auth/register", "auth/verify-email", "auth/resend-verification",
+      "auth/forgot-password", "auth/confirm-password-reset"],
+    publicPaths: [/^auth\//, /^onboarding\/topics$/],
+    methods: ALL,
+  },
+  community: { prefixes: ["v1"], publicPaths: [], methods: ALL },
+  subscription: { prefixes: ["v1"], publicPaths: [/^v1\/plans$/], methods: ALL },
+  notification: { prefixes: ["v1"], publicPaths: [], methods: ALL },
+};
+
+export function isGatewayService(s: string): s is GatewayService {
+  return Object.prototype.hasOwnProperty.call(RULES, s);
+}
+
+/**
+ * Match decoded path segments. Returns null (→ 404) for unknown services,
+ * methods or prefixes, any "internal" segment, traversal, or characters
+ * outside the segment charset.
+ */
+export function matchGatewayRoute(service: string, method: string, segments: readonly string[]): GatewayMatch | null {
+  if (!isGatewayService(service)) return null;
+  const rule = RULES[service];
+  if (!rule.methods.has(method.toUpperCase())) return null;
+  if (segments.length === 0 || segments.length > 12) return null;
+  for (const s of segments) {
+    if (s === "." || s === ".." || !SEGMENT.test(s) || s.toLowerCase() === "internal") return null;
+  }
+  const joined = segments.join("/");
+  const ok = rule.prefixes.some((p) => joined === p || joined.startsWith(p + "/"));
+  if (!ok) return null;
+  return {
+    service,
+    servicePath: "/" + segments.map((s) => (s.startsWith("@") ? s : encodeURIComponent(s))).join("/"),
+    public: rule.publicPaths.some((re) => re.test(joined)),
+  };
+}
+
+/** Request headers forwarded upstream (never Authorization or cookies). */
+export const FORWARD_REQUEST_HEADERS = ["content-type", "if-match", "if-none-match", "idempotency-key"] as const;
+
+/** Response headers returned to the browser (no Location: upstream URLs name internal hosts). */
+export const FORWARD_RESPONSE_HEADERS = ["content-type", "etag", "cache-control"] as const;
+
+/** Bounded query copy: at most 30 params, 500 chars each. */
+export function boundedQuery(search: URLSearchParams): string | null {
+  const out = new URLSearchParams();
+  let n = 0;
+  for (const [k, v] of search) {
+    if (++n > 30 || k.length > 64 || v.length > 500) return null;
+    out.append(k, v);
+  }
+  const s = out.toString();
+  return s ? `?${s}` : "";
+}

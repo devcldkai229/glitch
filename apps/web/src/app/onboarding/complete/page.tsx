@@ -9,6 +9,7 @@ import { getMe, type MeProfile } from "@/lib/api/identity";
 import { normalizeApiError } from "@/lib/api/errors";
 import { cn } from "@/lib/utils";
 import { useOnboardingStore } from "@/stores/onboarding-store";
+import { sessionCredential } from "@/lib/bff/session-shape";
 
 export default function OnboardingCompletePage() {
   const { data: session, status } = useSession();
@@ -17,11 +18,11 @@ export default function OnboardingCompletePage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (status !== "authenticated" || !session?.accessToken) return;
+    if (status !== "authenticated" || !sessionCredential(session)) return;
     let cancelled = false;
     (async () => {
       try {
-        const me = await getMe(session.accessToken!);
+        const me = await getMe(sessionCredential(session)!);
         if (!cancelled) {
           setProfile(me);
           resetDraft();
@@ -35,7 +36,7 @@ export default function OnboardingCompletePage() {
     return () => {
       cancelled = true;
     };
-  }, [status, session?.accessToken, resetDraft]);
+  }, [status, sessionCredential(session), resetDraft]);
 
   return (
     <main className="flex min-h-svh flex-col items-center justify-center bg-glitch-bg px-5 text-center text-glitch-text">

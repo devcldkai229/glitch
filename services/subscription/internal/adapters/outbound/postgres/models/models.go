@@ -75,6 +75,8 @@ type Subscription struct {
 	ProviderCustomerRef     *string    `gorm:"column:provider_customer_ref"`
 	ProviderSubscriptionRef *string    `gorm:"column:provider_subscription_ref"`
 	BillingEpoch            int64      `gorm:"column:billing_epoch"`
+	NextTransitionAt        *time.Time `gorm:"column:next_transition_at"`
+	ScheduledPlanVersionID  *uuid.UUID `gorm:"column:scheduled_plan_version_id;type:uuid"`
 	CreatedAt               time.Time  `gorm:"column:created_at"`
 	UpdatedAt               time.Time  `gorm:"column:updated_at"`
 	Version                 int64      `gorm:"column:version"`

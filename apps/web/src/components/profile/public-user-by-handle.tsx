@@ -10,11 +10,12 @@ import { getHomeDataset } from "@/data/home/home-fixtures";
 import { getUserByHandle } from "@/lib/api/identity";
 import { meToIdentityView } from "@/lib/profile/mappers";
 import { cn } from "@/lib/utils";
+import { sessionCredential } from "@/lib/bff/session-shape";
 
 export function PublicUserByHandle({ handle }: { handle: string }) {
   const dataset = getHomeDataset("returning");
   const { data: session, status } = useSession();
-  const accessToken = session?.accessToken;
+  const accessToken = sessionCredential(session);
 
   const q = useQuery({
     queryKey: ["identity", "by-handle", handle],

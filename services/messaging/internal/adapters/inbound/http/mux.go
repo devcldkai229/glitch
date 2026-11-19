@@ -1,11 +1,96 @@
 package httpapi
 
-import "net/http"
+import (
+	"net/http"
 
-// NewMux returns the HTTP handler for this service scaffold.
-func NewMux() http.Handler {
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/batchget"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/channelactivity"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/contentdeletion"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/deletemessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/listhistory"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/pin"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/readstate"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/retention"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/revisions"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/sendmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/thread"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/upload"
+	"github.com/devcldkai229/glitch/services/messaging/internal/auth"
+)
+
+// Deps wires Messaging HTTP handlers.
+type Deps struct {
+	Verifier   auth.Verifier
+	Send       *sendmessage.Handler
+	List       *listhistory.Handler
+	Get        *getmessage.Handler
+	Edit       *editmessage.Handler
+	Delete     *deletemessage.Handler
+	MarkRead   *readstate.Advance
+	ReadStates *readstate.Query
+	Reactions  *reaction.Handler
+	Reactors   *reaction.Reactors
+	Uploads    *upload.Create
+	Completes  *upload.Complete
+	AssetURLs  *upload.URL
+	Revisions  *revisions.Handler
+	Threads    *thread.Handler
+	Pins       *pin.Handler
+	// ClearReactions is #12 (moderator).
+	ClearReactions *reaction.Clear
+
+	// Internal (plan §3.7): service-to-service, X-Glitch-Internal-Key.
+	InternalKey        string // read routes
+	ContentDeletionKey string // #28
+	RetentionKey       string // retention jobs
+	LastSeqs           *channelactivity.Handler
+	BatchGet           *batchget.Handler
+	ContentDeletion    *contentdeletion.Handler
+	Retention          *retention.Enqueue
+}
+
+// NewMux returns the HTTP handler for Messaging.
+func NewMux(deps Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", handleLive)
+
+	authMW := RequireAccessToken(deps.Verifier)
+	mux.Handle("POST /v1/channels/{cid}/messages", authMW(http.HandlerFunc(handleSendMessage(deps.Send))))
+	mux.Handle("GET /v1/channels/{cid}/messages/{mid}", authMW(http.HandlerFunc(handleGetMessage(deps.Get))))
+	mux.Handle("PATCH /v1/channels/{cid}/messages/{mid}", authMW(http.HandlerFunc(handleEditMessage(deps.Edit))))
+	mux.Handle("DELETE /v1/channels/{cid}/messages/{mid}", authMW(http.HandlerFunc(handleDeleteMessage(deps.Delete))))
+	mux.Handle("GET /v1/channels/{cid}/messages", authMW(http.HandlerFunc(handleListMessages(deps.List))))
+	mux.Handle("PUT /v1/channels/{cid}/messages/{mid}/reactions/{key}/@me", authMW(http.HandlerFunc(handleReaction(deps.Reactions, true))))
+	mux.Handle("DELETE /v1/channels/{cid}/messages/{mid}/reactions/{key}/@me", authMW(http.HandlerFunc(handleReaction(deps.Reactions, false))))
+	mux.Handle("GET /v1/channels/{cid}/messages/{mid}/reactions/{key}", authMW(http.HandlerFunc(handleListReactors(deps.Reactors))))
+	mux.Handle("DELETE /v1/channels/{cid}/messages/{mid}/reactions/{key}", authMW(http.HandlerFunc(handleClearReaction(deps.ClearReactions))))
+	mux.Handle("PUT /v1/channels/{cid}/read", authMW(http.HandlerFunc(handleMarkRead(deps.MarkRead))))
+	mux.Handle("POST /v1/read-states/query", authMW(http.HandlerFunc(handleQueryReadStates(deps.ReadStates))))
+	mux.Handle("POST /v1/channels/{cid}/uploads", authMW(http.HandlerFunc(handleCreateUpload(deps.Uploads))))
+	mux.Handle("POST /v1/uploads/{assetId}/complete", authMW(http.HandlerFunc(handleCompleteUpload(deps.Completes))))
+	mux.Handle("GET /v1/attachments/{assetId}/url", authMW(http.HandlerFunc(handleAttachmentURL(deps.AssetURLs))))
+	// M2: revisions, threads (replies share the send use case), pins.
+	mux.Handle("GET /v1/channels/{cid}/messages/{mid}/revisions", authMW(http.HandlerFunc(handleListRevisions(deps.Revisions))))
+	mux.Handle("POST /v1/channels/{cid}/messages/{mid}/thread", authMW(http.HandlerFunc(handleCreateThread(deps.Threads))))
+	mux.Handle("GET /v1/channels/{cid}/threads", authMW(http.HandlerFunc(handleListThreads(deps.Threads))))
+	mux.Handle("GET /v1/threads/{tid}/messages", authMW(http.HandlerFunc(handleThreadReplies(deps.Threads))))
+	mux.Handle("POST /v1/threads/{tid}/messages", authMW(http.HandlerFunc(handleThreadReply(deps.Send))))
+	mux.Handle("PATCH /v1/threads/{tid}", authMW(http.HandlerFunc(handleUpdateThread(deps.Threads))))
+	mux.Handle("PUT /v1/channels/{cid}/pins/{mid}", authMW(http.HandlerFunc(handlePin(deps.Pins, true))))
+	mux.Handle("DELETE /v1/channels/{cid}/pins/{mid}", authMW(http.HandlerFunc(handlePin(deps.Pins, false))))
+	mux.Handle("GET /v1/channels/{cid}/pins", authMW(http.HandlerFunc(handleListPins(deps.Pins))))
+	// One key per caller class: a leaked read key cannot delete content.
+	readMW := RequireInternalKey(deps.InternalKey)
+	deletionMW := RequireInternalKey(deps.ContentDeletionKey)
+	retentionMW := RequireInternalKey(deps.RetentionKey)
+	mux.Handle("POST /internal/v1/channels/last-seq", readMW(http.HandlerFunc(handleLastSeqs(deps.LastSeqs))))
+	mux.Handle("POST /internal/v1/messages/batch-get", readMW(http.HandlerFunc(handleBatchGet(deps.BatchGet))))
+	mux.Handle("POST /internal/v1/users/{uid}/content-deletion", deletionMW(http.HandlerFunc(handleContentDeletion(deps.ContentDeletion))))
+	mux.Handle("POST /internal/v1/channels/{cid}/retention-jobs", retentionMW(http.HandlerFunc(handleEnqueueRetention(deps.Retention))))
+
 	return mux
 }
 

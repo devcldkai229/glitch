@@ -1,0 +1,59 @@
+// Run: cd apps/web && node --test --experimental-strip-types src/lib/bff/gateway-routes.test.ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { boundedQuery, FORWARD_REQUEST_HEADERS, matchGatewayRoute } from "./gateway-routes.ts";
+import { serviceUrl } from "./services.ts";
+
+const ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+
+test("allows the service prefixes and re-encodes segments", () => {
+  assert.deepEqual(matchGatewayRoute("community", "GET", ["v1", "communities", "my-slug"]), {
+    service: "community", servicePath: "/v1/communities/my-slug", public: false,
+  });
+  assert.equal(matchGatewayRoute("identity", "PATCH", ["me"])?.servicePath, "/me");
+  assert.equal(matchGatewayRoute("identity", "GET", ["users", "by-handle", "kai"])?.servicePath, "/users/by-handle/kai");
+  assert.equal(matchGatewayRoute("notification", "POST", ["v1", "notifications", ID, "read"])?.public, false);
+});
+
+test("marks public routes", () => {
+  assert.equal(matchGatewayRoute("identity", "POST", ["auth", "register"])?.public, true);
+  assert.equal(matchGatewayRoute("subscription", "GET", ["v1", "plans"])?.public, true);
+  assert.equal(matchGatewayRoute("subscription", "GET", ["v1", "billing", "overview"])?.public, false);
+});
+
+test("refuses internal routes, sign-in, traversal and unknown services", () => {
+  for (const [svc, segs] of [
+    ["community", ["internal", "v1", "authz", "check-batch"]],
+    ["community", ["v1", "INTERNAL", "x"]],
+    ["identity", ["internal", "users", "resolve-batch"]],
+    ["identity", ["auth", "login"]],
+    ["identity", ["auth", "refresh"]],
+    ["community", ["v1", "..", "internal"]],
+    ["community", ["v1", "a b"]],
+    ["community", ["health", "live"]],
+    ["messaging", ["v1", "channels"]],
+    ["realtime", ["v1", "tickets"]],
+    ["nope", ["v1"]],
+  ] as const) {
+    assert.equal(matchGatewayRoute(svc, "GET", segs), null, `${svc}/${segs.join("/")}`);
+  }
+  assert.equal(matchGatewayRoute("community", "TRACE", ["v1", "communities"]), null);
+  assert.equal(matchGatewayRoute("community", "GET", []), null);
+});
+
+test("never forwards Authorization or cookies", () => {
+  assert.ok(!FORWARD_REQUEST_HEADERS.some((h) => h === ("authorization" as string) || h === ("cookie" as string)));
+});
+
+test("bounds the query", () => {
+  assert.equal(boundedQuery(new URLSearchParams("limit=20&cursor=abc")), "?limit=20&cursor=abc");
+  assert.equal(boundedQuery(new URLSearchParams("x=" + "a".repeat(501))), null);
+  assert.equal(boundedQuery(new URLSearchParams()), "");
+});
+
+test("service URLs prefer the direct internal URL", () => {
+  assert.equal(serviceUrl("notification", "/v1/notifications", { NOTIFICATION_INTERNAL_URL: "http://127.0.0.1:8085/" }),
+    "http://127.0.0.1:8085/v1/notifications");
+  assert.equal(serviceUrl("subscription", "v1/plans", {}), "http://api.localhost/subscription/v1/plans");
+});

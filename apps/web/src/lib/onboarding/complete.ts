@@ -12,6 +12,7 @@ import {
 } from "@/lib/api/identity";
 import { normalizeApiError } from "@/lib/api/errors";
 import type { SelectedAvatar } from "@/stores/onboarding-store";
+import { sessionCredential } from "@/lib/bff/session-shape";
 
 export type CompleteOnboardingInput = {
   displayName: string;
@@ -28,7 +29,7 @@ export async function runCompleteOnboarding(
   input: CompleteOnboardingInput,
 ): Promise<MeProfile> {
   const session = await getSession();
-  const token = session?.accessToken;
+  const token = sessionCredential(session);
   if (!token) {
     throw normalizeApiError(
       new Error("Session expired — sign in again to finish onboarding."),

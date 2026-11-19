@@ -39,6 +39,8 @@ type Notification struct {
 	ActorUserID      *uuid.UUID `gorm:"column:actor_user_id;type:uuid"`
 	ObjectType       *string    `gorm:"column:object_type"`
 	ObjectID         *uuid.UUID `gorm:"column:object_id;type:uuid"`
+	ObjectSeq        *int64     `gorm:"column:object_seq"`
+	ThreadID         *uuid.UUID `gorm:"column:thread_id;type:uuid"`
 	Title            *string    `gorm:"column:title"`
 	BodyPreview      *string    `gorm:"column:body_preview"`
 	Priority         int16      `gorm:"column:priority"`

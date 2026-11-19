@@ -26,6 +26,9 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/getmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getpendingownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/grantrole"
+	"github.com/devcldkai229/glitch/services/community/internal/application/internalauthz"
+	"github.com/devcldkai229/glitch/services/community/internal/application/internalchannel"
+	"github.com/devcldkai229/glitch/services/community/internal/application/internalmemberships"
 	"github.com/devcldkai229/glitch/services/community/internal/application/joincommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/kickmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/leavecommunity"
@@ -68,6 +71,14 @@ import (
 // Deps wires Community HTTP handlers.
 type Deps struct {
 	Verifier                    auth.Verifier
+	InternalKey                 string
+	InternalAuthz               *internalauthz.Handler
+	InternalAuthzBatch          *internalauthz.BatchHandler
+	InternalAuthzUsers          *internalauthz.UsersHandler
+	InternalAuthzCommunity      *internalauthz.CommunityHandler
+	InternalRoleMembers         *internalauthz.RoleMembersHandler
+	InternalChannel             *internalchannel.Handler
+	InternalMemberships         *internalmemberships.Handler
 	Create                      *createcommunity.Handler
 	SlugAvailability            *slugavailability.Handler
 	Discover                    *discovercommunities.Handler
@@ -132,6 +143,15 @@ type Deps struct {
 func NewMux(deps Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", handleLive)
+
+	internalMW := RequireInternalKey(deps.InternalKey)
+	mux.Handle("POST /internal/v1/authz/check", internalMW(http.HandlerFunc(handleInternalAuthzCheck(deps.InternalAuthz))))
+	mux.Handle("POST /internal/v1/authz/check-batch", internalMW(http.HandlerFunc(handleInternalAuthzCheckBatch(deps.InternalAuthzBatch))))
+	mux.Handle("GET /internal/v1/channels/{id}", internalMW(http.HandlerFunc(handleInternalGetChannel(deps.InternalChannel))))
+	mux.Handle("GET /internal/v1/users/{id}/memberships", internalMW(http.HandlerFunc(handleInternalMemberships(deps.InternalMemberships))))
+	mux.Handle("POST /internal/v1/authz/check-users", internalMW(http.HandlerFunc(handleInternalAuthzCheckUsers(deps.InternalAuthzUsers))))
+	mux.Handle("POST /internal/v1/authz/community-check", internalMW(http.HandlerFunc(handleInternalAuthzCommunityCheck(deps.InternalAuthzCommunity))))
+	mux.Handle("GET /internal/v1/communities/{cid}/roles/{rid}/members", internalMW(http.HandlerFunc(handleInternalRoleMembers(deps.InternalRoleMembers))))
 
 	authMW := RequireAccessToken(deps.Verifier)
 	optAuthMW := OptionalAccessToken(deps.Verifier)

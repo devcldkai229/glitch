@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -293,6 +294,8 @@ type memRepo struct {
 	transfers      map[uuid.UUID]ports.OwnershipTransferRow
 	transfersByReq map[uuid.UUID]uuid.UUID // request_id → transfer id
 	auditLog       []ports.AuditLogRow
+	// authzBatchCalls counts LoadAuthzBatch calls (one DB round trip each in Postgres).
+	authzBatchCalls atomic.Int64
 }
 
 type memBanRecord struct {
@@ -645,6 +648,10 @@ func (m *memRepo) LoadAuthzSnapshot(_ context.Context, communityID, userID uuid.
 			snap.Channel = &role.ChannelEval{
 				ID: ch.ID, CommunityID: communityID, Visibility: ch.Visibility,
 				State: ch.State, ChannelType: ch.ChannelType, PermissionVersion: ch.PermissionVersion,
+				SlowmodeSeconds: ch.SlowmodeSeconds,
+			}
+			if row, ok := m.memberRows[communityID.String()+"|"+userID.String()]; ok {
+				snap.MutedUntil = row.MutedUntil
 			}
 			for _, o := range m.treeOverrides[communityID] {
 				if o.ChannelID == *channelID {
@@ -661,6 +668,57 @@ func (m *memRepo) LoadAuthzSnapshot(_ context.Context, communityID, userID uuid.
 	}
 	return snap, nil
 }
+
+// LoadAuthzBatch mirrors the SQL contract: only live channels, only communities
+// where the user has a membership row, overrides grouped by channel.
+func (m *memRepo) LoadAuthzBatch(ctx context.Context, userID uuid.UUID, channelIDs []uuid.UUID) (ports.AuthzBatch, error) {
+	out := ports.AuthzBatch{
+		Channels:    map[uuid.UUID]role.ChannelEval{},
+		Communities: map[uuid.UUID]*ports.CommunityAuthz{},
+		Overrides:   map[uuid.UUID][]role.ChannelOverride{},
+	}
+	m.authzBatchCalls.Add(1)
+	for _, id := range channelIDs {
+		ch, ok := m.channels[id]
+		if !ok || ch.State == "DELETED" {
+			continue
+		}
+		snap, err := m.LoadAuthzSnapshot(ctx, ch.CommunityID, userID, &id)
+		if err != nil {
+			return ports.AuthzBatch{}, err
+		}
+		if !snap.Found {
+			out.Channels[id] = role.ChannelEval{ID: id, CommunityID: ch.CommunityID, State: ch.State}
+			continue
+		}
+		out.Channels[id] = *snap.Channel
+		out.Overrides[id] = snap.Overrides
+		out.Communities[ch.CommunityID] = &ports.CommunityAuthz{
+			MembershipID: snap.MembershipID, MemberStatus: snap.MemberStatus, MutedUntil: snap.MutedUntil,
+			RolesVersion: snap.RolesVersion, OwnerUserID: snap.OwnerUserID, CommunityState: snap.CommunityState,
+			PolicyVersion: snap.PolicyVersion, Roles: snap.Roles,
+		}
+	}
+	return out, nil
+}
+
+func (m *memRepo) ListActiveCommunityIDs(_ context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []uuid.UUID{}
+	suffix := "|" + userID.String()
+	for key, mem := range m.memberships {
+		if mem.Status != "ACTIVE" || !strings.HasSuffix(key, suffix) {
+			continue
+		}
+		cid, err := uuid.Parse(strings.TrimSuffix(key, suffix))
+		if err == nil {
+			out = append(out, cid)
+		}
+	}
+	return out, nil
+}
+
 func (m *memRepo) PatchMembership(_ context.Context, in ports.PatchMembershipInput) (ports.MemberCard, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

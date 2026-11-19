@@ -35,6 +35,7 @@ import { communityQueryKeys } from "@/lib/community/query-keys";
 import { useCommunityAdminStore } from "@/stores/community-admin-store";
 import { useCommunityPeopleStore } from "@/stores/community-people-store";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { ListSkeleton } from "@/components/common/states";
 
 export function InviteManagement({ community }: { community: CommunityWorld }) {
   const { live, accessToken, can } = useLiveCommunityGate();
@@ -202,7 +203,7 @@ function LiveInvites({
       </div>
 
       {q.isLoading ? (
-        <p className="text-sm text-glitch-muted">Loading…</p>
+        <ListSkeleton rows={4} />
       ) : q.isError ? (
         <p className="text-sm text-glitch-muted">
           {q.error instanceof Error ? q.error.message : "Failed to load."}

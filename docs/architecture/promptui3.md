@@ -1,497 +1,1059 @@
-# GLITCH — Community Experience 03: Members, Roles, Permissions & Moderation Console
+# GLITCH — Design a World-Class Membership, Subscription & Billing Experience
 
-Act as a Principal Product Designer, Security-Aware Product Engineer, Senior Next.js Engineer, and Professional Admin Interface Designer.
+Act as a World-Class Product Design Director, Premium Consumer App Designer, Creative Interaction Designer, Subscription UX Specialist, and Principal Next.js Engineer.
 
-Design and implement the complete Community People, Roles, Permissions and Moderation frontend for GLITCH.
+You are designing the complete GLITCH Subscription & Entitlements frontend.
 
-These pages should feel like a sophisticated, trustworthy community-management workspace.
+READ `subscription-api-plan.md` and the actual GLITCH product architecture and design system before implementation.
 
-Not a generic admin dashboard.
+**This is a FRONTEND-ONLY, LOCAL-SAMPLE-DATA task.**
 
-Not a Discord clone.
+Do not fetch real APIs.
 
-Not a collection of endless basic tables.
+Do not mock HTTP APIs.
 
-## 1. Documentation requirements
+Do not implement real payment processing.
 
-Read:
-- community-api-plan.md
-- nextjs-bff.md
-- GLITCH architecture and database design.
+Do not modify Go services, PostgreSQL, Cognito, LocalStack or Terraform.
 
-Focus on:
-- Community API Plan sections 4.2, 4.3 and 4.4.
-- Permission bit definitions.
-- Role hierarchy.
-- Member moderation.
-- Ban history.
-- Channel permission overrides.
-- Failure cases around privilege escalation.
-- Pending product decisions.
+---
 
-Reuse the Community App Shell, community fixtures and shared components from previous Community UI tasks.
+# 1. CRITICAL — Reject generic AI/SaaS subscription design
 
-## 2. Frontend-only scope
+The most important requirement is VISUAL IDENTITY.
 
-Use typed local sample data.
+GLITCH is a premium real-time community platform.
 
-No:
-- Real backend requests.
-- Mock HTTP APIs.
-- S3 uploads.
-- Database changes.
-- Cognito changes.
-- Identity Service modifications.
-- New authentication flows.
+It is NOT:
+- An AI chatbot subscription product.
+- A generic productivity SaaS.
+- A B2B admin billing console.
+- A cloud hosting price calculator.
+- A fintech wallet.
+- A cryptocurrency dashboard.
 
-Do not replace the real User Profile page.
+DO NOT build the typical AI-generated pricing page with:
 
-A community member preview card is NOT a separate User Profile implementation.
+- Three identical Free / Pro / Enterprise cards.
+- Giant purple glowing backgrounds.
+- "Unlock your potential" copy.
+- Sparkle icons everywhere.
+- Random geometric gradients.
+- Overloaded feature checkmark lists.
+- Fake customer testimonials.
+- Corporate analytics charts.
+- Massive KPI counters.
+- A generic "most popular" badge with no product justification.
+- Hidden cancellation links.
+- Payment-card input forms.
 
-## 3. Design concept — Control without complexity
+This is a community product with personality.
 
-The design should communicate trust, precision and clarity.
+Subscription should feel like extending your identity, creativity and community possibilities.
 
-Create strong hierarchy through:
-- Clean typography.
-- Excellent spacing.
-- Thoughtful data density.
-- Role colors.
-- Visible permission effects.
-- Clear selected states.
-- Elegant side panels.
-- Helpful explanations.
+**Make it feel collectible, crafted, expressive and premium — while remaining extremely clear about plans, limits, costs and lifecycle actions.**
 
-Use existing GLITCH brand tokens and community colors.
+---
 
-Avoid a giant spreadsheet-like experience for every screen.
+# 2. Mandatory audit and design skill
 
-Use shadcn components:
-- Data Table.
+Before implementation:
+
+1. Read `subscription-api-plan.md` completely.
+2. Read GLITCH architecture and feature requirements, especially FR-100 to FR-110.
+3. Inspect existing Profile, Settings, Community Workspace, Home and App Shell.
+4. Locate and read `make-ui-not-ai` or the closest available frontend-design skill.
+5. Inspect design tokens and available shadcn/Aceternity components.
+6. Examine existing route structure and frontend data conventions.
+7. Prepare an art direction for both personal membership and community upgrades.
+
+Do not claim a skill was used if unavailable.
+
+Do not create a second visual design system.
+
+---
+
+# 3. Understand the TWO subscription contexts
+
+This is fundamental.
+
+GLITCH has two different subscriber scopes.
+
+## A. USER Membership
+
+Example plans:
+- FREE
+- PLUS
+
+Subscriber:
+An individual GLITCH user.
+
+Purpose:
+Personal benefits and account-level entitlements.
+
+## B. COMMUNITY Membership
+
+Example plans:
+- FREE community entitlements
+- COMMUNITY_PRO
+
+Subscriber:
+A specific community.
+
+Purpose:
+More capacity and capabilities for that community.
+
+A user's PLUS plan does NOT automatically mean every community they belong to is COMMUNITY_PRO.
+
+A COMMUNITY_PRO subscription does NOT automatically grant each member a personal PLUS subscription.
+
+Keep these states, features and navigation distinct.
+
+Do not merge them into a generic `premium: true` flag.
+
+---
+
+# 4. Complete page inventory
+
+Implement these screens using existing route conventions:
+
+### Membership discovery
+1. Membership Overview.
+2. Personal Plans & Benefits.
+3. Community Plans & Benefits.
+4. Plan Feature Comparison.
+
+### Personal billing
+5. My Membership / Personal Billing.
+6. Personal Usage & Benefits.
+7. Personal Subscription History.
+
+### Community billing
+8. Community Billing Overview.
+9. Community Capacity & Usage.
+10. Community Plan Management.
+
+### Lifecycle and billing records
+11. Upgrade/Change Plan Flow.
+12. Cancel/Resume Flow.
+13. Subscription Status and Grace States.
+14. Invoice List.
+15. Invoice Detail.
+16. Local-only Payment Simulation Preview.
+
+These can be composed into a smaller number of real routes with tabs, sheets and dialogs.
+
+Do not create 16 unnecessary top-level routes.
+
+Each experience must still be reachable, usable and visually complete.
+
+---
+
+# 5. Creative concept — GLITCH / More Room to Belong
+
+Membership should feel like an extension of a living community space.
+
+Art direction:
+
+**Digital club culture + expressive community identity + editorial product design + refined interactive objects.**
+
+### For USER PLUS
+
+The visual story is PERSONAL EXPRESSION.
+
+Possible headline:
+
+**More room for what matters.**
+
+Supporting copy:
+
+**Make more space for the communities, ideas, and people you care about.**
+
+Create an elegant personal membership visual.
+
+This may resemble a premium GLITCH identity object or digital membership pass.
+
+However:
+
+- Do not make it look like a bank card.
+- Do not make it look like an NFT.
+- Do not add a fake membership number.
+- Do not add a fake rank or achievement level.
+
+It should feel like a beautifully designed extension of the user's identity.
+
+### For COMMUNITY PRO
+
+The visual story is COMMUNITY GROWTH.
+
+Possible headline:
+
+**Built for communities going further.**
+
+Supporting copy:
+
+**More room for your members. More ways to bring ideas together.**
+
+Create a distinct hero composition using:
+
+- A real community cover/identity.
+- Community avatar.
+- Relevant community imagery.
+- A subtle membership emblem.
+- A visually compelling benefits summary.
+- Controlled community-specific accents.
+
+The presentation should feel like upgrading a beloved community space, not purchasing a software license.
+
+---
+
+# 6. Art direction and layout
+
+Preserve GLITCH's dark-first palette.
+
+Use:
+- Rich graphite surfaces.
+- Controlled light contrast.
+- Refined typography.
+- Restrained periwinkle/blue accents.
+- Community-derived secondary colors.
+- Subtle metallic or satin-like visual finishes where tasteful.
+- Beautiful localized accent lighting.
+
+Choose one or two memorable signature compositions rather than animating everything.
+
+### Typography
+
+- Editorial display heading.
+- Strong benefit titles.
+- Clear numerical quota information.
+- Readable body text.
+- Carefully controlled uppercase labels.
+
+Do not use giant price numbers as the only focal point.
+
+### Visual motifs
+
+Explore:
+- Community cover art.
+- Member avatar clusters using fictional fixtures.
+- Structured channel motifs.
+- Layered material surfaces.
+- Soft directional lighting.
+- Fine architectural lines.
+- Subtle interaction depth.
+
+Do not create a sci-fi AI interface.
+
+### Use of images
+
+Use verified local sample artwork where possible.
+
+The imagery should represent communities, creativity, communication and identity.
+
+Do not hotlink unstable stock images.
+
+No broken image placeholders.
+
+---
+
+# 7. Membership Overview
+
+This is the primary entry point.
+
+Do NOT render three same-sized pricing boxes.
+
+Build an editorial split experience.
+
+### Header
+
+Title:
+**Make more of your space.**
+
+Subtitle:
+**A membership for you. More possibilities for your community.**
+
+### Scope selector
+
+Two clear choices:
+
+**For You**
+
+**For Your Community**
+
+Use elegant animated tabs or segmented navigation.
+
+Switching changes the entire story and benefits content, not only a few prices.
+
+### Personal membership view
+
+Show:
+- The user's current plan.
+- A crafted PLUS membership showcase.
+- Key unlocked benefits.
+- Relevant feature comparison.
+- A clear action to view full plan details.
+- A path to My Membership.
+
+### Community membership view
+
+Allow selecting a community the sample user owns or manages.
+
+Show:
+- Community cover and branding.
+- Current community plan.
+- Member/channel/storage capacity.
+- Benefits of COMMUNITY_PRO.
+- A clear path to Community Billing.
+
+Do not show community billing actions to an ordinary member fixture without management permission.
+
+---
+
+# 8. Plan Catalog and Feature Comparison
+
+Use the exact conceptual plan model from the API plan:
+
+- FREE.
+- PLUS, scope USER.
+- COMMUNITY_PRO, scope COMMUNITY.
+
+Keep personal and community comparisons separate.
+
+### Sample feature keys
+
+Use these API-plan features:
+
+USER:
+- `community.owned_max`
+- `ai.tokens_month` where planned/available
+
+COMMUNITY:
+- `community.member_limit`
+- `community.channel_max`
+- `message.attachment_max_mb`
+- `upload.storage_mb_month`
+- `ai.tokens_month`
+- `media.live_minutes_month`
+
+### Reference sample quotas
+
+The supplied plan contains these PROPOSED example values:
+
+FREE:
+- Owned communities: 5.
+- Community members: 500.
+- Channels: 100.
+- Attachment size: 10 MB.
+- Monthly storage: 1,024 MB.
+
+PLUS USER:
+- Owned communities: 50.
+- AI token allowance: 200K monthly (future capability).
+
+COMMUNITY_PRO:
+- Members: 50,000.
+- Channels: 500.
+- Attachment size: 100 MB.
+- Monthly storage: 51,200 MB.
+- AI token allowance: 2M monthly (future capability).
+- Live minutes: 3,000 monthly (future capability).
+
+CRITICAL:
+
+These numbers are planning placeholders, NOT approved commercial promises.
+
+All displayed demo quota values must be labeled as sample/illustrative in the UI preview.
+
+Do not invent real product pricing.
+
+If monetary samples are needed for layout, define clearly labeled `samplePrice` fixture fields and show a prominent "Demo pricing — not an offer" explanation.
+
+Do not imply planned AI or Media features are currently available.
+
+Show a clear distinction between:
+- Available now.
+- Included when the capability launches.
+- Not included.
+
+Do not represent future AI/media benefits as active features unless project code confirms them.
+
+### Visual presentation
+
+Prefer:
+- One expressive featured membership panel.
+- A clear side-by-side feature comparison below.
+- Expandable benefit explanations.
+- Compact difference highlighting.
+- Community-specific benefit storytelling.
+
+Avoid a wall of identical checkmark cards.
+
+---
+
+# 9. Personal Billing — My Membership
+
+Create an elegant account-level membership screen.
+
+Header:
+**Your membership**
+
+Show:
+
+- Current plan.
+- Subscription status.
+- Renewal/period information where provided by the fixture.
+- Next scheduled change.
+- Benefits.
+- Usage.
+- Recent billing activity.
+- Manage subscription actions.
+
+### Status presentations
+
+Support fixtures for:
+
+- FREE default (no subscription row).
+- TRIALING.
+- ACTIVE.
+- PAST_DUE.
+- GRACE.
+- CANCELLATION SCHEDULED.
+- EXPIRED.
+- CANCELED.
+
+The backend plan may represent cancellation-at-period-end as a pending cancellation flag/status. Adapt UI to actual documented semantics.
+
+Do not invent contradictory state values.
+
+### No-subscription behavior
+
+FREE should be represented as a normal default entitlement state, not as a fake active subscription object.
+
+The API plan explicitly states:
+
+**Free = no subscription row.**
+
+The UI must support this without fabricating a subscription ID or payment history.
+
+---
+
+# 10. Community Billing — A very important page
+
+Create a visually distinctive community-level billing experience.
+
+Example sample community:
+
+**The Workshop**
+
+Show:
+
+- Community identity/banner.
+- Current plan.
+- Membership state.
+- Member usage.
+- Channel usage.
+- Attachment size limit.
+- Monthly storage.
+- Relevant community benefits.
+- Renewal/expiry state.
+- Owner/manager actions.
+
+### Suggested hero
+
+A large community-cover composition with information integrated thoughtfully:
+
+**Give The Workshop room to grow.**
+
+Supporting text:
+
+**More members, more possibilities, the same community spirit.**
+
+Show compact capacity information below the hero.
+
+Do not build a conventional enterprise billing dashboard with large charts and KPIs.
+
+The purpose is to understand community capabilities and make a confident membership decision.
+
+### Permission states
+
+Fixtures should include:
+
+- Community owner.
+- Community manager with required permission.
+- Ordinary member.
+- User who does not belong to the community.
+
+Only approved billing actors should see manage actions.
+
+In a local preview, this is a demonstration of UI permissions, not real authorization.
+
+---
+
+# 11. Usage & Benefits
+
+This page should be particularly polished.
+
+Use clear, elegant usage meters.
+
+Examples:
+
+**Communities created**
+3 / 5
+
+**Community members**
+342 / 500
+
+**Channels**
+68 / 100
+
+**Storage**
+420 MB / 1,024 MB
+
+Use these numbers as SAMPLE DATA ONLY.
+
+### Usage visual design
+
+Prefer:
+
+- Thin precise progress bars.
+- Clear labels.
+- Units.
+- Reset information where applicable.
+- Calm colored thresholds.
+- Compact supporting explanations.
+
+Avoid giant dashboard analytics charts.
+
+Use muted progress color for healthy usage.
+
+Use a warmer warning accent near limits.
+
+Use a clear caution state when quota is exhausted.
+
+Do not use alarming red for ordinary utilization.
+
+### Quota states
+
+Support:
+- Healthy.
+- Near limit.
+- Exhausted.
+- Unlimited.
+- Not applicable.
+- Future feature.
+- Temporarily restricted.
+- Grace period.
+
+Do not show a generic zero limit when the benefit is not applicable to the current subscriber scope.
+
+Use the correct units and period boundaries.
+
+An exhausted quota must explain the restriction and provide an appropriate next action without dark patterns.
+
+---
+
+# 12. Upgrade and Change Plan Flow
+
+Design a high-quality plan-change interaction.
+
+Use a modal, drawer or focused secondary page based on the existing application pattern.
+
+### Upgrade
+
+Show:
+- Current plan.
+- Target plan.
+- Benefits added.
+- Effective timing.
+- Demo pricing difference if available.
+- Clear confirmation.
+
+Do not imply backend persistence.
+
+### Downgrade
+
+Show:
+- Target lower plan.
+- Benefits that would change.
+- Scheduled effective date at the end of the current period.
+- Relevant quota impact.
+- Clear confirmation.
+
+Do not misleadingly present a scheduled downgrade as already applied.
+
+### Cancellation
+
+Show:
+- Current plan.
+- End-of-period effect.
+- Date access changes.
+- What happens to quotas.
+- A clear cancel action.
+- A visible way to dismiss the dialog.
+
+Never hide cancellation behind multiple persuasive screens.
+
+### Resume
+
+If cancellation is scheduled and still reversible under the fixture policy, show:
+
+**Keep my membership**
+
+Use clear copy.
+
+### State transitions
+
+Use frontend-local state to demonstrate:
+
+TRIALING → ACTIVE.
+
+ACTIVE → PAST_DUE → GRACE → EXPIRED.
+
+ACTIVE → cancellation scheduled → EXPIRED.
+
+ACTIVE → scheduled downgrade → lower plan at period end.
+
+The backend state machine is authoritative later; this task only visualizes the documented transitions.
+
+Do not represent a frontend click as a successful real billing transaction.
+
+---
+
+# 13. Invoices
+
+Implement an invoice list and invoice detail view.
+
+### Invoice list
+
+Show:
+- Invoice reference.
+- Subscriber context.
+- Issue date.
+- Status.
+- Illustrative amount.
+- View details action.
+
+Use a clear list/table with tasteful typography.
+
+No unnecessary 3D effects.
+
+### Invoice detail
+
+Show:
+- GLITCH branding.
+- Invoice reference.
+- Subscriber.
+- Plan and version context.
+- Service period.
+- Line items.
+- Amounts.
+- Payment status.
+- Relevant notes.
+- Navigation back to billing.
+
+The plan requires simulation only.
+
+**All invoices in this UI are fictional sample invoices.**
+
+Do not imply they are legal tax invoices or official receipts.
+
+Do not collect payment card details.
+
+Do not create a real payment processor integration.
+
+Do not offer a fake PDF download button unless a clearly marked sample document can actually be generated.
+
+Do not invent real company billing addresses or tax registration details.
+
+---
+
+# 14. Subscription History
+
+Build a refined subscription lifecycle timeline.
+
+Display sample transitions such as:
+
+- Trial started.
+- Membership activated.
+- Plan upgraded.
+- Renewal scheduled.
+- Cancellation requested.
+- Cancellation resumed.
+- Grace period entered.
+- Plan expired.
+
+Use event data consistent with subscription fixture history.
+
+Suggested visual:
+A compact vertical timeline with meaningful iconography, dates and status descriptions.
+
+You may adapt Aceternity Timeline as a visual reference, but do not make it a huge marketing timeline.
+
+Avoid pretending frontend sample events are audited server events.
+
+---
+
+# 15. Development-Only Payment Simulator Preview
+
+The API plan includes a development simulator endpoint.
+
+This frontend task must NOT call it.
+
+Provide a small, clearly isolated development-only preview view to demonstrate UI responses to:
+
+- Payment succeeded.
+- Payment failed.
+- Duplicate event.
+- Out-of-order event.
+- Trial ended.
+- Grace period.
+- Subscription expiry.
+
+Prefer a local state selector within a dedicated UI-preview route.
+
+Never place a real-looking "Pay now" card collection form in the main GLITCH app.
+
+Never store card numbers.
+
+Never call real billing APIs.
+
+Never present simulator success as a real payment.
+
+Do not expose simulator controls in production-facing user navigation.
+
+---
+
+# 16. Shared Subscription Fixture Architecture
+
+Create typed fixture models that preserve:
+
+- subscriber_type: USER or COMMUNITY.
+- subscriber_id.
+- plan code.
+- plan version.
+- entitlement features.
+- subscription status.
+- current period.
+- trial period.
+- scheduled downgrade.
+- cancellation state.
+- grace period.
+- usage period.
+- usage quotas.
+- invoice records.
+- lifecycle transitions.
+- sample billing epoch/version when useful for future integration.
+
+Use the same community IDs and user identities already present in the frontend fixtures.
+
+Keep the sample state coherent across pages.
+
+Example:
+
+If The Workshop has COMMUNITY_PRO, the Community Billing view, capacity bars and its sample invoice must all agree.
+
+If the user has PLUS, this must not silently upgrade Pixel Arcade's community features.
+
+Never mix current plan entitlements with hypothetical target-plan benefits.
+
+Preserve scope boundaries in types.
+
+---
+
+# 17. Aceternity and shadcn component guidance
+
+Carefully study:
+
+Aceternity:
+- Card Spotlight.
+- Expandable Card.
+- Hover Border Gradient.
+- Tabs.
+- Timeline.
+- Comet Card, only if a tasteful membership object benefits from it.
+
+shadcn:
+- Tabs.
+- Progress.
 - Dialog.
 - Sheet.
-- Checkbox.
-- Switch.
-- Badge.
-- Command.
-- Tabs.
-- AlertDialog.
-- Tooltip.
-- Popover.
-- DropdownMenu.
-- ScrollArea.
 - Select.
+- Tooltip.
+- Separator.
+- Alert Dialog.
+- Table/Data Table.
+- Collapsible.
+- Badge.
+- Switch.
 
-Only add animations that improve comprehension.
+Use components as building blocks, not as the primary design concept.
 
-## 4. PAGE A — Community Members Directory
+### Special motion treatment
 
-Suggested route:
-`/communities/[idOrSlug]/members`
+Allowed:
 
-Show:
-- Community identity.
-- Active member count from fixtures.
-- Search/filters within local sample data.
-- Role filters.
-- Membership status where allowed.
-- User avatar.
-- Display name.
-- Community nickname.
-- Role badges.
-- Join date.
-- Member detail action.
+- Subtle plan-switch transitions.
+- Gentle membership-object tilt.
+- Soft cursor-responsive highlights within ONE hero panel.
+- Smooth expansion of benefit details.
+- Beautiful but restrained meter changes.
+- Clear confirmation modal transitions.
 
-Support:
-- Member list.
-- Member detail drawer.
-- Assign role entry point.
-- Moderation actions where permitted.
+Not allowed:
 
-The API Plan initially lists members by joined_at with cursor pagination.
+- Constant neon rotation.
+- Glitter or particles everywhere.
+- Big AI-style glowing pricing cards.
+- Animated giant numbers.
+- Excessive parallax.
+- Heavy WebGL merely for decoration.
+- Motion that hides contract terms.
 
-Do not imply backend name search or sorted-by-display-name support exists.
+The most memorable Subscription effect should be the membership presentation, not a wall of moving gradients.
 
-For local preview, searching fixture members is allowed, but document that server-side member search requires later architecture work.
+---
 
-Avoid large fake membership statistics.
+# 18. UX trust and transparency
 
-## 5. PAGE B — Member Detail Drawer
+This is extremely important for subscriptions.
 
-Click a member to open a polished side panel.
+The UI must clearly distinguish:
 
-Show:
-- Identity/avatar.
-- Display name.
-- @handle from fixtures.
-- Community nickname.
-- Membership date.
-- Assigned community roles.
-- Moderation status.
-- Allowed actions.
+- Current plan.
+- Available plan.
+- Scheduled plan.
+- Expired plan.
+- Free defaults.
+- Demo prices.
+- Sample invoices.
+- Simulated payments.
 
-Possible actions:
-- Manage roles.
-- Change nickname.
-- Timeout.
-- Kick.
-- Ban.
+Explain:
+- When an upgrade takes effect.
+- When a downgrade takes effect.
+- When cancellation takes effect.
+- What happens to existing usage.
+- What remains available in GRACE.
+- What happens after expiry.
 
-Only display actionable controls based on the preview persona's permissions.
+Do not use misleading urgency, fake countdown timers, invented discounts or fabricated scarcity.
 
-The owner cannot be kicked or banned by an ordinary moderator.
+Do not use language such as:
+- "Unlock the power of AI".
+- "10x your productivity".
+- "Supercharge your workflow".
+- "Enterprise-grade everything".
 
-Use clear confirmation for destructive actions.
+Use GLITCH language centered on identity, community and creativity.
 
-Do not create a second editable Identity profile page.
+---
 
-## 6. PAGE C — Join Requests
+# 19. Frontend-only implementation rules
 
-Suggested route:
-`/communities/[idOrSlug]/settings/join-requests`
+Use deterministic TypeScript fixtures and local React state.
 
-This applies to communities using APPROVAL join policy.
+NO:
 
-Show:
-- Pending requests.
-- Applicant identity.
-- Submission time.
-- Relevant membership context.
-- Approve.
-- Reject.
+- fetch.
+- axios.
+- TanStack Query requests.
+- HTTP mock server.
+- MSW.
+- Cognito calls.
+- Payment provider integration.
+- S3 requests.
+- Go service edits.
+- Database migrations.
+- Terraform.
+- AWS resource operations.
+- Fake authenticated-session bypasses.
 
-Support local-only actions and state transitions.
+All preview interactions must be explicit UI demonstrations.
 
-Approval must update preview membership state and member count coherently.
+Do not show false success messages such as "Your real subscription is now active".
 
-Rejecting a request must not produce a fake successful backend response.
+Use copy such as:
 
-If there are no pending requests, show a beautiful but quiet empty state.
+**Preview updated — no billing changes were made.**
 
-## 7. PAGE D — Roles Management
+Keep the actual action points and future API mapping ready for integration.
 
-Suggested route:
-`/communities/[idOrSlug]/settings/roles`
+---
 
-Design a premium role manager.
+# 20. Route and component architecture
 
-Left:
-- Role list.
-- Color indicators.
-- Role priority.
-- Default/managed status.
-- Approximate member count from fixtures.
+Reuse the current App Shell and Settings navigation.
 
-Right:
-- Selected role details.
-- Role name.
-- Color.
-- Permissions.
-- Role metadata.
-- Save and delete actions.
+Conceptual structure:
 
-Support local:
-- Create role.
-- Edit role.
-- Reorder roles.
-- Delete role.
-- Assign/revoke role from members.
+- MembershipOverviewPage.
+- PersonalPlansView.
+- CommunityPlansView.
+- MembershipShowcase.
+- PlanComparison.
+- PersonalBillingPage.
+- CommunityBillingPage.
+- UsageAndBenefits.
+- SubscriptionStatus.
+- PlanChangeDialog.
+- CancellationDialog.
+- InvoiceList.
+- InvoiceDetail.
+- SubscriptionTimeline.
+- DevPaymentStatePreview.
 
-Important:
-- @everyone is the default role.
-- Managed/system roles cannot be arbitrarily changed or deleted.
-- Role priority matters.
-- Users cannot edit higher/equal roles.
-- Users cannot grant permissions they do not hold.
+Adapt this decomposition to the actual repository.
 
-Include a read-only explanatory preview when a role is above the actor's authority.
+Do not create components for every minor text label.
 
-Do not present the owner as simply another removable role grant.
+Centralize fixture models and plan capability definitions.
 
-## 8. PAGE E — Permission Matrix
+Keep presentation independent from future API transport.
 
-This must be one of the best-designed screens.
+---
 
-Use the documented GLITCH permission vocabulary.
+# 21. Empty, restricted and failure states
 
-Group permissions meaningfully:
+Design all important states:
 
-GENERAL
-- VIEW_CHANNEL.
-- READ_HISTORY.
+- User on FREE.
+- User on PLUS.
+- Community on FREE.
+- Community on COMMUNITY_PRO.
+- Community has no billing history.
+- No usage yet.
+- Near limit.
+- Quota exhausted.
+- Trial active.
+- Payment past due.
+- GRACE.
+- Cancellation scheduled.
+- Downgrade scheduled.
+- Expired subscription.
+- Access denied to community billing.
+- Unsupported future benefit.
+- Invoice unavailable.
+- Demo checkout rejected.
 
-MESSAGING
-- SEND_MESSAGES.
-- SEND_IN_THREADS.
-- CREATE_THREADS.
-- ADD_REACTIONS.
-- ATTACH_FILES.
-- EMBED_LINKS.
-- MENTION_EVERYONE.
+Do not show a blank analytics dashboard for Free users.
 
-MODERATION
-- MANAGE_MESSAGES.
-- MANAGE_THREADS.
-- MODERATE_MEMBERS.
-- KICK_MEMBERS.
-- BAN_MEMBERS.
-- MANAGE_MEMBERS.
+The FREE experience must still feel polished and respected.
 
-COMMUNITY MANAGEMENT
-- CREATE_INVITE.
-- MANAGE_INVITES.
-- CHANGE_NICKNAME.
-- MANAGE_NICKNAMES.
-- MANAGE_CHANNELS.
-- MANAGE_ROLES.
-- MANAGE_COMMUNITY.
-- VIEW_AUDIT_LOG.
+---
 
-OTHER
-- START_LIVE.
-- ADMINISTRATOR.
-
-Use the real documented bit names as the contract.
-
-Render a categorized, understandable permissions interface.
-
-Do not show raw 128-bit bitsets to users.
-
-Every permission needs:
-- Human-readable name.
-- Concise description.
-- Current state.
-- Clear interaction.
-- Optional tooltip.
-
-The UI should show why the permission matters.
-
-No generic wall of 30 checkboxes without hierarchy.
-
-Support an advanced matrix view for comparing several roles.
-
-Default to a simpler role-editing view.
-
-## 9. PAGE F — Channel Permission Overrides
-
-Suggested entry from Channel Settings:
-Permissions tab.
-
-Support role/member-specific allow/deny/inherit behavior.
-
-Represent:
-- INHERIT / Neutral.
-- ALLOW.
-- DENY.
-
-Use a three-state control, not a basic boolean switch.
-
-Show:
-- Selected channel.
-- Applicable roles.
-- Member-specific exceptions.
-- Permission categories.
-- Effective permission preview for selected persona.
-
-Preserve the distinction between:
-- Role base permission.
-- Channel-level override.
-- Effective permission.
-
-Do not invent category-level overrides that do not exist in the database plan.
-
-For the current prototype, use the documented v1 inheritance assumption only as an explicit preview rule.
-
-Do not let the frontend's permissions evaluator become an authentication authority in production.
-
-## 10. Permission simulator — signature experience
-
-Add a focused, beautiful preview utility:
-
-**View as member**
-
-Choose one local persona:
-- Owner.
-- Moderator.
-- Member.
-- Restricted member.
-
-Choose a channel.
-
-Preview:
-- Visible channels.
-- Available actions.
-- Denied actions.
-- Why an action is unavailable.
-
-This should demonstrate the community's access model.
-
-Keep this simulator isolated to sample data.
-
-It must never grant privileges or modify real auth state.
-
-Do not pretend the simulator is a production server permission check.
-
-## 11. PAGE G — Moderation & Bans
-
-Suggested routes:
-- `/communities/[idOrSlug]/settings/moderation`
-- `/communities/[idOrSlug]/settings/bans`
-
-Support:
-- Member timeout.
-- Kick.
-- Ban.
-- Unban.
-- Active ban list.
-- Ban history for a selected member.
-- Reason input.
-- Duration selection when appropriate.
-
-Actions should use suitable confirmation dialogs.
-
-Local state must reflect:
-- Timeout expiry.
-- Ban state.
-- Member removal.
-- No duplicate active ban.
-- Unban does NOT automatically rejoin the user.
-- Owner is protected from subordinate moderation.
-
-Explain destructive consequences clearly.
-
-Use visual urgency sparingly: red only for genuinely destructive actions or warnings.
-
-Do not make every moderation section look alarming.
-
-## 12. Local consistency rules
-
-The same member data must be reflected in:
-- Member directory.
-- Role assignments.
-- Permission simulator.
-- Join requests.
-- Ban list.
-- Community member count.
-
-When the user changes sample roles, the permission UI should update accordingly.
-
-When a member is banned, remove them from active membership in preview state.
-
-When a role is deleted, remove its mock grants and mock channel overrides consistently.
-
-Do not create independent unrelated local state stores for every screen.
-
-Reuse typed fixtures and a single coherent preview store.
-
-## 13. Permission semantics
-
-Align with the Community API Plan's authorization model.
-
-Must represent:
-- Default role.
-- Role allow/deny.
-- Role hierarchy.
-- Administrator capability.
-- Owner special authority.
-- Channel overrides.
-- Muted member restrictions.
-- Private channel access.
-- Archived channel behavior.
-
-The UI preview may implement a pure client-side permission evaluator for demonstration.
-
-However, it must be explicitly test-only/presentation logic and must not replace future server-side authorization.
-
-When real APIs are connected, the UI must consume effective permissions from Community Service.
-
-## 14. Motion and visual design
-
-Use subtle transitions:
-- Role selection.
-- Permission state changes.
-- Drawer opening.
-- Role reorder.
-- Modal entrance.
-- Selected-member highlight.
-- Successful local edit feedback.
-
-Avoid:
-- Glowing permission matrices.
-- Animated background particles.
-- Heavy 3D effects.
-- Generic bento analytics sections.
-- Large gradient cards everywhere.
-
-Aim for precision and elegance.
-
-## 15. Accessibility
-
-- Keyboard role selection.
-- Accessible permission state.
-- Keyboard role reorder alternative.
-- Proper dialog focus traps.
-- Clear destructive confirmation.
-- Error validation.
-- WCAG-oriented contrast.
-- Reduced-motion support.
-- Accessible tables on mobile.
-
-## 16. Responsive behavior
+# 22. Responsive design
 
 Desktop:
-- Role list and permission inspector.
-- Member table and detail panel.
-- Moderation settings.
+- Rich membership composition.
+- Clear comparison.
+- Spacious but not empty layouts.
+- Legible usage and invoice sections.
 
 Tablet:
-- Collapse secondary panels.
+- Condensed navigation.
+- Benefit panels stack naturally.
 
 Mobile:
-- Role editor as a dedicated detail screen.
-- Accessible permission groups.
-- Member rows/cards.
-- No massive unscrollable matrix.
 - No horizontal overflow.
+- Elegant single-column membership showcase.
+- Plan switch accessible by touch.
+- Readable entitlement comparisons.
+- Accessible payment-status dialogs.
+- Compact invoice details.
+- No critical information hidden behind hover.
 
-## 17. Testing
+Test 1440px, 1024px, 768px, 390px and 320px.
 
-Test at least:
-- Owner permissions.
-- Member permissions.
-- Restricted member.
-- Role hierarchy.
-- Cannot edit higher role.
-- Cannot grant unavailable bit.
-- Default role protected.
-- Role deletion consistency.
-- Private channel visibility.
-- Channel allow/deny/inherit.
-- Timeout behavior.
-- Kick behavior.
-- Ban/unban state.
-- Join approval/rejection.
-- No cross-community state leakage.
+---
 
-Run frontend checks and visually inspect key screens.
+# 23. Mandatory visual verification
 
-## 18. Completion criteria
+Render actual pages in the browser.
 
-The result must:
-- Look professional and distinctive.
-- Explain permissions clearly.
-- Respect domain hierarchy.
-- Support real interactions with shared local state.
-- Remain frontend-only.
-- Preserve Identity and existing authentication.
-- Prepare for Community API integration later.
+Capture:
 
-At the end, respond in Vietnamese with:
-- Implemented pages.
-- UI components.
-- Local permission simulation.
-- Data consistency strategy.
-- Tests run.
-- Design verification.
-- Files modified.
-- Integration points for future Community APIs.
+1. Membership Overview — For You.
+2. Membership Overview — For Your Community.
+3. Personal Billing — FREE.
+4. Personal Billing — PLUS.
+5. Community Billing — COMMUNITY_PRO.
+6. Plan Comparison.
+7. Usage Near Limit.
+8. GRACE / PAST_DUE.
+9. Change Plan dialog.
+10. Cancellation dialog.
+11. Invoice Detail.
+12. Mobile Membership Overview.
+13. Mobile Community Billing.
+
+Review every screenshot.
+
+Ask:
+
+- Does it resemble a premium community membership experience?
+- Is it unmistakably GLITCH?
+- Does it look like an AI SaaS pricing template?
+- Is the distinction between USER and COMMUNITY scopes obvious?
+- Is the membership hero aesthetically memorable?
+- Are benefits easier to understand than in a pricing table?
+- Are quotas and dates actually readable?
+- Are planned features clearly marked?
+- Are cancellation and downgrade terms transparent?
+- Does mobile retain the design quality?
+- Are all visuals and sample states coherent?
+
+If it looks like three conventional pricing cards with violet gradients, REJECT and redesign.
+
+If it looks like an enterprise finance dashboard, REJECT and redesign.
+
+If it looks like a cryptocurrency membership card, REJECT and redesign.
+
+If the design is beautiful but hides quota/expiry/plan information, REJECT and redesign.
+
+---
+
+# 24. Testing and handoff
+
+Run:
+- ESLint.
+- TypeScript typecheck.
+- Next.js build.
+- Existing component tests.
+- Local interaction tests.
+
+Verify:
+- USER/COMMUNITY scope switching.
+- Plan selection.
+- Usage meter states.
+- Plan upgrade preview.
+- Scheduled downgrade preview.
+- Cancellation preview.
+- Resume preview.
+- Invoice detail navigation.
+- Transition history.
+- Payment simulator preview isolation.
+- No real API requests.
+- No payment data collection.
+- No backend or infrastructure changes.
+
+Deliver in Vietnamese:
+
+1. Art direction.
+2. Implemented routes/views.
+3. Membership design concept.
+4. Aceternity/shadcn components used.
+5. Fixture architecture.
+6. Interactive behaviors.
+7. Screenshots reviewed.
+8. Accessibility/performance checks.
+9. Files changed.
+10. Future API integration map.
+
+## FINAL SUCCESS CRITERION
+
+**GLITCH Subscription must feel like a beautiful extension of the community experience, not a generic subscription checkout page.**
+
+Personal PLUS and Community PRO must have distinct narratives, visuals, capabilities and billing contexts.
+
+The result should feel premium, recognizable, trustworthy and enjoyable — without sacrificing clarity or inventing real pricing/payment capabilities.

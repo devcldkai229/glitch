@@ -3,6 +3,7 @@
 import { Menu, Search } from "lucide-react";
 
 import { useShell } from "@/components/app-shell/shell-context";
+import { ThemeToggle } from "@/components/common/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { useUiStore } from "@/stores/ui-store";
 
@@ -50,6 +51,7 @@ export function AppTopBar({ title = "Home" }: { title?: string }) {
       >
         <Search className="size-5" />
       </Button>
+      <ThemeToggle />
     </header>
   );
 }

@@ -1,509 +1,491 @@
-# GLITCH — Community Experience 02: Immersive Workspace, Channel Navigation & Channel Management
+# GLITCH — Design & Implement a Premium Notification Center and Notification Preferences Experience
 
-Act as a Principal Product Designer, Senior Interaction Designer, and Senior Next.js Frontend Engineer.
+Act as a Principal Product Designer, Senior Social UX Designer and Senior Next.js Frontend Engineer.
 
-Implement the complete Community Workspace frontend experience for GLITCH.
+Implement the complete GLITCH Notification user interface using deterministic local sample data only.
 
-The purpose is to make joining and navigating a community feel immersive, rich, clear and enjoyable.
+Read the supplied `notification-api-plan.md` and `event-backbone-plan.md` before implementation.
 
-The UI should be original and production-quality, not a Discord clone.
+This is a production-quality visual and interaction design task, not a backend integration task.
 
-## 1. Required audit
+## 1. Product direction
 
-Read:
-- `community-api-plan.md`
-- `nextjs-bff.md`
-- Existing GLITCH architecture and frontend design conventions.
+Creative concept:
 
-Focus on Community API Plan:
-- 4.1 community detail.
-- 4.2 membership permissions.
-- 4.4 categories and channels.
-- 5.2 permission evaluator.
-- 5.9 channel tree.
-- 5.10 reorder strategy.
-- 6 permission bits.
-- 7 unresolved domain decisions.
+**GLITCH / Stay in the Loop**
 
-Reuse the existing shared Community UI, fixture types and App Shell from the discovery implementation if available.
+Notifications help users stay connected to people, conversations and communities that matter to them.
 
-Do not duplicate shared layout components.
+The experience should feel:
 
-## 2. Scope restrictions
+- Personal.
+- Contextual.
+- Calm.
+- Social.
+- Clear.
+- Premium.
+- Easy to scan.
 
-FRONTEND UI + local sample data only.
+Avoid generic admin notification dashboards, huge data tables, excessive bell illustrations and meaningless badges.
 
-No:
-- API requests.
-- Mock HTTP endpoints.
-- WebSockets.
-- Real message sending.
-- S3 uploads.
-- Community database changes.
-- Backend route changes.
-- Authentication changes.
+Do not copy Facebook's notification panel pixel-for-pixel.
 
-Preserve the working Identity-powered User Profile page.
+Use GLITCH's existing dark-first design system, community-specific visual identities, typography and App Shell.
 
-Do not fabricate backend success.
+Read the installed `make-ui-not-ai` or equivalent frontend design skill and apply it.
 
-## 3. Creative direction — Inside a community world
+## 2. Scope and pages
 
-The GLITCH Community Workspace should communicate a strong sense of place.
+Implement these screens:
 
-Each community has a distinctive:
-- Cover and visual identity.
-- Color accent.
-- Icon.
-- Channel organization.
-- Activity tone.
-- Member culture.
+1. Global Notification Center.
+2. Compact Notification Bell Popover.
+3. Notification Details / Activity Preview.
+4. Global Notification Preferences.
+5. Community Notification Overrides.
+6. Channel Notification Overrides.
+7. Empty, unread, muted, restricted and disconnected states.
 
-Combine:
-- Discord-level usability.
-- Slack-level information clarity.
-- Premium creative product art direction.
-- GLITCH's own dark-first aesthetic.
+Follow current Next.js routing conventions.
 
-Avoid overwhelming users with decorative effects.
+Prefer a dedicated Notifications page and a compact shared notification popover accessible from the navigation.
 
-The primary goal is comfortable daily usage, not a cinematic landing page.
+Do not implement an unrelated moderation dashboard.
 
-## 4. Global workspace composition
+## 3. Notification Center layout
 
-Desktop:
+Create a sophisticated content-focused inbox.
 
-LEFTMOST:
-Existing GLITCH global navigation rail.
+### Header
 
-LEFT:
-Community navigation panel with:
-- Community header.
-- Current community identity.
-- Channel tree.
-- Category groups.
-- Community-specific actions.
-- Member/role shortcuts when appropriate.
+Title:
+**Your activity**
 
-CENTER:
-Primary channel content viewport.
+Subtitle:
+**The conversations and updates that matter to you.**
 
-OPTIONAL RIGHT:
-Contextual member/thread/info panel.
+Actions:
+- Mark all as read.
+- Notification settings.
+- Optional lightweight filter controls.
 
-TOP:
-Channel title, type icon, channel topic, and relevant actions.
+### Inbox navigation
 
-Use resizable/collapsible panels if the existing system supports them.
+Primary tabs:
+- All
+- Unread
 
-Preferred shadcn building blocks:
-- Sidebar.
-- Resizable.
-- ScrollArea.
-- Collapsible.
-- DropdownMenu.
-- Dialog.
-- Sheet.
-- ContextMenu.
-- Tooltip.
-- Command.
-- Tabs.
+Optional compact filters:
+- Mentions
+- Replies
+- Community updates
 
-Keep navigation usable on mobile.
+Any additional filters are frontend presentation filters over the documented notification types. Do not imply they are separate backend contracts unless actually defined.
 
-Do not reproduce Discord's pixel layout.
+### Activity timeline
 
-## 5. PAGE A — Community Overview
+Group items by date:
 
-Suggested route:
-`/communities/[idOrSlug]/overview`
+- Today.
+- Yesterday.
+- Earlier.
 
-When opening a community without a selected channel, show a distinctive community home.
+Use clean vertical rhythm and restrained visual separators.
 
-Include:
-- Beautiful community cover.
-- Community description.
-- Rules or short welcome note.
-- Featured public/authorized announcements.
-- Channel entry points.
-- Member summary.
-- Getting Started checklist for new members.
-- Quick access to #general and #announcements.
+Each notification should have:
 
-For owners:
-- Community setup completion.
-- Invite Members CTA.
-- Manage Channels CTA.
-- Configure Roles CTA when permitted.
+- Actor avatar or community icon.
+- Community identity.
+- Clear action statement.
+- Source channel/context.
+- Short content preview.
+- Relative timestamp.
+- Unread state.
+- Appropriate action/target affordance.
 
-For normal members:
-- Browse Channels.
-- Invite Friends when allowed.
-- View Members.
+Do not wrap each notification in a giant elevated card.
 
-For a new community:
-- A purposeful empty/setup state.
+Use a polished list-based layout with occasional richer preview cards for meaningful announcements.
 
-Do not render an empty analytics dashboard.
+## 4. Notification types and sample content
 
-Use engaging sample announcements and media, but ensure every item is tied to an authorized community/channel.
+Create realistic fixtures covering the actual planned types.
 
-Do not invent an independent social-post model.
+### Mention
 
-## 6. PAGE B — Channel Workspace
+**Maya mentioned you in #build-in-public**
 
-Suggested route:
-`/communities/[idOrSlug]/channels/[channelId]`
+Show the short allowed preview.
 
-Design a rich channel experience for these documented channel types:
+### Reply
 
-- TEXT.
-- ANNOUNCEMENT.
-- LIVE.
+**Noah replied to your message in #game-room**
 
-Use the actual repository enum values and existing API contract. Do not invent conflicting types.
+Show the reply excerpt.
 
-### TEXT channel
+### Thread activity
 
-Show:
-- Channel name and topic.
-- Description/welcome state.
-- Sample authored messages.
-- Avatar.
-- Display name.
-- Timestamp.
-- Reactions.
-- Attachment previews.
-- Thread context.
-- Composer UI preview.
+**New replies in your discussion**
 
-Important:
-This is sample data, not real Messaging integration.
+Show thread title/context and participant avatars.
 
-The composer may allow typing a local draft, but must not claim a real message has been published.
+Do not invent a full independent follower-feed system.
 
-Do not implement a fake backend or persistent message database.
-
-Do not pretend the sample messages are streaming in real time.
-
-### ANNOUNCEMENT channel
-
-Design a visually distinctive announcement-reading experience.
-
-Include:
-- Strong author hierarchy.
-- Rich formatted text.
-- Link previews.
-- Image attachments.
-- Reaction controls.
-- Pinned/important visual treatment.
-- Follow or notification affordance only when supported by current application design.
-
-The reference Discord community screenshot can inspire information density and media richness, but do not copy its styling.
-
-Only users with appropriate permissions may see publishing controls.
-
-The Community API Plan restricts posting in announcement channels.
-
-### LIVE channel
-
-Create a tasteful future-compatible live channel UI shell.
-
-Show:
-- Channel identity.
-- Scheduled/idle preview states if these states are part of sample presentation.
-- Feature availability clearly indicated.
-
-Do not fabricate real active streams, participants or media sessions.
-
-Do not implement OME/SFU streaming in this task.
-
-## 7. Channel Navigation Tree
-
-Build a premium, interactive channel sidebar.
-
-Support:
-- Expand/collapse categories.
-- Channel icons by type.
-- Selected channel.
-- Unread indicators from fixtures.
-- Channel topic tooltip.
-- Hidden/private channel rules.
-- Context menus.
-- Keyboard navigation.
-- Quick channel switcher.
-
-Category examples:
-
-WELCOME
-- #general
-- #announcements
-
-DEVELOPMENT
-- #build-in-public
-- #code-review
-
-DISCUSSIONS
-- #ideas
-- #off-topic
-
-Use community-specific fixture trees.
-
-Do not show every sample community with the same exact channel structure.
-
-Private channels must not appear at all for a persona without VIEW_CHANNEL.
-
-Do not merely render them disabled with a lock icon if the future API intentionally omits unauthorized resources.
-
-## 8. PAGE C — Channel and Category Management
-
-Provide owner/moderator UI for:
-- Create category.
-- Rename category.
-- Move category.
-- Archive/delete category where the documented phase supports it.
-- Create channel.
-- Edit channel.
-- Move channel.
-- Reorder channels.
-- Archive/restore channel.
-- Soft-delete channel where appropriate.
-
-Channel form fields must reflect actual proposed Community API design:
-- Name.
-- Slug.
-- Type.
-- Category.
-- Topic.
-- Visibility.
-- Slowmode.
-- NSFW.
-- Retention days when supported.
-
-Do not add unrelated form fields.
-
-The creation UI must clearly differentiate:
-- Text.
-- Announcement.
-- Live.
-
-Use contextual, explanatory UI instead of huge forms.
-
-For reordering:
-- Drag-and-drop where appropriate.
-- Keyboard-accessible move alternative.
-- Local state reorder.
-- Display conflict preview state.
-- Do not expose internal numeric position values as editable fields.
-
-The API plan expects before_id / after_id and optimistic version checks.
-
-Keep the frontend interactions compatible with that future contract.
-
-## 9. Permissions and role-aware UI
-
-Create a typed sample permissions capability layer.
-
-Example capabilities:
-- VIEW_CHANNEL.
-- READ_HISTORY.
-- SEND_MESSAGES.
-- MANAGE_CHANNELS.
-- CREATE_INVITE.
-- MANAGE_ROLES.
-- ADMINISTRATOR.
-
-Use actual bit names documented by Community API Plan.
-
-Provide local preview personas:
-- Owner.
-- Moderator.
-- Regular member.
-- Restricted member.
-- Visitor.
-
-Each persona should result in a meaningful difference in visible actions.
+### Community system notification
 
 Examples:
-- Regular members cannot see Edit Channel actions.
-- Moderators can manage channels only when granted.
-- Restricted members may have composer disabled.
-- Private channel names disappear for unauthorized users.
-- Owners can access community settings.
+- Join request approved.
+- Ownership transfer requested.
+- Member removed/banned notification where appropriate.
+- Subscription renewal/grace warning, if represented as planned N2.
 
-Do not trust UI controls as proof of authorization.
+Use visually distinct but understated SYSTEM styling.
 
-The real Community Service will enforce every permission later.
+### Important notification rules
 
-## 10. Important domain rules
+- Do not generate separate personal inbox notifications for `@everyone` as though the plan mandates them.
+- Role mention behavior must reflect the plan's bounded fan-out concept.
+- Distinguish message unread counts from notification mention/reply counts.
+- Do not show private message text in a notification that the demo user's permissions do not permit.
+- Never invent global trending notification types.
 
-Respect:
-- Community owner has top authority.
-- Role grants and overrides influence effective permissions.
-- Channel visibility may be PUBLIC, PRIVATE or INHERIT depending on actual enum.
-- Muted users cannot perform restricted actions.
-- Archived channels are read-only.
-- Deleted channels are not selectable.
-- Private resources are not discoverable by guessed IDs.
-- Announcement publishing is restricted.
+## 5. Bell popover
 
-One unresolved design decision states that category-level permission overrides are not modeled in the current schema.
+Build a highly polished compact popover.
 
-Do not invent full category permission inheritance UI.
+Requirements:
 
-Use a clear v1 description consistent with the documented community-level base permission behavior, while leaving future extensions possible.
+- Bell icon with capped unread badge, e.g. `99+`.
+- Latest 4–6 notifications.
+- Compact sender/community identity.
+- Unread dots.
+- Mark individual notification as read.
+- Open Notification Center action.
+- Notification Settings shortcut.
+- Empty inbox presentation.
 
-## 11. Sample content design
+Use shadcn Popover, Scroll Area, Tooltip and Avatar.
 
-Create believable, visually rich examples.
+A subtle notification-enter animation is welcome.
 
-Technology:
-- A pinned implementation guide.
-- A programming discussion.
-- Screenshots of a UI prototype.
+Avoid constantly pulsing or ringing bells.
 
-Gaming:
-- Playtest announcement.
-- Community event artwork.
-- Patch notes discussion.
+Do not render a giant second dashboard inside the popover.
 
-Artificial Intelligence:
-- Experiment notes.
-- Benchmark discussion.
-- Illustrated result comparison.
+The popover should work with keyboard and touch.
 
-Design:
-- Before/after UI images.
-- Feedback thread.
-- Creative resources.
+## 6. Notification detail and click-through
 
-Use verified local images.
+When a user clicks a notification, demonstrate its destination in local preview mode.
 
-Avoid broken remote media.
+Examples:
 
-Distinguish announcements and conversations visually.
+- Mention → original message context.
+- Reply → thread preview.
+- System alert → related community detail.
 
-## 12. Interaction and animation
+Use a preview drawer when the real target page is not available.
 
-Use expressive but restrained motion.
+Important:
 
-Appropriate:
-- Animated active channel indicator.
-- Smooth category collapsing.
-- Subtle unread reveal.
-- Media lightbox.
-- Context panel slide-in.
-- Elegant channel switch transition.
-- Image hover depth.
+The actual backend contract requires a target lookup and ACL revalidation.
 
-Avoid:
-- Giant gradients.
-- Constant glowing backgrounds.
-- Heavy 3D effects.
-- Rebuilding the UI on every selection.
-- Frequent bouncing animations.
+In this frontend-only task, use a clearly defined local permission fixture.
 
-Use shadcn primitives as the interaction foundation.
+Show appropriate restricted states:
 
-Aceternity is acceptable for special community artwork and occasional visual highlights, not for every operational control.
+**This conversation is no longer available to you.**
 
-## 13. Shared frontend data
+Do not reveal private content after the fixture simulates membership loss.
 
-Consume the same typed community fixtures as Prompt 1.
+Do not treat local ACL filtering as real backend authorization.
 
-Do not duplicate conflicting community details.
+Never show a successful deep link to a nonexistent protected destination.
 
-Add:
-- Categories.
-- Channels.
-- Members.
-- Effective permissions.
-- Sample announcement/message previews.
-- Channel-specific state.
+## 7. Reading and dismissing notifications
 
-Keep presentation models separate from future API DTOs.
+Implement local interactions for:
 
-Only local state mutations.
+- Mark one as read.
+- Mark all as read.
+- Mark all as read within a community.
+- Mark relevant channel notifications as read.
+- Filter unread.
+- Dismiss a notification where N2 functionality is represented.
+- Restore initial fixture state for preview.
+
+Use stable IDs and local React state.
+
+Unread counts must derive from actual local notification states.
+
+Do not hardcode badge counts independently from the notifications array.
+
+Dismiss is different from mark-read.
+
+Do not pretend read state is synchronized across devices.
 
 No network requests.
 
-## 14. Future integration architecture
+## 8. Notification Settings design
 
-Read `nextjs-bff.md`.
+This must be a sophisticated member-facing settings experience, not an admin form.
 
-The real integration later should:
-- Load community metadata and authorized channel tree efficiently.
-- Reuse Identity ResolveBatch for authors/member profiles through Next.js BFF.
-- Load message history separately from Messaging.
-- Use Suspense for slow history/media.
-- Revalidate permissions server-side.
-- Avoid N+1 profile calls.
-- Avoid requesting all channels when only one is required for a hot path.
+Heading:
 
-Do not implement these fetches yet.
+**Stay connected, on your terms.**
 
-Do not allow a sample permission flag to become a production authorization shortcut.
+Supporting line:
 
-## 15. Responsive experience
+**Choose what reaches you and when.**
+
+Build three scopes:
+
+### Global
+
+Default notification behavior for the account.
+
+Include:
+- In-app notifications.
+- Email notifications.
+- Mentions only.
+- Quiet hours.
+- Digest mode where planned.
+
+### Community
+
+Show a list of joined communities with icons and their notification behavior.
+
+Allow:
+- Inherit global settings.
+- Customize this community.
+- Mute community until a chosen time.
+- Mentions-only behavior.
+- In-app/email settings.
+
+### Channel
+
+When a community is selected, show its accessible channels.
+
+Allow:
+- Inherit community settings.
+- Customize this channel.
+- Mute channel.
+- Mention preferences.
+- Remove override.
+
+## 9. Critical inheritance behavior
+
+The backend plan defines precedence:
+
+**CHANNEL > COMMUNITY > GLOBAL**
+
+The UI must make this understandable.
+
+For each setting, distinguish:
+
+- Inherited value.
+- Explicit override.
+- Effective value.
+
+Examples:
+
+**Inherited from Global**
+
+**Customized for Pixel Arcade**
+
+**Muted until tomorrow**
+
+Removing an override must return the setting to its parent scope, not reset it to an unrelated default.
+
+Build a small visually elegant "Effective notifications" summary.
+
+Demonstrate the behavior with local fixture state.
+
+### Defaults
+
+The plan's starting point is:
+
+- In-app enabled.
+- Email disabled unless configured.
+
+Do not create a second conflicting preference system owned by Identity.
+
+Identity has broader account preferences; Notification owns scoped delivery preferences.
+
+Reuse the current Settings design conventions.
+
+## 10. Quiet hours and digest
+
+Quiet hours and digest modes are planned capabilities.
+
+Provide a polished, clearly labeled frontend preview for these states.
+
+Use:
+- Time selectors.
+- Timezone display.
+- Quiet hours range.
+- Digest selection.
+
+Do not actually schedule notifications.
+
+Do not claim email is sent.
+
+Do not silently implement browser Notification permissions or Push API in this task.
+
+N3 external email/web push capabilities must remain clearly distinguished from N1 in-app notifications.
+
+## 11. Visual design
+
+Use a compact and rich visual language.
+
+Examples:
+
+- Violet accents for Pixel Arcade.
+- Teal accents for Model Lab.
+- Steel blue for The Workshop.
+- Warm coral for Design Commons.
+
+Make notification priority readable through:
+
+- Typography.
+- Avatar identity.
+- Community icon.
+- Small colored context marker.
+- Unread dot.
+- Contextual preview.
+
+Avoid full-width bright-colored notification blocks.
+
+Avoid blue glow effects behind the entire page.
+
+The content should be the center of attention.
+
+### Suggested components
+
+Use shadcn:
+- Tabs.
+- Popover.
+- Scroll Area.
+- Dropdown Menu.
+- Switch.
+- Select.
+- Radio Group.
+- Dialog.
+- Sheet.
+- Tooltip.
+- Separator.
+
+Optional Aceternity:
+- Subtle animated tabs.
+- Restrained hover treatment for selected community settings.
+
+Do not use large 3D effects or cinematic backgrounds on this daily-use inbox.
+
+## 12. Local fixture design
+
+Create a typed dataset for:
+
+- Current user.
+- Communities.
+- Channels.
+- Notification events.
+- Notification target permissions.
+- Global preferences.
+- Community overrides.
+- Channel overrides.
+- Read/dismissed state.
+
+Include meaningful sample states:
+
+- Zero unread.
+- Several mentions.
+- Several replies.
+- System notification.
+- Community muted.
+- Channel override.
+- Restricted target.
+- Expired/unavailable target.
+- Many notifications for scrolling/pagination preview.
+
+Notification previews should reference real IDs in the shared frontend fixture graph.
+
+Do not duplicate inconsistent users or communities across the GLITCH modules.
+
+## 13. Edge states and trust
+
+Implement UI previews for:
+
+- No notifications.
+- All caught up.
+- No unread notifications.
+- Notification dismissed.
+- Channel muted.
+- Community muted.
+- Restricted destination.
+- Deleted source message.
+- Reconnecting/offline.
+- Retention-expired notification.
+
+Do not display misleading `DELIVERED` badges for in-app notifications; the plan intentionally uses durable inbox state and read timestamps.
+
+Do not show a notification being retried from SQS in a member-facing UI.
+
+## 14. Responsive behavior
 
 Desktop:
-- Distinct global rail.
-- Community tree.
-- Main channel view.
-- Optional contextual panel.
+- Comfortable inbox width.
+- Compact filter rail or toolbar.
+- Preferences layout with community selector and detail panel.
 
 Tablet:
-- Collapsible channel tree.
-- Full usable channel area.
+- Condensed layout.
+- Settings panes can stack.
 
 Mobile:
-- Channel navigation in a Sheet/drawer.
-- Full-width channel content.
-- Clear channel switching.
-- Accessible touch actions.
+- Full-width inbox.
+- Bottom sheet for filters.
+- Accessible preference controls.
 - No horizontal overflow.
+- Good touch targets.
 
-Ensure channel names and message content remain readable.
+## 15. Strict frontend-only requirements
 
-## 16. Visual acceptance tests
+Do not implement:
+- Real Notification APIs.
+- Mock HTTP endpoints.
+- WebSocket.
+- SQS consumers.
+- Redis subscriptions.
+- Email sending.
+- Browser push subscriptions.
+- Backend permissions.
+- Database migrations.
+- Cognito changes.
 
-Verify:
-- Community overview.
-- Different community themes.
-- Tree expansion.
-- Channel switching.
-- Announcement presentation.
-- Text-channel preview.
-- Channel creation/editing.
-- Category and channel reordering.
-- Role-gated controls.
-- Hidden private channels.
-- Archived channel state.
-- Mobile navigation.
+Only local fixtures and UI state.
 
-Capture:
-- Desktop community overview.
-- Desktop text channel.
-- Desktop announcement channel.
-- Channel management view.
-- Mobile community workspace.
+Keep future API integration points documented, not connected.
 
-Run lint, typecheck, build and available frontend tests.
+## 16. Verification
 
-## 17. Completion criteria
+Test:
 
-The Workspace must feel:
-- Distinctively GLITCH.
-- Rich and active.
-- Organized.
-- Comfortable for long sessions.
-- Consistent with Community Service permissions.
-- Ready for real API integration later.
+- Bell badge accuracy.
+- All/unread tabs.
+- Mark one/read all.
+- Dismiss behavior.
+- Restricted click-through.
+- Preference inheritance.
+- Override creation and removal.
+- Muted states.
+- Quiet hours preview.
+- Mobile popover.
+- Keyboard and screen reader interactions.
 
-Do not modify any backend services.
+Run frontend lint, typecheck, build and existing relevant tests.
 
-Do not fetch APIs.
+Visually inspect desktop and mobile screenshots.
 
-Do not replace real Identity/Profile functionality.
+Final output in Vietnamese must include the implemented pages, UI decisions, fixture data, interaction behavior, files changed and future API mapping.
 
-Report final changes in Vietnamese.
+**Success means the GLITCH Notification Center feels like a thoughtful, community-centered activity experience, not a generic bell icon connected to a table of alerts.**

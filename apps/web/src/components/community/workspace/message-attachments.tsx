@@ -1,11 +1,12 @@
 "use client";
 
 import Image from "next/image";
-import { Copy, FileText, Link2 } from "lucide-react";
+import { Copy, FileText, Link2, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { SampleAttachment } from "@/data/community/types";
+import { hasCapability } from "@/lib/community/permissions";
 import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
@@ -16,9 +17,24 @@ export function MessageAttachments({
   attachments: SampleAttachment[];
   large?: boolean;
 }) {
+  const persona = useCommunityWorkspaceStore((s) => s.persona);
+  const canSeeQuarantine = hasCapability(persona, "MANAGE_MESSAGES");
+
   if (attachments.length === 0) return null;
-  const images = attachments.filter((a) => a.kind === "image");
-  const others = attachments.filter((a) => a.kind !== "image");
+
+  const visible = attachments.filter((a) => {
+    if (!a.scanState || a.scanState === "CLEAN") return true;
+    if (a.scanState === "PENDING" || a.scanState === "FAILED") {
+      return canSeeQuarantine;
+    }
+    if (a.scanState === "QUARANTINED") return canSeeQuarantine;
+    return false;
+  });
+
+  if (visible.length === 0) return null;
+
+  const images = visible.filter((a) => a.kind === "image");
+  const others = visible.filter((a) => a.kind !== "image");
 
   return (
     <div className="mt-3 space-y-3">
@@ -33,20 +49,26 @@ export function MessageAttachments({
         >
           {images.map((att) =>
             att.kind === "image" ? (
-              <ImageThumb key={att.id} src={att.src} alt={att.alt} large={large && images.length === 1} />
+              <ImageThumb
+                key={att.id ?? att.src}
+                src={att.src}
+                alt={att.alt}
+                large={large && images.length === 1}
+                scanState={att.scanState}
+              />
             ) : null,
           )}
         </div>
       ) : null}
       {others.map((att) => {
         if (att.kind === "link_preview") {
-          return <LinkPreview key={att.id} att={att} />;
+          return <LinkPreview key={att.id ?? att.url} att={att} />;
         }
         if (att.kind === "code") {
-          return <CodeBlock key={att.id} att={att} />;
+          return <CodeBlock key={att.id ?? att.language} att={att} />;
         }
         if (att.kind === "file") {
-          return <FileChip key={att.id} att={att} />;
+          return <FileChip key={att.id ?? att.filename} att={att} />;
         }
         return null;
       })}
@@ -54,26 +76,57 @@ export function MessageAttachments({
   );
 }
 
+function ScanBadge({
+  scanState,
+}: {
+  scanState?: SampleAttachment["scanState"];
+}) {
+  if (!scanState || scanState === "CLEAN") return null;
+  return (
+    <span className="absolute top-2 left-2 z-10 inline-flex items-center gap-1 rounded bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-semibold text-black">
+      <ShieldAlert className="size-3" aria-hidden />
+      SIMULATED · {scanState}
+    </span>
+  );
+}
+
 function ImageThumb({
   src,
   alt,
   large,
+  scanState,
 }: {
   src: string;
   alt: string;
   large?: boolean;
+  scanState?: SampleAttachment["scanState"];
 }) {
   const setLightbox = useCommunityWorkspaceStore((s) => s.setLightboxSrc);
+  const quarantined = scanState === "QUARANTINED";
   return (
     <button
       type="button"
       className={cn(
         "relative overflow-hidden rounded-xl ring-1 ring-glitch-border/80 transition hover:ring-glitch-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent",
         large ? "aspect-[16/10] w-full" : "aspect-[4/3] w-full",
+        quarantined && "opacity-70 grayscale",
       )}
-      onClick={() => setLightbox(src)}
+      onClick={() => !quarantined && setLightbox(src)}
+      disabled={quarantined}
+      title={
+        quarantined
+          ? "Quarantined attachment — SIMULATED scan (mod preview)"
+          : undefined
+      }
     >
-      <Image src={src} alt={alt} fill className="object-cover" sizes="(max-width:768px) 100vw, 480px" />
+      <ScanBadge scanState={scanState} />
+      <Image
+        src={src}
+        alt={alt}
+        fill
+        className="object-cover"
+        sizes="(max-width:768px) 100vw, 480px"
+      />
     </button>
   );
 }
@@ -127,7 +180,7 @@ function CodeBlock({
 }) {
   const [copied, setCopied] = useState(false);
   return (
-    <div className="max-w-xl overflow-hidden rounded-xl border border-glitch-border/70 bg-[#0a0c10]">
+    <div className="max-w-xl overflow-hidden rounded-xl border border-glitch-border/70 bg-glitch-bg">
       <div className="flex items-center justify-between border-b border-glitch-border/50 px-3 py-1.5">
         <span className="font-mono text-[11px] text-glitch-muted">
           {att.language}
@@ -160,7 +213,8 @@ function FileChip({
   att: Extract<SampleAttachment, { kind: "file" }>;
 }) {
   return (
-    <div className="inline-flex max-w-sm items-center gap-2 rounded-xl border border-glitch-border/70 bg-glitch-surface/40 px-3 py-2">
+    <div className="relative inline-flex max-w-sm items-center gap-2 rounded-xl border border-glitch-border/70 bg-glitch-surface/40 px-3 py-2">
+      <ScanBadge scanState={att.scanState} />
       <FileText className="size-4 text-glitch-accent" aria-hidden />
       <div className="min-w-0">
         <p className="truncate text-sm text-glitch-text">{att.filename}</p>

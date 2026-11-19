@@ -37,6 +37,9 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/getmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getpendingownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/grantrole"
+	"github.com/devcldkai229/glitch/services/community/internal/application/internalauthz"
+	"github.com/devcldkai229/glitch/services/community/internal/application/internalchannel"
+	"github.com/devcldkai229/glitch/services/community/internal/application/internalmemberships"
 	"github.com/devcldkai229/glitch/services/community/internal/application/joincommunity"
 	"github.com/devcldkai229/glitch/services/community/internal/application/kickmember"
 	"github.com/devcldkai229/glitch/services/community/internal/application/leavecommunity"
@@ -131,6 +134,14 @@ func main() {
 
 	mux := httpapi.NewMux(httpapi.Deps{
 		Verifier:                    verifier,
+		InternalKey:                 cfg.InternalAPIKey,
+		InternalAuthz:               &internalauthz.Handler{Repo: repo},
+		InternalAuthzBatch:          &internalauthz.BatchHandler{Repo: repo},
+		InternalAuthzUsers:          &internalauthz.UsersHandler{Repo: repo},
+		InternalAuthzCommunity:      &internalauthz.CommunityHandler{Repo: repo},
+		InternalRoleMembers:         &internalauthz.RoleMembersHandler{Repo: repo},
+		InternalChannel:             &internalchannel.Handler{Repo: repo},
+		InternalMemberships:         &internalmemberships.Handler{Repo: repo},
 		Create:                      &createcommunity.Handler{Users: users, Repo: repo},
 		SlugAvailability:            &slugavailability.Handler{Users: users, Repo: repo},
 		Discover:                    &discovercommunities.Handler{Users: users, Repo: repo},

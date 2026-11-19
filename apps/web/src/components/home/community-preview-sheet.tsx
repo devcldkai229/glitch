@@ -20,6 +20,7 @@ import { isCommunityLive } from "@/lib/community/community-data-source";
 import { cn } from "@/lib/utils";
 import { useFeedUiStore } from "@/stores/feed-ui-store";
 import { useShell } from "@/components/app-shell/shell-context";
+import { sessionCredential } from "@/lib/bff/session-shape";
 
 /** Soft bridge: Home cover → CE01 world when the same topic art is used. */
 function ce01SlugForCover(coverImage?: string): string | undefined {
@@ -37,7 +38,7 @@ export function CommunityPreviewSheet({
   const setId = useFeedUiStore((s) => s.setCommunityPreviewId);
   const { showNotice } = useShell();
   const { data: session } = useSession();
-  const accessToken = session?.accessToken;
+  const accessToken = sessionCredential(session);
   const community = id ? communityById(dataset, id) : undefined;
   const idOrSlug = community?.slug ?? community?.id ?? id ?? "";
 

@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Bell,
   Compass,
   Home,
   MessageSquare,
@@ -10,14 +9,20 @@ import {
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useMemo } from "react";
 
 import { useShell } from "@/components/app-shell/shell-context";
+import { RailCommunities } from "@/components/app-shell/rail-communities";
 import { UserMenu } from "@/components/app-shell/user-menu";
+import { NotificationBellPopover } from "@/components/notification/notification-bell-popover";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useShell as useShellAggregate } from "@/hooks/bff/use-shell";
+import { isCommunityLive } from "@/lib/community/community-data-source";
+import { dicebearPreviewUrl } from "@/lib/dicebear";
 import {
   communityAccentClass,
   communityUnreadDotClass,
@@ -91,6 +96,18 @@ export function NavigationRail() {
   const setCommunityPreviewId = useFeedUiStore(
     (s) => s.setCommunityPreviewId,
   );
+  const shellData = useShellAggregate().data;
+  const liveUser = useMemo(() => {
+    const me = shellData?.me;
+    if (!me) return null;
+    return {
+      ...dataset.user,
+      id: me.id,
+      displayName: me.displayName,
+      username: me.handle,
+      avatar: me.avatarSeed ? dicebearPreviewUrl(me.avatarSeed) : dataset.user.avatar,
+    };
+  }, [shellData?.me, dataset.user]);
   const isHome = pathname === "/app";
   const isDiscover =
     pathname === "/app/discover/communities" ||
@@ -134,19 +151,18 @@ export function NavigationRail() {
         >
           <MessageSquare className="size-5" aria-hidden />
         </RailButton>
-        <RailButton
-          label="Notifications"
-          onClick={() =>
-            showNotice(
-              "Notifications coming soon",
-              "Use What's New in the Home sidebar for sample activity.",
-            )
-          }
-        >
-          <Bell className="size-5" aria-hidden />
-        </RailButton>
+        <NotificationBellPopover
+          className={cn(
+            "relative flex size-11 items-center justify-center rounded-xl text-glitch-muted transition-colors outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent",
+            pathname.startsWith("/app/notifications")
+              ? "bg-glitch-surface text-glitch-text"
+              : "hover:bg-glitch-surface/70 hover:text-glitch-text",
+          )}
+        />
 
-        {dataset.communities.length > 0 ? (
+        {isCommunityLive() ? (
+          <RailCommunities />
+        ) : dataset.communities.length > 0 ? (
           <div
             className="mt-3 flex flex-col items-center gap-1.5 border-t border-glitch-border/60 pt-3"
             aria-label="Your communities"
@@ -216,7 +232,7 @@ export function NavigationRail() {
           </TooltipTrigger>
           <TooltipContent side="right">Create community</TooltipContent>
         </Tooltip>
-        <UserMenu user={dataset.user} compact />
+        <UserMenu user={liveUser ?? dataset.user} compact />
       </div>
     </aside>
   );

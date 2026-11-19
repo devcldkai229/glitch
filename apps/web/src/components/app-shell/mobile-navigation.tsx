@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Bell,
   Compass,
   Home,
   MessageSquare,
@@ -12,6 +11,7 @@ import { usePathname } from "next/navigation";
 
 import { useShell } from "@/components/app-shell/shell-context";
 import { UserMenu } from "@/components/app-shell/user-menu";
+import { NotificationBellPopover } from "@/components/notification/notification-bell-popover";
 import {
   Sheet,
   SheetContent,
@@ -79,19 +79,13 @@ export function MobileNavigation() {
           <MessageSquare className="size-5" aria-hidden />
           Messages
         </button>
-        <button
-          type="button"
+        <NotificationBellPopover
+          showLabel
+          label="Alerts"
+          side="top"
           className="flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] text-glitch-muted"
-          onClick={() =>
-            showNotice(
-              "Notifications coming soon",
-              "See Recent activity on Home for samples.",
-            )
-          }
-        >
-          <Bell className="size-5" aria-hidden />
-          Alerts
-        </button>
+          iconClassName="size-5"
+        />
       </nav>
 
       <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>

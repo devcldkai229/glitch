@@ -78,6 +78,24 @@ Dùng **TanStack Query** (đã có trong `apps/web`) cho dữ liệu client-inte
 
 > Những khoảng thời gian trên là giá trị khởi điểm để thử nghiệm, **không** phải TTL đã benchmark.
 
+### Messaging BFF (IMPLEMENTED)
+
+**Route:** `app/api/messaging/[...path]/route.ts`. Đây là proxy **có allowlist**, rule nằm trong `lib/messaging/bff-routes.ts` và có test `node --test`.
+- Segment UUID được kiểm bằng regex. Key reaction được encode lại; segment `..` hoặc có `/` không match.
+- Query param ngoài danh sách cho phép bị loại.
+- Body tối đa 64 KiB.
+- Chỉ forward `If-Match`, `Idempotency-Key`, `Content-Type`.
+- Token lấy từ session phía server. Route ngoài allowlist → 404, chưa đăng nhập → 401.
+
+**Profile:** response có user (message, pin, reactor, revision, thread) được gom id rồi gọi Identity `resolve-batch` **đúng 1 lần**, gộp thành `profiles`.
+- Hai bước này buộc phải tuần tự: message → profile.
+- Identity lỗi thì trả `profiles: {}`, UI vẫn hiện được.
+
+**Client** (`lib/messaging/live-client.ts`, `hooks/messaging/use-live-messaging.ts`):
+- Không còn poll khi đang có kết nối: mỗi tab mở 1 WebSocket Realtime (`providers/realtime-provider.tsx`, `lib/realtime/connection.ts`), lấy ticket qua `POST /api/realtime/ticket`. Event (`message.*`, `reaction.changed`, `message.pinned`, `notification.*`, `member.*`…) đánh dấu query liên quan là stale. Các đánh dấu được gộp trong 250ms nên mỗi đợt event chỉ refetch 1 lần, còn channel im lặng thì không phát sinh request nào. Chỉ khi socket mất kết nối mới có poll dự phòng 30s, và chỉ khi tab đang hiển thị.
+- Lệnh ghi đi qua `stores/live-messaging.ts`: optimistic → BFF → reconcile hoặc rollback. Lỗi được map ở một chỗ duy nhất (`lib/messaging/errors.ts`).
+- Gặp 401 thì chuyển về `/login`.
+
 ## 5. Ranh giới với edge Traefik
 
 - Browser → Next BFF (same-origin `/api/...` hoặc RSC) cho session + aggregate UI reads.
@@ -99,3 +117,17 @@ Dùng **TanStack Query** (đã có trong `apps/web`) cho dữ liệu client-inte
 - Auth BFF hiện có: [contracts/auth-login.md](../../contracts/auth-login.md)  
 - Boundaries: [service-boundaries.md](service-boundaries.md)  
 - Overview: [system-overview.md](system-overview.md)
+
+## 8. BFF gateway và aggregate (IMPLEMENTED 2026-11-19)
+
+- **Trình duyệt không còn giữ access token.** `GET /api/auth/session` loại `accessToken`/`idToken` khỏi bản trả cho trình duyệt. BFF đọc token phía server qua `getServerSession`.
+- **Gateway** `/api/gw/{identity|community|subscription|notification}/...` (`lib/bff/gateway-routes.ts`, có test):
+  - Gắn token từ session phía server; không bao giờ forward `Authorization` hay cookie mà trình duyệt gửi lên.
+  - Chặn mọi segment `internal`, path traversal, `auth/login`/`refresh`, và ký tự lạ.
+  - axios phía trình duyệt (`lib/axios.ts`) gọi qua gateway này.
+- **Aggregate**: mỗi upstream có timeout riêng; phần nào lỗi thì trả `null` kèm `errors{}`, không trả 500 cho cả trang.
+  - `GET /api/bff/shell`: me + communities kèm badge mention + unread + plan, gói trong 1 request cho khung app.
+  - `GET /api/bff/profile`: thay 6 request từ trình duyệt.
+  - `GET /api/bff/billing`.
+  - `POST /api/realtime/ticket`.
+- **Middleware**: đã bỏ bypass fixture; mọi trang `/app/*` đều cần session.

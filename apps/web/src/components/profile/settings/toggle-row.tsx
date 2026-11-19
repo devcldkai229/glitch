@@ -1,7 +1,8 @@
 "use client";
 
-import { cn } from "@/lib/utils";
+import { Switch } from "@/components/ui/switch";
 
+/** A settings row with a switch (shared Switch primitive, keyboard + screen-reader friendly). */
 export function ToggleRow({
   id,
   label,
@@ -23,24 +24,7 @@ export function ToggleRow({
         </label>
         <p className="text-xs leading-relaxed text-glitch-muted">{description}</p>
       </div>
-      <button
-        id={id}
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        onClick={() => onChange(!checked)}
-        className={cn(
-          "relative h-7 w-12 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent",
-          checked ? "bg-glitch-accent" : "bg-glitch-border",
-        )}
-      >
-        <span
-          className={cn(
-            "absolute top-0.5 left-0.5 size-6 rounded-full bg-glitch-bg transition-transform",
-            checked && "translate-x-5",
-          )}
-        />
-      </button>
+      <Switch id={id} checked={checked} onCheckedChange={(v) => onChange(Boolean(v))} />
     </div>
   );
 }

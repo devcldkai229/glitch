@@ -17,6 +17,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "services.ps1")
 $logDir = Join-Path $PSScriptRoot "run-logs"
 if (-not (Test-Path $logDir)) {
   Write-Host "No run-logs yet. Start services first: pnpm services:run" -ForegroundColor Yellow
@@ -27,10 +28,7 @@ $names = @()
 if ($Service) {
   $names = @($Service.Trim().ToLowerInvariant())
 } else {
-  $names = @(
-    "gateway-auth", "identity", "community", "messaging",
-    "realtime", "notification", "subscription"
-  )
+  $names = Get-GlitchUnitNames
 }
 
 $files = @()

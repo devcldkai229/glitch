@@ -1,0 +1,120 @@
+/**
+ * Live Notification Service view model (notification-api-plan #1–#10).
+ * Pure: wire → view, human copy, day grouping. node --test covers it.
+ */
+
+export type NotificationWire = {
+  id: string;
+  type: "MENTION" | "REPLY" | "INVITE" | "SYSTEM";
+  community_id: string | null;
+  channel_id: string | null;
+  actor_user_id: string | null;
+  object_type: string | null;
+  object_id: string | null;
+  object_seq: number | null;
+  thread_id: string | null;
+  title: string | null;
+  body_preview: string | null;
+  read: boolean;
+  read_at: string | null;
+  created_at: string;
+};
+
+export type ProfileLite = { displayName: string; handle: string; avatarSeed?: string | null };
+
+export type NotificationPageWire = {
+  items: NotificationWire[];
+  next_cursor: string | null;
+  profiles: Record<string, ProfileLite>;
+};
+
+export type LiveNotification = {
+  id: string;
+  type: NotificationWire["type"];
+  /** Short sentence: "Kai mentioned you in Dev". */
+  headline: string;
+  preview: string | null;
+  actor: ProfileLite | null;
+  communityId: string | null;
+  communityName: string | null;
+  channelId: string | null;
+  read: boolean;
+  createdAt: string;
+};
+
+const SYSTEM_COPY: Record<string, (community: string) => string> = {
+  "member.kicked": (c) => `You were removed from ${c}`,
+  "member.banned": (c) => `You were banned from ${c}`,
+  "community.ownership_transferred": (c) => `Ownership of ${c} was transferred`,
+};
+
+export function toLive(
+  w: NotificationWire,
+  profiles: Record<string, ProfileLite>,
+  communityNames: Record<string, string>,
+): LiveNotification {
+  const actor = w.actor_user_id ? (profiles[w.actor_user_id] ?? null) : null;
+  const community = w.community_id ? (communityNames[w.community_id] ?? null) : null;
+  const who = actor?.displayName || "Someone";
+  const where = community ? ` in ${community}` : "";
+  let headline: string;
+  switch (w.type) {
+    case "MENTION":
+      headline = `${who} mentioned you${where}`;
+      break;
+    case "REPLY":
+      headline = `${who} replied to you${where}`;
+      break;
+    case "INVITE":
+      headline = `${who} invited you${community ? ` to ${community}` : ""}`;
+      break;
+    default: {
+      const copy = w.title ? SYSTEM_COPY[w.title] : undefined;
+      headline = copy ? copy(community ?? "a community") : "Account update";
+    }
+  }
+  return {
+    id: w.id, type: w.type, headline, preview: w.body_preview, actor,
+    communityId: w.community_id, communityName: community, channelId: w.channel_id,
+    read: w.read, createdAt: w.created_at,
+  };
+}
+
+export type DayGroup = { label: string; items: LiveNotification[] };
+
+/** Today / Yesterday / This week / Earlier, newest first (input already sorted). */
+export function groupByDay(items: LiveNotification[], now?: Date): DayGroup[] {
+  // No clock read for an empty list: prerendered shells must stay deterministic.
+  if (items.length === 0) return [];
+  const start = new Date(now ?? Date.now());
+  start.setHours(0, 0, 0, 0);
+  const day = 86_400_000;
+  const label = (iso: string) => {
+    const t = new Date(iso).getTime();
+    if (t >= start.getTime()) return "Today";
+    if (t >= start.getTime() - day) return "Yesterday";
+    if (t >= start.getTime() - 6 * day) return "This week";
+    return "Earlier";
+  };
+  const out: DayGroup[] = [];
+  for (const it of items) {
+    const l = label(it.createdAt);
+    const last = out[out.length - 1];
+    if (last && last.label === l) last.items.push(it);
+    else out.push({ label: l, items: [it] });
+  }
+  return out;
+}
+
+/** "3m", "2h", "Yesterday", "Mar 4". */
+export function relativeTime(iso: string, now: Date = new Date()): string {
+  const diff = Math.max(0, now.getTime() - new Date(iso).getTime());
+  const m = Math.floor(diff / 60_000);
+  if (m < 1) return "now";
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h`;
+  const d = Math.floor(h / 24);
+  if (d < 7) return `${d}d`;
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
