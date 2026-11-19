@@ -15,10 +15,12 @@ import (
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/communityclient"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/grpcx"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/identityclient"
+	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/payos"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/billing"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/entitlements"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/manage"
+	"github.com/devcldkai229/glitch/services/subscription/internal/application/payments"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/paymentsim"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/quota"
 	"github.com/devcldkai229/glitch/services/subscription/internal/auth"
@@ -86,7 +88,24 @@ func main() {
 		log.Printf("payment simulator: ENABLED (#12) — simulated billing only, no real payments")
 	}
 
+	pay := &payments.Handler{Users: users, Community: community, Subs: store, Store: store,
+		FingerprintKey: []byte(cfg.CardFingerprintKey), ReturnURL: cfg.PaymentReturnURL, CancelURL: cfg.PaymentCancelURL}
+	if cfg.PayOSBaseURL != "" {
+		links, err := payos.New(payos.Config{BaseURL: cfg.PayOSBaseURL, ClientID: cfg.PayOSClientID,
+			APIKey: cfg.PayOSAPIKey, ChecksumKey: cfg.PayOSChecksumKey})
+		if err != nil {
+			log.Fatalf("payos: %v", err)
+		}
+		pay.Links = links
+		log.Printf("payments: PayOS at %s", cfg.PayOSBaseURL)
+	} else {
+		log.Printf("payments: PAYOS_BASE_URL unset; PayOS checkout disabled")
+	}
+	if cfg.CardFingerprintKey == "" {
+		log.Printf("payments: PAYMENT_CARD_FINGERPRINT_KEY unset; saving cards disabled")
+	}
 	mux := httpapi.NewMux(httpapi.Deps{
+		Pay:             pay,
 		Verifier:        verifier,
 		Billing:         &billing.Handler{Users: users, Community: community, Store: catalog, Usage: store, Resolver: resolver},
 		Manage:          &manage.Handler{Users: users, Community: community, Store: store},

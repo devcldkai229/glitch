@@ -1,6 +1,7 @@
 // Package erasure is Subscription's step of the account erasure saga: the
 // user's own (USER) subscription is cancelled at once through the normal
 // state machine (open invoice voided, entitlements cleared, outbox events),
+// saved cards are removed,
 // then subscription.user_erasure_completed answers Identity. Community
 // subscriptions stay with their community (archived by Community).
 package erasure
@@ -24,6 +25,7 @@ type Store interface {
 	CurrentFor(ctx context.Context, subscriberType string, subscriberID uuid.UUID) (*ports.SubState, error)
 	Mutate(ctx context.Context, id uuid.UUID, expectedVersion *int64, decide func(ports.SubState) (ports.SubChange, error)) (ports.SubState, error)
 	WriteErasureCompleted(ctx context.Context, userID, requestID uuid.UUID, now time.Time) error
+	RemoveAllCards(ctx context.Context, subscriberType string, subscriberID uuid.UUID, now time.Time) (int64, error)
 }
 
 // Consumer handles identity.user.deletion_started (idempotent).
@@ -60,6 +62,9 @@ func (c *Consumer) HandleMessage(ctx context.Context, body []byte) error {
 		return nil
 	}
 	if err := c.cancelCurrent(ctx, p.UserID); err != nil {
+		return err
+	}
+	if _, err := c.Store.RemoveAllCards(ctx, "USER", p.UserID, c.now()); err != nil {
 		return err
 	}
 	if err := c.Store.WriteErasureCompleted(ctx, p.UserID, p.RequestID, c.now()); err != nil {

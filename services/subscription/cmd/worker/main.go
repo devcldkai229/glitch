@@ -21,6 +21,7 @@ import (
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/erasure"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/lifecycle"
+	"github.com/devcldkai229/glitch/services/subscription/internal/application/payments"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -62,6 +63,7 @@ func main() {
 			_ = c.Run(ctx, erase.HandleMessage, 30*time.Second)
 		}()
 	}
+	pay := &payments.Handler{Subs: store, Store: store}
 	log.Printf("subscription worker starting (role=%s)", *role)
 	for {
 		busy := false
@@ -71,6 +73,12 @@ func main() {
 				log.Printf("worker: lifecycle: %v", err)
 			}
 			busy = busy || n > 0
+			// Renewals: open invoices are charged to the subscriber's default card.
+			if c, err := pay.AutoCharge(ctx, 50); err != nil && ctx.Err() == nil {
+				log.Printf("worker: auto-charge: %v", err)
+			} else if c > 0 {
+				log.Printf("worker: auto-charged %d invoice(s)", c)
+			}
 		}
 		if *role != "lifecycle" {
 			n, err := w.Reservations(ctx)
