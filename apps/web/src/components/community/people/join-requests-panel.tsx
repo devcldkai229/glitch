@@ -14,6 +14,7 @@ import { canManageMembersBit } from "@/lib/community/permissions";
 import { communityQueryKeys } from "@/lib/community/query-keys";
 import { useCommunityPeopleStore } from "@/stores/community-people-store";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { ListSkeleton } from "@/components/common/states";
 
 export function JoinRequestsPanel({ community }: { community: CommunityWorld }) {
   const { live, accessToken, can } = useLiveCommunityGate();
@@ -104,7 +105,7 @@ function LiveJoinRequests({
       {!allowed ? (
         <p className="mt-6 text-sm text-glitch-muted">Requires MANAGE_MEMBERS.</p>
       ) : q.isLoading ? (
-        <p className="mt-6 text-sm text-glitch-muted">Loading…</p>
+        <ListSkeleton rows={4} />
       ) : q.isError ? (
         <p className="mt-6 text-sm text-glitch-muted">
           {q.error instanceof Error ? q.error.message : "Failed to load."}

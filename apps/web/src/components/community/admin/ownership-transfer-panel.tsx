@@ -33,6 +33,7 @@ import { communityQueryKeys } from "@/lib/community/query-keys";
 import { useCommunityAdminStore } from "@/stores/community-admin-store";
 import { useCommunityPeopleStore } from "@/stores/community-people-store";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { ListSkeleton } from "@/components/common/states";
 
 export function OwnershipTransferPanel({
   community,
@@ -226,7 +227,7 @@ function LiveOwnership({
       </div>
 
       {pendingQ.isLoading || headerQ.isLoading ? (
-        <p className="text-sm text-glitch-muted">Loading…</p>
+        <ListSkeleton rows={4} />
       ) : pending ? (
         <div className="space-y-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-4">
           <div className="flex items-center gap-2">

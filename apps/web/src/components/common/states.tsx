@@ -121,3 +121,21 @@ export function CardsSkeleton({ count = 3 }: { count?: number }) {
     </div>
   );
 }
+
+/** Page-level loading placeholder (Suspense fallbacks): header + content blocks. */
+export function PageSkeleton() {
+  return (
+    <div className="mx-auto w-full max-w-4xl space-y-6 p-6" aria-busy="true" aria-label="Loading">
+      <div className="flex items-center gap-4">
+        <Skeleton className="size-11 rounded-2xl" />
+        <div className="flex-1 space-y-2">
+          <Skeleton className="h-5 w-48" />
+          <Skeleton className="h-3.5 w-72 opacity-60" />
+        </div>
+      </div>
+      <div className="space-y-3 rounded-2xl border border-glitch-border/60 p-5">
+        <ListSkeleton rows={4} />
+      </div>
+    </div>
+  );
+}

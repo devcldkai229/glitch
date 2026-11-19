@@ -1,21 +1,30 @@
 "use client";
 
+import { Users } from "lucide-react";
 import { use } from "react";
 
-import { CommunityPlansView } from "@/components/subscription/community-plans-view";
-import { useCommunityFromSlug } from "@/components/community/people/use-community-from-slug";
+import { EmptyState, ListSkeleton } from "@/components/common/states";
+import { LiveBillingView } from "@/components/subscription/live-billing-view";
+import { useShell } from "@/hooks/bff/use-shell";
 
-export default function CommunityMembershipPlansPage({
-  params,
-}: {
-  params: Promise<{ idOrSlug: string }>;
-}) {
+/** Community plan (owner manages; moderators see it read-only, Subscription decides). */
+export default function CommunityMembershipPlansPage({ params }: { params: Promise<{ idOrSlug: string }> }) {
   const { idOrSlug } = use(params);
-  const community = useCommunityFromSlug(idOrSlug);
-  if (!community) {
+  const shell = useShell();
+  const community = shell.data?.communities?.find((c) => c.slug === idOrSlug || c.id === idOrSlug);
+  if (shell.isPending) {
     return (
-      <p className="p-6 text-sm text-glitch-muted">Community not found.</p>
+      <div className="p-6">
+        <ListSkeleton rows={3} avatar={false} />
+      </div>
     );
   }
-  return <CommunityPlansView community={community} />;
+  if (!community) {
+    return <EmptyState icon={Users} title="Community not found" description="You may no longer be a member." />;
+  }
+  return (
+    <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6">
+      <LiveBillingView scope="COMMUNITY" communityId={community.id} title={`${community.name} plan`} />
+    </div>
+  );
 }

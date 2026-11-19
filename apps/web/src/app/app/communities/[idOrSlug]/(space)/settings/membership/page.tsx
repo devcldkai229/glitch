@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { MembershipClient } from "./membership-client";
+import { PageSkeleton } from "@/components/common/states";
 
 type Props = { params: Promise<{ idOrSlug: string }> };
 
@@ -18,7 +19,7 @@ async function Body({ params }: Props) {
 export default function CommunityMembershipPage({ params }: Props) {
   return (
     <Suspense
-      fallback={<div className="p-8 text-sm text-glitch-muted">Loading…</div>}
+      fallback={<PageSkeleton />}
     >
       <Body params={params} />
     </Suspense>

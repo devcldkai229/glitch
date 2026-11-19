@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 
 import { CommunityInvoiceDetailClient } from "./invoice-detail-client";
+import { PageSkeleton } from "@/components/common/states";
 
 type Props = { params: Promise<{ idOrSlug: string; invoiceId: string }> };
 
@@ -14,7 +15,7 @@ async function Body({ params }: Props) {
 export default function CommunityInvoiceDetailPage({ params }: Props) {
   return (
     <Suspense
-      fallback={<div className="p-8 text-sm text-glitch-muted">Loading…</div>}
+      fallback={<PageSkeleton />}
     >
       <Body params={params} />
     </Suspense>

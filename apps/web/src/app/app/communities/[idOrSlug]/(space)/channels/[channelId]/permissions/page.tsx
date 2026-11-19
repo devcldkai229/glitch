@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { PermissionsClient } from "./permissions-client";
+import { PageSkeleton } from "@/components/common/states";
 
 type Props = {
   params: Promise<{ idOrSlug: string; channelId: string }>;
@@ -19,7 +20,7 @@ async function Body({ params }: Props) {
 
 export default function ChannelPermissionsPage({ params }: Props) {
   return (
-    <Suspense fallback={<div className="p-8 text-sm text-glitch-muted">Loading…</div>}>
+    <Suspense fallback={<PageSkeleton />}>
       <Body params={params} />
     </Suspense>
   );

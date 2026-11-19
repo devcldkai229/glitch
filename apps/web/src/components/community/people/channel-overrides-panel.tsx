@@ -38,6 +38,7 @@ import { communityQueryKeys } from "@/lib/community/query-keys";
 import { cn } from "@/lib/utils";
 import { useCommunityPeopleStore } from "@/stores/community-people-store";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { ListSkeleton } from "@/components/common/states";
 
 const STATES: OverrideState[] = ["INHERIT", "ALLOW", "DENY"];
 
@@ -257,7 +258,7 @@ function LiveOverridesPanel({
       ) : null}
 
       {overridesQ.isLoading || rolesQ.isLoading ? (
-        <p className="mt-6 text-sm text-glitch-muted">Loading…</p>
+        <ListSkeleton rows={4} />
       ) : overridesQ.isError ? (
         <p className="mt-6 text-sm text-glitch-muted">
           {overridesQ.error instanceof Error

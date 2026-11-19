@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { BansClient } from "./bans-client";
+import { PageSkeleton } from "@/components/common/states";
 
 type Props = { params: Promise<{ idOrSlug: string }> };
 
@@ -17,7 +18,7 @@ async function Body({ params }: Props) {
 
 export default function BansPage({ params }: Props) {
   return (
-    <Suspense fallback={<div className="p-8 text-sm text-glitch-muted">Loading…</div>}>
+    <Suspense fallback={<PageSkeleton />}>
       <Body params={params} />
     </Suspense>
   );

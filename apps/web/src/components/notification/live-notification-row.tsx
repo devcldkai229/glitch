@@ -62,7 +62,7 @@ export function LiveNotificationRow({ n, compact = false, onNavigate }: { n: Liv
         n.read ? "hover:bg-glitch-surface-2/60" : "bg-glitch-accent/[0.06] hover:bg-glitch-accent/10",
       )}
     >
-      <span className="relative mt-0.5 shrink-0">
+      <span className="relative mt-0.5 flex size-fit shrink-0 self-start">
         <UserAvatar name={n.actor?.displayName ?? n.communityName ?? "GLITCH"} dicebearSeed={n.actor?.avatarSeed} size={compact ? "sm" : "md"} />
         <span aria-hidden className={cn("absolute -right-1 -bottom-1 grid size-4.5 place-items-center rounded-full ring-2 ring-glitch-surface", meta.tone)}>
           <Icon className="size-2.5" strokeWidth={3} />

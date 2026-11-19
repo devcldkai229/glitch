@@ -83,8 +83,10 @@ export function toLive(
 export type DayGroup = { label: string; items: LiveNotification[] };
 
 /** Today / Yesterday / This week / Earlier, newest first (input already sorted). */
-export function groupByDay(items: LiveNotification[], now: Date = new Date()): DayGroup[] {
-  const start = new Date(now);
+export function groupByDay(items: LiveNotification[], now?: Date): DayGroup[] {
+  // No clock read for an empty list: prerendered shells must stay deterministic.
+  if (items.length === 0) return [];
+  const start = new Date(now ?? Date.now());
   start.setHours(0, 0, 0, 0);
   const day = 86_400_000;
   const label = (iso: string) => {
