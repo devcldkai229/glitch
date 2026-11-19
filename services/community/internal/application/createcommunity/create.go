@@ -44,6 +44,9 @@ type Result struct {
 type Handler struct {
 	Users ports.UserResolver
 	Repo  ports.CommunityRepository
+	// Plans is Subscription #13 (community.owned_max for the owner,
+	// community.member_limit for the new community). nil = hard caps only.
+	Plans ports.Entitlements
 }
 
 // Handle resolves the actor then creates the community outside Identity network-in-TX (P10).
@@ -83,10 +86,31 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	if owned >= apperrors.MaxOwnedCommunities {
 		return Result{}, apperrors.ErrQuotaExceeded
 	}
+	communityID := uuid.Must(uuid.NewV7())
+	var memberLimit *int
+	if h.Plans != nil {
+		// Fail closed: an unknown plan never lets the create through.
+		e, err := h.Plans.Feature(ctx, "USER", userID, "community.owned_max")
+		if err != nil {
+			return Result{}, apperrors.ErrUnavailable
+		}
+		if !e.Allowed || (e.Limit != nil && int64(owned) >= *e.Limit) {
+			return Result{}, quota("community.owned_max", e)
+		}
+		m, err := h.Plans.Feature(ctx, "COMMUNITY", communityID, "community.member_limit")
+		if err != nil {
+			return Result{}, apperrors.ErrUnavailable
+		}
+		if m.Limit != nil {
+			n := int(*m.Limit)
+			memberLimit = &n
+		}
+	}
 
 	now := time.Now().UTC()
 	out, err := h.Repo.CreateCommunity(ctx, ports.CreateCommunityInput{
-		ID:              uuid.Must(uuid.NewV7()),
+		ID:              communityID,
+		MemberLimit:     memberLimit,
 		OwnerUserID:     userID,
 		Slug:            slug,
 		SlugNormalized:  slug,
@@ -128,4 +152,12 @@ func mapResolveErr(err error) error {
 	default:
 		return err
 	}
+}
+
+func quota(feature string, e ports.Entitlement) error {
+	var limit int64
+	if e.Limit != nil {
+		limit = *e.Limit
+	}
+	return &apperrors.QuotaError{Feature: feature, Limit: limit}
 }

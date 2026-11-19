@@ -411,7 +411,11 @@ func (r *CommunityRepo) CreateChannel(ctx context.Context, in ports.CreateChanne
 		WHERE community_id = $1 AND state <> 'DELETED'`, in.CommunityID).Scan(&count); err != nil {
 		return ports.ChannelDetail{}, err
 	}
-	if count >= apperrors.MaxChannelsPerCommunity {
+	limit := apperrors.MaxChannelsPerCommunity
+	if in.MaxChannels > 0 && in.MaxChannels < limit {
+		limit = in.MaxChannels
+	}
+	if count >= limit {
 		return ports.ChannelDetail{}, ErrQuotaExceeded
 	}
 

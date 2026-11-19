@@ -24,6 +24,13 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 }
 
 func writeAppError(w http.ResponseWriter, err error) {
+	var quota *apperrors.QuotaError
+	if errors.As(err, &quota) {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error": "QUOTA_EXCEEDED", "message": "plan limit reached", "feature": quota.Feature, "limit": quota.Limit,
+		})
+		return
+	}
 	switch {
 	case errors.Is(err, apperrors.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request")

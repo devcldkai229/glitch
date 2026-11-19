@@ -1,5 +1,6 @@
 // Command worker consumes Community's SQS queue (glitch-local-community):
-// the account erasure saga step (identity.user.deletion_started).
+// the account erasure saga step (identity.user.deletion_started) and plan
+// member limits (entitlement.changed).
 package main
 
 import (
@@ -7,12 +8,15 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/inbound/sqsconsumer"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/subscriptionclient"
 	"github.com/devcldkai229/glitch/services/community/internal/application/erasure"
+	"github.com/devcldkai229/glitch/services/community/internal/application/planlimits"
 )
 
 func main() {
@@ -39,9 +43,24 @@ func main() {
 	if err != nil {
 		log.Fatalf("sqs: %v", err)
 	}
-	erase := &erasure.Consumer{Repo: postgres.NewCommunityRepo(db), Pause: 50 * time.Millisecond}
+	repo := postgres.NewCommunityRepo(db)
+	erase := &erasure.Consumer{Repo: repo, Pause: 50 * time.Millisecond}
+	var limits *planlimits.Consumer
+	if u := os.Getenv("SUBSCRIPTION_INTERNAL_URL"); u != "" {
+		limits = &planlimits.Consumer{Store: repo, Plans: &subscriptionclient.Client{
+			BaseURL: strings.TrimRight(u, "/"), InternalKey: os.Getenv("SUBSCRIPTION_INTERNAL_API_KEY")}}
+	} else {
+		log.Printf("community worker: SUBSCRIPTION_INTERNAL_URL unset; member limits not synced")
+	}
+	// Each handler ignores event types that are not its own.
 	handle := func(ctx context.Context, body []byte) error {
-		return erase.HandleMessage(ctx, body)
+		if err := erase.HandleMessage(ctx, body); err != nil {
+			return err
+		}
+		if limits != nil {
+			return limits.HandleMessage(ctx, body)
+		}
+		return nil
 	}
 	log.Printf("community worker: consuming %s", q)
 	if err := c.Run(ctx, handle, 2*time.Minute); err != nil && ctx.Err() == nil {

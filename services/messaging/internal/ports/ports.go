@@ -596,3 +596,20 @@ type ErasureRepository interface {
 	PurgeBatch(ctx context.Context, in ErasureBatchInput) (ErasureBatchResult, error)
 	FailPurge(ctx context.Context, jobID uuid.UUID, owner string, maxAttempts int, code string) error
 }
+
+// Entitlement is one plan feature of a subscriber (Subscription #13).
+type Entitlement struct {
+	Allowed bool
+	Limit   *int64 // nil = unlimited
+}
+
+// ErrQuotaExceeded: Subscription refused a quota reservation.
+var ErrQuotaExceeded = errors.New("messaging: plan quota exceeded")
+
+// PlanQuota is Subscription's entitlements and metered quota (#13–#16).
+type PlanQuota interface {
+	Feature(ctx context.Context, subscriberType string, subscriberID uuid.UUID, feature string) (Entitlement, error)
+	Reserve(ctx context.Context, op uuid.UUID, subscriberType string, subscriberID uuid.UUID, feature string, units int64, lease time.Duration) error
+	Commit(ctx context.Context, op uuid.UUID, units int64) error
+	Release(ctx context.Context, op uuid.UUID) error
+}

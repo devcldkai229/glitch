@@ -30,3 +30,17 @@ var (
 	// ErrPinLimit: the channel already has the maximum number of pins.
 	ErrPinLimit = errors.New("pin limit reached")
 )
+
+// ErrQuotaExceeded is a plan limit (see QuotaError).
+var ErrQuotaExceeded = errors.New("quota exceeded")
+
+// QuotaError carries the plan feature and limit for an upgrade prompt.
+type QuotaError struct {
+	Feature string
+	Limit   int64
+}
+
+func (e *QuotaError) Error() string { return "quota exceeded: " + e.Feature }
+
+// Unwrap keeps errors.Is(err, ErrQuotaExceeded) working.
+func (e *QuotaError) Unwrap() error { return ErrQuotaExceeded }

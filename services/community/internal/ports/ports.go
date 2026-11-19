@@ -216,6 +216,8 @@ type ArchiveCategoryInput struct {
 
 // CreateChannelInput creates a live channel (#37).
 type CreateChannelInput struct {
+	// MaxChannels is the plan limit (community.channel_max); 0 = hard cap only.
+	MaxChannels     int
 	CommunityID     uuid.UUID
 	ChannelID       uuid.UUID
 	CategoryID      *uuid.UUID
@@ -951,4 +953,15 @@ type ErasureRepository interface {
 	OwnedActive(ctx context.Context, userID uuid.UUID) ([]OwnedCommunity, error)
 	// EraseUserStep runs one short transaction; done=true after the completion event.
 	EraseUserStep(ctx context.Context, userID, requestID uuid.UUID, now time.Time) (bool, error)
+}
+
+// Entitlement is one plan feature of a subscriber (Subscription #13).
+type Entitlement struct {
+	Allowed bool
+	Limit   *int64 // nil = unlimited
+}
+
+// Entitlements resolves plan limits; errors mean "unknown" (fail closed).
+type Entitlements interface {
+	Feature(ctx context.Context, subscriberType string, subscriberID uuid.UUID, feature string) (Entitlement, error)
 }
