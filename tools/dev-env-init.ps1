@@ -122,6 +122,13 @@ $sns = @{
   SNS_ACCESS_KEY_ID = "test"; SNS_SECRET_ACCESS_KEY = "test"
 }
 
+# Host port of the compose Postgres (POSTGRES_PORT may move it off 5432 when
+# another local Postgres owns that port).
+$pgPort = "5432"
+try {
+  $mapped = (docker port glitch-postgres 5432/tcp 2>$null | Select-Object -First 1)
+  if ($mapped -match ':(\d+)$') { $pgPort = $Matches[1] }
+} catch { }
 Write-Host "Updating local env files (values are never printed):"
 Set-DotEnv $identityEnvPath @{
   IDENTITY_INTERNAL_API_KEY = $keys.IDENTITY_INTERNAL_API_KEY; GRPC_PORT = "9081"
@@ -138,8 +145,8 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
   $v = @{}
   foreach ($k in $common.Keys) { $v[$k] = $common[$k] }
   if ($n -ne "realtime") {
-    $v["DATABASE_URL"] = "postgres://$($n)_app:glitch_local_dev@localhost:5432/glitch?search_path=$n"
-    $v["MIGRATION_DATABASE_URL"] = "postgres://$($n)_migrate:glitch_local_dev@localhost:5432/glitch?search_path=$n"
+    $v["DATABASE_URL"] = "postgres://$($n)_app:glitch_local_dev@127.0.0.1:$($pgPort)/glitch?sslmode=disable&search_path=$n"
+    $v["MIGRATION_DATABASE_URL"] = "postgres://$($n)_migrate:glitch_local_dev@127.0.0.1:$($pgPort)/glitch?sslmode=disable&search_path=$n"
   }
   switch ($n) {
     "community" { foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }; $v["GRPC_PORT"] = "9082"; $v.Remove("COMMUNITY_GRPC_ADDR") }
