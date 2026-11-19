@@ -8,6 +8,7 @@ import type { HomeDataset, HomeUser } from "@/data/home/types";
 import { getMe } from "@/lib/api/identity";
 import { dicebearPreviewUrl } from "@/lib/dicebear";
 import { isProfileLive } from "@/lib/profile/profile-client";
+import { sessionCredential } from "@/lib/bff/session-shape";
 
 /**
  * Overlay HomeDataset.user from Identity GET /me when profile mode is live.
@@ -15,7 +16,7 @@ import { isProfileLive } from "@/lib/profile/profile-client";
 export function useHomeUserLive(base: HomeDataset): HomeDataset {
   const live = isProfileLive();
   const { data: session, status } = useSession();
-  const accessToken = session?.accessToken;
+  const accessToken = sessionCredential(session);
 
   const q = useQuery({
     queryKey: ["identity", "me", "home"],

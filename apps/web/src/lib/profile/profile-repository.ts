@@ -1,6 +1,7 @@
 import type { ProfileDemoState } from "@/data/profile/types";
 import type { IdentityClient } from "@/lib/api/identity-client";
 import { IdentityApiError } from "@/lib/api/errors";
+import type { BlockListItemDto, CursorList, MeProfile, PreferencesDto, SessionItemDto } from "@/lib/api/identity-types";
 import {
   getBlockAvatarSeed,
   getFakeDeletionHistory,
@@ -40,27 +41,60 @@ function resolveToken(accessToken?: string | null): string {
   return accessToken;
 }
 
+type ProfileAggregate = {
+  me: MeProfile;
+  interests: { topic_keys: string[] } | null;
+  preferences: PreferencesDto | null;
+  blocks: CursorList<BlockListItemDto> | null;
+  sessions: CursorList<SessionItemDto> | null;
+  avatarUrl: string | null;
+};
+
+async function fetchProfileAggregate(): Promise<ProfileAggregate> {
+  const res = await fetch("/api/bff/profile", { headers: { Accept: "application/json" }, cache: "no-store" });
+  if (!res.ok) {
+    let code = "http_error";
+    let message = "Profile unavailable";
+    try {
+      const b = (await res.json()) as { error?: string; message?: string };
+      code = b.error ?? code;
+      message = b.message ?? message;
+    } catch {
+      /* non-JSON */
+    }
+    throw new IdentityApiError(res.status, code, message);
+  }
+  return (await res.json()) as ProfileAggregate;
+}
+
 export async function loadProfileSnapshot(
   accessToken?: string | null,
 ): Promise<ProfileDemoState> {
   const c = client();
   const t = resolveToken(accessToken);
-  const [me, interests, prefs, blocks, sessions] = await Promise.all([
-    c.getMe(t),
-    c.getInterests(t),
-    c.getPreferences(t),
-    c.listBlocks(t),
-    c.listSessions(t),
-  ]);
-
+  let me: Awaited<ReturnType<typeof c.getMe>>;
+  let interests: Awaited<ReturnType<typeof c.getInterests>>;
+  let prefs: Awaited<ReturnType<typeof c.getPreferences>>;
+  let blocks: Awaited<ReturnType<typeof c.listBlocks>>;
+  let sessions: Awaited<ReturnType<typeof c.listSessions>>;
   let signedAvatarUrl: string | null = null;
-  if (isProfileLive() && me.avatar_kind === "OBJECT" && me.avatar_object_key) {
-    try {
-      const access = await c.avatarAccess(t);
-      signedAvatarUrl = access.url;
-    } catch {
-      signedAvatarUrl = null;
-    }
+  if (isProfileLive()) {
+    // One BFF request (GET /api/bff/profile) instead of six browser calls.
+    const snap = await fetchProfileAggregate();
+    me = snap.me;
+    interests = snap.interests ?? { topic_keys: [] };
+    prefs = snap.preferences ?? (await c.getPreferences(t));
+    blocks = snap.blocks ?? { items: [] };
+    sessions = snap.sessions ?? { items: [] };
+    signedAvatarUrl = snap.avatarUrl;
+  } else {
+    [me, interests, prefs, blocks, sessions] = await Promise.all([
+      c.getMe(t),
+      c.getInterests(t),
+      c.getPreferences(t),
+      c.listBlocks(t),
+      c.listSessions(t),
+    ]);
   }
 
   let deletionHistory: ProfileDemoState["deletionHistory"] = [];

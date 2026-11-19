@@ -1,6 +1,7 @@
 "use client";
 
 import { useSession } from "next-auth/react";
+import { sessionCredential } from "@/lib/bff/session-shape";
 
 /**
  * Cognito access token from NextAuth session for Community Traefik calls.
@@ -12,7 +13,7 @@ export function useCommunityAccessToken(): {
 } {
   const { data, status } = useSession();
   return {
-    accessToken: data?.accessToken,
+    accessToken: sessionCredential(data),
     status,
   };
 }

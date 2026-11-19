@@ -25,8 +25,12 @@ async function fetchMembers(
   return res.json() as Promise<WorkspaceMembersResponse>;
 }
 
+/**
+ * BFF members page (with profiles). Distinct from communityQueryKeys.members,
+ * which caches the raw Community list: the two shapes must never share a key.
+ */
 export function workspaceMembersQueryKey(idOrSlug: string) {
-  return ["community", "members", idOrSlug] as const;
+  return ["community", "members-bff", idOrSlug] as const;
 }
 
 export function useWorkspaceMembers(idOrSlug: string, enabled: boolean) {

@@ -11,6 +11,7 @@ import { ProfilePreviewBanner } from "@/components/profile/profile-preview-banne
 import { getHomeDataset } from "@/data/home/home-fixtures";
 import { isProfileLive } from "@/lib/profile/profile-client";
 import { useProfileDemoStore } from "@/stores/profile-demo-store";
+import { sessionCredential } from "@/lib/bff/session-shape";
 
 type ProfileShellProps = {
   title: string;
@@ -30,27 +31,30 @@ export function ProfileShell({ title, children }: ProfileShellProps) {
   const status = useProfileDemoStore((s) => s.hydrateStatus);
   const error = useProfileDemoStore((s) => s.hydrateError);
   const live = isProfileLive();
+  const credential = sessionCredential(session);
 
   useEffect(() => {
     if (live) {
       if (authStatus === "loading") return;
-      if (authStatus !== "authenticated" || !session?.accessToken) {
+      if (authStatus !== "authenticated" || !credential) {
         router.replace(
           `/login?callbackUrl=${encodeURIComponent("/app/profile")}`,
         );
         return;
       }
-      setAccessToken(session.accessToken);
+      setAccessToken(credential);
     } else {
       setAccessToken(null);
     }
-    if (status === "idle" || status === "error") {
+    // Only the first load is automatic; after an error the user retries
+    // (re-running on "error" looped against a failing Identity).
+    if (status === "idle") {
       void hydrate();
     }
   }, [
     live,
     authStatus,
-    session?.accessToken,
+    credential,
     setAccessToken,
     status,
     hydrate,

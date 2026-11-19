@@ -30,8 +30,10 @@ async function unwrap<T>(fn: () => Promise<{ data: T }>): Promise<T> {
   }
 }
 
-function authHeaders(accessToken: string) {
-  return { Authorization: `Bearer ${accessToken}` };
+/** The BFF gateway attaches the token server-side; nothing to send from the browser. */
+function authHeaders(accessToken: string): Record<string, string> {
+  void accessToken; // kept for the IdentityClient signature
+  return {};
 }
 
 export async function registerAccount(email: string, password: string) {

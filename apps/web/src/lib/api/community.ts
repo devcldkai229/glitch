@@ -70,9 +70,14 @@ async function unwrapEmpty(fn: () => Promise<unknown>): Promise<void> {
   }
 }
 
+/**
+ * Calls go through the same-origin BFF gateway, which attaches the session's
+ * access token server-side; the browser sends no Authorization header.
+ * `accessToken` is kept in the signatures for the CommunityClient interface.
+ */
 function authHeaders(accessToken: string, extra?: Record<string, string>) {
-  if (!accessToken) return { ...extra };
-  return { Authorization: `Bearer ${accessToken}`, ...extra };
+  void accessToken; // kept for the CommunityClient signature
+  return { ...extra };
 }
 
 function cid(id: string) {

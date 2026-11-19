@@ -1,57 +1,22 @@
 import { withAuth } from "next-auth/middleware";
 
 /**
- * TEMP (Membership / Messaging / Notification fixture QA): allow unauthenticated
- * access to local preview routes. Remove before production auth hardening.
+ * Every /app/* page and onboarding needs a session. The fixture-preview
+ * bypass (membership, notifications, community space) is gone now that those
+ * screens read real data through the BFF; public design previews stay under
+ * /ui-preview/*, outside this matcher.
  */
-function isLocalFixturePreviewBypass(pathname: string): boolean {
-  if (
-    pathname === "/app/membership" ||
-    pathname.startsWith("/app/membership/")
-  ) {
-    return true;
-  }
-  if (
-    pathname === "/app/notifications" ||
-    pathname.startsWith("/app/notifications/")
-  ) {
-    // Includes /app/notifications/settings
-    return true;
-  }
-  if (
-    pathname === "/app/profile/settings/membership" ||
-    pathname.startsWith("/app/profile/settings/membership/") ||
-    pathname === "/app/profile/settings/notifications" ||
-    pathname.startsWith("/app/profile/settings/notifications/")
-  ) {
-    return true;
-  }
-  if (
-    /^\/app\/communities\/[^/]+\/settings\/membership(\/|$)/.test(pathname)
-  ) {
-    return true;
-  }
-  // Channel viewport + community space shell (fixture messaging UI).
-  return /^\/app\/communities\/[^/]+(\/|$)/.test(pathname);
-}
-
 export default withAuth({
   pages: {
     signIn: "/login",
   },
   callbacks: {
-    authorized: ({ token, req }) => {
-      if (isLocalFixturePreviewBypass(req.nextUrl.pathname)) {
-        return true;
-      }
-      return !!token;
-    },
+    authorized: ({ token }) => !!token,
   },
 });
 
 export const config = {
-  // Protect onboarding + authenticated app shell. Never match static assets.
-  // /ui-preview/* is intentionally outside this matcher (public DEV previews).
+  // Never match static assets or API routes (BFF handlers answer 401 themselves).
   matcher: [
     "/onboarding",
     "/onboarding/complete",
