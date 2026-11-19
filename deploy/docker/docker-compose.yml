@@ -190,6 +190,8 @@ services:
       PERSISTENCE: "1"
       AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-ap-southeast-1}
       DOCKER_HOST: unix:///var/run/docker.sock
+      # ready.d bootstrap creates topic/queues/DLQs/buckets (0 = Terraform owns them).
+      GLITCH_LOCAL_BOOTSTRAP: ${GLITCH_LOCAL_BOOTSTRAP:-1}
     ports:
       - "127.0.0.1:${LOCALSTACK_PORT:-4566}:4566"
     volumes:

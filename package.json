@@ -13,12 +13,17 @@
     "services:run": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/run-all.ps1",
     "services:run:visible": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/run-all.ps1 -Visible",
     "services:logs": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/tail-logs.ps1",
-    "services:restart": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/restart-all.ps1"
+    "services:restart": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/restart-all.ps1",
+    "services:env": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/dev-env-init.ps1"
   },
   "devDependencies": {
     "nx": "21.2.3"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["nx", "sharp", "unrs-resolver"]
+    "onlyBuiltDependencies": [
+      "nx",
+      "sharp",
+      "unrs-resolver"
+    ]
   }
 }

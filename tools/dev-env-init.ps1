@@ -1,0 +1,183 @@
+<#
+.SYNOPSIS
+  Creates/updates the local .env files every service needs to run together
+  (Windows PowerShell 5.1). Run it yourself: it reads secrets, and agents
+  must not.
+
+.DESCRIPTION
+  - Reads services/identity/.env for the Cognito pool (COGNITO_ISSUER or
+    COGNITO_REGION + COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID) and the Identity
+    internal key (generated and added to identity/.env when missing).
+  - For community, messaging, notification, realtime, subscription: copies
+    .env.example to .env when missing, then sets DB URLs (local Compose
+    passwords), Cognito, internal keys (one per caller class, reused when
+    already present, generated otherwise), Redis, cache cluster, gRPC,
+    LocalStack SNS/SQS.
+  - Updates apps/web/.env.local with the BFF upstream URLs, the Identity
+    internal key, live data sources and the cache cluster.
+  Prints only key NAMES it changed, never values. Idempotent.
+
+.EXAMPLE
+  pnpm services:env
+#>
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+
+function Read-DotEnv([string]$Path) {
+  $map = @{}
+  if (-not (Test-Path -LiteralPath $Path)) { return $map }
+  foreach ($raw in Get-Content -LiteralPath $Path) {
+    $line = $raw.Trim()
+    if ($line -eq "" -or $line.StartsWith("#")) { continue }
+    $eq = $line.IndexOf("=")
+    if ($eq -lt 1) { continue }
+    $map[$line.Substring(0, $eq).Trim()] = $line.Substring($eq + 1).Trim().Trim('"').Trim("'")
+  }
+  return $map
+}
+
+function Test-Placeholder([string]$Value) {
+  return [string]::IsNullOrWhiteSpace($Value) -or $Value.Contains("<")
+}
+
+function Set-DotEnv([string]$Path, [hashtable]$Values, [string]$Label) {
+  $lines = @()
+  if (Test-Path -LiteralPath $Path) { $lines = @(Get-Content -LiteralPath $Path) }
+  $changed = @()
+  foreach ($key in $Values.Keys) {
+    $val = $Values[$key]
+    $idx = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+      if ($lines[$i] -match "^\s*#?\s*$([regex]::Escape($key))\s*=") { $idx = $i; break }
+    }
+    $new = "$key=$val"
+    if ($idx -ge 0) {
+      if ($lines[$idx] -ne $new) { $lines[$idx] = $new; $changed += $key }
+    } else {
+      $lines += $new; $changed += $key
+    }
+  }
+  Set-Content -LiteralPath $Path -Value $lines -Encoding ascii
+  if ($changed.Count -gt 0) { Write-Host "  $Label : set $($changed -join ', ')" }
+}
+
+function New-InternalKey {
+  $bytes = New-Object byte[] 32
+  [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+  return -join ($bytes | ForEach-Object { $_.ToString("x2") })
+}
+
+function Get-Or-NewKey([string]$Name, [hashtable[]]$Sources) {
+  foreach ($s in $Sources) {
+    if ($s.ContainsKey($Name) -and -not (Test-Placeholder $s[$Name]) -and $s[$Name].Length -ge 32) { return $s[$Name] }
+  }
+  return New-InternalKey
+}
+
+$svcDir = { param($n) Join-Path $root "services\$n" }
+$identityEnvPath = Join-Path (& $svcDir "identity") ".env"
+if (-not (Test-Path -LiteralPath $identityEnvPath)) {
+  throw "services/identity/.env is missing: create it from .env.example with your Cognito pool first."
+}
+$idEnv = Read-DotEnv $identityEnvPath
+
+$issuer = $idEnv["COGNITO_ISSUER"]
+if (Test-Placeholder $issuer) {
+  if ((Test-Placeholder $idEnv["COGNITO_REGION"]) -or (Test-Placeholder $idEnv["COGNITO_USER_POOL_ID"])) {
+    throw "identity/.env needs COGNITO_ISSUER or COGNITO_REGION + COGNITO_USER_POOL_ID."
+  }
+  $issuer = "https://cognito-idp.$($idEnv["COGNITO_REGION"]).amazonaws.com/$($idEnv["COGNITO_USER_POOL_ID"])"
+}
+$clientId = $idEnv["COGNITO_CLIENT_ID"]
+if (Test-Placeholder $clientId) { throw "identity/.env needs COGNITO_CLIENT_ID." }
+$jwks = "$issuer/.well-known/jwks.json"
+
+$existing = @{}
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription")) {
+  $existing[$n] = Read-DotEnv (Join-Path (& $svcDir $n) ".env")
+}
+$all = @($idEnv) + @($existing.Values)
+$keys = @{
+  IDENTITY_INTERNAL_API_KEY       = Get-Or-NewKey "IDENTITY_INTERNAL_API_KEY" @($idEnv)
+  COMMUNITY_INTERNAL_API_KEY      = Get-Or-NewKey "COMMUNITY_INTERNAL_API_KEY" $all
+  MESSAGING_INTERNAL_API_KEY      = Get-Or-NewKey "MESSAGING_INTERNAL_API_KEY" @($existing["messaging"])
+  MESSAGING_CONTENT_DELETION_KEY  = Get-Or-NewKey "MESSAGING_CONTENT_DELETION_KEY" @($existing["messaging"])
+  MESSAGING_RETENTION_KEY         = Get-Or-NewKey "MESSAGING_RETENTION_KEY" @($existing["messaging"])
+  SUBSCRIPTION_INTERNAL_API_KEY   = Get-Or-NewKey "SUBSCRIPTION_INTERNAL_API_KEY" @($existing["subscription"])
+  SUBSCRIPTION_QUOTA_KEY          = Get-Or-NewKey "SUBSCRIPTION_QUOTA_KEY" @($existing["subscription"])
+}
+
+$cache = "127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003,127.0.0.1:7004,127.0.0.1:7005,127.0.0.1:7006"
+$common = @{
+  COGNITO_ISSUER = $issuer; COGNITO_CLIENT_ID = $clientId; JWKS_URL = $jwks
+  IDENTITY_INTERNAL_URL = "http://127.0.0.1:8081"; COMMUNITY_INTERNAL_URL = "http://127.0.0.1:8082"
+  IDENTITY_INTERNAL_API_KEY = $keys.IDENTITY_INTERNAL_API_KEY; COMMUNITY_INTERNAL_API_KEY = $keys.COMMUNITY_INTERNAL_API_KEY
+  REDIS_URL = "redis://127.0.0.1:6379"
+  CACHE_REDIS_ADDRS = $cache; CACHE_REDIS_HOST_REMAP = "1"
+  IDENTITY_GRPC_ADDR = "127.0.0.1:9081"; COMMUNITY_GRPC_ADDR = "127.0.0.1:9082"
+}
+$sns = @{
+  SNS_ENDPOINT = "http://127.0.0.1:4566"; SNS_REGION = "ap-southeast-1"
+  SNS_TOPIC_ARN = "arn:aws:sns:ap-southeast-1:000000000000:glitch-local-domain-events"
+  SNS_ACCESS_KEY_ID = "test"; SNS_SECRET_ACCESS_KEY = "test"
+}
+
+Write-Host "Updating local env files (values are never printed):"
+Set-DotEnv $identityEnvPath @{
+  IDENTITY_INTERNAL_API_KEY = $keys.IDENTITY_INTERNAL_API_KEY; GRPC_PORT = "9081"
+  CACHE_REDIS_ADDRS = $cache; CACHE_REDIS_HOST_REMAP = "1"
+} "identity"
+
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription")) {
+  $dir = & $svcDir $n
+  $envPath = Join-Path $dir ".env"
+  if (-not (Test-Path -LiteralPath $envPath)) {
+    Copy-Item -LiteralPath (Join-Path $dir ".env.example") -Destination $envPath
+    Write-Host "  $n : created .env from .env.example"
+  }
+  $v = @{}
+  foreach ($k in $common.Keys) { $v[$k] = $common[$k] }
+  if ($n -ne "realtime") {
+    $v["DATABASE_URL"] = "postgres://$($n)_app:glitch_local_dev@localhost:5432/glitch?search_path=$n"
+    $v["MIGRATION_DATABASE_URL"] = "postgres://$($n)_migrate:glitch_local_dev@localhost:5432/glitch?search_path=$n"
+  }
+  switch ($n) {
+    "community" { foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }; $v["GRPC_PORT"] = "9082"; $v.Remove("COMMUNITY_GRPC_ADDR") }
+    "messaging" {
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+      foreach ($k in @("MESSAGING_INTERNAL_API_KEY", "MESSAGING_CONTENT_DELETION_KEY", "MESSAGING_RETENTION_KEY")) { $v[$k] = $keys[$k] }
+    }
+    "subscription" {
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+      foreach ($k in @("SUBSCRIPTION_INTERNAL_API_KEY", "SUBSCRIPTION_QUOTA_KEY")) { $v[$k] = $keys[$k] }
+    }
+    "notification" {
+      $v["SQS_ENDPOINT"] = "http://127.0.0.1:4566"; $v["SQS_REGION"] = "ap-southeast-1"
+      $v["SQS_QUEUE_URL"] = "http://127.0.0.1:4566/000000000000/glitch-local-notification"
+      $v["SQS_ACCESS_KEY_ID"] = "test"; $v["SQS_SECRET_ACCESS_KEY"] = "test"
+    }
+    "realtime" {
+      $v["WS_PUBLIC_URL"] = "ws://127.0.0.1:8084/ws"; $v["WS_ALLOWED_ORIGINS"] = "localhost:3000"
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP")) { $v.Remove($k) }
+    }
+  }
+  Set-DotEnv $envPath $v $n
+}
+
+$webEnv = Join-Path $root "apps\web\.env.local"
+if (-not (Test-Path -LiteralPath $webEnv)) {
+  Copy-Item -LiteralPath (Join-Path $root "apps\web\.env.example") -Destination $webEnv
+  Write-Host "  web : created .env.local from .env.example (set NEXTAUTH_SECRET yourself)"
+}
+Set-DotEnv $webEnv @{
+  IDENTITY_INTERNAL_URL = "http://127.0.0.1:8081"; COMMUNITY_INTERNAL_URL = "http://127.0.0.1:8082"
+  MESSAGING_INTERNAL_URL = "http://127.0.0.1:8083"; REALTIME_INTERNAL_URL = "http://127.0.0.1:8084"
+  NOTIFICATION_INTERNAL_URL = "http://127.0.0.1:8085"; SUBSCRIPTION_INTERNAL_URL = "http://127.0.0.1:8086"
+  NEXT_PUBLIC_REALTIME_WS_URL = "ws://127.0.0.1:8084/ws"
+  IDENTITY_INTERNAL_KEY = $keys.IDENTITY_INTERNAL_API_KEY
+  NEXT_PUBLIC_COMMUNITY_DATA_SOURCE = "live"; NEXT_PUBLIC_MESSAGING_DATA_SOURCE = "live"
+  NEXT_PUBLIC_IDENTITY_PROFILE_MODE = "live"
+  CACHE_REDIS_ADDRS = $cache; CACHE_REDIS_HOST_REMAP = "1"
+  COGNITO_ISSUER = $issuer; COGNITO_CLIENT_ID = $clientId
+} "web"
+Write-Host "Done. Next: pnpm services:migrate ; pnpm services:run ; pnpm --filter web dev"
