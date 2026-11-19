@@ -29,6 +29,8 @@ var ErrInvalidConfig = errors.New("snspub: invalid config")
 var durableEvents = map[string]bool{
 	"entitlement.changed":  true,
 	"subscription.changed": true,
+	// Account erasure saga answer to Identity.
+	"subscription.user_erasure_completed": true,
 }
 
 // Durable reports whether an event type is published to SNS.

@@ -91,7 +91,7 @@ type Target struct {
 // fan out on rt:ch, where every member would see who was mentioned.
 func RedisChannelFor(t Target) (string, bool) {
 	switch t.EventType {
-	case "notification.created", "notification.read":
+	case "notification.created", "notification.read", "notification.user_erasure_completed":
 		return userChannel(t.UserID)
 	}
 	return "", false

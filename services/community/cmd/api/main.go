@@ -59,6 +59,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/listroles"
 	"github.com/devcldkai229/glitch/services/community/internal/application/movechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/mypermissions"
+	"github.com/devcldkai229/glitch/services/community/internal/application/ownedcommunities"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchcategory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchmember"
@@ -180,6 +181,7 @@ func main() {
 		InternalRoleMembers:         &internalauthz.RoleMembersHandler{Repo: repo},
 		InternalChannel:             &internalchannel.Handler{Repo: repo},
 		InternalMemberships:         &internalmemberships.Handler{Repo: repo},
+		InternalOwnedCommunities:    &ownedcommunities.Handler{Repo: repo},
 		Create:                      &createcommunity.Handler{Users: users, Repo: readRepo}, // adds the id to the Bloom filter
 		SlugAvailability:            &slugavailability.Handler{Users: users, Repo: repo},
 		Discover:                    &discovercommunities.Handler{Users: users, Repo: repo},

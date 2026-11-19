@@ -17,7 +17,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/inbound/sqsconsumer"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/subscription/internal/application/erasure"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/lifecycle"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -46,6 +48,20 @@ func main() {
 	}
 	store := postgres.NewStore(pool)
 	w := &lifecycle.Worker{Store: store, Usage: store, Batch: 100}
+	if q := os.Getenv("SQS_QUEUE_URL"); q != "" && *role == "all" {
+		c, err := sqsconsumer.New(sqsconsumer.Config{
+			Endpoint: os.Getenv("SQS_ENDPOINT"), Region: os.Getenv("SQS_REGION"), QueueURL: q,
+			AccessKeyID: os.Getenv("SQS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("SQS_SECRET_ACCESS_KEY"),
+		})
+		if err != nil {
+			log.Fatalf("sqs: %v", err)
+		}
+		erase := &erasure.Consumer{Store: store}
+		go func() {
+			log.Printf("subscription worker: consuming %s", q)
+			_ = c.Run(ctx, erase.HandleMessage, 30*time.Second)
+		}()
+	}
 	log.Printf("subscription worker starting (role=%s)", *role)
 	for {
 		busy := false

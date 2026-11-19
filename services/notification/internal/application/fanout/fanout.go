@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/notification/internal/domain/notification"
@@ -86,6 +87,8 @@ func (h *Handler) Handle(ctx context.Context, env Envelope) (Result, error) {
 		return h.removed(ctx, env)
 	case "community.ownership_transferred":
 		return h.system(ctx, env, "from_user_id", "community")
+	case "identity.user.deletion_started":
+		return h.erase(ctx, env)
 	}
 	return Result{Skipped: true}, nil
 }
@@ -326,4 +329,31 @@ func (h *Handler) removed(ctx context.Context, env Envelope) (Result, error) {
 	res, err := h.system(ctx, env, "user_id", "community")
 	res.Updated = n
 	return res, err
+}
+
+// erase runs Notification's step of the account erasure saga (batched,
+// idempotent: a replay finds nothing left and answers again).
+func (h *Handler) erase(ctx context.Context, env Envelope) (Result, error) {
+	var p struct {
+		UserID    string   `json:"user_id"`
+		RequestID string   `json:"request_id"`
+		Services  []string `json:"services"`
+	}
+	if err := json.Unmarshal(env.Payload, &p); err != nil {
+		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
+	}
+	user, request := optID(p.UserID), optID(p.RequestID)
+	if user == nil || request == nil {
+		return Result{}, fmt.Errorf("%w: erasure ids", ErrPoison)
+	}
+	if len(p.Services) > 0 && !slices.Contains(p.Services, "notification") {
+		return Result{Skipped: true}, nil
+	}
+	for i := 0; i < 1000; i++ {
+		done, err := h.Store.EraseUserStep(ctx, *user, *request, h.now())
+		if err != nil || done {
+			return Result{}, err
+		}
+	}
+	return Result{}, fmt.Errorf("fanout: erasure of %s not finished", *request)
 }

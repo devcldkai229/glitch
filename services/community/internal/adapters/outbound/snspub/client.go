@@ -37,6 +37,8 @@ var durableEvents = map[string]bool{
 	"community.ownership_transferred": true,
 	"community.archived":              true,
 	"community.deleting":              true,
+	// Account erasure saga answer to Identity.
+	"community.user_erasure_completed": true,
 }
 
 // Durable reports whether an event type is published to SNS.

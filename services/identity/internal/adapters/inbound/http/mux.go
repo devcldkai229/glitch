@@ -4,11 +4,13 @@ import (
 	"net/http"
 
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/canceldeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/checkblocks"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/createblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getpreferences"
@@ -56,6 +58,8 @@ type Deps struct {
 	Unblock            *unblock.Handler
 	ListSessions       *listsessions.Handler
 	RequestDeletion    *requestdeletion.Handler
+	GetDeletion        *getdeletion.Handler
+	CancelDeletion     *canceldeletion.Handler
 	ResolveBatch       *resolvebatch.Handler
 	CheckBlocks        *checkblocks.Handler
 	ResolveByOIDC      *resolvebyoidc.Handler
@@ -101,6 +105,8 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("DELETE /me/blocks/{userId}", authMW(http.HandlerFunc(handleDeleteBlock(deps.Unblock))))
 	mux.Handle("GET /me/sessions", authMW(http.HandlerFunc(handleListSessions(deps.ListSessions))))
 	mux.Handle("POST /me/deletion-requests", authMW(http.HandlerFunc(handlePostDeletionRequest(deps.RequestDeletion))))
+	mux.Handle("GET /me/deletion-request", authMW(http.HandlerFunc(handleGetDeletionRequest(deps.GetDeletion))))
+	mux.Handle("DELETE /me/deletion-request", authMW(http.HandlerFunc(handleCancelDeletionRequest(deps.CancelDeletion))))
 	mux.Handle("GET /users/handle-availability", authMW(http.HandlerFunc(handleHandleAvailability(deps.HandleAvailability))))
 	mux.Handle("GET /users/by-handle/{handle}", authMW(http.HandlerFunc(handleGetByHandle(deps.GetProfile))))
 	mux.Handle("GET /users/{id}", authMW(http.HandlerFunc(handleGetByID(deps.GetProfile))))

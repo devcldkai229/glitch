@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getuserstatus"
@@ -90,6 +91,30 @@ func (m *memDeletions) CreateOrGet(_ context.Context, req accountdeletion.Reques
 		m.outbox = append(m.outbox, *event)
 	}
 	return req, true, nil
+}
+
+func (m *memDeletions) Cancel(_ context.Context, userID uuid.UUID, now time.Time) (accountdeletion.Request, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.open[userID]
+	if !ok {
+		return accountdeletion.Request{}, postgres.ErrNotFound
+	}
+	if !accountdeletion.CanTransition(r.State, accountdeletion.StateCancelled) {
+		return accountdeletion.Request{}, postgres.ErrDeletionNotCancellable
+	}
+	r.State = accountdeletion.StateCancelled
+	r.UpdatedAt = now
+	r.Version++
+	delete(m.open, userID)
+	m.byKey[delKey(userID, r.IdempotencyKey)] = r
+	if m.profiles != nil {
+		if p, err := m.profiles.FindByID(context.Background(), userID); err == nil {
+			p.Status = userprofile.UserStatusActive
+			_ = m.profiles.Update(context.Background(), p)
+		}
+	}
+	return r, nil
 }
 
 func TestCanTransition(t *testing.T) {

@@ -132,7 +132,25 @@ type AccountDeletionRequest struct {
 	CreatedAt      time.Time  `gorm:"column:created_at"`
 	UpdatedAt      time.Time  `gorm:"column:updated_at"`
 	Version        int64      `gorm:"column:version"`
+	LeaseOwner     *string    `gorm:"column:lease_owner"`
+	LeaseUntil     *time.Time `gorm:"column:lease_until"`
+	Attempts       int        `gorm:"column:attempts"`
+	StartedAt      *time.Time `gorm:"column:started_at"`
+	LastEmittedAt  *time.Time `gorm:"column:last_emitted_at"`
+	CancelledAt    *time.Time `gorm:"column:cancelled_at"`
 }
+
+// AccountDeletionStep maps identity.account_deletion_steps (one row per
+// service that must confirm erasure).
+type AccountDeletionStep struct {
+	RequestID   uuid.UUID  `gorm:"column:request_id;type:uuid;primaryKey"`
+	Service     string     `gorm:"column:service;primaryKey"`
+	Status      string     `gorm:"column:status"`
+	CompletedAt *time.Time `gorm:"column:completed_at"`
+	UpdatedAt   time.Time  `gorm:"column:updated_at"`
+}
+
+func (AccountDeletionStep) TableName() string { return "identity.account_deletion_steps" }
 
 func (AccountDeletionRequest) TableName() string { return "identity.account_deletion_requests" }
 

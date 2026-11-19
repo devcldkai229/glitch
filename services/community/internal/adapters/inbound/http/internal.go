@@ -8,6 +8,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/internalauthz"
 	"github.com/devcldkai229/glitch/services/community/internal/application/internalchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/internalmemberships"
+	"github.com/devcldkai229/glitch/services/community/internal/application/ownedcommunities"
 	"github.com/google/uuid"
 )
 
@@ -190,4 +191,24 @@ func formatTimePtr(t *time.Time) any {
 		return nil
 	}
 	return t.UTC().Format(time.RFC3339Nano)
+}
+
+func handleInternalOwnedCommunities(h *ownedcommunities.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		userID, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "id must be a UUID")
+			return
+		}
+		items, err := h.Handle(r.Context(), userID)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
 }

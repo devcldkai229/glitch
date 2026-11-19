@@ -18,7 +18,17 @@ var (
 	ErrInvalidInput = errors.New("requestdeletion: invalid input")
 	ErrConflict     = errors.New("requestdeletion: open request exists")
 	ErrIneligible   = errors.New("requestdeletion: account not eligible")
+	// ErrUnavailable: Community could not confirm ownership (fail closed).
+	ErrUnavailable = errors.New("requestdeletion: ownership check unavailable")
 )
+
+// OwnsCommunitiesError lists communities the user must transfer or archive
+// before the account can be deleted.
+type OwnsCommunitiesError struct {
+	Communities []ports.OwnedCommunity
+}
+
+func (e *OwnsCommunitiesError) Error() string { return "requestdeletion: user still owns communities" }
 
 // Input schedules account deletion for the authenticated principal.
 type Input struct {
@@ -37,6 +47,8 @@ type Result struct {
 type Handler struct {
 	Profiles  ports.ProfileRepository
 	Deletions ports.DeletionRequestRepository
+	// Ownership is Community #61; nil skips the guard (tests, no Community).
+	Ownership ports.CommunityOwnership
 	GraceDays int
 	Now       func() time.Time
 }
@@ -85,6 +97,16 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 			}
 		}
 		return Result{}, ErrIneligible
+	}
+
+	if h.Ownership != nil {
+		owned, err := h.Ownership.OwnedCommunities(ctx, profile.ID)
+		if err != nil {
+			return Result{}, ErrUnavailable
+		}
+		if len(owned) > 0 {
+			return Result{}, &OwnsCommunitiesError{Communities: owned}
+		}
 	}
 
 	now := h.now()

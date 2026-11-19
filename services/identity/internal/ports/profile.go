@@ -113,6 +113,22 @@ type DeletionRequestRepository interface {
 	CreateOrGet(ctx context.Context, req accountdeletion.Request, event *DeletionRequestedPayload) (out accountdeletion.Request, created bool, err error)
 	FindByUserAndKey(ctx context.Context, userID, idempotencyKey uuid.UUID) (accountdeletion.Request, error)
 	FindOpenByUser(ctx context.Context, userID uuid.UUID) (accountdeletion.Request, error)
+	// Cancel withdraws the open request during its grace period and restores
+	// the profile to ACTIVE (+ outbox) in one TX.
+	Cancel(ctx context.Context, userID uuid.UUID, now time.Time) (accountdeletion.Request, error)
+}
+
+// OwnedCommunity is a community the user still owns (Community #61).
+type OwnedCommunity struct {
+	ID   uuid.UUID `json:"id"`
+	Slug string    `json:"slug"`
+	Name string    `json:"name"`
+}
+
+// CommunityOwnership asks Community (the authority) which communities a
+// user owns; a deletion request is refused while the list is not empty.
+type CommunityOwnership interface {
+	OwnedCommunities(ctx context.Context, userID uuid.UUID) ([]OwnedCommunity, error)
 }
 
 // ObjectStore issues LocalStack-only presigned URLs and verifies uploaded objects.

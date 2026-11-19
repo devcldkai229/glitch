@@ -2,9 +2,11 @@ package cachedrepo
 
 import (
 	"context"
+	"time"
 
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/accountdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/ports"
+	"github.com/google/uuid"
 )
 
 // Deletions decorates the deletion repository. CreateOrGet flips the profile
@@ -25,9 +27,15 @@ func (d *Deletions) CreateOrGet(ctx context.Context, req accountdeletion.Request
 	if err != nil || d.Profiles == nil || d.Profiles.Cache == nil {
 		return out, created, err
 	}
-	// Uncached read: the oidc pair is needed to name the by-oidc key.
-	if pr, ferr := d.Profiles.ProfileRepository.FindByID(ctx, req.UserID); ferr == nil {
-		d.Profiles.evict(ctx, pr, "")
-	}
+	d.Profiles.EvictUser(ctx, req.UserID)
 	return out, created, err
+}
+
+// Cancel restores the profile to ACTIVE outside Profiles, so it evicts too.
+func (d *Deletions) Cancel(ctx context.Context, userID uuid.UUID, now time.Time) (accountdeletion.Request, error) {
+	out, err := d.DeletionRequestRepository.Cancel(ctx, userID, now)
+	if err == nil {
+		d.Profiles.EvictUser(ctx, userID)
+	}
+	return out, err
 }

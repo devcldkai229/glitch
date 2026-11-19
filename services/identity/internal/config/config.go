@@ -38,8 +38,12 @@ type Config struct {
 	// Trusted privacy policy label stamped on consent-relevant preference changes.
 	PrivacyPolicyVersion string
 
-	// Grace period before a SCHEDULED deletion may be claimed by a future worker.
+	// Grace period before a SCHEDULED deletion may be claimed by the deletion worker.
 	AccountDeletionGraceDays int
+
+	// Community internal API (#61 ownership guard on deletion requests).
+	CommunityInternalURL string
+	CommunityInternalKey string
 }
 
 // Load reads configuration from the environment. Cognito JWKS settings are required.
@@ -86,6 +90,8 @@ func Load(defaultPort string) (Config, error) {
 		InternalAPIKey:           strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_API_KEY")),
 		PrivacyPolicyVersion:     strings.TrimSpace(os.Getenv("PRIVACY_POLICY_VERSION")),
 		AccountDeletionGraceDays: 30,
+		CommunityInternalURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("COMMUNITY_INTERNAL_URL")), "/"),
+		CommunityInternalKey:     strings.TrimSpace(os.Getenv("COMMUNITY_INTERNAL_API_KEY")),
 	}
 	if cfg.PrivacyPolicyVersion == "" {
 		cfg.PrivacyPolicyVersion = "2026-01-01"

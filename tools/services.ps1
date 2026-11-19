@@ -3,8 +3,8 @@
 
 $script:GlitchServices = @(
   @{ Name = "gateway-auth"; Port = 8080; RelPath = "services/gateway-auth" }
-  @{ Name = "identity";     Port = 8081; RelPath = "services/identity" }
-  @{ Name = "community";    Port = 8082; RelPath = "services/community"; Workers = @("outbox-relay") }
+  @{ Name = "identity";     Port = 8081; RelPath = "services/identity"; Workers = @("outbox-relay", "deletion-worker") }
+  @{ Name = "community";    Port = 8082; RelPath = "services/community"; Workers = @("outbox-relay", "worker") }
   # Workers: extra `cmd/<name>` processes started next to cmd/api (no port).
   @{ Name = "messaging";    Port = 8083; RelPath = "services/messaging"; Workers = @("outbox-relay", "asset-scanner", "retention-worker") }
   @{ Name = "realtime";     Port = 8084; RelPath = "services/realtime" }
