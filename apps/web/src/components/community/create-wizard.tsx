@@ -253,8 +253,10 @@ export function CreateWizard() {
                 placeholder="What is this corner of GLITCH about?"
               />
             </Field>
+            {/* Icon/cover are not uploaded to Community yet: preview-only, hidden in live mode. */}
+            {!live ? (
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Icon (local preview)">
+              <Field label="Icon (preview)">
                 <input
                   type="file"
                   accept="image/*"
@@ -267,7 +269,7 @@ export function CreateWizard() {
                   </div>
                 ) : null}
               </Field>
-              <Field label="Cover (local preview)">
+              <Field label="Cover (preview)">
                 <input
                   type="file"
                   accept="image/*"
@@ -281,6 +283,7 @@ export function CreateWizard() {
                 ) : null}
               </Field>
             </div>
+            ) : null}
           </>
         ) : null}
 

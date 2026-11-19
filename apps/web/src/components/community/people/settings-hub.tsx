@@ -169,7 +169,7 @@ export function SettingsHub({ community }: { community: CommunityWorld }) {
       </h1>
       <p className="mt-2 text-sm text-glitch-muted">
         Admin, people, and lifecycle for {community.name}
-        {live ? " — live permissions from Community." : " — local preview."}
+        {live ? "" : " — local preview."}
       </p>
       <ul className="mt-8 space-y-2">
         <li>
