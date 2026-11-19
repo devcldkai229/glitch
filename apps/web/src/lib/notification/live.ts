@@ -3,6 +3,9 @@
  * Pure: wire → view, human copy, day grouping. node --test covers it.
  */
 
+import { INTL_TAG } from "../../i18n/config.ts";
+import { currentLocale, tNow } from "../../i18n/now.ts";
+
 export type NotificationWire = {
   id: string;
   type: "MENTION" | "REPLY" | "INVITE" | "SYSTEM";
@@ -43,9 +46,9 @@ export type LiveNotification = {
 };
 
 const SYSTEM_COPY: Record<string, (community: string) => string> = {
-  "member.kicked": (c) => `You were removed from ${c}`,
-  "member.banned": (c) => `You were banned from ${c}`,
-  "community.ownership_transferred": (c) => `Ownership of ${c} was transferred`,
+  "member.kicked": (c) => tNow("notif.kicked", { where: c }),
+  "member.banned": (c) => tNow("notif.banned", { where: c }),
+  "community.ownership_transferred": (c) => tNow("notif.ownership", { where: c }),
 };
 
 export function toLive(
@@ -55,22 +58,22 @@ export function toLive(
 ): LiveNotification {
   const actor = w.actor_user_id ? (profiles[w.actor_user_id] ?? null) : null;
   const community = w.community_id ? (communityNames[w.community_id] ?? null) : null;
-  const who = actor?.displayName || "Someone";
-  const where = community ? ` in ${community}` : "";
+  const who = actor?.displayName || tNow("notif.someone");
+  const v = { who, where: community ?? "" };
   let headline: string;
   switch (w.type) {
     case "MENTION":
-      headline = `${who} mentioned you${where}`;
+      headline = tNow(community ? "notif.mentionedIn" : "notif.mentioned", v);
       break;
     case "REPLY":
-      headline = `${who} replied to you${where}`;
+      headline = tNow(community ? "notif.repliedIn" : "notif.replied", v);
       break;
     case "INVITE":
-      headline = `${who} invited you${community ? ` to ${community}` : ""}`;
+      headline = tNow(community ? "notif.invitedTo" : "notif.invited", v);
       break;
     default: {
       const copy = w.title ? SYSTEM_COPY[w.title] : undefined;
-      headline = copy ? copy(community ?? "a community") : "Account update";
+      headline = copy ? copy(community ?? tNow("notif.aCommunity")) : tNow("notif.accountUpdate");
     }
   }
   return {
@@ -91,10 +94,10 @@ export function groupByDay(items: LiveNotification[], now?: Date): DayGroup[] {
   const day = 86_400_000;
   const label = (iso: string) => {
     const t = new Date(iso).getTime();
-    if (t >= start.getTime()) return "Today";
-    if (t >= start.getTime() - day) return "Yesterday";
-    if (t >= start.getTime() - 6 * day) return "This week";
-    return "Earlier";
+    if (t >= start.getTime()) return tNow("notif.groups.today");
+    if (t >= start.getTime() - day) return tNow("notif.groups.yesterday");
+    if (t >= start.getTime() - 6 * day) return tNow("notif.groups.week");
+    return tNow("notif.groups.earlier");
   };
   const out: DayGroup[] = [];
   for (const it of items) {
@@ -110,11 +113,11 @@ export function groupByDay(items: LiveNotification[], now?: Date): DayGroup[] {
 export function relativeTime(iso: string, now: Date = new Date()): string {
   const diff = Math.max(0, now.getTime() - new Date(iso).getTime());
   const m = Math.floor(diff / 60_000);
-  if (m < 1) return "now";
+  if (m < 1) return tNow("notif.now");
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   if (h < 24) return `${h}h`;
   const d = Math.floor(h / 24);
   if (d < 7) return `${d}d`;
-  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return new Date(iso).toLocaleDateString(INTL_TAG[currentLocale()], { month: "short", day: "numeric" });
 }

@@ -20,42 +20,7 @@ import {
   type LoginFormValues,
 } from "@/lib/validations/auth";
 import { cn } from "@/lib/utils";
-
-function GitHubIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      aria-hidden
-      className={className}
-      fill="currentColor"
-    >
-      <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z" />
-    </svg>
-  );
-}
-
-function GoogleIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden className={className}>
-      <path
-        fill="#EA4335"
-        d="M12 10.2v3.6h5.1c-.2 1.2-1.5 3.6-5.1 3.6-3.1 0-5.6-2.5-5.6-5.6S8.9 6.2 12 6.2c1.8 0 3 .7 3.7 1.4l2.5-2.4C16.7 3.7 14.5 2.7 12 2.7 6.9 2.7 2.7 6.9 2.7 12S6.9 21.3 12 21.3c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z"
-      />
-      <path
-        fill="#34A853"
-        d="M3.9 7.4l3 2.2C7.7 7.4 9.7 6.2 12 6.2c1.8 0 3 .7 3.7 1.4l2.5-2.4C16.7 3.7 14.5 2.7 12 2.7 8.4 2.7 5.3 4.7 3.9 7.4z"
-      />
-      <path
-        fill="#4A90E2"
-        d="M12 21.3c2.4 0 4.5-.8 6-2.2l-2.8-2.2c-.8.5-1.8.9-3.2.9-3.5 0-6.4-2.4-7.5-5.6l-3 2.3c1.5 3 4.6 4.8 10.5 4.8z"
-      />
-      <path
-        fill="#FBBC05"
-        d="M4.5 14.2c-.2-.6-.4-1.3-.4-2.2s.1-1.6.4-2.2l-3-2.3C1.2 8.7.9 10.3.9 12s.3 3.3.9 4.7l2.7-2.5z"
-      />
-    </svg>
-  );
-}
+import { useT } from "@/i18n/provider";
 
 /**
  * Four corner brackets only — short rounded L-shapes at each corner,
@@ -107,6 +72,7 @@ function CornerBrackets({ open }: { open: boolean }) {
 }
 
 export function LoginForm() {
+  const t = useT();
   const reduced = useReducedMotion();
   const emailPanelId = useId();
   const emailInputRef = useRef<HTMLInputElement | null>(null);
@@ -137,11 +103,6 @@ export function LoginForm() {
     const t = window.setTimeout(() => emailInputRef.current?.focus(), 180);
     return () => window.clearTimeout(t);
   }, [emailOpen, clearErrors]);
-
-  const onSocialUnavailable = (provider: "GitHub" | "Google") => {
-    setSubmitNote(null);
-    setProviderNote(`${provider} is not connected yet.`);
-  };
 
   const onSubmit = handleSubmit(async (values) => {
     setProviderNote(null);
@@ -186,10 +147,10 @@ export function LoginForm() {
   return (
     <div>
       <h1 className="font-display text-2xl font-semibold tracking-tight text-glitch-text sm:text-3xl">
-        Welcome back
+        {t("auth.login.title")}
       </h1>
       <p className="mt-2 text-sm leading-relaxed text-glitch-muted sm:text-base">
-        Sign in to pick up where you left off.
+        {t("auth.login.subtitle")}
       </p>
 
       <div className="mt-8 flex flex-col gap-3">
@@ -198,25 +159,7 @@ export function LoginForm() {
           className="h-11 w-full justify-center gap-2"
           onClick={() => void signIn("cognito", { callbackUrl: "/app" })}
         >
-          Continue with Cognito
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          className="h-11 w-full justify-center gap-2 border-glitch-border bg-glitch-surface text-glitch-text hover:bg-glitch-surface/80"
-          onClick={() => onSocialUnavailable("GitHub")}
-        >
-          <GitHubIcon className="size-4" />
-          Continue with GitHub
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          className="h-11 w-full justify-center gap-2 border-glitch-border bg-glitch-surface text-glitch-text hover:bg-glitch-surface/80"
-          onClick={() => onSocialUnavailable("Google")}
-        >
-          <GoogleIcon className="size-4" />
-          Continue with Google
+          {t("auth.login.sso")}
         </Button>
       </div>
 
@@ -261,7 +204,7 @@ export function LoginForm() {
                   transition={{ delay: 0.06, duration: 0.3, ease: "easeOut" }}
                 >
                   <Label htmlFor="login-email" className="text-glitch-text">
-                    Email address
+                    {t("auth.email")}
                   </Label>
                   <Input
                     id="login-email"
@@ -278,7 +221,7 @@ export function LoginForm() {
                   />
                   {errors.email?.message ? (
                     <p className="text-sm text-destructive" role="alert">
-                      {errors.email.message}
+                      {t(errors.email.message ?? "")}
                     </p>
                   ) : null}
                 </motion.div>
@@ -289,9 +232,7 @@ export function LoginForm() {
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: 0.12, duration: 0.3, ease: "easeOut" }}
                 >
-                  <Label htmlFor="login-password" className="text-glitch-text">
-                    Password
-                  </Label>
+                  <Label htmlFor="login-password" className="text-glitch-text">{t("auth.password")}</Label>
                   <div className="relative">
                     <Input
                       id="login-password"
@@ -306,7 +247,7 @@ export function LoginForm() {
                       onClick={() => setShowPassword((v) => !v)}
                       className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-glitch-muted hover:text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
                       aria-label={
-                        showPassword ? "Hide password" : "Show password"
+                        showPassword ? t("auth.hidePassword") : t("auth.showPassword")
                       }
                     >
                       {showPassword ? (
@@ -318,7 +259,7 @@ export function LoginForm() {
                   </div>
                   {errors.password?.message ? (
                     <p className="text-sm text-destructive" role="alert">
-                      {errors.password.message}
+                      {t(errors.password.message ?? "")}
                     </p>
                   ) : null}
                   <p className="text-right text-sm">
@@ -329,7 +270,7 @@ export function LoginForm() {
                         "h-auto p-0 text-glitch-accent",
                       )}
                     >
-                      Forgot password?
+                      {t("auth.login.forgot")}
                     </Link>
                   </p>
                 </motion.div>
@@ -388,9 +329,9 @@ export function LoginForm() {
                 >
                   {emailOpen
                     ? submitting
-                      ? "Signing in…"
-                      : "Sign In"
-                    : "Continue with Email"}
+                      ? t("auth.login.signingIn")
+                      : t("auth.login.signIn")
+                    : t("auth.login.continueEmail")}
                 </motion.span>
               </AnimatePresence>
             </span>
@@ -399,7 +340,7 @@ export function LoginForm() {
       </form>
 
       <p className="mt-8 text-center text-sm text-glitch-muted">
-        Need an account?{" "}
+        {t("auth.login.noAccount")}{" "}
         <Link
           href="/register"
           className={cn(
@@ -407,7 +348,7 @@ export function LoginForm() {
             "h-auto p-0 text-glitch-accent",
           )}
         >
-          Get started
+          {t("auth.login.getStarted")}
         </Link>
       </p>
     </div>

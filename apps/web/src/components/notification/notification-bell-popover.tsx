@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/compone
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useLiveNotifications, useNotificationActions } from "@/hooks/notification/use-live-notifications";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 /**
  * Bell with the unread badge from the shell aggregate (kept live by realtime
@@ -19,7 +20,7 @@ import { cn } from "@/lib/utils";
 export function NotificationBellPopover({
   className,
   iconClassName,
-  label = "Notifications",
+  label,
   showLabel,
   side = "right",
 }: {
@@ -29,6 +30,7 @@ export function NotificationBellPopover({
   showLabel?: boolean;
   side?: "top" | "bottom" | "left" | "right";
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const list = useLiveNotifications("all", { limit: 8, enabled: open });
   const { markAll } = useNotificationActions();
@@ -47,7 +49,7 @@ export function NotificationBellPopover({
         }
       >
         <Bell className={cn("size-5", iconClassName)} aria-hidden />
-        {showLabel ? <span className="text-[10px]">{label === "Notifications" ? "Alerts" : label}</span> : null}
+        {showLabel ? <span className="text-[10px]">{label ?? t("notif.alerts")}</span> : null}
         {badge ? (
           <span className="absolute -top-0.5 -right-0.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-glitch-unread px-1 text-[10px] font-bold text-white ring-2 ring-glitch-bg">
             {badge}
@@ -56,7 +58,7 @@ export function NotificationBellPopover({
       </PopoverTrigger>
       <PopoverContent align="end" side={side} sideOffset={12} className="w-[min(100vw-1.5rem,24rem)] overflow-hidden p-0">
         <div className="flex items-center justify-between gap-2 border-b border-glitch-border/70 px-4 py-3">
-          <PopoverTitle className="font-display text-base">Notifications</PopoverTitle>
+          <PopoverTitle className="font-display text-base">{t("notif.title")}</PopoverTitle>
           <div className="flex items-center gap-1">
             <Button size="sm" variant="ghost" disabled={unread === 0 || markAll.isPending} onClick={() => markAll.mutate(undefined)}>
               <CheckCheck /> Mark all read
@@ -65,7 +67,7 @@ export function NotificationBellPopover({
               href="/app/notifications/settings"
               onClick={() => setOpen(false)}
               className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }))}
-              aria-label="Notification settings"
+              aria-label={t("notif.settings")}
             >
               <Settings />
             </Link>
@@ -78,7 +80,7 @@ export function NotificationBellPopover({
         ) : list.isError ? (
           <ErrorState compact onRetry={() => void list.refetch()} />
         ) : list.items.length === 0 ? (
-          <EmptyState compact icon={BellOff} title="You're all caught up" description="Mentions and replies will show up here." />
+          <EmptyState compact icon={BellOff} title={t("notif.caughtUp")} description={t("notif.caughtUpBody")} />
         ) : (
           <ScrollArea className="h-[min(26rem,60vh)]">
             <ul className="space-y-0.5 p-1.5">

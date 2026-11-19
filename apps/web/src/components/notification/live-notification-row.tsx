@@ -12,6 +12,7 @@ import { fetchTarget, useNotificationActions } from "@/hooks/notification/use-li
 import { BffError } from "@/lib/bff/client";
 import { relativeTime, type LiveNotification } from "@/lib/notification/live";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 const TYPE_ICON = {
   MENTION: { icon: AtSign, tone: "bg-glitch-mention text-white" },
@@ -25,12 +26,13 @@ const TYPE_ICON = {
  * preview, when. Click opens the message after the service rechecks access.
  */
 export function LiveNotificationRow({ n, compact = false, onNavigate }: { n: LiveNotification; compact?: boolean; onNavigate?: () => void }) {
+  const t = useT();
   const router = useRouter();
   const { markRead, hide } = useNotificationActions();
   const shell = useShell();
   const [opening, setOpening] = useState(false);
   const meta = TYPE_ICON[n.type];
-  const Icon = n.type === "SYSTEM" && n.preview === null && n.headline.startsWith("Ownership") ? Crown : meta.icon;
+  const Icon = n.type === "SYSTEM" && n.preview === null && n.headline === t("notif.ownership", { where: n.communityName ?? t("notif.aCommunity") }) ? Crown : meta.icon;
 
   async function open() {
     if (!n.read) markRead.mutate(n.id);
@@ -48,7 +50,7 @@ export function LiveNotificationRow({ n, compact = false, onNavigate }: { n: Liv
           : `/app/communities/${encodeURIComponent(slug)}`,
       );
     } catch (err) {
-      toast.error(err instanceof BffError && err.status === 404 ? "This message is no longer available to you." : "Couldn't open it right now.");
+      toast.error(err instanceof BffError && err.status === 404 ? t("notif.gone") : t("notif.openFailed"));
     } finally {
       setOpening(false);
     }
@@ -77,19 +79,19 @@ export function LiveNotificationRow({ n, compact = false, onNavigate }: { n: Liv
           <time dateTime={n.createdAt}>{relativeTime(n.createdAt)}</time>
         </p>
       </button>
-      {!n.read ? <span aria-label="Unread" className="mt-2 size-2.5 shrink-0 rounded-full bg-glitch-accent" /> : null}
+      {!n.read ? <span aria-label={t("notif.unread")} className="mt-2 size-2.5 shrink-0 rounded-full bg-glitch-accent" /> : null}
       {!compact ? (
         <div className="absolute top-2 right-2 flex gap-0.5 rounded-lg border border-glitch-border/60 bg-glitch-surface p-0.5 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-sm:hidden">
           {!n.read ? (
-            <Button size="icon-sm" variant="ghost" aria-label="Mark as read" onClick={() => markRead.mutate(n.id)}>
+            <Button size="icon-sm" variant="ghost" aria-label={t("notif.markRead")} onClick={() => markRead.mutate(n.id)}>
               <Check />
             </Button>
           ) : (
-            <Button size="icon-sm" variant="ghost" aria-label="Read" disabled>
+            <Button size="icon-sm" variant="ghost" aria-label={t("notif.read")} disabled>
               <MailOpen />
             </Button>
           )}
-          <Button size="icon-sm" variant="ghost" aria-label="Remove" onClick={() => hide.mutate(n.id)}>
+          <Button size="icon-sm" variant="ghost" aria-label={t("notif.remove")} onClick={() => hide.mutate(n.id)}>
             <Trash2 />
           </Button>
         </div>

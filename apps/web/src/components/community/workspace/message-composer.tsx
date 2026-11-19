@@ -268,14 +268,14 @@ export function MessageComposer({
 
       {replyTo ? (
         <div className="mb-2 flex items-center gap-2 rounded-lg border border-glitch-border/60 bg-glitch-surface/30 px-3 py-2 text-xs">
-          <span className="text-glitch-muted">Replying to</span>
+          <span className="text-glitch-muted">{t("workspace.replyingTo")}</span>
           <span className="truncate text-glitch-text">{replyTo.body.slice(0, 80)}</span>
           <Button
             type="button"
             variant="ghost"
             size="sm"
             className="ml-auto h-6 w-6 p-0"
-            aria-label="Cancel reply"
+            aria-label={t("workspace.cancelReply")}
             onClick={() => setReplyTargetId(null)}
           >
             <X className="size-3.5" />
@@ -285,13 +285,13 @@ export function MessageComposer({
 
       {editing ? (
         <div className="mb-2 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs">
-          <span className="text-amber-100/90">Editing message</span>
+          <span className="text-amber-700 dark:text-amber-100/90">{t("workspace.editingMessage")}</span>
           <Button
             type="button"
             variant="ghost"
             size="sm"
             className="ml-auto h-6 w-6 p-0"
-            aria-label="Cancel edit"
+            aria-label={t("workspace.cancelEdit")}
             onClick={() => {
               setEditTargetId(null);
               updateDraft("");
@@ -391,14 +391,14 @@ export function MessageComposer({
           onKeyDown={onKeyDown}
           placeholder={
             accessRevoked
-              ? "Access revoked — read only"
+              ? t("workspace.placeholderRevoked")
               : canSend || editing
                 ? threadRootId
-                  ? "Reply in thread…"
-                  : `Message #${channel.name}`
+                  ? t("workspace.placeholderThread")
+                  : t("workspace.placeholderChannel", { name: channel.name })
                 : channel.state === "ARCHIVED"
-                  ? "Archived — read only"
-                  : "You cannot send in this channel"
+                  ? t("workspace.placeholderArchived")
+                  : t("workspace.placeholderNoSend")
           }
           className="min-h-[2.75rem] w-full resize-none bg-transparent px-3.5 pt-3 text-[15px] text-glitch-text placeholder:text-glitch-muted focus:outline-none disabled:opacity-50"
         />
@@ -507,7 +507,7 @@ export function MessageComposer({
             }
             className="h-8 gap-1 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90"
             onClick={onSend}
-            title={uploading ? t("composer.waitUploads") : messagingLive ? t("composer.sendHint") : "Updates local fixture only — not Messaging Service"}
+            title={uploading ? t("composer.waitUploads") : messagingLive ? t("composer.sendHint") : t("composer.sendHint")}
           >
             <SendHorizontal className="size-3.5" aria-hidden />
             {editing ? t("composer.saveEdit") : t("composer.send")}

@@ -1,19 +1,24 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { getT } from "@/i18n/server";
 import { cn } from "@/lib/utils";
 
-export function AuthShell({
+export type AuthBrand = "default" | "login" | "register" | "verify" | "forgot";
+
+/** Server component: brand copy comes from the request's language. */
+export async function AuthShell({
   children,
-  brandTitle = "Find your people. Build your space.",
-  brandSupport = "Your community starts with you.",
+  brand = "default",
   className,
 }: {
   children: ReactNode;
-  brandTitle?: string;
-  brandSupport?: string;
+  brand?: AuthBrand;
   className?: string;
 }) {
+  const t = await getT();
+  const brandTitle = t(`auth.brand.${brand}Title`);
+  const brandSupport = t(`auth.brand.${brand}Support`);
   return (
     <div
       className={cn(
@@ -58,7 +63,7 @@ export function AuthShell({
             </p>
           </div>
           <p className="text-xs text-glitch-muted/70">
-            Secured by AWS Cognito. Passwords never touch GLITCH servers.
+            {t("auth.secured")}
           </p>
         </aside>
 

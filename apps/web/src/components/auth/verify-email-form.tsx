@@ -10,8 +10,10 @@ import { resendVerification, verifyEmail } from "@/lib/api/identity";
 import { normalizeApiError } from "@/lib/api/errors";
 import { cn } from "@/lib/utils";
 import { useAuthPreviewStore } from "@/stores/auth-preview-store";
+import { useT } from "@/i18n/provider";
 
 export function VerifyEmailForm() {
+  const t = useT();
   const router = useRouter();
   const previewEmail = useAuthPreviewStore((s) => s.previewEmail);
   const [code, setCode] = useState("");
@@ -25,11 +27,11 @@ export function VerifyEmailForm() {
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!previewEmail) {
-      setError("Missing email — go back and register again.");
+      setError(t("auth.verify.missingEmail"));
       return;
     }
     if (!/^\d{6}$/.test(code)) {
-      setError("Enter the 6-digit code");
+      setError(t("auth.validation.code"));
       return;
     }
     setError(null);
@@ -41,14 +43,14 @@ export function VerifyEmailForm() {
     } catch (err) {
       const apiErr = normalizeApiError(err);
       if (apiErr.code === "invalid_code") {
-        setError("Invalid or expired code. Request a new one if needed.");
+        setError(t("auth.verify.invalidCode"));
       } else if (apiErr.code === "already_confirmed") {
-        setInfo("Email already confirmed. Sign in to continue.");
+        setInfo(t("auth.verify.alreadyConfirmed"));
         router.push("/login?next=/onboarding");
       } else if (apiErr.code === "rate_limited") {
-        setError("Too many attempts. Try again later.");
+        setError(t("auth.errors.rateLimited"));
       } else {
-        setError(apiErr.message || "Verification failed.");
+        setError(t("auth.verify.failed"));
       }
     } finally {
       setSubmitting(false);
@@ -57,7 +59,7 @@ export function VerifyEmailForm() {
 
   const onResend = async () => {
     if (!previewEmail) {
-      setError("Missing email — go back and register again.");
+      setError(t("auth.verify.missingEmail"));
       return;
     }
     setError(null);
@@ -65,15 +67,15 @@ export function VerifyEmailForm() {
     setResending(true);
     try {
       await resendVerification(previewEmail);
-      setInfo("A new code was sent if the account is pending verification.");
+      setInfo(t("auth.verify.resent"));
     } catch (err) {
       const apiErr = normalizeApiError(err);
       if (apiErr.code === "already_confirmed") {
-        setInfo("Email already confirmed. Sign in to continue.");
+        setInfo(t("auth.verify.alreadyConfirmed"));
       } else if (apiErr.code === "rate_limited") {
-        setError("Too many resend attempts. Try again later.");
+        setError(t("auth.verify.tooManyResends"));
       } else {
-        setError(apiErr.message || "Could not resend code.");
+        setError(t("auth.verify.resendFailed"));
       }
     } finally {
       setResending(false);
@@ -83,16 +85,16 @@ export function VerifyEmailForm() {
   return (
     <div>
       <p className="text-xs font-medium tracking-wide text-glitch-accent">
-        One quick check
+        {t("auth.verify.eyebrow")}
       </p>
       <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight text-glitch-text sm:text-3xl">
-        Check your inbox.
+        {t("auth.verify.title")}
       </h1>
       <p className="mt-2 text-sm leading-relaxed text-glitch-muted sm:text-base">
-        Enter the 6-digit code sent to your email to verify your account.
+        {t("auth.verify.subtitle")}
       </p>
       <p className="mt-4 text-sm text-glitch-text">
-        Email:{" "}
+        {t("auth.verify.emailLabel")}{" "}
         <span className="font-medium text-glitch-accent">{emailDisplay}</span>
       </p>
 
@@ -121,7 +123,7 @@ export function VerifyEmailForm() {
           className="h-11 w-full"
           disabled={code.length < 6 || submitting}
         >
-          {submitting ? "Verifying…" : "Verify email →"}
+          {submitting ? t("auth.verify.submitting") : `${t("auth.verify.submit")} →`}
         </Button>
       </form>
 
@@ -132,7 +134,7 @@ export function VerifyEmailForm() {
           className="text-glitch-muted underline-offset-4 hover:text-glitch-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent disabled:opacity-50"
           onClick={onResend}
         >
-          {resending ? "Sending…" : "Resend code"}
+          {resending ? t("auth.verify.resending") : t("auth.verify.resend")}
         </button>
         <Link
           href="/register"
@@ -141,7 +143,7 @@ export function VerifyEmailForm() {
             "h-auto p-0 text-glitch-accent",
           )}
         >
-          Change email
+          {t("auth.verify.changeEmail")}
         </Link>
       </div>
     </div>

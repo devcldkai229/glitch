@@ -1,18 +1,21 @@
 import { z } from "zod";
 
+// Messages are i18n keys (src/i18n), translated where they are shown.
+// Messages are i18n keys (src/i18n), translated where they are shown.
+// Messages are i18n keys (src/i18n), translated where they are shown.
 export const registerFormSchema = z
   .object({
-    email: z.email("Enter a valid email address"),
+    email: z.email("auth.validation.email"),
     password: z
       .string()
-      .min(12, "Password must be at least 12 characters")
-      .regex(/[a-z]/, "Include a lowercase letter")
-      .regex(/[A-Z]/, "Include an uppercase letter")
-      .regex(/[0-9]/, "Include a number"),
-    confirmPassword: z.string().min(1, "Confirm your password"),
+      .min(12, "auth.validation.passwordLength")
+      .regex(/[a-z]/, "auth.validation.passwordLower")
+      .regex(/[A-Z]/, "auth.validation.passwordUpper")
+      .regex(/[0-9]/, "auth.validation.passwordNumber"),
+    confirmPassword: z.string().min(1, "auth.validation.confirmRequired"),
   })
   .refine((data) => data.password === data.confirmPassword, {
-    message: "Passwords do not match",
+    message: "auth.validation.mismatch",
     path: ["confirmPassword"],
   });
 
@@ -30,7 +33,7 @@ export const loginFormSchema = z.object({
     if (!z.email().safeParse(trimmed).success) {
       ctx.addIssue({
         code: "custom",
-        message: "Enter a valid email address",
+        message: "auth.validation.email",
       });
     }
   }),
@@ -44,14 +47,14 @@ export const loginFormSchema = z.object({
 export type LoginFormValues = z.infer<typeof loginFormSchema>;
 
 export const otpSchema = z.object({
-  code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code"),
+  code: z.string().regex(/^\d{6}$/, "auth.validation.code"),
 });
 
 export type OtpFormValues = z.infer<typeof otpSchema>;
 
 export const forgotPasswordFormSchema = z.object({
-  email: z.email("Enter a valid email address"),
-  code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code"),
+  email: z.email("auth.validation.email"),
+  code: z.string().regex(/^\d{6}$/, "auth.validation.code"),
 });
 
 export type ForgotPasswordFormValues = z.infer<typeof forgotPasswordFormSchema>;

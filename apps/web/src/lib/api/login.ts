@@ -4,6 +4,8 @@
  * See contracts/auth-login.md.
  */
 
+import { tNow } from "../../i18n/now.ts";
+
 export type LoginCredentials = {
   email: string;
   password: string;
@@ -70,16 +72,16 @@ export async function loginWithPassword(
 export function loginFailureMessage(reason: LoginFailureReason): string {
   switch (reason) {
     case "unconfirmed":
-      return "Confirm your email before signing in.";
+      return tNow("auth.errors.unconfirmed");
     case "rate_limited":
-      return "Too many attempts. Try again later.";
+      return tNow("auth.errors.rateLimited");
     case "unavailable":
-      return "Sign in is temporarily unavailable.";
+      return tNow("auth.errors.unavailable");
     case "not_connected":
-      return "Sign in is not connected yet.";
+      return tNow("auth.errors.notConnected");
     case "invalid_input":
     case "invalid_credentials":
     default:
-      return "Invalid email or password.";
+      return tNow("auth.errors.invalidCredentials");
   }
 }
