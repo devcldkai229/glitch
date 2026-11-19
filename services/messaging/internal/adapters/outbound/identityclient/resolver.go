@@ -3,7 +3,6 @@ package identityclient
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,15 +15,6 @@ import (
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-)
-
-var (
-	// ErrUnavailable means Identity could not be reached or returned a non-success status.
-	ErrUnavailable = errors.New("identityclient: unavailable")
-	// ErrNotFound means no profile for the OIDC pair.
-	ErrNotFound = errors.New("identityclient: not found")
-	// ErrInactive means the account exists but status ≠ ACTIVE.
-	ErrInactive = errors.New("identityclient: inactive")
 )
 
 // Resolver resolves (issuer, subject) via Identity GET /internal/users/by-oidc

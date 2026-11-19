@@ -23,6 +23,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -183,6 +184,13 @@ func ParseAddrs(raw string) []string {
 	return out
 }
 
+// lockToken identifies the lock holder so only it can release the lock.
+func lockToken() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
 func cryptoFloat() float64 {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
@@ -313,7 +321,7 @@ func (c *Cache) get(ctx context.Context, key string, o Options, load loaderFn, d
 // fill runs one loader across the cluster for a missing key.
 func (c *Cache) fill(ctx context.Context, full string, o Options, load loaderFn, decode decodeFn) (any, error) {
 	lockKey := full + ":lock"
-	token := fmt.Sprintf("%016x", uint64(c.rnd()*(1<<62)))
+	token := lockToken()
 	got, err := c.rdb.SetNX(ctx, lockKey, token, 3*time.Second).Result()
 	if err != nil {
 		c.stats.redisErrors.Add(1)
@@ -409,7 +417,7 @@ func (c *Cache) refreshAsync(full string, o Options, load loaderFn) {
 		defer cancel()
 		_, _, _ = c.sf.Do(full+":refresh", func() (any, error) {
 			lockKey := full + ":lock"
-			token := fmt.Sprintf("%016x", uint64(c.rnd()*(1<<62)))
+			token := lockToken()
 			got, err := c.rdb.SetNX(ctx, lockKey, token, 3*time.Second).Result()
 			if err != nil || !got {
 				return nil, nil

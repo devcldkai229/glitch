@@ -2,6 +2,8 @@ package integration_test
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"net"
 	"testing"
 
@@ -18,7 +20,15 @@ import (
 	communityv1 "github.com/devcldkai229/glitch/services/community/internal/gen/community/v1"
 )
 
-const grpcKey = "integration-grpc-internal-key-000000"
+// randomKey returns a fresh internal key per test run (no literal keys in code).
+func randomKey(t *testing.T) string {
+	t.Helper()
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(b)
+}
 
 func TestGRPCAuthzMatchesUseCasesAndAuth(t *testing.T) {
 	dsn, cleanup := startPostgres(t)
@@ -29,6 +39,7 @@ func TestGRPCAuthzMatchesUseCasesAndAuth(t *testing.T) {
 	s := seedAuthzCommunity(t, repo, owner, "grpc-lab")
 	joinActive(t, repo, s.communityID, member)
 
+	grpcKey := randomKey(t)
 	check := &internalauthz.Handler{Repo: repo}
 	srv := grpcapi.NewGRPCServer(grpcKey, &grpcapi.Server{
 		Single: check, Batch: &internalauthz.BatchHandler{Repo: repo},

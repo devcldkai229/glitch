@@ -11,20 +11,10 @@ import (
 	"time"
 
 	identityv1 "github.com/devcldkai229/glitch/services/notification/internal/gen/identity/v1"
-	"github.com/devcldkai229/glitch/services/notification/internal/ports"
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-)
-
-var (
-	// ErrUnavailable means Identity could not be reached or returned a non-success status.
-	ErrUnavailable = fmt.Errorf("identityclient: %w", ports.ErrUnavailable)
-	// ErrNotFound means no profile for the OIDC pair.
-	ErrNotFound = fmt.Errorf("identityclient: %w", ports.ErrNotFound)
-	// ErrInactive means the account exists but status ≠ ACTIVE.
-	ErrInactive = fmt.Errorf("identityclient: %w", ports.ErrInactive)
 )
 
 // Resolver resolves (issuer, subject) via Identity GET /internal/users/by-oidc

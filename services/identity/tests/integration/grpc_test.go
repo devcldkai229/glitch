@@ -2,6 +2,8 @@ package integration_test
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"net"
 	"testing"
 	"time"
@@ -32,7 +34,11 @@ func TestGRPCUsersResolveAndAuth(t *testing.T) {
 		Status: userprofile.UserStatusActive, ProfileVisibility: userprofile.VisibilityPublic, CreatedAt: now, UpdatedAt: now, Version: 1}
 	seedProfile(t, repo, p)
 
-	const key = "integration-grpc-internal-key-000000"
+	kb := make([]byte, 24)
+	if _, err := rand.Read(kb); err != nil {
+		t.Fatal(err)
+	}
+	key := hex.EncodeToString(kb)
 	db, err := pgadapter.Open(context.Background(), pgadapter.OpenConfig{DatabaseURL: dsn, MaxConns: 2})
 	if err != nil {
 		t.Fatal(err)

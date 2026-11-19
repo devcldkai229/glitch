@@ -11,21 +11,10 @@ import (
 	"time"
 
 	identityv1 "github.com/devcldkai229/glitch/services/realtime/internal/gen/identity/v1"
-	"github.com/devcldkai229/glitch/services/realtime/internal/ports"
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-)
-
-// Errors are the ports sentinels so use cases never import this adapter.
-var (
-	// ErrUnavailable means Identity could not be reached or returned a non-success status.
-	ErrUnavailable = ports.ErrUnavailable
-	// ErrNotFound means no profile for the OIDC pair; for Realtime that is an inactive actor.
-	ErrNotFound = fmt.Errorf("%w: no profile for subject", ports.ErrInactive)
-	// ErrInactive means the account exists but status ≠ ACTIVE.
-	ErrInactive = ports.ErrInactive
 )
 
 // Resolver resolves (issuer, subject) via Identity GET /internal/users/by-oidc
