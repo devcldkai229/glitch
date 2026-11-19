@@ -11,6 +11,7 @@ import (
 	"time"
 
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cachedrepo"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/resendmail"
@@ -44,6 +45,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
 	"github.com/devcldkai229/glitch/services/identity/internal/config"
+	"github.com/devcldkai229/glitch/services/identity/internal/platform/cachex"
 )
 
 func main() {
@@ -82,7 +84,15 @@ func main() {
 		log.Printf("s3: not configured (avatar upload disabled until S3_ENDPOINT+S3_BUCKET set)")
 	}
 
-	repo := postgres.NewProfileRepo(db)
+	pgProfiles := postgres.NewProfileRepo(db)
+	// Cache tier: profile reads are cached, every profile write evicts.
+	cache := cachex.FromEnv(ctx, "identity:")
+	defer func() { _ = cache.Close() }()
+	repo := &cachedrepo.Profiles{ProfileRepository: pgProfiles, Cache: cache}
+	if cache != nil {
+		go cache.LogStats(ctx, time.Minute)
+		go rebuildHandleBloom(ctx, cache, pgProfiles)
+	}
 	interestRepo := postgres.NewInterestRepo(db)
 	prefRepo := postgres.NewPreferenceRepo(db)
 	blockRepo := postgres.NewBlockRepo(db)
@@ -207,4 +217,27 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
+}
+
+// rebuildHandleBloom builds the handle filter once per cluster.
+func rebuildHandleBloom(ctx context.Context, cache *cachex.Cache, src *postgres.ProfileRepo) {
+	if cache.BloomReady(ctx, cachedrepo.BloomHandles) {
+		return
+	}
+	if ok, err := cache.Client().SetNX(ctx, "identity:bloom-rebuild:lock", "1", 5*time.Minute).Result(); err != nil || !ok {
+		return
+	}
+	n, err := src.CountProfiles(ctx)
+	if err != nil {
+		log.Printf("bloom: count: %v", err)
+		return
+	}
+	added, err := cache.BloomRebuild(ctx, cachedrepo.BloomHandles, max(n*2, 10_000), func(yield func(string) error) error {
+		return src.EachHandle(ctx, yield)
+	})
+	if err != nil {
+		log.Printf("bloom: rebuild: %v", err)
+		return
+	}
+	log.Printf("bloom: handles ready (%d)", added)
 }

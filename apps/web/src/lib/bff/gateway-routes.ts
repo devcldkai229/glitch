@@ -92,3 +92,38 @@ export function boundedQuery(search: URLSearchParams): string | null {
   const s = out.toString();
   return s ? `?${s}` : "";
 }
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const HANDLE_RE = /^[\p{L}\p{N}_]{3,32}$/u;
+const ACTION_RE = /^[a-z][a-z-]{0,40}$/;
+
+/** Collections whose next segment is a resource id (or an action word such as "read"). */
+const ID_COLLECTIONS = new Set([
+  "channels", "categories", "roles", "members", "bans", "notifications", "subscriptions", "invoices",
+  "ownership-transfers", "join-requests", "overrides", "blocks", "sessions", "threads", "messages", "pins",
+]);
+
+/**
+ * Penetration layer 1: reject malformed ids before any cache or database work
+ * (400). An id position must hold a UUID or a lowercase action word; community
+ * ids may also be slugs; handles follow Identity's rule.
+ */
+export function validateParams(service: GatewayService, segments: readonly string[]): string | null {
+  for (let i = 0; i + 1 < segments.length; i++) {
+    const coll = segments[i];
+    const next = segments[i + 1];
+    if (service === "identity" && coll === "by-handle") {
+      if (!HANDLE_RE.test(next)) return "handle";
+      continue;
+    }
+    if (coll === "communities") {
+      if (UUID_RE.test(next) || ACTION_RE.test(next) || (next.length >= 2 && next.length <= 80 && SLUG_RE.test(next))) continue;
+      return "community id or slug";
+    }
+    if (ID_COLLECTIONS.has(coll) && !UUID_RE.test(next) && !ACTION_RE.test(next) && next !== "@me") {
+      return `${coll} id`;
+    }
+  }
+  return null;
+}

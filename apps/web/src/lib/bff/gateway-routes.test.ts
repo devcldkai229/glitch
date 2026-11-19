@@ -57,3 +57,21 @@ test("service URLs prefer the direct internal URL", () => {
     "http://127.0.0.1:8085/v1/notifications");
   assert.equal(serviceUrl("subscription", "v1/plans", {}), "http://api.localhost/subscription/v1/plans");
 });
+
+test("layer 1: malformed ids are rejected before any lookup", async () => {
+  const { validateParams } = await import("./gateway-routes.ts");
+  const ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+  assert.equal(validateParams("community", ["v1", "communities", "pixel-forge"]), null);
+  assert.equal(validateParams("community", ["v1", "communities", ID, "channels"]), null);
+  assert.equal(validateParams("community", ["v1", "communities", "slug-availability"]), null);
+  assert.notEqual(validateParams("community", ["v1", "communities", "-5"]), null);
+  assert.notEqual(validateParams("community", ["v1", "communities", "Has_Upper"]), null);
+  assert.equal(validateParams("notification", ["v1", "notifications", "unread-count"]), null);
+  assert.equal(validateParams("notification", ["v1", "notifications", ID, "read"]), null);
+  assert.notEqual(validateParams("notification", ["v1", "notifications", "99999999999999", "read"]), null);
+  assert.notEqual(validateParams("community", ["v1", "channels", "abc123"]), null);
+  assert.equal(validateParams("identity", ["users", "by-handle", "kai_ng"]), null);
+  assert.equal(validateParams("identity", ["users", "by-handle", "Linh"]), null);
+  assert.notEqual(validateParams("identity", ["users", "by-handle", "a"]), null);
+  assert.notEqual(validateParams("identity", ["users", "by-handle", "x".repeat(40)]), null);
+});

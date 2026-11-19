@@ -11,6 +11,7 @@ import (
 	"time"
 
 	httpapi "github.com/devcldkai229/glitch/services/subscription/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/cachedstore"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/communityclient"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/postgres"
@@ -21,6 +22,7 @@ import (
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/quota"
 	"github.com/devcldkai229/glitch/services/subscription/internal/auth"
 	"github.com/devcldkai229/glitch/services/subscription/internal/config"
+	"github.com/devcldkai229/glitch/services/subscription/internal/platform/cachex"
 )
 
 func main() {
@@ -43,7 +45,16 @@ func main() {
 	community := &communityclient.Client{
 		BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey, HTTP: &http.Client{Timeout: 5 * time.Second},
 	}
-	resolver := &entitlements.Resolver{Store: store, Catalog: store}
+	// Cache tier: catalogue and #13 snapshots (epoch-invalidated by the relay).
+	// Quota reserve/commit (metered, paid) resolves against PostgreSQL directly.
+	cache := cachex.FromEnv(ctx, "subscription:")
+	defer func() { _ = cache.Close() }()
+	if cache != nil {
+		go cache.LogStats(ctx, time.Minute)
+	}
+	catalog := &cachedstore.Catalog{SubscriptionStore: store, Cache: cache}
+	resolver := &entitlements.Resolver{Store: &cachedstore.Entitlements{EntitlementStore: store, Cache: cache}, Catalog: store}
+	strictResolver := &entitlements.Resolver{Store: store, Catalog: store}
 	verifier := &auth.JWKSVerifier{
 		Issuer: cfg.Issuer, ClientID: cfg.ClientID, JWKSURL: cfg.JWKSURL, TTL: cfg.JWKSCacheTTL,
 		MinRefresh: time.Minute, Client: &http.Client{Timeout: 10 * time.Second},
@@ -62,11 +73,11 @@ func main() {
 
 	mux := httpapi.NewMux(httpapi.Deps{
 		Verifier:        verifier,
-		Billing:         &billing.Handler{Users: users, Community: community, Store: store, Usage: store, Resolver: resolver},
+		Billing:         &billing.Handler{Users: users, Community: community, Store: catalog, Usage: store, Resolver: resolver},
 		Manage:          &manage.Handler{Users: users, Community: community, Store: store},
 		Payments:        &paymentsim.Handler{Enabled: cfg.SimulatorEnabled, Users: users, Community: community, Store: store},
 		Entitlements:    resolver,
-		Quota:           &quota.Handler{Usage: store, Resolver: resolver},
+		Quota:           &quota.Handler{Usage: store, Resolver: strictResolver},
 		EntitlementsKey: cfg.EntitlementsKey,
 		QuotaKey:        cfg.QuotaKey,
 	})

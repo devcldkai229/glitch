@@ -11,6 +11,7 @@ import (
 	"time"
 
 	httpapi "github.com/devcldkai229/glitch/services/notification/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/cachedstore"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/communityclient"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/postgres"
@@ -18,6 +19,7 @@ import (
 	"github.com/devcldkai229/glitch/services/notification/internal/application/prefs"
 	"github.com/devcldkai229/glitch/services/notification/internal/auth"
 	"github.com/devcldkai229/glitch/services/notification/internal/config"
+	"github.com/devcldkai229/glitch/services/notification/internal/platform/cachex"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -38,7 +40,13 @@ func main() {
 	if cfg.IdentityInternalKey == "" || cfg.CommunityInternalKey == "" {
 		log.Printf("internal keys unset: requests needing Identity/Community answer 503")
 	}
-	store := postgres.NewStore(pool)
+	pg := postgres.NewStore(pool)
+	cache := cachex.FromEnv(ctx, "notification:")
+	defer func() { _ = cache.Close() }()
+	if cache != nil {
+		go cache.LogStats(ctx, time.Minute)
+	}
+	store := &cachedstore.Store{Store: pg, Cache: cache}
 	users := &identityclient.Resolver{BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
 		Client: &http.Client{Timeout: 5 * time.Second}, TTL: 10 * time.Second}
 	community := &communityclient.Client{BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey,
@@ -51,7 +59,7 @@ func main() {
 		Handler: httpapi.NewMux(httpapi.Deps{
 			Verifier: verifier,
 			Inbox:    &inbox.Handler{Users: users, Store: store, Community: community},
-			Prefs:    &prefs.Handler{Users: users, Store: store},
+			Prefs:    &prefs.Handler{Users: users, Store: pg},
 		}),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second,

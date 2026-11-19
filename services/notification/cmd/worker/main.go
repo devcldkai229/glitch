@@ -20,12 +20,14 @@ import (
 	"time"
 
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/inbound/sqsconsumer"
+	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/cachedstore"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/communityclient"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/notification/internal/application/fanout"
 	"github.com/devcldkai229/glitch/services/notification/internal/application/janitor"
 	"github.com/devcldkai229/glitch/services/notification/internal/config"
+	"github.com/devcldkai229/glitch/services/notification/internal/platform/cachex"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -51,7 +53,11 @@ func main() {
 	if err := pool.Ping(ctx); err != nil {
 		log.Fatalf("db ping: %v", err)
 	}
-	store := postgres.NewStore(pool)
+	pg := postgres.NewStore(pool)
+	// Inserts bump the recipients' unread epochs (the API's cached counts).
+	cache := cachex.FromEnv(ctx, "notification:")
+	defer func() { _ = cache.Close() }()
+	store := &cachedstore.Store{Store: pg, Cache: cache}
 
 	var wg sync.WaitGroup
 	if *role != "janitor" {
@@ -67,7 +73,7 @@ func main() {
 			log.Fatalf("sqs: %v", err)
 		}
 		h := &fanout.Handler{
-			Store: store, Prefs: store,
+			Store: store, Prefs: pg,
 			Community: &communityclient.Client{BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey,
 				HTTP: &http.Client{Timeout: 2 * time.Second}},
 			Blocks: &identityclient.Blocks{BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,

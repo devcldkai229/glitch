@@ -84,7 +84,7 @@ func (c *AuthzClient) Check(ctx context.Context, userID, channelID uuid.UUID, ne
 	}
 	e := v.(cacheEntry)
 	c.mu.Lock()
-	if c.cache == nil {
+	if c.cache == nil || len(c.cache) >= maxAuthzEntries {
 		c.cache = make(map[string]cacheEntry)
 	}
 	c.cache[key] = e
@@ -150,7 +150,7 @@ func (c *AuthzClient) CheckBatch(ctx context.Context, userID uuid.UUID, channelI
 			}
 			exp := time.Now().Add(ttl)
 			c.mu.Lock()
-			if c.cache == nil {
+			if c.cache == nil || len(c.cache) >= maxAuthzEntries {
 				c.cache = make(map[string]cacheEntry)
 			}
 			for _, it := range res.Items {
@@ -336,3 +336,6 @@ func (m *MemoryAuthz) CheckBatch(ctx context.Context, userID uuid.UUID, ids []uu
 func Key(userID, channelID uuid.UUID) string {
 	return userID.String() + "|" + channelID.String()
 }
+
+// maxAuthzEntries caps the in-process authz cache (map restarts empty past it).
+const maxAuthzEntries = 100_000

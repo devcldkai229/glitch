@@ -516,3 +516,94 @@ func (c *Cache) LogStats(ctx context.Context, every time.Duration) {
 		}
 	}
 }
+
+// GetMany reads many keys in one pipeline and loads all misses with one
+// loader call (batch endpoints such as resolve-batch). load receives the
+// indexes of the missing keys and returns values for the ones that exist;
+// absent ones are negatively cached. No XFetch here: batch entries are
+// refreshed by their single-key readers or expire with jitter.
+func GetMany[T any](ctx context.Context, c *Cache, keys []string, o Options, load func(ctx context.Context, missing []int) (map[int]T, error)) ([]T, []bool, error) {
+	out := make([]T, len(keys))
+	found := make([]bool, len(keys))
+	all := make([]int, len(keys))
+	for i := range keys {
+		all[i] = i
+	}
+	if c == nil || len(keys) == 0 {
+		got, err := load(ctx, all)
+		for i, v := range got {
+			out[i], found[i] = v, true
+		}
+		return out, found, err
+	}
+	o = o.withDefaults()
+	pipe := c.rdb.Pipeline()
+	cmds := make([]*redis.StringCmd, len(keys))
+	for i, k := range keys {
+		cmds[i] = pipe.Get(ctx, c.prefix+k)
+	}
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		c.stats.redisErrors.Add(1)
+		v, lerr := c.bounded(ctx, func(ctx context.Context) (any, error) { return load(ctx, all) })
+		if lerr != nil {
+			return out, found, lerr
+		}
+		for i, val := range v.(map[int]T) {
+			out[i], found[i] = val, true
+		}
+		return out, found, nil
+	}
+	var missing []int
+	for i, cmd := range cmds {
+		raw, err := cmd.Bytes()
+		if err != nil {
+			missing = append(missing, i)
+			continue
+		}
+		var env envelope
+		if json.Unmarshal(raw, &env) != nil {
+			missing = append(missing, i)
+			continue
+		}
+		if env.Neg {
+			c.stats.negativeHits.Add(1)
+			continue
+		}
+		if json.Unmarshal(env.V, &out[i]) != nil {
+			missing = append(missing, i)
+			continue
+		}
+		found[i] = true
+		c.stats.hits.Add(1)
+	}
+	if len(missing) == 0 {
+		return out, found, nil
+	}
+	c.stats.misses.Add(int64(len(missing)))
+	v, err := c.bounded(ctx, func(ctx context.Context) (any, error) { return load(ctx, missing) })
+	if err != nil {
+		return out, found, err
+	}
+	got := v.(map[int]T)
+	wpipe := c.rdb.Pipeline()
+	for _, i := range missing {
+		ttl := Jitter(o.TTL, c.rnd())
+		if val, ok := got[i]; ok {
+			out[i], found[i] = val, true
+			b, merr := json.Marshal(val)
+			if merr != nil {
+				continue
+			}
+			env, _ := json.Marshal(envelope{V: b, Delta: 1, Exp: c.now().Add(ttl).UnixMilli()})
+			wpipe.Set(ctx, c.prefix+keys[i], env, ttl+o.StaleFor)
+		} else if o.NegativeTTL > 0 {
+			nttl := Jitter(o.NegativeTTL, c.rnd())
+			env, _ := json.Marshal(envelope{Neg: true, Exp: c.now().Add(nttl).UnixMilli()})
+			wpipe.Set(ctx, c.prefix+keys[i], env, nttl)
+		}
+	}
+	if _, err := wpipe.Exec(ctx); err != nil {
+		c.stats.redisErrors.Add(1)
+	}
+	return out, found, nil
+}

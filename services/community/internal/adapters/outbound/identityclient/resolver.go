@@ -72,7 +72,8 @@ func (r *Resolver) Resolve(ctx context.Context, issuer, subject string) (uuid.UU
 	}
 	e := v.(cacheEntry)
 	r.mu.Lock()
-	if r.cache == nil {
+	// Bounded: past maxResolverEntries the map restarts empty (entries are short-lived).
+	if r.cache == nil || len(r.cache) >= maxResolverEntries {
 		r.cache = make(map[string]cacheEntry)
 	}
 	r.cache[key] = e
@@ -164,3 +165,6 @@ func (m *MemoryResolver) Resolve(_ context.Context, issuer, subject string) (uui
 func Key(issuer, subject string) string {
 	return issuer + "\x00" + subject
 }
+
+// maxResolverEntries caps the in-process resolver cache.
+const maxResolverEntries = 50_000
