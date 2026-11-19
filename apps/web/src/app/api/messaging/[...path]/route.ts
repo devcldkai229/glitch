@@ -5,6 +5,7 @@ import { IdentityApiError } from "@/lib/api/errors";
 import { resolveBatchProfiles } from "@/lib/api/identity-internal";
 import { messagingFetch } from "@/lib/api/messaging-server";
 import { authOptions } from "@/lib/auth";
+import { appOriginFrom, BodyTooLarge, checkSameOrigin, readBoundedBody } from "@/lib/bff/request-guard";
 import {
   collectProfileIds,
   filterQuery,
@@ -25,6 +26,9 @@ type RouteCtx = { params: Promise<{ path: string[] }> };
 const MAX_BODY_BYTES = 64 * 1024;
 
 async function handle(req: Request, ctx: RouteCtx): Promise<Response> {
+  if (checkSameOrigin(req.method, req.headers, appOriginFrom(process.env.NEXTAUTH_URL))) {
+    return NextResponse.json({ error: "FORBIDDEN", message: "Cross-origin request refused" }, { status: 403 });
+  }
   const session = await getServerSession(authOptions);
   const token = session?.accessToken;
   if (!token) {
@@ -39,11 +43,14 @@ async function handle(req: Request, ctx: RouteCtx): Promise<Response> {
 
   let body: string | undefined;
   if (req.method !== "GET" && req.method !== "DELETE") {
-    body = await req.text();
-    if (body.length > MAX_BODY_BYTES) {
-      return NextResponse.json({ error: "invalid_input", message: "Body too large" }, { status: 413 });
+    try {
+      body = await readBoundedBody(req, MAX_BODY_BYTES);
+    } catch (err) {
+      if (err instanceof BodyTooLarge) {
+        return NextResponse.json({ error: "invalid_input", message: "Body too large" }, { status: 413 });
+      }
+      throw err;
     }
-    if (body === "") body = undefined;
   }
 
   const query = filterQuery(new URL(req.url).searchParams);

@@ -8,6 +8,7 @@ import {
   FORWARD_RESPONSE_HEADERS,
   matchGatewayRoute,
 } from "@/lib/bff/gateway-routes";
+import { appOriginFrom, BodyTooLarge, checkSameOrigin, readBoundedBody } from "@/lib/bff/request-guard";
 import { upstreamRaw, UpstreamError } from "@/lib/bff/upstream";
 
 /**
@@ -28,6 +29,9 @@ function json(status: number, error: string, message: string) {
 }
 
 async function handle(req: Request, ctx: RouteCtx): Promise<Response> {
+  if (checkSameOrigin(req.method, req.headers, appOriginFrom(process.env.NEXTAUTH_URL))) {
+    return json(403, "FORBIDDEN", "Cross-origin request refused");
+  }
   const { service, path } = await ctx.params;
   const route = matchGatewayRoute(service, req.method, path ?? []);
   if (!route) return json(404, "NOT_FOUND", "Unknown route");
@@ -41,9 +45,12 @@ async function handle(req: Request, ctx: RouteCtx): Promise<Response> {
 
   let body: string | undefined;
   if (req.method !== "GET" && req.method !== "DELETE") {
-    body = await req.text();
-    if (body.length > MAX_BODY_BYTES) return json(413, "invalid_input", "Body too large");
-    if (body === "") body = undefined;
+    try {
+      body = await readBoundedBody(req, MAX_BODY_BYTES);
+    } catch (err) {
+      if (err instanceof BodyTooLarge) return json(413, "invalid_input", "Body too large");
+      throw err;
+    }
   }
   const headers: Record<string, string> = {};
   for (const h of FORWARD_REQUEST_HEADERS) {
@@ -64,6 +71,7 @@ async function handle(req: Request, ctx: RouteCtx): Promise<Response> {
       if (v) out.set(h, v);
     }
     if (!out.has("cache-control")) out.set("cache-control", "no-store");
+    out.set("x-content-type-options", "nosniff");
     const empty = res.status === 204 || res.status === 304;
     return new Response(empty ? null : res.text, { status: res.status, headers: out });
   } catch (err) {

@@ -1,3 +1,4 @@
+import { appOriginFrom, checkSameOrigin } from "@/lib/bff/request-guard";
 import { privateJson, requireToken } from "@/lib/bff/session";
 import { upstreamJson, UpstreamError } from "@/lib/bff/upstream";
 
@@ -6,7 +7,10 @@ import { upstreamJson, UpstreamError } from "@/lib/bff/upstream";
  * a single-use, 30-second Realtime ticket (realtime-api-plan RT1). The browser
  * opens `GET /ws?ticket=…` with it and never sees the access token.
  */
-export async function POST(): Promise<Response> {
+export async function POST(req: Request): Promise<Response> {
+  if (checkSameOrigin("POST", req.headers, appOriginFrom(process.env.NEXTAUTH_URL))) {
+    return privateJson({ error: "FORBIDDEN", message: "Cross-origin request refused" }, 403);
+  }
   const auth = await requireToken();
   if ("response" in auth) return auth.response;
   try {

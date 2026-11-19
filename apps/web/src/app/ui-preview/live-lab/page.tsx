@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
-import { useSearchParams } from "next/navigation";
+import { notFound, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 
 import { RailCommunities } from "@/components/app-shell/rail-communities";
@@ -157,6 +157,8 @@ const noop = () => () => {};
 export default function LiveLabPage() {
   // Client only: sample timestamps are relative to "now" (no SSR mismatch).
   const mounted = useSyncExternalStore(noop, () => true, () => false);
+  // A design lab, not a product page: absent from production builds.
+  if (process.env.NODE_ENV === "production") notFound();
   if (!mounted) return null;
   return (
     <Seed>

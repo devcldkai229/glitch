@@ -78,8 +78,8 @@ export function matchGatewayRoute(service: string, method: string, segments: rea
 /** Request headers forwarded upstream (never Authorization or cookies). */
 export const FORWARD_REQUEST_HEADERS = ["content-type", "if-match", "if-none-match", "idempotency-key"] as const;
 
-/** Response headers returned to the browser. */
-export const FORWARD_RESPONSE_HEADERS = ["content-type", "etag", "cache-control", "location"] as const;
+/** Response headers returned to the browser (no Location: upstream URLs name internal hosts). */
+export const FORWARD_RESPONSE_HEADERS = ["content-type", "etag", "cache-control"] as const;
 
 /** Bounded query copy: at most 30 params, 500 chars each. */
 export function boundedQuery(search: URLSearchParams): string | null {
