@@ -92,6 +92,19 @@ $clientId = $idEnv["COGNITO_CLIENT_ID"]
 if (Test-Placeholder $clientId) { throw "identity/.env needs COGNITO_CLIENT_ID." }
 $jwks = "$issuer/.well-known/jwks.json"
 
+# Local role password: every <svc>_app/_migrate role shares the one Identity
+# already connects with (deploy/docker/postgres/init), so reuse it from
+# Identity's DATABASE_URL instead of hard-coding it here.
+$dbPw = $null
+if (-not (Test-Placeholder $idEnv["DATABASE_URL"])) {
+  try {
+    $info = ([System.Uri]$idEnv["DATABASE_URL"]).UserInfo
+    if ($info -match '^[^:]+:(.+)$') { $dbPw = [System.Uri]::UnescapeDataString($Matches[1]) }
+  } catch { }
+}
+if (-not $dbPw) { throw "Identity DATABASE_URL must carry the local Postgres role password." }
+$dbPwEnc = [System.Uri]::EscapeDataString($dbPw)
+
 $existing = @{}
 foreach ($n in @("community", "messaging", "notification", "realtime", "subscription")) {
   $existing[$n] = Read-DotEnv (Join-Path (& $svcDir $n) ".env")
@@ -145,8 +158,8 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
   $v = @{}
   foreach ($k in $common.Keys) { $v[$k] = $common[$k] }
   if ($n -ne "realtime") {
-    $v["DATABASE_URL"] = "postgres://$($n)_app:glitch_local_dev@127.0.0.1:$($pgPort)/glitch?sslmode=disable&search_path=$n"
-    $v["MIGRATION_DATABASE_URL"] = "postgres://$($n)_migrate:glitch_local_dev@127.0.0.1:$($pgPort)/glitch?sslmode=disable&search_path=$n"
+    $v["DATABASE_URL"] = "postgres://$($n)_app:$($dbPwEnc)@127.0.0.1:$($pgPort)/glitch?sslmode=disable&search_path=$n"
+    $v["MIGRATION_DATABASE_URL"] = "postgres://$($n)_migrate:$($dbPwEnc)@127.0.0.1:$($pgPort)/glitch?sslmode=disable&search_path=$n"
   }
   switch ($n) {
     "community" { foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }; $v["GRPC_PORT"] = "9082"; $v.Remove("COMMUNITY_GRPC_ADDR") }
