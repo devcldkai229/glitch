@@ -2,8 +2,10 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SessionProvider } from "next-auth/react";
+import { ThemeProvider } from "next-themes";
 import { useState } from "react";
 
+import { Toaster } from "@/components/ui/sonner";
 import { RealtimeProvider } from "@/providers/realtime-provider";
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
@@ -22,10 +24,13 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <SessionProvider>
-      <QueryClientProvider client={queryClient}>
-        <RealtimeProvider>{children}</RealtimeProvider>
-      </QueryClientProvider>
-    </SessionProvider>
+    <ThemeProvider attribute="class" defaultTheme="dark" themes={["dark", "light"]} enableSystem={false} disableTransitionOnChange>
+      <SessionProvider>
+        <QueryClientProvider client={queryClient}>
+          <RealtimeProvider>{children}</RealtimeProvider>
+          <Toaster position="bottom-right" richColors closeButton />
+        </QueryClientProvider>
+      </SessionProvider>
+    </ThemeProvider>
   );
 }
