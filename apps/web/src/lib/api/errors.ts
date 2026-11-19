@@ -8,12 +8,15 @@ export type ApiErrorBody = {
 export class IdentityApiError extends Error {
   readonly code: string;
   readonly status: number;
+  /** Other fields of the error body (e.g. {feature, limit} on QUOTA_EXCEEDED). */
+  readonly details: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, details: Record<string, unknown> = {}) {
     super(message);
     this.name = "IdentityApiError";
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -30,7 +33,7 @@ export function normalizeApiError(err: unknown): IdentityApiError {
       (status === 0
         ? "Network error — check your connection"
         : err.message || "Request failed");
-    return new IdentityApiError(status, code, message);
+    return new IdentityApiError(status, code, message, (data ?? {}) as Record<string, unknown>);
   }
   if (err instanceof Error) {
     return new IdentityApiError(0, "unknown", err.message);

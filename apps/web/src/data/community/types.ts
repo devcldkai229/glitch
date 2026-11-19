@@ -385,6 +385,11 @@ export type SampleAttachment =
       /** Optional local path when a real asset exists */
       href?: string;
       scanState?: AttachmentScanState;
+      /** Live Messaging asset: the URL is signed on demand (#25). */
+      assetId?: string;
+      mime?: string;
+      width?: number | null;
+      height?: number | null;
     };
 
 export type SampleContentBlock =
@@ -474,6 +479,10 @@ export type AttachmentDraft = {
   objectUrl: string;
   progress: number;
   scanState: AttachmentScanState;
+  /** Live: the uploaded asset (#23/#24) to attach on send. */
+  assetId?: string;
+  /** Live: why the upload failed (already user-facing text). */
+  error?: string;
 };
 
 /** Fixture entitlement for composer validation (not a backend call). */

@@ -2,7 +2,9 @@ import { encode } from "next-auth/jwt";
 import { type NextRequest, NextResponse } from "next/server";
 
 import { rateLimitAnonymous } from "@/lib/bff/rate-limit";
+import { LOCALE_COOKIE, LOCALE_COOKIE_MAX_AGE, normalizeLocale } from "@/i18n/config";
 import { fetchMeSnapshot } from "@/lib/cognito-token";
+import { deviceLabel, newSessionId, sessionHash } from "@/lib/session-device";
 import { identityUrl } from "@/lib/identity-url";
 import {
   chunkSessionToken,
@@ -118,6 +120,22 @@ export async function POST(req: NextRequest) {
 
   const expiresIn = payload.expires_in ?? 3600;
   const me = await fetchMeSnapshot(payload.access_token);
+  // One app session per sign-in; Identity keeps only its hash (devices list, revoke).
+  const sid = newSessionId();
+  try {
+    await fetch(identityUrl("/me/sessions"), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${payload.access_token}`,
+        "Content-Type": "application/json",
+        "X-Glitch-Session-Hash": sessionHash(sid),
+      },
+      body: JSON.stringify({ device_label: deviceLabel(req.headers.get("user-agent")) }),
+      signal: AbortSignal.timeout(5_000),
+    });
+  } catch {
+    // Best effort: the sign-in still works; the device just won't be listed.
+  }
 
   const token = await encode({
     token: {
@@ -131,6 +149,8 @@ export async function POST(req: NextRequest) {
       handle: me?.handle,
       onboardingCompleted: me?.onboardingCompleted ?? false,
       profileFetchedAt: Date.now(),
+      sid,
+      sessionCheckedAt: Date.now(),
     },
     secret,
     maxAge: SESSION_MAX_AGE,
@@ -158,6 +178,13 @@ export async function POST(req: NextRequest) {
   const baseName = sessionCookieName(secure);
   for (const part of chunkSessionToken(baseName, token)) {
     res.cookies.set(part.name, part.value, cookieOpts);
+  }
+
+  // The account's saved language wins over the browser default.
+  if (me?.locale) {
+    res.cookies.set(LOCALE_COOKIE, normalizeLocale(me.locale), {
+      path: "/", sameSite: "lax", secure, maxAge: LOCALE_COOKIE_MAX_AGE,
+    });
   }
 
   return res;

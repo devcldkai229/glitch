@@ -65,6 +65,8 @@ export function routeEvent(ev: EventData): Invalidation[] {
       if (channelId) out.push({ kind: "history", channelId });
     } else if (channelId) {
       out.push({ kind: "history", channelId });
+      // New or removed messages move the channel list's unread counters.
+      if (t === "message.created" || t === "message.deleted" || t === "message.author_purged") out.push({ kind: "readStates" });
     }
     if ((t === "message.pinned" || t === "message.unpinned" || (t === "message.deleted" && p.was_pinned)) && channelId) {
       out.push({ kind: "pins", channelId });

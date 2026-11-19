@@ -12,6 +12,8 @@ export class BffError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Other fields of the error body ({feature, limit}, {field}, an attempt…). */
+    readonly details: Record<string, unknown> = {},
   ) {
     super(message);
     this.name = "BffError";
@@ -46,14 +48,16 @@ export async function bffFetch<T>(
   if (!res.ok) {
     let code = "http_error";
     let message = "Something went wrong";
+    let details: Record<string, unknown> = {};
     try {
-      const b = (await res.json()) as { error?: string; message?: string };
+      const b = (await res.json()) as { error?: string; message?: string } & Record<string, unknown>;
       code = b.error ?? code;
       message = b.message ?? message;
+      details = b;
     } catch {
       /* non-JSON */
     }
-    throw new BffError(res.status, code, message);
+    throw new BffError(res.status, code, message, details);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;

@@ -75,3 +75,8 @@ test("layer 1: malformed ids are rejected before any lookup", async () => {
   assert.notEqual(validateParams("identity", ["users", "by-handle", "a"]), null);
   assert.notEqual(validateParams("identity", ["users", "by-handle", "x".repeat(40)]), null);
 });
+
+test("subscription webhooks are never reachable through the browser gateway", () => {
+  assert.equal(matchGatewayRoute("subscription", "POST", ["v1", "webhooks", "payos"]), null);
+  assert.notEqual(matchGatewayRoute("subscription", "POST", ["v1", "payment-methods"]), null);
+});

@@ -7,6 +7,7 @@ import { useState } from "react";
 import { SettingsSideNav } from "@/components/profile/profile-nav";
 import { ProfileShell } from "@/components/profile/profile-shell";
 import { Button } from "@/components/ui/button";
+import { useT } from "@/i18n/provider";
 import { useProfileDemoStore } from "@/stores/profile-demo-store";
 
 export function SettingsLayout({
@@ -24,6 +25,7 @@ export function SettingsLayout({
     (s) => JSON.stringify(s.baseline) !== JSON.stringify(s.draft),
   );
   const [error, setError] = useState<string | null>(null);
+  const t = useT();
 
   // Notification settings use notification-preview-store (not Identity draft).
   const prefsPages = pathname.includes("/settings/privacy");
@@ -38,7 +40,7 @@ export function SettingsLayout({
     try {
       await commitPreferences();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed");
+      setError(err instanceof Error ? err.message : t("common.saveFailed"));
     }
   }
 
@@ -60,7 +62,7 @@ export function SettingsLayout({
                 disabled={!dirty || saving}
                 onClick={() => void onSave()}
               >
-                {saving ? "Saving…" : "Save changes"}
+                {saving ? t("common.saving") : t("common.saveChanges")}
               </Button>
               <Button
                 type="button"
@@ -68,7 +70,7 @@ export function SettingsLayout({
                 disabled={!dirty || saving}
                 onClick={() => discardDraft()}
               >
-                Cancel
+                {t("common.cancel")}
               </Button>
             </div>
           ) : null}

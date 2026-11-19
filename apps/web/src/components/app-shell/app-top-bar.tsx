@@ -6,9 +6,11 @@ import { useShell } from "@/components/app-shell/shell-context";
 import { ThemeToggle } from "@/components/common/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { useUiStore } from "@/stores/ui-store";
+import { useT } from "@/i18n/provider";
 
-export function AppTopBar({ title = "Home" }: { title?: string }) {
+export function AppTopBar({ title }: { title?: string }) {
   const { openSearch } = useShell();
+  const t = useT();
   const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
 
   return (
@@ -17,7 +19,7 @@ export function AppTopBar({ title = "Home" }: { title?: string }) {
         variant="ghost"
         size="icon"
         className="lg:hidden"
-        aria-label="Open navigation"
+        aria-label={t("nav.openNavigation")}
         onClick={() => setSidebarOpen(true)}
       >
         <Menu className="size-5" />
@@ -25,7 +27,7 @@ export function AppTopBar({ title = "Home" }: { title?: string }) {
 
       <div className="min-w-0 flex-1">
         <h1 className="truncate font-display text-base font-semibold tracking-tight text-glitch-text sm:text-lg">
-          {title}
+          {title ?? t("nav.home")}
         </h1>
       </div>
 
@@ -33,10 +35,10 @@ export function AppTopBar({ title = "Home" }: { title?: string }) {
         variant="outline"
         className="hidden h-9 max-w-xs flex-1 justify-start gap-2 border-glitch-border bg-glitch-surface/60 text-glitch-muted sm:inline-flex md:max-w-sm"
         onClick={openSearch}
-        aria-label="Open search"
+        aria-label={t("nav.openSearch")}
       >
         <Search className="size-4 shrink-0" aria-hidden />
-        <span className="truncate text-sm">Search communities…</span>
+        <span className="truncate text-sm">{t("nav.searchPlaceholder")}</span>
         <kbd className="ml-auto hidden rounded border border-glitch-border px-1.5 py-0.5 font-mono text-[10px] text-glitch-muted lg:inline">
           ⌘K
         </kbd>
@@ -46,7 +48,7 @@ export function AppTopBar({ title = "Home" }: { title?: string }) {
         variant="ghost"
         size="icon"
         className="sm:hidden"
-        aria-label="Open search"
+        aria-label={t("nav.openSearch")}
         onClick={openSearch}
       >
         <Search className="size-5" />

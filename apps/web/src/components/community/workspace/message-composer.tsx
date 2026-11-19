@@ -21,7 +21,12 @@ import {
   canSendInChannel,
   hasCapability,
 } from "@/lib/community/permissions";
+import { TypingIndicator } from "@/components/community/workspace/typing-indicator";
+import { useT } from "@/i18n/provider";
+import { useTypingNotifier } from "@/providers/realtime-provider";
 import { cn } from "@/lib/utils";
+import { isMessagingLiveQuota, quotaMessage } from "@/lib/messaging/quota";
+import { attachmentTypeAllowed, MAX_FILES_PER_MESSAGE, uploadAttachment } from "@/lib/messaging/upload";
 import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
@@ -61,6 +66,9 @@ export function MessageComposer({
   const removeAttachmentDraft = useCommunityWorkspaceStore(
     (s) => s.removeAttachmentDraft,
   );
+  const updateAttachmentDraft = useCommunityWorkspaceStore((s) => s.updateAttachmentDraft);
+  const t = useT();
+  const notifyTyping = useTypingNotifier();
   const lastNotice = useCommunityWorkspaceStore((s) => s.lastNotice);
   const connectionState = useCommunityWorkspaceStore((s) => s.connectionState);
   const sendBlockedByConn = connectionBlocksSend(connectionState);
@@ -81,8 +89,10 @@ export function MessageComposer({
       : canSendInChannel(persona, channel);
   const canSend = canSendBase && !accessRevoked;
   const isAnnounce = channel.channelType === "ANNOUNCEMENT";
-  // Live uploads (#23–#25) are not wired in the web yet.
-  const canAttach = !messagingLive && canAttachFiles(persona) && canSend && !sendBlockedByConn;
+  const canAttach = messagingLive
+    ? canSend && !sendBlockedByConn && can("ATTACH_FILES")
+    : canAttachFiles(persona) && canSend && !sendBlockedByConn;
+  const uploading = attachmentDrafts.some((d) => !d.error && d.progress < 100);
   const entitlement = bundle.entitlement;
   const maxChars = entitlement?.maxBodyChars ?? 4000;
 
@@ -97,6 +107,7 @@ export function MessageComposer({
   function updateDraft(text: string) {
     if (threadRootId) setThreadDraft(threadRootId, text);
     else setDraft(channel.id, text);
+    if (messagingLive && !threadRootId && text.trim()) notifyTyping(channel.id);
     setMentionOpen(text.endsWith("@") || /(?:^|\s)@[\w]*$/.test(text));
   }
 
@@ -111,7 +122,7 @@ export function MessageComposer({
       if (res.ok) updateDraft("");
       return;
     }
-    if (!canSend || (!draft.trim() && attachmentDrafts.length === 0)) return;
+    if (!canSend || uploading || (!draft.trim() && attachmentDrafts.length === 0)) return;
     const res = sendMessage(communityId, channel.id, draft, {
       replyToId: replyTargetId,
       threadRootId: threadRootId ?? null,
@@ -126,8 +137,47 @@ export function MessageComposer({
     }
   }
 
+  function onLiveFiles(files: File[]) {
+    let count = attachmentDrafts.length;
+    for (const file of files) {
+      if (count >= MAX_FILES_PER_MESSAGE) {
+        useCommunityWorkspaceStore.setState({ lastNotice: t("composer.tooMany", { count: MAX_FILES_PER_MESSAGE }) });
+        break;
+      }
+      const type = file.type || "application/octet-stream";
+      if (!attachmentTypeAllowed(type)) {
+        useCommunityWorkspaceStore.setState({ lastNotice: t("composer.typeNotAllowed", { name: file.name }) });
+        continue;
+      }
+      count++;
+      const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      useCommunityWorkspaceStore.setState((s) => ({
+        attachmentDrafts: {
+          ...s.attachmentDrafts,
+          [channel.id]: [
+            ...(s.attachmentDrafts[channel.id] ?? []),
+            { id, fileName: file.name, mime: type, sizeBytes: file.size, objectUrl: "", progress: 0, scanState: "PENDING" },
+          ],
+        },
+      }));
+      uploadAttachment(channel.id, file, (progress) => updateAttachmentDraft(channel.id, id, { progress }))
+        .then((assetId) => updateAttachmentDraft(channel.id, id, { assetId, progress: 100 }))
+        .catch((err: unknown) => {
+          const quota = isMessagingLiveQuota(err);
+          updateAttachmentDraft(channel.id, id, {
+            progress: 100,
+            error: quota ? quotaMessage(t, err) : t("composer.uploadFailed", { name: file.name }),
+          });
+        });
+    }
+  }
+
   function onFiles(files: FileList | null) {
     if (!files || !canAttach) return;
+    if (messagingLive) {
+      onLiveFiles(Array.from(files));
+      return;
+    }
     for (const file of Array.from(files)) {
       const objectUrl = URL.createObjectURL(file);
       const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -252,6 +302,13 @@ export function MessageComposer({
         </div>
       ) : null}
 
+      {messagingLive && !threadRootId ? (
+        <TypingIndicator
+          channelId={channel.id}
+          selfId={bundle.actorId}
+          nameOf={(id) => bundle.members.find((m) => m.id === id)?.displayName}
+        />
+      ) : null}
       {attachmentDrafts.length > 0 ? (
         <ul className="mb-2 flex flex-wrap gap-2">
           {attachmentDrafts.map((a) => (
@@ -261,14 +318,18 @@ export function MessageComposer({
             >
               <div className="flex items-center gap-2">
                 <span className="max-w-[10rem] truncate">{a.fileName}</span>
-                <span className="text-[10px]">
-                  {a.progress < 100
-                    ? `${a.progress}%`
-                    : a.scanState === "QUARANTINED"
-                      ? "SIMULATED · quarantine"
-                      : a.scanState}
+                <span className={cn("text-[10px]", a.error && "text-destructive")}>
+                  {a.error
+                    ? a.error
+                    : a.progress < 100
+                      ? `${a.progress}%`
+                      : messagingLive
+                        ? t("composer.ready")
+                        : a.scanState === "QUARANTINED"
+                          ? "SIMULATED · quarantine"
+                          : a.scanState}
                 </span>
-                {a.progress >= 100 && a.scanState === "CLEAN" ? (
+                {!messagingLive && a.progress >= 100 && a.scanState === "CLEAN" ? (
                   <button
                     type="button"
                     className="text-[10px] text-amber-200/90 underline"
@@ -280,7 +341,7 @@ export function MessageComposer({
                 <button
                   type="button"
                   className="ml-auto text-glitch-muted hover:text-glitch-text"
-                  aria-label={`Remove ${a.fileName}`}
+                  aria-label={t("composer.removeFile", { name: a.fileName })}
                   onClick={() => removeAttachmentDraft(channel.id, a.id)}
                 >
                   <X className="size-3" />
@@ -413,12 +474,8 @@ export function MessageComposer({
             size="sm"
             className="h-8 w-8 p-0 text-glitch-muted"
             disabled={!canAttach}
-            aria-label="Attach"
-            title={
-              canAttach
-                ? "Attach — local preview only"
-                : "ATTACH_FILES not available"
-            }
+            aria-label={t("composer.attach")}
+            title={canAttach ? t("composer.attach") : t("composer.attachDisabled")}
             onClick={() => fileRef.current?.click()}
           >
             <Paperclip className="size-4" />
@@ -429,14 +486,15 @@ export function MessageComposer({
             size="sm"
             className="h-8 w-8 p-0 text-glitch-muted"
             disabled={!canSend && !editing}
-            aria-label="Emoji"
-            title="Emoji — local preview"
+            aria-label={t("composer.emoji")}
+            title={t("composer.emoji")}
             onClick={() => setEmojiOpen((o) => !o)}
           >
             <Smile className="size-4" />
           </Button>
-          <span className="ml-auto mr-2 text-[10px] text-glitch-muted">
-            {draft.length}/{maxChars} · Local preview
+          <span className="ml-auto mr-2 hidden text-[10px] text-glitch-muted sm:inline" title={t("composer.sendHint")}>
+            {draft.length}/{maxChars}
+            {messagingLive ? null : " · Local preview"}
           </span>
           <Button
             type="button"
@@ -444,14 +502,15 @@ export function MessageComposer({
             disabled={
               accessRevoked ||
               (!canSend && !editing) ||
+              uploading ||
               (!draft.trim() && attachmentDrafts.length === 0)
             }
             className="h-8 gap-1 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90"
             onClick={onSend}
-            title="Updates local fixture only — not Messaging Service"
+            title={uploading ? t("composer.waitUploads") : messagingLive ? t("composer.sendHint") : "Updates local fixture only — not Messaging Service"}
           >
             <SendHorizontal className="size-3.5" aria-hidden />
-            {editing ? "Save" : "Send"}
+            {editing ? t("composer.saveEdit") : t("composer.send")}
           </Button>
         </div>
       </div>
@@ -460,7 +519,7 @@ export function MessageComposer({
           {lastNotice}
         </p>
       ) : null}
-      {canAttach ? <AttachmentQuotaHint communityId={communityId} /> : null}
+      {canAttach && !messagingLive ? <AttachmentQuotaHint communityId={communityId} /> : null}
     </footer>
   );
 }

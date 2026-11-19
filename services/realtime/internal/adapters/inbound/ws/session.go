@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/devcldkai229/glitch/services/realtime/internal/domain/ticket"
 	"github.com/devcldkai229/glitch/services/realtime/internal/hub"
 	"github.com/devcldkai229/glitch/services/realtime/internal/ports"
 	"github.com/devcldkai229/glitch/services/realtime/internal/protocol"
@@ -34,6 +36,75 @@ type Session struct {
 	MaxSubs     int
 	Heartbeat   time.Duration
 	IdleTimeout time.Duration
+	// Tickets redeems reauth tickets (nil = no reauth: the session ends at TokenExp).
+	Tickets ports.TicketStore
+	// Presence counts live connections; Ephemeral publishes typing. Optional.
+	Presence  ports.Presence
+	Ephemeral ports.Ephemeral
+	Now       func() time.Time
+	// ReauthLead overrides DefaultReauthLead (tests).
+	ReauthLead time.Duration
+
+	expMu      sync.Mutex
+	reauthWarn *time.Timer
+	expiry     *time.Timer
+	typedAt    map[uuid.UUID]time.Time
+}
+
+// DefaultReauthLead is how long before expiry the client is asked for a new ticket.
+const DefaultReauthLead = 60 * time.Second
+
+// TypingInterval throttles typing per (connection, channel); clients hide
+// the indicator after about twice this.
+const TypingInterval = 3 * time.Second
+
+func (s *Session) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// armExpiry (re)schedules reauth_required at exp-ReauthLead and the close
+// at exp. Called at start and after every successful reauth.
+func (s *Session) armExpiry(exp time.Time) {
+	s.expMu.Lock()
+	defer s.expMu.Unlock()
+	if s.reauthWarn != nil {
+		s.reauthWarn.Stop()
+	}
+	if s.expiry != nil {
+		s.expiry.Stop()
+	}
+	c := s.Client
+	if s.Tickets != nil {
+		lead := s.ReauthLead
+		if lead <= 0 {
+			lead = DefaultReauthLead
+		}
+		warnIn := time.Until(exp.Add(-lead))
+		if warnIn < 0 {
+			warnIn = 0
+		}
+		deadline := exp.UTC().Format(time.RFC3339)
+		s.reauthWarn = time.AfterFunc(warnIn, func() {
+			c.Enqueue(protocol.Encode(protocol.OpReauthRequired, map[string]string{"deadline": deadline}, ""))
+		})
+	}
+	s.expiry = time.AfterFunc(time.Until(exp), func() {
+		c.Kill(protocol.CloseTokenExpired, "token expired")
+	})
+}
+
+func (s *Session) stopExpiry() {
+	s.expMu.Lock()
+	defer s.expMu.Unlock()
+	if s.reauthWarn != nil {
+		s.reauthWarn.Stop()
+	}
+	if s.expiry != nil {
+		s.expiry.Stop()
+	}
 }
 
 // Run blocks until the connection ends, then releases every subscription.
@@ -43,11 +114,19 @@ func (s *Session) Run(ctx context.Context) {
 
 	c := s.Client
 	c.Enqueue(protocol.Hello(c.ID, int(s.Heartbeat/time.Millisecond), s.MaxSubs))
-	// No reauth in v1: the session ends with the token it was opened with.
-	expiry := time.AfterFunc(time.Until(s.TokenExp), func() {
-		c.Kill(protocol.CloseTokenExpired, "token expired")
-	})
-	defer expiry.Stop()
+	s.armExpiry(s.TokenExp)
+	defer s.stopExpiry()
+	if s.Presence != nil {
+		if err := s.Presence.Connect(ctx, c.UserID); err != nil {
+			log.Printf("realtime: presence connect: %v", err)
+		}
+		go s.refreshPresence(ctx)
+		defer func() {
+			pctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = s.Presence.Disconnect(pctx, c.UserID)
+		}()
+	}
 
 	writerDone := make(chan struct{})
 	go func() {
@@ -142,6 +221,10 @@ func (s *Session) readLoop(ctx context.Context) {
 			s.handleSub(ctx, in)
 		case protocol.OpUnsub:
 			s.handleUnsub(ctx, in)
+		case protocol.OpReauth:
+			s.handleReauth(ctx, in)
+		case protocol.OpTyping:
+			s.handleTyping(ctx, in)
 		default:
 			s.Client.Enqueue(protocol.Error(protocol.ErrUnknownOp, in.Ref))
 		}
@@ -301,4 +384,82 @@ func (s *Session) handleUnsub(ctx context.Context, in protocol.Inbound) {
 		out[i] = id.String()
 	}
 	s.Client.Enqueue(protocol.Encode(protocol.OpUnsubOK, map[string][]string{"channel_ids": out}, in.Ref))
+}
+
+func (s *Session) refreshPresence(ctx context.Context) {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := s.Presence.Refresh(ctx, s.Client.UserID); err != nil && ctx.Err() == nil {
+				log.Printf("realtime: presence refresh: %v", err)
+			}
+		}
+	}
+}
+
+// handleReauth swaps in the expiry of a fresh ticket. The ticket must belong
+// to the same user; a failure keeps the old deadline (the client retries or
+// the connection closes at expiry with 4401).
+func (s *Session) handleReauth(ctx context.Context, in protocol.Inbound) {
+	c := s.Client
+	if s.Tickets == nil {
+		c.Enqueue(protocol.Error(protocol.ErrUnknownOp, in.Ref))
+		return
+	}
+	var d struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.Unmarshal(in.D, &d); err != nil || ticket.Validate(d.Ticket) != nil {
+		c.Enqueue(protocol.Error(protocol.ErrReauthFailed, in.Ref))
+		return
+	}
+	actx, cancel := context.WithTimeout(ctx, authzTimeout)
+	t, err := s.Tickets.Redeem(actx, ticket.Hash(d.Ticket))
+	cancel()
+	if err != nil || t.UserID != c.UserID || !t.TokenExp.After(s.now()) {
+		c.Enqueue(protocol.Error(protocol.ErrReauthFailed, in.Ref))
+		return
+	}
+	s.armExpiry(t.TokenExp)
+	c.Enqueue(protocol.Encode(protocol.OpReauthOK, map[string]string{"expires_at": t.TokenExp.UTC().Format(time.RFC3339)}, in.Ref))
+}
+
+// handleTyping publishes an ephemeral typing event to a channel this
+// connection is subscribed to (subscription = read access already checked).
+func (s *Session) handleTyping(ctx context.Context, in protocol.Inbound) {
+	c := s.Client
+	var d struct {
+		ChannelID string `json:"channel_id"`
+	}
+	if err := json.Unmarshal(in.D, &d); err != nil {
+		c.Enqueue(protocol.Error(protocol.ErrBadFrame, in.Ref))
+		return
+	}
+	id, err := uuid.Parse(d.ChannelID)
+	if err != nil || id == uuid.Nil {
+		c.Enqueue(protocol.Error(protocol.ErrInvalidChanID, in.Ref))
+		return
+	}
+	if !c.Subscribed(id) {
+		c.Enqueue(protocol.Error(protocol.ErrNotSubscribed, in.Ref))
+		return
+	}
+	if s.Ephemeral == nil {
+		return
+	}
+	now := s.now()
+	if s.typedAt == nil {
+		s.typedAt = map[uuid.UUID]time.Time{}
+	}
+	if last, ok := s.typedAt[id]; ok && now.Sub(last) < TypingInterval {
+		return // throttled silently
+	}
+	s.typedAt[id] = now
+	if err := s.Ephemeral.PublishTyping(ctx, id, c.UserID); err != nil {
+		log.Printf("realtime: typing publish: %v", err)
+	}
 }

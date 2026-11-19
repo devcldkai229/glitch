@@ -369,6 +369,10 @@ func TestWSClosesWhenTokenExpires(t *testing.T) {
 	}
 	defer conn.CloseNow()
 	_ = readFrame(t, conn) // hello
+	// A client that ignores reauth_required is closed with 4401 at expiry.
+	if f := readFrame(t, conn); f.Op != protocol.OpReauthRequired {
+		t.Fatalf("want reauth_required first, got %s", f.Op)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, _, err = conn.Read(ctx)

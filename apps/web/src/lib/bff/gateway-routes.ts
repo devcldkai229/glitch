@@ -30,6 +30,8 @@ type ServiceRule = {
   /** Paths (joined) that need no session. */
   publicPaths: RegExp[];
   methods: Set<string>;
+  /** Joined paths refused even though the prefix matches. */
+  deny?: RegExp[];
 };
 
 const ALL = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
@@ -44,7 +46,8 @@ const RULES: Record<GatewayService, ServiceRule> = {
     methods: ALL,
   },
   community: { prefixes: ["v1"], publicPaths: [], methods: ALL },
-  subscription: { prefixes: ["v1"], publicPaths: [/^v1\/plans$/], methods: ALL },
+  // Webhooks are server-to-server (PayOS → Traefik), never via a browser session.
+  subscription: { prefixes: ["v1"], publicPaths: [/^v1\/plans$/], methods: ALL, deny: [/^v1\/webhooks(\/|$)/] },
   notification: { prefixes: ["v1"], publicPaths: [], methods: ALL },
 };
 
@@ -67,7 +70,7 @@ export function matchGatewayRoute(service: string, method: string, segments: rea
   }
   const joined = segments.join("/");
   const ok = rule.prefixes.some((p) => joined === p || joined.startsWith(p + "/"));
-  if (!ok) return null;
+  if (!ok || rule.deny?.some((re) => re.test(joined))) return null;
   return {
     service,
     servicePath: "/" + segments.map((s) => (s.startsWith("@") ? s : encodeURIComponent(s))).join("/"),

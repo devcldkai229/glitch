@@ -29,6 +29,7 @@ import {
 } from "@/lib/home/community-accent";
 import { cn } from "@/lib/utils";
 import { useFeedUiStore } from "@/stores/feed-ui-store";
+import { useT } from "@/i18n/provider";
 
 function RailButton({
   label,
@@ -93,6 +94,7 @@ function RailButton({
 export function NavigationRail() {
   const pathname = usePathname();
   const { dataset, showNotice } = useShell();
+  const t = useT();
   const setCommunityPreviewId = useFeedUiStore(
     (s) => s.setCommunityPreviewId,
   );
@@ -116,37 +118,34 @@ export function NavigationRail() {
   return (
     <aside
       className="sticky top-0 hidden h-svh w-[72px] shrink-0 flex-col items-center border-r border-glitch-border/80 bg-glitch-bg py-3 lg:flex"
-      aria-label="Primary"
+      aria-label={t("nav.primary")}
     >
       <Link
         href="/app"
         className="mb-4 flex size-11 items-center justify-center rounded-xl bg-glitch-surface font-display text-sm font-bold tracking-tight text-glitch-accent ring-1 ring-glitch-border outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
-        aria-label="GLITCH home"
+        aria-label={t("nav.homeLink")}
       >
         G
       </Link>
 
       <nav
         className="flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto [scrollbar-width:none]"
-        aria-label="App"
+        aria-label={t("nav.app")}
       >
-        <RailButton label="Home" href="/app" active={isHome}>
+        <RailButton label={t("nav.home")} href="/app" active={isHome}>
           <Home className="size-5" aria-hidden />
         </RailButton>
         <RailButton
-          label="Discover"
+          label={t("nav.discover")}
           href="/app/discover/communities"
           active={isDiscover}
         >
           <Compass className="size-5" aria-hidden />
         </RailButton>
         <RailButton
-          label="Direct Messages"
+          label={t("nav.directMessages")}
           onClick={() =>
-            showNotice(
-              "Direct messages coming soon",
-              "DMs are not available in this preview.",
-            )
+            showNotice(t("nav.dmSoonTitle"), t("nav.dmSoonBody"))
           }
         >
           <MessageSquare className="size-5" aria-hidden />
@@ -165,7 +164,7 @@ export function NavigationRail() {
         ) : dataset.communities.length > 0 ? (
           <div
             className="mt-3 flex flex-col items-center gap-1.5 border-t border-glitch-border/60 pt-3"
-            aria-label="Your communities"
+            aria-label={t("nav.yourCommunities")}
           >
             {dataset.communities.slice(0, 4).map((c) => (
               <Tooltip key={c.id}>
@@ -180,7 +179,7 @@ export function NavigationRail() {
                       onClick={() => setCommunityPreviewId(c.id)}
                       aria-label={
                         c.unreadCount
-                          ? `${c.name}, ${c.unreadCount} unread`
+                          ? t("nav.unreadCount", { name: c.name, count: c.unreadCount })
                           : c.name
                       }
                     />
@@ -221,7 +220,7 @@ export function NavigationRail() {
               <Link
                 href="/app/discover/create"
                 className="inline-flex size-11 items-center justify-center rounded-xl text-glitch-muted transition-colors hover:bg-glitch-surface/70 hover:text-glitch-text outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
-                aria-label="Create community"
+                aria-label={t("nav.createCommunity")}
                 aria-current={
                   pathname === "/app/discover/create" ? "page" : undefined
                 }
@@ -230,7 +229,7 @@ export function NavigationRail() {
           >
             <Plus className="size-5" aria-hidden />
           </TooltipTrigger>
-          <TooltipContent side="right">Create community</TooltipContent>
+          <TooltipContent side="right">{t("nav.createCommunity")}</TooltipContent>
         </Tooltip>
         <UserMenu user={liveUser ?? dataset.user} compact />
       </div>

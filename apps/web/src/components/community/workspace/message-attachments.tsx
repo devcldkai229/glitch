@@ -1,8 +1,12 @@
 "use client";
 
 import Image from "next/image";
-import { Copy, FileText, Link2, ShieldAlert } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Copy, Download, FileText, Link2, ShieldAlert } from "lucide-react";
 import { useState } from "react";
+
+import { useT } from "@/i18n/provider";
+import { messagingApi } from "@/lib/messaging/live-client";
 
 import { Button } from "@/components/ui/button";
 import type { SampleAttachment } from "@/data/community/types";
@@ -66,6 +70,13 @@ export function MessageAttachments({
         }
         if (att.kind === "code") {
           return <CodeBlock key={att.id ?? att.language} att={att} />;
+        }
+        if (att.kind === "file" && att.assetId) {
+          return att.mime?.startsWith("image/") && att.scanState === "CLEAN" ? (
+            <LiveImage key={att.id} att={att} large={large} />
+          ) : (
+            <LiveFileChip key={att.id} att={att} />
+          );
         }
         if (att.kind === "file") {
           return <FileChip key={att.id ?? att.filename} att={att} />;
@@ -221,5 +232,81 @@ function FileChip({
         <p className="text-[11px] text-glitch-muted">{att.sizeLabel}</p>
       </div>
     </div>
+  );
+}
+
+/** A short-lived signed URL for a live asset (#25), refreshed before it expires. */
+function useAssetUrl(assetId: string, enabled = true) {
+  return useQuery({
+    queryKey: ["messaging", "attachment-url", assetId],
+    queryFn: () => messagingApi.attachmentUrl(assetId),
+    enabled,
+    staleTime: 4 * 60 * 1000, // presigned for 5 minutes
+    gcTime: 4 * 60 * 1000,
+  });
+}
+
+function LiveImage({ att, large }: { att: Extract<SampleAttachment, { kind: "file" }>; large?: boolean }) {
+  const t = useT();
+  const setLightbox = useCommunityWorkspaceStore((s) => s.setLightboxSrc);
+  const url = useAssetUrl(att.assetId!);
+  const ratio = att.width && att.height ? `${att.width} / ${att.height}` : "4 / 3";
+  return (
+    <button
+      type="button"
+      className={cn(
+        "relative block overflow-hidden rounded-xl bg-glitch-surface/50 ring-1 ring-glitch-border/80 transition hover:ring-glitch-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent",
+        large ? "max-w-xl" : "max-w-sm",
+      )}
+      style={{ aspectRatio: ratio, width: "100%" }}
+      onClick={() => url.data && setLightbox(url.data.url)}
+      aria-label={t("attachments.open", { name: att.filename })}
+    >
+      {url.data ? (
+        // eslint-disable-next-line @next/next/no-img-element -- presigned, short-lived URL
+        <img src={url.data.url} alt={att.filename} className="size-full object-cover" loading="lazy" decoding="async" />
+      ) : url.isError ? (
+        <span className="flex size-full items-center justify-center text-xs text-glitch-muted">{t("attachments.unavailable")}</span>
+      ) : (
+        <span className="block size-full animate-pulse bg-glitch-surface" aria-hidden />
+      )}
+    </button>
+  );
+}
+
+function LiveFileChip({ att }: { att: Extract<SampleAttachment, { kind: "file" }> }) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const blocked = att.scanState === "QUARANTINED" || att.scanState === "FAILED";
+  const pending = att.scanState === "PENDING";
+  async function open() {
+    if (blocked || pending || busy) return;
+    setBusy(true);
+    try {
+      const { url } = await messagingApi.attachmentUrl(att.assetId!);
+      window.open(url, "_blank", "noopener,noreferrer");
+    } catch {
+      /* the chip shows the state; nothing else to do */
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => void open()}
+      disabled={blocked || pending}
+      className="inline-flex max-w-sm items-center gap-2 rounded-xl border border-glitch-border/70 bg-glitch-surface/40 px-3 py-2 text-left transition-colors hover:bg-glitch-surface disabled:cursor-default disabled:opacity-70"
+      aria-label={t("attachments.open", { name: att.filename })}
+    >
+      {blocked ? <ShieldAlert className="size-4 text-amber-400" aria-hidden /> : <FileText className="size-4 text-glitch-accent" aria-hidden />}
+      <span className="min-w-0">
+        <span className="block truncate text-sm text-glitch-text">{att.filename}</span>
+        <span className="block text-[11px] text-glitch-muted">
+          {blocked ? t("attachments.blocked") : pending ? t("attachments.pending") : att.sizeLabel}
+        </span>
+      </span>
+      {!blocked && !pending ? <Download className="ml-1 size-4 text-glitch-muted" aria-hidden /> : null}
+    </button>
   );
 }

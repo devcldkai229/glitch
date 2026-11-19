@@ -70,6 +70,10 @@ async function handle(req: Request, ctx: RouteCtx): Promise<Response> {
     const v = req.headers.get(h);
     if (v) headers[h] = v;
   }
+  // Device list / sign-out-others: Identity needs this device's session hash.
+  if (route.service === "identity" && route.servicePath.startsWith("/me/sessions") && session?.sessionHash) {
+    headers["X-Glitch-Session-Hash"] = session.sessionHash;
+  }
 
   try {
     const res = await upstreamRaw(route.service, route.servicePath + query, {
