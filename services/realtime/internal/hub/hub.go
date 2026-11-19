@@ -40,6 +40,11 @@ type Hub struct {
 	shards [shardCount]shard
 	// users is the per-user stream registry (rt:user:{id}), keyed by user id.
 	users [shardCount]shard
+	// comms is the community stream registry (rt:comm:{id}).
+	comms [shardCount]shard
+
+	hook    PermissionHook
+	hookSem chan struct{}
 
 	// subMu orders "registry change + broker (UN)SUBSCRIBE" so a last-unsubscribe
 	// and a first-subscribe of the same channel cannot reach Redis out of order.
@@ -72,6 +77,7 @@ func New(ps ports.PubSub, opts Options) *Hub {
 	for i := range h.shards {
 		h.shards[i].subs = make(map[uuid.UUID]map[*Client]struct{})
 		h.users[i].subs = make(map[uuid.UUID]map[*Client]struct{})
+		h.comms[i].subs = make(map[uuid.UUID]map[*Client]struct{})
 	}
 	return h
 }
@@ -130,6 +136,7 @@ func (h *Hub) Unregister(ctx context.Context, c *Client) {
 			log.Printf("realtime: unsubscribe on close: %v", err)
 		}
 	}
+	h.unregisterCommunities(ctx, c)
 	h.subMu.Lock()
 	if h.removeUserLocked(c) {
 		if err := h.ps.Unsubscribe(ctx, protocol.UserChannelName(c.UserID)); err != nil {
@@ -255,6 +262,10 @@ func (h *Hub) Dispatch(channel string, payload []byte) {
 	frame, _, err := protocol.EventFrame(payload)
 	if err != nil {
 		log.Printf("realtime: drop malformed event on %s: %v", channel, err)
+		return
+	}
+	if kind == protocol.KindCommunity {
+		h.dispatchCommunity(id, frame, payload)
 		return
 	}
 	now := h.opts.Now()

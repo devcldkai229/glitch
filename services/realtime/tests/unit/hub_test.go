@@ -404,7 +404,7 @@ func TestEventFrameAcceptsUserScopedEnvelope(t *testing.T) {
 	if k, id, ok := protocol.ParseName("rt:user:" + uuid.Nil.String()); !ok || k != protocol.KindUser || id != uuid.Nil {
 		t.Fatal("ParseName rt:user")
 	}
-	if _, _, ok := protocol.ParseName("rt:comm:" + uuid.NewString()); ok {
+	if _, _, ok := protocol.ParseName("rt:presence:" + uuid.NewString()); ok {
 		t.Fatal("unknown family must not parse")
 	}
 }

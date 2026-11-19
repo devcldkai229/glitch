@@ -28,6 +28,9 @@ type Client struct {
 	mu     sync.Mutex
 	subs   map[uuid.UUID]struct{}
 	resync map[uuid.UUID]struct{}
+	// comms / commResync are the community streams (rt:comm:{id}).
+	comms      map[uuid.UUID]struct{}
+	commResync map[uuid.UUID]struct{}
 	// userResync: an event on the user stream was dropped (or the broker
 	// reconnected); the client refetches read states (#22).
 	userResync bool
@@ -44,6 +47,8 @@ func newClient(id string, userID uuid.UUID, queue, maxDrops int, dropWindow time
 		dropWindow: dropWindow,
 		subs:       make(map[uuid.UUID]struct{}),
 		resync:     make(map[uuid.UUID]struct{}),
+		comms:      make(map[uuid.UUID]struct{}),
+		commResync: make(map[uuid.UUID]struct{}),
 	}
 }
 
@@ -130,6 +135,9 @@ func (c *Client) markResyncAll() {
 	for id := range c.subs {
 		c.resync[id] = struct{}{}
 	}
+	for id := range c.comms {
+		c.commResync[id] = struct{}{}
+	}
 	c.userResync = true
 	c.mu.Unlock()
 	c.wake()
@@ -188,6 +196,56 @@ func (c *Client) subscribedIDs() []uuid.UUID {
 	defer c.mu.Unlock()
 	out := make([]uuid.UUID, 0, len(c.subs))
 	for id := range c.subs {
+		out = append(out, id)
+	}
+	return out
+}
+
+// deliverCommunity is deliver for a community stream.
+func (c *Client) deliverCommunity(frame []byte, communityID uuid.UUID, now time.Time) (dropped bool) {
+	return c.offer(frame, now, func() { c.commResync[communityID] = struct{}{} })
+}
+
+// TakeCommunityResync returns and clears communities needing a resync frame.
+func (c *Client) TakeCommunityResync() []uuid.UUID {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.commResync) == 0 {
+		return nil
+	}
+	out := make([]uuid.UUID, 0, len(c.commResync))
+	for id := range c.commResync {
+		if _, still := c.comms[id]; still {
+			out = append(out, id)
+		}
+		delete(c.commResync, id)
+	}
+	return out
+}
+
+// InCommunity reports whether the client listens to a community stream.
+func (c *Client) InCommunity(id uuid.UUID) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.comms[id]
+	return ok
+}
+
+// CommunityCount is the number of community subscriptions.
+func (c *Client) CommunityCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.comms)
+}
+
+// SubscribedChannels lists the channel subscriptions.
+func (c *Client) SubscribedChannels() []uuid.UUID { return c.subscribedIDs() }
+
+func (c *Client) communityIDs() []uuid.UUID {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]uuid.UUID, 0, len(c.comms))
+	for id := range c.comms {
 		out = append(out, id)
 	}
 	return out

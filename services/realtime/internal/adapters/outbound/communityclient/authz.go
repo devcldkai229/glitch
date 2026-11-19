@@ -160,6 +160,7 @@ func (a *BatchAuthz) now() time.Time {
 type MemoryAuthz struct {
 	mu      sync.Mutex
 	Allowed map[uuid.UUID]bool
+	Members map[uuid.UUID]bool
 	err     error
 	calls   int
 }
@@ -191,4 +192,81 @@ func (m *MemoryAuthz) CheckBatch(_ context.Context, _ uuid.UUID, ids []uuid.UUID
 		out[id] = m.Allowed[id]
 	}
 	return out, nil
+}
+
+// Invalidate implements ports.Authorizer.
+func (a *BatchAuthz) Invalidate(userID uuid.UUID) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for k := range a.cache {
+		if k.user == userID {
+			delete(a.cache, k)
+		}
+	}
+}
+
+// CommunityMember implements ports.Authorizer via #65 (not cached: it gates
+// one subscription per community and runs again on every permission change).
+func (a *BatchAuthz) CommunityMember(ctx context.Context, userID, communityID uuid.UUID) (bool, error) {
+	if a.BaseURL == "" || a.InternalKey == "" {
+		return false, fmt.Errorf("%w: community internal not configured", ports.ErrUnavailable)
+	}
+	raw, _ := json.Marshal(map[string]any{"user_id": userID.String(), "community_id": communityID.String(), "need": []string{}})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.BaseURL+"/internal/v1/authz/community-check", bytes.NewReader(raw))
+	if err != nil {
+		return false, fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Glitch-Internal-Key", a.InternalKey)
+	client := a.Client
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Second}
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return false, fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
+		return false, fmt.Errorf("%w: community-check status %d", ports.ErrUnavailable, res.StatusCode)
+	}
+	var out struct {
+		Allowed bool `json:"allowed"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&out); err != nil {
+		return false, fmt.Errorf("%w: decode: %v", ports.ErrUnavailable, err)
+	}
+	return out.Allowed, nil
+}
+
+// CommunityMember implements ports.Authorizer: Members[community] decides.
+func (m *MemoryAuthz) CommunityMember(_ context.Context, _, communityID uuid.UUID) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls++
+	if m.err != nil {
+		return false, m.err
+	}
+	return m.Members[communityID], nil
+}
+
+// Invalidate implements ports.Authorizer.
+func (m *MemoryAuthz) Invalidate(uuid.UUID) {}
+
+// SetAllowed changes one channel decision (safe for concurrent use).
+func (m *MemoryAuthz) SetAllowed(channelID uuid.UUID, allowed bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Allowed[channelID] = allowed
+}
+
+// SetMember changes one community decision (safe for concurrent use).
+func (m *MemoryAuthz) SetMember(communityID uuid.UUID, member bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Members == nil {
+		m.Members = map[uuid.UUID]bool{}
+	}
+	m.Members[communityID] = member
 }

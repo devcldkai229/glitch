@@ -193,3 +193,16 @@ Khi nhận SIGTERM: ngừng nhận connection mới, gửi `{op:"reconnect", d:{
 - **F-009:** restart node có 10K connection giả lập → client reconnect rải đều theo jitter, Community #58 không bị dồn quá X req/s (đặt ngưỡng khi đo).
 - **F-011:** kill Redis → gửi message vẫn trả ACK. Realtime gửi `resync` khi Redis sống lại.
 - **Metrics:** số connection, subscription, độ sâu queue p99, số event drop, độ trễ fan-out (relay `occurred_at` → lúc ghi socket), phục vụ NFR-07.
+
+## Implementation notes — rt:comm and revocation (2026-11-19, IMPLEMENTED)
+
+- **Protocol (differs from `focus` above):** community streams use the existing `sub`/`unsub` ops with `{"community_ids": [...]}` next to `channel_ids`. `sub_ok` adds `communities_ok` and `communities_denied`. There can be up to 10 communities per connection. Membership is checked through Community #65 with an empty `need`, so any active member passes. The check is not cached.
+- **Revocation:**
+  - Events that affect one user (`member.kicked`, `member.banned`, `member.left`, `member.roles_changed`, `member.timed_out`, matched on `payload.user_id`) re-check only that user's connections.
+  - Events that affect the whole community (`role.updated`, `role.deleted`, `role.reordered`, `channel.permissions_changed`, `channel.archived`, `channel.deleted`, `community.archived`, `community.deleting`) re-check every connection subscribed to that community.
+  - The re-check clears the user's authz cache, runs #58 on every channel subscription, and runs #65 when the event is a removal. Anything denied is unsubscribed, and the client receives `{"op":"revoked","d":{"channel_ids":[…],"community_ids":[…]}}`.
+  - If Community is down during a re-check, the socket closes with 1011 (fail closed). The client reconnects and every `sub` is checked again.
+  - At most 64 re-checks run concurrently per node.
+- **Resync:** an event dropped from a community stream produces `{"op":"resync","d":{"scope":"community","community_id":…}}`.
+- **Limitation:** a connection hears a kick only while it is subscribed to that community's stream. The web client subscribes to the community on screen together with its channels. Delivering `member.*` on `rt:user` from Community's relay would remove this dependency (not done).
+- **Not done:** `reauth`, `typing`, presence, admission, stats.

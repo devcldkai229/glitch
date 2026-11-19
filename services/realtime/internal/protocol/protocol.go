@@ -26,7 +26,9 @@ const (
 	OpEvent     = "ev"
 	OpResync    = "resync"
 	OpReconnect = "reconnect"
-	OpError     = "error"
+	// OpRevoked lists subscriptions the server removed after a permission change.
+	OpRevoked = "revoked"
+	OpError   = "error"
 )
 
 // Close codes (4xxx = application).
@@ -48,8 +50,9 @@ const (
 // Broker channel families (event-backbone §5): channel-scoped events and the
 // per-user stream (read_cursor.advanced, unattached upload verdicts, …).
 const (
-	ChannelPrefix = "rt:ch:"
-	UserPrefix    = "rt:user:"
+	ChannelPrefix   = "rt:ch:"
+	UserPrefix      = "rt:user:"
+	CommunityPrefix = "rt:comm:"
 )
 
 // Kind is the broker channel family a name belongs to.
@@ -59,6 +62,7 @@ type Kind int
 const (
 	KindChannel Kind = iota + 1
 	KindUser
+	KindCommunity
 )
 
 // Inbound is a decoded client frame; D stays raw until the op is known.
@@ -70,7 +74,8 @@ type Inbound struct {
 
 // ChannelIDs is the payload of sub/unsub.
 type ChannelIDs struct {
-	ChannelIDs []string `json:"channel_ids"`
+	ChannelIDs   []string `json:"channel_ids"`
+	CommunityIDs []string `json:"community_ids,omitempty"`
 }
 
 type outbound struct {
@@ -108,6 +113,25 @@ func ResyncUser() []byte {
 	return Encode(OpResync, map[string]string{"scope": "user"}, "")
 }
 
+// ResyncCommunity tells the client a community stream lost events (refetch the
+// channel tree / members).
+func ResyncCommunity(id uuid.UUID) []byte {
+	return Encode(OpResync, map[string]string{"scope": "community", "community_id": id.String()}, "")
+}
+
+// Revoked lists channels and communities the server unsubscribed.
+func Revoked(channelIDs, communityIDs []uuid.UUID) []byte {
+	return Encode(OpRevoked, map[string][]string{"channel_ids": strs(channelIDs), "community_ids": strs(communityIDs)}, "")
+}
+
+func strs(ids []uuid.UUID) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = id.String()
+	}
+	return out
+}
+
 // Reconnect asks the client to reconnect after a jittered delay (graceful drain).
 func Reconnect(afterMS int) []byte {
 	return Encode(OpReconnect, map[string]int{"after_ms": afterMS}, "")
@@ -131,6 +155,28 @@ type eventData struct {
 	ChannelID string          `json:"channel_id,omitempty"`
 	Seq       *int64          `json:"seq"`
 	Payload   json.RawMessage `json:"payload"`
+}
+
+// EventMeta is what the gateway itself reads from an event (revocation).
+type EventMeta struct {
+	Type   string
+	UserID uuid.UUID // payload user_id, uuid.Nil when absent
+}
+
+// Meta extracts EventMeta from a relay envelope.
+func Meta(raw []byte) EventMeta {
+	var env struct {
+		EventType string `json:"event_type"`
+		Payload   struct {
+			UserID string `json:"user_id"`
+		} `json:"payload"`
+	}
+	_ = json.Unmarshal(raw, &env)
+	m := EventMeta{Type: env.EventType}
+	if id, err := uuid.Parse(env.Payload.UserID); err == nil {
+		m.UserID = id
+	}
+	return m
 }
 
 // EventFrame converts one relay envelope into an `ev` frame. It runs once per
@@ -167,15 +213,24 @@ func ChannelName(id uuid.UUID) string { return ChannelPrefix + id.String() }
 // UserChannelName is the broker channel of a user's private stream.
 func UserChannelName(id uuid.UUID) string { return UserPrefix + id.String() }
 
+// CommunityChannelName is the broker channel of a community stream.
+func CommunityChannelName(id uuid.UUID) string { return CommunityPrefix + id.String() }
+
 // ParseName maps a broker channel name back to its family and id.
 func ParseName(name string) (Kind, uuid.UUID, bool) {
-	kind := KindChannel
-	rest, ok := strings.CutPrefix(name, ChannelPrefix)
-	if !ok {
-		if rest, ok = strings.CutPrefix(name, UserPrefix); !ok {
-			return 0, uuid.Nil, false
+	var kind Kind
+	var rest string
+	for _, f := range []struct {
+		prefix string
+		kind   Kind
+	}{{ChannelPrefix, KindChannel}, {UserPrefix, KindUser}, {CommunityPrefix, KindCommunity}} {
+		if r, ok := strings.CutPrefix(name, f.prefix); ok {
+			rest, kind = r, f.kind
+			break
 		}
-		kind = KindUser
+	}
+	if kind == 0 {
+		return 0, uuid.Nil, false
 	}
 	id, err := uuid.Parse(rest)
 	if err != nil {

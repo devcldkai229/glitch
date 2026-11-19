@@ -10,6 +10,7 @@ import (
 	"time"
 
 	httpapi "github.com/devcldkai229/glitch/services/realtime/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/inbound/ws"
 	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/outbound/communityclient"
 	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/outbound/redisx"
@@ -54,6 +55,8 @@ func main() {
 		Client: &http.Client{Timeout: 5 * time.Second}, DefaultTTL: 5 * time.Second,
 	}
 	tickets := &redisx.TicketStore{Client: rdb}
+	// Kicks, bans and role/override changes on rt:comm re-check live subscriptions.
+	h.SetPermissionHook((&ws.Revalidator{Hub: h, Authz: authz}).Handle)
 
 	srv := &http.Server{
 		Addr: ":" + cfg.Port,

@@ -34,6 +34,10 @@ type TicketStore interface {
 // Authorizer answers "may this user receive events of these channels" in one call (Community #58).
 type Authorizer interface {
 	CheckBatch(ctx context.Context, userID uuid.UUID, channelIDs []uuid.UUID) (map[uuid.UUID]bool, error)
+	// CommunityMember is Community #65 with no permission: is the user an active member.
+	CommunityMember(ctx context.Context, userID, communityID uuid.UUID) (bool, error)
+	// Invalidate drops cached decisions of a user (after a permission change).
+	Invalidate(userID uuid.UUID)
 }
 
 // PubSub is the node's single Redis subscribe connection. Calls only write the
