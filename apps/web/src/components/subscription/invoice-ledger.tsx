@@ -24,7 +24,7 @@ export function InvoiceLedger({
   return (
     <div className="overflow-x-auto rounded-xl border border-glitch-border/70">
       <table className="w-full min-w-[36rem] text-left text-sm">
-        <thead className="border-b border-glitch-border/60 bg-[#12151c] text-[11px] text-glitch-muted">
+        <thead className="border-b border-glitch-border/60 bg-glitch-surface text-[11px] text-glitch-muted">
           <tr>
             <th className="px-3 py-2 font-medium">Invoice</th>
             <th className="px-3 py-2 font-medium">Period</th>

@@ -1,21 +1,21 @@
 "use client";
 
+import { Bell, BellOff, CheckCheck, Settings } from "lucide-react";
 import Link from "next/link";
-import { Bell, Settings } from "lucide-react";
+import { useState } from "react";
 
-import { NotificationRow } from "@/components/notification/notification-row";
-import { buttonVariants } from "@/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverTitle,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { EmptyState, ErrorState, ListSkeleton } from "@/components/common/states";
+import { LiveNotificationRow } from "@/components/notification/live-notification-row";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { useLiveNotifications, useNotificationActions } from "@/hooks/notification/use-live-notifications";
 import { cn } from "@/lib/utils";
-import { useNotificationPreviewStore } from "@/stores/notification-preview-store";
 
+/**
+ * Bell with the unread badge from the shell aggregate (kept live by realtime
+ * events). The latest notifications load only when the popover opens.
+ */
 export function NotificationBellPopover({
   className,
   iconClassName,
@@ -29,86 +29,62 @@ export function NotificationBellPopover({
   showLabel?: boolean;
   side?: "top" | "bottom" | "left" | "right";
 }) {
-  const notifications = useNotificationPreviewStore((s) => s.notifications);
-  const connectionState = useNotificationPreviewStore((s) => s.connectionState);
-  const latest = notifications
-    .filter((n) => n.state !== "CANCELLED")
-    .sort(
-      (a, b) =>
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    )
-    .slice(0, 5);
-  const unreadN = notifications.filter(
-    (n) => n.state !== "CANCELLED" && n.readAt == null,
-  ).length;
-  const unreadBadge =
-    unreadN <= 0 ? null : unreadN > 99 ? "99+" : String(unreadN);
+  const [open, setOpen] = useState(false);
+  const list = useLiveNotifications("all", { limit: 8, enabled: open });
+  const { markAll } = useNotificationActions();
+  const unread = list.unread;
+  const badge = unread <= 0 ? null : list.capped || unread > 99 ? "99+" : String(unread);
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
           <button
             type="button"
-            className={cn(
-              "relative inline-flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent",
-              className,
-            )}
-            aria-label={
-              unreadBadge
-                ? `${label}, ${unreadBadge} unread`
-                : label
-            }
+            className={cn("relative inline-flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent", className)}
+            aria-label={badge ? `${label}, ${badge} unread` : label}
           />
         }
       >
         <Bell className={cn("size-5", iconClassName)} aria-hidden />
-        {showLabel ? (
-          <span className="text-[10px]">{label === "Notifications" ? "Alerts" : label}</span>
-        ) : null}
-        {unreadBadge ? (
-          <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-glitch-accent px-1 text-[9px] font-semibold text-glitch-bg">
-            {unreadBadge}
+        {showLabel ? <span className="text-[10px]">{label === "Notifications" ? "Alerts" : label}</span> : null}
+        {badge ? (
+          <span className="absolute -top-0.5 -right-0.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-glitch-unread px-1 text-[10px] font-bold text-white ring-2 ring-glitch-bg">
+            {badge}
           </span>
         ) : null}
       </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        side={side}
-        sideOffset={12}
-        className="w-[min(100vw-1.5rem,22rem)] overflow-hidden p-0"
-      >
-        <div className="flex items-start justify-between gap-2 border-b border-glitch-border/70 px-3 py-2.5">
-          <div>
-            <PopoverTitle>Stay in the loop</PopoverTitle>
-            <PopoverDescription className="mt-0.5">
-              Local fixture inbox — not Notification Service
-              {connectionState !== "CONNECTED"
-                ? ` · ${connectionState}`
-                : ""}
-            </PopoverDescription>
+      <PopoverContent align="end" side={side} sideOffset={12} className="w-[min(100vw-1.5rem,24rem)] overflow-hidden p-0">
+        <div className="flex items-center justify-between gap-2 border-b border-glitch-border/70 px-4 py-3">
+          <PopoverTitle className="font-display text-base">Notifications</PopoverTitle>
+          <div className="flex items-center gap-1">
+            <Button size="sm" variant="ghost" disabled={unread === 0 || markAll.isPending} onClick={() => markAll.mutate(undefined)}>
+              <CheckCheck /> Mark all read
+            </Button>
+            <Link
+              href="/app/notifications/settings"
+              onClick={() => setOpen(false)}
+              className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }))}
+              aria-label="Notification settings"
+            >
+              <Settings />
+            </Link>
           </div>
-          <Link
-            href="/app/notifications/settings"
-            className="inline-flex size-8 items-center justify-center rounded-lg text-glitch-muted hover:bg-glitch-surface hover:text-glitch-text"
-            aria-label="Notification settings"
-          >
-            <Settings className="size-4" />
-          </Link>
         </div>
-        {latest.length === 0 ? (
-          <div className="px-4 py-10 text-center">
-            <p className="text-sm font-medium text-glitch-text">All caught up</p>
-            <p className="mt-1 text-xs text-glitch-muted">
-              No notifications in this local preview.
-            </p>
+        {list.isPending ? (
+          <div className="p-4">
+            <ListSkeleton rows={4} />
           </div>
+        ) : list.isError ? (
+          <ErrorState compact onRetry={() => void list.refetch()} />
+        ) : list.items.length === 0 ? (
+          <EmptyState compact icon={BellOff} title="You're all caught up" description="Mentions and replies will show up here." />
         ) : (
-          <ScrollArea className="h-[min(22rem,50vh)]">
-            <ul className="divide-y divide-glitch-border/40 py-1">
-              {latest.map((n) => (
+          <ScrollArea className="h-[min(26rem,60vh)]">
+            <ul className="space-y-0.5 p-1.5">
+              {list.items.map((n) => (
                 <li key={n.id}>
-                  <NotificationRow notification={n} compact />
+                  <LiveNotificationRow n={n} compact onNavigate={() => setOpen(false)} />
                 </li>
               ))}
             </ul>
@@ -117,12 +93,10 @@ export function NotificationBellPopover({
         <div className="border-t border-glitch-border/70 p-2">
           <Link
             href="/app/notifications"
-            className={cn(
-              buttonVariants({ variant: "ghost", size: "sm" }),
-              "h-8 w-full justify-center text-xs text-glitch-accent",
-            )}
+            onClick={() => setOpen(false)}
+            className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "w-full justify-center text-glitch-accent")}
           >
-            Open Notification Center
+            See all notifications
           </Link>
         </div>
       </PopoverContent>

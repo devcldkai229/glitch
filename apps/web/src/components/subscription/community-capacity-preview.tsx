@@ -81,7 +81,7 @@ export function CommunityCapacityPreview({
   ];
 
   return (
-    <div className="rounded-2xl border border-glitch-border/60 bg-[#0e1117] p-4 sm:p-5">
+    <div className="rounded-2xl border border-glitch-border/60 bg-glitch-bg p-4 sm:p-5">
       <p className="text-[12px] text-glitch-muted">Community capacity preview</p>
       <p className="font-display mt-0.5 text-xl font-semibold text-glitch-text">
         {selected === "PRO" ? "With Community Pro" : "On Community Free"}

@@ -121,6 +121,7 @@ export function profilesToMembers(profiles: ProfilesWire, communityId: string): 
     handle: p.handle,
     roleLabel: "",
     lettermark: p.lettermark || lettermarkOf(p.displayName, p.handle),
+    avatarSeed: p.avatarSeed ?? null,
   }));
 }
 

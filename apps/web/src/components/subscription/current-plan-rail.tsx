@@ -38,7 +38,7 @@ export function CurrentPlanRail({
   return (
     <div
       className={cn(
-        "relative overflow-hidden rounded-2xl border border-glitch-border/70 bg-gradient-to-br from-[#141820] to-[#0d1015] px-5 py-6",
+        "relative overflow-hidden rounded-2xl border border-glitch-border/70 bg-gradient-to-br from-glitch-surface to-glitch-bg px-5 py-6",
         className,
       )}
     >

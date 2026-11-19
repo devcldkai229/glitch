@@ -28,7 +28,7 @@ export function NotificationLab() {
   const setDetailId = useNotificationPreviewStore((s) => s.setDetailId);
 
   return (
-    <div className="flex min-h-svh flex-col bg-[#0d1015]">
+    <div className="flex min-h-svh flex-col bg-glitch-bg">
       <div className="border-b border-glitch-border/70 px-4 py-3">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-2">
           <p className="mr-auto text-xs text-glitch-muted">

@@ -180,7 +180,7 @@ export function MembershipGatewayView() {
             </div>
 
             {selected ? (
-              <div className="overflow-hidden rounded-2xl border border-glitch-border/70 bg-[#12151c]">
+              <div className="overflow-hidden rounded-2xl border border-glitch-border/70 bg-glitch-surface">
                 <div className="relative h-36 w-full sm:h-44">
                   {selected.coverImage ? (
                     <Image
@@ -199,7 +199,7 @@ export function MembershipGatewayView() {
                       )}
                     />
                   )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#12151c] via-[#12151c]/50 to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-glitch-surface via-glitch-surface/50 to-transparent" />
                   <div className="absolute bottom-4 left-4 flex items-end gap-3">
                     <span
                       className={cn(

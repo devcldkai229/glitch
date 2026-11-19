@@ -1,17 +1,16 @@
-import { Suspense } from "react";
+"use client";
 
-import { NotificationCenter } from "@/components/notification/notification-center";
+import { AppShell } from "@/components/app-shell/app-shell";
+import { LiveNotificationCenter } from "@/components/notification/live-notification-center";
+import { getHomeDataset } from "@/data/home/home-fixtures";
 
+/** Notification Center on the live Notification Service (through the BFF). */
 export default function NotificationsPage() {
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[#0d1015]">
-      <Suspense
-        fallback={
-          <p className="p-6 text-sm text-glitch-muted">Loading activity…</p>
-        }
-      >
-        <NotificationCenter />
-      </Suspense>
-    </div>
+    <AppShell dataset={getHomeDataset("returning")} title="Notifications">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <LiveNotificationCenter />
+      </div>
+    </AppShell>
   );
 }

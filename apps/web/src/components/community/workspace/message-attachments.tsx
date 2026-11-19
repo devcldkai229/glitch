@@ -180,7 +180,7 @@ function CodeBlock({
 }) {
   const [copied, setCopied] = useState(false);
   return (
-    <div className="max-w-xl overflow-hidden rounded-xl border border-glitch-border/70 bg-[#0a0c10]">
+    <div className="max-w-xl overflow-hidden rounded-xl border border-glitch-border/70 bg-glitch-bg">
       <div className="flex items-center justify-between border-b border-glitch-border/50 px-3 py-1.5">
         <span className="font-mono text-[11px] text-glitch-muted">
           {att.language}

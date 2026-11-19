@@ -1,5 +1,9 @@
 "use client";
 
+import { AtSign } from "lucide-react";
+import { useSession } from "next-auth/react";
+
+import { UserAvatar } from "@/components/common/user-avatar";
 import { StatusBadge } from "@/components/community/status-badge";
 import { MessageAttachments } from "@/components/community/workspace/message-attachments";
 import { MessageHoverActions } from "@/components/community/workspace/message-hover-actions";
@@ -38,6 +42,8 @@ export function MessageGroup({
   const participants = threadParticipantMarks(bundle, message);
   const deleted = message.status === "DELETED";
   const highlighted = highlightMessageId === message.id;
+  const { data: session } = useSession();
+  const mentionsMe = Boolean(session?.userId && message.mentions?.includes(session.userId));
 
   return (
     <article
@@ -49,6 +55,7 @@ export function MessageGroup({
           "max-w-2xl rounded-2xl border border-glitch-border/50 bg-glitch-surface/20 px-4 py-4 hover:bg-glitch-surface/30",
         message.pinned && announcement && "ring-1 ring-glitch-accent/35",
         !showHeader && !announcement && "pl-[3.25rem]",
+        mentionsMe && !deleted && "border-l-2 border-glitch-mention bg-glitch-mention/8 hover:bg-glitch-mention/12",
         highlighted &&
           "bg-glitch-accent/8 ring-1 ring-glitch-accent/45 motion-safe:duration-300",
         message.sendState === "FAILED" && "opacity-80",
@@ -63,15 +70,12 @@ export function MessageGroup({
       ) : null}
       <div className={cn("flex items-start gap-3", announcement && "gap-4")}>
         {showHeader || announcement ? (
-          <span
-            className={cn(
-              "mt-0.5 flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-glitch-surface to-[#151a22] font-display text-xs font-semibold text-glitch-text ring-1 ring-glitch-border/70",
-              announcement ? "size-10 text-sm" : "size-9",
-            )}
-            aria-hidden
-          >
-            {author?.lettermark ?? "?"}
-          </span>
+          <UserAvatar
+            className="mt-0.5"
+            name={author?.displayName ?? "Member"}
+            dicebearSeed={author?.avatarSeed}
+            size={announcement ? "md" : "sm"}
+          />
         ) : (
           <time
             className="absolute top-1.5 left-2 w-10 text-right text-[10px] tabular-nums text-glitch-muted opacity-0 motion-safe:transition-opacity group-hover:opacity-100 max-sm:opacity-100"
@@ -102,6 +106,11 @@ export function MessageGroup({
               >
                 {formatMessageTime(message.createdAt)}
               </time>
+              {mentionsMe && !deleted ? (
+                <span className="inline-flex items-center gap-0.5 rounded-full bg-glitch-mention/15 px-1.5 text-[10px] font-semibold text-glitch-mention">
+                  <AtSign className="size-3" aria-hidden /> You
+                </span>
+              ) : null}
               {message.editedAt && !deleted ? (
                 <span className="text-[10px] text-glitch-muted">(edited)</span>
               ) : null}

@@ -10,7 +10,7 @@ import { MembershipScenarioLab } from "@/components/subscription/lab/membership-
  */
 export default function MembershipScenarioLabPage() {
   return (
-    <div className="relative flex min-h-svh flex-col overflow-hidden bg-[#0a0b0d] text-glitch-text">
+    <div className="relative flex min-h-svh flex-col overflow-hidden bg-glitch-bg text-glitch-text">
       <div
         className="pointer-events-none absolute inset-0"
         aria-hidden

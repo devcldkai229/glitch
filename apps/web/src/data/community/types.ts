@@ -132,6 +132,7 @@ export type MemberRecord = {
   handle: string;
   nickname: string | null;
   lettermark: string;
+  avatarSeed?: string | null;
   joinedAt: string;
   status: MemberStatus;
   roleIds: string[];
@@ -324,6 +325,7 @@ export type WorkspaceMember = {
   handle: string;
   roleLabel: string;
   lettermark: string;
+  avatarSeed?: string | null;
 };
 
 export type SampleReaction = {

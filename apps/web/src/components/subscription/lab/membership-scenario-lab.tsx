@@ -230,7 +230,7 @@ export function MembershipScenarioLab() {
 
         <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(240px,280px)_minmax(0,1fr)_minmax(240px,300px)]">
           {/* LEFT: scenarios */}
-          <aside className="flex min-h-0 flex-col rounded-xl border border-white/10 bg-[#12151a]/80 p-3">
+          <aside className="flex min-h-0 flex-col rounded-xl border border-white/10 bg-glitch-surface/80 p-3">
             <p className="mb-2 text-[11px] text-glitch-muted">Scenario library</p>
             <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
               {filtered.map((s) => (
@@ -261,7 +261,7 @@ export function MembershipScenarioLab() {
           </aside>
 
           {/* MAIN: always-on preview */}
-          <section className="flex min-h-0 flex-col rounded-xl border border-white/10 bg-[#0e1117]">
+          <section className="flex min-h-0 flex-col rounded-xl border border-white/10 bg-glitch-bg">
             <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-3 py-2">
               <p className="text-[12px] text-glitch-muted">
                 Live page preview
@@ -301,7 +301,7 @@ export function MembershipScenarioLab() {
           </section>
 
           {/* RIGHT: what changed */}
-          <aside className="flex min-h-0 flex-col gap-3 overflow-y-auto rounded-xl border border-white/10 bg-[#12151a]/80 p-3">
+          <aside className="flex min-h-0 flex-col gap-3 overflow-y-auto rounded-xl border border-white/10 bg-glitch-surface/80 p-3">
             <div>
               <p className="text-[11px] text-glitch-muted">What changed</p>
               <p className="mt-1 text-[14px] text-glitch-text">

@@ -40,7 +40,7 @@ export function EntitlementComparison({
 
   return (
     <div className="overflow-hidden rounded-2xl border border-glitch-border/70">
-      <div className="grid grid-cols-[1.2fr_1fr_1fr] border-b border-glitch-border/60 bg-[#12151c] px-4 py-3 text-[11px] text-glitch-muted">
+      <div className="grid grid-cols-[1.2fr_1fr_1fr] border-b border-glitch-border/60 bg-glitch-surface px-4 py-3 text-[11px] text-glitch-muted">
         <span>Capability</span>
         <span className={cn(selected === "left" && "text-glitch-accent")}>
           {leftName}

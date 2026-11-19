@@ -19,7 +19,7 @@ export function MembershipEditorialHero({
     <header
       className={cn(
         "relative space-y-4 overflow-hidden rounded-2xl border border-glitch-border/50",
-        "bg-gradient-to-br from-[#141820] via-[#10131a] to-[#0a0b0d] px-5 py-6 sm:px-8 sm:py-8",
+        "bg-gradient-to-br from-glitch-surface via-glitch-surface to-glitch-bg px-5 py-6 sm:px-8 sm:py-8",
         className,
       )}
     >

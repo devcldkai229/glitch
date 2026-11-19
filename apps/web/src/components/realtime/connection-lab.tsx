@@ -73,7 +73,7 @@ export function ConnectionLab() {
         </div>
       </header>
 
-      <section className="space-y-3 rounded-2xl border border-glitch-border/70 bg-[#12151c] p-5">
+      <section className="space-y-3 rounded-2xl border border-glitch-border/70 bg-glitch-surface p-5">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="font-display text-lg text-glitch-text">Messaging</h2>
           <ConnectionStatusIndicator state={msgState} />
@@ -132,7 +132,7 @@ export function ConnectionLab() {
         ) : null}
       </section>
 
-      <section className="space-y-3 rounded-2xl border border-glitch-border/70 bg-[#12151c] p-5">
+      <section className="space-y-3 rounded-2xl border border-glitch-border/70 bg-glitch-surface p-5">
         <h2 className="font-display text-lg text-glitch-text">Notifications</h2>
         <p className="text-xs text-glitch-muted">
           Independent of messaging — worker can be offline while chat stays

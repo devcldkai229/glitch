@@ -9,8 +9,10 @@ import {
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useMemo } from "react";
 
 import { useShell } from "@/components/app-shell/shell-context";
+import { RailCommunities } from "@/components/app-shell/rail-communities";
 import { UserMenu } from "@/components/app-shell/user-menu";
 import { NotificationBellPopover } from "@/components/notification/notification-bell-popover";
 import {
@@ -18,6 +20,9 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useShell as useShellAggregate } from "@/hooks/bff/use-shell";
+import { isCommunityLive } from "@/lib/community/community-data-source";
+import { dicebearPreviewUrl } from "@/lib/dicebear";
 import {
   communityAccentClass,
   communityUnreadDotClass,
@@ -91,6 +96,18 @@ export function NavigationRail() {
   const setCommunityPreviewId = useFeedUiStore(
     (s) => s.setCommunityPreviewId,
   );
+  const shellData = useShellAggregate().data;
+  const liveUser = useMemo(() => {
+    const me = shellData?.me;
+    if (!me) return null;
+    return {
+      ...dataset.user,
+      id: me.id,
+      displayName: me.displayName,
+      username: me.handle,
+      avatar: me.avatarSeed ? dicebearPreviewUrl(me.avatarSeed) : dataset.user.avatar,
+    };
+  }, [shellData?.me, dataset.user]);
   const isHome = pathname === "/app";
   const isDiscover =
     pathname === "/app/discover/communities" ||
@@ -143,7 +160,9 @@ export function NavigationRail() {
           )}
         />
 
-        {dataset.communities.length > 0 ? (
+        {isCommunityLive() ? (
+          <RailCommunities />
+        ) : dataset.communities.length > 0 ? (
           <div
             className="mt-3 flex flex-col items-center gap-1.5 border-t border-glitch-border/60 pt-3"
             aria-label="Your communities"
@@ -213,7 +232,7 @@ export function NavigationRail() {
           </TooltipTrigger>
           <TooltipContent side="right">Create community</TooltipContent>
         </Tooltip>
-        <UserMenu user={dataset.user} compact />
+        <UserMenu user={liveUser ?? dataset.user} compact />
       </div>
     </aside>
   );

@@ -1,0 +1,99 @@
+"use client";
+
+import { AtSign, Check, Crown, MailOpen, Reply, ShieldAlert, Trash2, UserPlus } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { toast } from "sonner";
+
+import { UserAvatar } from "@/components/common/user-avatar";
+import { Button } from "@/components/ui/button";
+import { useShell } from "@/hooks/bff/use-shell";
+import { fetchTarget, useNotificationActions } from "@/hooks/notification/use-live-notifications";
+import { BffError } from "@/lib/bff/client";
+import { relativeTime, type LiveNotification } from "@/lib/notification/live";
+import { cn } from "@/lib/utils";
+
+const TYPE_ICON = {
+  MENTION: { icon: AtSign, tone: "bg-glitch-mention text-white" },
+  REPLY: { icon: Reply, tone: "bg-glitch-accent text-white" },
+  INVITE: { icon: UserPlus, tone: "bg-glitch-success text-white" },
+  SYSTEM: { icon: ShieldAlert, tone: "bg-glitch-surface-2 text-glitch-text" },
+} as const;
+
+/**
+ * One notification: who (avatar with a type badge), what (headline), a short
+ * preview, when. Click opens the message after the service rechecks access.
+ */
+export function LiveNotificationRow({ n, compact = false, onNavigate }: { n: LiveNotification; compact?: boolean; onNavigate?: () => void }) {
+  const router = useRouter();
+  const { markRead, hide } = useNotificationActions();
+  const shell = useShell();
+  const [opening, setOpening] = useState(false);
+  const meta = TYPE_ICON[n.type];
+  const Icon = n.type === "SYSTEM" && n.preview === null && n.headline.startsWith("Ownership") ? Crown : meta.icon;
+
+  async function open() {
+    if (!n.read) markRead.mutate(n.id);
+    if (!n.channelId && !n.communityId) return;
+    setOpening(true);
+    try {
+      const t = await fetchTarget(n.id);
+      const community = shell.data?.communities?.find((c) => c.id === t.community_id);
+      const slug = community?.slug ?? t.community_id;
+      if (!slug) return;
+      onNavigate?.();
+      router.push(
+        t.channel_id
+          ? `/app/communities/${encodeURIComponent(slug)}/channels/${t.channel_id}${t.message_id ? `#msg-${t.message_id}` : ""}`
+          : `/app/communities/${encodeURIComponent(slug)}`,
+      );
+    } catch (err) {
+      toast.error(err instanceof BffError && err.status === 404 ? "This message is no longer available to you." : "Couldn't open it right now.");
+    } finally {
+      setOpening(false);
+    }
+  }
+
+  return (
+    <article
+      className={cn(
+        "group relative flex gap-3 rounded-xl transition-colors",
+        compact ? "px-2.5 py-2.5" : "px-3 py-3 sm:px-4",
+        n.read ? "hover:bg-glitch-surface-2/60" : "bg-glitch-accent/[0.06] hover:bg-glitch-accent/10",
+      )}
+    >
+      <span className="relative mt-0.5 shrink-0">
+        <UserAvatar name={n.actor?.displayName ?? n.communityName ?? "GLITCH"} dicebearSeed={n.actor?.avatarSeed} size={compact ? "sm" : "md"} />
+        <span aria-hidden className={cn("absolute -right-1 -bottom-1 grid size-4.5 place-items-center rounded-full ring-2 ring-glitch-surface", meta.tone)}>
+          <Icon className="size-2.5" strokeWidth={3} />
+        </span>
+      </span>
+      <button type="button" onClick={() => void open()} disabled={opening} className="min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent/50 rounded-md">
+        <p className={cn("text-sm leading-snug text-glitch-text", !n.read && "font-semibold")}>{n.headline}</p>
+        {n.preview ? (
+          <p className="mt-1 line-clamp-2 rounded-md border-l-2 border-glitch-border bg-glitch-surface-2/50 px-2 py-1 text-[13px] text-glitch-muted">{n.preview}</p>
+        ) : null}
+        <p className="mt-1 text-xs text-glitch-muted">
+          <time dateTime={n.createdAt}>{relativeTime(n.createdAt)}</time>
+        </p>
+      </button>
+      {!n.read ? <span aria-label="Unread" className="mt-2 size-2.5 shrink-0 rounded-full bg-glitch-accent" /> : null}
+      {!compact ? (
+        <div className="absolute top-2 right-2 flex gap-0.5 rounded-lg border border-glitch-border/60 bg-glitch-surface p-0.5 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-sm:hidden">
+          {!n.read ? (
+            <Button size="icon-sm" variant="ghost" aria-label="Mark as read" onClick={() => markRead.mutate(n.id)}>
+              <Check />
+            </Button>
+          ) : (
+            <Button size="icon-sm" variant="ghost" aria-label="Read" disabled>
+              <MailOpen />
+            </Button>
+          )}
+          <Button size="icon-sm" variant="ghost" aria-label="Remove" onClick={() => hide.mutate(n.id)}>
+            <Trash2 />
+          </Button>
+        </div>
+      ) : null}
+    </article>
+  );
+}

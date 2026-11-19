@@ -133,7 +133,7 @@ export function CommunityPlansView({
               className={cn("size-full", communityAccentClass(community.accent))}
             />
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0b0d] via-[#0a0b0d]/55 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-glitch-bg via-glitch-bg/55 to-transparent" />
           <div
             aria-hidden
             className={cn(

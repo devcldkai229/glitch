@@ -22,7 +22,7 @@ export function OwnedSpacesPreview({
   return (
     <div
       className={cn(
-        "relative overflow-hidden rounded-2xl border border-glitch-border/60 bg-[#0e1117] p-4 sm:p-5",
+        "relative overflow-hidden rounded-2xl border border-glitch-border/60 bg-glitch-bg p-4 sm:p-5",
         "motion-safe:transition-[box-shadow] motion-safe:duration-200",
       )}
     >

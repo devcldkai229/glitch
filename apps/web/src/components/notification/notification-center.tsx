@@ -170,7 +170,7 @@ export function NotificationCenter() {
               <section key={g.id} aria-labelledby={`notif-group-${g.id}`}>
                 <h2
                   id={`notif-group-${g.id}`}
-                  className="sticky top-0 z-[1] bg-[#0d1015]/90 px-1 py-2 text-[11px] font-medium uppercase tracking-wide text-glitch-muted backdrop-blur-sm"
+                  className="sticky top-0 z-[1] bg-glitch-bg/90 px-1 py-2 text-[11px] font-medium uppercase tracking-wide text-glitch-muted backdrop-blur-sm"
                 >
                   {g.label}
                 </h2>

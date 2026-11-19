@@ -8,6 +8,8 @@ export type ProfileWire = {
   displayName: string;
   handle: string;
   lettermark?: string;
+  /** DiceBear seed when the user picked a generated avatar. */
+  avatarSeed?: string | null;
 };
 
 export type ProfilesWire = Record<string, ProfileWire>;

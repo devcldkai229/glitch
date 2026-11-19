@@ -131,6 +131,8 @@ export type ProfileRef = {
   displayName: string;
   handle: string;
   lettermark?: string;
+  /** DiceBear seed (avatar_kind DICEBEAR); uploaded avatars fall back to the lettermark. */
+  avatarSeed?: string | null;
 };
 
 export type ProfileRefMap = ReadonlyMap<string, ProfileRef> | Record<string, ProfileRef>;
@@ -332,6 +334,7 @@ export function memberListItemToView(
     handle: p.handle,
     nickname: row.nickname ?? null,
     lettermark: lettermarkOf(p),
+    avatarSeed: p.avatarSeed ?? null,
     joinedAt: row.joined_at,
     status: opts?.status ?? "ACTIVE",
     roleIds: [...row.role_ids],
@@ -353,6 +356,7 @@ export function memberCardToView(
     handle: p.handle,
     nickname: row.nickname ?? null,
     lettermark: lettermarkOf(p),
+    avatarSeed: p.avatarSeed ?? null,
     joinedAt: row.joined_at,
     status: row.status as MemberStatus,
     roleIds: [...row.role_ids],

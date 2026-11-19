@@ -91,9 +91,15 @@ export function ChannelViewport({
     const hash = window.location.hash;
     if (!hash.startsWith("#msg-")) return;
     const id = hash.slice(5);
-    const t = window.setTimeout(() => jumpToMessage(id), 80);
+    const t = window.setTimeout(() => {
+      if (messagingLive && !document.getElementById(`msg-${id}`)) return; // not loaded yet
+      jumpToMessage(id);
+      // Jump once: later messages must not pull the view back.
+      if (messagingLive) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }, 80);
     return () => window.clearTimeout(t);
-  }, [channelId, jumpToMessage]);
+    // Live history arrives after mount: try again once newer messages land.
+  }, [channelId, jumpToMessage, newestSeq, messagingLive]);
 
   if (!channel) {
     return (
@@ -129,7 +135,7 @@ export function ChannelViewport({
 
   return (
     <div className="flex h-full min-h-0 flex-1">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#0d1015]">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-glitch-bg">
         <ChannelHeader
           community={community}
           channel={channel}

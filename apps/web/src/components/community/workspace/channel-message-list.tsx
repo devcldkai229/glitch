@@ -145,7 +145,7 @@ export function ChannelMessageList({
               <div
                 key={item.id}
                 id="unread-marker"
-                className="sticky top-0 z-[5] flex items-center gap-3 bg-[#0d1015]/90 px-3 py-2 backdrop-blur-sm"
+                className="sticky top-0 z-[5] flex items-center gap-3 bg-glitch-bg/90 px-3 py-2 backdrop-blur-sm"
                 role="separator"
               >
                 <span className="h-px flex-1 bg-glitch-accent/55" />

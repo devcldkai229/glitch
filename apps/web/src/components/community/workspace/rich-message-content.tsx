@@ -85,7 +85,7 @@ function formatFenced(body: string, mentions?: string[]): ReactNode {
           return (
             <pre
               key={i}
-              className="overflow-x-auto rounded-lg border border-glitch-border/60 bg-[#0a0c10] px-3 py-2 font-mono text-[13px] leading-5 text-glitch-text/85"
+              className="overflow-x-auto rounded-lg border border-glitch-border/60 bg-glitch-bg px-3 py-2 font-mono text-[13px] leading-5 text-glitch-text/85"
             >
               <code>{m[1]?.replace(/\n$/, "")}</code>
             </pre>
