@@ -47,8 +47,9 @@ func (e *Entitlements) Snapshots(ctx context.Context, subscriberType string, sub
 	sorted := append([]string(nil), features...)
 	sort.Strings(sorted)
 	sum := sha256.Sum256([]byte(strings.Join(sorted, ",")))
-	key := fmt.Sprintf("s:{%s:%s}:e%d:ent:%s", subscriberType, subscriberID, e.Cache.Version(ctx, EpochKey(subscriberType, subscriberID)), hex.EncodeToString(sum[:12]))
-	snaps, err := cachex.Get(ctx, e.Cache, key, cachex.Options{TTL: EntitlementTTL, NegativeTTL: -1},
+	ep, verr := e.Cache.Version(ctx, EpochKey(subscriberType, subscriberID))
+	key := fmt.Sprintf("s:{%s:%s}:e%d:ent:%s", subscriberType, subscriberID, ep, hex.EncodeToString(sum[:12]))
+	snaps, err := cachex.Get(ctx, e.Cache, key, cachex.Options{Bypass: verr != nil, TTL: EntitlementTTL, NegativeTTL: -1},
 		func(ctx context.Context) ([]ports.Snapshot, error) {
 			return e.EntitlementStore.Snapshots(ctx, subscriberType, subscriberID, features, now)
 		})
@@ -78,12 +79,14 @@ func (c *Catalog) ListPlans(ctx context.Context, scope string) ([]ports.CatalogP
 		})
 }
 
-// Invalidate is called by the outbox relay before publishing.
-func Invalidate(ctx context.Context, c *cachex.Cache, eventType, subscriberType string, subscriberID uuid.UUID) {
+// Invalidate is called by the outbox relay before publishing; an error makes
+// the relay retry the event instead of publishing it.
+func Invalidate(ctx context.Context, c *cachex.Cache, eventType, subscriberType string, subscriberID uuid.UUID) error {
 	if c == nil || subscriberID == uuid.Nil || subscriberType == "" {
-		return
+		return nil
 	}
 	if eventType == "entitlement.changed" || eventType == "subscription.changed" {
-		c.Bump(ctx, EpochKey(subscriberType, subscriberID))
+		return c.Bump(ctx, EpochKey(subscriberType, subscriberID))
 	}
+	return nil
 }

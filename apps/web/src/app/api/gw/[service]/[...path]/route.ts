@@ -9,7 +9,7 @@ import {
   matchGatewayRoute,
   validateParams,
 } from "@/lib/bff/gateway-routes";
-import { BUCKETS, clientIp, rateLimit } from "@/lib/bff/rate-limit";
+import { BUCKETS, rateLimit, rateLimitAnonymous } from "@/lib/bff/rate-limit";
 import { appOriginFrom, BodyTooLarge, checkSameOrigin, readBoundedBody } from "@/lib/bff/request-guard";
 import { upstreamRaw, UpstreamError } from "@/lib/bff/upstream";
 
@@ -48,7 +48,7 @@ async function handle(req: Request, ctx: RouteCtx): Promise<Response> {
   // Layer 1: token bucket per signed-in user, or per IP for anonymous routes.
   const retry = token && session?.userId
     ? await rateLimit(`u:${session.userId}`, BUCKETS.user)
-    : await rateLimit(`ip:${clientIp(req.headers)}`, BUCKETS.publicIp);
+    : await rateLimitAnonymous(req.headers);
   if (retry !== null) {
     return NextResponse.json({ error: "rate_limited", message: "Too many requests" }, { status: 429, headers: { "Retry-After": String(retry) } });
   }

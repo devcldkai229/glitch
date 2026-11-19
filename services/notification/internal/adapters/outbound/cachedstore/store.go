@@ -38,15 +38,17 @@ func (s *Store) bump(ctx context.Context, users ...uuid.UUID) {
 	for _, u := range users {
 		if u != uuid.Nil && !seen[u] {
 			seen[u] = true
-			s.Cache.Bump(ctx, epochKey(u))
+			// Best effort: a failed bump leaves at most CountTTL of staleness.
+			_ = s.Cache.Bump(ctx, epochKey(u))
 		}
 	}
 }
 
 // UnreadCount is cached per user epoch.
 func (s *Store) UnreadCount(ctx context.Context, userID uuid.UUID, capAt int) (int, error) {
-	key := fmt.Sprintf("n:{%s}:e%d:unread:%d", userID, s.Cache.Version(ctx, epochKey(userID)), capAt)
-	return cachex.Get(ctx, s.Cache, key, cachex.Options{TTL: CountTTL, NegativeTTL: -1},
+	ep, verr := s.Cache.Version(ctx, epochKey(userID))
+	key := fmt.Sprintf("n:{%s}:e%d:unread:%d", userID, ep, capAt)
+	return cachex.Get(ctx, s.Cache, key, cachex.Options{Bypass: verr != nil, TTL: CountTTL, NegativeTTL: -1},
 		func(ctx context.Context) (int, error) { return s.Store.UnreadCount(ctx, userID, capAt) })
 }
 
@@ -58,8 +60,9 @@ func (s *Store) Badges(ctx context.Context, userID uuid.UUID, communityIDs []uui
 	}
 	sort.Strings(ids)
 	sum := sha256.Sum256([]byte(strings.Join(ids, ",")))
-	key := fmt.Sprintf("n:{%s}:e%d:badges:%s", userID, s.Cache.Version(ctx, epochKey(userID)), hex.EncodeToString(sum[:8]))
-	return cachex.Get(ctx, s.Cache, key, cachex.Options{TTL: CountTTL, NegativeTTL: -1},
+	ep, verr := s.Cache.Version(ctx, epochKey(userID))
+	key := fmt.Sprintf("n:{%s}:e%d:badges:%s", userID, ep, hex.EncodeToString(sum[:8]))
+	return cachex.Get(ctx, s.Cache, key, cachex.Options{Bypass: verr != nil, TTL: CountTTL, NegativeTTL: -1},
 		func(ctx context.Context) ([]ports.Badge, error) { return s.Store.Badges(ctx, userID, communityIDs) })
 }
 

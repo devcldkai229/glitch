@@ -103,6 +103,9 @@ type Options struct {
 	Beta float64
 	// Bloom is an optional filter key (see BloomKey) and the member to test.
 	Bloom, BloomItem string
+	// Bypass reads straight from the loader (bounded), e.g. when the epoch
+	// that names the key could not be read.
+	Bypass bool
 }
 
 // Open connects to the cache tier; empty cfg.Addrs returns a disabled (nil) cache.
@@ -199,8 +202,11 @@ func (o Options) withDefaults() Options {
 	if o.TTL <= 0 {
 		o.TTL = time.Minute
 	}
-	if o.StaleFor == 0 {
+	switch {
+	case o.StaleFor == 0:
 		o.StaleFor = max(o.TTL/2, time.Second)
+	case o.StaleFor < 0:
+		o.StaleFor = 0 // never serve past TTL (authorization decisions)
 	}
 	if o.NegativeTTL == 0 {
 		o.NegativeTTL = 60 * time.Second
@@ -256,6 +262,9 @@ func Get[T any](ctx context.Context, c *Cache, key string, o Options, load func(
 }
 
 func (c *Cache) get(ctx context.Context, key string, o Options, load loaderFn, decode decodeFn) (any, error) {
+	if o.Bypass {
+		return c.bounded(ctx, load)
+	}
 	if o.Bloom != "" {
 		if absent, err := c.BloomAbsent(ctx, o.Bloom, o.BloomItem); err == nil && absent {
 			c.stats.bloomRejects.Add(1)
@@ -293,7 +302,11 @@ func (c *Cache) get(ctx context.Context, key string, o Options, load loaderFn, d
 		return c.bounded(ctx, load)
 	}
 	c.stats.misses.Add(1)
-	v, err, _ := c.sf.Do(full, func() (any, error) { return c.fill(ctx, full, o, load, decode) })
+	// The shared fill outlives the first caller's cancellation so concurrent
+	// waiters for the same key are not failed by someone else's timeout.
+	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	v, err, _ := c.sf.Do(full, func() (any, error) { return c.fill(fctx, full, o, load, decode) })
 	return v, err
 }
 
@@ -433,27 +446,50 @@ func (c *Cache) Evict(ctx context.Context, keys ...string) {
 	}
 }
 
-// Bump increments a version counter (e.g. an ACL epoch) and returns it.
-// Keys that embed the counter become unreachable at once: no mass delete.
-func (c *Cache) Bump(ctx context.Context, key string) {
+// Epochs are monotonic: a counter starts at the current unix-ms time and
+// each bump moves it to max(current+1, now). If the counter key is evicted
+// it restarts above every earlier value, so keys built from old epochs can
+// never become reachable again.
+var bumpScript = redis.NewScript(`
+local v = tonumber(redis.call('GET', KEYS[1]) or '0')
+local now = tonumber(ARGV[1])
+if v + 1 > now then now = v + 1 end
+redis.call('SET', KEYS[1], now)
+return now`)
+
+var initScript = redis.NewScript(`
+local v = redis.call('GET', KEYS[1])
+if v then return tonumber(v) end
+redis.call('SET', KEYS[1], ARGV[1])
+return tonumber(ARGV[1])`)
+
+// Bump advances a version counter (e.g. an ACL epoch). Keys that embed the
+// counter become unreachable at once: no mass delete. The error matters:
+// callers that invalidate on events must retry when it fails.
+func (c *Cache) Bump(ctx context.Context, key string) error {
 	if c == nil {
-		return
+		return nil
 	}
-	if err := c.rdb.Incr(ctx, c.prefix+key).Err(); err != nil {
+	if err := bumpScript.Run(ctx, c.rdb, []string{c.prefix + key}, c.now().UnixMilli()).Err(); err != nil {
 		c.stats.redisErrors.Add(1)
+		return fmt.Errorf("cachex: bump %s: %w", key, err)
 	}
+	return nil
 }
 
-// Version reads a counter set by Bump (0 when absent or on error).
-func (c *Cache) Version(ctx context.Context, key string) int64 {
+// Version reads (initializing when absent) a counter set by Bump. On error
+// the caller must bypass the cache for this read: a guessed epoch could
+// serve an entry written under an old one.
+func (c *Cache) Version(ctx context.Context, key string) (int64, error) {
 	if c == nil {
-		return 0
+		return 0, nil
 	}
-	n, err := c.rdb.Get(ctx, c.prefix+key).Int64()
-	if err != nil && !errors.Is(err, redis.Nil) {
+	n, err := initScript.Run(ctx, c.rdb, []string{c.prefix + key}, c.now().UnixMilli()).Int64()
+	if err != nil {
 		c.stats.redisErrors.Add(1)
+		return 0, fmt.Errorf("cachex: version %s: %w", key, err)
 	}
-	return n
+	return n, nil
 }
 
 // GetString reads a plain string value (immutable mappings).
@@ -498,6 +534,18 @@ func FromEnv(ctx context.Context, prefix string) *Cache {
 	}
 	log.Printf("cache: %d node(s), prefix %q", len(addrs), prefix)
 	return c
+}
+
+// FromEnvStrict is FromEnv for processes that invalidate (outbox relays):
+// when CACHE_REDIS_ADDRS is set but unreachable it returns the error instead
+// of disabling caching, so the process can refuse to start rather than run
+// without invalidating what the API keeps caching.
+func FromEnvStrict(ctx context.Context, prefix string) (*Cache, error) {
+	addrs := ParseAddrs(os.Getenv("CACHE_REDIS_ADDRS"))
+	if len(addrs) == 0 {
+		return nil, nil
+	}
+	return Open(ctx, Config{Addrs: addrs, HostRemap: os.Getenv("CACHE_REDIS_HOST_REMAP") == "1", Prefix: prefix})
 }
 
 // LogStats logs the counters every interval until ctx ends.
@@ -606,4 +654,12 @@ func GetMany[T any](ctx context.Context, c *Cache, keys []string, o Options, loa
 		c.stats.redisErrors.Add(1)
 	}
 	return out, found, nil
+}
+
+// EvictRaw deletes one key (tests and maintenance; same as Evict but reports errors).
+func (c *Cache) EvictRaw(ctx context.Context, key string) error {
+	if c == nil {
+		return nil
+	}
+	return c.rdb.Del(ctx, c.prefix+key).Err()
 }

@@ -21,6 +21,9 @@ test("token bucket: burst then refill", () => {
 });
 
 test("client ip", () => {
-  assert.equal(clientIp(new Headers({ "x-forwarded-for": "203.0.113.9, 10.0.0.1" })), "203.0.113.9");
+  // A spoofed left hop is ignored: Traefik appended the real peer last.
+  assert.equal(clientIp(new Headers({ "x-forwarded-for": "1.2.3.4, 203.0.113.9" })), "203.0.113.9");
+  assert.equal(clientIp(new Headers({ "x-forwarded-for": "1.2.3.4, 203.0.113.9, 10.0.0.1" }), 2), "203.0.113.9");
+  assert.equal(clientIp(new Headers({ "x-forwarded-for": "203.0.113.9" }), 3), "203.0.113.9");
   assert.equal(clientIp(new Headers({})), "direct");
 });

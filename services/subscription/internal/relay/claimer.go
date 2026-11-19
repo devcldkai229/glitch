@@ -16,8 +16,8 @@ type Claimer struct {
 	Pool  *pgxpool.Pool
 	Limit int
 	// BeforePublish runs for every event before it is published (cache
-	// invalidation). Optional.
-	BeforePublish func(ctx context.Context, env Envelope)
+	// invalidation). An error leaves the event unpublished (retried). Optional.
+	BeforePublish func(ctx context.Context, env Envelope) error
 }
 
 func (c *Claimer) limit() int {
@@ -138,7 +138,11 @@ func (c *Claimer) ProcessOnce(ctx context.Context, pub Publisher) (int, error) {
 			continue
 		}
 		if c.BeforePublish != nil {
-			c.BeforePublish(ctx, env)
+			if err := c.BeforePublish(ctx, env); err != nil {
+				failIDs = append(failIDs, e.EventID)
+				failCode = "invalidate_failed"
+				continue
+			}
 		}
 		if err := pub.Publish(ctx, ch, env); err != nil {
 			failIDs = append(failIDs, e.EventID)

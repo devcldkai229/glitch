@@ -17,8 +17,9 @@ type Claimer struct {
 	Limit int
 	// BeforePublish runs for every event before it is published (cache
 	// invalidation: a client refetching after the realtime event must not
-	// read a stale cache entry). Optional.
-	BeforePublish func(ctx context.Context, env Envelope)
+	// read a stale cache entry). An error leaves the event unpublished, so it
+	// is retried with backoff. Optional.
+	BeforePublish func(ctx context.Context, env Envelope) error
 }
 
 func (c *Claimer) limit() int {
@@ -139,7 +140,11 @@ func (c *Claimer) ProcessOnce(ctx context.Context, pub Publisher) (int, error) {
 			continue
 		}
 		if c.BeforePublish != nil {
-			c.BeforePublish(ctx, env)
+			if err := c.BeforePublish(ctx, env); err != nil {
+				failIDs = append(failIDs, e.EventID)
+				failCode = "invalidate_failed"
+				continue
+			}
 		}
 		if err := pub.Publish(ctx, ch, env); err != nil {
 			failIDs = append(failIDs, e.EventID)

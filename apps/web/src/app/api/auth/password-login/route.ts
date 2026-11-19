@@ -1,6 +1,7 @@
 import { encode } from "next-auth/jwt";
 import { type NextRequest, NextResponse } from "next/server";
 
+import { rateLimitAnonymous } from "@/lib/bff/rate-limit";
 import { fetchMeSnapshot } from "@/lib/cognito-token";
 import { identityUrl } from "@/lib/identity-url";
 import {
@@ -32,6 +33,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { ok: false, reason: "unavailable" satisfies FailureReason },
       { status: 503 },
+    );
+  }
+
+  // Layer 1: per-IP + global token bucket before any credential check.
+  const retry = await rateLimitAnonymous(req.headers);
+  if (retry !== null) {
+    return NextResponse.json(
+      { ok: false, reason: "rate_limited" satisfies FailureReason },
+      { status: 429, headers: { "Retry-After": String(retry) } },
     );
   }
 

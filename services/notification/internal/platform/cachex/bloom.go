@@ -28,12 +28,19 @@ func (c *Cache) BloomAbsent(ctx context.Context, filter, item string) (bool, err
 	f := c.prefix + filter
 	pipe := c.rdb.Pipeline()
 	ready := pipe.Exists(ctx, readyKey(f))
+	present := pipe.Exists(ctx, f)
 	exists := pipe.Do(ctx, "BF.EXISTS", f, item)
 	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 		c.stats.redisErrors.Add(1)
 		return false, err
 	}
 	if ready.Val() == 0 {
+		return false, nil
+	}
+	if present.Val() == 0 {
+		// The filter was evicted while its ready marker survived: an empty
+		// filter would answer "absent" for everything. Not ready any more.
+		_ = c.rdb.Del(ctx, readyKey(f)).Err()
 		return false, nil
 	}
 	// RESP3 answers a boolean, RESP2 an integer.
@@ -53,11 +60,13 @@ func (c *Cache) BloomAdd(ctx context.Context, filter string, items ...string) {
 	if c == nil || len(items) == 0 {
 		return
 	}
-	args := []any{"BF.INSERT", c.prefix + filter, "CAPACITY", 1_000_000, "ERROR", 0.01, "ITEMS"}
+	// NOCREATE: never recreate an evicted filter as a near-empty one (that
+	// would turn every other member into a false "absent").
+	args := []any{"BF.INSERT", c.prefix + filter, "NOCREATE", "ITEMS"}
 	for _, it := range items {
 		args = append(args, it)
 	}
-	if err := c.rdb.Do(ctx, args...).Err(); err != nil {
+	if err := c.rdb.Do(ctx, args...).Err(); err != nil && !strings.Contains(strings.ToLower(err.Error()), "not found") {
 		c.stats.redisErrors.Add(1)
 	}
 }

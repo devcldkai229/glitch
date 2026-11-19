@@ -64,6 +64,13 @@ func CommunityEpochKey(cid uuid.UUID) string { return "c:{" + cid.String() + "}:
 // UserEpochKey is bumped on membership events of that user (sidebar).
 func UserEpochKey(uid uuid.UUID) string { return "u:{" + uid.String() + "}:ep" }
 
+// epoch reads a version counter; ok=false (Redis error) makes the caller
+// bypass the cache for this read instead of guessing an epoch.
+func (r *Repo) epoch(ctx context.Context, key string) (int64, bool) {
+	v, err := r.Cache.Version(ctx, key)
+	return v, err == nil
+}
+
 func channelMapKey(ch uuid.UUID) string { return "ch:{" + ch.String() + "}:cid" }
 
 func toCache(err error) error {
@@ -117,8 +124,9 @@ func (r *Repo) GetHeaderBatch(ctx context.Context, idOrSlug string, asUUID bool,
 			return ports.CommunityHeader{}, ports.MembershipProbe{}, nil, postgres.ErrNotFound
 		}
 	}
-	key := fmt.Sprintf("c:{%s}:e%d:hdr:%s", cid, r.Cache.Version(ctx, CommunityEpochKey(cid)), userID)
-	e, err := cachex.Get(ctx, r.Cache, key, cachex.Options{TTL: HeaderTTL, NegativeTTL: 30 * time.Second},
+	ep, ok := r.epoch(ctx, CommunityEpochKey(cid))
+	key := fmt.Sprintf("c:{%s}:e%d:hdr:%s", cid, ep, userID)
+	e, err := cachex.Get(ctx, r.Cache, key, cachex.Options{Bypass: !ok, TTL: HeaderTTL, NegativeTTL: 30 * time.Second},
 		func(ctx context.Context) (headerEntry, error) {
 			h, m, roles, err := r.CommunityRepository.GetHeaderBatch(ctx, cid.String(), true, userID)
 			return headerEntry{h, m, roles}, toCache(err)
@@ -131,8 +139,9 @@ func (r *Repo) GetHeaderBatch(ctx context.Context, idOrSlug string, asUUID bool,
 
 // LoadChannelTree caches the caller's tree under the community epoch.
 func (r *Repo) LoadChannelTree(ctx context.Context, communityID, userID uuid.UUID) (ports.ChannelTreeData, error) {
-	key := fmt.Sprintf("c:{%s}:e%d:tree:%s", communityID, r.Cache.Version(ctx, CommunityEpochKey(communityID)), userID)
-	v, err := cachex.Get(ctx, r.Cache, key, cachex.Options{TTL: TreeTTL, NegativeTTL: -1},
+	ep, ok := r.epoch(ctx, CommunityEpochKey(communityID))
+	key := fmt.Sprintf("c:{%s}:e%d:tree:%s", communityID, ep, userID)
+	v, err := cachex.Get(ctx, r.Cache, key, cachex.Options{Bypass: !ok, TTL: TreeTTL, NegativeTTL: -1},
 		func(ctx context.Context) (ports.ChannelTreeData, error) {
 			return r.CommunityRepository.LoadChannelTree(ctx, communityID, userID)
 		})
@@ -145,8 +154,9 @@ func (r *Repo) LoadAuthzSnapshot(ctx context.Context, communityID, userID uuid.U
 	if channelID != nil {
 		ch = channelID.String()
 	}
-	key := fmt.Sprintf("c:{%s}:e%d:snap:%s:%s", communityID, r.Cache.Version(ctx, CommunityEpochKey(communityID)), userID, ch)
-	v, err := cachex.Get(ctx, r.Cache, key, cachex.Options{TTL: AuthzTTL, NegativeTTL: -1},
+	ep, ok := r.epoch(ctx, CommunityEpochKey(communityID))
+	key := fmt.Sprintf("c:{%s}:e%d:snap:%s:%s", communityID, ep, userID, ch)
+	v, err := cachex.Get(ctx, r.Cache, key, cachex.Options{Bypass: !ok, StaleFor: -1, TTL: AuthzTTL, NegativeTTL: -1},
 		func(ctx context.Context) (ports.AuthzSnapshot, error) {
 			return r.CommunityRepository.LoadAuthzSnapshot(ctx, communityID, userID, channelID)
 		})
@@ -175,11 +185,14 @@ func (r *Repo) LoadAuthzBatch(ctx context.Context, userID uuid.UUID, channelIDs 
 	for _, ch := range sorted {
 		fmt.Fprintf(h, "%s,", ch)
 	}
+	allOK := true
 	for _, cid := range cids {
-		fmt.Fprintf(h, "|%s:%d", cid, r.Cache.Version(ctx, CommunityEpochKey(cid)))
+		ep, ok := r.epoch(ctx, CommunityEpochKey(cid))
+		allOK = allOK && ok
+		fmt.Fprintf(h, "|%s:%d", cid, ep)
 	}
 	key := "acl:batch:" + userID.String() + ":" + hex.EncodeToString(h.Sum(nil))[:32]
-	v, err := cachex.Get(ctx, r.Cache, key, cachex.Options{TTL: AuthzTTL, NegativeTTL: -1},
+	v, err := cachex.Get(ctx, r.Cache, key, cachex.Options{Bypass: !allOK, StaleFor: -1, TTL: AuthzTTL, NegativeTTL: -1},
 		func(ctx context.Context) (ports.AuthzBatch, error) {
 			return r.CommunityRepository.LoadAuthzBatch(ctx, userID, channelIDs)
 		})
@@ -231,8 +244,9 @@ func (r *Repo) LoadChannelOverrides(ctx context.Context, channelID uuid.UUID) (r
 		}
 		return ch, ov, err
 	}
-	key := fmt.Sprintf("c:{%s}:e%d:ov:%s", cids[0], r.Cache.Version(ctx, CommunityEpochKey(cids[0])), channelID)
-	e, err := cachex.Get(ctx, r.Cache, key, cachex.Options{TTL: AuthzTTL, NegativeTTL: 10 * time.Second},
+	ep, ok := r.epoch(ctx, CommunityEpochKey(cids[0]))
+	key := fmt.Sprintf("c:{%s}:e%d:ov:%s", cids[0], ep, channelID)
+	e, err := cachex.Get(ctx, r.Cache, key, cachex.Options{Bypass: !ok, StaleFor: -1, TTL: AuthzTTL, NegativeTTL: 10 * time.Second},
 		func(ctx context.Context) (entry, error) {
 			ch, ov, err := r.Members.LoadChannelOverrides(ctx, channelID)
 			return entry{ch, ov}, toCache(err)
@@ -254,8 +268,9 @@ func (r *Repo) LoadMembersAuthz(ctx context.Context, communityID uuid.UUID, user
 	}
 	sort.Strings(ids)
 	sum := sha256.Sum256([]byte(strings.Join(ids, ",")))
-	key := fmt.Sprintf("c:{%s}:e%d:ma:%s", communityID, r.Cache.Version(ctx, CommunityEpochKey(communityID)), hex.EncodeToString(sum[:])[:32])
-	v, err := cachex.Get(ctx, r.Cache, key, cachex.Options{TTL: AuthzTTL, NegativeTTL: 10 * time.Second},
+	ep, ok := r.epoch(ctx, CommunityEpochKey(communityID))
+	key := fmt.Sprintf("c:{%s}:e%d:ma:%s", communityID, ep, hex.EncodeToString(sum[:])[:32])
+	v, err := cachex.Get(ctx, r.Cache, key, cachex.Options{Bypass: !ok, StaleFor: -1, TTL: AuthzTTL, NegativeTTL: 10 * time.Second},
 		func(ctx context.Context) (ports.MembersAuthz, error) {
 			ma, err := r.Members.LoadMembersAuthz(ctx, communityID, userIDs)
 			return ma, toCache(err)
@@ -270,8 +285,9 @@ func (r *Repo) ListActiveRoleMemberIDs(ctx context.Context, communityID, roleID 
 
 // ListSidebar caches "my communities" under the user's membership epoch.
 func (r *Repo) ListSidebar(ctx context.Context, userID uuid.UUID) ([]ports.SidebarRow, error) {
-	key := fmt.Sprintf("u:{%s}:e%d:sidebar", userID, r.Cache.Version(ctx, UserEpochKey(userID)))
-	v, err := cachex.Get(ctx, r.Cache, key, cachex.Options{TTL: SidebarTTL, NegativeTTL: -1},
+	ep, ok := r.epoch(ctx, UserEpochKey(userID))
+	key := fmt.Sprintf("u:{%s}:e%d:sidebar", userID, ep)
+	v, err := cachex.Get(ctx, r.Cache, key, cachex.Options{Bypass: !ok, TTL: SidebarTTL, NegativeTTL: -1},
 		func(ctx context.Context) ([]ports.SidebarRow, error) {
 			return r.CommunityRepository.ListSidebar(ctx, userID)
 		})
@@ -280,19 +296,27 @@ func (r *Repo) ListSidebar(ctx context.Context, userID uuid.UUID) ([]ports.Sideb
 
 // Invalidate is called by the outbox relay for every event, before publish.
 // Every community-scoped event bumps that community's epoch (covers header,
-// tree, roles, overrides, membership); membership events also bump the
-// member's epoch (sidebar). Creates add to the Bloom filters and drop
-// negative entries.
-func Invalidate(ctx context.Context, c *cachex.Cache, eventType string, communityID, userID uuid.UUID, slug string) {
+// tree, roles, overrides, membership); membership events also bump each
+// affected member's epoch (sidebar). An error means the event must be
+// retried, not published.
+func Invalidate(ctx context.Context, c *cachex.Cache, eventType string, communityID uuid.UUID, userIDs []uuid.UUID, slug string) error {
 	if c == nil {
-		return
+		return nil
 	}
 	if communityID != uuid.Nil {
-		c.Bump(ctx, CommunityEpochKey(communityID))
+		if err := c.Bump(ctx, CommunityEpochKey(communityID)); err != nil {
+			return err
+		}
 	}
-	if userID != uuid.Nil && (strings.HasPrefix(eventType, "member.") || eventType == "community.created" ||
-		eventType == "community.ownership_transferred") {
-		c.Bump(ctx, UserEpochKey(userID))
+	if strings.HasPrefix(eventType, "member.") || eventType == "community.created" || eventType == "community.ownership_transferred" {
+		for _, u := range userIDs {
+			if u == uuid.Nil {
+				continue
+			}
+			if err := c.Bump(ctx, UserEpochKey(u)); err != nil {
+				return err
+			}
+		}
 	}
 	if eventType == "community.created" && communityID != uuid.Nil {
 		c.BloomAdd(ctx, BloomCommunityIDs, communityID.String())
@@ -301,4 +325,17 @@ func Invalidate(ctx context.Context, c *cachex.Cache, eventType string, communit
 			c.Evict(ctx, "c:slug:"+strings.ToLower(slug))
 		}
 	}
+	return nil
+}
+
+// CreateCommunity adds the new id to the Bloom filter synchronously after
+// the commit, so the creator's next read is never a false 404 while the
+// relay catches up.
+func (r *Repo) CreateCommunity(ctx context.Context, in ports.CreateCommunityInput) (ports.CreateCommunityResult, error) {
+	res, err := r.CommunityRepository.CreateCommunity(ctx, in)
+	if err == nil {
+		r.Cache.BloomAdd(ctx, BloomCommunityIDs, res.ID.String())
+		r.Cache.Evict(ctx, "c:slug:"+strings.ToLower(in.Slug))
+	}
+	return res, err
 }

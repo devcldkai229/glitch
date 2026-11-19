@@ -47,7 +47,10 @@ func main() {
 	}
 	defer func() { _ = rdb.Close() }()
 
-	cache := cachex.FromEnv(ctx, "subscription:")
+	cache, err := cachex.FromEnvStrict(ctx, "subscription:")
+	if err != nil {
+		log.Fatalf("cache: %v", err)
+	}
 	defer func() { _ = cache.Close() }()
 
 	pub := &relay.MultiPublisher{Redis: &relay.RedisPublisher{Client: rdb}, SNS: relay.NoopSNS{}}
@@ -81,11 +84,11 @@ func main() {
 }
 
 // invalidator bumps the subscriber's entitlement epoch before publishing.
-func invalidator(cache *cachex.Cache) func(context.Context, relay.Envelope) {
+func invalidator(cache *cachex.Cache) func(context.Context, relay.Envelope) error {
 	if cache == nil {
 		return nil
 	}
-	return func(ctx context.Context, env relay.Envelope) {
+	return func(ctx context.Context, env relay.Envelope) error {
 		var p struct {
 			SubscriberType string `json:"subscriber_type"`
 			SubscriberID   string `json:"subscriber_id"`
@@ -93,8 +96,8 @@ func invalidator(cache *cachex.Cache) func(context.Context, relay.Envelope) {
 		_ = json.Unmarshal(env.Payload, &p)
 		id, err := uuid.Parse(p.SubscriberID)
 		if err != nil {
-			return
+			return nil
 		}
-		cachedstore.Invalidate(ctx, cache, env.EventType, p.SubscriberType, id)
+		return cachedstore.Invalidate(ctx, cache, env.EventType, p.SubscriberType, id)
 	}
 }

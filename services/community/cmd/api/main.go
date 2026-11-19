@@ -161,7 +161,8 @@ func main() {
 		Single: authzCheck, Batch: authzBatch, Users: authzUsers, Community: authzCommunity,
 	})
 	go func() {
-		addr := ":" + envOr("GRPC_PORT", "9082")
+		// Loopback by default; containers set GRPC_BIND=0.0.0.0.
+		addr := envOr("GRPC_BIND", "127.0.0.1") + ":" + envOr("GRPC_PORT", "9082")
 		log.Printf("community gRPC (internal authz) listening on %s", addr)
 		if err := grpcapi.Serve(grpcSrv, addr); err != nil {
 			log.Printf("grpc: %v", err)
@@ -179,7 +180,7 @@ func main() {
 		InternalRoleMembers:         &internalauthz.RoleMembersHandler{Repo: repo},
 		InternalChannel:             &internalchannel.Handler{Repo: repo},
 		InternalMemberships:         &internalmemberships.Handler{Repo: repo},
-		Create:                      &createcommunity.Handler{Users: users, Repo: repo},
+		Create:                      &createcommunity.Handler{Users: users, Repo: readRepo}, // adds the id to the Bloom filter
 		SlugAvailability:            &slugavailability.Handler{Users: users, Repo: repo},
 		Discover:                    &discovercommunities.Handler{Users: users, Repo: repo},
 		Get:                         &getcommunity.Handler{Users: users, Repo: readRepo},

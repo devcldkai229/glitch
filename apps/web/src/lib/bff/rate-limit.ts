@@ -13,6 +13,9 @@ export type Bucket = { capacity: number; refillPerSec: number };
 export const BUCKETS = {
   publicIp: { capacity: 20, refillPerSec: 20 / 60 }, // 20/min burst, 20/min sustained
   user: { capacity: 120, refillPerSec: 10 }, // 120 burst, 600/min sustained
+  // One budget shared by every anonymous caller: caps email-sending auth
+  // routes (sign-up, resend, forgot password) even across rotating IPs.
+  publicGlobal: { capacity: 300, refillPerSec: 300 / 60 },
 } satisfies Record<string, Bucket>;
 
 // KEYS[1] bucket; ARGV: capacity, refill/s, now ms. Returns {allowed, retryAfterMs}.
@@ -88,9 +91,28 @@ export async function rateLimit(key: string, b: Bucket): Promise<number | null> 
   }
 }
 
-/** Client IP for anonymous budgets (first X-Forwarded-For hop set by Traefik, else direct). */
-export function clientIp(headers: Headers): string {
+/**
+ * Client IP for anonymous budgets. The left part of X-Forwarded-For is client
+ * controlled, so the address is taken `hops` entries from the right: the one
+ * appended by the outermost trusted proxy (Traefik → 1, the default; set
+ * BFF_TRUSTED_PROXY_HOPS for a CDN/ALB in front).
+ */
+export function clientIp(headers: Headers, hops = trustedHops()): string {
   const xff = headers.get("x-forwarded-for");
-  if (xff) return xff.split(",")[0].trim().slice(0, 64);
+  if (xff) {
+    const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
+    const ip = parts[Math.max(0, parts.length - hops)];
+    if (ip) return ip.slice(0, 64);
+  }
   return (headers.get("x-real-ip") ?? "direct").slice(0, 64);
+}
+
+function trustedHops(): number {
+  const n = Number(process.env.BFF_TRUSTED_PROXY_HOPS ?? "1");
+  return Number.isInteger(n) && n >= 1 && n <= 5 ? n : 1;
+}
+
+/** Anonymous budget: per IP, then the shared global bucket. */
+export async function rateLimitAnonymous(headers: Headers): Promise<number | null> {
+  return (await rateLimit(`ip:${clientIp(headers)}`, BUCKETS.publicIp)) ?? (await rateLimit("anon:global", BUCKETS.publicGlobal));
 }

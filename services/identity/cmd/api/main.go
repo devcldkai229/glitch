@@ -98,7 +98,7 @@ func main() {
 	prefRepo := postgres.NewPreferenceRepo(db)
 	blockRepo := postgres.NewBlockRepo(db)
 	sessionRepo := postgres.NewSessionRepo(db)
-	deletionRepo := postgres.NewDeletionRepo(db)
+	deletionRepo := &cachedrepo.Deletions{DeletionRequestRepository: postgres.NewDeletionRepo(db), Profiles: repo}
 	syncH := &syncprofile.Handler{Repo: repo, Preferences: prefRepo}
 	getMeH := &getme.Handler{Repo: repo, Sync: syncH}
 	provisionH := &provision.Handler{Sync: syncH}
@@ -121,7 +121,8 @@ func main() {
 	// Internal lookups over gRPC (GL-ADR-027), same use cases as REST.
 	grpcSrv := grpcapi.NewGRPCServer(cfg.InternalAPIKey, &grpcapi.Server{Resolve: resolveByOIDCH, Blocks: checkBlocksH})
 	go func() {
-		addr := ":" + envOr("GRPC_PORT", "9081")
+		// Loopback by default; containers set GRPC_BIND=0.0.0.0.
+		addr := envOr("GRPC_BIND", "127.0.0.1") + ":" + envOr("GRPC_PORT", "9081")
 		log.Printf("identity gRPC (internal users) listening on %s", addr)
 		if err := grpcapi.Serve(grpcSrv, addr); err != nil {
 			log.Printf("grpc: %v", err)

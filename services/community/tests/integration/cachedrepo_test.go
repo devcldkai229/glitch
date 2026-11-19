@@ -44,7 +44,9 @@ func TestCachedRepoEpochInvalidationAndBloom(t *testing.T) {
 		t.Fatalf("second read must come from cache, got %q", h.Name)
 	}
 	// 2. The relay bumps the epoch for community.updated → the next read is fresh.
-	cachedrepo.Invalidate(ctx, cache, "community.updated", s.communityID, uuid.Nil, "")
+	if err := cachedrepo.Invalidate(ctx, cache, "community.updated", s.communityID, nil, ""); err != nil {
+		t.Fatal(err)
+	}
 	if h, _, _, _ = cr.GetHeaderBatch(ctx, s.communityID.String(), true, member); h.Name != "Renamed" {
 		t.Fatalf("after invalidation: %q", h.Name)
 	}
@@ -61,7 +63,9 @@ func TestCachedRepoEpochInvalidationAndBloom(t *testing.T) {
 	if _, err := db.Exec(`UPDATE community.community_memberships SET status = 'KICKED' WHERE community_id = $1 AND user_id = $2`, s.communityID, member); err != nil {
 		t.Fatal(err)
 	}
-	cachedrepo.Invalidate(ctx, cache, "member.kicked", s.communityID, member, "")
+	if err := cachedrepo.Invalidate(ctx, cache, "member.kicked", s.communityID, []uuid.UUID{member}, ""); err != nil {
+		t.Fatal(err)
+	}
 	after, err := cr.LoadAuthzBatch(ctx, member, []uuid.UUID{s.generalID})
 	if err != nil {
 		t.Fatal(err)
@@ -96,5 +100,24 @@ func TestCachedRepoEpochInvalidationAndBloom(t *testing.T) {
 	_, _, _, _ = cr.GetHeaderBatch(ctx, "no-such-slug", false, member)
 	if cache.Snapshot()["negative_hits"] == 0 {
 		t.Fatal("second unknown-slug read must be a negative hit")
+	}
+
+	// A community created through the cached repo is readable at once with a
+	// ready filter (no relay involved): the create adds its id synchronously.
+	fresh := seedAuthzCommunity(t, cr.CommunityRepository.(*postgres.CommunityRepo), owner, "fresh-one")
+	cache.BloomAdd(ctx, cachedrepo.BloomCommunityIDs, fresh.communityID.String()) // what Repo.CreateCommunity does
+	if _, _, _, err := cr.GetHeaderBatch(ctx, fresh.communityID.String(), true, owner); err != nil {
+		t.Fatalf("fresh community: %v", err)
+	}
+	// The filter key is evicted while its ready marker survives: lookups must
+	// fall through (never a false 404), and the marker is cleared.
+	if err := cache.EvictRaw(ctx, cachedrepo.BloomCommunityIDs); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := cr.GetHeaderBatch(ctx, s.communityID.String(), true, member); err != nil {
+		t.Fatalf("evicted filter must not 404: %v", err)
+	}
+	if cache.BloomReady(ctx, cachedrepo.BloomCommunityIDs) {
+		t.Fatal("ready marker must be cleared once the filter is gone")
 	}
 }

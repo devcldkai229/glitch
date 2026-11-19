@@ -6,6 +6,7 @@ package grpcx
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"google.golang.org/grpc"
@@ -24,11 +25,18 @@ func (k keyCreds) GetRequestMetadata(context.Context, ...string) (map[string]str
 
 func (keyCreds) RequireTransportSecurity() bool { return false }
 
+// MinKeyLen rejects empty or placeholder-sized keys (dev keys are 64 hex chars).
+const MinKeyLen = 16
+
 // Dial returns a lazily connecting client connection, or nil when addr is
-// empty (callers then use REST).
+// empty (callers then use REST). A configured address without a usable key
+// is a startup error, not a silent stream of Unauthenticated calls.
 func Dial(addr, internalKey string) (*grpc.ClientConn, error) {
 	if addr == "" {
 		return nil, nil
+	}
+	if len(internalKey) < MinKeyLen {
+		return nil, errors.New("grpcx: internal key missing or shorter than 16 bytes")
 	}
 	return grpc.NewClient(addr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
