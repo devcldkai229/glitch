@@ -1,0 +1,79 @@
+package unit_test
+
+import (
+	"context"
+	"errors"
+	"net"
+	"testing"
+
+	"github.com/google/uuid"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
+
+	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/communityclient"
+	communityv1 "github.com/devcldkai229/glitch/services/messaging/internal/gen/community/v1"
+)
+
+type fakeAuthz struct {
+	communityv1.UnimplementedAuthzServiceServer
+	calls int
+	fail  bool
+}
+
+func (f *fakeAuthz) Check(_ context.Context, r *communityv1.CheckRequest) (*communityv1.Decision, error) {
+	f.calls++
+	if f.fail {
+		return nil, status.Error(codes.Unavailable, "down")
+	}
+	slow := int32(5)
+	return &communityv1.Decision{ChannelId: r.GetChannelId(), Allowed: true, CommunityId: uuid.Nil.String(),
+		ChannelType: "TEXT", ChannelState: "ACTIVE", SlowmodeSeconds: &slow, TtlMs: 60_000}, nil
+}
+
+func (f *fakeAuthz) CheckBatch(_ context.Context, r *communityv1.CheckBatchRequest) (*communityv1.CheckBatchResponse, error) {
+	f.calls++
+	out := &communityv1.CheckBatchResponse{TtlMs: 60_000}
+	for i, id := range r.GetChannelIds() {
+		out.Items = append(out.Items, &communityv1.Decision{ChannelId: id, Allowed: i%2 == 0})
+	}
+	return out, nil
+}
+
+func TestAuthzClientOverGRPC(t *testing.T) {
+	t.Parallel()
+	fake := &fakeAuthz{}
+	srv := grpc.NewServer()
+	communityv1.RegisterAuthzServiceServer(srv, fake)
+	lis := bufconn.Listen(1 << 20)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+	conn, err := grpc.NewClient("passthrough:///buf",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	c := &communityclient.AuthzClient{BaseURL: "http://unused", InternalKey: "k", GRPC: communityv1.NewAuthzServiceClient(conn)}
+	user, ch := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+
+	res, err := c.Check(context.Background(), user, ch, []string{"SEND_MESSAGES"})
+	if err != nil || !res.Allowed || res.SlowmodeSeconds == nil || *res.SlowmodeSeconds != 5 || res.ChannelType != "TEXT" {
+		t.Fatalf("check: %+v %v", res, err)
+	}
+	if _, err := c.Check(context.Background(), user, ch, []string{"SEND_MESSAGES"}); err != nil || fake.calls != 1 {
+		t.Fatalf("second check must hit the client cache (calls=%d)", fake.calls)
+	}
+	ids := []uuid.UUID{uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())}
+	got, err := c.CheckBatch(context.Background(), user, ids, []string{"VIEW_CHANNEL"})
+	if err != nil || !got[ids[0]] || got[ids[1]] {
+		t.Fatalf("batch: %v %v", got, err)
+	}
+	fake.fail = true
+	if _, err := c.Check(context.Background(), user, uuid.Must(uuid.NewV7()), []string{"SEND_MESSAGES"}); !errors.Is(err, communityclient.ErrUnavailable) {
+		t.Fatalf("server down must fail closed: %v", err)
+	}
+}

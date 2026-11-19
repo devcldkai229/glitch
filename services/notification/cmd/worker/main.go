@@ -14,6 +14,7 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"os"
 	"os/signal"
 	"sync"
 	"syscall"
@@ -22,11 +23,14 @@ import (
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/inbound/sqsconsumer"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/cachedstore"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/communityclient"
+	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/grpcx"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/notification/internal/application/fanout"
 	"github.com/devcldkai229/glitch/services/notification/internal/application/janitor"
 	"github.com/devcldkai229/glitch/services/notification/internal/config"
+	communityv1 "github.com/devcldkai229/glitch/services/notification/internal/gen/community/v1"
+	identityv1 "github.com/devcldkai229/glitch/services/notification/internal/gen/identity/v1"
 	"github.com/devcldkai229/glitch/services/notification/internal/platform/cachex"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -72,13 +76,23 @@ func main() {
 		if err != nil {
 			log.Fatalf("sqs: %v", err)
 		}
-		h := &fanout.Handler{
-			Store: store, Prefs: pg,
-			Community: &communityclient.Client{BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey,
-				HTTP: &http.Client{Timeout: 2 * time.Second}},
-			Blocks: &identityclient.Blocks{BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
-				HTTP: &http.Client{Timeout: 2 * time.Second}},
+		community := &communityclient.Client{BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey,
+			HTTP: &http.Client{Timeout: 2 * time.Second}}
+		blocks := &identityclient.Blocks{BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
+			HTTP: &http.Client{Timeout: 2 * time.Second}}
+		if conn, err := grpcx.Dial(os.Getenv("COMMUNITY_GRPC_ADDR"), cfg.CommunityInternalKey); err != nil {
+			log.Fatalf("grpc community: %v", err)
+		} else if conn != nil {
+			community.GRPC = communityv1.NewAuthzServiceClient(conn)
+			log.Printf("notification-worker: community over gRPC at %s", os.Getenv("COMMUNITY_GRPC_ADDR"))
 		}
+		if conn, err := grpcx.Dial(os.Getenv("IDENTITY_GRPC_ADDR"), cfg.IdentityInternalKey); err != nil {
+			log.Fatalf("grpc identity: %v", err)
+		} else if conn != nil {
+			blocks.GRPC = identityv1.NewUsersServiceClient(conn)
+			log.Printf("notification-worker: identity over gRPC at %s", os.Getenv("IDENTITY_GRPC_ADDR"))
+		}
+		h := &fanout.Handler{Store: store, Prefs: pg, Community: community, Blocks: blocks}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -12,11 +13,14 @@ import (
 	httpapi "github.com/devcldkai229/glitch/services/realtime/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/inbound/ws"
 	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/outbound/communityclient"
+	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/outbound/grpcx"
 	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/outbound/redisx"
 	"github.com/devcldkai229/glitch/services/realtime/internal/application/issueticket"
 	"github.com/devcldkai229/glitch/services/realtime/internal/auth"
 	"github.com/devcldkai229/glitch/services/realtime/internal/config"
+	communityv1 "github.com/devcldkai229/glitch/services/realtime/internal/gen/community/v1"
+	identityv1 "github.com/devcldkai229/glitch/services/realtime/internal/gen/identity/v1"
 	"github.com/devcldkai229/glitch/services/realtime/internal/hub"
 )
 
@@ -50,9 +54,21 @@ func main() {
 		BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
 		Client: &http.Client{Timeout: 5 * time.Second}, TTL: 60 * time.Second,
 	}
+	if conn, err := grpcx.Dial(os.Getenv("IDENTITY_GRPC_ADDR"), cfg.IdentityInternalKey); err != nil {
+		log.Fatalf("grpc identity: %v", err)
+	} else if conn != nil {
+		users.GRPC = identityv1.NewUsersServiceClient(conn)
+		log.Printf("realtime: identity over gRPC at %s", os.Getenv("IDENTITY_GRPC_ADDR"))
+	}
 	authz := &communityclient.BatchAuthz{
 		BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey,
 		Client: &http.Client{Timeout: 5 * time.Second}, DefaultTTL: 5 * time.Second,
+	}
+	if conn, err := grpcx.Dial(os.Getenv("COMMUNITY_GRPC_ADDR"), cfg.CommunityInternalKey); err != nil {
+		log.Fatalf("grpc community: %v", err)
+	} else if conn != nil {
+		authz.GRPC = communityv1.NewAuthzServiceClient(conn)
+		log.Printf("realtime: community over gRPC at %s", os.Getenv("COMMUNITY_GRPC_ADDR"))
 	}
 	tickets := &redisx.TicketStore{Client: rdb}
 	// Kicks, bans and role/override changes on rt:comm re-check live subscriptions.

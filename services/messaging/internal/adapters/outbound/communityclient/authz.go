@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	communityv1 "github.com/devcldkai229/glitch/services/messaging/internal/gen/community/v1"
 	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
@@ -32,6 +33,8 @@ type AuthzClient struct {
 	InternalKey string
 	Client      *http.Client
 	DefaultTTL  time.Duration
+	// GRPC, when set, checks over gRPC (GL-ADR-027) instead of REST.
+	GRPC communityv1.AuthzServiceClient
 
 	group singleflight.Group
 	mu    sync.Mutex
@@ -174,6 +177,9 @@ func (c *AuthzClient) CheckBatch(ctx context.Context, userID uuid.UUID, channelI
 }
 
 func (c *AuthzClient) fetchBatch(ctx context.Context, userID uuid.UUID, ids []uuid.UUID, need []string) (checkBatchResponse, error) {
+	if c.GRPC != nil {
+		return c.fetchBatchGRPC(ctx, userID, ids, need)
+	}
 	client := c.Client
 	if client == nil {
 		client = &http.Client{Timeout: fetchTimeout}
@@ -227,6 +233,9 @@ func normalizeNeed(need []string) string {
 }
 
 func (c *AuthzClient) fetch(ctx context.Context, userID, channelID uuid.UUID, need []string) (cacheEntry, error) {
+	if c.GRPC != nil {
+		return c.fetchGRPC(ctx, userID, channelID, need)
+	}
 	client := c.Client
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Second}
@@ -339,3 +348,55 @@ func Key(userID, channelID uuid.UUID) string {
 
 // maxAuthzEntries caps the in-process authz cache (map restarts empty past it).
 const maxAuthzEntries = 100_000
+
+// fetchGRPC is #57 over gRPC; any RPC error is ErrUnavailable (fail closed).
+func (c *AuthzClient) fetchGRPC(ctx context.Context, userID, channelID uuid.UUID, need []string) (cacheEntry, error) {
+	cctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	d, err := c.GRPC.Check(cctx, &communityv1.CheckRequest{UserId: userID.String(), ChannelId: channelID.String(), Need: need})
+	if err != nil {
+		return cacheEntry{}, fmt.Errorf("%w: grpc: %v", ErrUnavailable, err)
+	}
+	ttl := c.DefaultTTL
+	if ttl <= 0 {
+		ttl = 5 * time.Second
+	}
+	if d.GetTtlMs() > 0 {
+		ttl = time.Duration(d.GetTtlMs()) * time.Millisecond
+	}
+	res := ports.AuthzResult{Allowed: d.GetAllowed(), ChannelType: d.GetChannelType(), ChannelState: d.GetChannelState(), TTL: ttl}
+	if id, err := uuid.Parse(d.GetCommunityId()); err == nil {
+		res.CommunityID = id
+	}
+	if d.SlowmodeSeconds != nil {
+		v := int(d.GetSlowmodeSeconds())
+		res.SlowmodeSeconds = &v
+	}
+	if d.MutedUntilUnixMs != nil {
+		t := time.UnixMilli(d.GetMutedUntilUnixMs()).UTC()
+		res.MutedUntil = &t
+	}
+	return cacheEntry{Result: res, ExpiresAt: time.Now().Add(ttl)}, nil
+}
+
+// fetchBatchGRPC is #58 over gRPC.
+func (c *AuthzClient) fetchBatchGRPC(ctx context.Context, userID uuid.UUID, ids []uuid.UUID, need []string) (checkBatchResponse, error) {
+	cctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	req := &communityv1.CheckBatchRequest{UserId: userID.String(), Need: need, ChannelIds: make([]string, len(ids))}
+	for i, id := range ids {
+		req.ChannelIds[i] = id.String()
+	}
+	r, err := c.GRPC.CheckBatch(cctx, req)
+	if err != nil {
+		return checkBatchResponse{}, fmt.Errorf("%w: grpc: %v", ErrUnavailable, err)
+	}
+	out := checkBatchResponse{TTLMS: int(r.GetTtlMs())}
+	for _, it := range r.GetItems() {
+		out.Items = append(out.Items, struct {
+			ChannelID string `json:"channel_id"`
+			Allowed   bool   `json:"allowed"`
+		}{ChannelID: it.GetChannelId(), Allowed: it.GetAllowed()})
+	}
+	return out, nil
+}

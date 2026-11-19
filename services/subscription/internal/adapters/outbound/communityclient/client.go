@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 
+	communityv1 "github.com/devcldkai229/glitch/services/subscription/internal/gen/community/v1"
 	"github.com/devcldkai229/glitch/services/subscription/internal/ports"
 	"github.com/google/uuid"
 )
@@ -25,10 +26,19 @@ type Client struct {
 	BaseURL     string
 	InternalKey string
 	HTTP        *http.Client
+	// GRPC, when set, checks over gRPC (GL-ADR-027) instead of REST.
+	GRPC communityv1.AuthzServiceClient
 }
 
 // CommunityCheck implements ports.CommunityAuthz.
 func (c *Client) CommunityCheck(ctx context.Context, userID, communityID uuid.UUID, need []string) (ports.CommunityDecision, error) {
+	if c.GRPC != nil {
+		r, err := c.GRPC.CommunityCheck(ctx, &communityv1.CommunityCheckRequest{UserId: userID.String(), CommunityId: communityID.String(), Need: need})
+		if err != nil {
+			return ports.CommunityDecision{}, fmt.Errorf("%w: grpc: %v", ErrUnavailable, err)
+		}
+		return ports.CommunityDecision{Allowed: r.GetAllowed(), IsOwner: r.GetIsOwner()}, nil
+	}
 	if c.BaseURL == "" || c.InternalKey == "" {
 		return ports.CommunityDecision{}, ErrUnavailable
 	}

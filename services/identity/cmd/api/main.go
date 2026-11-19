@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	grpcapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/grpcapi"
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cachedrepo"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
@@ -116,6 +117,17 @@ func main() {
 	}
 	resolveBatchH := &resolvebatch.Handler{Profiles: repo}
 	resolveByOIDCH := &resolvebyoidc.Handler{Profiles: repo}
+	checkBlocksH := &checkblocks.Handler{Blocks: blockRepo}
+	// Internal lookups over gRPC (GL-ADR-027), same use cases as REST.
+	grpcSrv := grpcapi.NewGRPCServer(cfg.InternalAPIKey, &grpcapi.Server{Resolve: resolveByOIDCH, Blocks: checkBlocksH})
+	go func() {
+		addr := ":" + envOr("GRPC_PORT", "9081")
+		log.Printf("identity gRPC (internal users) listening on %s", addr)
+		if err := grpcapi.Serve(grpcSrv, addr); err != nil {
+			log.Printf("grpc: %v", err)
+		}
+	}()
+	defer grpcSrv.GracefulStop()
 	getUserStatusH := &getuserstatus.Handler{Profiles: repo}
 	registerH := &register.Handler{Pool: cognitoClient}
 	verifyH := &verifyemail.Handler{Pool: cognitoClient}
@@ -181,7 +193,7 @@ func main() {
 		ListSessions:       listSessionsH,
 		RequestDeletion:    requestDeletionH,
 		ResolveBatch:       resolveBatchH,
-		CheckBlocks:        &checkblocks.Handler{Blocks: blockRepo},
+		CheckBlocks:        checkBlocksH,
 		ResolveByOIDC:      resolveByOIDCH,
 		GetUserStatus:      getUserStatusH,
 		ListTopics:         listTopicsH,
@@ -240,4 +252,11 @@ func rebuildHandleBloom(ctx context.Context, cache *cachex.Cache, src *postgres.
 		return
 	}
 	log.Printf("bloom: handles ready (%d)", added)
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }

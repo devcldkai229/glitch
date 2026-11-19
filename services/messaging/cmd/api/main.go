@@ -12,6 +12,7 @@ import (
 
 	httpapi "github.com/devcldkai229/glitch/services/messaging/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/communityclient"
+	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/grpcx"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/redisx"
@@ -33,6 +34,8 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/upload"
 	"github.com/devcldkai229/glitch/services/messaging/internal/auth"
 	"github.com/devcldkai229/glitch/services/messaging/internal/config"
+	communityv1 "github.com/devcldkai229/glitch/services/messaging/internal/gen/community/v1"
+	identityv1 "github.com/devcldkai229/glitch/services/messaging/internal/gen/identity/v1"
 	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
 )
 
@@ -57,11 +60,23 @@ func main() {
 		Client:      &http.Client{Timeout: 5 * time.Second},
 		TTL:         60 * time.Second,
 	}
+	if conn, err := grpcx.Dial(os.Getenv("IDENTITY_GRPC_ADDR"), cfg.IdentityInternalKey); err != nil {
+		log.Fatalf("grpc identity: %v", err)
+	} else if conn != nil {
+		users.GRPC = identityv1.NewUsersServiceClient(conn)
+		log.Printf("messaging: identity over gRPC at %s", os.Getenv("IDENTITY_GRPC_ADDR"))
+	}
 	authz := &communityclient.AuthzClient{
 		BaseURL:     cfg.CommunityBaseURL,
 		InternalKey: cfg.CommunityInternalKey,
 		Client:      &http.Client{Timeout: 5 * time.Second},
 		DefaultTTL:  5 * time.Second,
+	}
+	if conn, err := grpcx.Dial(os.Getenv("COMMUNITY_GRPC_ADDR"), cfg.CommunityInternalKey); err != nil {
+		log.Fatalf("grpc community: %v", err)
+	} else if conn != nil {
+		authz.GRPC = communityv1.NewAuthzServiceClient(conn)
+		log.Printf("messaging: community over gRPC at %s", os.Getenv("COMMUNITY_GRPC_ADDR"))
 	}
 
 	var limiter interface {

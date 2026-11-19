@@ -1,0 +1,86 @@
+// Community internal authorization over gRPC (GL-ADR-027). Same decisions as
+// REST #57/#58/#64/#65 (community-api-plan §5): one use case, two transports.
+// Auth: metadata "x-glitch-internal-key" (per caller class, constant-time).
+syntax = "proto3";
+
+package glitch.community.v1;
+
+option go_package = "communityv1";
+
+service AuthzService {
+  // #57: one channel.
+  rpc Check(CheckRequest) returns (Decision);
+  // #58: up to 100 channels, input order kept.
+  rpc CheckBatch(CheckBatchRequest) returns (CheckBatchResponse);
+  // #64: which of up to 500 users hold `need` on a channel.
+  rpc CheckUsers(CheckUsersRequest) returns (CheckUsersResponse);
+  // #65: community-level decision (no channel overrides).
+  rpc CommunityCheck(CommunityCheckRequest) returns (CommunityCheckResponse);
+}
+
+message CheckRequest {
+  string user_id = 1;
+  string channel_id = 2;
+  repeated string need = 3;
+}
+
+message Decision {
+  string channel_id = 1;
+  bool allowed = 2;
+  string bits = 3;
+  repeated string missing = 4;
+  string community_id = 5;
+  string channel_type = 6;
+  string channel_state = 7;
+  // Unset when the channel has no slowmode / the member is not muted.
+  optional int32 slowmode_seconds = 8;
+  optional int64 muted_until_unix_ms = 9;
+  int64 policy_version = 10;
+  int64 permission_version = 11;
+  int64 roles_version = 12;
+  int32 ttl_ms = 13;
+}
+
+message CheckBatchRequest {
+  string user_id = 1;
+  repeated string channel_ids = 2;
+  repeated string need = 3;
+}
+
+message CheckBatchResponse {
+  repeated Decision items = 1;
+  int32 ttl_ms = 2;
+}
+
+message CheckUsersRequest {
+  string channel_id = 1;
+  repeated string user_ids = 2;
+  repeated string need = 3;
+}
+
+message UserDecision {
+  string user_id = 1;
+  bool allowed = 2;
+}
+
+message CheckUsersResponse {
+  string community_id = 1;
+  repeated UserDecision items = 2;
+  int32 ttl_ms = 3;
+}
+
+message CommunityCheckRequest {
+  string user_id = 1;
+  string community_id = 2;
+  repeated string need = 3;
+}
+
+message CommunityCheckResponse {
+  bool allowed = 1;
+  bool is_owner = 2;
+  string member_status = 3;
+  string bits = 4;
+  repeated string missing = 5;
+  int64 policy_version = 6;
+  int32 ttl_ms = 7;
+}

@@ -1,0 +1,35 @@
+// Identity internal user lookups over gRPC (GL-ADR-027). Same results as
+// REST GET /internal/users/by-oidc and POST /internal/users/blocks/check.
+// Auth: metadata "x-glitch-internal-key" (constant-time).
+syntax = "proto3";
+
+package glitch.identity.v1;
+
+option go_package = "identityv1";
+
+service UsersService {
+  // (issuer, subject) → user id + status. NOT_FOUND when no profile.
+  rpc ResolveByOIDC(ResolveByOIDCRequest) returns (ResolveByOIDCResponse);
+  // Users (≤500) with a block in either direction with actor.
+  rpc BlocksCheck(BlocksCheckRequest) returns (BlocksCheckResponse);
+}
+
+message ResolveByOIDCRequest {
+  string issuer = 1;
+  string subject = 2;
+}
+
+message ResolveByOIDCResponse {
+  string id = 1;
+  string status = 2;
+}
+
+message BlocksCheckRequest {
+  string actor_id = 1;
+  repeated string user_ids = 2;
+}
+
+message BlocksCheckResponse {
+  repeated string blocked_by = 1;
+  repeated string blocking = 2;
+}

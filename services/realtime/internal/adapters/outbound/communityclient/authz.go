@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	communityv1 "github.com/devcldkai229/glitch/services/realtime/internal/gen/community/v1"
 	"github.com/devcldkai229/glitch/services/realtime/internal/ports"
 	"github.com/google/uuid"
 )
@@ -31,6 +32,8 @@ type BatchAuthz struct {
 	Client      *http.Client
 	DefaultTTL  time.Duration
 	Now         func() time.Time
+	// GRPC, when set, checks over gRPC (GL-ADR-027) instead of REST.
+	GRPC communityv1.AuthzServiceClient
 
 	mu    sync.Mutex
 	cache map[cacheKey]cacheEntry
@@ -111,6 +114,9 @@ func (a *BatchAuthz) CheckBatch(ctx context.Context, userID uuid.UUID, channelID
 }
 
 func (a *BatchAuthz) fetch(ctx context.Context, userID uuid.UUID, ids []uuid.UUID) (batchResponse, error) {
+	if a.GRPC != nil {
+		return a.fetchGRPC(ctx, userID, ids)
+	}
 	if a.BaseURL == "" || a.InternalKey == "" {
 		return batchResponse{}, fmt.Errorf("%w: community internal not configured", ports.ErrUnavailable)
 	}
@@ -208,6 +214,13 @@ func (a *BatchAuthz) Invalidate(userID uuid.UUID) {
 // CommunityMember implements ports.Authorizer via #65 (not cached: it gates
 // one subscription per community and runs again on every permission change).
 func (a *BatchAuthz) CommunityMember(ctx context.Context, userID, communityID uuid.UUID) (bool, error) {
+	if a.GRPC != nil {
+		r, err := a.GRPC.CommunityCheck(ctx, &communityv1.CommunityCheckRequest{UserId: userID.String(), CommunityId: communityID.String()})
+		if err != nil {
+			return false, fmt.Errorf("%w: grpc: %v", ports.ErrUnavailable, err)
+		}
+		return r.GetAllowed(), nil
+	}
 	if a.BaseURL == "" || a.InternalKey == "" {
 		return false, fmt.Errorf("%w: community internal not configured", ports.ErrUnavailable)
 	}
@@ -269,4 +282,24 @@ func (m *MemoryAuthz) SetMember(communityID uuid.UUID, member bool) {
 		m.Members = map[uuid.UUID]bool{}
 	}
 	m.Members[communityID] = member
+}
+
+// fetchGRPC is #58 over gRPC; any RPC error is ErrUnavailable (callers deny).
+func (a *BatchAuthz) fetchGRPC(ctx context.Context, userID uuid.UUID, ids []uuid.UUID) (batchResponse, error) {
+	req := &communityv1.CheckBatchRequest{UserId: userID.String(), Need: subscribeNeed, ChannelIds: make([]string, len(ids))}
+	for i, id := range ids {
+		req.ChannelIds[i] = id.String()
+	}
+	r, err := a.GRPC.CheckBatch(ctx, req)
+	if err != nil {
+		return batchResponse{}, fmt.Errorf("%w: grpc: %v", ports.ErrUnavailable, err)
+	}
+	out := batchResponse{TTLMS: int(r.GetTtlMs())}
+	for _, it := range r.GetItems() {
+		out.Items = append(out.Items, struct {
+			ChannelID string `json:"channel_id"`
+			Allowed   bool   `json:"allowed"`
+		}{ChannelID: it.GetChannelId(), Allowed: it.GetAllowed()})
+	}
+	return out, nil
 }

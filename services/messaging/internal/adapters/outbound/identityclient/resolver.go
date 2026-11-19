@@ -11,8 +11,11 @@ import (
 	"sync"
 	"time"
 
+	identityv1 "github.com/devcldkai229/glitch/services/messaging/internal/gen/identity/v1"
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 var (
@@ -31,6 +34,8 @@ type Resolver struct {
 	InternalKey string
 	Client      *http.Client
 	TTL         time.Duration
+	// GRPC, when set, resolves over gRPC (GL-ADR-027) instead of REST.
+	GRPC identityv1.UsersServiceClient
 
 	group singleflight.Group
 	mu    sync.Mutex
@@ -92,6 +97,9 @@ func (r *Resolver) fetch(ctx context.Context, issuer, subject string) (cacheEntr
 	ttl := r.TTL
 	if ttl <= 0 {
 		ttl = 60 * time.Second
+	}
+	if r.GRPC != nil {
+		return r.fetchGRPC(ctx, issuer, subject, ttl)
 	}
 	u, err := url.Parse(r.BaseURL)
 	if err != nil {
@@ -168,3 +176,22 @@ func Key(issuer, subject string) string {
 
 // maxResolverEntries caps the in-process resolver cache.
 const maxResolverEntries = 50_000
+
+// fetchGRPC is fetch over gRPC: NotFound maps to ErrNotFound, anything else
+// is ErrUnavailable (fail closed).
+func (r *Resolver) fetchGRPC(ctx context.Context, issuer, subject string, ttl time.Duration) (cacheEntry, error) {
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, err := r.GRPC.ResolveByOIDC(cctx, &identityv1.ResolveByOIDCRequest{Issuer: issuer, Subject: subject})
+	if status.Code(err) == codes.NotFound {
+		return cacheEntry{}, ErrNotFound
+	}
+	if err != nil {
+		return cacheEntry{}, fmt.Errorf("%w: grpc: %v", ErrUnavailable, status.Code(err))
+	}
+	id, perr := uuid.Parse(out.GetId())
+	if perr != nil {
+		return cacheEntry{}, fmt.Errorf("%w: bad payload", ErrUnavailable)
+	}
+	return cacheEntry{UserID: id, Status: out.GetStatus(), ExpiresAt: time.Now().Add(ttl)}, nil
+}

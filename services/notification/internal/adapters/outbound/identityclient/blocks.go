@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 
+	identityv1 "github.com/devcldkai229/glitch/services/notification/internal/gen/identity/v1"
 	"github.com/devcldkai229/glitch/services/notification/internal/ports"
 	"github.com/google/uuid"
 )
@@ -22,12 +23,17 @@ type Blocks struct {
 	BaseURL     string
 	InternalKey string
 	HTTP        *http.Client
+	// GRPC, when set, checks over gRPC (GL-ADR-027) instead of REST.
+	GRPC identityv1.UsersServiceClient
 }
 
 var _ ports.Blocks = (*Blocks)(nil)
 
 // Blocked implements ports.Blocks: users that blocked actor or that actor blocked.
 func (b *Blocks) Blocked(ctx context.Context, actor uuid.UUID, userIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
+	if b.GRPC != nil {
+		return b.blockedGRPC(ctx, actor, userIDs)
+	}
 	if b.BaseURL == "" || b.InternalKey == "" {
 		return nil, fmt.Errorf("%w: identity blocks not configured", ports.ErrUnavailable)
 	}
@@ -89,6 +95,30 @@ func (m *MemoryBlocks) Blocked(_ context.Context, actor uuid.UUID, userIDs []uui
 	for _, id := range userIDs {
 		if m.Pairs[id][actor] || m.Pairs[actor][id] {
 			out[id] = true
+		}
+	}
+	return out, nil
+}
+
+// blockedGRPC is blocks/check over gRPC; any error is ErrUnavailable.
+func (b *Blocks) blockedGRPC(ctx context.Context, actor uuid.UUID, userIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
+	out := make(map[uuid.UUID]bool)
+	for start := 0; start < len(userIDs); start += MaxBlockUsers {
+		end := min(start+MaxBlockUsers, len(userIDs))
+		req := &identityv1.BlocksCheckRequest{ActorId: actor.String()}
+		for _, id := range userIDs[start:end] {
+			req.UserIds = append(req.UserIds, id.String())
+		}
+		r, err := b.GRPC.BlocksCheck(ctx, req)
+		if err != nil {
+			return nil, fmt.Errorf("%w: grpc: %v", ports.ErrUnavailable, err)
+		}
+		for _, list := range [][]string{r.GetBlockedBy(), r.GetBlocking()} {
+			for _, s := range list {
+				if id, perr := uuid.Parse(s); perr == nil {
+					out[id] = true
+				}
+			}
 		}
 	}
 	return out, nil

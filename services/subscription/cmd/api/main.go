@@ -13,6 +13,7 @@ import (
 	httpapi "github.com/devcldkai229/glitch/services/subscription/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/cachedstore"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/communityclient"
+	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/grpcx"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/billing"
@@ -22,6 +23,8 @@ import (
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/quota"
 	"github.com/devcldkai229/glitch/services/subscription/internal/auth"
 	"github.com/devcldkai229/glitch/services/subscription/internal/config"
+	communityv1 "github.com/devcldkai229/glitch/services/subscription/internal/gen/community/v1"
+	identityv1 "github.com/devcldkai229/glitch/services/subscription/internal/gen/identity/v1"
 	"github.com/devcldkai229/glitch/services/subscription/internal/platform/cachex"
 )
 
@@ -42,8 +45,20 @@ func main() {
 		BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
 		Client: &http.Client{Timeout: 5 * time.Second}, TTL: 10 * time.Second, // short: a suspended account must stop paying/using quickly
 	}
+	if conn, err := grpcx.Dial(os.Getenv("IDENTITY_GRPC_ADDR"), cfg.IdentityInternalKey); err != nil {
+		log.Fatalf("grpc identity: %v", err)
+	} else if conn != nil {
+		users.GRPC = identityv1.NewUsersServiceClient(conn)
+		log.Printf("subscription: identity over gRPC at %s", os.Getenv("IDENTITY_GRPC_ADDR"))
+	}
 	community := &communityclient.Client{
 		BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey, HTTP: &http.Client{Timeout: 5 * time.Second},
+	}
+	if conn, err := grpcx.Dial(os.Getenv("COMMUNITY_GRPC_ADDR"), cfg.CommunityInternalKey); err != nil {
+		log.Fatalf("grpc community: %v", err)
+	} else if conn != nil {
+		community.GRPC = communityv1.NewAuthzServiceClient(conn)
+		log.Printf("subscription: community over gRPC at %s", os.Getenv("COMMUNITY_GRPC_ADDR"))
 	}
 	// Cache tier: catalogue and #13 snapshots (epoch-invalidated by the relay).
 	// Quota reserve/commit (metered, paid) resolves against PostgreSQL directly.

@@ -10,8 +10,10 @@ import (
 	"syscall"
 	"time"
 
+	grpcapi "github.com/devcldkai229/glitch/services/community/internal/adapters/inbound/grpcapi"
 	httpapi "github.com/devcldkai229/glitch/services/community/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/cachedrepo"
+	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/grpcx"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/s3store"
@@ -78,6 +80,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/uploadurl"
 	"github.com/devcldkai229/glitch/services/community/internal/auth"
 	"github.com/devcldkai229/glitch/services/community/internal/config"
+	identityv1 "github.com/devcldkai229/glitch/services/community/internal/gen/identity/v1"
 	"github.com/devcldkai229/glitch/services/community/internal/platform/cachex"
 )
 
@@ -109,6 +112,12 @@ func main() {
 		InternalKey: cfg.IdentityInternalKey,
 		Client:      &http.Client{Timeout: 5 * time.Second},
 		TTL:         60 * time.Second,
+	}
+	if conn, err := grpcx.Dial(os.Getenv("IDENTITY_GRPC_ADDR"), cfg.IdentityInternalKey); err != nil {
+		log.Fatalf("grpc identity: %v", err)
+	} else if conn != nil {
+		users.GRPC = identityv1.NewUsersServiceClient(conn)
+		log.Printf("community: identity over gRPC at %s", os.Getenv("IDENTITY_GRPC_ADDR"))
 	}
 
 	var store *s3store.Client
@@ -143,13 +152,30 @@ func main() {
 		Client:     &http.Client{Timeout: 10 * time.Second},
 	}
 
+	// Internal authz use cases, shared by REST (/internal/v1/authz/*) and gRPC.
+	authzCheck := &internalauthz.Handler{Repo: readRepo}
+	authzBatch := &internalauthz.BatchHandler{Repo: readRepo}
+	authzUsers := &internalauthz.UsersHandler{Repo: readRepo}
+	authzCommunity := &internalauthz.CommunityHandler{Repo: readRepo}
+	grpcSrv := grpcapi.NewGRPCServer(cfg.InternalAPIKey, &grpcapi.Server{
+		Single: authzCheck, Batch: authzBatch, Users: authzUsers, Community: authzCommunity,
+	})
+	go func() {
+		addr := ":" + envOr("GRPC_PORT", "9082")
+		log.Printf("community gRPC (internal authz) listening on %s", addr)
+		if err := grpcapi.Serve(grpcSrv, addr); err != nil {
+			log.Printf("grpc: %v", err)
+		}
+	}()
+	defer grpcSrv.GracefulStop()
+
 	mux := httpapi.NewMux(httpapi.Deps{
 		Verifier:                    verifier,
 		InternalKey:                 cfg.InternalAPIKey,
-		InternalAuthz:               &internalauthz.Handler{Repo: readRepo},
-		InternalAuthzBatch:          &internalauthz.BatchHandler{Repo: readRepo},
-		InternalAuthzUsers:          &internalauthz.UsersHandler{Repo: readRepo},
-		InternalAuthzCommunity:      &internalauthz.CommunityHandler{Repo: readRepo},
+		InternalAuthz:               authzCheck,
+		InternalAuthzBatch:          authzBatch,
+		InternalAuthzUsers:          authzUsers,
+		InternalAuthzCommunity:      authzCommunity,
 		InternalRoleMembers:         &internalauthz.RoleMembersHandler{Repo: repo},
 		InternalChannel:             &internalchannel.Handler{Repo: repo},
 		InternalMemberships:         &internalmemberships.Handler{Repo: repo},
@@ -258,4 +284,11 @@ func rebuildBloom(ctx context.Context, cache *cachex.Cache, repo *postgres.Commu
 		return
 	}
 	log.Printf("bloom: community ids ready (%d)", added)
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }
