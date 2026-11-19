@@ -10,7 +10,7 @@
       "executor": "nx:run-commands",
       "options": {
         "cwd": "services/identity",
-        "command": "node ../../tools/gofmt-check.mjs"
+        "command": "node ../../tools/gofmt-check.mjs && node ../../tools/check-cachex-sync.mjs"
       }
     },
     "vet": {

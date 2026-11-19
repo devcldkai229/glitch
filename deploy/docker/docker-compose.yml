@@ -6,6 +6,16 @@
 
 name: glitch
 
+x-redis-cache-node: &redis-cache-node
+  image: redis:8.0.3-alpine
+  restart: unless-stopped
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  volumes:
+    - ./redis-cache/cache.conf:/usr/local/etc/redis/cache.conf:ro
+  networks:
+    - glitch
+
 networks:
   glitch:
     name: glitch
@@ -50,8 +60,10 @@ services:
       - "yes"
       - --maxmemory
       - 256mb
+      # Tickets, limiters and pub/sub live here: never evict (the cache
+      # cluster below is the evictable tier).
       - --maxmemory-policy
-      - allkeys-lru
+      - noeviction
     ports:
       - "${REDIS_PORT:-6379}:6379"
     volumes:
@@ -63,6 +75,108 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # --- Cache tier: Redis 8 cluster, 3 masters + 3 replicas (Bloom built in) ---
+  # Evictable cache-aside tier only. Nodes announce their container names
+  # (cluster bus stays on the docker network); host-run services remap
+  # glitch-redis-cache-N:700N to 127.0.0.1:700N (CACHE_REDIS_HOST_REMAP=1).
+  redis-cache-1:
+    <<: *redis-cache-node
+    container_name: glitch-redis-cache-1
+    command: ["redis-server", "/usr/local/etc/redis/cache.conf", "--port", "7001", "--cluster-announce-port", "7001", "--cluster-announce-bus-port", "17001", "--cluster-announce-hostname", "glitch-redis-cache-1"]
+    ports:
+      - "127.0.0.1:7001:7001"
+      - "127.0.0.1:17001:17001"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7001", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-cache-2:
+    <<: *redis-cache-node
+    container_name: glitch-redis-cache-2
+    command: ["redis-server", "/usr/local/etc/redis/cache.conf", "--port", "7002", "--cluster-announce-port", "7002", "--cluster-announce-bus-port", "17002", "--cluster-announce-hostname", "glitch-redis-cache-2"]
+    ports:
+      - "127.0.0.1:7002:7002"
+      - "127.0.0.1:17002:17002"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7002", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-cache-3:
+    <<: *redis-cache-node
+    container_name: glitch-redis-cache-3
+    command: ["redis-server", "/usr/local/etc/redis/cache.conf", "--port", "7003", "--cluster-announce-port", "7003", "--cluster-announce-bus-port", "17003", "--cluster-announce-hostname", "glitch-redis-cache-3"]
+    ports:
+      - "127.0.0.1:7003:7003"
+      - "127.0.0.1:17003:17003"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7003", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-cache-4:
+    <<: *redis-cache-node
+    container_name: glitch-redis-cache-4
+    command: ["redis-server", "/usr/local/etc/redis/cache.conf", "--port", "7004", "--cluster-announce-port", "7004", "--cluster-announce-bus-port", "17004", "--cluster-announce-hostname", "glitch-redis-cache-4"]
+    ports:
+      - "127.0.0.1:7004:7004"
+      - "127.0.0.1:17004:17004"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7004", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-cache-5:
+    <<: *redis-cache-node
+    container_name: glitch-redis-cache-5
+    command: ["redis-server", "/usr/local/etc/redis/cache.conf", "--port", "7005", "--cluster-announce-port", "7005", "--cluster-announce-bus-port", "17005", "--cluster-announce-hostname", "glitch-redis-cache-5"]
+    ports:
+      - "127.0.0.1:7005:7005"
+      - "127.0.0.1:17005:17005"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7005", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-cache-6:
+    <<: *redis-cache-node
+    container_name: glitch-redis-cache-6
+    command: ["redis-server", "/usr/local/etc/redis/cache.conf", "--port", "7006", "--cluster-announce-port", "7006", "--cluster-announce-bus-port", "17006", "--cluster-announce-hostname", "glitch-redis-cache-6"]
+    ports:
+      - "127.0.0.1:7006:7006"
+      - "127.0.0.1:17006:17006"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7006", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-cache-init:
+    image: redis:8.0.3-alpine
+    container_name: glitch-redis-cache-init
+    depends_on:
+      redis-cache-1: {condition: service_healthy}
+      redis-cache-2: {condition: service_healthy}
+      redis-cache-3: {condition: service_healthy}
+      redis-cache-4: {condition: service_healthy}
+      redis-cache-5: {condition: service_healthy}
+      redis-cache-6: {condition: service_healthy}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - glitch
+    restart: "no"
+    entrypoint: ["/bin/sh", "/init/cluster-init.sh"]
+    volumes:
+      - ./redis-cache/cluster-init.sh:/init/cluster-init.sh:ro
+
 
   localstack:
     image: localstack/localstack:4.3.0

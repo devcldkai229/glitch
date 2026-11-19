@@ -11,6 +11,7 @@ import (
 	"time"
 
 	httpapi "github.com/devcldkai229/glitch/services/community/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/cachedrepo"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/s3store"
@@ -77,6 +78,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/uploadurl"
 	"github.com/devcldkai229/glitch/services/community/internal/auth"
 	"github.com/devcldkai229/glitch/services/community/internal/config"
+	"github.com/devcldkai229/glitch/services/community/internal/platform/cachex"
 )
 
 func main() {
@@ -93,6 +95,15 @@ func main() {
 	defer db.Close()
 
 	repo := postgres.NewCommunityRepo(db)
+	// Cache tier (cache-aside, epoch-invalidated by the outbox relay). Only
+	// read handlers get cached; mutations check PostgreSQL directly.
+	cache := cachex.FromEnv(ctx, "community:")
+	defer func() { _ = cache.Close() }()
+	readRepo := &cachedrepo.Repo{CommunityRepository: repo, Cache: cache, Members: repo}
+	if cache != nil {
+		go cache.LogStats(ctx, time.Minute)
+		go rebuildBloom(ctx, cache, repo)
+	}
 	users := &identityclient.Resolver{
 		BaseURL:     cfg.IdentityBaseURL,
 		InternalKey: cfg.IdentityInternalKey,
@@ -135,17 +146,17 @@ func main() {
 	mux := httpapi.NewMux(httpapi.Deps{
 		Verifier:                    verifier,
 		InternalKey:                 cfg.InternalAPIKey,
-		InternalAuthz:               &internalauthz.Handler{Repo: repo},
-		InternalAuthzBatch:          &internalauthz.BatchHandler{Repo: repo},
-		InternalAuthzUsers:          &internalauthz.UsersHandler{Repo: repo},
-		InternalAuthzCommunity:      &internalauthz.CommunityHandler{Repo: repo},
+		InternalAuthz:               &internalauthz.Handler{Repo: readRepo},
+		InternalAuthzBatch:          &internalauthz.BatchHandler{Repo: readRepo},
+		InternalAuthzUsers:          &internalauthz.UsersHandler{Repo: readRepo},
+		InternalAuthzCommunity:      &internalauthz.CommunityHandler{Repo: readRepo},
 		InternalRoleMembers:         &internalauthz.RoleMembersHandler{Repo: repo},
 		InternalChannel:             &internalchannel.Handler{Repo: repo},
 		InternalMemberships:         &internalmemberships.Handler{Repo: repo},
 		Create:                      &createcommunity.Handler{Users: users, Repo: repo},
 		SlugAvailability:            &slugavailability.Handler{Users: users, Repo: repo},
 		Discover:                    &discovercommunities.Handler{Users: users, Repo: repo},
-		Get:                         &getcommunity.Handler{Users: users, Repo: repo},
+		Get:                         &getcommunity.Handler{Users: users, Repo: readRepo},
 		Preview:                     &previewcommunity.Handler{Users: users, Repo: repo},
 		Patch:                       &updatecommunity.Handler{Users: users, Repo: repo},
 		Archive:                     &archivecommunity.Handler{Users: users, Repo: repo},
@@ -173,14 +184,14 @@ func main() {
 		RevokeRole:                  &revokerole.Handler{Users: users, Repo: repo},
 		ListRoleMembers:             &listrolemembers.Handler{Users: users, Repo: repo},
 		MyPermissions:               &mypermissions.Handler{Users: users, Repo: repo},
-		MyCommunities:               &listmycommunities.Handler{Users: users, Repo: repo},
+		MyCommunities:               &listmycommunities.Handler{Users: users, Repo: readRepo},
 		UploadURL:                   uploadH,
-		ListChannels:                &listchannels.Handler{Users: users, Repo: repo},
+		ListChannels:                &listchannels.Handler{Users: users, Repo: readRepo},
 		CreateCategory:              &createcategory.Handler{Users: users, Repo: repo},
 		PatchCategory:               &patchcategory.Handler{Users: users, Repo: repo},
 		ArchiveCategory:             &archivecategory.Handler{Users: users, Repo: repo},
 		CreateChannel:               &createchannel.Handler{Users: users, Repo: repo},
-		GetChannel:                  &getchannel.Handler{Users: users, Repo: repo},
+		GetChannel:                  &getchannel.Handler{Users: users, Repo: readRepo},
 		PatchChannel:                &patchchannel.Handler{Users: users, Repo: repo},
 		MoveChannel:                 &movechannel.Handler{Users: users, Repo: repo},
 		ArchiveChannel:              &archivechannel.Handler{Users: users, Repo: repo},
@@ -224,4 +235,27 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
+}
+
+// rebuildBloom builds the community-id filter once per cluster (a lock keeps
+// replicas from rebuilding together). Until it is ready, nothing is rejected.
+func rebuildBloom(ctx context.Context, cache *cachex.Cache, repo *postgres.CommunityRepo) {
+	if cache.BloomReady(ctx, cachedrepo.BloomCommunityIDs) {
+		return
+	}
+	lock := cache.Client().SetNX(ctx, "community:bloom-rebuild:lock", "1", 5*time.Minute)
+	if ok, err := lock.Result(); err != nil || !ok {
+		return
+	}
+	n, err := repo.CountCommunities(ctx)
+	if err != nil {
+		log.Printf("bloom: count: %v", err)
+		return
+	}
+	added, err := cache.BloomRebuild(ctx, cachedrepo.BloomCommunityIDs, max(n*2, 10_000), func(yield func(string) error) error { return repo.EachCommunityID(ctx, yield) })
+	if err != nil {
+		log.Printf("bloom: rebuild: %v", err)
+		return
+	}
+	log.Printf("bloom: community ids ready (%d)", added)
 }

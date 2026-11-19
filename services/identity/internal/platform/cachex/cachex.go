@@ -1,0 +1,518 @@
+// Package cachex is GLITCH's cache-aside layer over a Redis (cluster) cache
+// tier. One copy lives in each service (repo convention: copied adapters, no
+// shared module); tools/check-cachex-sync.mjs keeps the copies identical.
+//
+// A read goes through, in order:
+//
+//  1. Bloom filter (optional, penetration layer 3): a definite "absent"
+//     answers ErrNotFound without touching the cache or the database.
+//  2. Cache GET. A negative entry (layer 2) answers ErrNotFound. A fresh
+//     entry may trigger an early background refresh (XFetch, stampede /
+//     hot key). A stale entry is served while one refresh runs.
+//  3. Miss: one loader per key — per-process singleflight plus a cross-node
+//     lock (avalanche). Others wait briefly for the fill, then fall back to
+//     the database through a bounded semaphore.
+//
+// Input validation and rate limiting (layer 1) belong to the callers (HTTP
+// handlers, BFF) and run before any of this. When Redis is unavailable every
+// read goes to the database behind the same semaphore, so a cache outage
+// never becomes an unbounded database flood.
+package cachex
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"math"
+	"net"
+	"os"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+	"golang.org/x/sync/singleflight"
+)
+
+// ErrNotFound is returned (and negatively cached) when the loader reports a
+// missing row, or when the Bloom filter proves the key absent. Loaders must
+// return it (errors.Is-compatible) for "not found".
+var ErrNotFound = errors.New("cachex: not found")
+
+// ErrBusy means the fallback semaphore stayed full until the context ended.
+var ErrBusy = errors.New("cachex: database fallback saturated")
+
+// Config opens the cache tier.
+type Config struct {
+	// Addrs: one address = single node, several = cluster. Empty disables
+	// caching (Get calls the loader directly).
+	Addrs []string
+	// HostRemap rewrites announced cluster hostnames (glitch-redis-cache-N)
+	// to 127.0.0.1 for services running on the host (local Compose).
+	HostRemap bool
+	// Prefix namespaces every key, e.g. "community:".
+	Prefix string
+	// MaxFallback bounds concurrent loader calls per process (default 16).
+	MaxFallback int
+}
+
+// Cache is safe for concurrent use. A nil *Cache is valid and disabled.
+type Cache struct {
+	rdb    redis.UniversalClient
+	prefix string
+	sem    chan struct{}
+	sf     singleflight.Group
+	stats  stats
+	now    func() time.Time
+	rnd    func() float64
+}
+
+type stats struct {
+	hits, misses, negativeHits, bloomRejects, earlyRefreshes, staleServed,
+	lockWaits, fallbacks, redisErrors, loads atomic.Int64
+}
+
+// Snapshot returns the counters (for logs and tests).
+func (c *Cache) Snapshot() map[string]int64 {
+	if c == nil {
+		return nil
+	}
+	s := &c.stats
+	return map[string]int64{
+		"hits": s.hits.Load(), "misses": s.misses.Load(), "negative_hits": s.negativeHits.Load(),
+		"bloom_rejects": s.bloomRejects.Load(), "early_refreshes": s.earlyRefreshes.Load(),
+		"stale_served": s.staleServed.Load(), "lock_waits": s.lockWaits.Load(),
+		"fallbacks": s.fallbacks.Load(), "redis_errors": s.redisErrors.Load(), "loads": s.loads.Load(),
+	}
+}
+
+// Options tune one cached read.
+type Options struct {
+	// TTL is the logical freshness window (jittered ±15%).
+	TTL time.Duration
+	// StaleFor keeps the value after TTL so callers are served while one
+	// refresh runs (default TTL/2, at least 1s).
+	StaleFor time.Duration
+	// NegativeTTL caches "not found" (default 60s; negative disables).
+	NegativeTTL time.Duration
+	// Beta scales XFetch eagerness (default 1.0).
+	Beta float64
+	// Bloom is an optional filter key (see BloomKey) and the member to test.
+	Bloom, BloomItem string
+}
+
+// Open connects to the cache tier; empty cfg.Addrs returns a disabled (nil) cache.
+func Open(ctx context.Context, cfg Config) (*Cache, error) {
+	if len(cfg.Addrs) == 0 {
+		return nil, nil
+	}
+	var dialer func(ctx context.Context, network, addr string) (net.Conn, error)
+	if cfg.HostRemap {
+		d := &net.Dialer{Timeout: 2 * time.Second}
+		dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return d.DialContext(ctx, network, RemapHost(addr))
+		}
+	}
+	rdb := redis.NewUniversalClient(&redis.UniversalOptions{
+		Addrs:          cfg.Addrs,
+		Dialer:         dialer,
+		DialTimeout:    2 * time.Second,
+		ReadTimeout:    150 * time.Millisecond,
+		WriteTimeout:   150 * time.Millisecond,
+		PoolTimeout:    300 * time.Millisecond,
+		MaxRetries:     1,
+		RouteByLatency: len(cfg.Addrs) > 1,
+	})
+	pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if err := rdb.Ping(pctx).Err(); err != nil {
+		_ = rdb.Close()
+		return nil, fmt.Errorf("cachex: ping: %w", err)
+	}
+	return New(rdb, cfg.Prefix, cfg.MaxFallback), nil
+}
+
+// New wraps an existing client.
+func New(rdb redis.UniversalClient, prefix string, maxFallback int) *Cache {
+	if maxFallback <= 0 {
+		maxFallback = 16
+	}
+	return &Cache{rdb: rdb, prefix: prefix, sem: make(chan struct{}, maxFallback), now: time.Now, rnd: cryptoFloat}
+}
+
+// Close releases connections.
+func (c *Cache) Close() error {
+	if c == nil {
+		return nil
+	}
+	return c.rdb.Close()
+}
+
+// Client exposes the underlying client (bloom rebuild jobs, tests).
+func (c *Cache) Client() redis.UniversalClient {
+	if c == nil {
+		return nil
+	}
+	return c.rdb
+}
+
+// RemapHost maps an announced "glitch-redis-cache-N:port" to "127.0.0.1:port".
+func RemapHost(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || !strings.HasPrefix(host, "glitch-redis-cache-") {
+		return addr
+	}
+	return net.JoinHostPort("127.0.0.1", port)
+}
+
+// ParseAddrs splits a comma list ("a:1,b:2").
+func ParseAddrs(raw string) []string {
+	var out []string
+	for _, p := range strings.Split(raw, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func cryptoFloat() float64 {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return float64(binary.BigEndian.Uint64(b[:])>>11) / float64(1<<53)
+}
+
+// envelope is the stored value: Exp is the logical expiry (unix ms), Delta
+// the last recompute time (ms) for XFetch, Neg marks "not found".
+type envelope struct {
+	V     json.RawMessage `json:"v,omitempty"`
+	Neg   bool            `json:"n,omitempty"`
+	Delta int64           `json:"d"`
+	Exp   int64           `json:"x"`
+}
+
+func (o Options) withDefaults() Options {
+	if o.TTL <= 0 {
+		o.TTL = time.Minute
+	}
+	if o.StaleFor == 0 {
+		o.StaleFor = max(o.TTL/2, time.Second)
+	}
+	if o.NegativeTTL == 0 {
+		o.NegativeTTL = 60 * time.Second
+	}
+	if o.Beta <= 0 {
+		o.Beta = 1
+	}
+	return o
+}
+
+// Jitter spreads d by ±15% (r in [0,1)) so keys written together do not
+// expire together (avalanche).
+func Jitter(d time.Duration, r float64) time.Duration {
+	return time.Duration(float64(d) * (0.85 + 0.30*r))
+}
+
+// ShouldRefreshEarly is the XFetch test: refresh when
+// now − delta·β·ln(r) ≥ expiry. Closer to expiry and more traffic (more
+// draws) make an early refresh likelier; a slower recompute (delta) starts
+// it earlier.
+func ShouldRefreshEarly(now, exp time.Time, delta time.Duration, beta, r float64) bool {
+	if r <= 0 {
+		r = math.SmallestNonzeroFloat64
+	}
+	gap := time.Duration(-float64(delta) * beta * math.Log(r))
+	return !now.Add(gap).Before(exp)
+}
+
+type loaderFn func(context.Context) (any, error)
+type decodeFn func(json.RawMessage) (any, error)
+
+// Get reads key through the layers described in the package comment.
+func Get[T any](ctx context.Context, c *Cache, key string, o Options, load func(context.Context) (T, error)) (T, error) {
+	var zero T
+	if c == nil {
+		return load(ctx)
+	}
+	l := func(ctx context.Context) (any, error) { return load(ctx) }
+	d := func(raw json.RawMessage) (any, error) {
+		var v T
+		err := json.Unmarshal(raw, &v)
+		return v, err
+	}
+	v, err := c.get(ctx, key, o.withDefaults(), l, d)
+	if err != nil {
+		return zero, err
+	}
+	t, ok := v.(T)
+	if !ok {
+		return zero, fmt.Errorf("cachex: unexpected value type %T", v)
+	}
+	return t, nil
+}
+
+func (c *Cache) get(ctx context.Context, key string, o Options, load loaderFn, decode decodeFn) (any, error) {
+	if o.Bloom != "" {
+		if absent, err := c.BloomAbsent(ctx, o.Bloom, o.BloomItem); err == nil && absent {
+			c.stats.bloomRejects.Add(1)
+			return nil, ErrNotFound
+		}
+	}
+	full := c.prefix + key
+	raw, err := c.rdb.Get(ctx, full).Bytes()
+	switch {
+	case err == nil:
+		var env envelope
+		if json.Unmarshal(raw, &env) == nil {
+			if env.Neg {
+				c.stats.negativeHits.Add(1)
+				return nil, ErrNotFound
+			}
+			if v, derr := decode(env.V); derr == nil {
+				now := c.now()
+				exp := time.UnixMilli(env.Exp)
+				if now.After(exp) {
+					c.stats.staleServed.Add(1)
+					c.refreshAsync(full, o, load)
+				} else if ShouldRefreshEarly(now, exp, time.Duration(env.Delta)*time.Millisecond, o.Beta, c.rnd()) {
+					c.stats.earlyRefreshes.Add(1)
+					c.refreshAsync(full, o, load)
+				}
+				c.stats.hits.Add(1)
+				return v, nil
+			}
+		}
+		// Undecodable entry: a miss that overwrites it.
+	case errors.Is(err, redis.Nil):
+	default:
+		c.stats.redisErrors.Add(1)
+		return c.bounded(ctx, load)
+	}
+	c.stats.misses.Add(1)
+	v, err, _ := c.sf.Do(full, func() (any, error) { return c.fill(ctx, full, o, load, decode) })
+	return v, err
+}
+
+// fill runs one loader across the cluster for a missing key.
+func (c *Cache) fill(ctx context.Context, full string, o Options, load loaderFn, decode decodeFn) (any, error) {
+	lockKey := full + ":lock"
+	token := fmt.Sprintf("%016x", uint64(c.rnd()*(1<<62)))
+	got, err := c.rdb.SetNX(ctx, lockKey, token, 3*time.Second).Result()
+	if err != nil {
+		c.stats.redisErrors.Add(1)
+		return c.bounded(ctx, load)
+	}
+	if !got {
+		c.stats.lockWaits.Add(1)
+		for i := 0; i < 4; i++ {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+			}
+			if v, ok, neg := c.peek(ctx, full, decode); ok {
+				if neg {
+					return nil, ErrNotFound
+				}
+				return v, nil
+			}
+		}
+		c.stats.fallbacks.Add(1)
+		return c.bounded(ctx, load)
+	}
+	defer c.unlock(lockKey, token)
+	return c.loadAndStore(ctx, full, o, load)
+}
+
+var unlockScript = redis.NewScript(`if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) end return 0`)
+
+func (c *Cache) unlock(lockKey, token string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_ = unlockScript.Run(ctx, c.rdb, []string{lockKey}, token).Err()
+}
+
+func (c *Cache) loadAndStore(ctx context.Context, full string, o Options, load loaderFn) (any, error) {
+	start := c.now()
+	v, err := c.bounded(ctx, load)
+	delta := c.now().Sub(start)
+	if errors.Is(err, ErrNotFound) {
+		if o.NegativeTTL > 0 {
+			ttl := Jitter(o.NegativeTTL, c.rnd())
+			c.store(ctx, full, envelope{Neg: true, Delta: delta.Milliseconds(), Exp: c.now().Add(ttl).UnixMilli()}, ttl)
+		}
+		return nil, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	b, merr := json.Marshal(v)
+	if merr != nil {
+		return v, nil
+	}
+	ttl := Jitter(o.TTL, c.rnd())
+	c.store(ctx, full, envelope{V: b, Delta: max(delta.Milliseconds(), 1), Exp: c.now().Add(ttl).UnixMilli()}, ttl+o.StaleFor)
+	return v, nil
+}
+
+func (c *Cache) store(ctx context.Context, full string, env envelope, physical time.Duration) {
+	b, err := json.Marshal(env)
+	if err != nil {
+		return
+	}
+	if err := c.rdb.Set(ctx, full, b, physical).Err(); err != nil {
+		c.stats.redisErrors.Add(1)
+	}
+}
+
+func (c *Cache) peek(ctx context.Context, full string, decode decodeFn) (v any, ok, neg bool) {
+	raw, err := c.rdb.Get(ctx, full).Bytes()
+	if err != nil {
+		return nil, false, false
+	}
+	var env envelope
+	if json.Unmarshal(raw, &env) != nil {
+		return nil, false, false
+	}
+	if env.Neg {
+		return nil, true, true
+	}
+	val, err := decode(env.V)
+	if err != nil {
+		return nil, false, false
+	}
+	return val, true, false
+}
+
+// refreshAsync recomputes in the background once per key per process and,
+// across nodes, only for the lock holder; callers keep the current value.
+func (c *Cache) refreshAsync(full string, o Options, load loaderFn) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _, _ = c.sf.Do(full+":refresh", func() (any, error) {
+			lockKey := full + ":lock"
+			token := fmt.Sprintf("%016x", uint64(c.rnd()*(1<<62)))
+			got, err := c.rdb.SetNX(ctx, lockKey, token, 3*time.Second).Result()
+			if err != nil || !got {
+				return nil, nil
+			}
+			defer c.unlock(lockKey, token)
+			return c.loadAndStore(ctx, full, o, load)
+		})
+	}()
+}
+
+// bounded runs a loader through the fallback semaphore (avalanche guard).
+func (c *Cache) bounded(ctx context.Context, load loaderFn) (any, error) {
+	select {
+	case c.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("%w: %v", ErrBusy, ctx.Err())
+	}
+	defer func() { <-c.sem }()
+	c.stats.loads.Add(1)
+	return load(ctx)
+}
+
+// Evict deletes keys (one DEL per key: keys may live in different slots).
+func (c *Cache) Evict(ctx context.Context, keys ...string) {
+	if c == nil || len(keys) == 0 {
+		return
+	}
+	pipe := c.rdb.Pipeline()
+	for _, k := range keys {
+		pipe.Del(ctx, c.prefix+k)
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		c.stats.redisErrors.Add(1)
+	}
+}
+
+// Bump increments a version counter (e.g. an ACL epoch) and returns it.
+// Keys that embed the counter become unreachable at once: no mass delete.
+func (c *Cache) Bump(ctx context.Context, key string) {
+	if c == nil {
+		return
+	}
+	if err := c.rdb.Incr(ctx, c.prefix+key).Err(); err != nil {
+		c.stats.redisErrors.Add(1)
+	}
+}
+
+// Version reads a counter set by Bump (0 when absent or on error).
+func (c *Cache) Version(ctx context.Context, key string) int64 {
+	if c == nil {
+		return 0
+	}
+	n, err := c.rdb.Get(ctx, c.prefix+key).Int64()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		c.stats.redisErrors.Add(1)
+	}
+	return n
+}
+
+// GetString reads a plain string value (immutable mappings).
+func (c *Cache) GetString(ctx context.Context, key string) (string, bool) {
+	if c == nil {
+		return "", false
+	}
+	v, err := c.rdb.Get(ctx, c.prefix+key).Result()
+	if err != nil {
+		if !errors.Is(err, redis.Nil) {
+			c.stats.redisErrors.Add(1)
+		}
+		return "", false
+	}
+	return v, true
+}
+
+// SetString writes a plain string value with a TTL.
+func (c *Cache) SetString(ctx context.Context, key, value string, ttl time.Duration) {
+	if c == nil {
+		return
+	}
+	if err := c.rdb.Set(ctx, c.prefix+key, value, ttl).Err(); err != nil {
+		c.stats.redisErrors.Add(1)
+	}
+}
+
+// FromEnv opens the cache tier from CACHE_REDIS_ADDRS (comma list; empty
+// disables caching) and CACHE_REDIS_HOST_REMAP=1 (host-run services against
+// the Compose cluster). A connection failure disables caching with a log
+// line instead of failing startup: the database stays the source of truth.
+func FromEnv(ctx context.Context, prefix string) *Cache {
+	addrs := ParseAddrs(os.Getenv("CACHE_REDIS_ADDRS"))
+	if len(addrs) == 0 {
+		log.Printf("cache: CACHE_REDIS_ADDRS unset, caching disabled")
+		return nil
+	}
+	c, err := Open(ctx, Config{Addrs: addrs, HostRemap: os.Getenv("CACHE_REDIS_HOST_REMAP") == "1", Prefix: prefix})
+	if err != nil {
+		log.Printf("cache: %v — caching disabled", err)
+		return nil
+	}
+	log.Printf("cache: %d node(s), prefix %q", len(addrs), prefix)
+	return c
+}
+
+// LogStats logs the counters every interval until ctx ends.
+func (c *Cache) LogStats(ctx context.Context, every time.Duration) {
+	if c == nil {
+		return
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			log.Printf("cache stats %s%v", c.prefix, c.Snapshot())
+		}
+	}
+}
