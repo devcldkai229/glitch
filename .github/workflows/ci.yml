@@ -79,8 +79,8 @@ jobs:
       - name: Install workspace
         run: pnpm install --frozen-lockfile
 
-      - name: Lint / typecheck / build
-        run: npx nx run-many -t="lint,typecheck,build" -p web --parallel=1
+      - name: Lint / typecheck / unit tests / build
+        run: npx nx run-many -t="lint,typecheck,test-unit,build" -p web --parallel=1
 
   go-services:
     name: Go (${{ matrix.service }})

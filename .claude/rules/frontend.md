@@ -25,4 +25,4 @@ paths:
 
 ## Verify
 
-`pnpm exec nx run web:lint`, `web:typecheck`, `web:build` (build uses placeholder env from `apps/web/project.json`). Unit tests: `cd apps/web && node --test --experimental-strip-types src/lib/<file>.test.ts`. For visual checks, `.cursor/skills/webapp-testing` documents a Playwright flow.
+`pnpm exec nx run web:lint`, `web:typecheck`, `web:test-unit`, `web:build` (build uses placeholder env from `apps/web/project.json`). One test file: `cd apps/web && node --test --experimental-strip-types src/lib/<file>.test.ts` (imports need explicit `.ts`, no `@/` aliases). For visual checks, `.cursor/skills/webapp-testing` documents a Playwright flow.

@@ -40,7 +40,7 @@
 | ID | Fact | Impact |
 |---|---|---|
 | DRIFT-16 | Integration tests call `t.Skipf` when Docker is unavailable | `nx run <svc>:test-integration` can "pass" with nothing executed. Always check for `SKIP` in output |
-| DRIFT-17 | ~~web node tests broken~~ → **PARTLY RESOLVED (2026-11-20):** every `apps/web/src/**/*.test.ts` passes with `node --test --experimental-strip-types` (explicit `.ts` imports); they are still not an Nx target or in CI, and `validation.test.ts` / `mappers-logic.test.ts` still copy helpers | Web logic tests can rot silently | Add a `web:test-unit` target and run it in CI |
+| DRIFT-17 | ~~web node tests not run~~ → **RESOLVED (2026-11-20):** `nx run web:test-unit` (`node --test --experimental-strip-types "src/**/*.test.ts"`) runs in CI; `validation.test.ts` / `mappers-logic.test.ts` still copy helpers instead of importing them | Those two can drift from the shipped code | Import the real helpers when they lose their `@/` imports |
 | DRIFT-18 | CI has no secret scanning, SBOM or dependency audit | `devsecops-review` skill expects these gates; currently unmet |
 
 ## 5. Stale environment notes

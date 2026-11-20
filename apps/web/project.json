@@ -4,7 +4,11 @@
   "projectType": "application",
   "root": "apps/web",
   "sourceRoot": "apps/web/src",
-  "tags": ["type:app", "lang:ts", "scope:web"],
+  "tags": [
+    "type:app",
+    "lang:ts",
+    "scope:web"
+  ],
   "targets": {
     "lint": {
       "executor": "nx:run-commands",
@@ -20,9 +24,18 @@
         "command": "pnpm exec tsc --noEmit"
       }
     },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/web",
+        "command": "pnpm test"
+      }
+    },
     "build": {
       "executor": "nx:run-commands",
-      "outputs": ["{projectRoot}/.next"],
+      "outputs": [
+        "{projectRoot}/.next"
+      ],
       "options": {
         "cwd": "apps/web",
         "command": "pnpm build",

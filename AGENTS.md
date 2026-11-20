@@ -21,9 +21,9 @@ GLITCH is an AI-native real-time community platform (Discord-inspired, not a clo
 ```bash
 pnpm install
 pnpm exec nx run <svc>:lint|vet|test-unit|test-integration|build   # Go; gateway-auth has no test-integration
-pnpm exec nx run web:lint|typecheck|build
+pnpm exec nx run web:lint|typecheck|test-unit|build
 pnpm exec nx show projects --affected --base=main --head=HEAD
-cd apps/web && node --test --experimental-strip-types src/lib/<file>.test.ts   # web unit tests (not in CI)
+cd apps/web && node --test --experimental-strip-types src/lib/<file>.test.ts   # one web unit test file
 cd deploy/docker && docker compose up -d                               # local infra
 pnpm services:run | services:stop | services:logs                     # host Go APIs (PowerShell)
 ```
