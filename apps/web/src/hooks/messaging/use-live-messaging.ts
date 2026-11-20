@@ -7,7 +7,6 @@ import { useCallback, useEffect, useState } from "react";
 
 import { isUnauthorized, messagingErrorText } from "@/lib/messaging/errors";
 import { messagingApi } from "@/lib/messaging/live-client";
-import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { messagingQueryKeys } from "@/lib/messaging/query-keys";
 import { useRealtimeChannel, useRealtimeRevoked, useRealtimeState } from "@/providers/realtime-provider";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
@@ -43,7 +42,7 @@ function useRedirectOn401(error: unknown) {
 
 /** Loads and keeps fresh one channel's newest page and pins (live mode only). */
 export function useLiveChannel(communityId: string, channelId: string | undefined) {
-  const enabled = isMessagingLive() && Boolean(channelId);
+  const enabled = Boolean(channelId);
   const live = useCommunityWorkspaceStore((s) => s.live);
   const { data: session } = useSession();
   const visible = useTabVisible();
@@ -118,7 +117,7 @@ export function useLiveThread(communityId: string, rootMessageId: string | null)
   );
   const visible = useTabVisible();
   const rt = useRealtimeState();
-  const enabled = isMessagingLive() && Boolean(threadId);
+  const enabled = Boolean(threadId);
   const replies = useQuery({
     queryKey: messagingQueryKeys.thread(threadId ?? ""),
     queryFn: () => messagingApi.threadReplies(threadId!),

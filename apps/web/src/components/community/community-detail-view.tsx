@@ -5,18 +5,19 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Hash, Megaphone, Radio } from "lucide-react";
 
+import { PageSkeleton } from "@/components/common/states";
 import { JoinActionBar } from "@/components/community/join-action-bar";
 import { StatusBadge } from "@/components/community/status-badge";
-import type { CommunityWorld, MembershipStatus } from "@/data/community/types";
+import type { MembershipStatus } from "@/data/community/types";
+import { useShell } from "@/hooks/bff/use-shell";
 import { useCommunityAccessToken } from "@/hooks/use-community-access-token";
+import { useT } from "@/i18n/provider";
 import { getCommunityClient } from "@/lib/community/community-client";
-import { isCommunityLive } from "@/lib/community/community-data-source";
 import { communityPreviewToWorld } from "@/lib/community/mappers";
 import { canShowPublicChannels } from "@/lib/community/membership";
 import { communityQueryKeys } from "@/lib/community/query-keys";
 import { communityAccentClass } from "@/lib/home/community-accent";
 import { cn } from "@/lib/utils";
-import { useCommunityPreviewStore } from "@/stores/community-preview-store";
 
 const channelIcon = {
   TEXT: Hash,
@@ -24,130 +25,54 @@ const channelIcon = {
   LIVE: Radio,
 } as const;
 
+/** Public preview of a community (#8) with the join action. */
 export function CommunityDetailView({ idOrSlug }: { idOrSlug: string }) {
-  const live = isCommunityLive();
-  if (live) {
-    return <LiveCommunityDetailView idOrSlug={idOrSlug} />;
-  }
-  return <FixtureCommunityDetailView idOrSlug={idOrSlug} />;
-}
-
-function LiveCommunityDetailView({ idOrSlug }: { idOrSlug: string }) {
   const { accessToken, status } = useCommunityAccessToken();
+  const shell = useShell();
+  const t = useT();
 
   const previewQ = useQuery({
     queryKey: communityQueryKeys.preview(idOrSlug),
-    queryFn: async () =>
-      getCommunityClient().getCommunityPreview(accessToken ?? "", idOrSlug),
+    queryFn: () => getCommunityClient().getCommunityPreview(accessToken ?? "", idOrSlug),
     enabled: status !== "loading",
   });
 
   if (status === "loading" || previewQ.isLoading) {
-    return (
-      <div className="flex min-h-[50vh] items-center justify-center text-sm text-glitch-muted">
-        Loading preview…
-      </div>
-    );
+    return <PageSkeleton />;
   }
 
   if (previewQ.isError || !previewQ.data) {
     return (
       <div className="mx-auto flex min-h-[50vh] max-w-md flex-col items-center justify-center px-4 text-center">
-        <h1 className="font-display text-xl font-semibold text-glitch-text">
-          Community not found
-        </h1>
-        <p className="mt-2 text-sm text-glitch-muted">
-          {previewQ.error instanceof Error
-            ? previewQ.error.message
-            : `No preview for “${idOrSlug}”.`}
-        </p>
-        <Link
-          href="/app/discover/communities"
-          className="mt-4 text-sm text-glitch-accent hover:underline"
-        >
-          Back to Discover
+        <h1 className="font-display text-xl font-semibold text-glitch-text">{t("communityPage.notFound")}</h1>
+        <p className="mt-2 text-sm text-glitch-muted">{t("communityPage.notFoundBody", { name: idOrSlug })}</p>
+        <Link href="/app/discover/communities" className="mt-4 text-sm text-glitch-accent hover:underline">
+          {t("communityPage.back")}
         </Link>
       </div>
     );
   }
 
   const community = communityPreviewToWorld(previewQ.data);
-  // Preview tree is already public-only; treat as non-member for channel gate.
-  const membership: MembershipStatus = "NONE";
-
-  return <DetailBody community={community} membership={membership} live />;
-}
-
-function FixtureCommunityDetailView({ idOrSlug }: { idOrSlug: string }) {
-  const getBySlug = useCommunityPreviewStore((s) => s.getBySlug);
-  const getById = useCommunityPreviewStore((s) => s.getById);
-  const membershipOf = useCommunityPreviewStore((s) => s.membershipOf);
-
-  const community = getBySlug(idOrSlug) ?? getById(idOrSlug);
-  if (!community) {
-    return (
-      <div className="mx-auto flex min-h-[50vh] max-w-md flex-col items-center justify-center px-4 text-center">
-        <h1 className="font-display text-xl font-semibold text-glitch-text">
-          Community not found
-        </h1>
-        <p className="mt-2 text-sm text-glitch-muted">
-          No preview community matches “{idOrSlug}”.
-        </p>
-        <Link
-          href="/app/discover/communities"
-          className="mt-4 text-sm text-glitch-accent hover:underline"
-        >
-          Back to Discover
-        </Link>
-      </div>
-    );
-  }
-
-  const membership = membershipOf(community.id);
-  return (
-    <DetailBody community={community} membership={membership} live={false} />
-  );
-}
-
-function DetailBody({
-  community,
-  membership,
-  live,
-}: {
-  community: CommunityWorld;
-  membership: MembershipStatus;
-  live: boolean;
-}) {
+  const isMember = (shell.data?.communities ?? []).some((c) => c.id === community.id);
+  const membership: MembershipStatus = isMember ? "ACTIVE" : "NONE";
   const showChannels = canShowPublicChannels(community, membership);
 
   return (
     <div className="min-h-full">
-      <div className="relative h-56 w-full sm:h-72 lg:h-80">
+      <div className="relative h-40 w-full sm:h-56">
         {community.coverImage ? (
-          <Image
-            src={community.coverImage}
-            alt=""
-            fill
-            priority
-            className="object-cover"
-            sizes="100vw"
-          />
+          <Image src={community.coverImage} alt="" fill priority className="object-cover" sizes="100vw" />
         ) : (
-          <div
-            className={cn(
-              "absolute inset-0",
-              communityAccentClass(community.accent),
-            )}
-            aria-hidden
-          />
+          <div className={cn("absolute inset-0", communityAccentClass(community.accent))} aria-hidden />
         )}
-        <div className="absolute inset-0 bg-gradient-to-t from-glitch-bg via-glitch-bg/50 to-glitch-bg/10" />
+        <div className="absolute inset-0 bg-linear-to-t from-glitch-bg via-glitch-bg/50 to-glitch-bg/10" />
         <Link
           href="/app/discover/communities"
-          className="absolute top-4 left-4 inline-flex items-center gap-1.5 rounded-lg bg-glitch-bg/70 px-3 py-1.5 text-xs text-glitch-muted backdrop-blur-sm ring-1 ring-glitch-border hover:text-glitch-text"
+          className="absolute top-4 left-4 inline-flex items-center gap-1.5 rounded-lg bg-glitch-bg/70 px-3 py-1.5 text-xs text-glitch-muted ring-1 ring-glitch-border backdrop-blur-sm hover:text-glitch-text"
         >
           <ArrowLeft className="size-3.5" aria-hidden />
-          Discover
+          {t("communityPage.back")}
         </Link>
       </div>
 
@@ -159,56 +84,31 @@ function DetailBody({
               communityAccentClass(community.accent),
             )}
           >
-            {community.iconImage ? (
-              <Image
-                src={community.iconImage}
-                alt=""
-                fill
-                className="object-cover"
-              />
-            ) : (
-              community.lettermark
-            )}
+            {community.lettermark}
           </div>
           <div className="min-w-0 pb-1">
             <h1 className="font-display text-2xl font-semibold tracking-tight text-glitch-text sm:text-3xl">
               {community.name}
             </h1>
             <p className="text-sm text-glitch-muted">
-              @{community.slug} · {community.memberCount.toLocaleString()} members
-              {community.memberLimit != null
-                ? ` / ${community.memberLimit}`
-                : ""}
-              {live ? " · live #8" : ""}
+              {t("communityPage.handle", {
+                slug: community.slug,
+                members: t("members.summary", { count: community.memberCount }),
+              })}
             </p>
           </div>
         </div>
 
-        <JoinActionBar
-          community={community}
-          liveMembership={live ? membership : undefined}
-        />
+        <JoinActionBar community={community} membership={membership} />
 
-        <p className="mt-8 text-base leading-relaxed text-glitch-text/90">
-          {community.description}
-        </p>
-
-        <div className="mt-4 flex flex-wrap gap-2">
-          {community.topicKeys.map((key) => (
-            <StatusBadge key={key}>{key}</StatusBadge>
-          ))}
-        </div>
+        {community.description ? (
+          <p className="mt-8 text-base leading-relaxed text-glitch-text/90">{community.description}</p>
+        ) : null}
 
         <section className="mt-10">
-          <h2 className="font-display text-lg font-semibold text-glitch-text">
-            Rules
-          </h2>
+          <h2 className="font-display text-lg font-semibold text-glitch-text">{t("communityPage.rules")}</h2>
           {community.rules.length === 0 ? (
-            <p className="mt-3 text-sm text-glitch-muted">
-              {live
-                ? "Rules are not returned by preview #8 yet."
-                : "No rules listed."}
-            </p>
+            <p className="mt-3 text-sm text-glitch-muted">{t("communityPage.noRules")}</p>
           ) : (
             <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-glitch-muted">
               {community.rules.map((rule) => (
@@ -219,9 +119,7 @@ function DetailBody({
         </section>
 
         <section className="mt-10">
-          <h2 className="font-display text-lg font-semibold text-glitch-text">
-            Channel preview
-          </h2>
+          <h2 className="font-display text-lg font-semibold text-glitch-text">{t("communityPage.channels")}</h2>
           {showChannels ? (
             <ul className="mt-3 space-y-2">
               {community.publicChannels.map((ch) => {
@@ -233,25 +131,17 @@ function DetailBody({
                   >
                     <Icon className="size-4 text-glitch-muted" aria-hidden />
                     <span className="text-sm text-glitch-text">#{ch.name}</span>
-                    <StatusBadge className="ml-auto">{ch.channelType}</StatusBadge>
+                    <StatusBadge className="ml-auto">{t(`manage.types.${ch.channelType}`)}</StatusBadge>
                   </li>
                 );
               })}
             </ul>
           ) : (
             <p className="mt-3 text-sm text-glitch-muted">
-              {community.visibility === "PRIVATE"
-                ? "Private communities hide channel names until you are an active member."
-                : "No public channels listed for this preview."}
+              {community.visibility === "PRIVATE" ? t("communityPage.privateChannels") : t("communityPage.noChannels")}
             </p>
           )}
         </section>
-
-        {community.demoCreated ? (
-          <p className="mt-8 text-xs text-glitch-muted">
-            Demo-created in this session — not saved to any database.
-          </p>
-        ) : null}
       </div>
     </div>
   );

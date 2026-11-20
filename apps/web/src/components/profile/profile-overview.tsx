@@ -11,7 +11,7 @@ import {
   visibilityLabel,
 } from "@/lib/profile/validation";
 import { cn } from "@/lib/utils";
-import { useCommittedProfile } from "@/stores/profile-demo-store";
+import { useCommittedProfile } from "@/stores/profile-store";
 
 const LOCALE_LABEL: Record<string, string> = {
   en: "English",

@@ -12,33 +12,22 @@ import { workspaceHydrateQueryKey } from "@/hooks/use-workspace-hydrate";
 import { IdentityApiError } from "@/lib/api/errors";
 import { draftFromMeta } from "@/lib/community/admin-settings";
 import { getCommunityClient } from "@/lib/community/community-client";
-import {
-  communityHeaderToAdminMeta,
-  patchCommunityBodyFromDraft,
-} from "@/lib/community/mappers";
-import { canManageCommunity } from "@/lib/community/permissions";
-import { actorLabelForPersona } from "@/lib/community/persona-actor";
+import { communityHeaderToAdminMeta, patchCommunityBodyFromDraft } from "@/lib/community/mappers";
 import { communityQueryKeys } from "@/lib/community/query-keys";
-import { useCommunityAdminStore } from "@/stores/community-admin-store";
-import { useCommunityPeopleStore } from "@/stores/community-people-store";
-import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 export function CommunityRulesEditor({
   community,
 }: {
   community: CommunityWorld;
 }) {
-  const { live, accessToken, can } = useLiveCommunityGate();
-  if (live) {
-    return (
-      <LiveRulesEditor
-        community={community}
-        accessToken={accessToken}
-        canManage={can("MANAGE_COMMUNITY")}
-      />
-    );
-  }
-  return <FixtureRulesEditor community={community} />;
+  const { accessToken, can } = useLiveCommunityGate();
+  return (
+    <LiveRulesEditor
+      community={community}
+      accessToken={accessToken}
+      canManage={can("MANAGE_COMMUNITY")}
+    />
+  );
 }
 
 function LiveRulesEditor({
@@ -172,57 +161,6 @@ function LiveRulesEditorForm({
       notice={notice}
       onSave={() => void onSave()}
       showSave={canManage}
-    />
-  );
-}
-
-function FixtureRulesEditor({ community }: { community: CommunityWorld }) {
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
-  const ensure = useCommunityAdminStore((s) => s.ensureBundle);
-  const saveSettings = useCommunityAdminStore((s) => s.saveSettings);
-  const meta = useCommunityAdminStore(
-    (s) => s.bundles[community.id]?.meta ?? ensure(community.id).meta,
-  );
-  const peopleEnsure = useCommunityPeopleStore((s) => s.ensureBundle);
-  const members = useCommunityPeopleStore(
-    (s) =>
-      s.bundles[community.id]?.members ?? peopleEnsure(community.id).members,
-  );
-
-  const [rules, setRules] = useState<string[]>(() => [...meta.rules]);
-
-  const allowed = canManageCommunity(persona) || persona === "owner";
-  const readOnly = !allowed || meta.lifecycleState !== "ACTIVE";
-
-  function move(i: number, dir: -1 | 1) {
-    const j = i + dir;
-    if (j < 0 || j >= rules.length) return;
-    setRules((prev) => {
-      const next = [...prev];
-      const tmp = next[i]!;
-      next[i] = next[j]!;
-      next[j] = tmp;
-      return next;
-    });
-  }
-
-  function onSave() {
-    const draft = { ...draftFromMeta(meta), rules };
-    const label = actorLabelForPersona(persona, members, meta.ownerUserId);
-    saveSettings(community.id, draft, label);
-  }
-
-  return (
-    <RulesEditorLayout
-      subtitle="Community guidelines shown on preview surfaces."
-      rules={rules}
-      setRules={setRules}
-      move={move}
-      readOnly={readOnly}
-      allowed={allowed}
-      notice={null}
-      onSave={onSave}
-      showSave={allowed}
     />
   );
 }

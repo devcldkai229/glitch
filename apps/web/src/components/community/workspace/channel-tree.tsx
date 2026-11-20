@@ -2,39 +2,17 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  ChevronDown,
-  Hash,
-  Megaphone,
-  Radio,
-  Archive,
-} from "lucide-react";
+import { ChevronDown, Hash, Megaphone, Radio, Archive } from "lucide-react";
 
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ChannelNode, CommunityWorld } from "@/data/community/types";
 import { buildVisibleTree } from "@/lib/community/channel-tree";
-import {
-  approximateUnread,
-  channelLastSeq,
-  unreadBadgeLabel,
-} from "@/lib/community/messaging-normalize";
-import {
-  canManageChannels,
-  canViewChannel,
-  hasPermissionBit,
-} from "@/lib/community/permissions";
+import { unreadBadgeLabel } from "@/lib/community/messaging-normalize";
+import { canViewChannel } from "@/lib/community/permissions";
 import { useReadStates } from "@/hooks/messaging/use-read-states";
-import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { cn } from "@/lib/utils";
+import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useT } from "@/i18n/provider";
 
@@ -54,8 +32,7 @@ function TypeIcon({ channel }: { channel: ChannelNode }) {
 export function ChannelTree({ community }: { community: CommunityWorld }) {
   const t = useT();
   const pathname = usePathname();
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
-  const liveBits = useCommunityWorkspaceStore((s) => s.livePermissionBits);
+  const can = useMessagingCan();
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
   const collapsed = useCommunityWorkspaceStore((s) => s.collapsed);
   const toggleCollapsed = useCommunityWorkspaceStore((s) => s.toggleCollapsed);
@@ -64,18 +41,9 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
   );
   const bundle = bundleFromStore ?? ensureBundle(community.id);
   // Live #33 tree is already ACL-filtered; only drop DELETED + require VIEW_CHANNEL.
-  const tree = buildVisibleTree(bundle, (ch) => {
-    if (liveBits) {
-      if (ch.state === "DELETED") return false;
-      return hasPermissionBit(liveBits, "VIEW_CHANNEL");
-    }
-    return canViewChannel(persona, ch);
-  });
+  const tree = buildVisibleTree(bundle, (ch) => canViewChannel(can, ch));
   const readStates = useReadStates(tree.flatMap((g) => g.channels.map((c) => c.id)));
-  const live = isMessagingLive();
-  const canManage = liveBits
-    ? hasPermissionBit(liveBits, "MANAGE_CHANNELS")
-    : canManageChannels(persona);
+  const canManage = can("MANAGE_CHANNELS");
 
   return (
     <nav aria-label="Channels" className="flex flex-col gap-1">
@@ -105,14 +73,8 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
               {group.channels.map((channel) => {
                 const href = `/app/communities/${community.slug}/channels/${channel.id}`;
                 const active = pathname === href;
-                const lastSeq = channelLastSeq(bundle.messages, channel.id);
-                const lastRead = bundle.lastReadSeq?.[channel.id] ?? lastSeq;
-                // Live: the server's counter (#22); fixtures: the local bundle.
-                const unreadApprox = live
-                  ? active
-                    ? 0
-                    : (readStates[channel.id]?.unread ?? 0)
-                  : approximateUnread(lastSeq, lastRead);
+                // The server's unread counter (#22).
+                const unreadApprox = active ? 0 : (readStates[channel.id]?.unread ?? 0);
                 const unreadLabel = unreadBadgeLabel(unreadApprox);
                 const showUnread =
                   !active && (channel.unread || unreadApprox > 0);

@@ -16,12 +16,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { HomeUser } from "@/data/home/types";
+import type { ShellUser } from "@/lib/shell/types";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n/provider";
 
 type UserMenuProps = {
-  user: HomeUser;
+  user: ShellUser;
   /** Compact avatar-only trigger for the rail */
   compact?: boolean;
   className?: string;

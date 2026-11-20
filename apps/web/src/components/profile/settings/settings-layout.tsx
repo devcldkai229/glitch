@@ -8,7 +8,7 @@ import { SettingsSideNav } from "@/components/profile/profile-nav";
 import { ProfileShell } from "@/components/profile/profile-shell";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n/provider";
-import { useProfileDemoStore } from "@/stores/profile-demo-store";
+import { useProfileStore } from "@/stores/profile-store";
 
 export function SettingsLayout({
   title,
@@ -18,10 +18,10 @@ export function SettingsLayout({
   children: ReactNode;
 }) {
   const pathname = usePathname();
-  const commitPreferences = useProfileDemoStore((s) => s.commitPreferences);
-  const discardDraft = useProfileDemoStore((s) => s.discardDraft);
-  const saving = useProfileDemoStore((s) => s.saving);
-  const dirty = useProfileDemoStore(
+  const commitPreferences = useProfileStore((s) => s.commitPreferences);
+  const discardDraft = useProfileStore((s) => s.discardDraft);
+  const saving = useProfileStore((s) => s.saving);
+  const dirty = useProfileStore(
     (s) => JSON.stringify(s.baseline) !== JSON.stringify(s.draft),
   );
   const [error, setError] = useState<string | null>(null);
@@ -32,7 +32,7 @@ export function SettingsLayout({
 
   async function onSave() {
     if (!prefsPages) {
-      // Blocks/sessions/account mutate via their own mock calls
+      // Blocks, sessions and account save through their own calls
       discardDraft();
       return;
     }

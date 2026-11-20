@@ -428,29 +428,7 @@ export function prependOlderPage(
   };
 }
 
-export function actorMemberId(
-  bundle: CommunityWorkspaceBundle,
-  persona: string,
-): string {
-  // Live Messaging: the signed-in user is the actor, never a persona fixture.
-  if (bundle.actorId) return bundle.actorId;
-  if (persona === "owner") {
-    return (
-      bundle.members.find((m) => m.roleLabel === "Owner")?.id ??
-      bundle.members[0]?.id ??
-      "wm-demo"
-    );
-  }
-  if (persona === "moderator") {
-    return (
-      bundle.members.find((m) => m.roleLabel === "Moderator")?.id ??
-      bundle.members[0]?.id ??
-      "wm-demo"
-    );
-  }
-  return (
-    bundle.members.find((m) => m.roleLabel === "Member" || !m.roleLabel)?.id ??
-    bundle.members[0]?.id ??
-    "wm-demo"
-  );
+/** The signed-in user (author of own messages), set by live Messaging. */
+export function actorMemberId(bundle: CommunityWorkspaceBundle): string {
+  return bundle.actorId ?? "";
 }

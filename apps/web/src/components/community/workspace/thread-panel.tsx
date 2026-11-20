@@ -20,17 +20,14 @@ import type {
 import {
   memberById,
   threadRepliesFor,
-} from "@/data/community/workspace-fixtures";
+} from "@/lib/community/workspace-selectors";
 import { findChannel } from "@/lib/community/channel-tree";
 import { formatMessageTime } from "@/lib/community/message-layout";
 import {
-  canSendInThreads,
-  hasCapability,
 } from "@/lib/community/permissions";
 import { useLiveThread } from "@/hooks/messaging/use-live-messaging";
 import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { actorMemberId } from "@/lib/community/messaging-mutations";
-import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useT } from "@/i18n/provider";
 
@@ -101,29 +98,27 @@ function ThreadBody({
   parent: SampleMessage;
 }) {
   const t = useT();
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
   const patchThreadState = useCommunityWorkspaceStore((s) => s.patchThreadState);
   const liveBundle = useCommunityWorkspaceStore(
     (s) => s.bundles[bundle.communityId] ?? bundle,
   );
-  const messagingLive = isMessagingLive();
   const can = useMessagingCan();
   const liveThread = useLiveThread(liveBundle.communityId, parent.id);
   const replies = threadRepliesFor(liveBundle, parent.id);
   const author = memberById(liveBundle, parent.authorId);
-  const canReply = messagingLive ? can("SEND_IN_THREADS") : canSendInThreads(persona);
-  const canManage = messagingLive ? can("MANAGE_THREADS") : hasCapability(persona, "MANAGE_THREADS");
+  const canReply = can("SEND_IN_THREADS");
+  const canManage = can("MANAGE_THREADS");
   const thread = (liveBundle.threads ?? []).find(
     (t) => t.rootMessageId === parent.id,
   );
   const channel = findChannel(liveBundle, parent.channelId, () => true);
-  // Live: a reply reopens an ARCHIVED thread (Messaging); only LOCKED blocks replies.
+  // A reply reopens an ARCHIVED thread (Messaging); only LOCKED blocks replies.
   const archived = thread?.state === "ARCHIVED";
-  const locked = thread?.state === "LOCKED" || (!messagingLive && archived);
+  const locked = thread?.state === "LOCKED";
   // The creator may archive their own thread; everything else needs MANAGE_THREADS.
   const isCreator =
-    Boolean(thread?.createdById) && thread?.createdById === actorMemberId(liveBundle, persona);
-  const canArchiveOwn = messagingLive && isCreator && thread?.state === "OPEN";
+    Boolean(thread?.createdById) && thread?.createdById === actorMemberId(liveBundle);
+  const canArchiveOwn = isCreator && thread?.state === "OPEN";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -261,7 +256,7 @@ function ThreadBody({
 
       {channel && canReply && !locked ? (
         <>
-          {messagingLive && archived ? (
+          {archived ? (
             <p className="border-t border-glitch-border/70 px-3 pt-2 text-[11px] text-glitch-muted">
               {t("workspace.archivedReopen")}
             </p>

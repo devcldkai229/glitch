@@ -23,13 +23,10 @@ import {
 import type { SampleMessage } from "@/data/community/types";
 import { REACTION_EMOJI_PICKER } from "@/lib/community/messaging-connection";
 import {
-  canAddReactions,
-  hasCapability,
 } from "@/lib/community/permissions";
 import { actorMemberId } from "@/lib/community/messaging-mutations";
 import { cn } from "@/lib/utils";
 import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
-import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useShell } from "@/components/app-shell/shell-context";
 import { useT } from "@/i18n/provider";
@@ -44,7 +41,6 @@ export function MessageHoverActions({
   hasThread?: boolean;
 }) {
   const t = useT();
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
   const toggle = useCommunityWorkspaceStore((s) => s.toggleReaction);
   const setThread = useCommunityWorkspaceStore((s) => s.setOpenThreadId);
   const openThreadOnMessage = useCommunityWorkspaceStore(
@@ -62,16 +58,13 @@ export function MessageHoverActions({
   const { showNotice } = useShell();
 
   const can = useMessagingCan();
-  const messagingLive = isMessagingLive();
-  const canReact = messagingLive ? can("ADD_REACTIONS") : canAddReactions(persona);
-  const canManage = messagingLive ? can("MANAGE_MESSAGES") : hasCapability(persona, "MANAGE_MESSAGES");
+  const canReact = can("ADD_REACTIONS");
+  const canManage = can("MANAGE_MESSAGES");
   const bundle = ensureBundle(communityId);
-  const isOwn = message.authorId === actorMemberId(bundle, persona);
+  const isOwn = message.authorId === actorMemberId(bundle);
   const deleted = message.status === "DELETED";
-  // Live revisions load on demand (#8), so any edited message offers them.
-  const hasRevisions = messagingLive
-    ? Boolean(message.editedAt) && !message.sendState
-    : (message.revisions?.length ?? 0) > 0;
+  // Revisions load on demand (#8), so any edited message offers them.
+  const hasRevisions = Boolean(message.editedAt) && !message.sendState;
 
   return (
     <div

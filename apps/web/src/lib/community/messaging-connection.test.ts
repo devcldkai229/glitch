@@ -20,19 +20,10 @@ describe("messaging-connection", () => {
     assert.equal(connectionBlocksSend("ACCESS_REVOKED"), true);
   });
 
-  it("uses promptui4 offline / sync copy", () => {
-    assert.match(
-      connectionBannerCopy("OFFLINE")!.label,
-      /You're offline/i,
-    );
-    assert.match(
-      connectionBannerCopy("SYNC_INTERRUPTED")!.label,
-      /Couldn't finish syncing/i,
-    );
-    assert.match(
-      connectionBannerCopy("ACCESS_REVOKED")!.label,
-      /no longer have access/i,
-    );
+  it("maps each state to its banner copy key", () => {
+    assert.equal(connectionBannerCopy("OFFLINE")!.key, "connection.OFFLINE");
+    assert.equal(connectionBannerCopy("SYNC_INTERRUPTED")!.key, "connection.SYNC_INTERRUPTED");
+    assert.equal(connectionBannerCopy("ACCESS_REVOKED")!.key, "connection.ACCESS_REVOKED");
   });
 
   it("blocks history for offline / interrupted / revoked", () => {

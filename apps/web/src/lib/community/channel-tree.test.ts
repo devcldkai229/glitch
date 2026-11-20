@@ -4,49 +4,81 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { initialWorkspaceBundle } from "../../data/community/workspace-fixtures.ts";
-import {
-  buildVisibleTree,
-  findChannel,
-  overviewEntryPoints,
-} from "./channel-tree.ts";
-import { canViewChannel } from "./permissions.ts";
+import type { ChannelNode, CommunityWorkspaceBundle } from "../../data/community/types.ts";
+import { buildVisibleTree, findChannel, overviewEntryPoints } from "./channel-tree.ts";
+
+function ch(over: Partial<ChannelNode> & Pick<ChannelNode, "id" | "slug">): ChannelNode {
+  return {
+    communityId: "c1",
+    categoryId: "cat1",
+    name: over.slug,
+    channelType: "TEXT",
+    visibility: "INHERIT",
+    topic: "",
+    slowmodeSeconds: 0,
+    nsfw: false,
+    retentionDays: null,
+    state: "ACTIVE",
+    position: 1024,
+    unread: false,
+    version: 1,
+    ...over,
+  };
+}
+
+const bundle: CommunityWorkspaceBundle = {
+  communityId: "c1",
+  categories: [
+    { id: "cat1", communityId: "c1", name: "Welcome", position: 1024 },
+    { id: "cat2", communityId: "c1", name: "Old", position: 2048, archived: true },
+  ],
+  channels: [
+    ch({ id: "g", slug: "general", position: 1024 }),
+    ch({ id: "a", slug: "announcements", channelType: "ANNOUNCEMENT", position: 2048 }),
+    ch({ id: "p", slug: "ops", visibility: "PRIVATE", position: 3072 }),
+    ch({ id: "d", slug: "gone", state: "DELETED", position: 4096 }),
+    ch({ id: "o", slug: "loose", categoryId: null, position: 5120 }),
+  ],
+  members: [],
+  messages: [],
+  threadReplies: [],
+};
+
+const everyoneButPrivate = (c: ChannelNode) => c.state !== "DELETED" && c.visibility !== "PRIVATE";
 
 describe("buildVisibleTree", () => {
-  it("omits private ops for members on Signal Lab", () => {
-    const bundle = initialWorkspaceBundle("cw-signal-lab");
-    assert.ok(bundle);
-    const memberTree = buildVisibleTree(bundle, (ch) =>
-      canViewChannel("member", ch),
+  it("filters channels, drops archived categories and groups loose channels last", () => {
+    const tree = buildVisibleTree(bundle, everyoneButPrivate);
+    assert.deepEqual(
+      tree.map((g) => g.category?.id ?? null),
+      ["cat1", null],
     );
-    const ids = memberTree.flatMap((g) => g.channels.map((c) => c.id));
-    assert.equal(ids.includes("ch-sl-ops"), false);
-
-    const modTree = buildVisibleTree(bundle, (ch) =>
-      canViewChannel("moderator", ch),
+    assert.deepEqual(
+      tree[0]!.channels.map((c) => c.id),
+      ["g", "a"],
     );
-    const modIds = modTree.flatMap((g) => g.channels.map((c) => c.id));
-    assert.equal(modIds.includes("ch-sl-ops"), true);
-  });
-
-  it("findChannel returns undefined for unauthorized private", () => {
-    const bundle = initialWorkspaceBundle("cw-signal-lab");
-    assert.ok(bundle);
-    assert.equal(
-      findChannel(bundle, "ch-sl-ops", (ch) => canViewChannel("member", ch)),
-      undefined,
-    );
-    assert.ok(
-      findChannel(bundle, "ch-sl-ops", (ch) => canViewChannel("owner", ch)),
+    assert.deepEqual(
+      tree[1]!.channels.map((c) => c.id),
+      ["o"],
     );
   });
 
-  it("overview entry points resolve general", () => {
-    const bundle = initialWorkspaceBundle("cw-signal-lab");
-    assert.ok(bundle);
-    const entries = overviewEntryPoints(bundle, (ch) =>
-      canViewChannel("member", ch),
-    );
+  it("shows the private channel to someone allowed to see it", () => {
+    const ids = buildVisibleTree(bundle, (c) => c.state !== "DELETED").flatMap((g) => g.channels.map((c) => c.id));
+    assert.equal(ids.includes("p"), true);
+  });
+});
+
+describe("findChannel", () => {
+  it("returns undefined when the viewer may not see it", () => {
+    assert.equal(findChannel(bundle, "p", everyoneButPrivate), undefined);
+    assert.equal(findChannel(bundle, "g", everyoneButPrivate)?.slug, "general");
+  });
+});
+
+describe("overviewEntryPoints", () => {
+  it("resolves general and announcements", () => {
+    const entries = overviewEntryPoints(bundle, everyoneButPrivate);
     assert.equal(entries.general?.slug, "general");
     assert.equal(entries.announcements?.channelType, "ANNOUNCEMENT");
   });

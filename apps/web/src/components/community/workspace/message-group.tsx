@@ -14,7 +14,7 @@ import type {
   CommunityWorkspaceBundle,
   SampleMessage,
 } from "@/data/community/types";
-import { memberById } from "@/data/community/workspace-fixtures";
+import { memberById } from "@/lib/community/workspace-selectors";
 import { formatMessageTime } from "@/lib/community/message-layout";
 import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";

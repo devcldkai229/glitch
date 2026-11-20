@@ -4,13 +4,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { ChannelNode } from "../../data/community/types.ts";
+import type { ChannelNode, PermissionBit } from "../../data/community/types.ts";
 import {
   ALL_PERMISSION_BITS,
   canPublishAnnouncement,
   canSendInChannel,
   canViewChannel,
-  hasCapability,
+  hasEffectiveCapability,
+  hasPermissionBit,
+  type Can,
 } from "./permissions.ts";
 
 function channel(
@@ -69,52 +71,55 @@ describe("ALL_PERMISSION_BITS order", () => {
   });
 });
 
-describe("hasCapability", () => {
-  it("owner has manage; member does not", () => {
-    assert.equal(hasCapability("owner", "MANAGE_CHANNELS"), true);
-    assert.equal(hasCapability("member", "MANAGE_CHANNELS"), false);
+/** A caller holding exactly these bits (#15). */
+function holding(...bits: PermissionBit[]): Can {
+  return (bit) => hasPermissionBit(bits, bit);
+}
+
+describe("hasEffectiveCapability", () => {
+  it("fails closed without bits", () => {
+    assert.equal(hasEffectiveCapability(null, "SEND_MESSAGES"), false);
+    assert.equal(hasEffectiveCapability([], "SEND_MESSAGES"), false);
   });
 
-  it("restricted cannot send", () => {
-    assert.equal(hasCapability("restricted", "SEND_MESSAGES"), false);
+  it("ADMINISTRATOR grants every bit", () => {
+    assert.equal(hasEffectiveCapability(["ADMINISTRATOR"], "MANAGE_CHANNELS"), true);
+  });
+
+  it("only listed bits are granted", () => {
+    assert.equal(hasEffectiveCapability(["SEND_MESSAGES"], "SEND_MESSAGES"), true);
+    assert.equal(hasEffectiveCapability(["SEND_MESSAGES"], "MANAGE_CHANNELS"), false);
   });
 });
 
 describe("channel visibility", () => {
-  it("hides private from members", () => {
-    const priv = channel({
-      id: "p",
-      channelType: "TEXT",
-      visibility: "PRIVATE",
-    });
-    assert.equal(canViewChannel("member", priv), false);
-    assert.equal(canViewChannel("moderator", priv), true);
+  it("needs VIEW_CHANNEL", () => {
+    const ch = channel({ id: "p", channelType: "TEXT", visibility: "INHERIT" });
+    assert.equal(canViewChannel(holding("VIEW_CHANNEL"), ch), true);
+    assert.equal(canViewChannel(holding("SEND_MESSAGES"), ch), false);
   });
 
   it("omits deleted", () => {
-    const del = channel({
-      id: "d",
-      channelType: "TEXT",
-      visibility: "INHERIT",
-      state: "DELETED",
-    });
-    assert.equal(canViewChannel("owner", del), false);
+    const del = channel({ id: "d", channelType: "TEXT", visibility: "INHERIT", state: "DELETED" });
+    assert.equal(canViewChannel(holding("ADMINISTRATOR", "VIEW_CHANNEL"), del), false);
   });
 });
 
 describe("announcement / send gates", () => {
-  it("member cannot publish announcements", () => {
-    assert.equal(canPublishAnnouncement("member"), false);
-    assert.equal(canPublishAnnouncement("moderator"), true);
+  it("publishing announcements needs MANAGE_MESSAGES or ADMINISTRATOR", () => {
+    assert.equal(canPublishAnnouncement(holding("SEND_MESSAGES")), false);
+    assert.equal(canPublishAnnouncement(holding("MANAGE_MESSAGES")), true);
+    assert.equal(canPublishAnnouncement(holding("ADMINISTRATOR")), true);
   });
 
   it("archived blocks send", () => {
-    const arch = channel({
-      id: "a",
-      channelType: "TEXT",
-      visibility: "INHERIT",
-      state: "ARCHIVED",
-    });
-    assert.equal(canSendInChannel("member", arch), false);
+    const arch = channel({ id: "a", channelType: "TEXT", visibility: "INHERIT", state: "ARCHIVED" });
+    assert.equal(canSendInChannel(holding("VIEW_CHANNEL", "SEND_MESSAGES"), arch), false);
+  });
+
+  it("announcement channels need the publish right", () => {
+    const ann = channel({ id: "n", channelType: "ANNOUNCEMENT", visibility: "INHERIT" });
+    assert.equal(canSendInChannel(holding("VIEW_CHANNEL", "SEND_MESSAGES"), ann), false);
+    assert.equal(canSendInChannel(holding("VIEW_CHANNEL", "MANAGE_MESSAGES"), ann), true);
   });
 });

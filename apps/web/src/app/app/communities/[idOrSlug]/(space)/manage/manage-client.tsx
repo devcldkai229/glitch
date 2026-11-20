@@ -1,12 +1,10 @@
 "use client";
 
-import { ManageView } from "@/components/community/workspace/manage-view";
-import { useCommunityPreviewStore } from "@/stores/community-preview-store";
+import { useCommunityFromSlug } from "@/components/community/people/use-community-from-slug";
+import { LiveManageView } from "@/components/community/workspace/live-manage-view";
 
 export function ManagePageClient({ idOrSlug }: { idOrSlug: string }) {
-  const getBySlug = useCommunityPreviewStore((s) => s.getBySlug);
-  const getById = useCommunityPreviewStore((s) => s.getById);
-  const community = getBySlug(idOrSlug) ?? getById(idOrSlug);
+  const community = useCommunityFromSlug(idOrSlug);
   if (!community) return null;
-  return <ManageView community={community} />;
+  return <LiveManageView community={community} />;
 }

@@ -3,24 +3,17 @@
 import { useRef, useState } from "react";
 import { Paperclip, SendHorizontal, Smile, X } from "lucide-react";
 
-import { AttachmentQuotaHint } from "@/components/subscription/entitlement-hint";
 import { Button } from "@/components/ui/button";
 import type {
   AttachmentDraft,
   ChannelNode,
-  WorkspacePersonaKind,
 } from "@/data/community/types";
 import { OfflineDraftNotice } from "@/components/realtime/offline-draft-notice";
 import {
   connectionBlocksSend,
   REACTION_EMOJI_PICKER,
 } from "@/lib/community/messaging-connection";
-import {
-  canAttachFiles,
-  canPublishAnnouncement,
-  canSendInChannel,
-  hasCapability,
-} from "@/lib/community/permissions";
+import { canPublishAnnouncement } from "@/lib/community/permissions";
 import { TypingIndicator } from "@/components/community/workspace/typing-indicator";
 import { useT } from "@/i18n/provider";
 import { useTypingNotifier } from "@/providers/realtime-provider";
@@ -28,7 +21,6 @@ import { cn } from "@/lib/utils";
 import { isMessagingLiveQuota, quotaMessage } from "@/lib/messaging/quota";
 import { attachmentTypeAllowed, MAX_FILES_PER_MESSAGE, uploadAttachment } from "@/lib/messaging/upload";
 import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
-import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 const EMPTY_ATTACHMENT_DRAFTS: AttachmentDraft[] = [];
@@ -42,7 +34,6 @@ export function MessageComposer({
   communityId: string;
   threadRootId?: string | null;
 }) {
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
   const draftKey = threadRootId ?? channel.id;
   const draft = useCommunityWorkspaceStore(
     (s) =>
@@ -62,7 +53,6 @@ export function MessageComposer({
   const attachmentDrafts = useCommunityWorkspaceStore(
     (s) => s.attachmentDrafts[channel.id] ?? EMPTY_ATTACHMENT_DRAFTS,
   );
-  const addAttachmentDraft = useCommunityWorkspaceStore((s) => s.addAttachmentDraft);
   const removeAttachmentDraft = useCommunityWorkspaceStore(
     (s) => s.removeAttachmentDraft,
   );
@@ -80,18 +70,11 @@ export function MessageComposer({
 
   const bundle = ensureBundle(communityId);
   const can = useMessagingCan();
-  const messagingLive = isMessagingLive();
   const channelOpen = channel.state !== "ARCHIVED" && channel.state !== "DELETED";
-  const canSendBase = messagingLive
-    ? channelOpen && can(threadRootId ? "SEND_IN_THREADS" : "SEND_MESSAGES")
-    : threadRootId
-      ? hasCapability(persona, "SEND_IN_THREADS") && channel.state !== "ARCHIVED"
-      : canSendInChannel(persona, channel);
+  const canSendBase = channelOpen && can(threadRootId ? "SEND_IN_THREADS" : "SEND_MESSAGES");
   const canSend = canSendBase && !accessRevoked;
   const isAnnounce = channel.channelType === "ANNOUNCEMENT";
-  const canAttach = messagingLive
-    ? canSend && !sendBlockedByConn && can("ATTACH_FILES")
-    : canAttachFiles(persona) && canSend && !sendBlockedByConn;
+  const canAttach = canSend && !sendBlockedByConn && can("ATTACH_FILES");
   const uploading = attachmentDrafts.some((d) => !d.error && d.progress < 100);
   const entitlement = bundle.entitlement;
   const maxChars = entitlement?.maxBodyChars ?? 4000;
@@ -107,7 +90,7 @@ export function MessageComposer({
   function updateDraft(text: string) {
     if (threadRootId) setThreadDraft(threadRootId, text);
     else setDraft(channel.id, text);
-    if (messagingLive && !threadRootId && text.trim()) notifyTyping(channel.id);
+    if (!threadRootId && text.trim()) notifyTyping(channel.id);
     setMentionOpen(text.endsWith("@") || /(?:^|\s)@[\w]*$/.test(text));
   }
 
@@ -137,7 +120,9 @@ export function MessageComposer({
     }
   }
 
-  function onLiveFiles(files: File[]) {
+  function onFiles(fileList: FileList | null) {
+    if (!fileList || !canAttach) return;
+    const files = Array.from(fileList);
     let count = attachmentDrafts.length;
     for (const file of files) {
       if (count >= MAX_FILES_PER_MESSAGE) {
@@ -172,97 +157,24 @@ export function MessageComposer({
     }
   }
 
-  function onFiles(files: FileList | null) {
-    if (!files || !canAttach) return;
-    if (messagingLive) {
-      onLiveFiles(Array.from(files));
-      return;
-    }
-    for (const file of Array.from(files)) {
-      const objectUrl = URL.createObjectURL(file);
-      const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const draftAtt: AttachmentDraft = {
-        id,
-        fileName: file.name,
-        mime: file.type || "application/octet-stream",
-        sizeBytes: file.size,
-        objectUrl,
-        progress: 0,
-        scanState: "PENDING",
-      };
-      const res = addAttachmentDraft(communityId, channel.id, draftAtt);
-      if (!res.ok) {
-        URL.revokeObjectURL(objectUrl);
-        continue;
-      }
-      // Simulated upload + scan — user-triggered, labeled in tray.
-      window.setTimeout(() => {
-        useCommunityWorkspaceStore.setState((s) => {
-          const list = s.attachmentDrafts[channel.id] ?? [];
-          return {
-            attachmentDrafts: {
-              ...s.attachmentDrafts,
-              [channel.id]: list.map((d) =>
-                d.id === id ? { ...d, progress: 55 } : d,
-              ),
-            },
-          };
-        });
-      }, 280);
-      window.setTimeout(() => {
-        useCommunityWorkspaceStore.setState((s) => {
-          const list = s.attachmentDrafts[channel.id] ?? [];
-          return {
-            attachmentDrafts: {
-              ...s.attachmentDrafts,
-              [channel.id]: list.map((d) =>
-                d.id === id
-                  ? { ...d, progress: 100, scanState: "CLEAN" as const }
-                  : d,
-              ),
-            },
-          };
-        });
-      }, 700);
-    }
-  }
-
-  function markDraftQuarantine(draftId: string) {
-    useCommunityWorkspaceStore.setState((s) => {
-      const list = s.attachmentDrafts[channel.id] ?? [];
-      return {
-        attachmentDrafts: {
-          ...s.attachmentDrafts,
-          [channel.id]: list.map((d) =>
-            d.id === draftId
-              ? { ...d, scanState: "QUARANTINED" as const, progress: 100 }
-              : d,
-          ),
-        },
-        lastNotice: "Attachment marked QUARANTINED (SIMULATED scan).",
-      };
-    });
-  }
-
   const members = bundle.members.slice(0, 8);
 
   return (
     <footer className="shrink-0 border-t border-glitch-border/70 bg-glitch-bg/90 px-3 py-3 backdrop-blur-md sm:px-5">
       {accessRevoked ? (
         <p className="mb-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-100/90">
-          You no longer have access — composer disabled. Drafts are kept.
+          {t("composer.accessLost")}
         </p>
       ) : null}
       <OfflineDraftNotice state={connectionState} />
-      {isAnnounce && !canPublishAnnouncement(persona) && !threadRootId ? (
+      {isAnnounce && !canPublishAnnouncement(can) && !threadRootId ? (
         <p className="mb-2 text-xs text-glitch-muted">
-          Announcement publishing requires MANAGE_MESSAGES.
+          {t("composer.announceOnly")}
         </p>
       ) : null}
       {channel.slowmodeSeconds > 0 && canSend ? (
         <p className="mb-2 text-xs text-glitch-muted">
-          Slowmode preview: {channel.slowmodeSeconds}s between sends (not
-          enforced remotely).
+          {t("composer.slowmode", { seconds: channel.slowmodeSeconds })}
         </p>
       ) : null}
 
@@ -302,7 +214,7 @@ export function MessageComposer({
         </div>
       ) : null}
 
-      {messagingLive && !threadRootId ? (
+      {!threadRootId ? (
         <TypingIndicator
           channelId={channel.id}
           selfId={bundle.actorId}
@@ -323,21 +235,8 @@ export function MessageComposer({
                     ? a.error
                     : a.progress < 100
                       ? `${a.progress}%`
-                      : messagingLive
-                        ? t("composer.ready")
-                        : a.scanState === "QUARANTINED"
-                          ? "SIMULATED · quarantine"
-                          : a.scanState}
+                      : t("composer.ready")}
                 </span>
-                {!messagingLive && a.progress >= 100 && a.scanState === "CLEAN" ? (
-                  <button
-                    type="button"
-                    className="text-[10px] text-amber-200/90 underline"
-                    onClick={() => markDraftQuarantine(a.id)}
-                  >
-                    Simulate quarantine
-                  </button>
-                ) : null}
                 <button
                   type="button"
                   className="ml-auto text-glitch-muted hover:text-glitch-text"
@@ -379,7 +278,7 @@ export function MessageComposer({
         }}
       >
         <label className="sr-only" htmlFor={`composer-${draftKey}`}>
-          Message draft
+          {t("composer.draftLabel")}
         </label>
         <textarea
           id={`composer-${draftKey}`}
@@ -405,7 +304,7 @@ export function MessageComposer({
 
         {mentionOpen && canSend ? (
           <ul className="mx-2 mb-1 max-h-36 overflow-y-auto rounded-lg border border-glitch-border/60 bg-glitch-bg py-1 text-sm">
-            {canMentionEveryone(persona) ? (
+            {can("MENTION_EVERYONE") ? (
               <li>
                 <button
                   type="button"
@@ -494,7 +393,6 @@ export function MessageComposer({
           </Button>
           <span className="ml-auto mr-2 hidden text-[10px] text-glitch-muted sm:inline" title={t("composer.sendHint")}>
             {draft.length}/{maxChars}
-            {messagingLive ? null : " · Local preview"}
           </span>
           <Button
             type="button"
@@ -507,7 +405,7 @@ export function MessageComposer({
             }
             className="h-8 gap-1 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90"
             onClick={onSend}
-            title={uploading ? t("composer.waitUploads") : messagingLive ? t("composer.sendHint") : t("composer.sendHint")}
+            title={uploading ? t("composer.waitUploads") : t("composer.sendHint")}
           >
             <SendHorizontal className="size-3.5" aria-hidden />
             {editing ? t("composer.saveEdit") : t("composer.send")}
@@ -519,11 +417,6 @@ export function MessageComposer({
           {lastNotice}
         </p>
       ) : null}
-      {canAttach && !messagingLive ? <AttachmentQuotaHint communityId={communityId} /> : null}
     </footer>
   );
-}
-
-function canMentionEveryone(persona: WorkspacePersonaKind) {
-  return hasCapability(persona, "MENTION_EVERYONE");
 }

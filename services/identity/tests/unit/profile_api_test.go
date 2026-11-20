@@ -302,6 +302,31 @@ func TestHTTP_PatchMeBioLocaleTimezone(t *testing.T) {
 	}
 }
 
+func TestHTTP_PatchMeProfileVisibility(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	putProfile(repo, "sub-1", "vivian")
+	ir := &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}, byUser: map[uuid.UUID][]userprofile.TopicInterest{}}
+
+	patch := func(body string) (int, map[string]any) {
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPatch, "/me", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer tok")
+		onboardingMux(repo, ir).ServeHTTP(rr, req)
+		var out map[string]any
+		_ = json.Unmarshal(rr.Body.Bytes(), &out)
+		return rr.Code, out
+	}
+
+	code, body := patch(`{"profile_visibility":"private"}`)
+	if code != http.StatusOK || body["profile_visibility"] != "PRIVATE" {
+		t.Fatalf("status=%d body=%v", code, body)
+	}
+	if code, _ := patch(`{"profile_visibility":"EVERYONE"}`); code != http.StatusBadRequest {
+		t.Fatalf("invalid visibility status=%d want 400", code)
+	}
+}
+
 func TestUpdateProfile_StaleVersionConflict(t *testing.T) {
 	t.Parallel()
 	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}

@@ -5,17 +5,9 @@ import { useEffect, useRef, useState } from "react";
 
 import { MessageGroup } from "@/components/community/workspace/message-group";
 import { Button } from "@/components/ui/button";
-import type {
-  CommunityWorkspaceBundle,
-  SampleMessage,
-} from "@/data/community/types";
-import { connectionBlocksHistory } from "@/lib/community/messaging-connection";
-import {
-  buildMessageListItems,
-  findUnreadBoundaryMessageId,
-} from "@/lib/community/message-layout";
+import type { CommunityWorkspaceBundle, SampleMessage } from "@/data/community/types";
+import { buildMessageListItems, findUnreadBoundaryMessageId } from "@/lib/community/message-layout";
 import { cn } from "@/lib/utils";
-import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useT } from "@/i18n/provider";
 
@@ -37,10 +29,6 @@ export function ChannelMessageList({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const prependOlder = useCommunityWorkspaceStore((s) => s.prependOlderPage);
   const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
-  const connectionState = useCommunityWorkspaceStore((s) => s.connectionState);
-  const messagingLive = isMessagingLive();
-  // Live mode has no simulated connection: history is never blocked here.
-  const historyBlocked = !messagingLive && connectionBlocksHistory(connectionState);
   const hasMoreBefore = useCommunityWorkspaceStore(
     (s) => s.bundles[communityId]?.hasMoreBefore?.[channelId],
   );
@@ -95,9 +83,9 @@ export function ChannelMessageList({
           announcement && "space-y-4 px-3 sm:px-5",
         )}
       >
-        {messagingLive && hasMoreBefore === false ? (
+        {hasMoreBefore === false ? (
           <p className="px-3 pb-2 text-center text-[11px] text-glitch-muted">
-            Beginning of the channel
+            {t("workspace.beginning")}
           </p>
         ) : (
         <div className="flex justify-center px-3 pb-2">
@@ -106,21 +94,10 @@ export function ChannelMessageList({
             size="sm"
             variant="outline"
             className="h-7 text-[11px] text-glitch-muted"
-            disabled={historyBlocked}
-            title={
-              historyBlocked
-                ? `Simulated ${connectionState} — gap/backfill blocked`
-                : messagingLive
-                  ? t("workspace.loadOlderHint")
-                  : "Prepend older fixture page (in-memory)"
-            }
+            title={t("workspace.loadOlderHint")}
             onClick={() => prependOlder(communityId, channelId)}
           >
-            {historyBlocked
-              ? "Gap — reconnect to backfill (sim)"
-              : messagingLive
-                ? t("workspace.loadOlder")
-                : t("workspace.loadOlder")}
+            {t("workspace.loadOlder")}
           </Button>
         </div>
         )}

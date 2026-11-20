@@ -38,7 +38,7 @@ export function PinnedMessageBanner({
     >
       <Pin className="size-3.5 shrink-0 text-glitch-accent" aria-hidden />
       {thumb && thumb.kind === "image" ? (
-        // eslint-disable-next-line @next/next/no-img-element -- fixture preview thumb
+        // eslint-disable-next-line @next/next/no-img-element -- signed attachment URL
         <img
           src={thumb.src}
           alt=""

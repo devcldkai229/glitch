@@ -6,14 +6,12 @@ import { useSession } from "next-auth/react";
 
 import { AppShell } from "@/components/app-shell/app-shell";
 import { buttonVariants } from "@/components/ui/button";
-import { getHomeDataset } from "@/data/home/home-fixtures";
 import { getUserByHandle } from "@/lib/api/identity";
 import { meToIdentityView } from "@/lib/profile/mappers";
 import { cn } from "@/lib/utils";
 import { sessionCredential } from "@/lib/bff/session-shape";
 
 export function PublicUserByHandle({ handle }: { handle: string }) {
-  const dataset = getHomeDataset("returning");
   const { data: session, status } = useSession();
   const accessToken = sessionCredential(session);
 
@@ -27,7 +25,7 @@ export function PublicUserByHandle({ handle }: { handle: string }) {
   });
 
   return (
-    <AppShell dataset={dataset} title={`@${handle}`}>
+    <AppShell title={`@${handle}`}>
       <div className="mx-auto max-w-lg px-4 py-10 sm:px-6">
         {q.isLoading || status === "loading" ? (
           <p className="text-sm text-glitch-muted">Loading profile…</p>

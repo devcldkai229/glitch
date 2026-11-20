@@ -16,10 +16,7 @@ function HomeFallback() {
   );
 }
 
-/**
- * Authenticated Home (presentation fixtures).
- * Dev preview for empty state: `/app?view=new` — does not bypass auth or mutate sessions.
- */
+/** Authenticated Home on live data. */
 export default function AppHomePage() {
   return (
     <Suspense fallback={<HomeFallback />}>

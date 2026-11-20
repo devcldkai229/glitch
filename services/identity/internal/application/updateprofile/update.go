@@ -29,6 +29,8 @@ type Input struct {
 	Bio         *string
 	Locale      *string
 	Timezone    *string
+	// Visibility is PUBLIC | PRIVATE | UNLISTED.
+	Visibility  *string
 	AvatarKind  *string // NONE | DICEBEAR (OBJECT via avatar complete only)
 	AvatarStyle *string
 	AvatarSeed  *string
@@ -120,6 +122,14 @@ func (h *Handler) Handle(ctx context.Context, in Input) (userprofile.Profile, er
 		} else {
 			p.Timezone = &tz
 		}
+		changed = true
+	}
+	if in.Visibility != nil {
+		v := userprofile.Visibility(strings.ToUpper(strings.TrimSpace(*in.Visibility)))
+		if !v.Valid() {
+			return userprofile.Profile{}, ErrInvalidInput
+		}
+		p.ProfileVisibility = v
 		changed = true
 	}
 	if in.AvatarKind != nil {

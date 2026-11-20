@@ -1,103 +1,40 @@
 "use client";
 
 import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
 
-import { useSubscriptionPreviewStore } from "@/stores/subscription-preview-store";
-import {
-  entitlementFor,
-  isExhausted,
-  usageFor,
-} from "@/lib/subscription/selectors";
-import { DEMO_USER_ID } from "@/data/subscription/types";
-import { formatStorageMb } from "@/lib/subscription/format";
+import { useT } from "@/i18n/provider";
+import { bffFetch } from "@/lib/bff/client";
+import { bffKeys } from "@/lib/bff/query-keys";
+import type { BillingWire } from "@/lib/subscription/live";
 
-/** Presentational only — does not authorize or call Subscription APIs. */
+/**
+ * How many communities you own against your plan (display only: Community
+ * enforces the limit and answers 409 QUOTA_EXCEEDED when it is reached).
+ */
 export function OwnedCommunityQuotaHint() {
-  const state = useSubscriptionPreviewStore();
-  const ent = entitlementFor(
-    state,
-    "USER",
-    DEMO_USER_ID,
-    "community.owned_max",
-  );
-  const usage = usageFor(state, "USER", DEMO_USER_ID, "community.owned_max");
-  const consumed = usage?.consumed ?? state.ownedCommunityCount;
-  const limit = ent?.hardLimit ?? 5;
-  const exhausted = isExhausted(consumed, 0, limit);
+  const t = useT();
+  const q = useQuery({
+    queryKey: bffKeys.billing("USER"),
+    queryFn: ({ signal }) => bffFetch<BillingWire>("/api/bff/billing?scope=USER", { signal }),
+    staleTime: 60_000,
+  });
+  const usage = q.data?.overview.usage.find((u) => u.feature === "community.owned_max");
+  if (!usage || usage.limit == null) return null;
+  const full = usage.consumed >= usage.limit;
 
   return (
     <p className="text-xs text-glitch-muted">
-      Owned communities (preview): {consumed} / {limit}.
-      {exhausted ? (
+      {t("createCommunity.ownedQuota", { used: usage.consumed, limit: usage.limit })}
+      {full ? (
         <>
           {" "}
-          Limit reached —{" "}
-          <Link
-            href="/app/membership/personal"
-            className="text-glitch-accent underline"
-          >
-            explore personal Plus
+          {t("createCommunity.ownedQuotaFull")}{" "}
+          <Link href="/app/membership/personal" className="text-glitch-accent underline">
+            {t("createCommunity.upgrade")}
           </Link>
-          . Community Pro does not raise this USER-scoped limit.
         </>
       ) : null}
-    </p>
-  );
-}
-
-export function CommunityChannelQuotaHint({
-  communityId,
-  communitySlug,
-}: {
-  communityId: string;
-  communitySlug: string;
-}) {
-  const state = useSubscriptionPreviewStore();
-  const ent = entitlementFor(
-    state,
-    "COMMUNITY",
-    communityId,
-    "community.channel_max",
-  );
-  const usage = usageFor(
-    state,
-    "COMMUNITY",
-    communityId,
-    "community.channel_max",
-  );
-  const consumed = usage?.consumed ?? 0;
-  const limit = ent?.hardLimit ?? 100;
-  const near = consumed / limit >= 0.85;
-
-  if (!near) return null;
-
-  return (
-    <p className="text-xs text-amber-200/90">
-      Channel capacity preview {consumed} / {limit}.{" "}
-      <Link
-        href={`/app/communities/${communitySlug}/settings/membership/plans`}
-        className="underline"
-      >
-        Review community plan
-      </Link>
-    </p>
-  );
-}
-
-export function AttachmentQuotaHint({ communityId }: { communityId: string }) {
-  const state = useSubscriptionPreviewStore();
-  const ent = entitlementFor(
-    state,
-    "COMMUNITY",
-    communityId,
-    "message.attachment_max_mb",
-  );
-  const mb = ent?.hardLimit ?? 10;
-
-  return (
-    <p className="text-[10px] text-glitch-muted">
-      Max attachment size for this community (preview): {formatStorageMb(mb)}.
-      Not a live Subscription API check.
     </p>
   );
 }

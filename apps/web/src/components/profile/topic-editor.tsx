@@ -11,7 +11,7 @@ import {
   type TopicKey,
 } from "@/data/onboarding/topics";
 import { cn } from "@/lib/utils";
-import { useProfileDemoStore } from "@/stores/profile-demo-store";
+import { useProfileStore } from "@/stores/profile-store";
 
 const CATEGORIES: { id: TopicCategory | "all"; label: string }[] = [
   { id: "all", label: "All" },
@@ -25,11 +25,11 @@ const CATEGORIES: { id: TopicCategory | "all"; label: string }[] = [
 ];
 
 export function TopicEditor() {
-  const interests = useProfileDemoStore((s) => s.draft.identity.interests);
-  const toggleInterestDraft = useProfileDemoStore((s) => s.toggleInterestDraft);
-  const commitInterests = useProfileDemoStore((s) => s.commitInterests);
-  const discardDraft = useProfileDemoStore((s) => s.discardDraft);
-  const saving = useProfileDemoStore((s) => s.saving);
+  const interests = useProfileStore((s) => s.draft.identity.interests);
+  const toggleInterestDraft = useProfileStore((s) => s.toggleInterestDraft);
+  const commitInterests = useProfileStore((s) => s.commitInterests);
+  const discardDraft = useProfileStore((s) => s.discardDraft);
+  const saving = useProfileStore((s) => s.saving);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<TopicCategory | "all">("all");
 

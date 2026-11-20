@@ -13,30 +13,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import type { CommunityWorld, MemberRecord } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
 import { IdentityApiError } from "@/lib/api/errors";
 import { getCommunityClient } from "@/lib/community/community-client";
 import { roleDtoToView } from "@/lib/community/mappers";
-import {
-  actorTopPriority,
-  canBanMembers,
-  canKickMembers,
-  canManageRoles,
-  canModerateMembers,
-  hasCapability,
-  hasEffectiveCapability,
-} from "@/lib/community/permissions";
+import { actorTopPriority } from "@/lib/community/permissions";
 import { communityQueryKeys } from "@/lib/community/query-keys";
-import { useCommunityPeopleStore } from "@/stores/community-people-store";
 
 export function MemberDetailSheet({
   community,
@@ -49,15 +34,7 @@ export function MemberDetailSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { live: isLive, accessToken, can, liveBits, persona } =
-    useLiveCommunityGate();
-  const ensureBundle = useCommunityPeopleStore((s) => s.ensureBundle);
-  const assignRole = useCommunityPeopleStore((s) => s.assignRole);
-  const revokeRole = useCommunityPeopleStore((s) => s.revokeRole);
-  const setNickname = useCommunityPeopleStore((s) => s.setNickname);
-  const timeoutMember = useCommunityPeopleStore((s) => s.timeoutMember);
-  const kickMember = useCommunityPeopleStore((s) => s.kickMember);
-  const banMember = useCommunityPeopleStore((s) => s.banMember);
+  const { accessToken, can, liveBits } = useLiveCommunityGate();
 
   const [confirm, setConfirm] = useState<"kick" | "ban" | null>(null);
   const [banReason, setBanReason] = useState("");
@@ -68,47 +45,25 @@ export function MemberDetailSheet({
   const rolesQ = useQuery({
     queryKey: communityQueryKeys.roles(community.id),
     queryFn: async () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error("unauthorized");
       return getCommunityClient().listRoles(accessToken, community.id);
     },
-    enabled: isLive && Boolean(accessToken) && open,
+    enabled: Boolean(accessToken) && open,
   });
 
-  const bundle = ensureBundle(community.id);
-  const live = member
-    ? bundle.members.find((m) => m.id === member.id) ?? member
-    : null;
+  const live = member;
+  const roles = (rolesQ.data?.items ?? []).map((r) => roleDtoToView(r, community.id));
 
-  const roles = isLive
-    ? (rolesQ.data?.items ?? []).map((r) => roleDtoToView(r, community.id))
-    : bundle.roles;
-
-  const actorIsOwner = isLive
-    ? Boolean(liveBits?.includes("ADMINISTRATOR"))
-    : persona === "owner";
+  const actorIsOwner = Boolean(liveBits?.includes("ADMINISTRATOR"));
   const top = actorIsOwner
     ? Number.MAX_SAFE_INTEGER
-    : actorTopPriority(
-        roles,
-        persona === "moderator"
-          ? roles.filter((r) => r.name === "Moderator").map((r) => r.id)
-          : roles.filter((r) => r.isDefault).map((r) => r.id),
-        actorIsOwner,
-      );
+    : actorTopPriority(roles, roles.filter((r) => r.isDefault).map((r) => r.id), actorIsOwner);
 
-  const manageRoles = isLive
-    ? can("MANAGE_ROLES")
-    : canManageRoles(persona);
-  const moderate = isLive
-    ? can("MODERATE_MEMBERS")
-    : canModerateMembers(persona);
-  const kick = isLive ? can("KICK_MEMBERS") : canKickMembers(persona);
-  const ban = isLive ? can("BAN_MEMBERS") : canBanMembers(persona);
-  const nickOk = isLive
-    ? hasEffectiveCapability(persona, liveBits, "MANAGE_NICKNAMES") ||
-      hasEffectiveCapability(persona, liveBits, "CHANGE_NICKNAME")
-    : hasCapability(persona, "MANAGE_NICKNAMES") ||
-      hasCapability(persona, "CHANGE_NICKNAME");
+  const manageRoles = can("MANAGE_ROLES");
+  const moderate = can("MODERATE_MEMBERS");
+  const kick = can("KICK_MEMBERS");
+  const ban = can("BAN_MEMBERS");
+  const nickOk = can("MANAGE_NICKNAMES") || can("CHANGE_NICKNAME");
 
   async function runLive(fn: () => Promise<void>, okMsg: string) {
     if (!accessToken || !live) return;
@@ -190,10 +145,6 @@ export function MemberDetailSheet({
                           className="h-6 px-1.5 text-[10px]"
                           disabled={busy}
                           onClick={() => {
-                            if (!isLive) {
-                              revokeRole(community.id, live.id, r.id);
-                              return;
-                            }
                             void runLive(
                               () =>
                                 getCommunityClient().revokeRole(
@@ -221,11 +172,6 @@ export function MemberDetailSheet({
                   onChange={(e) => {
                     const roleId = e.target.value;
                     if (!roleId) return;
-                    if (!isLive) {
-                      assignRole(community.id, live.id, roleId);
-                      e.target.value = "";
-                      return;
-                    }
                     void runLive(async () => {
                       await getCommunityClient().grantRole(
                         accessToken!,
@@ -271,11 +217,6 @@ export function MemberDetailSheet({
                     size="sm"
                     disabled={busy}
                     onClick={() => {
-                      if (!isLive) {
-                        setNickname(community.id, live.id, nick);
-                        setNick("");
-                        return;
-                      }
                       void runLive(async () => {
                         const card = await getCommunityClient().getMember(
                           accessToken!,
@@ -312,10 +253,6 @@ export function MemberDetailSheet({
                     const until = new Date(
                       Date.now() + 60 * 60 * 1000,
                     ).toISOString();
-                    if (!isLive) {
-                      timeoutMember(community.id, live.id, until, actorIsOwner);
-                      return;
-                    }
                     void runLive(async () => {
                       const card = await getCommunityClient().getMember(
                         accessToken!,
@@ -357,7 +294,7 @@ export function MemberDetailSheet({
               ) : null}
               {!moderate && !kick && !ban ? (
                 <p className="text-xs text-glitch-muted">
-                  No moderation actions for this preview persona.
+                  No moderation actions available.
                 </p>
               ) : null}
               {notice ? (
@@ -398,22 +335,6 @@ export function MemberDetailSheet({
               variant={confirm === "ban" ? "destructive" : "default"}
               disabled={busy}
               onClick={() => {
-                if (!isLive) {
-                  if (confirm === "kick") {
-                    kickMember(community.id, live.id, actorIsOwner);
-                  } else {
-                    banMember(
-                      community.id,
-                      live.id,
-                      actorIsOwner,
-                      banReason,
-                      null,
-                    );
-                  }
-                  setConfirm(null);
-                  onOpenChange(false);
-                  return;
-                }
                 void runLive(async () => {
                   if (confirm === "kick") {
                     await getCommunityClient().kickMember(

@@ -3,17 +3,17 @@ import { z } from "zod";
 export const displayNameSchema = z
   .string()
   .trim()
-  .min(1, "Display name is required")
-  .max(48, "Keep it under 48 characters");
+  .min(1, "validation.displayRequired")
+  .max(48, "validation.displayMax");
 
 export const usernameSchema = z
   .string()
   .trim()
-  .min(3, "At least 3 characters")
-  .max(32, "Keep it under 32 characters")
+  .min(3, "validation.usernameMin")
+  .max(32, "validation.usernameMax")
   .regex(
     /^[a-zA-Z0-9_]+$/,
-    "Only letters, numbers, and underscores",
+    "validation.usernameChars",
   );
 
 export const identityStepSchema = z.object({

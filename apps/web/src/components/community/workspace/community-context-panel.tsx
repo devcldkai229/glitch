@@ -8,11 +8,9 @@ import type {
   CommunityWorkspaceBundle,
   SampleMessage,
 } from "@/data/community/types";
-import { memberById } from "@/data/community/workspace-fixtures";
+import { memberById } from "@/lib/community/workspace-selectors";
 import { formatMessageTime } from "@/lib/community/message-layout";
-import { hasCapability } from "@/lib/community/permissions";
 import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
-import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useT } from "@/i18n/provider";
 import { usePresence } from "@/hooks/use-presence";
@@ -28,14 +26,13 @@ export function CommunityContextPanel({
   pinned: SampleMessage[];
 }) {
   const t = useT();
-  const online = usePresence(isMessagingLive() ? bundle.members.slice(0, 100).map((m) => m.id) : []);
+  const online = usePresence(bundle.members.slice(0, 100).map((m) => m.id));
   const mode = useCommunityWorkspaceStore((s) => s.contextPanel);
   const setMode = useCommunityWorkspaceStore((s) => s.setContextPanel);
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
   const pinMessage = useCommunityWorkspaceStore((s) => s.pinMessage);
   const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
   const can = useMessagingCan();
-  const canManage = isMessagingLive() ? can("MANAGE_MESSAGES") : hasCapability(persona, "MANAGE_MESSAGES");
+  const canManage = can("MANAGE_MESSAGES");
 
   if (!mode) return null;
 

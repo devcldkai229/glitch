@@ -1,18 +1,10 @@
 "use client";
 
+import { useCommunityFromSlug } from "@/components/community/people/use-community-from-slug";
 import { ChannelViewport } from "@/components/community/workspace/channel-viewport";
-import { useCommunityPreviewStore } from "@/stores/community-preview-store";
 
-export function ChannelPageClient({
-  idOrSlug,
-  channelId,
-}: {
-  idOrSlug: string;
-  channelId: string;
-}) {
-  const getBySlug = useCommunityPreviewStore((s) => s.getBySlug);
-  const getById = useCommunityPreviewStore((s) => s.getById);
-  const community = getBySlug(idOrSlug) ?? getById(idOrSlug);
+export function ChannelPageClient({ idOrSlug, channelId }: { idOrSlug: string; channelId: string }) {
+  const community = useCommunityFromSlug(idOrSlug);
   if (!community) return null;
   return <ChannelViewport community={community} channelId={channelId} />;
 }

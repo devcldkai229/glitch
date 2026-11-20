@@ -47,6 +47,7 @@ function identityPatchFromView(identity: {
   bio: string;
   locale: string;
   timezone: string;
+  visibility: string;
 }) {
   return {
     display_name: identity.displayName,
@@ -54,6 +55,7 @@ function identityPatchFromView(identity: {
     bio: identity.bio,
     locale: identity.locale,
     timezone: identity.timezone,
+    profile_visibility: identity.visibility,
   };
 }
 
@@ -86,18 +88,16 @@ describe("profile ↔ identity DTO mapping", () => {
     assert.equal(view.blockedAt, "2026-09-02T14:20:00Z");
   });
 
-  it("omits profile_visibility from PATCH body", () => {
+  it("sends profile_visibility in the PATCH body", () => {
     const body = identityPatchFromView({
       displayName: "Alex",
       handle: "alex",
       bio: "hi",
       locale: "en",
       timezone: "UTC",
+      visibility: "PRIVATE",
     });
-    assert.equal(
-      Object.prototype.hasOwnProperty.call(body, "profile_visibility"),
-      false,
-    );
+    assert.equal(body.profile_visibility, "PRIVATE");
     assert.equal(body.display_name, "Alex");
   });
 });

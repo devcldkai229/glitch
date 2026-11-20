@@ -2,61 +2,31 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { Settings2, UserCircle2, Users } from "lucide-react";
+import { Settings2, Users } from "lucide-react";
 
 import { LifecycleBadges } from "@/components/community/admin/lifecycle-badges";
 import { ChannelSwitcher } from "@/components/community/workspace/channel-switcher";
 import { buttonVariants } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import type { CommunityWorld } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
-import {
-  canBanMembers,
-  canCreateInvite,
-  canManageChannels,
-  canManageCommunity,
-  canManageInvites,
-  canManageMembersBit,
-  canManageRoles,
-  canModerateMembers,
-  canViewAuditLog,
-  WORKSPACE_PERSONAS,
-} from "@/lib/community/permissions";
+import { useT } from "@/i18n/provider";
 import { cn } from "@/lib/utils";
-import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 export function CommunityNavHeader({ community }: { community: CommunityWorld }) {
-  const { live, can, persona } = useLiveCommunityGate();
-  const setPersona = useCommunityWorkspaceStore((s) => s.setPersona);
+  const { can } = useLiveCommunityGate();
+  const t = useT();
 
-  const showChannels = live
-    ? can("MANAGE_CHANNELS")
-    : canManageChannels(persona);
-  const showSettings = live
-    ? can("MANAGE_COMMUNITY") ||
-      can("MANAGE_ROLES") ||
-      can("MANAGE_MEMBERS") ||
-      can("MODERATE_MEMBERS") ||
-      can("BAN_MEMBERS") ||
-      can("CREATE_INVITE") ||
-      can("MANAGE_INVITES") ||
-      can("VIEW_AUDIT_LOG")
-    : canManageCommunity(persona) ||
-      canManageRoles(persona) ||
-      canManageMembersBit(persona) ||
-      canModerateMembers(persona) ||
-      canBanMembers(persona) ||
-      canManageInvites(persona) ||
-      canViewAuditLog(persona) ||
-      persona === "owner";
-  const showInvites = live
-    ? can("CREATE_INVITE") || can("MANAGE_INVITES")
-    : canCreateInvite(persona) || canManageInvites(persona);
+  const showChannels = can("MANAGE_CHANNELS");
+  const showSettings =
+    can("MANAGE_COMMUNITY") ||
+    can("MANAGE_ROLES") ||
+    can("MANAGE_MEMBERS") ||
+    can("MODERATE_MEMBERS") ||
+    can("BAN_MEMBERS") ||
+    can("CREATE_INVITE") ||
+    can("MANAGE_INVITES") ||
+    can("VIEW_AUDIT_LOG");
+  const showInvites = can("CREATE_INVITE") || can("MANAGE_INVITES");
 
   return (
     <div className="border-b border-glitch-border/80 p-3">
@@ -91,33 +61,6 @@ export function CommunityNavHeader({ community }: { community: CommunityWorld })
       </div>
 
       <div className="mb-2 flex items-center gap-1">
-        {!live ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              className={cn(
-                buttonVariants({ variant: "outline", size: "sm" }),
-                "h-8 flex-1 justify-start gap-1.5 border-glitch-border text-xs",
-              )}
-            >
-              <UserCircle2 className="size-3.5" aria-hidden />
-              {WORKSPACE_PERSONAS.find((p) => p.kind === persona)?.label}
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="min-w-48">
-              {WORKSPACE_PERSONAS.map((p) => (
-                <DropdownMenuItem
-                  key={p.kind}
-                  onClick={() => setPersona(p.kind)}
-                  className="flex flex-col items-start gap-0.5"
-                >
-                  <span>{p.label}</span>
-                  <span className="text-[10px] text-muted-foreground">
-                    {p.hint}
-                  </span>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
         <ChannelSwitcher community={community} />
       </div>
 
@@ -129,7 +72,7 @@ export function CommunityNavHeader({ community }: { community: CommunityWorld })
             "h-7 px-2 text-xs text-glitch-muted",
           )}
         >
-          Home
+          {t("workspace.navHome")}
         </Link>
         <Link
           href={`/app/communities/${community.slug}/members`}
@@ -139,7 +82,7 @@ export function CommunityNavHeader({ community }: { community: CommunityWorld })
           )}
         >
           <Users className="size-3" aria-hidden />
-          Members
+          {t("workspace.navMembers")}
         </Link>
         {showChannels ? (
           <Link
@@ -150,7 +93,7 @@ export function CommunityNavHeader({ community }: { community: CommunityWorld })
             )}
           >
             <Settings2 className="size-3" aria-hidden />
-            Channels
+            {t("workspace.navChannels")}
           </Link>
         ) : null}
         {showSettings ? (
@@ -161,17 +104,7 @@ export function CommunityNavHeader({ community }: { community: CommunityWorld })
               "h-7 px-2 text-xs text-glitch-muted",
             )}
           >
-            Settings
-          </Link>
-        ) : !live ? (
-          <Link
-            href={`/app/communities/${community.slug}/settings/simulator`}
-            className={cn(
-              buttonVariants({ variant: "ghost", size: "sm" }),
-              "h-7 px-2 text-xs text-glitch-muted",
-            )}
-          >
-            Simulator
+            {t("workspace.navSettings")}
           </Link>
         ) : null}
         {showInvites ? (
@@ -182,7 +115,7 @@ export function CommunityNavHeader({ community }: { community: CommunityWorld })
               "h-7 px-2 text-xs text-glitch-muted",
             )}
           >
-            Invites
+            {t("workspace.navInvites")}
           </Link>
         ) : null}
       </div>

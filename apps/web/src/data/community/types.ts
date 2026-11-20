@@ -2,9 +2,8 @@
  * Presentation models for Community CE01–CE04.
  * Wire DTOs: `src/lib/api/community-types.ts`. Mappers: `src/lib/community/mappers.ts`.
  *
- * Non-wire (fixture / local only until API or Messaging owns them):
+ * Non-wire fields:
  * - `ChannelNode.unread` — Messaging-owned; never hydrate from #33
- * - persona caps — demo gating; replace with #15 bitstring via mappers
  */
 
 import type { TopicCategory } from "../onboarding/topics";
@@ -46,25 +45,6 @@ export type CommunityWorld = {
   /** Channels visible on public/preview surfaces */
   publicChannels: PublicChannelPreview[];
   featured?: boolean;
-  /** Demo-only flag for communities created in this session */
-  demoCreated?: boolean;
-};
-
-export type InvitePreview = {
-  code: string;
-  communityId: string;
-  status: "VALID" | "EXPIRED" | "EXHAUSTED" | "REVOKED";
-  requireApproval: boolean;
-  /** ISO — presentation only */
-  expiresAt: string | null;
-  usesRemaining: number | null;
-  maxUses: number | null;
-};
-
-export type PreviewPersona = {
-  id: string;
-  displayName: string;
-  handle: string;
 };
 
 export type CreateCommunityDraft = {
@@ -73,7 +53,7 @@ export type CreateCommunityDraft = {
   description: string;
   visibility: CommunityVisibility;
   joinPolicy: JoinPolicy;
-  /** Object URL or /topics path for local preview */
+  /** Not uploaded yet (Community has no icon/cover upload). */
   coverPreview: string | null;
   iconPreview: string | null;
 };
@@ -119,7 +99,7 @@ export type CommunityRole = {
   isDefault: boolean;
   isManaged: boolean;
   allowBits: PermissionBit[];
-  /** Wire `deny_bits`; empty when fixture/API omit deny. */
+  /** Wire `deny_bits`; empty when the API omits deny. */
   denyBits: PermissionBit[];
   memberCountApprox: number;
   version: number;
@@ -279,13 +259,6 @@ export type CommunitySettingsDraft = {
   baseVersion: number;
 };
 
-export type WorkspacePersonaKind =
-  | "owner"
-  | "moderator"
-  | "member"
-  | "restricted"
-  | "visitor";
-
 export type CategoryNode = {
   id: string;
   communityId: string;
@@ -333,7 +306,7 @@ export type SampleReaction = {
   count: number;
   /** Local toggle — actor reacted in this session */
   me?: boolean;
-  /** Optional fixture reactor member ids for reactor-list popover */
+  /** Reactor member ids from #11, loaded when the popover opens. */
   reactorIds?: string[];
 };
 
@@ -485,7 +458,7 @@ export type AttachmentDraft = {
   error?: string;
 };
 
-/** Fixture entitlement for composer validation (not a backend call). */
+/** Client-side composer limits (the plan limits come from Subscription; Messaging enforces). */
 export type MessagingEntitlement = {
   maxBodyChars: number;
   maxAttachments: number;

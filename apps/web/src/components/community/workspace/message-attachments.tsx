@@ -10,8 +10,8 @@ import { messagingApi } from "@/lib/messaging/live-client";
 
 import { Button } from "@/components/ui/button";
 import type { SampleAttachment } from "@/data/community/types";
-import { hasCapability } from "@/lib/community/permissions";
 import { cn } from "@/lib/utils";
+import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 export function MessageAttachments({
@@ -21,8 +21,8 @@ export function MessageAttachments({
   attachments: SampleAttachment[];
   large?: boolean;
 }) {
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
-  const canSeeQuarantine = hasCapability(persona, "MANAGE_MESSAGES");
+  const can = useMessagingCan();
+  const canSeeQuarantine = can("MANAGE_MESSAGES");
 
   if (attachments.length === 0) return null;
 
@@ -92,11 +92,12 @@ function ScanBadge({
 }: {
   scanState?: SampleAttachment["scanState"];
 }) {
+  const t = useT();
   if (!scanState || scanState === "CLEAN") return null;
   return (
     <span className="absolute top-2 left-2 z-10 inline-flex items-center gap-1 rounded bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-semibold text-black">
       <ShieldAlert className="size-3" aria-hidden />
-      SIMULATED · {scanState}
+      {t(scanState === "QUARANTINED" ? "attachments.blocked" : "attachments.pending")}
     </span>
   );
 }
@@ -112,6 +113,7 @@ function ImageThumb({
   large?: boolean;
   scanState?: SampleAttachment["scanState"];
 }) {
+  const t = useT();
   const setLightbox = useCommunityWorkspaceStore((s) => s.setLightboxSrc);
   const quarantined = scanState === "QUARANTINED";
   return (
@@ -124,11 +126,7 @@ function ImageThumb({
       )}
       onClick={() => !quarantined && setLightbox(src)}
       disabled={quarantined}
-      title={
-        quarantined
-          ? "Quarantined attachment — SIMULATED scan (mod preview)"
-          : undefined
-      }
+      title={quarantined ? t("attachments.blocked") : undefined}
     >
       <ScanBadge scanState={scanState} />
       <Image

@@ -7,7 +7,7 @@ import { ProfileCover } from "@/components/profile/profile-cover";
 import { buttonVariants } from "@/components/ui/button";
 import { visibilityLabel } from "@/lib/profile/validation";
 import { cn } from "@/lib/utils";
-import { useCommittedProfile } from "@/stores/profile-demo-store";
+import { useCommittedProfile } from "@/stores/profile-store";
 
 /**
  * Public-facing preview: only fields that would be visible to others.

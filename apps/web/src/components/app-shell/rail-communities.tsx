@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useShell as useShellAggregate } from "@/hooks/bff/use-shell";
 import type { ShellCommunity } from "@/lib/bff/shell-shape";
+import { useFormat, useT } from "@/i18n/provider";
 import { cn } from "@/lib/utils";
 
 function MentionBadge({ count }: { count: number }) {
@@ -23,7 +24,9 @@ function MentionBadge({ count }: { count: number }) {
 }
 
 function RailCommunity({ c, active }: { c: ShellCommunity; active: boolean }) {
-  const label = c.mentions > 0 ? `${c.name}, ${c.mentions} mentions` : c.name;
+  const t = useT();
+  const fmt = useFormat();
+  const label = c.mentions > 0 ? t("nav.mentions", { name: c.name, count: c.mentions }) : c.name;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -48,7 +51,7 @@ function RailCommunity({ c, active }: { c: ShellCommunity; active: boolean }) {
       </TooltipTrigger>
       <TooltipContent side="right">
         <span className="font-medium">{c.name}</span>
-        <span className="ml-2 text-glitch-muted">{c.memberCount.toLocaleString()} members</span>
+        <span className="ml-2 text-glitch-muted">{t("nav.membersCount", { count: c.memberCount, n: fmt.number(c.memberCount) })}</span>
       </TooltipContent>
     </Tooltip>
   );
@@ -61,6 +64,7 @@ function RailCommunity({ c, active }: { c: ShellCommunity; active: boolean }) {
  */
 export function RailCommunities() {
   const pathname = usePathname();
+  const t = useT();
   const shell = useShellAggregate();
   const list = shell.data?.communities;
 
@@ -75,7 +79,7 @@ export function RailCommunities() {
   }
   if (!list || list.length === 0) return null;
   return (
-    <div className="mt-3 flex flex-col items-center gap-2 border-t border-glitch-border/60 pt-3" aria-label="Your communities">
+    <div className="mt-3 flex flex-col items-center gap-2 border-t border-glitch-border/60 pt-3" aria-label={t("nav.yourCommunities")}>
       {list.map((c) => {
         const base = `/app/communities/${encodeURIComponent(c.slug || c.id)}`;
         const active = pathname === base || pathname.startsWith(base + "/");

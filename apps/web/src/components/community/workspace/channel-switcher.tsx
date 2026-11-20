@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import type { CommunityWorld } from "@/data/community/types";
 import { visibleChannels } from "@/lib/community/channel-tree";
 import { canViewChannel } from "@/lib/community/permissions";
+import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useT } from "@/i18n/provider";
 
@@ -23,13 +24,13 @@ export function ChannelSwitcher({ community }: { community: CommunityWorld }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const router = useRouter();
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
+  const can = useMessagingCan();
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
   const bundle = ensureBundle(community.id);
 
   const channels = useMemo(() => {
     const list = visibleChannels(bundle, (ch) =>
-      canViewChannel(persona, ch),
+      canViewChannel(can, ch),
     ).filter(
       (c) => c.state === "ACTIVE" || c.state === "ARCHIVED",
     );
@@ -41,7 +42,7 @@ export function ChannelSwitcher({ community }: { community: CommunityWorld }) {
         c.slug.toLowerCase().includes(query) ||
         c.topic.toLowerCase().includes(query),
     );
-  }, [bundle, persona, q]);
+  }, [bundle, can, q]);
 
   return (
     <>
