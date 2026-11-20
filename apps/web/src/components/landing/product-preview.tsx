@@ -52,7 +52,7 @@ export function ProductPreview() {
           {categories.map(([category, channels]) => (
             <div key={category} className="mb-3">
               <p className="mb-1 px-2 text-[10px] font-medium tracking-[0.14em] text-glitch-muted uppercase">
-                {category}
+                {t(`landingDemo.channels.${channels[0]?.id}.category`)}
               </p>
               <ul className="space-y-0.5">
                 {channels.map((ch) => (
@@ -86,7 +86,7 @@ export function ProductPreview() {
               <Hash className="size-4 text-glitch-muted" />
               <h3 className="font-medium text-glitch-text">{channel.name}</h3>
             </div>
-            <p className="mt-1 text-xs text-glitch-muted">{channel.topic}</p>
+            <p className="mt-1 text-xs text-glitch-muted">{t(`landingDemo.channels.${channel.id}.topic`)}</p>
           </div>
 
           <ul className="flex-1 space-y-4 overflow-y-auto p-4">
@@ -111,7 +111,7 @@ export function ProductPreview() {
                     <time className="text-xs text-glitch-muted">{msg.time}</time>
                   </div>
                   <p className="mt-0.5 text-sm leading-relaxed text-glitch-muted">
-                    {msg.body}
+                    {t(`landingDemo.messages.${msg.id}`)}
                   </p>
                   {msg.threadReplies ? (
                     <button
@@ -133,7 +133,7 @@ export function ProductPreview() {
           <aside className="hidden border-l border-glitch-border bg-[#10141a] lg:flex lg:flex-col">
             <div className="flex items-center justify-between border-b border-glitch-border px-3 py-3">
               <p className="text-xs font-medium text-glitch-text">
-                {demoThread.title}
+                {t("landingDemo.threadTitle")}
               </p>
               <button
                 type="button"
@@ -160,7 +160,7 @@ export function ProductPreview() {
                       </time>
                     </div>
                     <p className="mt-0.5 text-xs leading-relaxed text-glitch-muted">
-                      {reply.body}
+                      {t(`landingDemo.messages.${reply.id}`)}
                     </p>
                   </div>
                 </li>

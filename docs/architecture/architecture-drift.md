@@ -51,7 +51,7 @@
 | DRIFT-20 | Object storage is LocalStack S3 (GL-ADR-022/024) | `.cursor/skills/glitch-database-design/SKILL.md` and GLITCH_01/03 mention MinIO |
 | DRIFT-21 | Word baselines GLITCH_01..04 still mention Keycloak, ECS, `glitch-core`, MinIO | Historical; superseded by GL-ADR-001/005/019/022. Never use them as implementation truth |
 | DRIFT-22 | README "Contributing" refers to a PR template | No `.github/pull_request_template.md` exists |
-| DRIFT-23 | ~~Mixed-language UI~~ → **RESOLVED (2026-11-20):** every live screen, page title and validation message renders from `src/i18n` (en/vi, parity checked by `messages.test.ts`); the web runs on live services only (no fixture mode) | — | Illustrative chat content in the landing product preview stays English | Keep new copy in the dictionaries |
+| DRIFT-23 | ~~Mixed-language UI~~ → **RESOLVED (2026-11-20):** every live screen, page title and validation message renders from `src/i18n` (en/vi, parity checked by `messages.test.ts`); the web runs on live services only (no fixture mode) | — | — | Keep new copy in the dictionaries (landing demo content included) |
 
 ## 6. Sensitive identifiers in committed docs
 

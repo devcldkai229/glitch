@@ -96,7 +96,7 @@ export function InterestDiscoverySection() {
           <p className="text-sm text-glitch-muted lg:text-right">
             {t("landing.interests.note")} {selected.length > 0
               ? ` Selected: ${selected
-                  .map((id) => interests.find((i) => i.id === id)?.label)
+                  .map((id) => (interests.some((i) => i.id === id) ? t(`landingDemo.interests.${id}.label`) : undefined))
                   .join(", ")}.`
               : " Select topics below — local only."}
           </p>
@@ -128,10 +128,10 @@ export function InterestDiscoverySection() {
                 />
                 <div className="relative z-10 flex h-full flex-col justify-end">
                   <h3 className="font-display text-xl font-semibold text-glitch-text">
-                    {interest.label}
+                    {t(`landingDemo.interests.${interest.id}.label`)}
                   </h3>
                   <p className="mt-2 text-sm text-glitch-muted">
-                    {interest.description}
+                    {t(`landingDemo.interests.${interest.id}.description`)}
                   </p>
                 </div>
               </button>

@@ -1549,6 +1549,78 @@ export const en = {
     uploadHint: "Drag and drop files here, or click to upload",
     dropIt: "Drop it",
   },
+  landingDemo: {
+    channels: {
+      general: {
+        category: "Lounge",
+        topic: "Day-to-day updates from builders in the Workshop",
+      },
+      "build-in-public": {
+        category: "Build",
+        topic: "Share prototypes, progress, and honest blockers",
+      },
+      "ai-lab": {
+        category: "Build",
+        topic: "Experiments with models, prompts, and tooling",
+      },
+      "game-room": {
+        category: "Play",
+        topic: "Sessions, reviews, and co-op nights",
+      },
+    },
+    messages: {
+      g1: "Morning — shipping the channel permissions polish today. Ping if you want eyes on the private-channel flow.",
+      g2: "Can we keep #build-in-public as the default for prototype shares? The thread history there is gold.",
+      g3: "Agreed. I’ll drop a short walkthrough after lunch so newcomers know where to post.",
+      b1: "Prototype of the interest picker — three tiles, local selection only for now. Feedback welcome before we wire discovery.",
+      b2: "Love the restraint. Can we make the selected state feel more editorial and less like a badge?",
+      b3: "Yes — I’ll try a soft border + accent underline instead of a filled chip.",
+      a1: "Sketching a context-aware search that keeps the surrounding thread visible. Still early — not shipping yet.",
+      a2: "That framing matters. Let’s keep the copy honest: assistive, not autonomous.",
+      gr1: "Co-op night Friday — bringing a build that finally doesn’t crash on join. Who’s in?",
+      gr2: "I’m in. Drop the build notes in a thread so we can compare performance after.",
+      t1: "Selected state should feel like a page mark, not a notification.",
+      t2: "Also keep keyboard focus obvious — we’ll reuse this pattern in onboarding.",
+      t3: "On it. Shipping a revision this afternoon.",
+    },
+    threadTitle: "Thread · Interest picker prototype",
+    interests: {
+      technology: {
+        label: "Technology",
+        description: "Systems, tools, and the craft of building.",
+      },
+      gaming: {
+        label: "Gaming",
+        description: "Sessions, studios, and shared play.",
+      },
+      "artificial-intelligence": {
+        label: "Artificial Intelligence",
+        description: "Models, methods, and thoughtful experimentation.",
+      },
+    },
+    roles: {
+      Owner: "Owner",
+      Moderator: "Moderator",
+      Member: "Member",
+    },
+    access: {
+      "Full control": "Full control",
+      "Moderate \u00b7 manage channels": "Moderate · manage channels",
+      "Participate in open channels": "Participate in open channels",
+    },
+    visibility: {
+      Public: "Public",
+      Members: "Members",
+      Private: "Private",
+    },
+    toggles: {
+      "Invite members": "Invite members",
+      "Create channels": "Create channels",
+      "Manage roles": "Manage roles",
+    },
+    on: "on",
+    off: "off",
+  },
   nav: {
     primary: "Primary",
     app: "App",

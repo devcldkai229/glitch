@@ -1547,6 +1547,78 @@ export const vi: Messages = {
     uploadHint: "Kéo thả tệp vào đây hoặc bấm để tải lên",
     dropIt: "Thả vào đây",
   },
+  landingDemo: {
+    channels: {
+      general: {
+        category: "Phòng khách",
+        topic: "Cập nhật hằng ngày từ những người xây dựng trong Workshop",
+      },
+      "build-in-public": {
+        category: "Xây dựng",
+        topic: "Chia sẻ bản mẫu, tiến độ và những chỗ còn vướng",
+      },
+      "ai-lab": {
+        category: "Xây dựng",
+        topic: "Thử nghiệm với mô hình, prompt và công cụ",
+      },
+      "game-room": {
+        category: "Giải trí",
+        topic: "Các buổi chơi, nhận xét và những đêm chơi cùng nhau",
+      },
+    },
+    messages: {
+      g1: "Chào buổi sáng — hôm nay mình hoàn thiện phần quyền của kênh. Ai muốn xem giúp luồng kênh riêng tư thì gọi mình nhé.",
+      g2: "Mình giữ #build-in-public làm nơi mặc định để chia sẻ bản mẫu được không? Lịch sử chuỗi ở đó quý lắm.",
+      g3: "Đồng ý. Chiều nay mình sẽ quay một video hướng dẫn ngắn để người mới biết đăng ở đâu.",
+      b1: "Bản mẫu bộ chọn sở thích — ba ô, hiện mới chọn được trên máy. Góp ý giúp trước khi nối với phần khám phá nhé.",
+      b2: "Thích sự tiết chế này. Trạng thái đã chọn có thể trông giống trang tạp chí hơn và bớt giống huy hiệu không?",
+      b3: "Được — mình sẽ thử viền mềm kèm gạch chân màu nhấn thay cho chip tô đặc.",
+      a1: "Đang phác thảo tìm kiếm theo ngữ cảnh, vẫn giữ chuỗi trò chuyện xung quanh. Còn sớm — chưa phát hành đâu.",
+      a2: "Cách đặt vấn đề đó quan trọng. Giữ lời lẽ trung thực: hỗ trợ, không tự động thay người.",
+      gr1: "Tối thứ Sáu chơi co-op — mình mang bản build cuối cùng cũng không crash khi vào phòng. Ai tham gia?",
+      gr2: "Mình tham gia. Bỏ ghi chú bản build vào một chuỗi để chơi xong so sánh hiệu năng nhé.",
+      t1: "Trạng thái đã chọn nên giống một dấu trang, không giống thông báo.",
+      t2: "Nhớ giữ viền focus bàn phím thật rõ — mình sẽ dùng lại mẫu này cho onboarding.",
+      t3: "Đang làm. Chiều nay mình đẩy bản sửa.",
+    },
+    threadTitle: "Chuỗi · Bản mẫu bộ chọn sở thích",
+    interests: {
+      technology: {
+        label: "Công nghệ",
+        description: "Hệ thống, công cụ và nghề xây dựng.",
+      },
+      gaming: {
+        label: "Trò chơi",
+        description: "Những buổi chơi, studio và niềm vui chung.",
+      },
+      "artificial-intelligence": {
+        label: "Trí tuệ nhân tạo",
+        description: "Mô hình, phương pháp và thử nghiệm có suy nghĩ.",
+      },
+    },
+    roles: {
+      Owner: "Chủ sở hữu",
+      Moderator: "Người kiểm duyệt",
+      Member: "Thành viên",
+    },
+    access: {
+      "Full control": "Toàn quyền",
+      "Moderate \u00b7 manage channels": "Kiểm duyệt · quản lý kênh",
+      "Participate in open channels": "Tham gia các kênh mở",
+    },
+    visibility: {
+      Public: "Công khai",
+      Members: "Thành viên",
+      Private: "Riêng tư",
+    },
+    toggles: {
+      "Invite members": "Mời thành viên",
+      "Create channels": "Tạo kênh",
+      "Manage roles": "Quản lý vai trò",
+    },
+    on: "bật",
+    off: "tắt",
+  },
   nav: {
     primary: "Điều hướng chính",
     app: "Ứng dụng",

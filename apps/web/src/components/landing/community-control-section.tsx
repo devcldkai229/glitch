@@ -75,10 +75,10 @@ export function CommunityControlSection() {
                     )}
                   >
                     <span className="font-medium text-glitch-text">
-                      {role.name}
+                      {t(`landingDemo.roles.${role.name}`)}
                     </span>
                     <span className="text-xs text-glitch-muted">
-                      {role.access}
+                      {t(`landingDemo.access.${role.access}`)}
                     </span>
                   </li>
                 ))}
@@ -97,7 +97,7 @@ export function CommunityControlSection() {
                   >
                     <span className="text-glitch-text">{ch.name}</span>
                     <span className="rounded-md bg-white/5 px-2 py-0.5 text-xs text-glitch-muted">
-                      {ch.visibility}
+                      {t(`landingDemo.visibility.${ch.visibility}`)}
                     </span>
                   </li>
                 ))}
@@ -114,7 +114,7 @@ export function CommunityControlSection() {
                     key={toggle.label}
                     className="flex items-center justify-between rounded-lg border border-glitch-border px-3 py-2 text-sm"
                   >
-                    <span className="text-glitch-muted">{toggle.label}</span>
+                    <span className="text-glitch-muted">{t(`landingDemo.toggles.${toggle.label}`)}</span>
                     <span
                       className={cn(
                         "relative h-5 w-9 rounded-full transition-colors",
@@ -130,7 +130,7 @@ export function CommunityControlSection() {
                       />
                     </span>
                     <span className="sr-only">
-                      {toggle.label}: {toggle.enabled ? "on" : "off"}
+                      {t(`landingDemo.toggles.${toggle.label}`)}: {toggle.enabled ? t("landingDemo.on") : t("landingDemo.off")}
                     </span>
                   </li>
                 ))}
