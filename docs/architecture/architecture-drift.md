@@ -40,7 +40,7 @@
 | ID | Fact | Impact |
 |---|---|---|
 | DRIFT-16 | Integration tests call `t.Skipf` when Docker is unavailable | `nx run <svc>:test-integration` can "pass" with nothing executed. Always check for `SKIP` in output |
-| DRIFT-17 | `apps/web/src/**/*.test.ts` use `node:test`, are not an Nx target and are not run in CI; `validation.test.ts` copies helpers instead of importing them | Web logic tests can rot silently and may not test the shipped code |
+| DRIFT-17 | ~~web node tests broken~~ → **PARTLY RESOLVED (2026-11-20):** every `apps/web/src/**/*.test.ts` passes with `node --test --experimental-strip-types` (explicit `.ts` imports); they are still not an Nx target or in CI, and `validation.test.ts` / `mappers-logic.test.ts` still copy helpers | Web logic tests can rot silently | Add a `web:test-unit` target and run it in CI |
 | DRIFT-18 | CI has no secret scanning, SBOM or dependency audit | `devsecops-review` skill expects these gates; currently unmet |
 
 ## 5. Stale environment notes
@@ -51,7 +51,7 @@
 | DRIFT-20 | Object storage is LocalStack S3 (GL-ADR-022/024) | `.cursor/skills/glitch-database-design/SKILL.md` and GLITCH_01/03 mention MinIO |
 | DRIFT-21 | Word baselines GLITCH_01..04 still mention Keycloak, ECS, `glitch-core`, MinIO | Historical; superseded by GL-ADR-001/005/019/022. Never use them as implementation truth |
 | DRIFT-22 | README "Contributing" refers to a PR template | No `.github/pull_request_template.md` exists |
-| DRIFT-23 | Web UI copy is translated (en/vi, `src/i18n`) for app shell, auth, notifications, chat workspace, billing, sessions, deletion and appearance. Community admin screens (roles, bans, invites, audit), profile editor, onboarding, landing and the fixture-only labs still have English literals | Every user-visible string goes through `t()` | Vietnamese users see mixed language on those screens | Translate the remaining screens; keep `messages.test.ts` parity green |
+| DRIFT-23 | ~~Mixed-language UI~~ → **RESOLVED (2026-11-20):** every live screen, page title and validation message renders from `src/i18n` (en/vi, parity checked by `messages.test.ts`); the web runs on live services only (no fixture mode) | — | Illustrative chat content in the landing product preview stays English | Keep new copy in the dictionaries |
 
 ## 6. Sensitive identifiers in committed docs
 
