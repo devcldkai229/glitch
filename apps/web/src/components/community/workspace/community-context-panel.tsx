@@ -85,9 +85,6 @@ export function CommunityContextPanel({
                 </div>
               </li>
             ))}
-            <p className="pt-2 text-[10px] text-glitch-muted">
-              Presence is sample data only.
-            </p>
           </ul>
         ) : null}
 
@@ -101,8 +98,7 @@ export function CommunityContextPanel({
                 />
                 <p className="text-sm font-medium text-glitch-text">{t("workspace.noPins")}</p>
                 <p className="mt-1 text-xs text-glitch-muted">
-                  Pin important updates from the message menu. Cap is a product
-                  concept — this preview does not enforce a remote limit.
+                  {t("workspace.pinsHint")}
                 </p>
               </li>
             ) : (
@@ -178,18 +174,18 @@ export function CommunityContextPanel({
         {mode === "channel" ? (
           <dl className="space-y-3 text-sm">
             <div>
-              <dt className="text-[11px] uppercase text-glitch-muted">Name</dt>
+              <dt className="text-[11px] uppercase text-glitch-muted">{t("workspace.infoName")}</dt>
               <dd className="text-glitch-text">#{channel.name}</dd>
             </div>
             <div>
-              <dt className="text-[11px] uppercase text-glitch-muted">Topic</dt>
+              <dt className="text-[11px] uppercase text-glitch-muted">{t("workspace.infoTopic")}</dt>
               <dd className="text-glitch-text">
                 {channel.topic || t("workspace.noTopic")}
               </dd>
             </div>
             <div>
-              <dt className="text-[11px] uppercase text-glitch-muted">Type</dt>
-              <dd className="text-glitch-text">{channel.channelType}</dd>
+              <dt className="text-[11px] uppercase text-glitch-muted">{t("workspace.infoType")}</dt>
+              <dd className="text-glitch-text">{t(`manage.types.${channel.channelType}`)}</dd>
             </div>
             {channel.slowmodeSeconds > 0 ? (
               <div>

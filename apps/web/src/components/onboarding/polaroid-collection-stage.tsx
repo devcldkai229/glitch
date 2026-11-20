@@ -11,6 +11,7 @@ import {
   type TopicKey,
 } from "@/data/onboarding/topics";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 type PolaroidCollectionStageProps = {
   topicKeys: TopicKey[];
@@ -39,6 +40,7 @@ export function PolaroidCollectionStage({
   shuffleEpoch,
   className,
 }: PolaroidCollectionStageProps) {
+  const t = useT();
   const stageRef = useRef<HTMLDivElement>(null);
   const zBase = useRef(20);
   // Remount via key from parent when shuffleEpoch/mobile changes resets this.
@@ -87,7 +89,7 @@ export function PolaroidCollectionStage({
         className,
       )}
       role="group"
-      aria-label="Interest photo collection"
+      aria-label={t("onboarding.collectionLabel")}
     >
       <div
         className="pointer-events-none absolute inset-0"
@@ -141,7 +143,7 @@ export function PolaroidCollectionStage({
               topPct={layout.topPct}
               enableDrag={enableDrag}
               selected={selected}
-              label={topic.label}
+              label={t(`topics.labels.${topic.key}`)}
               shuffleEpoch={shuffleEpoch}
               onBringToFront={() => bringToFront(key)}
               onToggleSelect={() => onToggle(key)}

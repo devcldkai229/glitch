@@ -12,6 +12,7 @@ import {
 } from "@/data/onboarding/topics";
 import { cn } from "@/lib/utils";
 import { useProfileStore } from "@/stores/profile-store";
+import { useT } from "@/i18n/provider";
 
 const CATEGORIES: { id: TopicCategory | "all"; label: string }[] = [
   { id: "all", label: "All" },
@@ -25,6 +26,8 @@ const CATEGORIES: { id: TopicCategory | "all"; label: string }[] = [
 ];
 
 export function TopicEditor() {
+  const t = useT();
+  const tr = t;
   const interests = useProfileStore((s) => s.draft.identity.interests);
   const toggleInterestDraft = useProfileStore((s) => s.toggleInterestDraft);
   const commitInterests = useProfileStore((s) => s.commitInterests);
@@ -39,20 +42,19 @@ export function TopicEditor() {
       if (category !== "all" && t.category !== category) return false;
       if (!q) return true;
       return (
-        t.label.toLowerCase().includes(q) || t.key.toLowerCase().includes(q)
+        tr(`topics.labels.${t.key}`).toLowerCase().includes(q) || t.label.toLowerCase().includes(q) || t.key.toLowerCase().includes(q)
       );
     });
-  }, [query, category]);
+  }, [query, category, tr]);
 
   return (
     <div className="space-y-6 pb-10">
       <div className="space-y-1">
         <p className="font-display text-lg text-glitch-text">
-          The things that make you, you.
+          {t("profileView.interestsHint")}
         </p>
         <p className="text-sm text-glitch-muted">
-          Shape your GLITCH experience with topics you care about.{" "}
-          <span className="text-glitch-text">{interests.length}</span> selected.
+          {t("profileView.shape")} {t("profileView.selectedCount", { count: interests.length })}
         </p>
       </div>
 
@@ -60,8 +62,8 @@ export function TopicEditor() {
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search topics…"
-          aria-label="Search topics"
+          placeholder={t("profileView.searchTopics")}
+          aria-label={t("profileView.searchTopicsLabel")}
           className="sm:max-w-xs"
         />
         <div className="flex flex-wrap gap-1">
@@ -77,14 +79,14 @@ export function TopicEditor() {
                   : "bg-glitch-surface text-glitch-muted hover:text-glitch-text",
               )}
             >
-              {c.label}
+              {t(`topics.categories.${c.id}`)}
             </button>
           ))}
         </div>
       </div>
 
       {interests.length > 0 ? (
-        <ul className="flex flex-wrap gap-2" aria-label="Selected interests">
+        <ul className="flex flex-wrap gap-2" aria-label={t("profileView.selectedLabel")}>
           {interests.map((key) => {
             const topic = ONBOARDING_TOPICS.find((t) => t.key === key);
             if (!topic) return null;
@@ -95,9 +97,9 @@ export function TopicEditor() {
                   onClick={() => toggleInterestDraft(key as TopicKey)}
                   className="inline-flex items-center gap-2 rounded-full border border-glitch-accent/40 bg-glitch-accent/10 px-3 py-1 text-xs text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
                 >
-                  {topic.label}
+                  {t(`topics.labels.${topic.key}`)}
                   <span aria-hidden>×</span>
-                  <span className="sr-only">Remove {topic.label}</span>
+                  <span className="sr-only">{t("profileView.remove", { name: t(`topics.labels.${topic.key}`) })}</span>
                 </button>
               </li>
             );
@@ -105,7 +107,7 @@ export function TopicEditor() {
         </ul>
       ) : (
         <p className="text-sm text-glitch-muted">
-          No topics selected — browse below and add what fits.
+          {t("profileView.noSelected")}
         </p>
       )}
 
@@ -136,7 +138,7 @@ export function TopicEditor() {
                   />
                 </div>
                 <span className="px-2 py-2 text-xs font-medium text-glitch-text">
-                  {topic.label}
+                  {t(`topics.labels.${topic.key}`)}
                 </span>
               </button>
             </li>
@@ -145,7 +147,7 @@ export function TopicEditor() {
       </ul>
 
       {filtered.length === 0 ? (
-        <p className="text-sm text-glitch-muted">No topics match that search.</p>
+        <p className="text-sm text-glitch-muted">{t("profileView.noMatch")}</p>
       ) : null}
 
       <div className="flex flex-wrap gap-2">
@@ -154,7 +156,7 @@ export function TopicEditor() {
           disabled={saving}
           onClick={() => void commitInterests()}
         >
-          {saving ? "Saving…" : "Save interests"}
+          {saving ? t("profileView.saving") : t("profileView.saveInterests")}
         </Button>
         <Button
           type="button"
@@ -162,7 +164,7 @@ export function TopicEditor() {
           disabled={saving}
           onClick={() => discardDraft()}
         >
-          Cancel
+          {t("profileView.cancel")}
         </Button>
       </div>
     </div>

@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { ChannelPageClient } from "./channel-client";
+import { getT } from "@/i18n/server";
+import { PageSkeleton } from "@/components/common/states";
 
 type Props = {
   params: Promise<{ idOrSlug: string; channelId: string }>;
@@ -9,10 +11,8 @@ type Props = {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { channelId } = await params;
-  return {
-    title: `Channel · ${channelId}`,
-    description: "Community channel workspace — fixture preview.",
-  };
+  const t = await getT();
+  return { title: t("meta.withName", { label: t("meta.channel"), name: channelId }) };
 }
 
 async function Body({ params }: Props) {
@@ -24,9 +24,7 @@ export default function ChannelPage({ params }: Props) {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-[40vh] items-center justify-center text-sm text-glitch-muted">
-          Loading channel…
-        </div>
+        <PageSkeleton />
       }
     >
       <Body params={params} />

@@ -7,18 +7,19 @@ import { InterestCollection } from "@/components/profile/interest-collection";
 import { ProfileCover } from "@/components/profile/profile-cover";
 import { buttonVariants } from "@/components/ui/button";
 import {
-  formatMemberSince,
-  visibilityLabel,
 } from "@/lib/profile/validation";
 import { cn } from "@/lib/utils";
 import { useCommittedProfile } from "@/stores/profile-store";
+import { useFormat, useT } from "@/i18n/provider";
 
 const LOCALE_LABEL: Record<string, string> = {
   en: "English",
-  vi: "Vietnamese",
+  vi: "Tiếng Việt",
 };
 
 export function ProfileOverview() {
+  const t = useT();
+  const fmt = useFormat();
   const { identity } = useCommittedProfile();
   const reduced = useReducedMotion();
 
@@ -57,13 +58,13 @@ export function ProfileOverview() {
                 href={editHref}
                 className={cn(buttonVariants({ variant: "default", size: "sm" }))}
               >
-                Edit profile
+                {t("profileView.edit")}
               </Link>
               <Link
                 href={previewHref}
                 className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
               >
-                View public profile
+                {t("profileView.viewPublic")}
               </Link>
             </div>
           </div>
@@ -74,20 +75,20 @@ export function ProfileOverview() {
 
           <dl className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm text-glitch-muted">
             <div>
-              <dt className="sr-only">Language</dt>
+              <dt className="sr-only">{t("profileView.language")}</dt>
               <dd>{LOCALE_LABEL[identity.locale] ?? identity.locale}</dd>
             </div>
             <div>
-              <dt className="sr-only">Timezone</dt>
+              <dt className="sr-only">{t("profileView.timezone")}</dt>
               <dd>{identity.timezone}</dd>
             </div>
             <div>
-              <dt className="sr-only">Member since</dt>
-              <dd>Joined {formatMemberSince(identity.createdAt)}</dd>
+              <dt className="sr-only">{t("profileView.memberSince")}</dt>
+              <dd>{t("profileView.joined", { date: fmt.date(identity.createdAt, { month: "long", year: "numeric" }) })}</dd>
             </div>
             <div>
-              <dt className="sr-only">Visibility</dt>
-              <dd>{visibilityLabel(identity.visibility)} profile</dd>
+              <dt className="sr-only">{t("profileView.visibility")}</dt>
+              <dd>{t("profileView.visibilityProfile", { value: t(`profileSettings.visibility.${identity.visibility}`) })}</dd>
             </div>
           </dl>
         </div>
@@ -95,21 +96,20 @@ export function ProfileOverview() {
 
       <section className="space-y-3">
         <h3 className="font-display text-lg font-semibold text-glitch-text">
-          About
+          {t("profileView.about")}
         </h3>
         <p className="max-w-2xl text-sm leading-relaxed text-glitch-muted">
-          This is how you show up on GLITCH — a personal space for interests and
-          identity, separate from community feeds and messages.
+          {t("profileView.aboutBody")}
         </p>
       </section>
 
       <section className="space-y-3">
         <div className="flex items-baseline justify-between gap-3">
           <h3 className="font-display text-lg font-semibold text-glitch-text">
-            My interests
+            {t("profileView.interests")}
           </h3>
           <p className="text-xs text-glitch-muted">
-            The things that make you, you.
+            {t("profileView.interestsHint")}
           </p>
         </div>
         <InterestCollection interests={identity.interests} />

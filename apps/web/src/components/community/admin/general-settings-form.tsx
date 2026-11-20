@@ -13,11 +13,11 @@ import type {
 } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
 import { workspaceHydrateQueryKey } from "@/hooks/use-workspace-hydrate";
-import { IdentityApiError } from "@/lib/api/errors";
 import { draftFromMeta, isSettingsDirty, isStaleVersion, validateSettingsDraft } from "@/lib/community/admin-settings";
 import { getCommunityClient } from "@/lib/community/community-client";
 import { communityHeaderToAdminMeta, patchCommunityBodyFromDraft } from "@/lib/community/mappers";
 import { communityQueryKeys } from "@/lib/community/query-keys";
+import { useT } from "@/i18n/provider";
 
 export function GeneralSettingsForm({
   community,
@@ -47,11 +47,12 @@ function LiveGeneralSettings({
   accessToken: string | undefined;
   canManage: boolean;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const headerQ = useQuery({
     queryKey: [...communityQueryKeys.workspace(community.id), "header"],
     queryFn: () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().getHeader(accessToken, community.id);
     },
     enabled: Boolean(accessToken),
@@ -60,21 +61,21 @@ function LiveGeneralSettings({
   if (!accessToken) {
     return (
       <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
-        Sign in to edit community settings.
+        {t("general.signIn")}
       </div>
     );
   }
   if (headerQ.isLoading) {
     return (
       <div className="flex min-h-[30vh] items-center justify-center text-sm text-glitch-muted">
-        Loading settings…
+        {t("general.loading")}
       </div>
     );
   }
   if (headerQ.isError || !headerQ.data) {
     return (
       <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
-        {headerQ.error instanceof Error ? headerQ.error.message : "Failed to load."}
+        {headerQ.error instanceof Error ? headerQ.error.message : t("general.loadFailed")}
       </div>
     );
   }
@@ -112,6 +113,7 @@ function LiveGeneralSettingsEditor({
   queryClient: ReturnType<typeof useQueryClient>;
   onHeaderRefresh: () => void;
 }) {
+  const t = useT();
   const [draft, setDraft] = useState<CommunitySettingsDraft>(() =>
     draftFromMeta(meta),
   );
@@ -145,7 +147,7 @@ function LiveGeneralSettingsEditor({
         iconImage: community.iconImage,
       });
       setDraft(draftFromMeta(next));
-      setNotice("Settings saved.");
+      setNotice(t("general.saved"));
       void queryClient.invalidateQueries({
         queryKey: workspaceHydrateQueryKey(community.slug),
       });
@@ -153,9 +155,8 @@ function LiveGeneralSettingsEditor({
         queryKey: communityQueryKeys.workspace(community.id),
       });
       onHeaderRefresh();
-    } catch (err) {
-      const e = err instanceof IdentityApiError ? err : null;
-      setNotice(e?.message ?? "Save failed.");
+    } catch {
+      setNotice(t("general.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -165,22 +166,22 @@ function LiveGeneralSettingsEditor({
     <div className="mx-auto max-w-xl space-y-6 px-4 py-6 sm:px-6">
       <div>
         <h1 className="font-display text-2xl font-semibold text-glitch-text">
-          General
+          {t("general.title")}
         </h1>
         <p className="mt-1 text-sm text-glitch-muted">
-          Live PATCH #4 (rules omitted). Version {meta.version}.
+          {t("general.subtitle")}
         </p>
       </div>
 
       {!allowed ? (
         <p className="rounded-lg border border-glitch-border/70 bg-glitch-surface/40 px-3 py-2 text-sm text-glitch-muted">
-          Requires MANAGE_COMMUNITY from #15.
+          {t("general.noAccess")}
         </p>
       ) : null}
 
       {stale ? (
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
-          Stale version — reload draft from server.
+          {t("general.stale")}
           <Button
             type="button"
             variant="outline"
@@ -188,13 +189,13 @@ function LiveGeneralSettingsEditor({
             className="ml-2 h-7"
             onClick={() => setDraft(draftFromMeta(meta))}
           >
-            Reload draft
+            {t("general.reload")}
           </Button>
         </div>
       ) : null}
 
       <label className="block space-y-1.5">
-        <span className="text-xs font-medium text-glitch-muted">Name</span>
+        <span className="text-xs font-medium text-glitch-muted">{t("general.name")}</span>
         <Input
           value={draft.name}
           disabled={readOnly}
@@ -207,7 +208,7 @@ function LiveGeneralSettingsEditor({
       </label>
 
       <label className="block space-y-1.5">
-        <span className="text-xs font-medium text-glitch-muted">Slug (read-only live)</span>
+        <span className="text-xs font-medium text-glitch-muted">{t("general.slug")}</span>
         <Input
           value={draft.slug}
           disabled
@@ -216,7 +217,7 @@ function LiveGeneralSettingsEditor({
       </label>
 
       <label className="block space-y-1.5">
-        <span className="text-xs font-medium text-glitch-muted">Description</span>
+        <span className="text-xs font-medium text-glitch-muted">{t("general.description")}</span>
         <textarea
           value={draft.description}
           disabled={readOnly}
@@ -228,7 +229,7 @@ function LiveGeneralSettingsEditor({
 
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block space-y-1.5">
-          <span className="text-xs font-medium text-glitch-muted">Visibility</span>
+          <span className="text-xs font-medium text-glitch-muted">{t("general.visibility")}</span>
           <select
             value={draft.visibility}
             disabled={readOnly}
@@ -237,35 +238,35 @@ function LiveGeneralSettingsEditor({
             }
             className="w-full rounded-lg border border-glitch-border bg-glitch-bg px-3 py-2 text-sm"
           >
-            <option value="PUBLIC">PUBLIC</option>
-            <option value="PRIVATE">PRIVATE</option>
+            <option value="PUBLIC">{t("communityPage.visibility.PUBLIC")}</option>
+            <option value="PRIVATE">{t("communityPage.visibility.PRIVATE")}</option>
           </select>
         </label>
         <label className="block space-y-1.5">
-          <span className="text-xs font-medium text-glitch-muted">Join policy</span>
+          <span className="text-xs font-medium text-glitch-muted">{t("general.joinPolicy")}</span>
           <select
             value={draft.joinPolicy}
             disabled={readOnly}
             onChange={(e) => patch("joinPolicy", e.target.value as JoinPolicy)}
             className="w-full rounded-lg border border-glitch-border bg-glitch-bg px-3 py-2 text-sm"
           >
-            <option value="OPEN">OPEN</option>
-            <option value="APPROVAL">APPROVAL</option>
-            <option value="INVITE_ONLY">INVITE_ONLY</option>
+            <option value="OPEN">{t("communityPage.policy.OPEN")}</option>
+            <option value="APPROVAL">{t("communityPage.policy.APPROVAL")}</option>
+            <option value="INVITE_ONLY">{t("communityPage.policy.INVITE_ONLY")}</option>
           </select>
         </label>
       </div>
 
       {dirty && allowed ? (
         <div className="sticky bottom-4 flex flex-wrap items-center gap-2 rounded-xl border border-glitch-accent/40 bg-glitch-bg/95 px-3 py-2 shadow-lg backdrop-blur">
-          <span className="text-xs text-glitch-muted">Unsaved changes</span>
+          <span className="text-xs text-glitch-muted">{t("general.unsaved")}</span>
           <Button
             type="button"
             size="sm"
             disabled={readOnly || !validation.ok || busy}
             onClick={() => void onSave()}
           >
-            {busy ? "Saving…" : "Save"}
+            {busy ? t("general.saving") : t("general.save")}
           </Button>
           <Button
             type="button"
@@ -273,7 +274,7 @@ function LiveGeneralSettingsEditor({
             variant="ghost"
             onClick={() => setDraft(draftFromMeta(meta))}
           >
-            Cancel
+            {t("general.cancel")}
           </Button>
         </div>
       ) : null}

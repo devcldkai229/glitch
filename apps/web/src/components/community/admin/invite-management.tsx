@@ -16,11 +16,11 @@ import {
 } from "@/components/ui/dialog";
 import type { CommunityWorld, ManagedInvite } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
-import { IdentityApiError } from "@/lib/api/errors";
 import { getCommunityClient } from "@/lib/community/community-client";
 import { createInviteBodyFromView, inviteDtoToView, inviteRedemptionDtoToView } from "@/lib/community/mappers";
 import { communityQueryKeys } from "@/lib/community/query-keys";
 import { ListSkeleton } from "@/components/common/states";
+import { useFormat, useT } from "@/i18n/provider";
 
 export function InviteManagement({ community }: { community: CommunityWorld }) {
   const { accessToken, can } = useLiveCommunityGate();
@@ -45,6 +45,8 @@ function LiveInvites({
   canCreate: boolean;
   canManage: boolean;
 }) {
+  const t = useT();
+  const fmt = useFormat();
   const queryClient = useQueryClient();
   const canSee = canCreate || canManage;
   const [createOpen, setCreateOpen] = useState(false);
@@ -58,7 +60,7 @@ function LiveInvites({
   const q = useQuery({
     queryKey: communityQueryKeys.invites(community.id),
     queryFn: async () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().listInvites(accessToken, community.id);
     },
     enabled: Boolean(accessToken) && canSee,
@@ -71,7 +73,7 @@ function LiveInvites({
     ),
     queryFn: async () => {
       if (!accessToken || !selectedInvite) {
-        throw new Error("Sign in required");
+        throw new Error(t("common.sessionExpired"));
       }
       return getCommunityClient().listRedemptions(
         accessToken,
@@ -110,9 +112,8 @@ function LiveInvites({
       void queryClient.invalidateQueries({
         queryKey: communityQueryKeys.invites(community.id),
       });
-    } catch (err) {
-      const e = err instanceof IdentityApiError ? err : null;
-      setNotice(e?.message ?? "Create invite failed.");
+    } catch {
+      setNotice(t("invites.createFailed"));
     } finally {
       setBusy(false);
     }
@@ -122,7 +123,7 @@ function LiveInvites({
     if (!accessToken) return;
     const version = versions.get(inv.id);
     if (version == null) {
-      setNotice("Missing invite version.");
+      setNotice(t("invites.missingVersion"));
       return;
     }
     setBusy(true);
@@ -134,13 +135,12 @@ function LiveInvites({
         inv.id,
         version,
       );
-      setNotice("Invite revoked.");
+      setNotice(t("invites.revoked"));
       void queryClient.invalidateQueries({
         queryKey: communityQueryKeys.invites(community.id),
       });
-    } catch (err) {
-      const e = err instanceof IdentityApiError ? err : null;
-      setNotice(e?.message ?? "Revoke failed.");
+    } catch {
+      setNotice(t("invites.revokeFailed"));
     } finally {
       setBusy(false);
     }
@@ -149,14 +149,14 @@ function LiveInvites({
   if (!accessToken) {
     return (
       <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
-        Sign in to manage invites.
+        {t("invites.signIn")}
       </div>
     );
   }
   if (!canSee) {
     return (
       <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
-        Requires CREATE_INVITE or MANAGE_INVITES.
+        {t("invites.noAccess")}
       </div>
     );
   }
@@ -166,10 +166,10 @@ function LiveInvites({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-semibold text-glitch-text">
-            Invites
+            {t("invites.title")}
           </h1>
           <p className="mt-1 text-sm text-glitch-muted">
-            Live #46–51. Raw code shown once on create.
+            {t("invites.subtitle")}
           </p>
         </div>
         {canCreate ? (
@@ -179,7 +179,7 @@ function LiveInvites({
             disabled={busy}
             onClick={() => setCreateOpen(true)}
           >
-            Create invite
+            {t("invites.create")}
           </Button>
         ) : null}
       </div>
@@ -188,7 +188,7 @@ function LiveInvites({
         <ListSkeleton rows={4} />
       ) : q.isError ? (
         <p className="text-sm text-glitch-muted">
-          {q.error instanceof Error ? q.error.message : "Failed to load."}
+          {t("invites.loadFailed")}
         </p>
       ) : (
         <ul className="space-y-2">
@@ -210,17 +210,19 @@ function LiveInvites({
                         : "warn"
                   }
                 >
-                  {inv.status}
+                  {t(`invites.status.${inv.status}`)}
                 </StatusBadge>
                 {inv.requireApproval ? (
-                  <StatusBadge tone="accent">approval</StatusBadge>
+                  <StatusBadge tone="accent">{t("invites.approval")}</StatusBadge>
                 ) : null}
               </div>
               <p className="mt-1 text-xs text-glitch-muted">
-                Uses:{" "}
-                {inv.usesRemaining == null
-                  ? "unlimited"
-                  : `${inv.usesRemaining}${inv.maxUses != null ? ` / ${inv.maxUses}` : ""}`}
+                {t("invites.uses", {
+                  value:
+                    inv.usesRemaining == null
+                      ? t("invites.unlimited")
+                      : `${inv.usesRemaining}${inv.maxUses != null ? ` / ${inv.maxUses}` : ""}`,
+                })}
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {canManage ? (
@@ -235,7 +237,7 @@ function LiveInvites({
                       )
                     }
                   >
-                    Redemptions
+                    {t("invites.redemptions")}
                   </Button>
                 ) : null}
                 {canManage && inv.status === "ACTIVE" ? (
@@ -247,25 +249,23 @@ function LiveInvites({
                     disabled={busy}
                     onClick={() => void onRevoke(inv)}
                   >
-                    Revoke
+                    {t("invites.revoke")}
                   </Button>
                 ) : null}
               </div>
               {selectedInvite === inv.id ? (
                 <div className="mt-3 border-t border-glitch-border/50 pt-3">
                   <p className="text-xs font-medium text-glitch-muted">
-                    Redemptions #51 (read-only)
+                    {t("invites.redemptionsTitle")}
                   </p>
                   {redemptionsQ.isLoading ? (
-                    <p className="mt-1 text-xs text-glitch-muted">Loading…</p>
+                    <p className="mt-1 text-xs text-glitch-muted">{t("invites.loading")}</p>
                   ) : redemptionsQ.isError ? (
                     <p className="mt-1 text-xs text-glitch-muted">
-                      {redemptionsQ.error instanceof Error
-                        ? redemptionsQ.error.message
-                        : "Failed to load."}
+                      {t("invites.loadFailed")}
                     </p>
                   ) : redemptions.length === 0 ? (
-                    <p className="mt-1 text-xs text-glitch-muted">None yet.</p>
+                    <p className="mt-1 text-xs text-glitch-muted">{t("invites.none")}</p>
                   ) : (
                     <ul className="mt-1 space-y-1 text-sm">
                       {redemptions.map((r) => (
@@ -273,7 +273,7 @@ function LiveInvites({
                           {r.redeemerDisplayName}{" "}
                           <span className="text-glitch-muted">
                             @{r.redeemerHandle} ·{" "}
-                            {new Date(r.redeemedAt).toLocaleString()}
+                            {fmt.dateTime(r.redeemedAt)}
                           </span>
                         </li>
                       ))}
@@ -284,7 +284,7 @@ function LiveInvites({
             </li>
           ))}
           {invites.length === 0 ? (
-            <li className="text-sm text-glitch-muted">No invites yet.</li>
+            <li className="text-sm text-glitch-muted">{t("invites.empty")}</li>
           ) : null}
         </ul>
       )}
@@ -298,14 +298,14 @@ function LiveInvites({
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Create invite</DialogTitle>
+            <DialogTitle>{t("invites.create")}</DialogTitle>
             <DialogDescription>
-              Creates via Community #46.
+              {t("invites.createBody")}
             </DialogDescription>
           </DialogHeader>
           <label className="block space-y-1.5">
             <span className="text-xs text-glitch-muted">
-              Max uses (blank = unlimited)
+              {t("invites.maxUses")}
             </span>
             <Input
               value={maxUses}
@@ -319,7 +319,7 @@ function LiveInvites({
               checked={requireApproval}
               onChange={(e) => setRequireApproval(e.target.checked)}
             />
-            Require approval after redeem
+            {t("invites.requireApproval")}
           </label>
           <DialogFooter>
             <Button
@@ -327,10 +327,10 @@ function LiveInvites({
               variant="ghost"
               onClick={() => setCreateOpen(false)}
             >
-              Cancel
+              {t("invites.cancel")}
             </Button>
             <Button type="button" disabled={busy} onClick={() => void onCreate()}>
-              Create
+              {t("invites.createCta")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -344,9 +344,9 @@ function LiveInvites({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Copy invite code</DialogTitle>
+            <DialogTitle>{t("invites.copyTitle")}</DialogTitle>
             <DialogDescription>
-              This is the only time the full code is shown.
+              {t("invites.copyBody")}
             </DialogDescription>
           </DialogHeader>
           <code className="block break-all rounded-lg border border-glitch-border bg-glitch-surface/50 px-3 py-2 font-mono text-sm">
@@ -360,7 +360,7 @@ function LiveInvites({
                 setRawCode(null);
               }}
             >
-              Copy & dismiss
+              {t("invites.copyDismiss")}
             </Button>
           </DialogFooter>
         </DialogContent>

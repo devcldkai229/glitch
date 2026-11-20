@@ -5,7 +5,7 @@ import { ProfileShell } from "@/components/profile/profile-shell";
 
 export default function ProfileInterestsPage() {
   return (
-    <ProfileShell title="My Interests">
+    <ProfileShell title="profile.nav.interests">
       <TopicEditor />
     </ProfileShell>
   );

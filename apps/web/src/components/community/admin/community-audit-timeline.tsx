@@ -12,6 +12,7 @@ import { getCommunityClient } from "@/lib/community/community-client";
 import { auditLogItemToView } from "@/lib/community/mappers";
 import { communityQueryKeys } from "@/lib/community/query-keys";
 import { ListSkeleton } from "@/components/common/states";
+import { useFormat, useT } from "@/i18n/provider";
 
 export function CommunityAuditTimeline({
   community,
@@ -37,6 +38,8 @@ function LiveAudit({
   accessToken: string | undefined;
   allowed: boolean;
 }) {
+  const t = useT();
+  const fmt = useFormat();
   const [actorQ, setActorQ] = useState("");
   const [actionQ, setActionQ] = useState("");
   const [resourceQ, setResourceQ] = useState("");
@@ -45,7 +48,7 @@ function LiveAudit({
   const q = useQuery({
     queryKey: communityQueryKeys.audit(community.id),
     queryFn: async () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().listAuditLog(accessToken, community.id, {
         limit: 50,
       });
@@ -83,14 +86,14 @@ function LiveAudit({
   if (!accessToken) {
     return (
       <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
-        Sign in to view audit log.
+        {t("audit.signIn")}
       </div>
     );
   }
   if (!allowed) {
     return (
       <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
-        Requires VIEW_AUDIT_LOG.
+        {t("audit.noAccess")}
       </div>
     );
   }
@@ -99,10 +102,10 @@ function LiveAudit({
     <div className="mx-auto max-w-2xl space-y-6 px-4 py-6 sm:px-6">
       <div>
         <h1 className="font-display text-2xl font-semibold text-glitch-text">
-          Audit log
+          {t("audit.title")}
         </h1>
         <p className="mt-1 text-sm text-glitch-muted">
-          Live #56 — actor labels may be placeholders until Identity batch.
+          {t("audit.subtitle")}
         </p>
       </div>
 
@@ -110,25 +113,25 @@ function LiveAudit({
         <ListSkeleton rows={4} />
       ) : q.isError ? (
         <p className="text-sm text-glitch-muted">
-          {q.error instanceof Error ? q.error.message : "Failed to load."}
+          {q.error instanceof Error ? q.error.message : t("audit.loadFailed")}
         </p>
       ) : (
         <>
           <div className="grid gap-2 sm:grid-cols-3">
             <Input
-              placeholder="Filter actor"
+              placeholder={t("audit.filterActor")}
               value={actorQ}
               onChange={(e) => setActorQ(e.target.value)}
               className="border-glitch-border bg-glitch-bg"
             />
             <Input
-              placeholder="Filter action"
+              placeholder={t("audit.filterAction")}
               value={actionQ}
               onChange={(e) => setActionQ(e.target.value)}
               className="border-glitch-border bg-glitch-bg"
             />
             <Input
-              placeholder="Filter resource"
+              placeholder={t("audit.filterResource")}
               value={resourceQ}
               onChange={(e) => setResourceQ(e.target.value)}
               className="border-glitch-border bg-glitch-bg"
@@ -149,13 +152,13 @@ function LiveAudit({
                   </p>
                   <p className="mt-0.5 text-xs text-glitch-muted">
                     {ev.actorLabel} · {ev.action} ·{" "}
-                    {new Date(ev.createdAt).toLocaleString()}
+                    {fmt.dateTime(ev.createdAt)}
                   </p>
                 </button>
               </li>
             ))}
             {filtered.length === 0 ? (
-              <li className="text-sm text-glitch-muted">No matching events.</li>
+              <li className="text-sm text-glitch-muted">{t("audit.empty")}</li>
             ) : null}
           </ol>
         </>
@@ -164,34 +167,34 @@ function LiveAudit({
       <Sheet open={Boolean(selected)} onOpenChange={(o) => !o && setSelected(null)}>
         <SheetContent className="border-glitch-border bg-glitch-bg">
           <SheetHeader>
-            <SheetTitle>Event details</SheetTitle>
+            <SheetTitle>{t("audit.details")}</SheetTitle>
           </SheetHeader>
           {selected ? (
             <dl className="mt-4 space-y-3 px-1 text-sm">
               <div>
-                <dt className="text-xs text-glitch-muted">Summary</dt>
+                <dt className="text-xs text-glitch-muted">{t("audit.summary")}</dt>
                 <dd>{selected.summary}</dd>
               </div>
               <div>
-                <dt className="text-xs text-glitch-muted">Action</dt>
+                <dt className="text-xs text-glitch-muted">{t("audit.action")}</dt>
                 <dd className="font-mono text-xs">{selected.action}</dd>
               </div>
               <div>
-                <dt className="text-xs text-glitch-muted">Actor</dt>
+                <dt className="text-xs text-glitch-muted">{t("audit.actor")}</dt>
                 <dd>
                   {selected.actorLabel}{" "}
                   <span className="text-glitch-muted">({selected.actorId})</span>
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-glitch-muted">Resource</dt>
+                <dt className="text-xs text-glitch-muted">{t("audit.resource")}</dt>
                 <dd>
                   {selected.resourceType} / {selected.resourceId}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-glitch-muted">When</dt>
-                <dd>{new Date(selected.createdAt).toLocaleString()}</dd>
+                <dt className="text-xs text-glitch-muted">{t("audit.when")}</dt>
+                <dd>{fmt.dateTime(selected.createdAt)}</dd>
               </div>
               <Button
                 type="button"
@@ -199,7 +202,7 @@ function LiveAudit({
                 size="sm"
                 onClick={() => setSelected(null)}
               >
-                Close
+                {t("audit.close")}
               </Button>
             </dl>
           ) : null}

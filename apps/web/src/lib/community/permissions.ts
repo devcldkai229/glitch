@@ -43,7 +43,7 @@ export const ALL_PERMISSION_BITS: PermissionBit[] = [
 /** Answers whether the caller holds a bit (see useMessagingCan / useLiveCommunityGate). */
 export type Can = (bit: PermissionBit) => boolean;
 
-/** Live #15 bitstring (or fixture bits) — ADMINISTRATOR grants all. */
+/** Caller's #15 permission bits — ADMINISTRATOR grants all. */
 export function hasPermissionBit(
   bits: ReadonlySet<PermissionBit> | readonly PermissionBit[] | null | undefined,
   bit: PermissionBit,
@@ -97,12 +97,12 @@ export function canEditRole(
   target: CommunityRole,
 ): { ok: true } | { ok: false; reason: string } {
   if (target.isManaged || target.isDefault) {
-    return { ok: false, reason: "Managed / default roles cannot be deleted or freely rewritten." };
+    return { ok: false, reason: "roles.managedReason" };
   }
   if (target.priority >= actorTopPriority) {
     return {
       ok: false,
-      reason: "You cannot edit a role at or above your highest role priority.",
+      reason: "roles.priorityReason",
     };
   }
   return { ok: true };

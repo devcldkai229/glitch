@@ -23,6 +23,7 @@ import { getCommunityClient } from "@/lib/community/community-client";
 import { createOwnershipBodyFromView, ownershipTransferToView } from "@/lib/community/mappers";
 import { communityQueryKeys } from "@/lib/community/query-keys";
 import { ListSkeleton } from "@/components/common/states";
+import { useFormat, useT } from "@/i18n/provider";
 
 export function OwnershipTransferPanel({
   community,
@@ -40,6 +41,8 @@ function LiveOwnership({
   community: CommunityWorld;
   accessToken: string | undefined;
 }) {
+  const t = useT();
+  const fmt = useFormat();
   const queryClient = useQueryClient();
   const [proposeOpen, setProposeOpen] = useState(false);
   const [toUserId, setToUserId] = useState("");
@@ -50,7 +53,7 @@ function LiveOwnership({
   const headerQ = useQuery({
     queryKey: [...communityQueryKeys.workspace(community.id), "header"],
     queryFn: () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().getHeader(accessToken, community.id);
     },
     enabled: Boolean(accessToken),
@@ -59,7 +62,7 @@ function LiveOwnership({
   const pendingQ = useQuery({
     queryKey: communityQueryKeys.ownership(community.id),
     queryFn: async () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().getPendingOwnershipTransfer(
         accessToken,
         community.id,
@@ -71,7 +74,7 @@ function LiveOwnership({
   const membersQ = useQuery({
     queryKey: communityQueryKeys.members(community.id),
     queryFn: async () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().listMembers(accessToken, community.id, {
         limit: 100,
       });
@@ -82,7 +85,7 @@ function LiveOwnership({
   if (!accessToken) {
     return (
       <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
-        Sign in for ownership transfer.
+        {t("ownership.signIn")}
       </div>
     );
   }
@@ -120,11 +123,10 @@ function LiveOwnership({
         newIdempotencyKey(),
       );
       setProposeOpen(false);
-      setNotice("Transfer proposed.");
+      setNotice(t("ownership.proposed"));
       await invalidate();
-    } catch (err) {
-      const e = err instanceof IdentityApiError ? err : null;
-      setNotice(e?.message ?? "Propose failed.");
+    } catch {
+      setNotice(t("ownership.proposeFailed"));
     } finally {
       setBusy(false);
     }
@@ -139,18 +141,18 @@ function LiveOwnership({
         accessToken,
         pending.id,
       );
-      setNotice("Ownership accepted.");
+      setNotice(t("ownership.accepted"));
       await invalidate();
     } catch (err) {
       const e = err instanceof IdentityApiError ? err : null;
       if (e?.status === 403) {
         setNeedsReauth(true);
         setNotice(
-          "Accept forbidden (403). Confirm your identity (fresh Cognito login) so auth_time satisfies re-auth, then retry.",
+          t("ownership.acceptForbidden"),
         );
       } else {
         setNeedsReauth(false);
-        setNotice(e?.message ?? "Accept failed.");
+        setNotice(t("ownership.acceptFailed"));
       }
     } finally {
       setBusy(false);
@@ -166,11 +168,10 @@ function LiveOwnership({
         accessToken,
         pending.id,
       );
-      setNotice("Transfer cancelled.");
+      setNotice(t("ownership.cancelled"));
       await invalidate();
-    } catch (err) {
-      const e = err instanceof IdentityApiError ? err : null;
-      setNotice(e?.message ?? "Cancel failed.");
+    } catch {
+      setNotice(t("ownership.cancelFailed"));
     } finally {
       setBusy(false);
     }
@@ -180,18 +181,17 @@ function LiveOwnership({
     <div className="mx-auto max-w-xl space-y-6 px-4 py-6 sm:px-6">
       <div>
         <h1 className="font-display text-2xl font-semibold text-glitch-text">
-          Ownership
+          {t("ownership.title")}
         </h1>
         <p className="mt-1 text-sm text-glitch-muted">
-          Live #52–55. Accept may require Cognito step-up when auth_time is
-          stale.
+          {t("ownership.subtitle")}
         </p>
       </div>
 
       {needsReauth ? (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3">
           <p className="text-sm text-glitch-text">
-            Confirm identity to refresh Cognito auth_time, then accept again.
+            {t("ownership.stepUp")}
           </p>
           <Button
             type="button"
@@ -200,13 +200,13 @@ function LiveOwnership({
             disabled={busy}
             onClick={() => void reauthForSensitiveAction()}
           >
-            Confirm identity
+            {t("ownership.confirmIdentity")}
           </Button>
         </div>
       ) : null}
 
       <div className="rounded-xl border border-glitch-border/70 px-4 py-3">
-        <p className="text-xs text-glitch-muted">Current owner</p>
+        <p className="text-xs text-glitch-muted">{t("ownership.currentOwner")}</p>
         <p className="font-medium text-glitch-text">
           {header?.owner_user_id ?? "…"}
         </p>
@@ -217,13 +217,13 @@ function LiveOwnership({
       ) : pending ? (
         <div className="space-y-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-4">
           <div className="flex items-center gap-2">
-            <StatusBadge tone="warn">PENDING</StatusBadge>
+            <StatusBadge tone="warn">{t("ownership.pending")}</StatusBadge>
             <span className="text-sm text-glitch-text">
               → {pending.toUserId}
             </span>
           </div>
           <p className="text-xs text-glitch-muted">
-            Expires {new Date(pending.expiresAt).toLocaleString()}.
+            {t("ownership.expires", { date: fmt.dateTime(pending.expiresAt) })}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
@@ -232,7 +232,7 @@ function LiveOwnership({
               disabled={busy}
               onClick={() => void onAccept()}
             >
-              Accept transfer
+              {t("ownership.accept")}
             </Button>
             {isOwner ? (
               <Button
@@ -242,7 +242,7 @@ function LiveOwnership({
                 disabled={busy}
                 onClick={() => void onCancel()}
               >
-                Cancel
+                {t("ownership.cancel")}
               </Button>
             ) : null}
           </div>
@@ -257,11 +257,11 @@ function LiveOwnership({
             setProposeOpen(true);
           }}
         >
-          Propose transfer
+          {t("ownership.propose")}
         </Button>
       ) : (
         <p className="text-sm text-glitch-muted">
-          Only the owner can propose a transfer.
+          {t("ownership.ownerOnly")}
         </p>
       )}
 
@@ -274,14 +274,13 @@ function LiveOwnership({
       <Dialog open={proposeOpen} onOpenChange={setProposeOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Propose ownership transfer</DialogTitle>
+            <DialogTitle>{t("ownership.proposeTitle")}</DialogTitle>
             <DialogDescription>
-              Recipient must be an active member. Ownership flips only on
-              accept.
+              {t("ownership.proposeBody")}
             </DialogDescription>
           </DialogHeader>
           <label className="block space-y-1.5 text-sm">
-            <span className="text-xs text-glitch-muted">Recipient</span>
+            <span className="text-xs text-glitch-muted">{t("ownership.recipient")}</span>
             <select
               value={toUserId}
               onChange={(e) => setToUserId(e.target.value)}
@@ -300,14 +299,14 @@ function LiveOwnership({
               variant="ghost"
               onClick={() => setProposeOpen(false)}
             >
-              Cancel
+              {t("ownership.cancel")}
             </Button>
             <Button
               type="button"
               disabled={!toUserId || busy}
               onClick={() => void onPropose()}
             >
-              Propose
+              {t("ownership.proposeCta")}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -57,7 +57,7 @@ export function ProfileShell({ title, children }: ProfileShellProps) {
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
           <header className="space-y-3">
-            <h1 className="sr-only">{title}</h1>
+            <h1 className="sr-only">{t(title)}</h1>
             <ProfileNav />
           </header>
           {authStatus === "loading" ||

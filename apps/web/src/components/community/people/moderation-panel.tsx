@@ -7,9 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { CommunityWorld } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
-import { IdentityApiError } from "@/lib/api/errors";
 import { getCommunityClient } from "@/lib/community/community-client";
 import { communityQueryKeys } from "@/lib/community/query-keys";
+import { useT } from "@/i18n/provider";
 
 export function ModerationPanel({ community }: { community: CommunityWorld }) {
   const { accessToken, can } = useLiveCommunityGate();
@@ -37,6 +37,7 @@ function LiveModeration({
   canModerate: boolean;
   canBan: boolean;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const canAct = canKick || canModerate || canBan;
   const [userId, setUserId] = useState("");
@@ -47,7 +48,7 @@ function LiveModeration({
   const membersQ = useQuery({
     queryKey: communityQueryKeys.members(community.id),
     queryFn: async () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().listMembers(accessToken, community.id, {
         limit: 100,
       });
@@ -70,9 +71,8 @@ function LiveModeration({
       void queryClient.invalidateQueries({
         queryKey: communityQueryKeys.bans(community.id),
       });
-    } catch (err) {
-      const e = err instanceof IdentityApiError ? err : null;
-      setNotice(e?.message ?? "Action failed.");
+    } catch {
+      setNotice(t("moderation.failed"));
     } finally {
       setBusy(false);
     }
@@ -85,7 +85,7 @@ function LiveModeration({
         community.id,
         selected,
       );
-      setNotice("Member kicked.");
+      setNotice(t("moderation.kicked"));
     });
   }
 
@@ -103,7 +103,7 @@ function LiveModeration({
         selected,
         { version: card.version, muted_until: until },
       );
-      setNotice("Member timed out for 24h.");
+      setNotice(t("moderation.timedOut"));
     });
   }
 
@@ -116,14 +116,14 @@ function LiveModeration({
         { reason: banReason.trim() || null },
       );
       setBanReason("");
-      setNotice("Member banned.");
+      setNotice(t("moderation.banned"));
     });
   }
 
   if (!accessToken) {
     return (
       <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
-        Sign in for moderation actions.
+        {t("moderation.signIn")}
       </div>
     );
   }
@@ -131,21 +131,21 @@ function LiveModeration({
   return (
     <div className="mx-auto max-w-xl px-4 py-6 sm:px-6">
       <h1 className="font-display text-2xl font-semibold text-glitch-text">
-        Moderation
+        {t("moderation.title")}
       </h1>
       <p className="mt-2 text-sm text-glitch-muted">
         Live kick / mute (#17 via #14 version) / ban (#21).
       </p>
       {!canAct ? (
         <p className="mt-6 text-sm text-glitch-muted">
-          Requires MODERATE_MEMBERS, KICK_MEMBERS, or BAN_MEMBERS.
+          {t("moderation.noAccess")}
         </p>
       ) : membersQ.isLoading ? (
-        <p className="mt-6 text-sm text-glitch-muted">Loading members…</p>
+        <p className="mt-6 text-sm text-glitch-muted">{t("moderation.loading")}</p>
       ) : (
         <div className="mt-6 space-y-4">
           <label className="grid gap-1 text-xs text-glitch-muted">
-            Member
+            {t("moderation.member")}
             <select
               className="h-9 rounded-lg border border-glitch-border bg-glitch-bg px-2 text-sm text-glitch-text"
               value={selected}
@@ -162,7 +162,7 @@ function LiveModeration({
             <Input
               value={banReason}
               onChange={(e) => setBanReason(e.target.value)}
-              placeholder="Ban reason (optional)"
+              placeholder={t("moderation.banReason")}
               className="border-glitch-border"
             />
           ) : null}
@@ -175,7 +175,7 @@ function LiveModeration({
                 disabled={busy || !selected}
                 onClick={() => void onTimeout()}
               >
-                Timeout 24h
+                {t("moderation.timeout24")}
               </Button>
             ) : null}
             {canKick ? (
@@ -186,7 +186,7 @@ function LiveModeration({
                 disabled={busy || !selected}
                 onClick={() => void onKick()}
               >
-                Kick
+                {t("moderation.kick")}
               </Button>
             ) : null}
             {canBan ? (
@@ -196,7 +196,7 @@ function LiveModeration({
                 disabled={busy || !selected}
                 onClick={() => void onBan()}
               >
-                Ban
+                {t("moderation.ban")}
               </Button>
             ) : null}
           </div>

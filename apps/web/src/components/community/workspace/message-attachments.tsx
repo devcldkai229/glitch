@@ -187,6 +187,7 @@ function CodeBlock({
 }: {
   att: Extract<SampleAttachment, { kind: "code" }>;
 }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
   return (
     <div className="max-w-xl overflow-hidden rounded-xl border border-glitch-border/70 bg-glitch-bg">
@@ -206,7 +207,7 @@ function CodeBlock({
           }}
         >
           <Copy className="size-3" aria-hidden />
-          {copied ? "Copied" : "Copy"}
+          {copied ? t("workspace.copied2") : t("workspace.copy")}
         </Button>
       </div>
       <pre className="max-h-64 overflow-auto px-3 py-3 font-mono text-[12px] leading-relaxed text-glitch-text/90">

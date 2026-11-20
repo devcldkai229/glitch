@@ -5,7 +5,7 @@ import { ProfileShell } from "@/components/profile/profile-shell";
 
 export default function ProfileOverviewPage() {
   return (
-    <ProfileShell title="My Profile">
+    <ProfileShell title="profile.nav.overview">
       <ProfileOverview />
     </ProfileShell>
   );

@@ -7,11 +7,11 @@ import { StatusBadge } from "@/components/community/status-badge";
 import { Button } from "@/components/ui/button";
 import type { CommunityWorld } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
-import { IdentityApiError } from "@/lib/api/errors";
 import { getCommunityClient } from "@/lib/community/community-client";
 import { banRecordToView } from "@/lib/community/mappers";
 import { communityQueryKeys } from "@/lib/community/query-keys";
 import { ListSkeleton } from "@/components/common/states";
+import { useT } from "@/i18n/provider";
 
 export function BanList({ community }: { community: CommunityWorld }) {
   const { accessToken, can } = useLiveCommunityGate();
@@ -33,6 +33,7 @@ function LiveBanList({
   accessToken: string | undefined;
   allowed: boolean;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -40,7 +41,7 @@ function LiveBanList({
   const q = useQuery({
     queryKey: communityQueryKeys.bans(community.id),
     queryFn: async () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().listBans(accessToken, community.id, {
         limit: 50,
       });
@@ -60,13 +61,12 @@ function LiveBanList({
     setNotice(null);
     try {
       await getCommunityClient().unbanMember(accessToken, community.id, userId);
-      setNotice("User unbanned.");
+      setNotice(t("bans.unbanned"));
       void queryClient.invalidateQueries({
         queryKey: communityQueryKeys.bans(community.id),
       });
-    } catch (err) {
-      const e = err instanceof IdentityApiError ? err : null;
-      setNotice(e?.message ?? "Unban failed.");
+    } catch {
+      setNotice(t("bans.unbanFailed"));
     } finally {
       setBusyId(null);
     }
@@ -75,7 +75,7 @@ function LiveBanList({
   if (!accessToken) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-6 text-sm text-glitch-muted">
-        Sign in to manage bans.
+        {t("bans.signIn")}
       </div>
     );
   }
@@ -83,24 +83,24 @@ function LiveBanList({
   return (
     <div className="mx-auto max-w-2xl px-4 py-6 sm:px-6">
       <h1 className="font-display text-2xl font-semibold text-glitch-text">
-        Bans
+        {t("bans.title")}
       </h1>
       <p className="mt-2 text-sm text-glitch-muted">
-        Live bans from Community #22–24.
+        {t("bans.subtitle")}
       </p>
       {!allowed ? (
-        <p className="mt-6 text-sm text-glitch-muted">Requires BAN_MEMBERS.</p>
+        <p className="mt-6 text-sm text-glitch-muted">{t("bans.noAccess")}</p>
       ) : q.isLoading ? (
         <ListSkeleton rows={4} />
       ) : q.isError ? (
         <p className="mt-6 text-sm text-glitch-muted">
-          {q.error instanceof Error ? q.error.message : "Failed to load."}
+          {q.error instanceof Error ? q.error.message : t("bans.loadFailed")}
         </p>
       ) : (
         <>
           <section className="mt-8">
             <h2 className="font-display text-sm font-semibold text-glitch-text">
-              Active
+              {t("bans.active")}
             </h2>
             <ul className="mt-3 space-y-2">
               {active.map((b) => (
@@ -115,7 +115,7 @@ function LiveBanList({
                     </p>
                     <p className="text-xs text-glitch-muted">{b.reason}</p>
                   </div>
-                  <StatusBadge tone="danger">ACTIVE</StatusBadge>
+                  <StatusBadge tone="danger">{t("bans.status.ACTIVE")}</StatusBadge>
                   <Button
                     type="button"
                     size="sm"
@@ -124,18 +124,18 @@ function LiveBanList({
                     disabled={busyId === b.userId}
                     onClick={() => void onUnban(b.userId)}
                   >
-                    Unban
+                    {t("bans.unban")}
                   </Button>
                 </li>
               ))}
               {active.length === 0 ? (
-                <li className="text-sm text-glitch-muted">No active bans.</li>
+                <li className="text-sm text-glitch-muted">{t("bans.noActive")}</li>
               ) : null}
             </ul>
           </section>
           <section className="mt-8">
             <h2 className="font-display text-sm font-semibold text-glitch-text">
-              History
+              {t("bans.history")}
             </h2>
             <ul className="mt-3 space-y-2">
               {history.map((b) => (
@@ -144,12 +144,12 @@ function LiveBanList({
                   className="rounded-xl border border-glitch-border/50 px-3 py-2 text-sm"
                 >
                   <span className="text-glitch-text">{b.displayName}</span>
-                  <StatusBadge className="ml-2">{b.status}</StatusBadge>
+                  <StatusBadge className="ml-2">{t(`bans.status.${b.status}`)}</StatusBadge>
                   <p className="text-xs text-glitch-muted">{b.reason}</p>
                 </li>
               ))}
               {history.length === 0 ? (
-                <li className="text-sm text-glitch-muted">No history yet.</li>
+                <li className="text-sm text-glitch-muted">{t("bans.noHistory")}</li>
               ) : null}
             </ul>
           </section>

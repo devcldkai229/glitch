@@ -10,7 +10,7 @@ import {
   cognitoHostedLogoutUrl,
   refreshAccessToken,
   revokeRefreshToken,
-} from "./cognito-token";
+} from "./cognito-token.ts";
 
 describe("cognitoHostedLogoutUrl", () => {
   it("builds logout URL with client_id and logout_uri", () => {

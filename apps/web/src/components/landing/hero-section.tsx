@@ -7,8 +7,10 @@ import { ChevronDown } from "lucide-react";
 import { HeroCubesBackground } from "@/components/landing/hero-cubes-background";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 export function HeroSection() {
+  const t = useT();
   const reduced = useReducedMotion();
 
   return (
@@ -30,7 +32,7 @@ export function HeroSection() {
           transition={{ duration: 0.45 }}
           className="mb-5 font-mono text-xs tracking-[0.18em] text-glitch-muted"
         >
-          GLITCH / A NEW KIND OF COMMUNITY SPACE
+          {t("landing.hero.eyebrow")}
         </motion.p>
 
         <motion.h1
@@ -40,7 +42,7 @@ export function HeroSection() {
           transition={{ duration: 0.5, delay: 0.05 }}
           className="max-w-3xl font-display text-[clamp(2.5rem,6vw,4.75rem)] leading-[1.05] font-semibold tracking-tight text-glitch-text"
         >
-          Make room for your people.
+          {t("landing.hero.title")}
         </motion.h1>
 
         <motion.p
@@ -49,8 +51,7 @@ export function HeroSection() {
           transition={{ duration: 0.5, delay: 0.12 }}
           className="mt-6 max-w-xl text-base leading-relaxed text-glitch-muted sm:text-lg"
         >
-          Build communities around what matters. Keep conversations organized,
-          connect in real time, and give great ideas a place to grow.
+          {t("landing.hero.body")}
         </motion.p>
 
         <motion.div
@@ -63,7 +64,7 @@ export function HeroSection() {
             href="/register"
             className={cn(buttonVariants({ size: "lg" }), "h-11 px-5 text-sm")}
           >
-            Create your space
+            {t("landing.hero.create")}
           </Link>
           <a
             href="#product"
@@ -72,7 +73,7 @@ export function HeroSection() {
               "h-11 px-5 text-sm",
             )}
           >
-            Explore GLITCH
+            {t("landing.hero.explore")}
           </a>
         </motion.div>
 
@@ -82,16 +83,16 @@ export function HeroSection() {
           transition={{ duration: 0.5, delay: 0.28 }}
           className="mt-4 text-sm text-glitch-muted/80"
         >
-          Your next community starts here.
+          {t("landing.hero.tagline")}
         </motion.p>
       </div>
 
       <a
         href="#product"
         className="absolute bottom-8 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1 text-glitch-muted transition-colors hover:text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
-        aria-label="Scroll to product experience"
+        aria-label={t("landing.hero.scrollLabel")}
       >
-        <span className="text-xs tracking-wide">Scroll</span>
+        <span className="text-xs tracking-wide">{t("landing.hero.scroll")}</span>
         <ChevronDown className="size-4 animate-bounce motion-reduce:animate-none" />
       </a>
     </section>

@@ -6,7 +6,7 @@ import { LiveNotificationCenter } from "@/components/notification/live-notificat
 /** Notification Center on the live Notification Service (through the BFF). */
 export default function NotificationsPage() {
   return (
-    <AppShell title="Notifications">
+    <AppShell title="notif.title">
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <LiveNotificationCenter />
       </div>

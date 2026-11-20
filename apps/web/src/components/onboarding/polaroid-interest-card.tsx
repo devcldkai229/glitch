@@ -6,6 +6,7 @@ import { motion } from "motion/react";
 
 import type { OnboardingTopic } from "@/data/onboarding/topics";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 export function PolaroidInterestCard({
   topic,
@@ -16,6 +17,7 @@ export function PolaroidInterestCard({
   selected: boolean;
   compact?: boolean;
 }) {
+  const t = useT();
   return (
     <div
       className={cn(
@@ -77,7 +79,7 @@ export function PolaroidInterestCard({
             compact ? "text-xs" : "text-sm sm:text-[0.95rem]",
           )}
         >
-          {topic.label}
+          {t(`topics.labels.${topic.key}`)}
         </p>
       </div>
 

@@ -46,7 +46,7 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
   const canManage = can("MANAGE_CHANNELS");
 
   return (
-    <nav aria-label="Channels" className="flex flex-col gap-1">
+    <nav aria-label={t("workspace.channels")} className="flex flex-col gap-1">
       {tree.map((group) => {
         const catId = group.category?.id ?? "uncategorized";
         const isCollapsed =

@@ -6,6 +6,7 @@ import { motion, useReducedMotion } from "motion/react";
 
 import { getTopic, type TopicKey } from "@/data/onboarding/topics";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 export function InterestCollection({
   interests,
@@ -14,20 +15,20 @@ export function InterestCollection({
   interests: TopicKey[];
   className?: string;
 }) {
+  const t = useT();
   const reduced = useReducedMotion();
 
   if (interests.length === 0) {
     return (
       <div className={cn("space-y-3", className)}>
         <p className="text-sm text-glitch-muted">
-          No interests selected yet. Shape your GLITCH experience by picking
-          topics that feel like you.
+          {t("profileView.noInterests")}
         </p>
         <Link
           href="/app/profile/interests"
           className="text-sm text-glitch-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
         >
-          Edit interests →
+          {t("profileView.editInterests")}
         </Link>
       </div>
     );
@@ -58,7 +59,7 @@ export function InterestCollection({
                 />
               </div>
               <p className="truncate bg-[#ebe6dc] px-2 py-1.5 text-center text-[11px] font-medium text-[#1a1a1a]">
-                {topic.label}
+                {t(`topics.labels.${topic.key}`)}
               </p>
             </motion.li>
           );
@@ -68,7 +69,7 @@ export function InterestCollection({
         href="/app/profile/interests"
         className="inline-flex text-sm text-glitch-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
       >
-        Edit interests →
+        {t("profileView.editInterests")}
       </Link>
     </div>
   );

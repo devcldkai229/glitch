@@ -55,9 +55,6 @@ export function ProfileCover() {
           strokeWidth="1"
         />
       </svg>
-      <p className="absolute bottom-2 right-3 text-[10px] text-glitch-muted/70">
-        Decorative cover · not saved to your account
-      </p>
     </div>
   );
 }

@@ -9,7 +9,7 @@ import { LivePreferencesPanel } from "@/components/notification/live-preferences
  */
 export default function NotificationSettingsPage() {
   return (
-    <AppShell title="Notification settings">
+    <AppShell title="notif.settings">
       <div className="mx-auto w-full max-w-3xl overflow-y-auto px-4 py-6 sm:px-6">
         <LivePreferencesPanel />
       </div>

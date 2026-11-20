@@ -28,6 +28,7 @@ export function MessageReactions({
   messageId: string;
   reactions: SampleReaction[];
 }) {
+  const t = useT();
   const toggle = useCommunityWorkspaceStore((s) => s.toggleReaction);
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
   const can = useMessagingCan();
@@ -58,7 +59,7 @@ export function MessageReactions({
                 variant="ghost"
                 size="sm"
                 className="h-6 gap-0.5 rounded-full border border-dashed border-glitch-border/70 px-1.5 text-[11px] text-glitch-muted opacity-0 motion-safe:transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-sm:opacity-100"
-                aria-label="Add reaction"
+                aria-label={t("workspace.addReaction")}
               />
             }
           >

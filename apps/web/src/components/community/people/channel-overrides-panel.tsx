@@ -15,6 +15,7 @@ import { applyOverrideBit, overrideStateFor } from "@/lib/community/effective-pe
 import { overrideBitsToPutBody, overrideDtoToView, roleDtoToView } from "@/lib/community/mappers";
 import { PERMISSION_CATALOG, PERMISSION_GROUPS } from "@/lib/community/permission-catalog";
 import { communityQueryKeys } from "@/lib/community/query-keys";
+import { useT } from "@/i18n/provider";
 import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { ListSkeleton } from "@/components/common/states";
@@ -50,6 +51,7 @@ function LiveOverridesPanel({
   accessToken: string | undefined;
   allowed: boolean;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const ensureWorkspace = useCommunityWorkspaceStore((s) => s.ensureBundle);
   const workspace = ensureWorkspace(community.id);
@@ -63,7 +65,7 @@ function LiveOverridesPanel({
   const rolesQ = useQuery({
     queryKey: communityQueryKeys.roles(community.id),
     queryFn: async () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().listRoles(accessToken, community.id);
     },
     enabled: Boolean(accessToken) && allowed,
@@ -72,7 +74,7 @@ function LiveOverridesPanel({
   const membersQ = useQuery({
     queryKey: communityQueryKeys.members(community.id),
     queryFn: async () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().listMembers(accessToken, community.id, {
         limit: 100,
       });
@@ -83,7 +85,7 @@ function LiveOverridesPanel({
   const overridesQ = useQuery({
     queryKey: communityQueryKeys.overrides(channelId),
     queryFn: async () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().listOverrides(accessToken, channelId);
     },
     enabled: Boolean(accessToken) && allowed,
@@ -157,7 +159,7 @@ function LiveOverridesPanel({
       const e = err instanceof IdentityApiError ? err : null;
       // 404 on delete when no row yet is fine
       if (!(e?.status === 404 && allInherit)) {
-        setNotice(e?.message ?? "Override update failed.");
+        setNotice(t("overrides.failed"));
       } else {
         void queryClient.invalidateQueries({
           queryKey: communityQueryKeys.overrides(channelId),
@@ -171,7 +173,7 @@ function LiveOverridesPanel({
   if (!accessToken) {
     return (
       <div className="mx-auto max-w-md px-4 py-16 text-center text-sm text-glitch-muted">
-        Sign in to manage channel overrides.
+        {t("overrides.signIn")}
       </div>
     );
   }
@@ -180,7 +182,7 @@ function LiveOverridesPanel({
     return (
       <div className="mx-auto max-w-md px-4 py-16 text-center">
         <h1 className="font-display text-xl font-semibold text-glitch-text">
-          Channel unavailable
+          {t("overrides.unavailable")}
         </h1>
         <Link
           href={`/app/communities/${community.slug}/overview`}
@@ -189,7 +191,7 @@ function LiveOverridesPanel({
             "mt-4 text-glitch-accent",
           )}
         >
-          Back
+          {t("overrides.back")}
         </Link>
       </div>
     );
@@ -199,9 +201,9 @@ function LiveOverridesPanel({
     return (
       <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
         <h1 className="font-display text-2xl font-semibold text-glitch-text">
-          Channel overrides
+          {t("overrides.title")}
         </h1>
-        <p className="mt-2 text-sm text-glitch-muted">Requires MANAGE_ROLES.</p>
+        <p className="mt-2 text-sm text-glitch-muted">{t("overrides.noAccess")}</p>
       </div>
     );
   }
@@ -215,14 +217,13 @@ function LiveOverridesPanel({
         >
           #{channel.name}
         </Link>{" "}
-        · permissions · live #43–45
+        · {t("overrides.breadcrumb")}
       </p>
       <h1 className="mt-1 font-display text-2xl font-semibold text-glitch-text">
-        Channel overrides
+        {t("overrides.title")}
       </h1>
       <p className="mt-2 text-sm text-glitch-muted">
-        Three-state INHERIT / ALLOW / DENY. Clearing all bits deletes the
-        override row.
+        {t("overrides.subtitle")}
       </p>
 
       {notice ? (
@@ -237,7 +238,7 @@ function LiveOverridesPanel({
         <p className="mt-6 text-sm text-glitch-muted">
           {overridesQ.error instanceof Error
             ? overridesQ.error.message
-            : "Failed to load overrides."}
+            : t("overrides.loadFailed")}
         </p>
       ) : (
         <>
@@ -246,13 +247,13 @@ function LiveOverridesPanel({
               className="h-9 rounded-lg border border-glitch-border bg-glitch-bg px-2 text-sm"
               value={principalType}
               onChange={(e) => {
-                const t = e.target.value as "ROLE" | "MEMBER";
-                setPrincipalType(t);
+                const kind = e.target.value as "ROLE" | "MEMBER";
+                setPrincipalType(kind);
                 setPrincipalId("");
               }}
             >
-              <option value="ROLE">Role</option>
-              <option value="MEMBER">Member</option>
+              <option value="ROLE">{t("overrides.role")}</option>
+              <option value="MEMBER">{t("overrides.member")}</option>
             </select>
             <select
               className="h-9 min-w-[10rem] rounded-lg border border-glitch-border bg-glitch-bg px-2 text-sm"
@@ -280,7 +281,7 @@ function LiveOverridesPanel({
               return (
                 <section key={g.id}>
                   <h2 className="mb-2 text-xs font-medium tracking-wide text-glitch-muted uppercase">
-                    {g.label}
+                    {t(`permissions.groups.${g.id}`)}
                   </h2>
                   <ul className="space-y-2">
                     {bits.map((p) => {
@@ -294,7 +295,7 @@ function LiveOverridesPanel({
                           className="flex flex-wrap items-center gap-2 rounded-lg border border-glitch-border/50 px-3 py-2"
                         >
                           <span className="min-w-0 flex-1 text-sm text-glitch-text">
-                            {p.label}
+                            {t(`permissions.bits.${p.bit}.label`)}
                           </span>
                           <div className="flex gap-1">
                             {STATES.map((st) => (
@@ -316,7 +317,7 @@ function LiveOverridesPanel({
                                   void setBit(p.bit as PermissionBit, st)
                                 }
                               >
-                                {st}
+                                {t(`overrides.state.${st}`)}
                               </button>
                             ))}
                           </div>

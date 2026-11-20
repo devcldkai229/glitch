@@ -7,11 +7,11 @@ import { Inbox } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { CommunityWorld } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
-import { IdentityApiError } from "@/lib/api/errors";
 import { getCommunityClient } from "@/lib/community/community-client";
 import { joinRequestItemToView } from "@/lib/community/mappers";
 import { communityQueryKeys } from "@/lib/community/query-keys";
 import { ListSkeleton } from "@/components/common/states";
+import { useFormat, useT } from "@/i18n/provider";
 
 export function JoinRequestsPanel({ community }: { community: CommunityWorld }) {
   const { accessToken, can } = useLiveCommunityGate();
@@ -33,6 +33,8 @@ function LiveJoinRequests({
   accessToken: string | undefined;
   allowed: boolean;
 }) {
+  const t = useT();
+  const fmt = useFormat();
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -40,7 +42,7 @@ function LiveJoinRequests({
   const q = useQuery({
     queryKey: communityQueryKeys.joinRequests(community.id),
     queryFn: async () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().listJoinRequests(accessToken, community.id, {
         limit: 50,
       });
@@ -60,10 +62,10 @@ function LiveJoinRequests({
       const client = getCommunityClient();
       if (action === "approve") {
         await client.approveJoinRequest(accessToken, community.id, userId);
-        setNotice("Join request approved.");
+        setNotice(t("joinRequests.approved"));
       } else {
         await client.rejectJoinRequest(accessToken, community.id, userId);
-        setNotice("Join request rejected.");
+        setNotice(t("joinRequests.rejected"));
       }
       void queryClient.invalidateQueries({
         queryKey: communityQueryKeys.joinRequests(community.id),
@@ -71,9 +73,8 @@ function LiveJoinRequests({
       void queryClient.invalidateQueries({
         queryKey: communityQueryKeys.members(community.id),
       });
-    } catch (err) {
-      const e = err instanceof IdentityApiError ? err : null;
-      setNotice(e?.message ?? "Action failed.");
+    } catch {
+      setNotice(t("joinRequests.failed"));
     } finally {
       setBusyId(null);
     }
@@ -82,7 +83,7 @@ function LiveJoinRequests({
   if (!accessToken) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-6 text-sm text-glitch-muted">
-        Sign in to manage join requests.
+        {t("joinRequests.signIn")}
       </div>
     );
   }
@@ -90,26 +91,26 @@ function LiveJoinRequests({
   return (
     <div className="mx-auto max-w-2xl px-4 py-6 sm:px-6">
       <h1 className="font-display text-2xl font-semibold text-glitch-text">
-        Join requests
+        {t("joinRequests.title")}
       </h1>
       <p className="mt-2 text-sm text-glitch-muted">
-        Live queue from Community #18–19.
+        {t("joinRequests.subtitle")}
       </p>
 
       {!allowed ? (
-        <p className="mt-6 text-sm text-glitch-muted">Requires MANAGE_MEMBERS.</p>
+        <p className="mt-6 text-sm text-glitch-muted">{t("joinRequests.noAccess")}</p>
       ) : q.isLoading ? (
         <ListSkeleton rows={4} />
       ) : q.isError ? (
         <p className="mt-6 text-sm text-glitch-muted">
-          {q.error instanceof Error ? q.error.message : "Failed to load."}
+          {q.error instanceof Error ? q.error.message : t("joinRequests.loadFailed")}
         </p>
       ) : pending.length === 0 ? (
         <div className="mt-12 flex flex-col items-center text-center">
           <Inbox className="mb-3 size-10 text-glitch-muted/70" aria-hidden />
-          <p className="font-display text-lg text-glitch-text">All clear</p>
+          <p className="font-display text-lg text-glitch-text">{t("joinRequests.allClear")}</p>
           <p className="mt-1 max-w-sm text-sm text-glitch-muted">
-            No pending join requests.
+            {t("joinRequests.empty")}
           </p>
         </div>
       ) : (
@@ -125,7 +126,7 @@ function LiveJoinRequests({
               <div className="min-w-0 flex-1">
                 <p className="font-medium text-glitch-text">{j.displayName}</p>
                 <p className="text-xs text-glitch-muted">
-                  @{j.handle} · {new Date(j.submittedAt).toLocaleString()}
+                  @{j.handle} · {fmt.dateTime(j.submittedAt)}
                 </p>
               </div>
               <div className="flex gap-2">
@@ -135,7 +136,7 @@ function LiveJoinRequests({
                   disabled={busyId === j.id}
                   onClick={() => void resolve(j.id, "approve")}
                 >
-                  Approve
+                  {t("joinRequests.approve")}
                 </Button>
                 <Button
                   type="button"
@@ -145,7 +146,7 @@ function LiveJoinRequests({
                   disabled={busyId === j.id}
                   onClick={() => void resolve(j.id, "reject")}
                 >
-                  Reject
+                  {t("joinRequests.reject")}
                 </Button>
               </div>
             </li>

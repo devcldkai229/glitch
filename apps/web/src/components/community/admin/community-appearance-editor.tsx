@@ -11,6 +11,7 @@ import { workspaceHydrateQueryKey } from "@/hooks/use-workspace-hydrate";
 import { IdentityApiError } from "@/lib/api/errors";
 import { getCommunityClient } from "@/lib/community/community-client";
 import { communityQueryKeys } from "@/lib/community/query-keys";
+import { useT } from "@/i18n/provider";
 
 export function CommunityAppearanceEditor({
   community,
@@ -42,11 +43,12 @@ function LiveAppearance({
   accessToken: string | undefined;
   canManage: boolean;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const headerQ = useQuery({
     queryKey: [...communityQueryKeys.workspace(community.id), "header"],
     queryFn: () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().getHeader(accessToken, community.id);
     },
     enabled: Boolean(accessToken),
@@ -71,14 +73,14 @@ function LiveAppearance({
   if (!accessToken) {
     return (
       <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
-        Sign in to update appearance.
+        {t("appearance.signIn")}
       </div>
     );
   }
   if (headerQ.isLoading || !headerQ.data) {
     return (
       <div className="flex min-h-[30vh] items-center justify-center text-sm text-glitch-muted">
-        Loading…
+        {t("appearance.loading")}
       </div>
     );
   }
@@ -138,7 +140,7 @@ function LiveAppearance({
         bannerKey = await uploadOne(pendingCover, "banner");
       }
       if (iconKey === undefined && bannerKey === undefined) {
-        setNotice("Choose an icon or cover to upload.");
+        setNotice(t("appearance.pickOne"));
         return;
       }
       await getCommunityClient().patchCommunity(accessToken!, community.id, {
@@ -148,7 +150,7 @@ function LiveAppearance({
       });
       setPendingCover(null);
       setPendingIcon(null);
-      setNotice("Appearance saved.");
+      setNotice(t("appearance.saved"));
       void queryClient.invalidateQueries({
         queryKey: workspaceHydrateQueryKey(community.slug),
       });
@@ -160,7 +162,7 @@ function LiveAppearance({
       const e = err instanceof IdentityApiError ? err : null;
       setNotice(
         e?.message ??
-          (err instanceof Error ? err.message : "Upload / save failed."),
+          (err instanceof Error ? err.message : t("appearance.failed")),
       );
     } finally {
       setBusy(false);
@@ -171,15 +173,15 @@ function LiveAppearance({
     <div className="mx-auto max-w-xl space-y-6 px-4 py-6 sm:px-6">
       <div>
         <h1 className="font-display text-2xl font-semibold text-glitch-text">
-          Appearance
+          {t("appearance.title")}
         </h1>
         <p className="mt-1 text-sm text-glitch-muted">
-          Live #5 upload-url then PATCH #4 object keys. Version {header.version}.
+          {t("appearance.subtitle")}
         </p>
       </div>
 
       {!canManage ? (
-        <p className="text-sm text-glitch-muted">Requires MANAGE_COMMUNITY.</p>
+        <p className="text-sm text-glitch-muted">{t("appearance.noAccess")}</p>
       ) : null}
 
       <div className="relative aspect-[2.4/1] overflow-hidden rounded-xl border border-glitch-border">
@@ -193,7 +195,7 @@ function LiveAppearance({
         />
       </div>
       <label className="block space-y-1.5">
-        <span className="text-xs text-glitch-muted">Cover image (banner)</span>
+        <span className="text-xs text-glitch-muted">{t("appearance.cover")}</span>
         <input
           type="file"
           accept="image/*"
@@ -221,7 +223,7 @@ function LiveAppearance({
           )}
         </div>
         <label className="block flex-1 space-y-1.5">
-          <span className="text-xs text-glitch-muted">Icon</span>
+          <span className="text-xs text-glitch-muted">{t("appearance.icon")}</span>
           <input
             type="file"
             accept="image/*"
@@ -238,7 +240,7 @@ function LiveAppearance({
           disabled={readOnly || busy}
           onClick={() => void onSave()}
         >
-          {busy ? "Uploading…" : "Save appearance"}
+          {busy ? t("appearance.uploading") : t("appearance.save")}
         </Button>
       ) : null}
       {notice ? (

@@ -1,6 +1,7 @@
 import { Suspense, type ReactNode } from "react";
 
 import { CommunitySpaceLayoutClient } from "./space-layout-client";
+import { PageSkeleton } from "@/components/common/states";
 
 export default function CommunitySpaceLayout({
   children,
@@ -10,9 +11,7 @@ export default function CommunitySpaceLayout({
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-svh items-center justify-center bg-glitch-bg text-sm text-glitch-muted">
-          Loading workspace…
-        </div>
+        <PageSkeleton />
       }
     >
       <CommunitySpaceLayoutClient>{children}</CommunitySpaceLayoutClient>

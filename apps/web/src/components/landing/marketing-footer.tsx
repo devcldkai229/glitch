@@ -1,8 +1,10 @@
 import Link from "next/link";
+import { getT } from "@/i18n/server";
 
 const year = new Date().getFullYear();
 
-export function MarketingFooter() {
+export async function MarketingFooter() {
+  const t = await getT();
   return (
     <footer className="border-t border-glitch-border bg-glitch-bg">
       <div className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-12 sm:px-6 lg:flex-row lg:items-start lg:justify-between lg:px-8">
@@ -11,41 +13,40 @@ export function MarketingFooter() {
             GLITCH
           </p>
           <p className="mt-2 text-sm leading-relaxed text-glitch-muted">
-            An AI-native, real-time community platform for people who want room
-            to gather and grow.
+            {t("landing.footer.tagline")}
           </p>
         </div>
 
         <div className="flex flex-wrap gap-x-10 gap-y-6 text-sm">
           <div className="flex flex-col gap-2">
             <span className="text-xs tracking-wide text-glitch-muted uppercase">
-              Explore
+              {t("landing.footer.explore")}
             </span>
             <a href="#product" className="text-glitch-text hover:text-glitch-accent">
-              Product
+              {t("landing.nav.product")}
             </a>
             <a href="#discover" className="text-glitch-text hover:text-glitch-accent">
-              Discover
+              {t("landing.nav.discover")}
             </a>
             <a href="#community" className="text-glitch-text hover:text-glitch-accent">
-              Community
+              {t("landing.nav.community")}
             </a>
             <a href="#next" className="text-glitch-text hover:text-glitch-accent">
-              What&apos;s Next
+              {t("landing.nav.next")}
             </a>
           </div>
           <div className="flex flex-col gap-2">
             <span className="text-xs tracking-wide text-glitch-muted uppercase">
-              Account
+              {t("landing.footer.account")}
             </span>
             <Link href="/login" className="text-glitch-text hover:text-glitch-accent">
-              Sign In
+              {t("landing.nav.signIn")}
             </Link>
             <Link
               href="/register"
               className="text-glitch-text hover:text-glitch-accent"
             >
-              Get Started
+              {t("landing.nav.getStarted")}
             </Link>
           </div>
         </div>

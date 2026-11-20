@@ -127,7 +127,7 @@ export function ChannelMessageList({
               >
                 <span className="h-px flex-1 bg-glitch-accent/55" />
                 <span className="text-[11px] font-semibold uppercase tracking-wide text-glitch-accent">
-                  New messages
+                  {t("workspace.newMessages")}
                 </span>
                 <span className="h-px flex-1 bg-glitch-accent/55" />
               </div>
@@ -161,7 +161,7 @@ export function ChannelMessageList({
               }}
             >
               <Bookmark className="size-3.5" aria-hidden />
-              Last read
+              {t("workspace.lastRead")}
             </Button>
           ) : null}
           {showJump ? (
@@ -177,7 +177,7 @@ export function ChannelMessageList({
               }
             >
               <ArrowDown className="size-3.5" aria-hidden />
-              Jump to latest
+              {t("workspace.jumpLatest")}
             </Button>
           ) : null}
         </div>

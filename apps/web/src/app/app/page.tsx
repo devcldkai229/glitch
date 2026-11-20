@@ -2,17 +2,17 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { HomeApp } from "@/app/app/home-app";
+import { getT } from "@/i18n/server";
+import { PageSkeleton } from "@/components/common/states";
 
-export const metadata: Metadata = {
-  title: "Home",
-  description: "Your GLITCH space — conversations, communities, and discovery.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t("meta.home.title"), description: t("meta.home.description") };
+}
 
 function HomeFallback() {
   return (
-    <div className="flex min-h-svh items-center justify-center bg-glitch-bg text-sm text-glitch-muted">
-      Loading your space…
-    </div>
+    <PageSkeleton />
   );
 }
 

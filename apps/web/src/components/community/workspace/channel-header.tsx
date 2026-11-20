@@ -87,7 +87,7 @@ export function ChannelHeader({
               </StatusBadge>
             ) : null}
             {channel.visibility === "PRIVATE" ? (
-              <StatusBadge tone="danger">Private</StatusBadge>
+              <StatusBadge tone="danger">{t("workspace.private")}</StatusBadge>
             ) : null}
             <ConnectionStatusIndicator state={connectionState} />
           </div>

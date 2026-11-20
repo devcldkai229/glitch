@@ -59,7 +59,7 @@ export function ChannelSwitcher({ community }: { community: CommunityWorld }) {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Jump to channel</DialogTitle>
+            <DialogTitle>{t("workspace.jumpToChannel")}</DialogTitle>
           </DialogHeader>
           <Input
             value={q}
@@ -92,7 +92,7 @@ export function ChannelSwitcher({ community }: { community: CommunityWorld }) {
             ))}
             {channels.length === 0 ? (
               <li className="px-2 py-4 text-center text-sm text-glitch-muted">
-                No channels match.
+                {t("workspace.noChannelsMatch")}
               </li>
             ) : null}
           </ul>
