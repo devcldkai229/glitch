@@ -38,6 +38,12 @@ const (
 	// BatchGetSQL (#27): PK probes. Caller rechecks ACL (plan §3.7).
 	BatchGetSQL = `SELECT ` + messageSelectCols + ` FROM messaging.messages WHERE id = ANY($1)`
 
+	// RangeSQL is one keyset page of a channel (Search indexing). Access path:
+	// uq_messages_channel_seq (channel_id, channel_seq), already in seq order.
+	RangeSQL = `SELECT ` + messageSelectCols + ` FROM messaging.messages
+		WHERE channel_id = $1 AND channel_seq > $2 AND ($3::bigint IS NULL OR channel_seq < $3)
+		ORDER BY channel_seq LIMIT $4`
+
 	// contentDeletionTail continues a WITH whose `pick` holds one keyset page of
 	// the author's messages (id, created_at): lock in channel order, tombstone,
 	// purge, events, read cursors. $1 = user, $5 = now, $6 = event ids.
@@ -337,6 +343,16 @@ func (r *InternalRepo) BatchGet(ctx context.Context, ids []uuid.UUID) ([]message
 		return nil, nil
 	}
 	rows, err := r.pool.Query(ctx, BatchGetSQL, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return collectMessages(rows)
+}
+
+// Range implements messagerange.Reader.
+func (r *InternalRepo) Range(ctx context.Context, channelID uuid.UUID, afterSeq int64, beforeSeq *int64, limit int) ([]message.Message, error) {
+	rows, err := r.pool.Query(ctx, RangeSQL, channelID, afterSeq, beforeSeq, limit)
 	if err != nil {
 		return nil, err
 	}
