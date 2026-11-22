@@ -41,11 +41,13 @@
 | `services/realtime` | Go | WS connection/session delivery, presence, typing, fan-out, bounded buffers | R1 |
 | `services/subscription` | Go | Plans, entitlement, quota reservation/meter, simulated billing | R2 |
 | `services/moderation` | Go | Report → case → human/policy action/appeal; AI via optional Python adapter | R2 |
-| `services/search` | Go | Keyword search API, indexing/projection, strict authorized retrieval | R2; semantic R3 |
+| `services/search` | Go → **Python (GL-ADR-029, Proposed)** | Keyword search API, indexing/projection, strict authorized retrieval, RAG Ask (AI-2) | R2; semantic R3 |
+| `services/qa` | Python (GL-ADR-029, Proposed) | Q&A Agent + Knowledge Cards (AI-3) | AI phase 1 |
+| `services/catchup` | Python (GL-ADR-029, Proposed) | Catch-up digest + GLITCH Radio (AI-5) | AI phase 1 |
 | `services/notification` | Go | Notifications, user preferences, attempts/quiet hours | R2 |
 | `services/recommendation` | Go | Discovery eligibility/candidates/ranking API, feedback | R3 |
 | `services/analytics` | Go | Consented event collector, dedup/export | R3 |
-| `services/intelligence` | Python | Moderation inference, RAG, model evaluation/training; start with modular workers | R3 |
+| `services/intelligence` | Python | Moderation inference, model evaluation/training (RAG chuyển sang `services/search` theo GL-ADR-029, Proposed) | R3 |
 | `services/media` | Go | OME grants/admission/stream session state; media plane isolated | R4 |
 | `services/automation` | Go | Rules/workflows/webhooks; own schema under Automation & Notification context | R4 |
 
