@@ -16,6 +16,12 @@ service AuthzService {
   rpc CheckUsers(CheckUsersRequest) returns (CheckUsersResponse);
   // #65: community-level decision (no channel overrides).
   rpc CommunityCheck(CommunityCheckRequest) returns (CommunityCheckResponse);
+  // Every live channel of one community the user holds `need` on
+  // (default VIEW_CHANNEL + READ_HISTORY), plus the community AI consent.
+  // Search ACL pre-filter (GL-ADR-029). Non-members get an empty list.
+  rpc ReadableChannels(ReadableChannelsRequest) returns (ReadableChannelsResponse);
+  // Service-level list of a community's live channels (no user; Search backfill).
+  rpc ListChannels(ListChannelsRequest) returns (ListChannelsResponse);
 }
 
 message CheckRequest {
@@ -83,4 +89,36 @@ message CommunityCheckResponse {
   repeated string missing = 5;
   int64 policy_version = 6;
   int32 ttl_ms = 7;
+}
+
+message ReadableChannelsRequest {
+  string user_id = 1;
+  string community_id = 2;
+  repeated string need = 3;
+}
+
+message ReadableChannelsResponse {
+  // Sorted by id.
+  repeated string channel_ids = 1;
+  int64 policy_version = 2;
+  int32 ttl_ms = 3;
+  // communities.settings.ai (default false).
+  bool ai_enabled = 4;
+  repeated string ai_disabled_channel_ids = 5;
+}
+
+message ListChannelsRequest {
+  string community_id = 1;
+}
+
+message ChannelRef {
+  string id = 1;
+  string state = 2;
+}
+
+message ListChannelsResponse {
+  string community_state = 1;
+  repeated ChannelRef channels = 2;
+  bool ai_enabled = 3;
+  repeated string ai_disabled_channel_ids = 4;
 }

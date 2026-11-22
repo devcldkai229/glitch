@@ -242,11 +242,9 @@ func (r *CommunityRepo) scanHeader(ctx context.Context, sql string, arg any) (po
 	if err != nil {
 		return ports.CommunityHeader{}, err
 	}
-	rules, err := rulesFromSettings(settings)
-	if err != nil {
+	if err := headerSettings(&h, settings); err != nil {
 		return ports.CommunityHeader{}, err
 	}
-	h.Rules = rules
 	return h, nil
 }
 
@@ -331,11 +329,9 @@ func scanHeaderRow(br pgx.BatchResults) (ports.CommunityHeader, error) {
 	if err != nil {
 		return ports.CommunityHeader{}, err
 	}
-	rules, err := rulesFromSettings(settings)
-	if err != nil {
+	if err := headerSettings(&h, settings); err != nil {
 		return ports.CommunityHeader{}, err
 	}
-	h.Rules = rules
 	return h, nil
 }
 
@@ -588,7 +584,7 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 		if in.BannerObjectKey != nil {
 			updates["banner_object_key"] = *in.BannerObjectKey
 		}
-		if in.Rules != nil {
+		if in.Rules != nil || in.AI != nil {
 			var cur struct {
 				Settings []byte `gorm:"column:settings"`
 			}
@@ -601,12 +597,20 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 				}
 				return err
 			}
-			merged, err := mergeSettingsRules(cur.Settings, *in.Rules)
-			if err != nil {
-				return err
+			merged := cur.Settings
+			var err error
+			if in.Rules != nil {
+				if merged, err = mergeSettingsRules(merged, *in.Rules); err != nil {
+					return err
+				}
+				updates["rules_version"] = gorm.Expr("rules_version + 1")
+			}
+			if in.AI != nil {
+				if merged, err = mergeSettingsAI(merged, *in.AI); err != nil {
+					return err
+				}
 			}
 			updates["settings"] = merged
-			updates["rules_version"] = gorm.Expr("rules_version + 1")
 		}
 		res := tx.Table("community.communities").
 			Where("id = ? AND version = ? AND deleted_at IS NULL", in.ID, in.ExpectedVersion).
@@ -668,6 +672,28 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			return err
 		}
 
+		if in.AI != nil {
+			ids := make([]string, 0, len(in.AI.DisabledChannelIDs))
+			for _, id := range in.AI.DisabledChannelIDs {
+				ids = append(ids, id.String())
+			}
+			aiPayload, _ := json.Marshal(map[string]any{
+				"community_id":         in.ID.String(),
+				"enabled":              in.AI.Enabled,
+				"disabled_channel_ids": ids,
+				"version":              row.Version,
+			})
+			if err := tx.Exec(`
+				INSERT INTO community.outbox_events (
+					event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
+					schema_version, occurred_at, created_at, payload, next_attempt_at
+				) VALUES (?, 'community', ?, ?, 'community.ai_settings_changed', 1, ?, ?, ?::jsonb, ?)`,
+				in.AIOutboxID, in.ID, row.Version, in.Now, in.Now, string(aiPayload), in.Now,
+			).Error; err != nil {
+				return err
+			}
+		}
+
 		rules, err := rulesFromSettings(row.Settings)
 		if err != nil {
 			return err
@@ -677,7 +703,7 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			Description: row.Description, IconObjectKey: row.IconObjectKey, BannerObjectKey: row.BannerObjectKey,
 			Visibility: row.Visibility, JoinPolicy: row.JoinPolicy, MemberCount: row.MemberCount,
 			MemberLimit: row.MemberLimit, State: row.State, PolicyVersion: row.PolicyVersion,
-			Rules: rules, RulesVersion: row.RulesVersion,
+			Rules: rules, RulesVersion: row.RulesVersion, AI: aiFromSettings(row.Settings),
 			Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		}
 		return nil
