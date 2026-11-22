@@ -1,0 +1,39 @@
+{
+  "name": "glitch-ai",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "library",
+  "root": "libs/py/glitch_ai",
+  "sourceRoot": "libs/py/glitch_ai/src",
+  "tags": ["type:lib", "lang:py", "scope:ai"],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "libs/py/glitch_ai",
+        "command": "uv run --frozen ruff check . && uv run --frozen ruff format --check ."
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "libs/py/glitch_ai",
+        "command": "uv run --frozen mypy src"
+      }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "libs/py/glitch_ai",
+        "command": "uv run --frozen pytest tests/unit -q"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": ["{workspaceRoot}/dist/py/glitch_ai"],
+      "options": {
+        "cwd": "libs/py/glitch_ai",
+        "command": "uv build --package glitch-ai --out-dir ../../../dist/py/glitch_ai"
+      }
+    }
+  }
+}
