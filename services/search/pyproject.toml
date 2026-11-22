@@ -9,6 +9,7 @@ dependencies = [
   "uvicorn[standard]>=0.32",
   "asyncpg>=0.30",
   "elasticsearch[async]>=8.15,<9",
+  "tzdata>=2024.2",
 ]
 
 [project.scripts]

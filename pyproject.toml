@@ -17,6 +17,7 @@ dev = [
   "types-PyYAML>=6.0",
   "fakeredis[lua]>=2.26",
   "respx>=0.21",
+  "asyncpg-stubs>=0.30",
 ]
 
 [tool.ruff]
@@ -29,6 +30,7 @@ select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "S", "SIM", "RUF", "PL"]
 ignore = [
   "PLR0913", # use-case constructors take ports explicitly
   "PLR2004", # magic numbers in tests and limits
+  "PLR0917", # FastAPI endpoints and dataclass-like constructors take many params
   "PLR0911",
   "PLR0912",
   "PLR0915",
