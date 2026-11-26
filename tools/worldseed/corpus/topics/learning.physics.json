@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "learning.physics",
+  "label_vi": "Vật lý",
+  "label_en": "Physics",
+  "group": "learning",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "âm thanh",
+      "nhiệt",
+      "chuyển động"
+    ],
+    "en": [
+      "sound",
+      "heat",
+      "motion"
+    ]
+  }
+}

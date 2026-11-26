@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "gaming.esports",
+  "label_vi": "Thể thao điện tử",
+  "label_en": "Esports",
+  "group": "gaming",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "xem trận",
+      "đội tuyển",
+      "lịch thi đấu"
+    ],
+    "en": [
+      "matches",
+      "watch parties",
+      "teamwork"
+    ]
+  }
+}

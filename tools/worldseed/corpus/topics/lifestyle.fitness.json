@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "lifestyle.fitness",
+  "label_vi": "Thể hình",
+  "label_en": "Fitness",
+  "group": "lifestyle",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "đi bộ",
+      "gym",
+      "thói quen"
+    ],
+    "en": [
+      "walking",
+      "routines",
+      "gym"
+    ]
+  }
+}

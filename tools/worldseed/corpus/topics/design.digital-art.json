@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "design.digital-art",
+  "label_vi": "Nghệ thuật số",
+  "label_en": "Digital Art",
+  "group": "design",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "sketch",
+      "nét vẽ",
+      "cảm hứng"
+    ],
+    "en": [
+      "sketching",
+      "commissions",
+      "practice"
+    ]
+  }
+}

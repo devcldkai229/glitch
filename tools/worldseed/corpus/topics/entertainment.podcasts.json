@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "entertainment.podcasts",
+  "label_vi": "Podcast",
+  "label_en": "Podcasts",
+  "group": "entertainment",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "podcast",
+      "kể chuyện",
+      "đi làm"
+    ],
+    "en": [
+      "podcasts",
+      "interviews",
+      "commute"
+    ]
+  }
+}

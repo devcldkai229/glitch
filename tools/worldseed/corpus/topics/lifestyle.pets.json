@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "lifestyle.pets",
+  "label_vi": "Thú cưng & động vật",
+  "label_en": "Pets & Animals",
+  "group": "lifestyle",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "thú cưng",
+      "chăm sóc",
+      "chuyện vui"
+    ],
+    "en": [
+      "pets",
+      "care",
+      "adoption"
+    ]
+  }
+}

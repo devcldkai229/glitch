@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "lifestyle.travel",
+  "label_vi": "Du lịch",
+  "label_en": "Travel",
+  "group": "lifestyle",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "du lịch",
+      "lịch trình",
+      "phương tiện"
+    ],
+    "en": [
+      "weekends",
+      "local travel",
+      "trains"
+    ]
+  }
+}

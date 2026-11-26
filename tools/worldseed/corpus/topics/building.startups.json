@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "building.startups",
+  "label_vi": "Khởi nghiệp",
+  "label_en": "Startups",
+  "group": "building",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "khởi nghiệp",
+      "khách hàng",
+      "thử nghiệm"
+    ],
+    "en": [
+      "founders",
+      "experiments",
+      "customers"
+    ]
+  }
+}

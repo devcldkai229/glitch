@@ -1,0 +1,939 @@
+{
+  "source": "GLITCH_CONTEXT_SINGLE_FILE.md proposed onboarding taxonomy, 2026-10-26",
+  "status": "not a verified deployed catalog",
+  "topics": [
+    {
+      "topic_key_proposed": "tech",
+      "label_vi": "Công nghệ",
+      "label_en": "Technology",
+      "group": "tech",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "đồ điện tử",
+          "quyền sửa chữa",
+          "thiết bị cũ"
+        ],
+        "en": [
+          "bought tech",
+          "repair culture",
+          "digital life"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "tech.ai",
+      "label_vi": "Trí tuệ nhân tạo",
+      "label_en": "Artificial Intelligence",
+      "group": "tech",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "AI trong đời sống",
+          "quyền riêng tư",
+          "công việc"
+        ],
+        "en": [
+          "AI tools",
+          "trust",
+          "everyday work"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "tech.programming",
+      "label_vi": "Lập trình",
+      "label_en": "Programming",
+      "group": "tech",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "bug",
+          "nghề lập trình",
+          "học code"
+        ],
+        "en": [
+          "debugging",
+          "jobs",
+          "side projects"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "tech.cybersecurity",
+      "label_vi": "An ninh mạng",
+      "label_en": "Cybersecurity",
+      "group": "tech",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "phishing",
+          "mật khẩu",
+          "an toàn tài khoản"
+        ],
+        "en": [
+          "account safety",
+          "privacy",
+          "scams"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "tech.robotics",
+      "label_vi": "Robot",
+      "label_en": "Robotics",
+      "group": "tech",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "lắp ráp",
+          "pin",
+          "cơ khí",
+          "robot"
+        ],
+        "en": [
+          "workshop",
+          "parts",
+          "prototypes"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "tech.cloud-devops",
+      "label_vi": "Cloud & DevOps",
+      "label_en": "Cloud & DevOps",
+      "group": "tech",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "sự cố",
+          "cloud bill",
+          "công việc"
+        ],
+        "en": [
+          "deployments",
+          "incidents",
+          "cloud costs"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "tech.opensource",
+      "label_vi": "Mã nguồn mở",
+      "label_en": "Open Source",
+      "group": "tech",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "maintainer",
+          "đóng góp",
+          "tài liệu"
+        ],
+        "en": [
+          "maintainers",
+          "docs",
+          "collaboration"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "tech.gadgets",
+      "label_vi": "Thiết bị công nghệ",
+      "label_en": "Gadgets",
+      "group": "tech",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "tai nghe",
+          "chuột",
+          "bàn phím",
+          "pin"
+        ],
+        "en": [
+          "headphones",
+          "keyboards",
+          "repairs"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "gaming",
+      "label_vi": "Trò chơi",
+      "label_en": "Gaming",
+      "group": "gaming",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "game co-op",
+          "bạn bè",
+          "backlog"
+        ],
+        "en": [
+          "co-op",
+          "friends",
+          "backlog"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "gaming.pc",
+      "label_vi": "Game PC",
+      "label_en": "PC Gaming",
+      "group": "gaming",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "FPS",
+          "cài đặt",
+          "cấu hình"
+        ],
+        "en": [
+          "performance",
+          "older rigs",
+          "co-op"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "gaming.console",
+      "label_vi": "Game console",
+      "label_en": "Console Gaming",
+      "group": "gaming",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "console",
+          "chơi chung",
+          "tay cầm"
+        ],
+        "en": [
+          "couch games",
+          "controllers",
+          "saves"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "gaming.indie",
+      "label_vi": "Game indie",
+      "label_en": "Indie Games",
+      "group": "gaming",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "game indie",
+          "nhạc nền",
+          "khám phá"
+        ],
+        "en": [
+          "indie games",
+          "soundtracks",
+          "stories"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "gaming.esports",
+      "label_vi": "Thể thao điện tử",
+      "label_en": "Esports",
+      "group": "gaming",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "xem trận",
+          "đội tuyển",
+          "lịch thi đấu"
+        ],
+        "en": [
+          "matches",
+          "watch parties",
+          "teamwork"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "gaming.gamedev",
+      "label_vi": "Phát triển game",
+      "label_en": "Game Development",
+      "group": "gaming",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "game jam",
+          "art",
+          "playtest"
+        ],
+        "en": [
+          "prototypes",
+          "playtests",
+          "game jams"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "gaming.rpg",
+      "label_vi": "RPG & giả tưởng",
+      "label_en": "RPG & Fantasy",
+      "group": "gaming",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "nhập vai",
+          "lore",
+          "tabletop"
+        ],
+        "en": [
+          "lore",
+          "tabletop",
+          "fantasy books"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "design.uiux",
+      "label_vi": "Thiết kế UI/UX",
+      "label_en": "UI/UX Design",
+      "group": "design",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "thiết kế dễ dùng",
+          "nghiên cứu",
+          "feedback"
+        ],
+        "en": [
+          "usability",
+          "accessibility",
+          "design feedback"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "design.graphic",
+      "label_vi": "Thiết kế đồ hoạ",
+      "label_en": "Graphic Design",
+      "group": "design",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "poster",
+          "chữ",
+          "khách hàng"
+        ],
+        "en": [
+          "posters",
+          "type",
+          "freelance"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "design.digital-art",
+      "label_vi": "Nghệ thuật số",
+      "label_en": "Digital Art",
+      "group": "design",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "sketch",
+          "nét vẽ",
+          "cảm hứng"
+        ],
+        "en": [
+          "sketching",
+          "commissions",
+          "practice"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "design.photography",
+      "label_vi": "Nhiếp ảnh",
+      "label_en": "Photography",
+      "group": "design",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "ánh sáng",
+          "ảnh đường phố",
+          "máy ảnh"
+        ],
+        "en": [
+          "street photography",
+          "light",
+          "editing"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "design.3d",
+      "label_vi": "Nghệ thuật 3D",
+      "label_en": "3D Art",
+      "group": "design",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "modeling",
+          "texture",
+          "render"
+        ],
+        "en": [
+          "rendering",
+          "textures",
+          "sculpting"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "design.animation",
+      "label_vi": "Hoạt hình",
+      "label_en": "Animation",
+      "group": "design",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "storyboard",
+          "chuyển động",
+          "timing"
+        ],
+        "en": [
+          "storyboards",
+          "timing",
+          "character animation"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "design.architecture",
+      "label_vi": "Kiến trúc",
+      "label_en": "Architecture",
+      "group": "design",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "không gian công cộng",
+          "nhà ở",
+          "kiến trúc"
+        ],
+        "en": [
+          "housing",
+          "public space",
+          "streets"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "entertainment.music",
+      "label_vi": "Âm nhạc",
+      "label_en": "Music",
+      "group": "entertainment",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "playlist",
+          "concert",
+          "nhạc cũ"
+        ],
+        "en": [
+          "playlists",
+          "records",
+          "gigs"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "entertainment.movies",
+      "label_vi": "Phim ảnh",
+      "label_en": "Movies",
+      "group": "entertainment",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "phim",
+          "nhạc phim",
+          "điện ảnh"
+        ],
+        "en": [
+          "films",
+          "cinema",
+          "soundtracks"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "entertainment.anime",
+      "label_vi": "Anime & manga",
+      "label_en": "Anime & Manga",
+      "group": "entertainment",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "manga",
+          "anime",
+          "fan art"
+        ],
+        "en": [
+          "manga",
+          "adaptations",
+          "fan art"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "entertainment.tv",
+      "label_vi": "Phim truyền hình",
+      "label_en": "TV Series",
+      "group": "entertainment",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "series",
+          "xem chung",
+          "gia đình"
+        ],
+        "en": [
+          "tv series",
+          "watch nights",
+          "endings"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "entertainment.kpop",
+      "label_vi": "K-Pop",
+      "label_en": "K-Pop",
+      "group": "entertainment",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "album",
+          "comeback",
+          "concert"
+        ],
+        "en": [
+          "albums",
+          "fandom",
+          "concert plans"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "entertainment.books",
+      "label_vi": "Sách & văn học",
+      "label_en": "Books & Literature",
+      "group": "entertainment",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "sách",
+          "thư viện",
+          "đọc chung"
+        ],
+        "en": [
+          "reading habits",
+          "book clubs",
+          "libraries"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "entertainment.podcasts",
+      "label_vi": "Podcast",
+      "label_en": "Podcasts",
+      "group": "entertainment",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "podcast",
+          "kể chuyện",
+          "đi làm"
+        ],
+        "en": [
+          "podcasts",
+          "interviews",
+          "commute"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "learning.science",
+      "label_vi": "Khoa học",
+      "label_en": "Science",
+      "group": "learning",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "thí nghiệm",
+          "tin khoa học",
+          "đời sống"
+        ],
+        "en": [
+          "science news",
+          "experiments",
+          "curiosity"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "learning.astronomy",
+      "label_vi": "Vũ trụ & thiên văn",
+      "label_en": "Space & Astronomy",
+      "group": "learning",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "bầu trời",
+          "kính thiên văn",
+          "ánh sáng"
+        ],
+        "en": [
+          "stargazing",
+          "telescopes",
+          "weather"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "learning.mathematics",
+      "label_vi": "Toán học",
+      "label_en": "Mathematics",
+      "group": "learning",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "bài toán",
+          "học tập",
+          "xác suất"
+        ],
+        "en": [
+          "puzzles",
+          "probability",
+          "learning"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "learning.physics",
+      "label_vi": "Vật lý",
+      "label_en": "Physics",
+      "group": "learning",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "âm thanh",
+          "nhiệt",
+          "chuyển động"
+        ],
+        "en": [
+          "sound",
+          "heat",
+          "motion"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "learning.history",
+      "label_vi": "Lịch sử",
+      "label_en": "History",
+      "group": "learning",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "ký ức",
+          "lịch sử địa phương",
+          "tư liệu"
+        ],
+        "en": [
+          "archives",
+          "local history",
+          "family stories"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "learning.languages",
+      "label_vi": "Ngoại ngữ",
+      "label_en": "Languages",
+      "group": "learning",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "học ngoại ngữ",
+          "giao tiếp",
+          "lỗi vui"
+        ],
+        "en": [
+          "language exchange",
+          "vocabulary",
+          "confidence"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "learning.education",
+      "label_vi": "Giáo dục",
+      "label_en": "Education",
+      "group": "learning",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "học tập",
+          "dạy học",
+          "thi cử"
+        ],
+        "en": [
+          "study",
+          "teaching",
+          "exams"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "lifestyle.travel",
+      "label_vi": "Du lịch",
+      "label_en": "Travel",
+      "group": "lifestyle",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "du lịch",
+          "lịch trình",
+          "phương tiện"
+        ],
+        "en": [
+          "weekends",
+          "local travel",
+          "trains"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "lifestyle.food",
+      "label_vi": "Ẩm thực & nấu ăn",
+      "label_en": "Food & Cooking",
+      "group": "lifestyle",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "món nhà",
+          "nấu ăn",
+          "chợ"
+        ],
+        "en": [
+          "home cooking",
+          "leftovers",
+          "markets"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "lifestyle.fashion",
+      "label_vi": "Thời trang",
+      "label_en": "Fashion",
+      "group": "lifestyle",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "phối đồ",
+          "sửa đồ",
+          "mua sắm"
+        ],
+        "en": [
+          "repair",
+          "outfits",
+          "secondhand"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "lifestyle.sports",
+      "label_vi": "Thể thao",
+      "label_en": "Sports",
+      "group": "lifestyle",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "bóng đá",
+          "chơi thể thao",
+          "cổ vũ"
+        ],
+        "en": [
+          "local sports",
+          "matches",
+          "fans"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "lifestyle.fitness",
+      "label_vi": "Thể hình",
+      "label_en": "Fitness",
+      "group": "lifestyle",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "đi bộ",
+          "gym",
+          "thói quen"
+        ],
+        "en": [
+          "walking",
+          "routines",
+          "gym"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "lifestyle.pets",
+      "label_vi": "Thú cưng & động vật",
+      "label_en": "Pets & Animals",
+      "group": "lifestyle",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "thú cưng",
+          "chăm sóc",
+          "chuyện vui"
+        ],
+        "en": [
+          "pets",
+          "care",
+          "adoption"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "lifestyle.outdoors",
+      "label_vi": "Thiên nhiên & dã ngoại",
+      "label_en": "Nature & Outdoors",
+      "group": "lifestyle",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "trekking",
+          "công viên",
+          "thiên nhiên"
+        ],
+        "en": [
+          "hiking",
+          "parks",
+          "camping"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "building.startups",
+      "label_vi": "Khởi nghiệp",
+      "label_en": "Startups",
+      "group": "building",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "khởi nghiệp",
+          "khách hàng",
+          "thử nghiệm"
+        ],
+        "en": [
+          "founders",
+          "experiments",
+          "customers"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "building.entrepreneurship",
+      "label_vi": "Kinh doanh",
+      "label_en": "Entrepreneurship",
+      "group": "building",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "bán hàng",
+          "cửa hàng",
+          "chi phí"
+        ],
+        "en": [
+          "shops",
+          "cash flow",
+          "customers"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "building.content",
+      "label_vi": "Sáng tạo nội dung",
+      "label_en": "Content Creation",
+      "group": "building",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "video",
+          "âm thanh",
+          "ý tưởng"
+        ],
+        "en": [
+          "video",
+          "audio",
+          "creative routines"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "building.products",
+      "label_vi": "Xây dựng sản phẩm",
+      "label_en": "Product Building",
+      "group": "building",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "prototype",
+          "feedback",
+          "ưu tiên"
+        ],
+        "en": [
+          "prototypes",
+          "users",
+          "priorities"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "building.marketing",
+      "label_vi": "Marketing",
+      "label_en": "Marketing",
+      "group": "building",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "copy",
+          "khách hàng",
+          "chiến dịch"
+        ],
+        "en": [
+          "copy",
+          "audience",
+          "campaigns"
+        ]
+      }
+    },
+    {
+      "topic_key_proposed": "building.finance",
+      "label_vi": "Tài chính cá nhân",
+      "label_en": "Personal Finance",
+      "group": "building",
+      "mapping_status": "PENDING_REPO_AUDIT",
+      "subtopics": {
+        "vi": [
+          "chi tiêu",
+          "tiết kiệm",
+          "ngân sách"
+        ],
+        "en": [
+          "budgeting",
+          "household expenses",
+          "savings"
+        ]
+      }
+    }
+  ]
+}
