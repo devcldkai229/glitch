@@ -70,6 +70,9 @@ if (`$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
 
   if ($p.ExitCode -ne 0) {
     Write-Host "[fail] $($svc.Name) migrate exit $($p.ExitCode)" -ForegroundColor Red
+    if ($isPy) {
+      Write-Host "       hint: run 'pnpm services:db-ensure' first (adds the $($svc.Name) schema and roles to an existing database)" -ForegroundColor DarkYellow
+    }
     $failed++
   } else {
     Write-Host "[ok]   $($svc.Name)" -ForegroundColor Green

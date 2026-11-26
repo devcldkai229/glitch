@@ -1,24 +1,32 @@
 -- Idempotent: adds the `search` schema and roles to an EXISTING local
--- database (init/ scripts only run on a fresh volume). Creates only; never
--- drops or alters other schemas. Run by tools/db-ensure.ps1.
--- Local-only password, same as init/01_schemas_and_roles.sql.
+-- database (init/ scripts only run on a fresh volume). Creates and grants
+-- only; never drops or alters other schemas. Run by tools/db-ensure.ps1,
+-- which passes the local role password (the one every <svc>_app/_migrate
+-- role uses, taken from Identity's DATABASE_URL) as psql variable rolepw.
 
 \set ON_ERROR_STOP on
 
 CREATE SCHEMA IF NOT EXISTS search;
 
 DO $$
-DECLARE
-  local_pw text := 'glitch_local_dev';
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'search_migrate') THEN
-    EXECUTE format('CREATE ROLE search_migrate LOGIN PASSWORD %L', local_pw);
+    CREATE ROLE search_migrate LOGIN;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'search_app') THEN
-    EXECUTE format('CREATE ROLE search_app LOGIN PASSWORD %L', local_pw);
+    CREATE ROLE search_app LOGIN;
   END IF;
 END
 $$;
+
+\if :{?rolepw}
+ALTER ROLE search_migrate PASSWORD :'rolepw';
+ALTER ROLE search_app PASSWORD :'rolepw';
+\else
+-- Same default as init/01_schemas_and_roles.sql.
+ALTER ROLE search_migrate PASSWORD 'glitch_local_dev';
+ALTER ROLE search_app PASSWORD 'glitch_local_dev';
+\endif
 
 GRANT CREATE ON DATABASE glitch TO search_migrate;
 GRANT USAGE, CREATE ON SCHEMA search TO search_migrate;
