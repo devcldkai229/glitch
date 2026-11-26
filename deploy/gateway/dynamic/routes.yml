@@ -56,6 +56,12 @@ http:
       priority: 100
     # Internal service-to-service routes: blocked at the edge (callers use the
     # service port directly, e.g. COMMUNITY_INTERNAL_URL=http://127.0.0.1:8082).
+    search-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/search/internal`)
+      entryPoints: [web]
+      service: search
+      middlewares: [glitch-deny-edge]
+      priority: 200
     messaging-internal-block:
       rule: Host(`api.localhost`) && PathPrefix(`/messaging/internal`)
       entryPoints: [web]
@@ -96,6 +102,12 @@ http:
       entryPoints: [web]
       service: subscription
       middlewares: [subscription-public]
+      priority: 100
+    search-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/search/health`)
+      entryPoints: [web]
+      service: search
+      middlewares: [search-public]
       priority: 100
     messaging-health:
       rule: Host(`api.localhost`) && PathPrefix(`/messaging/health`)
@@ -143,6 +155,13 @@ http:
       service: community
       middlewares: [community-protected]
       priority: 10
+    # Search & Ask (AI-2, GL-ADR-029). /v1/ask streams SSE.
+    search-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/search`)
+      entryPoints: [web]
+      service: search
+      middlewares: [search-protected]
+      priority: 10
     messaging-api:
       rule: Host(`api.localhost`) && PathPrefix(`/messaging`)
       entryPoints: [web]
@@ -188,6 +207,13 @@ http:
       loadBalancer:
         servers:
           - url: http://host.docker.internal:8083
+    search:
+      loadBalancer:
+        # SSE answers: flush every chunk as it arrives.
+        responseForwarding:
+          flushInterval: -1
+        servers:
+          - url: http://host.docker.internal:8090
     realtime:
       loadBalancer:
         servers:
