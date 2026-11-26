@@ -41,6 +41,8 @@ type ProfileStore = {
   unblockUser: (userId: string) => Promise<void>;
   /** Persist identity + avatar to Identity. Visibility is not accepted by PATCH /me yet. */
   commitIdentity: () => Promise<void>;
+  /** Fields already saved on the account elsewhere (e.g. language picker): update baseline and draft. */
+  applySavedIdentity: (patch: Partial<ProfileIdentity>) => void;
   commitInterests: () => Promise<void>;
   commitPreferences: () => Promise<void>;
   discardDraft: () => void;
@@ -182,6 +184,11 @@ export const useProfileStore = create<ProfileStore>((set, get) => {
       }
     },
 
+    applySavedIdentity: (patch) =>
+      set((s) => ({
+        baseline: { ...s.baseline, identity: { ...s.baseline.identity, ...patch } },
+        draft: { ...s.draft, identity: { ...s.draft.identity, ...patch } },
+      })),
     commitIdentity: async () => {
       const { draft } = get();
       set({ saving: true });

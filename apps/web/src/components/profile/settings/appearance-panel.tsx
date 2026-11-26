@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { LOCALE_LABELS, LOCALES, type Locale } from "@/i18n/config";
 import { useLocale, useSetLocale, useT } from "@/i18n/provider";
 import { cn } from "@/lib/utils";
+import { useProfileStore } from "@/stores/profile-store";
 
 const THEMES = [
   { value: "dark", icon: Moon, label: "settings.appearance.themeDark" },
@@ -28,6 +29,8 @@ export function AppearancePanel() {
   async function pick(next: Locale) {
     if (next === locale || pending) return;
     const ok = await setLocale(next);
+    // Keep the profile editor in step with the account (one language setting).
+    if (ok) useProfileStore.getState().applySavedIdentity({ locale: next });
     if (ok) toast.success(t("settings.appearance.languageSaved"));
     else toast.error(t("settings.appearance.languageFailed"));
   }
