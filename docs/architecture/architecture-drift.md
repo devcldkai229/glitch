@@ -51,6 +51,8 @@
 | DRIFT-20 | Object storage is LocalStack S3 (GL-ADR-022/024) | `.cursor/skills/glitch-database-design/SKILL.md` and GLITCH_01/03 mention MinIO |
 | DRIFT-21 | Word baselines GLITCH_01..04 still mention Keycloak, ECS, `glitch-core`, MinIO | Historical; superseded by GL-ADR-001/005/019/022. Never use them as implementation truth |
 | DRIFT-22 | README "Contributing" refers to a PR template | No `.github/pull_request_template.md` exists |
+| DRIFT-24 | Search covers messages from the moment the indexer runs; older content needs `pnpm search:backfill <communityId>` (no automatic full backfill of every community). `message.edited` events emitted before 2026-11-22 lack `community_id` and are skipped by the indexer | search §3 assumes continuous indexing | Existing local data is not searchable until backfilled | Run the backfill per community after deploying Search |
+| DRIFT-25 | Search ACL follows Community `READ_HISTORY` at query time; GL-ADR-P01 (history visibility from join time) is still Open | ai-search-ask-service §6 | If P01 decides "from join", Community must expose it and Search needs no change beyond the bits | Owner decides P01 |
 | DRIFT-23 | ~~Mixed-language UI~~ → **RESOLVED (2026-11-20):** every live screen, page title and validation message renders from `src/i18n` (en/vi, parity checked by `messages.test.ts`); the web runs on live services only (no fixture mode) | — | — | Keep new copy in the dictionaries (landing demo content included) |
 
 ## 6. Sensitive identifiers in committed docs

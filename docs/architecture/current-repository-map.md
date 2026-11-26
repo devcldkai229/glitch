@@ -13,8 +13,11 @@
 apps/web/              Next.js UI + BFF                      Nx project: web
 services/<name>/       Go deployables, one go.mod each       Nx projects: identity, community, messaging,
                                                              realtime, notification, subscription, gateway-auth
-contracts/             Hand-written contracts (auth-login.md only; no OpenAPI/AsyncAPI yet)
-deploy/docker/         Compose: postgres, redis, localstack, traefik (+ Go APIs under --profile apps)
+services/search/       Python AI service (uv)                Nx project: search (GL-ADR-029)
+libs/py/glitch_ai/     Shared Python AI library (no state)   Nx project: glitch-ai
+pyproject.toml uv.lock uv workspace root for the Python projects
+contracts/             Hand-written contracts (auth-login.md, search-api.md, events-search.md) + proto/ (gRPC)
+deploy/docker/         Compose: postgres, redis, localstack, traefik (+ elasticsearch under --profile ai, Go APIs under --profile apps)
 deploy/gateway/        Traefik static + file-provider routes/middlewares
 infra/terraform/       live/dev (REAL AWS) · live/local (LocalStack) · modules/{cognito,messaging,storage}
 tools/                 CI helpers (Node) + PowerShell host runners for the Go services
@@ -24,7 +27,7 @@ docs/                  ADRs, architecture, database, requirements, security, Wor
 .claude/               Claude Code harness (rules, skills, agents, hooks)
 ```
 
-Not present: `platform/kubernetes/`, Helm charts, any Python service, any `packages/` shared library. The pnpm workspace contains only `apps/web` ([pnpm-workspace.yaml](../../pnpm-workspace.yaml)); Go services are Nx projects through their own `project.json`.
+Not present: `platform/kubernetes/`, Helm charts, any `packages/` shared JS library. Python lives in a uv workspace (`pyproject.toml`: `libs/py/glitch_ai`, `services/search`). The pnpm workspace contains only `apps/web` ([pnpm-workspace.yaml](../../pnpm-workspace.yaml)); Go services are Nx projects through their own `project.json`.
 
 ## 2. Status by component
 
@@ -46,7 +49,9 @@ Not present: `platform/kubernetes/`, Helm charts, any Python service, any `packa
 | SNS/SQS/S3 on LocalStack | IMPLEMENTED (local) | Topic + per-service queues with DLQs and `event_type` filter policies (`deploy/docker/localstack/init/01_bootstrap.sh`); relays publish to SNS; Notification, Identity, Messaging, Community and Subscription consume SQS; S3 for avatars, community assets and message attachments |
 | Real AWS Cognito | IMPLEMENTED in `live/dev` (applied by the owner) | [modules/cognito](../../infra/terraform/modules/cognito/main.tf); state lives outside the repo |
 | Redis | IMPLEMENTED (local) | Compose Redis for Realtime pub/sub (`rt:ch/user/comm:*`), WS tickets, presence `pres:u:*`, typing, slowmode/rate limits; a 6-node Redis Cluster backs the read-through cache (`platform/cachex`) |
-| Elasticsearch / ELK, Python intelligence, OME media, Moderation, Search, Recommendation | PLANNED | docs only |
+| `libs/py/glitch_ai` | IMPLEMENTED (phase A) — capability ports (chat, embedding, speech), Ollama + Fake adapters, `ProviderRegistry` by task profile (timeout, retry before first token, circuit breaker, per-provider concurrency gate, fallback), evidence packing, citation validation, Redis budget + rate limit, Cognito verifier, Community/Identity gRPC + Messaging clients, SQS consumer. Bedrock/Meta/Piper adapters PLANNED | [ai-platform-foundation.md](ai/ai-platform-foundation.md); 33 unit tests |
+| `services/search` (:8090) | IMPLEMENTED (phase A, AI-2) — `GET /v1/search` (BM25, ACL via Community `ReadableChannels`, hydrated from Messaging), `POST /v1/ask` (SSE, hybrid BM25 + kNN, two ACL layers, citations, abstain without a model call, fallbacks, caches, budget, audit), cancel/feedback, `POST /internal/v1/retrieve`, `search-indexer` (SQS `glitch-local-search`), `search-chunker` (conversation windows → `int8_hnsw` vectors, consent-gated), `search-cli` (es-init, backfill, chunk-once). Models via native Ollama (`qwen2.5:7b-instruct`, `bge-m3`) | 1 migration (schema `search`); Elasticsearch 8 + ICU (Compose profile `ai`); 34 unit + 8 integration tests (Postgres 17 + Elasticsearch 8 testcontainers); web panel + community AI settings. Eval set and 1M-message benchmark NOT RUN |
+| ELK logging, QA (AI-3), Catch-up (AI-5), OME media, Moderation, Recommendation | PLANNED | docs only ([ai/](ai/)) |
 | Kubernetes / Helm / Gateway API | PLANNED | no `platform/` tree |
 
 ## 3. Request and auth flow (as implemented)
@@ -87,6 +92,7 @@ One PostgreSQL instance locally; one schema + `<svc>_migrate` / `<svc>_app` role
 | `subscription` | services/subscription | plans, plan_versions, plan_entitlements, subscriptions, subscription_transitions, entitlement_snapshots, usage_periods, usage_reservations, usage_events, invoices, invoice_lines, payment_simulator_events, outbox_events, consumer_inbox |
 | `notification` | services/notification | notification_preferences, notifications, notification_deliveries, outbox_events, consumer_inbox |
 | `realtime` | (schema created by init SQL; no migrations) | — |
+| `search` | services/search (Python, goose via `tools/migrate-all.ps1`) | search_projection_ledger, chunk_dirty_channels, knowledge_chunks, search_index_definitions, rag_query_audit, rag_answer_citations, rag_feedback, processed_events. Projections in Elasticsearch: `glitch-messages*`, `glitch-chunks*` |
 
 Persistence pattern (GL-ADR-020), visible in [identity postgres/db.go](../../services/identity/internal/adapters/outbound/postgres/db.go): one `pgxpool` shared with GORM via `stdlib.OpenDBFromPool`; `SkipDefaultTransaction`, `PrepareStmt`; **no AutoMigrate**. goose migrations are embedded (`migrations/embed.go`) and run by `cmd/migrate` with the version table `<schema>.goose_db_version`. Enums are `text + CHECK`. IDs are UUIDv7 generated in Go.
 
@@ -173,7 +179,9 @@ Identity's application packages import `adapters/outbound/postgres` for `ErrNotF
 |---|---|
 | Install | `pnpm install` (pnpm 10.20.0, Node 22 in CI) |
 | One Go target | `pnpm exec nx run <svc>:lint\|vet\|test-unit\|test-integration\|build` (gateway-auth has no `test-integration`) |
-| Web | `pnpm exec nx run web:lint\|typecheck\|build` |
+| Web | `pnpm exec nx run web:lint\|typecheck\|test-unit\|build` |
+| Python | `uv sync`, then `pnpm exec nx run glitch-ai:lint\|typecheck\|test-unit` and `search:lint\|typecheck\|test-unit\|test-integration\|build` |
+| Search local | `pnpm services:db-ensure` (schema on an existing volume), `docker compose --profile ai up -d elasticsearch`, `pnpm search:es-init`, `pnpm search:backfill <communityId>`; Ollama runs natively (`ollama pull qwen2.5:7b-instruct`, `ollama pull bge-m3`) |
 | Web unit tests (not in Nx/CI) | `cd apps/web && node --test --experimental-strip-types src/lib/<path>.test.ts` |
 | Affected | `pnpm exec nx show projects --affected --base=main --head=HEAD`; `pnpm run affected:ci` |
 | Local infra | `cd deploy/docker && docker compose up -d` |
@@ -184,4 +192,4 @@ Toolchains pinned: Go `1.25` per `go.mod`, Next 16.4.2, React 19.3, Nx 21.2.3, T
 
 ## 8. CI ([ci.yml](../../.github/workflows/ci.yml))
 
-`affected` (Nx) → `web` (lint, typecheck, build) and `go-services` matrix (lint=gofmt, vet, test-unit, test-integration, build) → `terraform-static` (fmt, validate, grep assertions that `live/dev` has no LocalStack settings and `live/local` has no Cognito). No credentials, no plan/apply, no deploy job, no secret scanning, web `*.test.ts` not executed.
+`affected` (Nx) → `web` (lint, typecheck, test-unit, build), `python-services` matrix (ruff, mypy, pytest unit + integration with testcontainers, build; uv pinned) and `go-services` matrix (lint=gofmt, vet, test-unit, test-integration, build) → `terraform-static` (fmt, validate, grep assertions that `live/dev` has no LocalStack settings and `live/local` has no Cognito). No credentials, no plan/apply, no deploy job, no secret scanning, web `*.test.ts` not executed.
