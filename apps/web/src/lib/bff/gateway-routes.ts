@@ -12,7 +12,7 @@
  * Leaf module (no imports) so node --test runs it directly.
  */
 
-export type GatewayService = "identity" | "community" | "subscription" | "notification";
+export type GatewayService = "identity" | "community" | "subscription" | "notification" | "search";
 
 export type GatewayMatch = {
   service: GatewayService;
@@ -49,6 +49,14 @@ const RULES: Record<GatewayService, ServiceRule> = {
   // Webhooks are server-to-server (PayOS → Traefik), never via a browser session.
   subscription: { prefixes: ["v1"], publicPaths: [/^v1\/plans$/], methods: ALL, deny: [/^v1\/webhooks(\/|$)/] },
   notification: { prefixes: ["v1"], publicPaths: [], methods: ALL },
+  // Search & Ask (AI-2). POST v1/ask is an SSE stream: it goes through
+  // /api/bff/ask, which streams instead of buffering the whole answer.
+  search: {
+    prefixes: ["v1/search", "v1/ask"],
+    publicPaths: [],
+    methods: new Set(["GET", "POST"]),
+    deny: [/^v1\/ask$/],
+  },
 };
 
 export function isGatewayService(s: string): s is GatewayService {
@@ -105,6 +113,7 @@ const ACTION_RE = /^[a-z][a-z-]{0,40}$/;
 const ID_COLLECTIONS = new Set([
   "channels", "categories", "roles", "members", "bans", "notifications", "subscriptions", "invoices",
   "ownership-transfers", "join-requests", "overrides", "blocks", "sessions", "threads", "messages", "pins",
+  "ask",
 ]);
 
 /**

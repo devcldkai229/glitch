@@ -11,6 +11,7 @@ import {
   ScrollText,
   Settings,
   Shield,
+  Sparkles,
   TriangleAlert,
   UserCog,
   Users,
@@ -41,6 +42,7 @@ const LINKS: SettingsLink[] = [
   { href: "bans", key: "bans", icon: Ban, anyOf: ["BAN_MEMBERS"] },
   { href: "audit", key: "audit", icon: ClipboardList, anyOf: ["VIEW_AUDIT_LOG"] },
   { href: "ownership", key: "ownership", icon: Crown, anyOf: ["MANAGE_COMMUNITY"] },
+  { href: "ai", key: "ai", icon: Sparkles, anyOf: ["MANAGE_COMMUNITY"] },
   { href: "membership", key: "membership", icon: WalletCards, anyOf: ["MANAGE_COMMUNITY"] },
   { href: "advanced", key: "advanced", icon: TriangleAlert, anyOf: ["MANAGE_COMMUNITY"] },
 ];
