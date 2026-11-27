@@ -24,11 +24,12 @@ import (
 )
 
 type createRequest struct {
-	Name        string  `json:"name"`
-	Slug        string  `json:"slug"`
-	Description *string `json:"description"`
-	Visibility  string  `json:"visibility"`
-	JoinPolicy  string  `json:"join_policy"`
+	Name        string   `json:"name"`
+	Slug        string   `json:"slug"`
+	Description *string  `json:"description"`
+	Visibility  string   `json:"visibility"`
+	JoinPolicy  string   `json:"join_policy"`
+	TopicKeys   []string `json:"topic_keys"`
 }
 
 func handleCreateCommunity(h *createcommunity.Handler) http.HandlerFunc {
@@ -51,6 +52,7 @@ func handleCreateCommunity(h *createcommunity.Handler) http.HandlerFunc {
 			Issuer: p.Issuer, Subject: p.Subject,
 			Name: req.Name, Slug: req.Slug, Description: req.Description,
 			Visibility: req.Visibility, JoinPolicy: req.JoinPolicy,
+			TopicKeys: req.TopicKeys,
 		})
 		if err != nil {
 			writeAppError(w, err)
@@ -123,9 +125,16 @@ func handleDiscover(h *discovercommunities.Handler) http.HandlerFunc {
 				"name":         row.Name,
 				"member_count": row.MemberCount,
 				"created_at":   row.CreatedAt.UTC().Format(time.RFC3339),
+				"topic_keys":   topicsJSON(row.TopicKeys),
 			}
 			if row.IconObjectKey != nil {
 				item["icon_object_key"] = *row.IconObjectKey
+			}
+			if row.BannerObjectKey != nil {
+				item["banner_object_key"] = *row.BannerObjectKey
+			}
+			if row.Description != nil {
+				item["description"] = *row.Description
 			}
 			items = append(items, item)
 		}
@@ -205,6 +214,7 @@ func handlePreviewCommunity(h *previewcommunity.Handler) http.HandlerFunc {
 			"rules":          rules,
 			"rules_version":  hdr.RulesVersion,
 			"ai":             aiToJSON(hdr.AI),
+			"topic_keys":     topicsJSON(hdr.TopicKeys),
 			"categories":     cats,
 		}
 		if hdr.Description != nil {
@@ -287,6 +297,15 @@ type patchRequest struct {
 	BannerObjectKey *string   `json:"banner_object_key"`
 	Rules           *[]string `json:"rules"`
 	AI              *aiJSON   `json:"ai"`
+	TopicKeys       *[]string `json:"topic_keys"`
+}
+
+// topicsJSON never renders null: clients get [] when a community has no topics.
+func topicsJSON(keys []string) []string {
+	if keys == nil {
+		return []string{}
+	}
+	return keys
 }
 
 // aiJSON is settings.ai on the wire.
@@ -362,6 +381,7 @@ func handlePatchCommunity(h *updatecommunity.Handler) http.HandlerFunc {
 			BannerObjectKey: req.BannerObjectKey,
 			Rules:           req.Rules,
 			AI:              ai,
+			TopicKeys:       req.TopicKeys,
 		})
 		if err != nil {
 			writeAppError(w, err)
@@ -577,6 +597,7 @@ func headerJSON(h ports.CommunityHeader) map[string]any {
 		"rules":          rules,
 		"rules_version":  h.RulesVersion,
 		"ai":             aiToJSON(h.AI),
+		"topic_keys":     topicsJSON(h.TopicKeys),
 		"version":        h.Version,
 		"created_at":     h.CreatedAt.UTC().Format(time.RFC3339),
 		"updated_at":     h.UpdatedAt.UTC().Format(time.RFC3339),

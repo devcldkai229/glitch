@@ -21,15 +21,17 @@ type ObjectStore interface {
 
 // CreateCommunityInput is the write set for the create transaction (§5.1).
 type CreateCommunityInput struct {
-	ID              uuid.UUID
-	OwnerUserID     uuid.UUID
-	Slug            string
-	SlugNormalized  string
-	Name            string
-	Description     *string
-	Visibility      string
-	JoinPolicy      string
-	MemberLimit     *int
+	ID             uuid.UUID
+	OwnerUserID    uuid.UUID
+	Slug           string
+	SlugNormalized string
+	Name           string
+	Description    *string
+	Visibility     string
+	JoinPolicy     string
+	MemberLimit    *int
+	// TopicKeys seeds settings.topic_keys (validated, at most 3; nil = none).
+	TopicKeys       []string
 	EveryoneAllow   role.PermissionSet
 	RoleID          uuid.UUID
 	MembershipID    uuid.UUID
@@ -86,7 +88,9 @@ type CommunityHeader struct {
 	Rules           []string
 	RulesVersion    int
 	// AI is settings.ai (consent for AI features; zero value = disabled).
-	AI        AISettings
+	AI AISettings
+	// TopicKeys is settings.topic_keys: the community's topic identity, primary first.
+	TopicKeys []string
 	Version   int64
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -108,12 +112,15 @@ type MembershipProbe struct {
 
 // DiscoverRow is one public discover entry.
 type DiscoverRow struct {
-	ID            uuid.UUID
-	Slug          string
-	Name          string
-	IconObjectKey *string
-	MemberCount   int
-	CreatedAt     time.Time
+	ID              uuid.UUID
+	Slug            string
+	Name            string
+	Description     *string
+	IconObjectKey   *string
+	BannerObjectKey *string
+	TopicKeys       []string
+	MemberCount     int
+	CreatedAt       time.Time
 }
 
 // DiscoverCursor is keyset position (created_at, id).
@@ -369,7 +376,9 @@ type PatchCommunityInput struct {
 	// Rules when non-nil replaces settings.rules and bumps rules_version.
 	Rules *[]string
 	// AI when non-nil replaces settings.ai and emits community.ai_settings_changed.
-	AI          *AISettings
+	AI *AISettings
+	// TopicKeys when non-nil replaces settings.topic_keys.
+	TopicKeys   *[]string
 	ActorUserID uuid.UUID
 	AuditID     uuid.UUID
 	OutboxID    uuid.UUID

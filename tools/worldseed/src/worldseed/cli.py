@@ -128,6 +128,12 @@ def cmd_load(args: argparse.Namespace) -> None:
     _print({"seconds": round(time.time() - t0, 1), "rows": sum(counts.values())})
 
 
+def cmd_sync_topics(args: argparse.Namespace) -> None:
+    from .load import sync_topics
+
+    _print(sync_topics(_target(args), _out(args)))
+
+
 def cmd_unload(args: argparse.Namespace) -> None:
     from .load import unload
 
@@ -169,6 +175,7 @@ def main() -> None:
     for name, hlp in (
         ("load", "COPY the materialized rows into a local Postgres container"),
         ("unload", "delete exactly the rows of this profile's manifest"),
+        ("sync-topics", "merge settings.topic_keys into loaded seed communities (in place)"),
     ):
         lo = sub.add_parser(name, help=hlp)
         lo.add_argument("--profile", required=True)
@@ -187,7 +194,7 @@ def main() -> None:
     ac.add_argument("--confirm", action="store_true")
     args = ap.parse_args()
     cmds = {"accounts": cmd_accounts, "plan": cmd_plan, "sessions": cmd_sessions, "generate": cmd_generate, "materialize": cmd_materialize,
-            "load": cmd_load, "unload": cmd_unload}
+            "load": cmd_load, "unload": cmd_unload, "sync-topics": cmd_sync_topics}
     cmds[args.cmd](args)
 
 

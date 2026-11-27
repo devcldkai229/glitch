@@ -75,7 +75,9 @@ func (h *Handler) Handle(ctx context.Context, issuer, subject, idOrSlug, ifNoneM
 		return Result{}, apperrors.ErrNotFound
 	}
 
-	etag := strconv.FormatInt(hdr.PolicyVersion, 10)
+	// policy_version covers channels/permissions; version covers name, description,
+	// rules and topics (PATCH does not bump policy_version), so both key the cache.
+	etag := strconv.FormatInt(hdr.PolicyVersion, 10) + "-" + strconv.FormatInt(hdr.Version, 10)
 	if ifNoneMatch != "" && (ifNoneMatch == etag || ifNoneMatch == `"`+etag+`"`) {
 		return Result{ETag: etag, NotModified: true}, nil
 	}

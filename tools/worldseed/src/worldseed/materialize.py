@@ -281,7 +281,11 @@ def community_rows(w: World, o: Out, ch_stats: dict[str, dict[str, Any]]) -> Non
         ms = by_comm[c.idx]
         active = sum(1 for m in ms if m.status == "ACTIVE")
         rules = c.rules or _default_rules(c, r)
-        settings = {"rules": rules, "ai": {"enabled": c.ai_enabled, "disabled_channel_ids": c.ai_disabled_channel_ids}}
+        settings = {
+            "rules": rules,
+            "ai": {"enabled": c.ai_enabled, "disabled_channel_ids": c.ai_disabled_channel_ids},
+            "topic_keys": topic_keys(c),
+        }
         upd = c.archived_at or c.deleted_at or c.created_at
         o.w(
             "community",
@@ -487,6 +491,11 @@ def community_rows(w: World, o: Out, ch_stats: dict[str, dict[str, Any]]) -> Non
                     "created_at": ch.created_at,
                 },
             )
+
+
+def topic_keys(c: Community) -> list[str]:
+    """settings.topic_keys: primary topic first, then up to two secondary ones (Community caps at 3)."""
+    return list(dict.fromkeys([c.topic, *c.topics2]))[:3]
 
 
 def _default_rules(c: Community, r: random.Random) -> list[str]:

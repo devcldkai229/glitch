@@ -179,6 +179,30 @@ def load(t: Target, out: Path, log: Callable[[str], None]) -> dict[str, int]:
     return counts
 
 
+def sync_topics(t: Target, out: Path) -> dict[str, int]:
+    """Merge settings.topic_keys into already-loaded seed communities, in place.
+
+    Keeps everything else (rules, ai, memberships people created by joining) and
+    bumps version so preview ETags and read-through caches refresh.
+    """
+    op = out / "operational"
+    vals = []
+    for r in read_rows(op / "community", "communities"):
+        topics = json.loads(r["settings"]).get("topic_keys") or []
+        vals.append(f"('{r['id']}'::uuid, '{json.dumps(topics)}'::jsonb)")
+    if not vals:
+        return {"updated": 0}
+    t.script(iter([(
+        "BEGIN;\nCREATE TEMP TABLE ws_topics (id uuid PRIMARY KEY, topics jsonb);\n"
+        f"INSERT INTO ws_topics VALUES {','.join(vals)};\n"
+        "UPDATE community.communities c SET settings = coalesce(c.settings, '{}'::jsonb) "
+        "|| jsonb_build_object('topic_keys', w.topics), version = c.version + 1, updated_at = now() "
+        "FROM ws_topics w WHERE c.id = w.id;\nCOMMIT;\n"
+    ).encode()]))
+    n = t.query("select count(*) from community.communities where settings ? 'topic_keys'")[0][0]
+    return {"communities_with_topics": int(n), "seed_rows": len(vals)}
+
+
 def unload(t: Target, out: Path, log: Callable[[str], None]) -> dict[str, int]:
     """Delete exactly the rows this manifest describes (by primary key), children first."""
     op = out / "operational"
