@@ -10,6 +10,7 @@ import { buttonVariants } from "@/components/ui/button";
 import type { CommunityWorld } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
 import { useT } from "@/i18n/provider";
+import { communityAccentClass } from "@/lib/home/community-accent";
 import { cn } from "@/lib/utils";
 
 export function CommunityNavHeader({ community }: { community: CommunityWorld }) {
@@ -31,14 +32,19 @@ export function CommunityNavHeader({ community }: { community: CommunityWorld })
   return (
     <div className="border-b border-glitch-border/80 p-3">
       <div className="group relative mb-3 aspect-[1.85/1] overflow-hidden rounded-2xl ring-1 ring-glitch-border/50 transition motion-safe:hover:ring-glitch-accent/30">
-        <Image
-          src={community.coverImage}
-          alt=""
-          fill
-          className="object-cover transition duration-500 motion-safe:group-hover:scale-[1.03]"
-          sizes="300px"
-          priority
-        />
+        {community.coverImage ? (
+          <Image
+            src={community.coverImage}
+            alt=""
+            fill
+            className="object-cover transition duration-500 motion-safe:group-hover:scale-[1.03]"
+            sizes="300px"
+            priority
+          />
+        ) : (
+          // No cover uploaded: the community accent gradient, never <Image src="">.
+          <div className={cn("absolute inset-0", communityAccentClass(community.accent))} aria-hidden />
+        )}
         <div className="absolute inset-0 bg-gradient-to-t from-glitch-bg via-glitch-bg/50 to-transparent" />
         <div className="absolute bottom-2.5 left-2.5 right-2.5">
           <div className="mb-1.5 flex flex-wrap gap-1">

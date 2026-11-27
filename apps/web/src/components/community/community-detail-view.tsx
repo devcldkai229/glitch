@@ -77,7 +77,8 @@ export function CommunityDetailView({ idOrSlug }: { idOrSlug: string }) {
       </div>
 
       <div className="mx-auto max-w-3xl px-4 pb-16 sm:px-6">
-        <div className="-mt-12 mb-6 flex items-end gap-4">
+        {/* relative z-10: this row overlaps the cover, whose absolute gradient would otherwise paint over the name. */}
+        <div className="relative z-10 -mt-12 mb-6 flex items-end gap-4">
           <div
             className={cn(
               "relative flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl font-display text-2xl font-bold ring-2 ring-glitch-bg",

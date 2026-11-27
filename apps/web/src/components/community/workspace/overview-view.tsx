@@ -14,6 +14,7 @@ import { useT } from "@/i18n/provider";
 import { overviewEntryPoints } from "@/lib/community/channel-tree";
 import { canViewChannel } from "@/lib/community/permissions";
 import { memberById } from "@/lib/community/workspace-selectors";
+import { communityAccentClass } from "@/lib/home/community-accent";
 import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
@@ -37,14 +38,19 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
   return (
     <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
       <div className="relative mb-6 aspect-[2.4/1] overflow-hidden rounded-2xl">
-        <Image
-          src={community.coverImage}
-          alt=""
-          fill
-          priority
-          className="object-cover"
-          sizes="(max-width:768px) 100vw, 768px"
-        />
+        {community.coverImage ? (
+          <Image
+            src={community.coverImage}
+            alt=""
+            fill
+            priority
+            className="object-cover"
+            sizes="(max-width:768px) 100vw, 768px"
+          />
+        ) : (
+          // No cover uploaded: the community accent gradient, never <Image src="">.
+          <div className={cn("absolute inset-0", communityAccentClass(community.accent))} aria-hidden />
+        )}
         <div className="absolute inset-0 bg-gradient-to-t from-glitch-bg via-glitch-bg/40 to-transparent" />
         <div className="absolute right-4 bottom-4 left-4">
           <div className="mb-2 flex flex-wrap gap-2">

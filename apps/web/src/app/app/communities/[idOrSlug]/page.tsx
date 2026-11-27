@@ -8,10 +8,11 @@ import { PageSkeleton } from "@/components/common/states";
 
 type Props = { params: Promise<{ idOrSlug: string }> };
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { idOrSlug } = await params;
+// No params here: a URL-dependent title keeps the route out of the shared prefetch shell
+// (Next 16.4 "URL data in generateMetadata()"). The page heading shows the community name.
+export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
-  return { title: t("meta.withName", { label: t("meta.community"), name: idOrSlug }) };
+  return { title: t("meta.community") };
 }
 
 async function CommunityDetailBody({ params }: Props) {

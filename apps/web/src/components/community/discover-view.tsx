@@ -7,6 +7,7 @@ import { Compass, Plus, Search } from "lucide-react";
 
 import { CommunityIcon } from "@/components/common/user-avatar";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/common/states";
+import { InviteCodeForm } from "@/components/community/invite-code-form";
 import { StatusBadge } from "@/components/community/status-badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -76,6 +77,7 @@ export function DiscoverView() {
             {t("discover.create")}
           </Link>
         </div>
+        <InviteCodeForm />
       </header>
 
       {discoverQ.isLoading || authStatus === "loading" ? (

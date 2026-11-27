@@ -1,6 +1,6 @@
 "use client";
 
-import { LogOut, Settings, UserRound, WalletCards } from "lucide-react";
+import { Bell, LogOut, Settings, UserRound, WalletCards } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -119,6 +119,10 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
           >
             <Settings />
             {t("account.settings")}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => router.push("/app/profile/settings/notifications")}>
+            <Bell />
+            {t("account.notifications")}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => router.push("/app/membership")}>
             <WalletCards />

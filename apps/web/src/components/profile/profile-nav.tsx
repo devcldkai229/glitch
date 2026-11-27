@@ -74,8 +74,6 @@ const SETTINGS = [
   { href: "/app/profile/settings/account", label: "settings.nav.account" },
   { href: "/app/profile/settings/appearance", label: "settings.nav.appearance" },
   { href: "/app/profile/settings/privacy", label: "settings.nav.privacy" },
-  { href: "/app/profile/settings/notifications", label: "settings.nav.notifications" },
-  { href: "/app/profile/settings/membership", label: "settings.nav.membership" },
   { href: "/app/profile/settings/sessions", label: "settings.nav.sessions" },
   { href: "/app/profile/settings/blocked", label: "settings.nav.blocked" },
 ] as const;
