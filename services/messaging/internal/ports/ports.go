@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/messaging/internal/domain/message"
@@ -108,6 +109,8 @@ var (
 	ErrThreadClosed = errors.New("messaging: thread closed")
 	// ErrReplyInvalid means reply_to does not name a message of the same channel.
 	ErrReplyInvalid = errors.New("messaging: reply target invalid")
+	// ErrStickerInvalid means the sticker does not exist or is not ACTIVE.
+	ErrStickerInvalid = errors.New("messaging: sticker invalid")
 	// ErrConflict means an optimistic-concurrency (If-Match) check failed.
 	ErrConflict = errors.New("messaging: version conflict")
 	// ErrLimitReached means a per-resource cap is full (e.g. 50 pins per channel).
@@ -221,6 +224,8 @@ type SendInput struct {
 	Mentions        []ParsedMention
 	// AttachmentIDs are validated (≤10, unique) and attached atomically in the send TX.
 	AttachmentIDs []uuid.UUID
+	// StickerID sends a sticker (no attachments; the body may be empty).
+	StickerID *uuid.UUID
 	// ThreadID/ThreadRootID are set for a thread reply (#16): the reply shares the
 	// parent channel's seq and bumps the thread counters in the same transaction.
 	ThreadID     *uuid.UUID
@@ -279,10 +284,13 @@ type MessageDTO struct {
 	ReplyTo     *ReplyPreview
 	Thread      *ThreadSummary
 	Attachments []AttachmentDTO
-	Reactions   []ReactionSummary
-	EditedAt    *time.Time
-	Deleted     bool
-	Pinned      bool
+	// Sticker is set for a sticker message (catalog metadata, no URLs: files are
+	// served by GET /v1/stickers/{id}/file).
+	Sticker   *StickerRef
+	Reactions []ReactionSummary
+	EditedAt  *time.Time
+	Deleted   bool
+	Pinned    bool
 	// ModerationState is VISIBLE | PENDING | RESTRICTED. Non-VISIBLE bodies are
 	// redacted for viewers other than the author and moderators (plan §5.2).
 	ModerationState string
@@ -290,6 +298,72 @@ type MessageDTO struct {
 	Redacted  bool
 	CreatedAt time.Time
 	Version   int64
+}
+
+// StickerRef is the sticker shown in a message.
+type StickerRef struct {
+	ID       uuid.UUID
+	PackID   uuid.UUID
+	PackName string
+	Name     string
+	NameVi   string
+	Emoji    *string
+	Animated bool
+	Width    int
+	Height   int
+}
+
+// StickerPack is one picker pack (catalog row, display + attribution fields).
+type StickerPack struct {
+	ID            uuid.UUID
+	Slug          string
+	Name          string
+	NameVi        string
+	Kind          string
+	Category      string
+	Source        string
+	License       string
+	Attribution   string
+	SourceURL     string
+	Animated      bool
+	StickerCount  int
+	TrayStickerID *uuid.UUID
+}
+
+// StickerItem is one sticker in a picker page, search result, favorites or recents.
+type StickerItem struct {
+	ID       uuid.UUID
+	PackID   uuid.UUID
+	Name     string
+	NameVi   string
+	Emoji    *string
+	Animated bool
+	Width    int
+	Height   int
+}
+
+// StickerFile locates a sticker variant in object storage.
+type StickerFile struct {
+	ObjectKey   string
+	ContentType string
+	SHA256      string
+}
+
+// StickerCatalog is the read/favorites side of the sticker feature.
+type StickerCatalog interface {
+	ListPacks(ctx context.Context) ([]StickerPack, error)
+	ListPackStickers(ctx context.Context, packID uuid.UUID, afterPosition, limit int) ([]StickerItem, error)
+	Search(ctx context.Context, terms []string, limit int) ([]StickerItem, error)
+	GetFile(ctx context.Context, id uuid.UUID, thumb bool) (StickerFile, error)
+	Favorites(ctx context.Context, userID uuid.UUID) ([]StickerItem, error)
+	AddFavorite(ctx context.Context, userID, stickerID uuid.UUID) error
+	RemoveFavorite(ctx context.Context, userID, stickerID uuid.UUID) error
+	Recents(ctx context.Context, userID uuid.UUID) ([]StickerItem, error)
+}
+
+// StickerObjects streams sticker files from object storage.
+type StickerObjects interface {
+	GetObject(ctx context.Context, objectKey string) (io.ReadCloser, int64, error)
 }
 
 // HistoryPage is a page of messages plus optional backfill reset.

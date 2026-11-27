@@ -17,6 +17,7 @@ import type {
   MessagingConnectionState,
   PermissionBit,
   ThreadState,
+  MessageSticker,
 } from "@/data/community/types";
 import { validateAttachmentDraft } from "@/lib/community/messaging-mutations";
 import { createLiveMessaging, type LiveMessaging } from "@/stores/live-messaging";
@@ -87,6 +88,13 @@ type WorkspaceState = {
       replyToId?: string | null;
       threadRootId?: string | null;
     },
+  ) => { ok: boolean; message: string; messageId?: string };
+  /** Sends a catalog sticker now (the composer draft is left as it is). */
+  sendSticker: (
+    communityId: string,
+    channelId: string,
+    sticker: MessageSticker,
+    opts?: { threadRootId?: string | null },
   ) => { ok: boolean; message: string; messageId?: string };
   retrySend: (communityId: string, messageId: string) => void;
   editMessage: (
@@ -246,6 +254,12 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => {
     if (res.ok && !opts?.threadRootId) get().clearAttachmentDrafts(channelId);
     return res;
   },
+  sendSticker: (communityId, channelId, sticker, opts) =>
+    live.send(communityId, channelId, "", {
+      sticker,
+      threadRootId: opts?.threadRootId ?? null,
+      replyToId: opts?.threadRootId ? null : get().replyTargetId,
+    }),
   retrySend: (communityId, messageId) => live.retry(communityId, messageId),
   editMessage: (communityId, messageId, body, expectedVersion) =>
     live.edit(communityId, messageId, body, expectedVersion),

@@ -48,6 +48,7 @@ export type SendMessageInput = {
   replyToId?: string | null;
   threadRootId?: string | null;
   attachments?: SampleMessage["attachments"];
+  sticker?: SampleMessage["sticker"];
   /** Demo: start as PENDING then caller may fail/retry */
   pending?: boolean;
   fail?: boolean;
@@ -59,7 +60,7 @@ export function sendMessage(
 ): { bundle: CommunityWorkspaceBundle; message?: SampleMessage; error?: string } {
   const e = ent(bundle);
   const body = input.body.trim();
-  if (!body && !(input.attachments?.length)) {
+  if (!body && !(input.attachments?.length) && !input.sticker) {
     return { bundle, error: "Message body required." };
   }
   if (body.length > e.maxBodyChars) {
@@ -101,6 +102,7 @@ export function sendMessage(
     createdAt: new Date().toISOString(),
     reactions: [],
     attachments: input.attachments ?? [],
+    sticker: input.sticker ?? null,
     seq: nextSeq,
     clientMessageId: input.clientMessageId,
     kind: "USER",
@@ -128,6 +130,7 @@ export function sendMessage(
       body,
       createdAt: message.createdAt,
       reactions: [],
+      sticker: input.sticker ?? null,
       seq: nextSeq,
       clientMessageId: input.clientMessageId,
       sendState: message.sendState,

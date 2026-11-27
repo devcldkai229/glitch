@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/sticker"
 	"net/http"
 
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/batchget"
@@ -37,9 +38,11 @@ type Deps struct {
 	Uploads    *upload.Create
 	Completes  *upload.Complete
 	AssetURLs  *upload.URL
-	Revisions  *revisions.Handler
-	Threads    *thread.Handler
-	Pins       *pin.Handler
+	// Stickers serves the sticker picker and files (nil → 503).
+	Stickers  *sticker.Handler
+	Revisions *revisions.Handler
+	Threads   *thread.Handler
+	Pins      *pin.Handler
 	// ClearReactions is #12 (moderator).
 	ClearReactions *reaction.Clear
 
@@ -74,6 +77,14 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("POST /v1/channels/{cid}/uploads", authMW(http.HandlerFunc(handleCreateUpload(deps.Uploads))))
 	mux.Handle("POST /v1/uploads/{assetId}/complete", authMW(http.HandlerFunc(handleCompleteUpload(deps.Completes))))
 	mux.Handle("GET /v1/attachments/{assetId}/url", authMW(http.HandlerFunc(handleAttachmentURL(deps.AssetURLs))))
+	mux.Handle("GET /v1/sticker-packs", authMW(http.HandlerFunc(handleStickerPacks(deps.Stickers))))
+	mux.Handle("GET /v1/sticker-packs/{packId}/stickers", authMW(http.HandlerFunc(handleStickerPackPage(deps.Stickers))))
+	mux.Handle("GET /v1/stickers/search", authMW(http.HandlerFunc(handleStickerSearch(deps.Stickers))))
+	mux.Handle("GET /v1/stickers/{stickerId}/file", authMW(http.HandlerFunc(handleStickerFile(deps.Stickers))))
+	mux.Handle("GET /v1/me/sticker-favorites", authMW(http.HandlerFunc(handleStickerList(deps.Stickers, false))))
+	mux.Handle("PUT /v1/me/sticker-favorites/{stickerId}", authMW(http.HandlerFunc(handleStickerFavorite(deps.Stickers, true))))
+	mux.Handle("DELETE /v1/me/sticker-favorites/{stickerId}", authMW(http.HandlerFunc(handleStickerFavorite(deps.Stickers, false))))
+	mux.Handle("GET /v1/me/sticker-recents", authMW(http.HandlerFunc(handleStickerList(deps.Stickers, true))))
 	// M2: revisions, threads (replies share the send use case), pins.
 	mux.Handle("GET /v1/channels/{cid}/messages/{mid}/revisions", authMW(http.HandlerFunc(handleListRevisions(deps.Revisions))))
 	mux.Handle("POST /v1/channels/{cid}/messages/{mid}/thread", authMW(http.HandlerFunc(handleCreateThread(deps.Threads))))

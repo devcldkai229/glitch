@@ -32,6 +32,8 @@ type Input struct {
 	Format          string
 	ReplyToID       *uuid.UUID
 	AttachmentIDs   []uuid.UUID
+	// StickerID sends a sticker instead of (or with) text; never with attachments.
+	StickerID *uuid.UUID
 }
 
 // Result wraps the DTO and whether this was an idempotent replay.
@@ -60,9 +62,16 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		return Result{}, err
 	}
 	body := strings.TrimSpace(in.Body)
-	// A file-only message has no text; otherwise body is required.
-	if (body == "" && len(in.AttachmentIDs) == 0) || utf8.RuneCountInString(body) > maxBodyRunes {
+	sticker := in.StickerID != nil && *in.StickerID != uuid.Nil
+	if sticker && len(in.AttachmentIDs) > 0 {
+		return Result{}, apperrors.ErrStickerInvalid
+	}
+	// A file-only or sticker-only message has no text; otherwise body is required.
+	if (body == "" && len(in.AttachmentIDs) == 0 && !sticker) || utf8.RuneCountInString(body) > maxBodyRunes {
 		return Result{}, apperrors.ErrInvalidInput
+	}
+	if !sticker {
+		in.StickerID = nil
 	}
 	format := message.BodyFormat(strings.ToUpper(strings.TrimSpace(in.Format)))
 	if format == "" {
@@ -118,7 +127,8 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		if existing.BodyText != nil {
 			existingBody = *existing.BodyText
 		}
-		if existingBody != body {
+		// The same client_message_id must carry the same content (text and sticker).
+		if existingBody != body || !sameSticker(existing.StickerID, in.StickerID) {
 			return Result{}, apperrors.ErrIdempotencyMismatch
 		}
 		dtos, err := h.Repo.Enrich(ctx, userID, []message.Message{existing})
@@ -145,7 +155,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		MessageID: msgID, OutboxEventID: outboxID, CommunityID: az.CommunityID,
 		ChannelID: in.ChannelID, AuthorUserID: userID, ClientMessageID: in.ClientMessageID,
 		BodyText: body, BodyFormat: format, ReplyToID: in.ReplyToID, Mentions: parsed,
-		AttachmentIDs: in.AttachmentIDs, Now: now,
+		AttachmentIDs: in.AttachmentIDs, StickerID: in.StickerID, Now: now,
 	}
 	if thread != nil {
 		tid, root := thread.ID, thread.RootMessageID
@@ -171,6 +181,8 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 			return Result{}, apperrors.ErrThreadClosed
 		case errors.Is(err, ports.ErrReplyInvalid):
 			return Result{}, apperrors.ErrReplyInvalid
+		case errors.Is(err, ports.ErrStickerInvalid):
+			return Result{}, apperrors.ErrStickerInvalid
 		}
 		return Result{}, err
 	}
@@ -179,6 +191,13 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		return Result{}, err
 	}
 	return Result{DTO: dtos[0], Created: true}, nil
+}
+
+func sameSticker(a, b *uuid.UUID) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 func (h *Handler) thread(ctx context.Context, id uuid.UUID) (ports.Thread, error) {

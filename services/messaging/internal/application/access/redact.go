@@ -31,6 +31,7 @@ func RedactModerated(ctx context.Context, authz ports.AuthzChecker, viewerID uui
 		for _, i := range idxs {
 			dtos[i].Body = nil
 			dtos[i].Attachments = []ports.AttachmentDTO{}
+			dtos[i].Sticker = nil
 			dtos[i].Redacted = true
 		}
 	}

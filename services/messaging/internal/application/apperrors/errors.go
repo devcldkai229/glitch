@@ -25,6 +25,10 @@ var (
 	ErrThreadClosed = errors.New("thread closed")
 	// ErrReplyInvalid: reply_to_id is not a message of the same channel.
 	ErrReplyInvalid = errors.New("reply target invalid")
+	// ErrStickerInvalid: sticker_id is unknown, hidden, or combined with attachments.
+	ErrStickerInvalid = errors.New("sticker invalid")
+	// ErrNotEditable: sticker messages cannot be edited.
+	ErrNotEditable = errors.New("not editable")
 	// ErrNotThreadable: a thread reply cannot root another thread.
 	ErrNotThreadable = errors.New("not threadable")
 	// ErrPinLimit: the channel already has the maximum number of pins.

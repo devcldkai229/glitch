@@ -67,6 +67,15 @@ const RULES: Rule[] = [
   rule("POST", "channels/{id}/uploads", "none"),
   rule("POST", "uploads/{id}/complete", "none"),
   rule("GET", "attachments/{id}/url", "none"),
+  // Sticker picker (catalog + the caller's favorites/recents). Files have their
+  // own binary route: /api/stickers/file/[id].
+  rule("GET", "sticker-packs", "none"),
+  rule("GET", "sticker-packs/{id}/stickers", "none"),
+  rule("GET", "stickers/search", "none"),
+  rule("GET", "me/sticker-favorites", "none"),
+  rule("PUT", "me/sticker-favorites/{id}", "none"),
+  rule("DELETE", "me/sticker-favorites/{id}", "none"),
+  rule("GET", "me/sticker-recents", "none"),
 ];
 
 /** Query parameters forwarded upstream; anything else is dropped. */
@@ -78,6 +87,8 @@ export const ALLOWED_QUERY = new Set([
   "cursor",
   "state",
   "before",
+  "after",
+  "q",
 ]);
 
 /**

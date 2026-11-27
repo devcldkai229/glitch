@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/sticker"
 	"log"
 	"net/http"
 	"os"
@@ -115,6 +116,7 @@ func main() {
 	} else {
 		log.Printf("messaging: SUBSCRIPTION_INTERNAL_URL unset; upload plan limits not enforced")
 	}
+	stickers := &sticker.Handler{Users: users, Catalog: postgres.NewStickerRepo(db.Pool)}
 	var (
 		uploads   *upload.Create
 		completes *upload.Complete
@@ -132,6 +134,7 @@ func main() {
 		uploads = &upload.Create{Users: users, Authz: authz, Repo: assets, Store: store, Bucket: st.Bucket, MaxBytes: st.MaxBytes, Plans: plans}
 		completes = &upload.Complete{Users: users, Repo: assets, Store: store, Plans: plans}
 		assetURLs = &upload.URL{Users: users, Authz: authz, Repo: assets, Store: store}
+		stickers.Objects = store
 		log.Printf("s3: attachments enabled (bucket=%s)", st.Bucket)
 	} else {
 		log.Printf("s3: S3_ENDPOINT/S3_BUCKET unset, attachment routes answer 503")
@@ -163,6 +166,7 @@ func main() {
 		Uploads:    uploads,
 		Completes:  completes,
 		AssetURLs:  assetURLs,
+		Stickers:   stickers,
 		Revisions:  &revisions.Handler{Users: users, Authz: authz, Repo: postgres.NewRevisionRepo(db.Pool)},
 		Threads:    &thread.Handler{Users: users, Authz: authz, Threads: threads, Messages: repo},
 		Pins:       &pin.Handler{Users: users, Authz: authz, Pins: postgres.NewPinRepo(db.Pool), Messages: repo},

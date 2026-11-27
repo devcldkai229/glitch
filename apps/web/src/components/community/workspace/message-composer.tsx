@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { Paperclip, SendHorizontal, Smile, X } from "lucide-react";
+import { Paperclip, SendHorizontal, Smile, Sticker, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type {
@@ -18,6 +18,8 @@ import { TypingIndicator } from "@/components/community/workspace/typing-indicat
 import { useT } from "@/i18n/provider";
 import { useTypingNotifier } from "@/providers/realtime-provider";
 import { encodeMentions } from "@/lib/community/mentions";
+import { toMessageSticker } from "@/lib/stickers/stickers";
+import { StickerPicker } from "@/components/community/workspace/sticker-picker";
 import { cn } from "@/lib/utils";
 import { isMessagingLiveQuota, quotaMessage } from "@/lib/messaging/quota";
 import { attachmentTypeAllowed, MAX_FILES_PER_MESSAGE, uploadAttachment } from "@/lib/messaging/upload";
@@ -66,6 +68,8 @@ export function MessageComposer({
   const accessRevoked = connectionState === "ACCESS_REVOKED";
 
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
+  const sendSticker = useCommunityWorkspaceStore((s) => s.sendSticker);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionIndex, setMentionIndex] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -473,6 +477,38 @@ export function MessageComposer({
           >
             <Smile className="size-[18px]" />
           </Button>
+          <div className="relative">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="size-9 shrink-0 rounded-lg p-0 text-glitch-muted hover:text-glitch-text"
+              disabled={!canSend || Boolean(editing) || sendBlockedByConn}
+              aria-label={t("stickers.open")}
+              aria-expanded={stickerOpen}
+              title={t("stickers.open")}
+              onClick={() => {
+                setEmojiOpen(false);
+                setStickerOpen((o) => !o);
+              }}
+            >
+              <Sticker className="size-[18px]" />
+            </Button>
+            {stickerOpen ? (
+              <StickerPicker
+                onClose={() => {
+                  setStickerOpen(false);
+                  textRef.current?.focus();
+                }}
+                onPick={(s, pack) => {
+                  const res = sendSticker(communityId, channel.id, toMessageSticker(s, pack?.name), {
+                    threadRootId: threadRootId ?? null,
+                  });
+                  if (res.ok) setStickerOpen(false);
+                }}
+              />
+            ) : null}
+          </div>
           <Button
             type="button"
             size="sm"

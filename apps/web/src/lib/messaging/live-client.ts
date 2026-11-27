@@ -57,6 +57,9 @@ async function call<T>(
   return data as T;
 }
 
+/** Shared with sibling client modules (stickers) so every call keeps one error shape. */
+export const messagingCall = call;
+
 const enc = encodeURIComponent;
 
 export type SendBody = {
@@ -66,6 +69,8 @@ export type SendBody = {
   reply_to_id?: string | null;
   /** Completed uploads (#23/#24) to attach, at most 10. */
   attachment_ids?: string[];
+  /** A catalog sticker (never with attachments). */
+  sticker_id?: string;
 };
 
 export type UploadIntentWire = {

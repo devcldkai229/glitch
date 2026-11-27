@@ -115,6 +115,8 @@ type messagePayload struct {
 	Mentions           mentionsPayload `json:"mentions"`
 	ReplyToAuthorID    string          `json:"reply_to_author_id"`
 	ThreadRootAuthorID string          `json:"thread_root_author_id"`
+	// StickerName is set for a sticker message (Messaging adds it to message.created).
+	StickerName *string `json:"sticker_name"`
 }
 
 func parseIDs(raw []string) []uuid.UUID {
@@ -154,6 +156,10 @@ func (h *Handler) messageCreated(ctx context.Context, env Envelope) (Result, err
 	ev.MessageID, ev.ChannelID, ev.CommunityID, ev.AuthorID = *ids[0], *ids[1], *ids[2], *ids[3]
 	if p.Body != nil {
 		ev.Body = *p.Body
+	}
+	// A sticker has no text: the preview names the sticker instead of staying empty.
+	if ev.Body == "" && p.StickerName != nil && *p.StickerName != "" {
+		ev.Body = "Sticker: " + *p.StickerName
 	}
 
 	// @role: expand small roles only (N3); a truncated role creates no rows.

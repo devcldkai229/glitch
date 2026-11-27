@@ -62,6 +62,10 @@ func writeAppError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "SCAN_PENDING", "attachment is still being processed")
 	case errors.Is(err, apperrors.ErrThreadClosed):
 		writeError(w, http.StatusConflict, "THREAD_CLOSED", "thread is locked or archived")
+	case errors.Is(err, apperrors.ErrStickerInvalid):
+		writeError(w, http.StatusUnprocessableEntity, "STICKER_INVALID", "sticker_id must name an available sticker and cannot be combined with attachments")
+	case errors.Is(err, apperrors.ErrNotEditable):
+		writeError(w, http.StatusConflict, "NOT_EDITABLE", "sticker messages cannot be edited")
 	case errors.Is(err, apperrors.ErrReplyInvalid):
 		writeError(w, http.StatusUnprocessableEntity, "REPLY_INVALID", "reply_to_id must be a message of this channel")
 	case errors.Is(err, apperrors.ErrNotThreadable):

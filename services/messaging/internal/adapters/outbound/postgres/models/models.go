@@ -41,6 +41,7 @@ type Message struct {
 	DeleteReason        *string    `gorm:"column:delete_reason"`
 	PinnedAt            *time.Time `gorm:"column:pinned_at"`
 	AttachmentsCount    int16      `gorm:"column:attachments_count"`
+	StickerID           *uuid.UUID `gorm:"column:sticker_id;type:uuid"`
 	ExpiresAt           *time.Time `gorm:"column:expires_at"`
 	ModerationState     string     `gorm:"column:moderation_state"`
 	CreatedAt           time.Time  `gorm:"column:created_at"`

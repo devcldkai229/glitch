@@ -1,5 +1,7 @@
 "use client";
 
+import { MessageSticker } from "@/components/community/workspace/message-sticker";
+import { MessageAttachments } from "@/components/community/workspace/message-attachments";
 import { Lock, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -194,9 +196,13 @@ function ThreadBody({
               {formatMessageTime(parent.createdAt)}
             </time>
           </div>
-          <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-glitch-text/90">
-            {parent.status === "DELETED" ? t("workspace.messageDeleted") : parent.body}
-          </p>
+          {parent.status === "DELETED" || parent.body ? (
+            <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-glitch-text/90">
+              {parent.status === "DELETED" ? t("workspace.messageDeleted") : parent.body}
+            </p>
+          ) : null}
+          {parent.status !== "DELETED" && parent.sticker ? <MessageSticker sticker={parent.sticker} size="sm" /> : null}
+          {parent.status !== "DELETED" ? <MessageAttachments attachments={parent.attachments} /> : null}
           {parent.status !== "DELETED" ? (
             <MessageReactions
               communityId={liveBundle.communityId}
@@ -245,9 +251,11 @@ function ThreadBody({
                     {formatMessageTime(r.createdAt)}
                   </time>
                 </div>
-                <p className="mt-0.5 text-sm leading-relaxed text-glitch-text/90">
-                  {r.body}
-                </p>
+                {r.body ? (
+                  <p className="mt-0.5 whitespace-pre-wrap text-sm leading-relaxed text-glitch-text/90">{r.body}</p>
+                ) : null}
+                {r.sticker ? <MessageSticker sticker={r.sticker} size="sm" /> : null}
+                {r.attachments?.length ? <MessageAttachments attachments={r.attachments} /> : null}
               </div>
             </div>
           );

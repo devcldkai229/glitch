@@ -9,6 +9,7 @@ import { MessageAttachments } from "@/components/community/workspace/message-att
 import { MemberProfilePopover } from "@/components/community/workspace/member-profile-popover";
 import { MessageHoverActions } from "@/components/community/workspace/message-hover-actions";
 import { MessageReactions } from "@/components/community/workspace/message-reactions";
+import { MessageSticker } from "@/components/community/workspace/message-sticker";
 import { RichMessageContent, type MentionContext } from "@/components/community/workspace/rich-message-content";
 import { Button } from "@/components/ui/button";
 import type { CommunityWorkspaceBundle, SampleMessage } from "@/data/community/types";
@@ -154,6 +155,7 @@ export function MessageGroup({
           <p className="text-sm italic text-glitch-muted">{t("workspace.messageDeleted")}</p>
         ) : (
           <>
+            {message.sticker ? <MessageSticker sticker={message.sticker} /> : null}
             <RichMessageContent
               message={message}
               announcement={announcement}

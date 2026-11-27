@@ -18,6 +18,7 @@ import type {
   ProfilesWire,
   ThreadWire,
 } from "./wire";
+import { wireToSticker } from "./wire.ts";
 
 /** "u:👍" → "👍"; other namespaces (custom, pack) stay as their full key. */
 export function emojiFromKey(key: string): string {
@@ -67,6 +68,7 @@ export function wireToSampleMessage(m: MessageWire, threadRootId: string | null 
     createdAt: m.created_at,
     reactions: wireToReactions(m.reactions),
     attachments: m.attachments.map(wireToAttachment),
+    sticker: m.deleted ? null : wireToSticker(m.sticker),
     pinned: m.pinned,
     threadReplyCount: m.thread?.reply_count ?? 0,
     seq: m.seq,
@@ -99,6 +101,9 @@ export function wireToThreadReply(m: MessageWire, rootMessageId: string): Sample
     createdAt: m.created_at,
     reactions: wireToReactions(m.reactions),
     seq: m.seq,
+    // Threads render stickers and attachments like the main timeline.
+    sticker: m.deleted ? null : wireToSticker(m.sticker),
+    attachments: m.deleted ? [] : m.attachments.map(wireToAttachment),
   };
 }
 

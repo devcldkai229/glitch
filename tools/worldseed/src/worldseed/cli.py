@@ -154,6 +154,28 @@ def cmd_accounts(args: argparse.Namespace) -> None:
         _print(accounts.unbind(_target(args), out, args.profile))
 
 
+def cmd_stickers(args: argparse.Namespace) -> None:
+    from .stickers import fetch
+
+    root = Path(args.out or DEFAULT_OUT) / "stickers"
+    log_path = root / "fetch.log"
+    root.mkdir(parents=True, exist_ok=True)
+
+    def log(msg: str) -> None:
+        line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+        with open(log_path, "a", encoding="utf8") as f:
+            f.write(line + "\n")
+        sys.stdout.buffer.write((line + "\n").encode("utf8"))
+        sys.stdout.flush()
+
+    if args.action == "fetch":
+        _print(fetch(root, log, args.sources.split(",")))
+    elif args.action == "load":
+        from .stickers import load
+
+        _print(load(_target(args), root))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="worldseed")
     ap.add_argument("--out", help=f"output root (default {DEFAULT_OUT})")
@@ -192,8 +214,15 @@ def main() -> None:
     ac.add_argument("--db-user", default="glitch")
     ac.add_argument("--db", default="glitch")
     ac.add_argument("--confirm", action="store_true")
+    st = sub.add_parser("stickers", help="sticker/animated emoji catalog (licensed sources, normalized WebP)")
+    st.add_argument("action", choices=["fetch", "load"])
+    st.add_argument("--sources", default="vietnamese,noto,inbt,mssgs")
+    st.add_argument("--container", default="glitch-postgres")
+    st.add_argument("--db-user", default="glitch")
+    st.add_argument("--db", default="glitch")
+    st.add_argument("--confirm", action="store_true")
     args = ap.parse_args()
-    cmds = {"accounts": cmd_accounts, "plan": cmd_plan, "sessions": cmd_sessions, "generate": cmd_generate, "materialize": cmd_materialize,
+    cmds = {"stickers": cmd_stickers, "accounts": cmd_accounts, "plan": cmd_plan, "sessions": cmd_sessions, "generate": cmd_generate, "materialize": cmd_materialize,
             "load": cmd_load, "unload": cmd_unload, "sync-topics": cmd_sync_topics}
     cmds[args.cmd](args)
 

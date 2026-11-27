@@ -30,6 +30,7 @@ const (
 		           version = m.version + 1, updated_at = $6
 		      FROM old
 		     WHERE m.id = old.id AND old.author_user_id = $4 AND old.status = 'ACTIVE' AND old.version = $5
+		       AND m.sticker_id IS NULL
 		    RETURNING m.id, m.channel_id, m.community_id, m.channel_seq, m.content_revision
 		), rev AS (
 		    INSERT INTO messaging.message_revisions (id, message_id, revision, editor_user_id,

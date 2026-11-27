@@ -54,6 +54,10 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.MessageDTO, error
 	if !az.Allowed {
 		return ports.MessageDTO{}, apperrors.ErrNotFound
 	}
+	// Sticker messages have no text to edit (the SQL guard enforces it too).
+	if cur, err := h.Repo.GetByIDInChannel(ctx, in.ChannelID, in.MessageID); err == nil && cur.StickerID != nil {
+		return ports.MessageDTO{}, apperrors.ErrNotEditable
+	}
 	now := time.Now().UTC()
 	edited, err := h.Repo.Edit(ctx, in.ChannelID, in.MessageID, userID, body, in.ExpectedVersion,
 		uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), now)

@@ -396,7 +396,22 @@ export type MessageReplyPreview = {
   excerpt: string;
 };
 
+/** A sticker shown in a message (catalog metadata; files come from /api/stickers/file). */
+export type MessageSticker = {
+  id: string;
+  packId: string;
+  packName?: string;
+  name: string;
+  nameVi?: string;
+  emoji?: string | null;
+  animated: boolean;
+  width: number;
+  height: number;
+};
+
 export type SampleMessage = {
+  /** Set for a sticker message (then body is usually empty). */
+  sticker?: MessageSticker | null;
   id: string;
   channelId: string;
   authorId: string;
@@ -431,6 +446,8 @@ export type SampleMessage = {
 };
 
 export type SampleThreadReply = {
+  sticker?: MessageSticker | null;
+  attachments?: SampleAttachment[];
   id: string;
   parentMessageId: string;
   authorId: string;

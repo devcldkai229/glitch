@@ -22,6 +22,7 @@ type sendBody struct {
 	Format          string   `json:"format"`
 	ReplyToID       *string  `json:"reply_to_id"`
 	AttachmentIDs   []string `json:"attachment_ids"`
+	StickerID       *string  `json:"sticker_id"`
 }
 
 type editBody struct {
@@ -52,6 +53,15 @@ func messageJSON(d ports.MessageDTO) map[string]any {
 		out["reply_to"] = rp
 	} else {
 		out["reply_to"] = nil
+	}
+	if d.Sticker != nil {
+		out["sticker"] = map[string]any{
+			"id": d.Sticker.ID.String(), "pack_id": d.Sticker.PackID.String(), "pack_name": d.Sticker.PackName,
+			"name": d.Sticker.Name, "name_vi": d.Sticker.NameVi, "emoji": d.Sticker.Emoji,
+			"animated": d.Sticker.Animated, "width": d.Sticker.Width, "height": d.Sticker.Height,
+		}
+	} else {
+		out["sticker"] = nil
 	}
 	if d.Thread != nil {
 		out["thread"] = map[string]any{
@@ -143,9 +153,18 @@ func decodeSendInput(w http.ResponseWriter, r *http.Request) (sendmessage.Input,
 		}
 		attachments = append(attachments, id)
 	}
+	var sticker *uuid.UUID
+	if body.StickerID != nil && *body.StickerID != "" {
+		id, err := uuid.Parse(*body.StickerID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "sticker_id must be a UUID")
+			return sendmessage.Input{}, false
+		}
+		sticker = &id
+	}
 	return sendmessage.Input{
 		ClientMessageID: clientID, Body: body.Body, Format: body.Format,
-		ReplyToID: replyTo, AttachmentIDs: attachments,
+		ReplyToID: replyTo, AttachmentIDs: attachments, StickerID: sticker,
 	}, true
 }
 

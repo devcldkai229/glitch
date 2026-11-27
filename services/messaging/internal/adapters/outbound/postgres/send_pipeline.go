@@ -36,13 +36,17 @@ const (
 		    RETURNING last_seq
 		), r AS (
 		    SELECT messaging.assert_true($9::uuid IS NULL OR EXISTS (
-		        SELECT 1 FROM messaging.messages WHERE id = $9 AND channel_id = $3), 'REPLY_INVALID') AS ok
+		        SELECT 1 FROM messaging.messages WHERE id = $9 AND channel_id = $3), 'REPLY_INVALID') AS ok,
+		           -- A sticker must exist and be ACTIVE in an ACTIVE pack (PK probe + pack PK probe).
+		           messaging.assert_true($13::uuid IS NULL OR EXISTS (
+		        SELECT 1 FROM messaging.stickers st JOIN messaging.sticker_packs p ON p.id = st.pack_id
+		         WHERE st.id = $13 AND st.state = 'ACTIVE' AND p.state = 'ACTIVE'), 'STICKER_INVALID') AS sticker_ok
 		)
 		INSERT INTO messaging.messages (
 		    id, community_id, channel_id, channel_seq, author_user_id, client_message_id,
 		    body_text, body_format, reply_to_message_id, thread_root_message_id, kind, status,
-		    attachments_count, created_at, updated_at)
-		SELECT $4, $2, $3, s.last_seq, $5, $6, $7, $8, $9, $10, 'USER', 'ACTIVE', $12, $11, $11
+		    attachments_count, created_at, updated_at, sticker_id)
+		SELECT $4, $2, $3, s.last_seq, $5, $6, $7, $8, $9, $10, 'USER', 'ACTIVE', $12, $11, $11, $13
 		FROM s, r
 		RETURNING channel_seq`
 
@@ -93,6 +97,8 @@ const (
 		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
 		    SELECT $1, 'message', m.id, 1, 'message.created', 1, $3, $3,
 		           $4::jsonb || jsonb_build_object('seq', m.channel_seq,
+		               'sticker_id', m.sticker_id,
+		               'sticker_name', (SELECT st.name_en FROM messaging.stickers st WHERE st.id = m.sticker_id),
 		               'reply_to_author_id', (SELECT r.author_user_id FROM messaging.messages r WHERE r.id = m.reply_to_message_id),
 		               'thread_root_author_id', (SELECT t.author_user_id FROM messaging.messages t WHERE t.id = m.thread_root_message_id)), $3
 		    FROM messaging.messages m WHERE m.id = $2
@@ -107,7 +113,21 @@ const (
 	assertAttachmentCode  = "ATTACHMENT_INVALID"
 	assertThreadCode      = "THREAD_CLOSED"
 	assertReplyTargetCode = "REPLY_INVALID"
+	assertStickerCode     = "STICKER_INVALID"
 )
+
+// SendStickerRecentSQL records the sticker as recently used and keeps the
+// caller's last 30 (PK upsert; the trim reads idx_sticker_recents_user_used).
+const SendStickerRecentSQL = `
+	WITH up AS (
+	    INSERT INTO messaging.sticker_recents (user_id, sticker_id, used_at) VALUES ($1, $2, $3)
+	    ON CONFLICT (user_id, sticker_id) DO UPDATE SET used_at = EXCLUDED.used_at
+	    RETURNING 1
+	)
+	DELETE FROM messaging.sticker_recents
+	 WHERE user_id = $1 AND sticker_id IN (
+	       SELECT sticker_id FROM messaging.sticker_recents WHERE user_id = $1
+	        ORDER BY used_at DESC OFFSET 30)`
 
 // Send allocates seq and commits message, mentions, attachments, thread
 // counters and outbox in one round trip (see the pipeline comment above).
@@ -151,7 +171,7 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 	batch := &pgx.Batch{}
 	batch.Queue(SendMessageSQL,
 		uuid.Must(uuid.NewV7()), in.CommunityID, in.ChannelID, in.MessageID, in.AuthorUserID, in.ClientMessageID,
-		body, string(in.BodyFormat), in.ReplyToID, in.ThreadRootID, now, int16(len(in.AttachmentIDs)))
+		body, string(in.BodyFormat), in.ReplyToID, in.ThreadRootID, now, int16(len(in.AttachmentIDs)), in.StickerID)
 	if len(in.Mentions) > 0 {
 		ids := make([]uuid.UUID, len(in.Mentions))
 		types := make([]string, len(in.Mentions))
@@ -169,6 +189,9 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 		}
 		batch.Queue(FinalizeAttachmentsSQL,
 			in.AttachmentIDs, in.AuthorUserID, in.CommunityID, in.MessageID, now, attIDs, n)
+	}
+	if in.StickerID != nil {
+		batch.Queue(SendStickerRecentSQL, in.AuthorUserID, *in.StickerID, now)
 	}
 	if in.ThreadID != nil {
 		batch.Queue(SendThreadReplySQL, *in.ThreadID, in.MessageID, in.ChannelID, now, uuid.Must(uuid.NewV7()))
@@ -194,8 +217,8 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 		AuthorUserID: &author, ClientMessageID: &client, BodyText: &body, BodyFormat: in.BodyFormat,
 		ReplyToMessageID: in.ReplyToID, ThreadRootMessageID: in.ThreadRootID,
 		Kind: message.KindUser, Status: message.StatusActive,
-		AttachmentsCount: int16(len(in.AttachmentIDs)),
-		ContentRevision:  1, ModerationState: message.ModerationVisible,
+		AttachmentsCount: int16(len(in.AttachmentIDs)), StickerID: in.StickerID,
+		ContentRevision: 1, ModerationState: message.ModerationVisible,
 		CreatedAt: now, UpdatedAt: now, Version: 1,
 	}, nil
 }
@@ -216,6 +239,8 @@ func mapSendErr(err error) error {
 		return ports.ErrThreadClosed
 	case pgErr.Code == assertSQLState && pgErr.Message == assertReplyTargetCode:
 		return ports.ErrReplyInvalid
+	case pgErr.Code == assertSQLState && pgErr.Message == assertStickerCode:
+		return ports.ErrStickerInvalid
 	default:
 		return err
 	}
