@@ -9,6 +9,7 @@ import { useT } from "@/i18n/provider";
 
 export function PinnedMessageBanner({
   pinned,
+  communityId,
   members,
 }: {
   pinned: SampleMessage[];
@@ -17,7 +18,7 @@ export function PinnedMessageBanner({
 }) {
   const t = useT();
   const setContextPanel = useCommunityWorkspaceStore((s) => s.setContextPanel);
-  const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
+  const revealMessage = useCommunityWorkspaceStore((s) => s.revealMessage);
 
   if (pinned.length === 0) return null;
   const first = pinned[0]!;
@@ -33,7 +34,7 @@ export function PinnedMessageBanner({
       className="flex w-full shrink-0 items-center gap-2.5 border-b border-glitch-border/60 bg-glitch-surface/25 px-4 py-2 text-left motion-safe:transition-colors hover:bg-glitch-surface/40"
       onClick={() => {
         setContextPanel("pins");
-        jumpToMessage(first.id);
+        if (communityId) void revealMessage(communityId, first.channelId, first.id, first.seq);
       }}
     >
       <Pin className="size-3.5 shrink-0 text-glitch-accent" aria-hidden />

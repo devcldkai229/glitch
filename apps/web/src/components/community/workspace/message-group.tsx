@@ -90,6 +90,8 @@ export function MessageGroup({
           bundle={bundle}
           excerpt={message.replyTo.excerpt}
           targetId={message.replyTo.id}
+          targetSeq={message.replyTo.seq}
+          channelId={message.channelId}
           nameOf={mentionContext.nameOf}
         />
       ) : null}
@@ -212,11 +214,15 @@ function ReplyContext({
   bundle,
   excerpt,
   targetId,
+  targetSeq,
+  channelId,
   nameOf,
 }: {
   bundle: CommunityWorkspaceBundle;
   excerpt: string | undefined;
   targetId: string;
+  targetSeq: number;
+  channelId: string;
   nameOf: (id: string) => string | undefined;
 }) {
   const t = useT();
@@ -231,7 +237,9 @@ function ReplyContext({
       <button
         type="button"
         className="mb-0.5 flex min-w-0 items-center gap-1.5 text-left text-[13px] text-glitch-muted hover:text-glitch-text"
-        onClick={() => useCommunityWorkspaceStore.getState().jumpToMessage(targetId)}
+        onClick={() =>
+          void useCommunityWorkspaceStore.getState().revealMessage(bundle.communityId, channelId, targetId, targetSeq)
+        }
       >
         <CornerUpRight className="size-3 shrink-0 opacity-70" aria-hidden />
         {targetAuthor ? (

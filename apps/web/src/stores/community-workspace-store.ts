@@ -105,6 +105,11 @@ type WorkspaceState = {
   ) => void;
   markChannelRead: (communityId: string, channelId: string, seq?: number) => void;
   jumpToMessage: (messageId: string) => void;
+  /**
+   * Jump to a message that may not be loaded yet (pins, old replies): loads the
+   * history page around `seq` first, waits for it to render, then jumps.
+   */
+  revealMessage: (communityId: string, channelId: string, messageId: string, seq?: number) => Promise<void>;
   prependOlderPage: (communityId: string, channelId: string) => void;
   /** Loads the history page around `seq` (jump to a search result). */
   loadAroundMessage: (communityId: string, channelId: string, seq: number) => Promise<void>;
@@ -262,6 +267,23 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => {
         set({ highlightMessageId: null });
       }
     }, 2500);
+  },
+  revealMessage: async (communityId, channelId, messageId, seq) => {
+    const present = () => typeof document !== "undefined" && document.getElementById(`msg-${messageId}`);
+    if (present()) {
+      get().jumpToMessage(messageId);
+      return;
+    }
+    if (seq && seq > 0) await live.loadAround(communityId, channelId, seq);
+    // The page renders after the store update: poll briefly for the row.
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => window.setTimeout(r, 60));
+      if (present()) {
+        get().jumpToMessage(messageId);
+        return;
+      }
+    }
+    set({ lastNotice: null });
   },
   prependOlderPage: (communityId, channelId) => {
     void live.loadOlder(communityId, channelId);

@@ -32,7 +32,7 @@ export function CommunityContextPanel({
   const mode = useCommunityWorkspaceStore((s) => s.contextPanel);
   const setMode = useCommunityWorkspaceStore((s) => s.setContextPanel);
   const pinMessage = useCommunityWorkspaceStore((s) => s.pinMessage);
-  const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
+  const revealMessage = useCommunityWorkspaceStore((s) => s.revealMessage);
   const can = useMessagingCan();
   const canManage = can("MANAGE_MESSAGES");
 
@@ -174,7 +174,7 @@ export function CommunityContextPanel({
                         size="sm"
                         variant="outline"
                         className="h-7 text-[10px]"
-                        onClick={() => jumpToMessage(p.id)}
+                        onClick={() => void revealMessage(bundle.communityId, p.channelId, p.id, p.seq)}
                       >{t("workspace.jumpTo")}</Button>
                       {canManage ? (
                         <Button
