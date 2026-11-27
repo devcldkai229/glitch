@@ -375,7 +375,7 @@ export const en = {
     moveUp: "Move up",
     moveDown: "Move down",
     dragHandle: "Drag to reorder #{name}. Arrow keys also move it.",
-    reorderHint: "Drag the handle to reorder channels within a category.",
+    reorderHint: "Drag a channel by its handle to reorder it, or drop it under another category to move it there.",
     moveToCategory: "Move to category",
     noCategory: "No category",
     deleteConfirm: "Delete #{name}? Its messages will no longer be visible.",

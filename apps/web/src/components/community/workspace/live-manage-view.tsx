@@ -6,8 +6,6 @@ import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
-  ArrowDown,
-  ArrowUp,
   GripVertical,
   Plus,
   RotateCcw,
@@ -45,6 +43,9 @@ import { slugFromName } from "@/lib/community/slug";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n/provider";
 import { quotaMessage } from "@/lib/messaging/quota";
+
+const HEAD = "category:";
+const NONE = "none";
 
 const emptyDraft = (categoryId: string | null): ChannelFormDraft => ({
   name: "",
@@ -95,91 +96,99 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
     [channels],
   );
 
-  // Channels are ordered within their category (positions are per category on the server),
-  // so each category is its own drag list. The channel tree is cached in Community and only
+  // One flat drag list: category headers are items too, so a channel dropped under another
+  // header moves to that category. The channel tree is cached in Community and only
   // invalidated by the outbox relay, so a refetch right after a move can still return the old
-  // order: a local order is shown while the server still returns the order it was made from
+  // order: the local order is shown while the server still returns the order it was made from
   // (`base`), and is dropped as soon as the server order changes.
-  type LocalOrder = Record<string, { ids: string[]; base: string }>;
-  const [localOrder, setLocalOrder] = useState<LocalOrder>({});
-  const latestOrder = useRef<LocalOrder>({});
   const versions = useRef<Record<string, number>>({});
   const byId = useMemo(() => new Map(sortedChannels.map((c) => [c.id, c])), [sortedChannels]);
-  const groups = useMemo(() => {
-    const sections: { key: string; categoryId: string | null; name: string }[] = [
-      { key: "__none__", categoryId: null, name: t("workspace.uncategorized") },
-      ...categories.map((c) => ({ key: c.id, categoryId: c.id as string | null, name: c.name })),
-    ];
-    return sections
-      .map((g) => {
-        const server = sortedChannels.filter((c) => (c.categoryId ?? null) === g.categoryId).map((c) => c.id);
-        const local = localOrder[g.key];
-        const ids = local && local.base === server.join() && local.ids.length === server.length ? local.ids : server;
-        return { ...g, ids, server };
-      })
-      .filter((g) => g.ids.length > 0);
-  }, [categories, sortedChannels, localOrder, t]);
+  const headers = useMemo(
+    () =>
+      new Map<string, { categoryId: string | null; name: string }>([
+        [HEAD + NONE, { categoryId: null, name: t("workspace.uncategorized") }],
+        ...categories.map((c) => [HEAD + c.id, { categoryId: c.id as string | null, name: c.name }] as const),
+      ]),
+    [categories, t],
+  );
+  const serverFlat = useMemo(() => {
+    const out: string[] = [];
+    for (const [key, h] of headers) {
+      out.push(key);
+      for (const c of sortedChannels) if ((c.categoryId ?? null) === h.categoryId) out.push(c.id);
+    }
+    return out;
+  }, [headers, sortedChannels]);
+  const [localFlat, setLocalFlat] = useState<{ ids: string[]; base: string } | null>(null);
+  const latestFlat = useRef<{ ids: string[]; base: string } | null>(null);
+  const flat = localFlat && localFlat.base === serverFlat.join() ? localFlat.ids : serverFlat;
 
-  function serverIds(group: string) {
-    return groups.find((g) => g.key === group)?.server ?? [];
+  function currentFlat() {
+    const l = latestFlat.current;
+    return l && l.base === serverFlat.join() ? l.ids : serverFlat;
   }
 
-  function currentIds(group: string) {
-    const local = latestOrder.current[group];
-    if (local && local.base === serverIds(group).join()) return local.ids;
-    return groups.find((g) => g.key === group)?.ids ?? [];
+  function setFlat(ids: string[] | null) {
+    latestFlat.current = ids ? { ids, base: serverFlat.join() } : null;
+    setLocalFlat(latestFlat.current);
   }
 
-  function setGroupOrder(group: string, ids: string[]) {
-    latestOrder.current = { ...latestOrder.current, [group]: { ids, base: serverIds(group).join() } };
-    setLocalOrder(latestOrder.current);
+  /** Category and neighbours of id in a flat list: the nearest header above decides the category. */
+  function placeOf(ids: string[], id: string) {
+    const i = ids.indexOf(id);
+    let categoryId: string | null = null;
+    for (let k = i - 1; k >= 0; k--) {
+      const h = headers.get(ids[k]);
+      if (h) {
+        categoryId = h.categoryId;
+        break;
+      }
+    }
+    const prev = i > 0 && !headers.has(ids[i - 1]) ? ids[i - 1] : null;
+    const next = i + 1 < ids.length && !headers.has(ids[i + 1]) ? ids[i + 1] : null;
+    return { categoryId, prev, next };
   }
 
-  function resetGroupOrder(group: string) {
-    const next = { ...latestOrder.current };
-    delete next[group];
-    latestOrder.current = next;
-    setLocalOrder(next);
-  }
-
-  /** Persist ch's place in its category: the server puts it at the midpoint of its new neighbours. */
-  function commitMove(ch: ChannelNode, group: string, next?: string[]) {
-    const ids = next ?? currentIds(group);
-    const server = serverIds(group);
-    const i = ids.indexOf(ch.id);
-    if (!accessToken || i < 0 || ids.join() === server.join()) return;
+  /** Persist ch's new place: the server puts it at the midpoint of its new neighbours. */
+  function commitMove(ch: ChannelNode, next?: string[]) {
+    const ids = next ?? currentFlat();
+    if (!accessToken || !ids.includes(ch.id)) return;
+    const to = placeOf(ids, ch.id);
+    const from = placeOf(serverFlat, ch.id);
+    if (to.categoryId === from.categoryId && to.prev === from.prev && to.next === from.next) {
+      setFlat(null);
+      return;
+    }
     const token = accessToken;
+    const crossed = to.categoryId !== from.categoryId;
     void run(async () => {
       const ver = await channelVersion(ch.id, ch.version);
       const moved = await getCommunityClient().moveChannel(
         token,
         ch.id,
-        {
-          category_id: ch.categoryId,
-          before_id: ids[i - 1] ?? null,
-          after_id: ids[i + 1] ?? null,
-        },
+        { category_id: to.categoryId, before_id: to.prev, after_id: to.next },
         ver,
       );
       versions.current[ch.id] = moved.version;
-    }, t("manage.done.channelMoved")).then((ok) => {
+    }, crossed ? t("manage.done.categoryUpdated") : t("manage.done.channelMoved")).then((ok) => {
       if (!ok) {
-        resetGroupOrder(group);
+        setFlat(null);
         return;
       }
-      // Pick up the relay's cache invalidation.
-      window.setTimeout(() => void treeQ.refetch(), 1500);
+      // The sidebar and this list refetched before the relay cleared the cache; ask again.
+      window.setTimeout(() => void invalidate(), 1500);
     });
   }
 
-  function stepMove(ch: ChannelNode, group: string, dir: -1 | 1) {
-    const ids = [...currentIds(group)];
+  function stepMove(ch: ChannelNode, dir: -1 | 1) {
+    const ids = [...currentFlat()];
     const i = ids.indexOf(ch.id);
     const j = i + dir;
-    if (i < 0 || j < 0 || j >= ids.length) return;
+    // Index 0 is the uncategorized header; nothing goes above it.
+    if (i < 0 || j < 1 || j >= ids.length) return;
     [ids[i], ids[j]] = [ids[j], ids[i]];
-    setGroupOrder(group, ids);
-    commitMove(ch, group, ids);
+    setFlat(ids);
+    commitMove(ch, ids);
   }
 
   async function invalidate() {
@@ -403,20 +412,32 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
           </Button>
         </div>
         <p className="mb-3 text-xs text-glitch-muted">{t("manage.reorderHint")}</p>
-        <div className="space-y-5">
-          {groups.map((g) => (
-            <div key={g.key}>
-              <h3 className="mb-2 px-1 text-[11px] font-semibold tracking-wider text-glitch-muted uppercase">
-                {g.name}
-              </h3>
-              <Reorder.Group
-                as="ul"
-                axis="y"
-                values={g.ids}
-                onReorder={(ids: string[]) => setGroupOrder(g.key, ids)}
-                className="space-y-2"
-              >
-          {g.ids.map((id, idx) => {
+        <Reorder.Group
+          as="ul"
+          axis="y"
+          values={flat}
+          onReorder={(ids: string[]) => {
+            // The uncategorized header stays first.
+            if (ids[0] !== HEAD + NONE) return;
+            setFlat(ids);
+          }}
+          className="space-y-2"
+        >
+          {flat.map((id) => {
+            const header = headers.get(id);
+            if (header) {
+              return (
+                <Reorder.Item
+                  key={id}
+                  as="li"
+                  value={id}
+                  dragListener={false}
+                  className="px-1 pt-3 text-[11px] font-semibold tracking-wider text-glitch-muted uppercase first:pt-0"
+                >
+                  {header.name}
+                </Reorder.Item>
+              );
+            }
             const ch = byId.get(id);
             if (!ch) return null;
             return (
@@ -425,8 +446,8 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
               value={ch.id}
               disabled={busy}
               label={t("manage.dragHandle", { name: ch.name })}
-              onDrop={() => commitMove(ch, g.key)}
-              onStep={(dir) => stepMove(ch, g.key, dir)}
+              onDrop={() => commitMove(ch)}
+              onStep={(dir) => stepMove(ch, dir)}
             >
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -442,28 +463,6 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                 </p>
               </div>
               <div className="flex flex-wrap gap-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-sm"
-                  className="border-glitch-border"
-                  disabled={busy || idx === 0}
-                  aria-label={t("manage.moveUp")}
-                  onClick={() => stepMove(ch, g.key, -1)}
-                >
-                  <ArrowUp className="size-3.5" />
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-sm"
-                  className="border-glitch-border"
-                  disabled={busy || idx >= g.ids.length - 1}
-                  aria-label={t("manage.moveDown")}
-                  onClick={() => stepMove(ch, g.key, 1)}
-                >
-                  <ArrowDown className="size-3.5" />
-                </Button>
                 <select
                   className="h-7 rounded-md border border-glitch-border bg-glitch-bg px-1 text-xs text-glitch-text"
                   value={ch.categoryId ?? ""}
@@ -579,10 +578,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
             </DraggableChannelRow>
             );
           })}
-              </Reorder.Group>
-            </div>
-          ))}
-        </div>
+        </Reorder.Group>
       </section>
 
       <Dialog open={formOpen} onOpenChange={setFormOpen}>

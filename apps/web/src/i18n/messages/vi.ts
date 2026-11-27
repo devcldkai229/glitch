@@ -373,7 +373,7 @@ export const vi: Messages = {
     moveUp: "Lên trên",
     moveDown: "Xuống dưới",
     dragHandle: "Kéo để đổi thứ tự #{name}. Phím mũi tên cũng di chuyển được.",
-    reorderHint: "Nắm tay cầm và kéo để đổi thứ tự kênh trong cùng danh mục.",
+    reorderHint: "Nắm tay cầm để kéo đổi thứ tự kênh, hoặc thả kênh dưới danh mục khác để chuyển sang danh mục đó.",
     moveToCategory: "Chuyển sang danh mục",
     noCategory: "Không có danh mục",
     deleteConfirm: "Xoá #{name}? Tin nhắn trong kênh sẽ không còn hiển thị.",
