@@ -48,6 +48,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-029 | **Accepted** (2026-11-22) | AI phase 1 = 3 Python services riêng: `services/search` (AI-2 Search & Ask), `services/qa` (AI-3 Q&A Agent), `services/catchup` (AI-5 Catch-up & Radio); mỗi service sở hữu schema/index riêng, dùng chung thư viện `libs/py/glitch_ai` (không phải service). Stack: FastAPI, asyncpg, goose SQL migrations, grpcio (contracts/proto), OTel GenAI. Thiết kế: [ai/](ai/) | Thay hàng `services/search` (Go) và `services/intelligence` (Python gộp) trong service-boundaries khi Accepted; RAG là pipeline tất định (không tool calling) |
 | GL-ADR-030 | **Accepted** (2026-11-22) | Model access qua 3 port theo năng lực (`ChatModel`, `EmbeddingModel`, `SpeechSynthesizer`) với adapter **Ollama (mặc định dev)**, **AWS Bedrock**, **Meta Llama API** (chỉ chat — không có embedding), **Piper** (TTS local; Polly chưa có tiếng Việt) và Fake (test); định tuyến theo task profile + fallback chain + budget guard | Provider trả phí bị khoá bởi `AI_ALLOW_PAID_PROVIDERS=false` tới khi owner duyệt (GL-ADR-006); đổi embedding model = index mới + reindex |
 | GL-ADR-031 | **Accepted** (2026-11-27) | Bạn bè do **Identity** sở hữu (`identity.friendships`, một dòng cho mỗi cặp không thứ tự); tin nhắn riêng **1-1** do **Messaging** sở hữu (`messaging.direct_conversations`, id = `channel_id` của tin; `messages.community_id` NULL). Người lạ nhắn được (trừ khi bị chặn hoặc `allow_dm=false`); không có nhóm chat riêng; DM không vào Search/AI | Messaging tự cấp quyền DM (không hỏi Community); consumer Search/AI phải bỏ qua tin có `community_id` NULL |
+| GL-ADR-032 | **Accepted** (2026-11-27) | Kênh **Đàm thoại** (`channel_type=VOICE`) trong community, voice Phase 1: deployable mới **Media Control** (Go, :8087, schema `media`) giữ lease có fence, phiên phòng, roster; **LiveKit self-hosted** làm SFU; Traefik ForwardAuth trước `/rtc`; roster qua `rt:ch:{channel}` (`voice.state`) | Community thêm bit 25–30 và `channels.user_limit`; Realtime không đổi; camera/share màn hình để Phase 2 (bit `STREAM` đã có) |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -337,6 +338,57 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - Hồ sơ `PRIVATE`: chủ hồ sơ và bạn bè xem đầy đủ. Người khác thấy bản khoá (ảnh đại diện, tên, handle, `restricted: true`), không có bio và không có community chung.
 - **Validation:** integration schema test (ràng buộc, cột nullable, constraint đã validate); khi làm API: test âm (người thứ ba đọc DM, người bị chặn gửi, `allow_dm=false`, token thiếu, tài khoản không ACTIVE).
 - **Revisit trigger:** cần nhóm chat riêng (thêm bảng thành viên), cần "hộp thư chờ" cho người lạ, hoặc cần đưa DM vào tìm kiếm cá nhân.
+
+## 3.14 GL-ADR-032 — Kênh Đàm thoại: Media Control + LiveKit (voice Phase 1) (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-27. Code, test và E2E hai tài khoản (micro giả của Chromium) đã chạy đạt 22/22 ngày 2026-11-28.
+- **Context:** Owner muốn kênh Đàm thoại (icon loa) như Discord: bấm vào là nói chuyện realtime liên tục, thấy ai đang ở trong phòng ngay dưới tên kênh, cuộc gọi không rớt khi chuyển trang. Camera và chia sẻ màn hình sau này cũng chạy trong loại kênh này. Thiết kế nguồn: `docs/GLITCH_Realtime_Media_Master_Design_Rev3.md`.
+- **Decision:**
+  - **Community:**
+    - Thêm `VOICE` vào `chk_channels_channel_type` (00009 NOT VALID, 00010 VALIDATE).
+    - `channels.user_limit smallint` (NULL = 25, CHECK 1..25), do người có `MANAGE_CHANNELS` của community đặt.
+    - Bit 25 `CONNECT_VOICE`, 26 `SPEAK`, 27 `MUTE_MEMBERS`, 28 `DEAFEN_MEMBERS`, 29 `MOVE_MEMBERS`, 30 `STREAM`.
+    - @everyone mặc định có CONNECT_VOICE và SPEAK; role mặc định đã có được bổ sung trong 00009.
+    - Bit voice bị bỏ ở kênh không phải VOICE, ở kênh ARCHIVED và khi thành viên bị timeout.
+    - Kênh VOICE vẫn có chat text theo ACL kênh như cũ.
+  - **Media Control** (`services/media`, deployable mới):
+    - Bảng `media_sessions`, `media_user_leases`, `media_participants`, `media_moderation_actions`, `media_webhook_inbox`.
+    - **Lease theo user có fence:** mỗi lần join tăng fence. Một user chỉ có một kết nối thoại; join kênh khác thì kết nối cũ bị REVOKED và LiveKit `RemoveParticipant`.
+    - **Join:** một transaction, khoá lease rồi tới session, đếm chỗ theo `user_limit`. Sau commit mới gọi LiveKit và ký token (TTL 2 phút, chỉ micro, `canPublishData=false`).
+    - **Identity LiveKit** `u:{userId}:f:{fence}`. ForwardAuth `/internal/rtc/admit` kiểm token rồi kiểm lease/participant trên PG; lỗi thì từ chối (fail closed).
+    - **Webhook LiveKit** có chữ ký, chống trùng bằng inbox.
+    - **Reconciler 10s:** CONNECTING quá 30s, mất quyền thì REVOKED, phòng rỗng quá 60s thì đóng; mở lại dùng generation mới.
+    - Roster được gửi qua Redis `rt:ch:{channel}` với `event_type=voice.state`, payload có `fence` để client bỏ qua sự kiện muộn của kết nối cũ.
+  - **LiveKit:** self-hosted trong Compose (`livekit/livekit-server:v1.8.4`, UDP mux 7882, TCP 7881, signaling 7880 chỉ bind loopback). Secret do `pnpm services:env` sinh vào `.env` (gitignored).
+  - **Web:**
+    - `Room` sống ở module scope (`lib/voice/controller.ts`), provider gắn trong `AppProviders` ngoài `AppShell`, nên chuyển trang không cắt cuộc gọi.
+    - livekit-client chỉ được tải khi join lần đầu.
+    - Nhận diện giọng nói hoặc nhấn để nói (phím mặc định V, chỉ khi tab có focus, tự nhả khi mất focus); tắt mic/tắt nghe, chọn thiết bị, khử ồn/vọng.
+    - Moderator: tắt mic, tắt nghe, ngắt kết nối.
+    - BFF `/api/bff/voice/{join,rosters}` gắn thêm hồ sơ; các route khác qua gateway `media`.
+- **Alternatives considered:**
+  - Đặt voice trong Realtime: trộn đường dữ liệu WebSocket với điều phối SFU, và Realtime vốn không giữ trạng thái.
+  - Dùng LiveKit Cloud: trả phí và dữ liệu ra ngoài, trái quy tắc local-first.
+  - Mesh WebRTC P2P: không mở rộng được quá ~4 người.
+  - Không dùng lease (chỉ dựa vào LiveKit identity): không chặn được hai tab hay kết nối lại bằng token cũ.
+- **Consequences:**
+  - Thêm một deployable, một schema và một container hạ tầng.
+  - Thu hồi quyền có độ trễ tối đa ~15s ở Phase 1, vì reconciler chạy theo chu kỳ; ForwardAuth chặn kết nối lại ngay.
+  - Media không nhận sự kiện SQS ở Phase 1; consumer để thu hồi tức thì là việc Phase 2.
+- **Validation:**
+  - `services/media`: integration test với testcontainers (30 người tranh 2 chỗ → đúng 2, idempotency, chuyển phòng làm admit cũ bị từ chối, webhook trùng, moderation, reconciler, generation mới).
+  - Community: unit test quyền voice.
+  - Web: unit test reducer roster/prefs.
+  - E2E Playwright (hai tài khoản, fake media, 2026-11-28) đạt 22/22:
+    - tạo kênh VOICE; phòng đầy (409); admin tăng giới hạn và có hiệu lực ngay;
+    - âm thanh hai chiều (~24 KB/2,5s mỗi phía); tắt mic thì 0 byte; nhấn để nói (thả phím ~0, giữ phím ~20 KB/2s);
+    - chuyển trang vẫn giữ cùng PeerConnection; kiểm duyệt viên ngắt kết nối có hiệu lực sau ~300 ms.
+  - Đo trên máy local (`next dev`):
+    - API join ~125–195 ms khi phòng đã mở, ~500 ms khi phải tạo phòng mới;
+    - sự kiện roster tới client khác 2–40 ms sau khi API trả về;
+    - từ lúc bấm đến khi kết nối RTC ~2,0 s, trong đó ~1,1 s là ICE/DTLS.
+  - Next `Permissions-Policy` đổi `microphone=()` thành `microphone=(self)`; nếu không đổi thì trình duyệt chặn micro.
+  - Giới hạn người bị cache 5s ở Media: khi gặp ROOM_FULL thì đọc lại giới hạn một lần. Trần ở SFU luôn là 25, Media mới là nơi đếm chỗ.
+- **Revisit trigger:** camera/chia sẻ màn hình (Phase 2), gọi trong DM, nhiều vùng/nhiều node LiveKit, hoặc cần thu hồi quyền tức thì.
 
 ## 4. Cách thêm/sửa ADR
 
