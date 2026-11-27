@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2, Radio } from "lucide-react";
 
 import { ChannelHeader } from "@/components/community/workspace/channel-header";
@@ -15,6 +15,7 @@ import { AccessRevokedState } from "@/components/realtime/access-revoked-state";
 import { ReconnectBanner } from "@/components/realtime/reconnect-banner";
 import { SyncProgressNotice } from "@/components/realtime/sync-progress-notice";
 import { Button } from "@/components/ui/button";
+import { VoiceStage } from "@/components/voice/voice-stage";
 import { messagesForChannel } from "@/lib/community/workspace-selectors";
 import type { CommunityWorld } from "@/data/community/types";
 import { findChannel } from "@/lib/community/channel-tree";
@@ -43,6 +44,7 @@ export function ChannelViewport({
   const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
   const loadAroundMessage = useCommunityWorkspaceStore((s) => s.loadAroundMessage);
   const aroundRequested = useRef<string | null>(null);
+  const [voiceChatOpen, setVoiceChatOpen] = useState(false);
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
   const bundleFromStore = useCommunityWorkspaceStore(
     (s) => s.bundles[community.id],
@@ -116,11 +118,47 @@ export function ChannelViewport({
   const pinned = (bundle.pinnedByChannel?.[channel.id] ?? []).filter((m) => m.status !== "DELETED");
   const isLive = channel.channelType === "LIVE";
   const isAnnounce = channel.channelType === "ANNOUNCEMENT";
+  const isVoice = channel.channelType === "VOICE";
   const parentThread = openThreadId
     ? messages.find((m) => m.id === openThreadId) ??
       bundle.messages.find((m) => m.id === openThreadId)
     : undefined;
   const accessRevoked = connectionState === "ACCESS_REVOKED";
+
+  const chatView = accessRevoked ? (
+            <AccessRevokedState channelName={channel.name} />
+          ) : liveChannel.loading ? (
+            <div
+              className="flex flex-1 items-center justify-center gap-2 text-sm text-glitch-muted"
+              role="status"
+            >
+              <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
+              {t("workspace.loadingMessages")}
+            </div>
+          ) : liveChannel.error && messages.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
+              <p className="text-sm text-glitch-text">{liveChannel.error}</p>
+              <Button type="button" size="sm" variant="outline" onClick={liveChannel.retry}>
+                {t("common.retry")}
+              </Button>
+            </div>
+          ) : (
+            <>
+              <PinnedMessageBanner
+                pinned={pinned}
+                communityId={community.id}
+                members={bundle.members}
+              />
+              <ChannelMessageList
+                communityId={community.id}
+                channelId={channel.id}
+                bundle={bundle}
+                messages={messages}
+                announcement={isAnnounce}
+              />
+              <MessageComposer channel={channel} communityId={community.id} />
+            </>
+          );
 
   return (
     <div className="flex h-full min-h-0 flex-1">
@@ -145,45 +183,31 @@ export function ChannelViewport({
             </h2>
             <p className="mt-3 max-w-md text-sm text-glitch-muted">{t("workspace.liveSoonBody")}</p>
           </div>
-        ) : accessRevoked ? (
-          <AccessRevokedState channelName={channel.name} />
-        ) : liveChannel.loading ? (
-          <div
-            className="flex flex-1 items-center justify-center gap-2 text-sm text-glitch-muted"
-            role="status"
-          >
-            <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
-            {t("workspace.loadingMessages")}
-          </div>
-        ) : liveChannel.error && messages.length === 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
-            <p className="text-sm text-glitch-text">{liveChannel.error}</p>
-            <Button type="button" size="sm" variant="outline" onClick={liveChannel.retry}>
-              {t("common.retry")}
-            </Button>
+        ) : isVoice ? (
+          <div className="relative flex min-h-0 flex-1">
+            <VoiceStage
+              community={community}
+              channel={channel}
+              chatOpen={voiceChatOpen}
+              onToggleChat={() => setVoiceChatOpen((v) => !v)}
+            />
+            {voiceChatOpen ? (
+              <section
+                aria-label={t("voice.chat")}
+                className="flex w-full max-w-[380px] min-w-0 flex-col border-l border-glitch-border/70 max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-20 max-lg:bg-glitch-bg"
+              >
+                {chatView}
+              </section>
+            ) : null}
           </div>
         ) : (
-          <>
-            <PinnedMessageBanner
-              pinned={pinned}
-              communityId={community.id}
-              members={bundle.members}
-            />
-            <ChannelMessageList
-              communityId={community.id}
-              channelId={channel.id}
-              bundle={bundle}
-              messages={messages}
-              announcement={isAnnounce}
-            />
-            <MessageComposer channel={channel} communityId={community.id} />
-          </>
+          chatView
         )}
       </div>
 
       {parentThread && !accessRevoked ? (
         <ThreadPanel bundle={bundle} parent={parentThread} />
-      ) : !accessRevoked ? (
+      ) : !accessRevoked && !(isVoice && voiceChatOpen) ? (
         <CommunityContextPanel
           bundle={bundle}
           channel={channel}

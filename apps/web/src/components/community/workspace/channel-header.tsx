@@ -9,6 +9,7 @@ import {
   Megaphone,
   Pin,
   Radio,
+  Volume2,
   Search,
   Shield,
   Users,
@@ -42,6 +43,9 @@ function HeaderIcon({ channel }: { channel: ChannelNode }) {
   }
   if (channel.channelType === "LIVE") {
     return <Radio className="size-4 text-glitch-accent" aria-hidden />;
+  }
+  if (channel.channelType === "VOICE") {
+    return <Volume2 className="size-4 text-glitch-accent" aria-hidden />;
   }
   return <Hash className="size-4 text-glitch-accent" aria-hidden />;
 }

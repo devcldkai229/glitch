@@ -87,6 +87,12 @@ const PERMISSION_BIT_ORDER: readonly PermissionBit[] = [
   "VIEW_AUDIT_LOG",
   "START_LIVE",
   "ADMINISTRATOR",
+  "CONNECT_VOICE",
+  "SPEAK",
+  "MUTE_MEMBERS",
+  "DEAFEN_MEMBERS",
+  "MOVE_MEMBERS",
+  "STREAM",
 ];
 
 function normalizeBitString(raw: string): string {
@@ -457,6 +463,7 @@ export function treeChannelToNode(
     slowmodeSeconds: 0,
     nsfw: ch.nsfw,
     retentionDays: null,
+    userLimit: ch.user_limit ?? null,
     state: ch.state as ChannelNode["state"],
     position: ch.position,
     unread: false,
@@ -478,6 +485,7 @@ export function channelDetailToNode(d: ChannelDetailDto): ChannelNode {
     slowmodeSeconds: d.slowmode_seconds ?? 0,
     nsfw: d.nsfw,
     retentionDays: d.retention_days ?? null,
+    userLimit: d.user_limit ?? null,
     state: d.state as ChannelNode["state"],
     position: d.position,
     unread: false,

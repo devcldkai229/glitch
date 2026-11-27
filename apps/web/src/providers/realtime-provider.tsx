@@ -8,7 +8,10 @@ import { bffKeys } from "@/lib/bff/query-keys";
 import { messagingQueryKeys } from "@/lib/messaging/query-keys";
 import { RealtimeConnection, type ConnectionState } from "@/lib/realtime/connection";
 import { invalidationKey, routeEvent, routeResync, type EventData, type Invalidation } from "@/lib/realtime/routing";
+import { onRosterEvent } from "@/lib/voice/controller";
+import type { VoiceParticipantWire } from "@/lib/voice/roster";
 import { useTypingStore } from "@/stores/typing-store";
+import { useVoiceStore } from "@/stores/voice-store";
 
 type RevokedListener = (channelIds: string[], communityIds: string[]) => void;
 
@@ -90,6 +93,14 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
             if (ev.channel_id && p.user_id) useTypingStore.getState().add(ev.channel_id, p.user_id);
             return; // ephemeral: no cache work
           }
+          if (ev.type === "voice.state") {
+            const v = ev.payload as VoiceParticipantWire | undefined;
+            if (ev.channel_id && v?.user_id) {
+              useVoiceStore.getState().applyRosterEvent(ev.channel_id, v);
+              onRosterEvent(ev.channel_id, v);
+            }
+            return; // ephemeral roster delta (GL-ADR-032)
+          }
           if (ev.type === "message.created" && ev.channel_id && p.author_id) {
             useTypingStore.getState().clear(ev.channel_id, p.author_id);
           }
@@ -161,4 +172,18 @@ export function useRealtimeRevoked(listener: RevokedListener) {
 export function useTypingNotifier(): (channelId: string) => void {
   const { connection } = useContext(RealtimeContext);
   return useMemo(() => (channelId: string) => connection?.typing(channelId), [connection]);
+}
+
+/**
+ * Follows several channels while mounted (voice rosters in the sidebar).
+ * `key` is a stable join of the ids so the effect only re-runs on change.
+ */
+export function useRealtimeFollow(channelIds: string[]) {
+  const { connection } = useContext(RealtimeContext);
+  const key = channelIds.join(",");
+  useEffect(() => {
+    if (!connection || !key) return;
+    const offs = key.split(",").map((id) => connection.followChannel(id));
+    return () => offs.forEach((off) => off());
+  }, [connection, key]);
 }

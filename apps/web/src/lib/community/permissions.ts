@@ -38,6 +38,12 @@ export const ALL_PERMISSION_BITS: PermissionBit[] = [
   "VIEW_AUDIT_LOG", // 22
   "START_LIVE", // 23
   "ADMINISTRATOR", // 24
+  "CONNECT_VOICE", // 25
+  "SPEAK", // 26
+  "MUTE_MEMBERS", // 27
+  "DEAFEN_MEMBERS", // 28
+  "MOVE_MEMBERS", // 29
+  "STREAM", // 30
 ];
 
 /** Answers whether the caller holds a bit (see useMessagingCan / useLiveCommunityGate). */
@@ -88,6 +94,8 @@ export function channelTypeLabel(type: ChannelType): string {
       return "Announcement";
     case "LIVE":
       return "Live";
+    case "VOICE":
+      return "Voice";
   }
 }
 

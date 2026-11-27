@@ -12,7 +12,7 @@ export type CommunityVisibility = "PUBLIC" | "PRIVATE";
 export type JoinPolicy = "OPEN" | "APPROVAL" | "INVITE_ONLY";
 export type MembershipStatus = "NONE" | "ACTIVE" | "PENDING" | "BANNED";
 
-export type ChannelType = "TEXT" | "ANNOUNCEMENT" | "LIVE";
+export type ChannelType = "TEXT" | "ANNOUNCEMENT" | "LIVE" | "VOICE";
 /** D1: INHERIT = community base permissions — no category override UI in v1. */
 export type ChannelVisibility = "PUBLIC" | "PRIVATE" | "INHERIT";
 export type ChannelState = "ACTIVE" | "ARCHIVED" | "DELETED";
@@ -95,7 +95,14 @@ export type PermissionBit =
   | "MANAGE_COMMUNITY"
   | "VIEW_AUDIT_LOG"
   | "START_LIVE"
-  | "ADMINISTRATOR";
+  | "ADMINISTRATOR"
+  // Voice (GL-ADR-032), bits 25–30.
+  | "CONNECT_VOICE"
+  | "SPEAK"
+  | "MUTE_MEMBERS"
+  | "DEAFEN_MEMBERS"
+  | "MOVE_MEMBERS"
+  | "STREAM";
 
 export type OverrideState = "INHERIT" | "ALLOW" | "DENY";
 
@@ -293,6 +300,8 @@ export type ChannelNode = {
   slowmodeSeconds: number;
   nsfw: boolean;
   retentionDays: number | null;
+  /** VOICE seat cap (1..25); null = default 25. */
+  userLimit?: number | null;
   state: ChannelState;
   position: number;
   /** Local / Messaging only — not returned by Community #33. */
@@ -531,4 +540,6 @@ export type ChannelFormDraft = {
   slowmodeSeconds: number;
   nsfw: boolean;
   retentionDays: number | null;
+  /** VOICE only: seat cap 1..25; null = default 25. */
+  userLimit?: number | null;
 };

@@ -90,3 +90,12 @@ test("subscription webhooks are never reachable through the browser gateway", ()
   assert.equal(matchGatewayRoute("subscription", "POST", ["v1", "webhooks", "payos"]), null);
   assert.notEqual(matchGatewayRoute("subscription", "POST", ["v1", "payment-methods"]), null);
 });
+
+test("media gateway (GL-ADR-032): only /v1/voice, never internal routes", () => {
+  const id = "01a30000-0000-7000-8000-0000000000d1";
+  assert.equal(matchGatewayRoute("media", "POST", ["v1", "voice", "channels", id, "join"])?.servicePath, `/v1/voice/channels/${id}/join`);
+  assert.equal(matchGatewayRoute("media", "POST", ["v1", "voice", "rosters"])?.public, false);
+  assert.equal(matchGatewayRoute("media", "GET", ["internal", "rtc", "admit"]), null);
+  assert.equal(matchGatewayRoute("media", "POST", ["v1", "other"]), null);
+  assert.equal(matchGatewayRoute("media", "DELETE", ["v1", "voice", "leave"]), null);
+});

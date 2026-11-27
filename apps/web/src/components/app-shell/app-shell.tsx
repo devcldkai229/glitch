@@ -10,6 +10,7 @@ import { ShellNoticeDialog } from "@/components/app-shell/shell-notice-dialog";
 import { ShellProvider } from "@/components/app-shell/shell-context";
 import { DeletionBanner } from "@/components/profile/settings/account-deletion";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { VoiceDock } from "@/components/voice/voice-dock";
 
 type AppShellProps = {
   title?: string;
@@ -32,6 +33,7 @@ export function AppShell({ title, children }: AppShellProps) {
             <div className="flex min-h-0 flex-1 overflow-hidden">
               {children}
             </div>
+            <VoiceDock />
           </div>
           <MobileNavigation />
           <CommandSearch />

@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronDown, Hash, Megaphone, Radio, Archive } from "lucide-react";
+import { Fragment } from "react";
+import { ChevronDown, Hash, Megaphone, Radio, Archive, Volume2 } from "lucide-react";
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -15,6 +16,10 @@ import { cn } from "@/lib/utils";
 import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useT } from "@/i18n/provider";
+import { useJoinVoice } from "@/components/voice/use-join-voice";
+import { VoiceRoomMembers } from "@/components/voice/voice-room-members";
+import { useVoiceRosters } from "@/hooks/use-voice-rosters";
+import { useVoiceStore } from "@/stores/voice-store";
 
 function TypeIcon({ channel }: { channel: ChannelNode }) {
   if (channel.state === "ARCHIVED") {
@@ -25,6 +30,9 @@ function TypeIcon({ channel }: { channel: ChannelNode }) {
   }
   if (channel.channelType === "LIVE") {
     return <Radio className="size-3.5 shrink-0" aria-hidden />;
+  }
+  if (channel.channelType === "VOICE") {
+    return <Volume2 className="size-4 shrink-0" aria-hidden />;
   }
   return <Hash className="size-3.5 shrink-0" aria-hidden />;
 }
@@ -44,6 +52,12 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
   const tree = buildVisibleTree(bundle, (ch) => canViewChannel(can, ch));
   const readStates = useReadStates(tree.flatMap((g) => g.channels.map((c) => c.id)));
   const canManage = can("MANAGE_CHANNELS");
+  const canConnect = can("CONNECT_VOICE");
+  const voiceIds = tree.flatMap((g) => g.channels.filter((c) => c.channelType === "VOICE").map((c) => c.id));
+  useVoiceRosters(voiceIds);
+  const join = useJoinVoice();
+  const voiceChannelId = useVoiceStore((s) => (s.status === "idle" ? null : s.target?.channelId ?? null));
+  const voiceCounts = useVoiceStore((s) => s.rosters);
 
   return (
     <nav aria-label={t("workspace.channels")} className="flex flex-col gap-3">
@@ -76,10 +90,24 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
                 // The server's unread counter (#22).
                 const unreadApprox = active ? 0 : (readStates[channel.id]?.unread ?? 0);
                 const unreadLabel = unreadBadgeLabel(unreadApprox);
+                const isVoice = channel.channelType === "VOICE";
                 const showUnread =
-                  !active && (channel.unread || unreadApprox > 0);
+                  !isVoice && !active && (channel.unread || unreadApprox > 0);
+                const inRoom = isVoice && voiceChannelId === channel.id;
+                const voiceCount = isVoice ? Object.keys(voiceCounts[channel.id] ?? {}).length : 0;
+                const onVoiceClick = () => {
+                  if (!isVoice || inRoom || !canConnect || channel.state === "ARCHIVED") return;
+                  void join({
+                    channelId: channel.id,
+                    channelName: channel.name,
+                    communityId: community.id,
+                    communitySlug: community.slug,
+                    communityName: community.name,
+                  });
+                };
                 return (
-                  <Tooltip key={channel.id}>
+                  <Fragment key={channel.id}>
+                  <Tooltip>
                     <TooltipTrigger
                       render={
                         <Link
@@ -94,6 +122,7 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
                             channel.state === "ARCHIVED" && "opacity-60",
                           )}
                           aria-current={active ? "page" : undefined}
+                          onClick={isVoice ? onVoiceClick : undefined}
                         />
                       }
                     >
@@ -107,9 +136,14 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
                         />
                       ) : null}
                       <TypeIcon channel={channel} />
-                      <span className="min-w-0 flex-1 truncate">
+                      <span className={cn("min-w-0 flex-1 truncate", inRoom && "text-glitch-success")}>
                         {channel.name}
                       </span>
+                      {isVoice && channel.userLimit && voiceCount > 0 ? (
+                        <span className="shrink-0 rounded-md bg-glitch-surface-2 px-1.5 py-px text-[11px] tabular-nums text-glitch-muted">
+                          {String(voiceCount).padStart(2, "0")}/{String(channel.userLimit).padStart(2, "0")}
+                        </span>
+                      ) : null}
                       {showUnread ? (
                         unreadLabel ? (
                           <span
@@ -129,6 +163,8 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
                       {canManage ? ` · v${channel.version}` : ""}
                     </TooltipContent>
                   </Tooltip>
+                  {isVoice ? <VoiceRoomMembers channelId={channel.id} /> : null}
+                  </Fragment>
                 );
               })}
             </CollapsibleContent>

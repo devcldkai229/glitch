@@ -8,6 +8,7 @@ import { useState } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { RealtimeProvider } from "@/providers/realtime-provider";
 import { SessionGuard } from "@/providers/session-guard";
+import { VoiceProvider } from "@/providers/voice-provider";
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
@@ -29,7 +30,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       <SessionProvider refetchInterval={5 * 60}>
         <SessionGuard />
         <QueryClientProvider client={queryClient}>
-          <RealtimeProvider>{children}</RealtimeProvider>
+          <RealtimeProvider>
+            <VoiceProvider>{children}</VoiceProvider>
+          </RealtimeProvider>
           <Toaster position="bottom-right" richColors closeButton />
         </QueryClientProvider>
       </SessionProvider>

@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Globe2, Hash, KeyRound, Layers, Lock, Megaphone, Radio, ScrollText, Users } from "lucide-react";
+import { ArrowLeft, Globe2, Hash, KeyRound, Layers, Lock, Megaphone, Radio, ScrollText, Users, Volume2 } from "lucide-react";
 
 import { PageSkeleton } from "@/components/common/states";
 import { JoinActionBar } from "@/components/community/join-action-bar";
@@ -23,6 +23,7 @@ const channelIcon = {
   TEXT: Hash,
   ANNOUNCEMENT: Megaphone,
   LIVE: Radio,
+  VOICE: Volume2,
 } as const;
 
 const RULES_PREVIEW = 3;

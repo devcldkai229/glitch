@@ -282,6 +282,8 @@ export type ChannelTreeChannelDto = {
   permission_version: number;
   category_id: string | null;
   topic?: string | null;
+  /** VOICE seat cap (GL-ADR-032); absent = default 25. */
+  user_limit?: number | null;
 };
 
 export type ChannelTreeDto = {
@@ -331,6 +333,8 @@ export type CreateChannelBodyDto = {
   topic?: string | null;
   nsfw?: boolean;
   slowmode_seconds?: number | null;
+  /** VOICE only (1..25); omitted = default 25. */
+  user_limit?: number | null;
 };
 
 export type ChannelDetailDto = {
@@ -349,6 +353,7 @@ export type ChannelDetailDto = {
   topic?: string | null;
   slowmode_seconds?: number | null;
   retention_days?: number | null;
+  user_limit?: number | null;
   permissions?: string;
 };
 
@@ -360,6 +365,8 @@ export type PatchChannelBodyDto = {
   visibility?: string | null;
   slowmode_seconds?: number | null;
   retention_days?: number | null;
+  /** VOICE only; null clears back to the default (25). */
+  user_limit?: number | null;
 };
 
 export type MoveChannelBodyDto = {

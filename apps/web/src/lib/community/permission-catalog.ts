@@ -10,6 +10,7 @@ export type PermissionGroupId =
   | "MESSAGING"
   | "MODERATION"
   | "COMMUNITY"
+  | "VOICE"
   | "OTHER";
 
 export type PermissionMeta = {
@@ -160,6 +161,42 @@ export const PERMISSION_CATALOG: PermissionMeta[] = [
     description: "Read the community audit trail.",
   },
   {
+    bit: "CONNECT_VOICE",
+    group: "VOICE",
+    label: "Connect",
+    description: "Join voice channels.",
+  },
+  {
+    bit: "SPEAK",
+    group: "VOICE",
+    label: "Speak",
+    description: "Talk in voice channels.",
+  },
+  {
+    bit: "MUTE_MEMBERS",
+    group: "VOICE",
+    label: "Mute members",
+    description: "Server-mute other people in voice channels.",
+  },
+  {
+    bit: "DEAFEN_MEMBERS",
+    group: "VOICE",
+    label: "Deafen members",
+    description: "Server-deafen other people in voice channels.",
+  },
+  {
+    bit: "MOVE_MEMBERS",
+    group: "VOICE",
+    label: "Disconnect members",
+    description: "Disconnect people from voice channels.",
+  },
+  {
+    bit: "STREAM",
+    group: "VOICE",
+    label: "Video",
+    description: "Share camera or screen in voice channels (coming soon).",
+  },
+  {
     bit: "START_LIVE",
     group: "OTHER",
     label: "Start live",
@@ -181,6 +218,7 @@ export const PERMISSION_GROUPS: {
   { id: "MESSAGING", label: "Messaging" },
   { id: "MODERATION", label: "Moderation" },
   { id: "COMMUNITY", label: "Community management" },
+  { id: "VOICE", label: "Voice" },
   { id: "OTHER", label: "Other" },
 ];
 

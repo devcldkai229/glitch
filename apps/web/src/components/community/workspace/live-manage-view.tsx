@@ -505,6 +505,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                       slowmodeSeconds: ch.slowmodeSeconds,
                       nsfw: ch.nsfw,
                       retentionDays: ch.retentionDays,
+                      userLimit: ch.userLimit ?? null,
                     });
                     setFormOpen(true);
                   }}
@@ -628,7 +629,33 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
               <option value="TEXT">{t("manage.types.TEXT")}</option>
               <option value="ANNOUNCEMENT">{t("manage.types.ANNOUNCEMENT")}</option>
               <option value="LIVE">{t("manage.types.LIVE")}</option>
+              <option value="VOICE">{t("manage.types.VOICE")}</option>
             </select>
+            {draft.channelType === "VOICE" ? (
+              <>
+                <label className="block text-xs font-medium text-glitch-muted" htmlFor="ch-user-limit">
+                  {t("manage.userLimit")}
+                </label>
+                <Input
+                  id="ch-user-limit"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={25}
+                  value={draft.userLimit ?? ""}
+                  placeholder="25"
+                  onChange={(e) => {
+                    const raw = e.target.value.trim();
+                    const n = Math.round(Number(raw));
+                    setDraft((d) => ({
+                      ...d,
+                      userLimit: raw === "" || !Number.isFinite(n) ? null : Math.min(25, Math.max(1, n)),
+                    }));
+                  }}
+                />
+                <p className="text-xs text-glitch-muted">{t("manage.userLimitHint")}</p>
+              </>
+            ) : null}
             <label className="block text-xs font-medium text-glitch-muted" htmlFor="ch-visibility">{t("manage.visibility")}</label>
             <select
               id="ch-visibility"
@@ -683,6 +710,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                         nsfw: draft.nsfw,
                         slowmode_seconds: draft.slowmodeSeconds,
                         retention_days: draft.retentionDays,
+                        ...(editing.channelType === "VOICE" ? { user_limit: draft.userLimit ?? null } : {}),
                       },
                       ver,
                     );
@@ -699,6 +727,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                         topic: draft.topic || null,
                         nsfw: draft.nsfw,
                         slowmode_seconds: draft.slowmodeSeconds,
+                        ...(draft.channelType === "VOICE" && draft.userLimit ? { user_limit: draft.userLimit } : {}),
                       },
                     );
                     channelDetailToNode(created);
