@@ -4,12 +4,14 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { TopicPicker } from "@/components/community/topic-picker";
 import { Button } from "@/components/ui/button";
 import type { CommunityWorld } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
 import { workspaceHydrateQueryKey } from "@/hooks/use-workspace-hydrate";
 import { IdentityApiError } from "@/lib/api/errors";
 import { getCommunityClient } from "@/lib/community/community-client";
+import { communityTheme } from "@/lib/community/community-theme";
 import { communityQueryKeys } from "@/lib/community/query-keys";
 import { useT } from "@/i18n/provider";
 
@@ -58,6 +60,8 @@ function LiveAppearance({
   const [iconPreview, setIconPreview] = useState<string | null>(null);
   const [pendingCover, setPendingCover] = useState<File | null>(null);
   const [pendingIcon, setPendingIcon] = useState<File | null>(null);
+  // null = unchanged (show the server's topics).
+  const [topicDraft, setTopicDraft] = useState<string[] | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const coverObj = useRef<string | null>(null);
@@ -87,7 +91,11 @@ function LiveAppearance({
 
   const header = headerQ.data;
   const readOnly = !canManage || header.state !== "ACTIVE";
-  const coverUrl = coverPreview || community.coverImage || "/topics/tech.webp";
+  const savedTopics = header.topic_keys ?? [];
+  const topics = topicDraft ?? savedTopics;
+  const topicsChanged = topicDraft !== null && topicDraft.join() !== savedTopics.join();
+  const coverUrl =
+    coverPreview || community.coverImage || communityTheme(topics, community.name).artwork || "/topics/tech.webp";
   const iconUrl = iconPreview || community.iconImage || "";
 
   function onFile(kind: "cover" | "icon", file: File | undefined) {
@@ -139,7 +147,7 @@ function LiveAppearance({
       if (pendingCover) {
         bannerKey = await uploadOne(pendingCover, "banner");
       }
-      if (iconKey === undefined && bannerKey === undefined) {
+      if (iconKey === undefined && bannerKey === undefined && !topicsChanged) {
         setNotice(t("appearance.pickOne"));
         return;
       }
@@ -147,9 +155,12 @@ function LiveAppearance({
         version: header.version,
         icon_object_key: iconKey,
         banner_object_key: bannerKey,
+        topic_keys: topicsChanged ? topics : undefined,
       });
       setPendingCover(null);
       setPendingIcon(null);
+      setTopicDraft(null);
+      void queryClient.invalidateQueries({ queryKey: communityQueryKeys.preview(community.slug) });
       setNotice(t("appearance.saved"));
       void queryClient.invalidateQueries({
         queryKey: workspaceHydrateQueryKey(community.slug),
@@ -233,6 +244,11 @@ function LiveAppearance({
           />
         </label>
       </div>
+
+      <section className="space-y-2">
+        <h2 className="text-sm font-medium text-glitch-text">{t("topicPicker.label")}</h2>
+        <TopicPicker value={topics} onChange={setTopicDraft} disabled={readOnly || busy} />
+      </section>
 
       {canManage ? (
         <Button

@@ -62,6 +62,8 @@ export type CreateCommunityDraft = {
   description: string;
   visibility: CommunityVisibility;
   joinPolicy: JoinPolicy;
+  /** settings.topic_keys, primary first (at most 3). */
+  topicKeys: string[];
   /** Not uploaded yet (Community has no icon/cover upload). */
   coverPreview: string | null;
   iconPreview: string | null;

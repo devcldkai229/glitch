@@ -16,6 +16,7 @@ export type CreateCommunityBodyDto = {
   description?: string | null;
   visibility: string;
   join_policy: string;
+  topic_keys?: string[];
 };
 
 export type CreateCommunityResponseDto = {
@@ -73,6 +74,8 @@ export type PatchCommunityBodyDto = {
   banner_object_key?: string | null;
   rules?: string[];
   ai?: CommunityAiSettingsDto;
+  /** Replaces settings.topic_keys (catalog keys, at most 3). */
+  topic_keys?: string[];
 };
 
 export type CommunityAiSettingsDto = {

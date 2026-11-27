@@ -167,6 +167,7 @@ export function createCommunityBodyFromDraft(
     description: draft.description || null,
     visibility: draft.visibility,
     join_policy: draft.joinPolicy,
+    topic_keys: draft.topicKeys,
   };
 }
 

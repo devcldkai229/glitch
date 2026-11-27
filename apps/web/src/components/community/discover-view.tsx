@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -15,7 +16,9 @@ import { useShell } from "@/hooks/bff/use-shell";
 import { useCommunityAccessToken } from "@/hooks/use-community-access-token";
 import { useFormat, useT } from "@/i18n/provider";
 import { getCommunityClient } from "@/lib/community/community-client";
+import { communityTheme } from "@/lib/community/community-theme";
 import { communityQueryKeys } from "@/lib/community/query-keys";
+import { communityAccentClass } from "@/lib/home/community-accent";
 import { cn } from "@/lib/utils";
 
 /** Public communities from Community #7 (guest-capable), searchable by name. */
@@ -95,23 +98,50 @@ export function DiscoverView() {
         />
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {items.map((c) => (
-            <li key={c.id}>
-              <Link
-                href={`/app/communities/${encodeURIComponent(c.slug)}`}
-                className="group flex h-full items-center gap-3 rounded-xl border border-glitch-border/80 bg-glitch-surface/30 p-4 transition hover:border-glitch-accent/40 hover:bg-glitch-surface/60 focus-visible:ring-2 focus-visible:ring-glitch-accent focus-visible:outline-none"
-              >
-                <CommunityIcon name={c.name} size="lg" />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-display text-sm font-semibold text-glitch-text">{c.name}</p>
-                  <p className="truncate text-xs text-glitch-muted">
-                    {t("discover.members", { count: c.member_count, n: fmt.number(c.member_count) })}
-                  </p>
-                </div>
-                {joined.has(c.id) ? <StatusBadge tone="ok">{t("discover.joined")}</StatusBadge> : null}
-              </Link>
-            </li>
-          ))}
+          {items.map((c) => {
+            const theme = communityTheme(c.topic_keys, c.name);
+            return (
+              <li key={c.id}>
+                <Link
+                  href={`/app/communities/${encodeURIComponent(c.slug)}`}
+                  className="group flex h-full flex-col overflow-hidden rounded-2xl bg-glitch-surface/50 ring-1 ring-glitch-border/70 transition hover:-translate-y-0.5 hover:ring-glitch-accent/40 focus-visible:ring-2 focus-visible:ring-glitch-accent focus-visible:outline-none motion-reduce:hover:translate-y-0"
+                >
+                  <div className="relative h-24 overflow-hidden">
+                    {theme.artwork ? (
+                      <Image
+                        src={theme.artwork}
+                        alt=""
+                        fill
+                        sizes="(max-width:640px) 100vw, 400px"
+                        className="object-cover transition duration-500 motion-safe:group-hover:scale-105"
+                      />
+                    ) : (
+                      <div className={cn("absolute inset-0", communityAccentClass(theme.accent))} aria-hidden />
+                    )}
+                    <div className="absolute inset-0 bg-linear-to-t from-glitch-surface via-glitch-surface/40 to-transparent" />
+                    {joined.has(c.id) ? (
+                      <StatusBadge tone="ok" className="absolute top-2 right-2">
+                        {t("discover.joined")}
+                      </StatusBadge>
+                    ) : null}
+                  </div>
+                  <div className="-mt-6 flex flex-1 flex-col px-4 pb-4">
+                    <CommunityIcon name={c.name} size="md" className="relative ring-4 ring-glitch-surface" />
+                    <p className="mt-2 truncate font-display text-[15px] font-semibold text-glitch-text">{c.name}</p>
+                    {theme.topicKeys[0] ? (
+                      <p className="text-[12px] font-medium text-glitch-accent/90">{t(`topics.labels.${theme.topicKeys[0]}`)}</p>
+                    ) : null}
+                    {c.description ? (
+                      <p className="mt-1.5 line-clamp-2 text-[13px] leading-snug text-glitch-muted">{c.description}</p>
+                    ) : null}
+                    <p className="mt-auto pt-3 text-xs text-glitch-muted">
+                      {t("discover.members", { count: c.member_count, n: fmt.number(c.member_count) })}
+                    </p>
+                  </div>
+                </Link>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

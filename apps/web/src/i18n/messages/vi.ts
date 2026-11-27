@@ -568,6 +568,12 @@ export const vi: Messages = {
     open: "Mở cộng đồng",
     join: "Xem cộng đồng",
   },
+  topicPicker: {
+    label: "Chủ đề",
+    search: "Lọc chủ đề",
+    count: "Đã chọn {n}/{max}",
+    hint: "Tối đa 3. Chủ đề đầu tiên là chủ đề chính; ảnh của nó làm banner cho đến khi bạn tải ảnh lên.",
+  },
   communityPage: {
     loading: "Đang tải cộng đồng…",
     notFound: "Không tìm thấy cộng đồng",

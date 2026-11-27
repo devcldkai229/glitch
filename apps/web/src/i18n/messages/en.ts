@@ -570,6 +570,12 @@ export const en = {
     open: "Open community",
     join: "View community",
   },
+  topicPicker: {
+    label: "Topics",
+    search: "Filter topics",
+    count: "{n}/{max} chosen",
+    hint: "Up to 3. The first is the main topic; its artwork becomes the banner until you upload one.",
+  },
   communityPage: {
     loading: "Loading community…",
     notFound: "Community not found",
