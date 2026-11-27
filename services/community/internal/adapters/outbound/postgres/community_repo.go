@@ -988,6 +988,15 @@ func (r *CommunityRepo) JoinCommunity(ctx context.Context, in ports.JoinInput) (
 		if in.IdempotencyKey != nil {
 			payload["idempotency_key"] = in.IdempotencyKey.String()
 		}
+		// A PENDING membership is a join request: name who can resolve it so
+		// Notification can tell them without asking Community for permissions.
+		if status == "PENDING" {
+			approvers, err := joinApprovers(ctx, tx, in.CommunityID, now)
+			if err != nil {
+				return ports.JoinResult{}, err
+			}
+			payload["approver_user_ids"] = approvers
+		}
 		raw, _ := json.Marshal(payload)
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.outbox_events (

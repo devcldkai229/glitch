@@ -225,10 +225,7 @@ function ReplyContext({
       >
         <CornerUpRight className="size-3 shrink-0 opacity-70" aria-hidden />
         {targetAuthor ? (
-          <>
-            <UserAvatar name={targetAuthor.displayName} dicebearSeed={targetAuthor.avatarSeed} size="xs" className="size-4" />
-            <span className="shrink-0 font-medium text-glitch-text/85">{targetAuthor.displayName}</span>
-          </>
+          <span className="shrink-0 font-medium text-glitch-text/85">@{targetAuthor.displayName}</span>
         ) : (
           <span className="shrink-0 font-medium text-glitch-text/85">{t("workspace.reply")}</span>
         )}

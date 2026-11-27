@@ -17,6 +17,10 @@ test("headlines name the actor and the community", () => {
   assert.equal(toLive({ ...base, type: "SYSTEM", actor_user_id: null, title: "member.kicked" }, {}, { c1: "Dev Hub" }).headline,
     "You were removed from Dev Hub");
   assert.equal(toLive({ ...base, type: "SYSTEM", title: "weird.code" }, {}, {}).headline, "Account update");
+  const req = toLive({ ...base, type: "SYSTEM", title: "member.join_requested", channel_id: null }, profiles, { c1: "Dev Hub" });
+  assert.equal(req.headline, "Linh asked to join Dev Hub");
+  assert.equal(req.systemCode, "member.join_requested");
+  assert.equal(toLive(base, profiles, {}).systemCode, null);
 });
 
 test("groups by day, newest first", () => {

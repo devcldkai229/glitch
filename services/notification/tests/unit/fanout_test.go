@@ -270,3 +270,42 @@ func TestSQSEndpointLocalOnly(t *testing.T) {
 		t.Fatal("real AWS queue URL accepted")
 	}
 }
+
+// A join request notifies every approver Community named (never the requester,
+// never twice); ACTIVE joins and redeliveries insert nothing.
+func TestJoinRequestNotifiesApprovers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := &memStore{rows: map[string]ports.NewNotification{}, changed: map[uuid.UUID]*string{}}
+	h := &fanout.Handler{Store: store, Prefs: store}
+	owner, mod, requester, comm, membership := id(), id(), id(), id(), id()
+	env := envelope(t, "member.joined", map[string]any{
+		"community_id": comm, "user_id": requester, "membership_id": membership, "status": "PENDING",
+		"approver_user_ids": []uuid.UUID{owner, mod, owner, requester},
+	})
+	res, err := h.Handle(ctx, env)
+	if err != nil || len(res.Inserted) != 2 {
+		t.Fatalf("inserted=%d err=%v", len(res.Inserted), err)
+	}
+	for _, r := range store.rows {
+		if r.RecipientID == requester || *r.Title != "member.join_requested" || *r.ActorID != requester ||
+			*r.ObjectID != membership || *r.CommunityID != comm {
+			t.Fatalf("row shape: %+v", r)
+		}
+	}
+	if res, err := h.Handle(ctx, env); err != nil || len(res.Inserted) != 0 {
+		t.Fatalf("redelivery: %v %d", err, len(res.Inserted))
+	}
+	active := envelope(t, "member.joined", map[string]any{
+		"community_id": comm, "user_id": id(), "membership_id": id(), "status": "ACTIVE",
+	})
+	if res, err := h.Handle(ctx, active); err != nil || !res.Skipped {
+		t.Fatalf("active join must be skipped: %+v %v", res, err)
+	}
+	if _, err := h.Handle(ctx, envelope(t, "member.joined", map[string]any{
+		"community_id": "x", "user_id": requester, "membership_id": membership, "status": "PENDING",
+		"approver_user_ids": []uuid.UUID{owner},
+	})); !errors.Is(err, fanout.ErrPoison) {
+		t.Fatalf("bad ids must be poison: %v", err)
+	}
+}

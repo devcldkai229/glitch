@@ -87,6 +87,8 @@ func (h *Handler) Handle(ctx context.Context, env Envelope) (Result, error) {
 		return h.removed(ctx, env)
 	case "community.ownership_transferred":
 		return h.system(ctx, env, "from_user_id", "community")
+	case "member.joined":
+		return h.joinRequested(ctx, env)
 	case "identity.user.deletion_started":
 		return h.erase(ctx, env)
 	}
@@ -301,6 +303,54 @@ func (h *Handler) system(ctx context.Context, env Envelope, recipientField, obje
 		Type: notification.TypeSystem, CommunityID: community, ObjectType: &objectType, ObjectID: community,
 		Title: &title,
 	}}, now)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Inserted: inserted}, nil
+}
+
+// joinRequested turns a PENDING member.joined (a join request, from an
+// APPROVAL community or an approval-required invite) into one SYSTEM row per
+// approver. Community names the approvers (owner + MANAGE_MEMBERS) in the
+// event, so Notification never decides who may approve. ACTIVE joins are skipped.
+func (h *Handler) joinRequested(ctx context.Context, env Envelope) (Result, error) {
+	var p struct {
+		CommunityID  string   `json:"community_id"`
+		UserID       string   `json:"user_id"`
+		MembershipID string   `json:"membership_id"`
+		Status       string   `json:"status"`
+		Approvers    []string `json:"approver_user_ids"`
+	}
+	if err := json.Unmarshal(env.Payload, &p); err != nil {
+		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
+	}
+	if p.Status != "PENDING" || len(p.Approvers) == 0 {
+		return Result{Skipped: true}, nil
+	}
+	community, requester, membership := optID(p.CommunityID), optID(p.UserID), optID(p.MembershipID)
+	if community == nil || requester == nil || membership == nil {
+		return Result{}, fmt.Errorf("%w: %s ids", ErrPoison, env.EventType)
+	}
+	title := "member.join_requested" // the client maps the code to localized copy
+	objectType := "membership"
+	rows := make([]ports.NewNotification, 0, len(p.Approvers))
+	seen := map[uuid.UUID]bool{}
+	for _, a := range p.Approvers {
+		id := optID(a)
+		if id == nil || *id == *requester || seen[*id] {
+			continue
+		}
+		seen[*id] = true
+		rows = append(rows, ports.NewNotification{
+			ID: uuid.Must(uuid.NewV7()), RecipientID: *id, SourceEventID: uuid.MustParse(env.EventID),
+			Type: notification.TypeSystem, CommunityID: community, ActorID: requester,
+			ObjectType: &objectType, ObjectID: membership, Title: &title,
+		})
+	}
+	if len(rows) == 0 {
+		return Result{Skipped: true}, nil
+	}
+	inserted, err := h.Store.Insert(ctx, rows, h.now())
 	if err != nil {
 		return Result{}, err
 	}

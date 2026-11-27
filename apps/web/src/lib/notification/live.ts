@@ -41,11 +41,14 @@ export type LiveNotification = {
   communityId: string | null;
   communityName: string | null;
   channelId: string | null;
+  /** SYSTEM event code (e.g. "member.join_requested"); null for other types. */
+  systemCode: string | null;
   read: boolean;
   createdAt: string;
 };
 
-const SYSTEM_COPY: Record<string, (community: string) => string> = {
+const SYSTEM_COPY: Record<string, (community: string, who: string) => string> = {
+  "member.join_requested": (c, who) => tNow("notif.joinRequest", { who, where: c }),
   "member.kicked": (c) => tNow("notif.kicked", { where: c }),
   "member.banned": (c) => tNow("notif.banned", { where: c }),
   "community.ownership_transferred": (c) => tNow("notif.ownership", { where: c }),
@@ -73,12 +76,13 @@ export function toLive(
       break;
     default: {
       const copy = w.title ? SYSTEM_COPY[w.title] : undefined;
-      headline = copy ? copy(community ?? tNow("notif.aCommunity")) : tNow("notif.accountUpdate");
+      headline = copy ? copy(community ?? tNow("notif.aCommunity"), who) : tNow("notif.accountUpdate");
     }
   }
   return {
     id: w.id, type: w.type, headline, preview: w.body_preview, actor,
     communityId: w.community_id, communityName: community, channelId: w.channel_id,
+    systemCode: w.type === "SYSTEM" ? w.title : null,
     read: w.read, createdAt: w.created_at,
   };
 }

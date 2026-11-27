@@ -6,6 +6,7 @@ import { ChevronDown, Home, Layers, Settings2, UserPlus, Users } from "lucide-re
 
 import { LifecycleBadges } from "@/components/community/admin/lifecycle-badges";
 import { ChannelSwitcher } from "@/components/community/workspace/channel-switcher";
+import { PendingJoinRequests } from "@/components/community/workspace/pending-join-requests";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -121,6 +122,7 @@ export function CommunityNavHeader({ community }: { community: CommunityWorld })
       <div className="px-2 pt-2 pb-1.5">
         <ChannelSwitcher community={community} />
       </div>
+      <PendingJoinRequests community={community} />
     </div>
   );
 }
