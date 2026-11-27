@@ -7,6 +7,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from .core import load_profile
 
@@ -85,6 +86,68 @@ def cmd_generate(args: argparse.Namespace) -> None:
     _print(res)
 
 
+def cmd_materialize(args: argparse.Namespace) -> None:
+    from .materialize import run
+    from .world import World
+
+    p = load_profile(args.profile)
+    out = _out(args)
+    t0 = time.time()
+    man = run(World.load(p, out), out)
+    summary = {
+        "seconds": round(time.time() - t0, 1),
+        "stats": man["stats"],
+        "rows": {k: v["rows"] for k, v in man["tables"].items()},
+    }
+    (out / "reports").mkdir(parents=True, exist_ok=True)
+    (out / "reports" / "materialize.json").write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf8"
+    )
+    _print(summary)
+
+
+def _target(args: argparse.Namespace) -> Any:
+    from .load import Target
+
+    if not args.confirm:
+        raise SystemExit("refusing without --confirm (writes to the local database)")
+    return Target(args.container, args.db_user, args.db)
+
+
+def cmd_load(args: argparse.Namespace) -> None:
+    from .load import load, preflight
+
+    t = _target(args)
+    out = _out(args)
+    pf = preflight(t, out)
+    _print({"preflight": pf})
+    if any(pf.values()):
+        raise SystemExit("preflight failed: unload the previous seed first, or resolve the clashes")
+    t0 = time.time()
+    counts = load(t, out, _print)
+    _print({"seconds": round(time.time() - t0, 1), "rows": sum(counts.values())})
+
+
+def cmd_unload(args: argparse.Namespace) -> None:
+    from .load import unload
+
+    unload(_target(args), _out(args), _print)
+
+
+def cmd_accounts(args: argparse.Namespace) -> None:
+    from . import accounts
+
+    out = _out(args)
+    if args.action == "plan":
+        _print(accounts.plan(out, args.count))
+    elif args.action == "bind":
+        if not args.issuer:
+            raise SystemExit("--issuer is required for bind")
+        _print(accounts.bind(_target(args), out, args.issuer))
+    else:
+        _print(accounts.unbind(_target(args), out, args.profile))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="worldseed")
     ap.add_argument("--out", help=f"output root (default {DEFAULT_OUT})")
@@ -101,8 +164,31 @@ def main() -> None:
     ge.add_argument("--max-sessions", type=int)
     ge.add_argument("--select", help="pilot:N to generate a stratified pilot of ~N messages")
     ge.add_argument("--retry-failed", action="store_true", help="retry sessions that failed every attempt before")
+    ma = sub.add_parser("materialize", help="world + accepted sessions -> per-owner table shards (offline)")
+    ma.add_argument("--profile", required=True)
+    for name, hlp in (
+        ("load", "COPY the materialized rows into a local Postgres container"),
+        ("unload", "delete exactly the rows of this profile's manifest"),
+    ):
+        lo = sub.add_parser(name, help=hlp)
+        lo.add_argument("--profile", required=True)
+        lo.add_argument("--container", default="glitch-postgres")
+        lo.add_argument("--db-user", default="glitch")
+        lo.add_argument("--db", default="glitch")
+        lo.add_argument("--confirm", action="store_true")
+    ac = sub.add_parser("accounts", help="demo logins: plan personas, bind/unbind Cognito subs (local DB)")
+    ac.add_argument("action", choices=["plan", "bind", "unbind"])
+    ac.add_argument("--profile", required=True)
+    ac.add_argument("--count", type=int, default=20)
+    ac.add_argument("--issuer")
+    ac.add_argument("--container", default="glitch-postgres")
+    ac.add_argument("--db-user", default="glitch")
+    ac.add_argument("--db", default="glitch")
+    ac.add_argument("--confirm", action="store_true")
     args = ap.parse_args()
-    {"plan": cmd_plan, "sessions": cmd_sessions, "generate": cmd_generate}[args.cmd](args)
+    cmds = {"accounts": cmd_accounts, "plan": cmd_plan, "sessions": cmd_sessions, "generate": cmd_generate, "materialize": cmd_materialize,
+            "load": cmd_load, "unload": cmd_unload}
+    cmds[args.cmd](args)
 
 
 if __name__ == "__main__":

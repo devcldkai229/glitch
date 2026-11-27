@@ -178,7 +178,9 @@ def evaluate(inp: EffectiveInput) -> tuple[int, bool]:
             for o in inp.overrides:
                 if not has(o.allow, SEND_MESSAGES):
                     continue
-                if (o.principal_type == "MEMBER" and o.principal_id == inp.membership_id) or (o.principal_type == "ROLE" and any(r.id == o.principal_id for r in inp.roles)):
+                if (o.principal_type == "MEMBER" and o.principal_id == inp.membership_id) or (
+                    o.principal_type == "ROLE" and any(r.id == o.principal_id for r in inp.roles)
+                ):
                     explicit_send = True
             if not explicit_send:
                 bits &= ~ps(SEND_MESSAGES)
