@@ -83,6 +83,11 @@ export function CommunityDetailView({ idOrSlug }: { idOrSlug: string }) {
           <RulesCard rules={community.rules} />
         </aside>
       </div>
+      {/* Phones: the CTA docks above the bottom nav. Rendered outside the hero so its
+          stacking context cannot trap the fixed bar under the page content. */}
+      <div className="sm:hidden">
+        <JoinActionBar community={community} membership={membership} layout="hero" />
+      </div>
     </div>
   );
 }
@@ -150,7 +155,7 @@ function CommunityHero({ community, membership }: { community: CommunityWorld; m
               <span className="font-mono text-[13px]">@{community.slug}</span>
             </p>
           </div>
-          <div className="shrink-0">
+          <div className="shrink-0 max-sm:hidden">
             <JoinActionBar community={community} membership={membership} layout="hero" />
           </div>
         </div>

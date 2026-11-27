@@ -64,12 +64,12 @@ export function CommunityNavHeader({ community }: { community: CommunityWorld })
               fill
               sizes="280px"
               priority
-              className="object-cover opacity-70 transition duration-500 motion-safe:group-hover:scale-[1.04] group-hover:opacity-85"
+              className="object-cover opacity-90 transition duration-500 motion-safe:group-hover:scale-[1.04] group-hover:opacity-100"
             />
           ) : (
             <span className={cn("absolute inset-0", communityAccentClass(community.accent))} aria-hidden />
           )}
-          <span className="absolute inset-0 bg-linear-to-t from-glitch-bg via-glitch-bg/70 to-glitch-bg/10" aria-hidden />
+          <span className="absolute inset-0 bg-linear-to-t from-glitch-bg/95 via-glitch-bg/45 to-transparent" aria-hidden />
           <span className="relative flex min-w-0 flex-1 items-center gap-2">
             <span className="min-w-0 flex-1">
               <span className="block truncate font-display text-[15px] leading-tight font-semibold text-glitch-text drop-shadow">
