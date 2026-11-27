@@ -85,6 +85,22 @@ export function fetchJoinRequests(accessToken: string, communityId: string, opts
   );
 }
 
+/** #2 the caller's communities (newest membership first). */
+export function fetchMyCommunities(accessToken: string, limit = 50) {
+  return communityFetch<CursorListDto<{ id: string; slug: string; name: string; member_count: number }>>(
+    accessToken,
+    `/v1/me/communities?limit=${limit}`,
+  );
+}
+
+/** One member's card in a community; Community answers 404 unless the caller is a member. */
+export function fetchMemberCard(accessToken: string, communityId: string, userId: string) {
+  return communityFetch<{ user_id: string; status: string; joined_at: string | null }>(
+    accessToken,
+    `/v1/communities/${encodeURIComponent(communityId)}/members/${encodeURIComponent(userId)}`,
+  );
+}
+
 export function fetchMyPermissions(accessToken: string, communityId: string) {
   return communityFetch<MyPermissionsDto>(
     accessToken,

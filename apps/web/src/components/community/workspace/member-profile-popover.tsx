@@ -1,15 +1,14 @@
 "use client";
 
-import Link from "next/link";
-import type { ReactElement, ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { UserRound } from "lucide-react";
 
 import { UserAvatar } from "@/components/common/user-avatar";
-import { buttonVariants } from "@/components/ui/button";
+import { UserProfileDialog } from "@/components/profile/user-profile-card";
+import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { WorkspaceMember } from "@/data/community/types";
 import { useT } from "@/i18n/provider";
-import { cn } from "@/lib/utils";
 
 /**
  * Click an avatar or a name to see who that is: avatar, name, handle, role,
@@ -30,9 +29,12 @@ export function MemberProfilePopover({
   trigger?: ReactElement;
 }) {
   const t = useT();
+  const [open, setOpen] = useState(false);
+  const [full, setFull] = useState(false);
   if (!member) return <>{children}</>;
   return (
-    <Popover>
+    <>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
           trigger ?? (
@@ -70,15 +72,23 @@ export function MemberProfilePopover({
               </span>
             ) : null}
           </div>
-          <Link
-            href={`/app/u/${encodeURIComponent(member.handle)}`}
-            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "mt-4 w-full gap-1.5")}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-4 w-full gap-1.5"
+            onClick={() => {
+              setOpen(false);
+              setFull(true);
+            }}
           >
             <UserRound className="size-3.5" aria-hidden />
             {t("profileCard.view")}
-          </Link>
+          </Button>
         </div>
       </PopoverContent>
     </Popover>
+    <UserProfileDialog handle={member.handle} open={full} onOpenChange={setFull} contextCommunityId={member.communityId} />
+    </>
   );
 }
