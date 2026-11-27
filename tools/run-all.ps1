@@ -63,7 +63,9 @@ foreach ($unit in Get-GlitchProcessUnits -Repo $repo) {
   $isWorker = $port -eq ""
   $title = if ($isWorker) { "glitch-$($unit.Name)" } else { "glitch-$($unit.Name):$port" }
   # APIs get the catalogue port; workers listen on nothing.
-  $portLine = if ($isWorker) { "" } else { "`$env:PORT = '$port'" }
+  # HTTP_BIND=127.0.0.1: listen on loopback only, so Windows Firewall never prompts for the
+  # freshly built api.exe; Traefik still reaches it through Docker Desktop's host.docker.internal.
+  $portLine = if ($isWorker) { "" } else { "`$env:PORT = '$port'; `$env:HTTP_BIND = '127.0.0.1'" }
 
   # Fresh log files for this launch.
   "" | Set-Content -LiteralPath $logPath -Encoding utf8

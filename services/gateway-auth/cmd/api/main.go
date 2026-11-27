@@ -56,7 +56,7 @@ func main() {
 
 	mux := httpadapter.NewMux(httpadapter.Deps{Verifier: verifier, Fixture: fixKeys})
 	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
+		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}

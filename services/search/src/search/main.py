@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import signal
 
 import uvicorn
@@ -33,7 +34,9 @@ def run_api() -> None:
     app = create_app(lambda: build(settings))
     uvicorn.run(
         app,
-        host="0.0.0.0",  # noqa: S104 - Traefik (Docker) reaches the host process
+        # HTTP_BIND=127.0.0.1 on a dev host (Docker Desktop's host.docker.internal still reaches it);
+        # unset = all interfaces, for a container.
+        host=os.environ.get("HTTP_BIND") or "0.0.0.0",  # noqa: S104
         port=settings.port,
         log_config=None,
         access_log=False,

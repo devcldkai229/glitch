@@ -255,7 +255,7 @@ func main() {
 	})
 
 	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
+		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}

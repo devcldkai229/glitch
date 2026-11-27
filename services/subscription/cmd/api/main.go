@@ -115,7 +115,8 @@ func main() {
 		EntitlementsKey: cfg.EntitlementsKey,
 		QuotaKey:        cfg.QuotaKey,
 	})
-	srv := &http.Server{Addr: ":" + cfg.Port, Handler: mux, ReadHeaderTimeout: 5 * time.Second,
+	// HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers).
+	srv := &http.Server{Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port, Handler: mux, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
 
 	go func() {

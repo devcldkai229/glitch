@@ -76,7 +76,7 @@ func main() {
 	h.SetPermissionHook((&ws.Revalidator{Hub: h, Authz: authz}).Handle)
 
 	srv := &http.Server{
-		Addr: ":" + cfg.Port,
+		Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
 		Handler: httpapi.NewMux(httpapi.Deps{
 			Verifier: verifier,
 			IssueTicket: &issueticket.Handler{

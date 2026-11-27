@@ -70,7 +70,7 @@ func main() {
 		MinRefresh: time.Minute, Client: &http.Client{Timeout: 10 * time.Second}}
 
 	srv := &http.Server{
-		Addr: ":" + cfg.Port,
+		Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
 		Handler: httpapi.NewMux(httpapi.Deps{
 			Verifier: verifier,
 			Inbox:    &inbox.Handler{Users: users, Store: store, Community: community},
