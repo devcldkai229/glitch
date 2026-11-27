@@ -170,6 +170,10 @@ def cmd_stickers(args: argparse.Namespace) -> None:
 
     if args.action == "fetch":
         _print(fetch(root, log, args.sources.split(",")))
+    elif args.action == "shrink":
+        from .stickers import shrink
+
+        _print(shrink(root, log))
     elif args.action == "load":
         from .stickers import load
 
@@ -220,7 +224,7 @@ def main() -> None:
     ac.add_argument("--db", default="glitch")
     ac.add_argument("--confirm", action="store_true")
     st = sub.add_parser("stickers", help="sticker/animated emoji catalog (licensed sources, normalized WebP)")
-    st.add_argument("action", choices=["fetch", "load", "seed-messages"])
+    st.add_argument("action", choices=["fetch", "shrink", "load", "seed-messages"])
     st.add_argument("--sources", default="vietnamese,noto,inbt,mssgs")
     st.add_argument("--container", default="glitch-postgres")
     st.add_argument("--db-user", default="glitch")

@@ -138,6 +138,39 @@ def keywords(*parts: Any) -> list[str]:
     return out[:40]
 
 
+# Animated stickers stay well under the schema cap (5 MiB) so chat stays light.
+MAX_BYTES = 1_500_000
+
+
+def encode_webp(frames: list[Any], durations: list[int]) -> bytes:
+    """Encode frames as WebP within MAX_BYTES: lower quality first, then halve the frame rate."""
+    from PIL import Image
+
+    def enc(fr: list[Any], du: list[int], q: int) -> bytes:
+        buf = io.BytesIO()
+        if len(fr) > 1:
+            fr[0].save(buf, "WEBP", save_all=True, append_images=fr[1:], duration=du, loop=0,
+                       quality=q, method=4, lossless=False)
+        else:
+            fr[0].save(buf, "WEBP", quality=q, method=4)
+        return buf.getvalue()
+
+    q = 88 if len(frames) == 1 else 78
+    data = enc(frames, durations, q)
+    for _ in range(6):
+        if len(data) <= MAX_BYTES:
+            break
+        if q > 50:
+            q -= 14
+        elif len(frames) > 12:
+            frames = frames[::2]
+            durations = [a + b for a, b in zip(durations[::2], [*durations[1::2], 0], strict=False)]
+        else:
+            frames = [f.resize((f.width * 3 // 4, f.height * 3 // 4), Image.Resampling.LANCZOS) for f in frames]
+        data = enc(frames, durations, q)
+    return data
+
+
 class Builder:
     """Downloads with a resumable cache, normalizes to WebP, accumulates the catalog."""
 
@@ -177,6 +210,30 @@ class Builder:
                 time.sleep(2 * (attempt + 1))
         raise RuntimeError(f"download failed: {url}")
 
+    def shrink_oversized(self) -> int:
+        """Re-encode catalog entries over MAX_BYTES from their own WebP (no network)."""
+        from PIL import Image, ImageSequence
+
+        n = 0
+        for st in self.stickers:
+            if st["size_bytes"] <= MAX_BYTES:
+                continue
+            old = self.assets / f"{st['sha256']}.webp"
+            with Image.open(old) as im:
+                frames, durations = [], []
+                for fr in ImageSequence.Iterator(im):
+                    frames.append(fr.convert("RGBA"))
+                    durations.append(max(20, int(fr.info.get("duration", 80) or 80)))
+            if sum(1 for o in self.stickers if o["sha256"] == st["sha256"]) == 1:
+                old.unlink()
+            data = encode_webp(frames, durations)
+            sha = hashlib.sha256(data).hexdigest()
+            (self.assets / f"{sha}.webp").write_bytes(data)
+            st.update(object_key=f"stickers/{sha}.webp", sha256=sha, size_bytes=len(data),
+                      width=frames[0].width, height=frames[0].height)
+            n += 1
+        return n
+
     def normalize(self, src: Path) -> dict[str, Any]:
         """Source image → content-addressed animated/static WebP at FULL_PX + static thumb."""
         from PIL import Image, ImageSequence
@@ -189,13 +246,7 @@ class Builder:
             frames.append(f)
             durations.append(max(20, int(fr.info.get("duration", im.info.get("duration", 80)) or 80)))
         animated = len(frames) > 1
-        buf = io.BytesIO()
-        if animated:
-            frames[0].save(buf, "WEBP", save_all=True, append_images=frames[1:], duration=durations, loop=0,
-                           quality=78, method=4, lossless=False)
-        else:
-            frames[0].save(buf, "WEBP", quality=88, method=4)
-        data = buf.getvalue()
+        data = encode_webp(frames, durations)
         sha = hashlib.sha256(data).hexdigest()
         full = self.assets / f"{sha}.webp"
         if not full.exists():
@@ -385,6 +436,16 @@ class Builder:
             "assets_mb": round(sum(f.stat().st_size for f in self.assets.glob("*.webp")) / 1e6, 1),
             "thumbs_mb": round(sum(f.stat().st_size for f in self.thumbs.glob("*.webp")) / 1e6, 1),
         }
+
+
+def shrink(root: Path, log: Callable[[str], None]) -> dict[str, Any]:
+    """Bring every catalog asset under MAX_BYTES without re-downloading."""
+    b = Builder(root, log)
+    cat = json.loads((root / "catalog.json").read_text(encoding="utf8"))
+    b.packs, b.stickers = cat["packs"], cat["stickers"]
+    n = b.shrink_oversized()
+    log(f"shrunk {n} oversized stickers")
+    return {"shrunk": n, **b.finish()}
 
 
 def fetch(root: Path, log: Callable[[str], None], sources: list[str]) -> dict[str, Any]:
