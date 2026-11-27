@@ -89,6 +89,8 @@ func (h *Handler) Handle(ctx context.Context, env Envelope) (Result, error) {
 		return h.system(ctx, env, "from_user_id", "community")
 	case "member.joined":
 		return h.joinRequested(ctx, env)
+	case "member.left":
+		return h.joinRejected(ctx, env)
 	case "identity.user.deletion_started":
 		return h.erase(ctx, env)
 	}
@@ -319,10 +321,16 @@ func (h *Handler) joinRequested(ctx context.Context, env Envelope) (Result, erro
 		UserID       string   `json:"user_id"`
 		MembershipID string   `json:"membership_id"`
 		Status       string   `json:"status"`
+		Via          string   `json:"via"`
+		ActorUserID  string   `json:"actor_user_id"`
 		Approvers    []string `json:"approver_user_ids"`
 	}
 	if err := json.Unmarshal(env.Payload, &p); err != nil {
 		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
+	}
+	if p.Status == "ACTIVE" && p.Via == "approve" {
+		// The requester learns their request was accepted (realtime via notification.created).
+		return h.joinOutcome(ctx, env, p.UserID, p.CommunityID, p.MembershipID, p.ActorUserID, "member.join_approved")
 	}
 	if p.Status != "PENDING" || len(p.Approvers) == 0 {
 		return Result{Skipped: true}, nil
@@ -351,6 +359,44 @@ func (h *Handler) joinRequested(ctx context.Context, env Envelope) (Result, erro
 		return Result{Skipped: true}, nil
 	}
 	inserted, err := h.Store.Insert(ctx, rows, h.now())
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Inserted: inserted}, nil
+}
+
+// joinRejected tells a requester their join request was declined
+// (member.left with reason "rejected"); other departures are skipped.
+func (h *Handler) joinRejected(ctx context.Context, env Envelope) (Result, error) {
+	var p struct {
+		CommunityID  string `json:"community_id"`
+		UserID       string `json:"user_id"`
+		MembershipID string `json:"membership_id"`
+		Reason       string `json:"reason"`
+		ActorUserID  string `json:"actor_user_id"`
+	}
+	if err := json.Unmarshal(env.Payload, &p); err != nil {
+		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
+	}
+	if p.Reason != "rejected" {
+		return Result{Skipped: true}, nil
+	}
+	return h.joinOutcome(ctx, env, p.UserID, p.CommunityID, p.MembershipID, p.ActorUserID, "member.join_rejected")
+}
+
+// joinOutcome writes one SYSTEM row to the requester; the actor (approver) is
+// optional because older events did not carry it.
+func (h *Handler) joinOutcome(ctx context.Context, env Envelope, userID, communityID, membershipID, actorID, code string) (Result, error) {
+	user, community, membership := optID(userID), optID(communityID), optID(membershipID)
+	if user == nil || community == nil || membership == nil {
+		return Result{}, fmt.Errorf("%w: %s ids", ErrPoison, env.EventType)
+	}
+	objectType := "membership"
+	inserted, err := h.Store.Insert(ctx, []ports.NewNotification{{
+		ID: uuid.Must(uuid.NewV7()), RecipientID: *user, SourceEventID: uuid.MustParse(env.EventID),
+		Type: notification.TypeSystem, CommunityID: community, ActorID: optID(actorID),
+		ObjectType: &objectType, ObjectID: membership, Title: &code,
+	}}, h.now())
 	if err != nil {
 		return Result{}, err
 	}

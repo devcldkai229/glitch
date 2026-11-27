@@ -1,14 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
 import { UserPlus } from "lucide-react";
 
 import type { CommunityWorld } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
 import { useT } from "@/i18n/provider";
-import { getCommunityClient } from "@/lib/community/community-client";
-import { communityQueryKeys } from "@/lib/community/query-keys";
+import { useJoinRequests } from "@/hooks/use-join-requests";
 
 /**
  * "N people want to join" in the community sidebar, only for members who can
@@ -19,13 +17,7 @@ export function PendingJoinRequests({ community }: { community: CommunityWorld }
   const { accessToken, can } = useLiveCommunityGate();
   const t = useT();
   const allowed = can("MANAGE_MEMBERS");
-  const q = useQuery({
-    queryKey: communityQueryKeys.joinRequests(community.id),
-    queryFn: () => getCommunityClient().listJoinRequests(accessToken ?? "", community.id, { limit: 50 }),
-    enabled: Boolean(accessToken) && allowed,
-    staleTime: 30_000,
-    refetchInterval: 60_000,
-  });
+  const q = useJoinRequests(community.id, community.slug, Boolean(accessToken) && allowed);
   const n = q.data?.items.length ?? 0;
   if (!allowed || n === 0) return null;
   const label = q.data?.next_cursor ? "50+" : String(n);

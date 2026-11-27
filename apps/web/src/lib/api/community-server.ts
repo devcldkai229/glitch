@@ -8,6 +8,7 @@ import type {
   ChannelTreeDto,
   CommunityHeaderDto,
   CursorListDto,
+  JoinRequestItemDto,
   MemberListItemDto,
   MyPermissionsDto,
 } from "@/lib/api/community-types";
@@ -69,6 +70,18 @@ export function fetchCommunityHeader(accessToken: string, idOrSlug: string) {
   return communityFetch<CommunityHeaderDto>(
     accessToken,
     `/v1/communities/${encodeURIComponent(idOrSlug)}`,
+  );
+}
+
+/** #20 pending join requests (owner / MANAGE_MEMBERS only; Community enforces it). */
+export function fetchJoinRequests(accessToken: string, communityId: string, opts?: { limit?: number; cursor?: string }) {
+  const q = new URLSearchParams();
+  if (opts?.limit) q.set("limit", String(opts.limit));
+  if (opts?.cursor) q.set("cursor", opts.cursor);
+  const qs = q.toString();
+  return communityFetch<CursorListDto<JoinRequestItemDto>>(
+    accessToken,
+    `/v1/communities/${encodeURIComponent(communityId)}/join-requests${qs ? `?${qs}` : ""}`,
   );
 }
 

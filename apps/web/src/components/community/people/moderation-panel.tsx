@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useWorkspaceMembers } from "@/hooks/use-workspace-members";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,6 +58,10 @@ function LiveModeration({
   });
 
   const members = useMemo(() => membersQ.data?.items ?? [], [membersQ.data]);
+  // Display names via the BFF (Identity resolve, server-side); ids stay the values.
+  const namesQ = useWorkspaceMembers(community.slug, true);
+  const nameOf = (id: string) => namesQ.data?.items.find((m) => m.id === id)?.displayName;
+
   const selected = userId || members[0]?.user_id || "";
 
   async function withBusy(fn: () => Promise<void>) {
@@ -153,7 +158,7 @@ function LiveModeration({
             >
               {members.map((m) => (
                 <option key={m.user_id} value={m.user_id}>
-                  {m.nickname || m.user_id.slice(0, 8)}
+                  {m.nickname || nameOf(m.user_id) || m.user_id.slice(0, 8)}
                 </option>
               ))}
             </select>

@@ -1558,6 +1558,7 @@ func (r *CommunityRepo) ResolveJoinRequest(ctx context.Context, in ports.Resolve
 		payload, _ := json.Marshal(map[string]any{
 			"community_id": in.CommunityID.String(), "user_id": in.UserID.String(),
 			"membership_id": mid.String(), "status": "ACTIVE", "via": "approve",
+			"actor_user_id": in.ActorUserID.String(),
 		})
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.outbox_events (
@@ -1596,6 +1597,7 @@ func (r *CommunityRepo) ResolveJoinRequest(ctx context.Context, in ports.Resolve
 		payload, _ := json.Marshal(map[string]any{
 			"community_id": in.CommunityID.String(), "user_id": in.UserID.String(),
 			"membership_id": mid.String(), "reason": "rejected",
+			"actor_user_id": in.ActorUserID.String(),
 		})
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.outbox_events (

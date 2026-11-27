@@ -309,3 +309,38 @@ func TestJoinRequestNotifiesApprovers(t *testing.T) {
 		t.Fatalf("bad ids must be poison: %v", err)
 	}
 }
+
+// The requester hears the outcome: approval (member.joined via approve) and
+// rejection (member.left reason rejected) each give them one SYSTEM row; other
+// joins/leaves give nothing.
+func TestJoinOutcomeNotifiesRequester(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := &memStore{rows: map[string]ports.NewNotification{}, changed: map[uuid.UUID]*string{}}
+	h := &fanout.Handler{Store: store, Prefs: store}
+	user, approver, comm := id(), id(), id()
+	check := func(env fanout.Envelope, code string) {
+		t.Helper()
+		res, err := h.Handle(ctx, env)
+		if err != nil || len(res.Inserted) != 1 {
+			t.Fatalf("%s: inserted=%d err=%v", code, len(res.Inserted), err)
+		}
+		for _, r := range store.rows {
+			if *r.Title == code && (r.RecipientID != user || *r.ActorID != approver || *r.CommunityID != comm) {
+				t.Fatalf("%s row: %+v", code, r)
+			}
+		}
+	}
+	check(envelope(t, "member.joined", map[string]any{"community_id": comm, "user_id": user, "membership_id": id(),
+		"status": "ACTIVE", "via": "approve", "actor_user_id": approver}), "member.join_approved")
+	check(envelope(t, "member.left", map[string]any{"community_id": comm, "user_id": user, "membership_id": id(),
+		"reason": "rejected", "actor_user_id": approver}), "member.join_rejected")
+	for _, env := range []fanout.Envelope{
+		envelope(t, "member.joined", map[string]any{"community_id": comm, "user_id": id(), "membership_id": id(), "status": "ACTIVE"}),
+		envelope(t, "member.left", map[string]any{"community_id": comm, "user_id": id(), "membership_id": id()}),
+	} {
+		if res, err := h.Handle(ctx, env); err != nil || !res.Skipped {
+			t.Fatalf("plain join/leave must be skipped: %+v %v", res, err)
+		}
+	}
+}

@@ -86,7 +86,7 @@ export function LiveHome() {
               {mine.map((c) => (
                 <li key={c.id}>
                   <Link
-                    href={`/app/communities/${c.slug}`}
+                    href={`/app/communities/${c.slug}/workspace`}
                     className="group flex items-center gap-3 rounded-2xl border border-glitch-border/70 bg-glitch-surface p-4 transition-colors outline-none hover:border-glitch-accent/50 focus-visible:ring-2 focus-visible:ring-glitch-accent"
                   >
                     <Lettermark name={c.name} id={c.id} />

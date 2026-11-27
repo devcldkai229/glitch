@@ -47,7 +47,9 @@ export function LiveNotificationRow({ n, compact = false, onNavigate }: { n: Liv
       router.push(
         n.systemCode === "member.join_requested"
           ? `/app/communities/${encodeURIComponent(slug)}/settings/join-requests`
-          : t.channel_id
+          : n.systemCode === "member.join_approved"
+            ? `/app/communities/${encodeURIComponent(slug)}/workspace`
+            : t.channel_id
             ? `/app/communities/${encodeURIComponent(slug)}/channels/${t.channel_id}${t.message_id ? `#msg-${t.message_id}` : ""}`
             : `/app/communities/${encodeURIComponent(slug)}`,
       );

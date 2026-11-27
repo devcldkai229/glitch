@@ -1,14 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Inbox } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { CommunityWorld } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
 import { getCommunityClient } from "@/lib/community/community-client";
-import { joinRequestItemToView } from "@/lib/community/mappers";
+import { useJoinRequests } from "@/hooks/use-join-requests";
 import { communityQueryKeys } from "@/lib/community/query-keys";
 import { ListSkeleton } from "@/components/common/states";
 import { useFormat, useT } from "@/i18n/provider";
@@ -39,20 +39,9 @@ function LiveJoinRequests({
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const q = useQuery({
-    queryKey: communityQueryKeys.joinRequests(community.id),
-    queryFn: async () => {
-      if (!accessToken) throw new Error(t("common.sessionExpired"));
-      return getCommunityClient().listJoinRequests(accessToken, community.id, {
-        limit: 50,
-      });
-    },
-    enabled: Boolean(accessToken) && allowed,
-  });
-
-  const pending = (q.data?.items ?? []).map((row) =>
-    joinRequestItemToView(row, community.id),
-  );
+  // Names come from the BFF (server-side profile resolve); Community still authorizes.
+  const q = useJoinRequests(community.id, community.slug, Boolean(accessToken) && allowed);
+  const pending = q.data?.items ?? [];
 
   async function resolve(userId: string, action: "approve" | "reject") {
     if (!accessToken) return;

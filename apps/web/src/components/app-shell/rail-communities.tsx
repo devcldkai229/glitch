@@ -34,7 +34,7 @@ function RailCommunity({ c, active }: { c: ShellCommunity; active: boolean }) {
       <TooltipTrigger
         render={
           <Link
-            href={`/app/communities/${encodeURIComponent(c.slug || c.id)}`}
+            href={`/app/communities/${encodeURIComponent(c.slug || c.id)}/workspace`}
             aria-label={label}
             aria-current={active ? "page" : undefined}
             className={cn(

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useWorkspaceMembers } from "@/hooks/use-workspace-members";
 
 import { StatusBadge } from "@/components/community/status-badge";
 import { Button } from "@/components/ui/button";
@@ -82,6 +83,8 @@ function LiveOwnership({
     enabled: Boolean(accessToken),
   });
 
+  // Display names via the BFF (Identity resolve, server-side); ids stay the values.
+  const namesQ = useWorkspaceMembers(community.slug, true);
   if (!accessToken) {
     return (
       <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
@@ -97,6 +100,8 @@ function LiveOwnership({
     : null;
   const members = membersQ.data?.items ?? [];
   const recipients = members.filter((m) => m.user_id !== header?.owner_user_id);
+  const nameOf = (id: string) => namesQ.data?.items.find((m) => m.id === id)?.displayName;
+
 
   async function invalidate() {
     void queryClient.invalidateQueries({
@@ -208,7 +213,7 @@ function LiveOwnership({
       <div className="rounded-xl border border-glitch-border/70 px-4 py-3">
         <p className="text-xs text-glitch-muted">{t("ownership.currentOwner")}</p>
         <p className="font-medium text-glitch-text">
-          {header?.owner_user_id ?? "…"}
+          {(header?.owner_user_id && nameOf(header.owner_user_id)) || header?.owner_user_id || "…"}
         </p>
       </div>
 
@@ -288,7 +293,7 @@ function LiveOwnership({
             >
               {recipients.map((m) => (
                 <option key={m.user_id} value={m.user_id}>
-                  {m.nickname || m.user_id}
+                  {m.nickname || nameOf(m.user_id) || m.user_id}
                 </option>
               ))}
             </select>

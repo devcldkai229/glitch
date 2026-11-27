@@ -55,7 +55,9 @@ export function JoinActionBar({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [status, setStatus] = useState<MembershipStatus | null>(null);
 
-  const membership = status ?? known;
+  // The shell (refreshed over realtime when a request is approved) wins over the
+  // local "pending" we set after submitting.
+  const membership = known === "ACTIVE" ? known : (status ?? known);
   const cta = joinCtaFor(community, membership);
   const ctaLabel = t(`communityPage.join.${CTA_KEY[cta.kind]}`);
   const workspaceHref = `/app/communities/${community.slug}/workspace`;

@@ -49,6 +49,8 @@ export type LiveNotification = {
 
 const SYSTEM_COPY: Record<string, (community: string, who: string) => string> = {
   "member.join_requested": (c, who) => tNow("notif.joinRequest", { who, where: c }),
+  "member.join_approved": (c) => tNow("notif.joinApproved", { where: c }),
+  "member.join_rejected": (c) => tNow("notif.joinRejected", { where: c }),
   "member.kicked": (c) => tNow("notif.kicked", { where: c }),
   "member.banned": (c) => tNow("notif.banned", { where: c }),
   "community.ownership_transferred": (c) => tNow("notif.ownership", { where: c }),
