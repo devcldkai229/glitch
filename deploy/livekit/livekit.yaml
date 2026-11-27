@@ -1,0 +1,32 @@
+# Local LiveKit SFU for GLITCH voice (GL-ADR-032). Single node, no Redis.
+# Keys come from the LIVEKIT_KEYS env var (set by Compose from deploy/docker/.env,
+# written by `pnpm services:env`); never put a secret in this file.
+port: 7880
+bind_addresses:
+  - "0.0.0.0"
+rtc:
+  # ICE over one UDP port (mux) and one TCP fallback port: Docker Desktop on
+  # Windows maps a 10k-port range very slowly, a single port mux is enough here.
+  udp_port: 7882
+  tcp_port: 7881
+  use_external_ip: false
+  # node_ip comes from --node-ip (LIVEKIT_NODE_IP): 127.0.0.1 for one machine,
+  # the host LAN IP to test from another device.
+room:
+  auto_create: true
+  empty_timeout: 300
+  departure_timeout: 20
+  max_participants: 99
+audio:
+  # Active speaker detection (drives the speaking ring in the UI).
+  active_level: 35
+  min_percentile: 40
+  update_interval: 300
+  smooth_intervals: 2
+webhook:
+  # The key name, not a secret: LiveKit signs webhooks with this key's secret.
+  api_key: glitch-local
+  urls:
+    - http://host.docker.internal:8087/internal/livekit/webhook
+logging:
+  level: info

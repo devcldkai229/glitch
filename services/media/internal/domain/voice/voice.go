@@ -1,0 +1,82 @@
+// Package voice is the Media Control domain for community voice channels
+// (GL-ADR-032). Rooms run on LiveKit; this package holds the rules LiveKit
+// cannot: one interactive connection per user (fenced lease), seat caps, and
+// the identity format that binds a LiveKit participant to an admission.
+package voice
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+)
+
+// Participant states.
+const (
+	StateConnecting = "CONNECTING"
+	StateConnected  = "CONNECTED"
+	StateLeft       = "LEFT"
+	StateExpired    = "EXPIRED"
+	StateRevoked    = "REVOKED"
+)
+
+// Active reports whether a participant holds a seat.
+func Active(state string) bool { return state == StateConnecting || state == StateConnected }
+
+// ContextCommunityVoice is the only Phase 1 context.
+const ContextCommunityVoice = "COMMUNITY_VOICE"
+
+// DefaultUserLimit applies when the channel has no user_limit (Community).
+const DefaultUserLimit = 25
+
+// MaxUserLimit is the absolute ceiling (Community CHECK 1..25). The SFU room
+// is created with this cap; the channel's own limit is enforced by Media's
+// seat count, which can change while a room is open.
+const MaxUserLimit = 25
+
+// RoomName is the opaque LiveKit room of one session generation. It never
+// repeats: a closed room reopens with generation+1.
+func RoomName(channelID uuid.UUID, generation int) string {
+	return fmt.Sprintf("v-%s-%d", channelID, generation)
+}
+
+// Identity binds a LiveKit participant to one admission: the user and the
+// lease fence it was issued under. A refreshed LiveKit token keeps the same
+// identity, so the fence check survives token refresh (design Rev3 §5.4).
+func Identity(userID uuid.UUID, fence int64) string {
+	return "u:" + userID.String() + ":f:" + strconv.FormatInt(fence, 10)
+}
+
+// ErrBadIdentity is a malformed participant identity.
+var ErrBadIdentity = errors.New("voice: bad identity")
+
+// ParseIdentity reverses Identity.
+func ParseIdentity(s string) (uuid.UUID, int64, error) {
+	rest, ok := strings.CutPrefix(s, "u:")
+	if !ok {
+		return uuid.Nil, 0, ErrBadIdentity
+	}
+	user, fence, ok := strings.Cut(rest, ":f:")
+	if !ok {
+		return uuid.Nil, 0, ErrBadIdentity
+	}
+	id, err := uuid.Parse(user)
+	if err != nil {
+		return uuid.Nil, 0, ErrBadIdentity
+	}
+	n, err := strconv.ParseInt(fence, 10, 64)
+	if err != nil || n < 1 {
+		return uuid.Nil, 0, ErrBadIdentity
+	}
+	return id, n, nil
+}
+
+// EffectiveLimit is the seat cap of a channel.
+func EffectiveLimit(userLimit *int) int {
+	if userLimit == nil || *userLimit < 1 {
+		return DefaultUserLimit
+	}
+	return *userLimit
+}

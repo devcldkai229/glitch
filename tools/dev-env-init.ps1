@@ -106,7 +106,7 @@ if (-not $dbPw) { throw "Identity DATABASE_URL must carry the local Postgres rol
 $dbPwEnc = [System.Uri]::EscapeDataString($dbPw)
 
 $existing = @{}
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media")) {
   $existing[$n] = Read-DotEnv (Join-Path (& $svcDir $n) ".env")
 }
 $all = @($idEnv) + @($existing.Values)
@@ -124,6 +124,8 @@ $keys = @{
   PAYOS_CHECKSUM_KEY              = Get-Or-NewKey "PAYOS_CHECKSUM_KEY" @($existing["subscription"])
   # Search (GL-ADR-029): internal key for QA/Catch-up/BFF callers.
   SEARCH_INTERNAL_API_KEY         = Get-Or-NewKey "SEARCH_INTERNAL_API_KEY" @($existing["search"])
+  # LiveKit (GL-ADR-032): one secret shared by the SFU container and Media Control.
+  LIVEKIT_API_SECRET              = Get-Or-NewKey "LIVEKIT_API_SECRET" @($existing["media"], (Read-DotEnv (Join-Path $root "deploy\docker\.env")))
 }
 
 # Elasticsearch password: shared by Compose (deploy/docker/.env) and Search.
@@ -177,9 +179,9 @@ $idSqs = Get-SqsEnv "identity"
 foreach ($k in $idSqs.Keys) { $idVals[$k] = $idSqs[$k] }
 Set-DotEnv $identityEnvPath $idVals "identity"
 
-Set-DotEnv $dockerEnvPath @{ ELASTIC_PASSWORD = $esPw } "deploy/docker"
+Set-DotEnv $dockerEnvPath @{ ELASTIC_PASSWORD = $esPw; LIVEKIT_API_SECRET = $keys.LIVEKIT_API_SECRET } "deploy/docker"
 
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media")) {
   $dir = & $svcDir $n
   $envPath = Join-Path $dir ".env"
   if (-not (Test-Path -LiteralPath $envPath)) {
@@ -235,6 +237,14 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
       $q = Get-SqsEnv "search"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
     }
+    "media" {
+      # Media Control (GL-ADR-032): LiveKit admin API on loopback, browser
+      # signaling through Traefik's RTC edge (ForwardAuth back to Media).
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_GRPC_ADDR", "COMMUNITY_GRPC_ADDR")) { $v.Remove($k) }
+      $v["PORT"] = "8087"; $v["HTTP_BIND"] = "127.0.0.1"
+      $v["LIVEKIT_API_URL"] = "http://127.0.0.1:7880"; $v["LIVEKIT_PUBLIC_URL"] = "ws://rtc.localhost"
+      $v["LIVEKIT_API_KEY"] = "glitch-local"; $v["LIVEKIT_API_SECRET"] = $keys.LIVEKIT_API_SECRET
+    }
     "realtime" {
       $v["WS_PUBLIC_URL"] = "ws://127.0.0.1:8084/ws"; $v["WS_ALLOWED_ORIGINS"] = "localhost:3000"
       foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP")) { $v.Remove($k) }
@@ -252,7 +262,7 @@ Set-DotEnv $webEnv @{
   IDENTITY_INTERNAL_URL = "http://127.0.0.1:8081"; COMMUNITY_INTERNAL_URL = "http://127.0.0.1:8082"
   MESSAGING_INTERNAL_URL = "http://127.0.0.1:8083"; REALTIME_INTERNAL_URL = "http://127.0.0.1:8084"
   NOTIFICATION_INTERNAL_URL = "http://127.0.0.1:8085"; SUBSCRIPTION_INTERNAL_URL = "http://127.0.0.1:8086"
-  SEARCH_INTERNAL_URL = "http://127.0.0.1:8090"
+  SEARCH_INTERNAL_URL = "http://127.0.0.1:8090"; MEDIA_INTERNAL_URL = "http://127.0.0.1:8087"
   NEXT_PUBLIC_REALTIME_WS_URL = "ws://127.0.0.1:8084/ws"
   IDENTITY_INTERNAL_KEY = $keys.IDENTITY_INTERNAL_API_KEY
   NEXT_PUBLIC_COMMUNITY_DATA_SOURCE = "live"; NEXT_PUBLIC_MESSAGING_DATA_SOURCE = "live"

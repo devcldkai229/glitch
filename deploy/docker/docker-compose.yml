@@ -265,6 +265,27 @@ services:
       - traefik.http.routers.dashboard.rule=Host(`traefik.localhost`)
       - traefik.http.routers.dashboard.service=api@internal
 
+  # LiveKit SFU (GL-ADR-032): carries voice media. Browsers reach signaling only
+  # through Traefik (rtc.localhost, ForwardAuth → Media Control). 7880 is
+  # published on loopback for Media Control's private RoomService API.
+  livekit:
+    image: livekit/livekit-server:v1.8.4
+    container_name: glitch-livekit
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit.yaml", "--node-ip", "${LIVEKIT_NODE_IP:-127.0.0.1}"]
+    environment:
+      LIVEKIT_KEYS: "glitch-local: ${LIVEKIT_API_SECRET:?run pnpm services:env first}"
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "7881:7881"
+      - "7882:7882/udp"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ../livekit/livekit.yaml:/etc/livekit.yaml:ro
+    networks:
+      - glitch
+
   # --- Optional API containers (profile: apps) — prefer host `pnpm services:run` instead ---
 
   gateway-auth:

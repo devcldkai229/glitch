@@ -1,0 +1,364 @@
+// Package voice holds the Media Control use cases for community voice
+// channels (GL-ADR-032, design Rev3 §5): join/switch, leave, self state,
+// rosters, moderation, the RTC edge check, LiveKit webhooks and the
+// reconciler. Community decides who may connect; LiveKit carries the audio;
+// this package keeps the two consistent and never holds a DB transaction
+// across a LiveKit call.
+package voice
+
+import (
+	"context"
+	"errors"
+	"log"
+	"time"
+
+	"github.com/devcldkai229/glitch/services/media/internal/domain/voice"
+	"github.com/devcldkai229/glitch/services/media/internal/ports"
+	"github.com/google/uuid"
+)
+
+// Errors mapped to HTTP by the adapter.
+var (
+	ErrInvalidInput = errors.New("voice: invalid input")
+	ErrForbidden    = errors.New("voice: forbidden")   // not allowed to connect / moderate
+	ErrNotFound     = errors.New("voice: not found")   // not a visible voice channel
+	ErrRoomFull     = errors.New("voice: room full")   // ROOM_FULL
+	ErrUnavailable  = errors.New("voice: unavailable") // Community/Identity/SFU down (fail closed)
+	ErrInactive     = errors.New("voice: inactive")    // account not ACTIVE
+	ErrStaleKey     = errors.New("voice: idempotency key reused")
+	ErrNotConnected = errors.New("voice: not connected")
+)
+
+// Permission names (Community role.NameToBit).
+const (
+	PermView    = "VIEW_CHANNEL"
+	PermConnect = "CONNECT_VOICE"
+	PermSpeak   = "SPEAK"
+	PermMute    = "MUTE_MEMBERS"
+	PermDeafen  = "DEAFEN_MEMBERS"
+	PermMove    = "MOVE_MEMBERS"
+)
+
+// TokenTTL is the participant token lifetime: long enough to connect,
+// short enough that a stolen token is useless soon. A connected client gets
+// refreshed tokens from LiveKit with the same identity.
+const TokenTTL = 2 * time.Minute
+
+// Service wires the ports.
+type Service struct {
+	Users     ports.UserResolver
+	Authz     ports.Authz
+	Store     ports.Store
+	Rooms     ports.Rooms
+	Tokens    ports.Tokens
+	Publisher ports.Publisher
+	// PublicURL is the browser-facing LiveKit signaling URL (through the RTC edge).
+	PublicURL string
+	Now       func() time.Time
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (s *Service) actor(ctx context.Context, issuer, subject string) (uuid.UUID, error) {
+	if issuer == "" || subject == "" {
+		return uuid.Nil, ErrInvalidInput
+	}
+	id, err := s.Users.Resolve(ctx, issuer, subject)
+	if errors.Is(err, ports.ErrInactive) {
+		return uuid.Nil, ErrInactive
+	}
+	if err != nil {
+		return uuid.Nil, ErrUnavailable
+	}
+	return id, nil
+}
+
+func event(p ports.Participant) ports.RosterEvent {
+	return ports.RosterEvent{
+		ChannelID: p.ChannelID, UserID: p.UserID, State: p.State, CanSpeak: p.CanSpeak,
+		SelfMute: p.SelfMute, SelfDeaf: p.SelfDeaf, ServerMute: p.ServerMute, ServerDeaf: p.ServerDeaf, Fence: p.Fence,
+	}
+}
+
+// JoinResult is what the browser needs to connect.
+type JoinResult struct {
+	Participant ports.Participant
+	Session     ports.Session
+	Token       string
+	URL         string
+	CanSpeak    bool
+	Roster      []ports.Participant
+}
+
+// Join admits the caller to a VOICE channel (switching from any other room).
+func (s *Service) Join(ctx context.Context, issuer, subject string, channelID, idem uuid.UUID, displayName string) (JoinResult, error) {
+	if channelID == uuid.Nil || idem == uuid.Nil {
+		return JoinResult{}, ErrInvalidInput
+	}
+	userID, err := s.actor(ctx, issuer, subject)
+	if err != nil {
+		return JoinResult{}, err
+	}
+	d, err := s.Authz.Check(ctx, userID, channelID, []string{PermView, PermConnect})
+	if err != nil {
+		return JoinResult{}, ErrUnavailable
+	}
+	if d.ChannelType != "VOICE" || d.State != "ACTIVE" {
+		return JoinResult{}, ErrNotFound
+	}
+	if !d.Allowed {
+		if len(d.Missing) == 1 && d.Missing[0] == PermConnect {
+			return JoinResult{}, ErrForbidden // sees the channel, may not connect
+		}
+		return JoinResult{}, ErrNotFound
+	}
+	speak, err := s.Authz.Check(ctx, userID, channelID, []string{PermSpeak})
+	if err != nil {
+		return JoinResult{}, ErrUnavailable
+	}
+	limit, err := s.Authz.UserLimit(ctx, channelID, false)
+	if err != nil {
+		return JoinResult{}, ErrUnavailable
+	}
+	in := ports.JoinInput{
+		UserID: userID, ChannelID: channelID, CommunityID: d.CommunityID, UserLimit: voice.EffectiveLimit(limit),
+		CanSpeak: speak.Allowed, IdempotencyKey: idem, Now: s.now(),
+	}
+	res, err := s.Store.Join(ctx, in)
+	if errors.Is(err, ports.ErrRoomFull) {
+		// The cached limit may be older than an admin's change: re-read once.
+		if fresh, ferr := s.Authz.UserLimit(ctx, channelID, true); ferr == nil && voice.EffectiveLimit(fresh) != in.UserLimit {
+			in.UserLimit = voice.EffectiveLimit(fresh)
+			res, err = s.Store.Join(ctx, in)
+		}
+	}
+	switch {
+	case errors.Is(err, ports.ErrRoomFull):
+		return JoinResult{}, ErrRoomFull
+	case errors.Is(err, ports.ErrStaleIdempotency):
+		return JoinResult{}, ErrStaleKey
+	case err != nil:
+		return JoinResult{}, err
+	}
+	// After commit, outside any transaction: SFU work and roster fan-out.
+	if res.Replaced != nil {
+		old := *res.Replaced
+		if err := s.Rooms.RemoveParticipant(ctx, old.RoomName, old.Identity); err != nil {
+			log.Printf("media: remove replaced participant: %v", err) // the edge check already rejects it
+		}
+		s.Publisher.Publish(ctx, event(old))
+	}
+	// LiveKit auto-creates a room on first join too; creating it here sets the
+	// seat cap at the SFU as a second guard and surfaces an SFU outage early.
+	if res.NewSession {
+		if err := s.Rooms.EnsureRoom(ctx, res.Session.RoomName, voice.MaxUserLimit); err != nil {
+			// Undo the seat so a dead SFU never strands users in CONNECTING.
+			_, _ = s.Store.EndByIdentity(ctx, res.Session.RoomName, res.Participant.Identity, voice.StateExpired, "SFU_UNAVAILABLE", s.now())
+			return JoinResult{}, ErrUnavailable
+		}
+	}
+	token, err := s.Tokens.Participant(res.Session.RoomName, res.Participant.Identity, displayName, res.Participant.CanSpeak, TokenTTL)
+	if err != nil {
+		return JoinResult{}, err
+	}
+	if !res.Replayed {
+		s.Publisher.Publish(ctx, event(res.Participant))
+	}
+	rosters, err := s.Store.Rosters(ctx, []uuid.UUID{channelID})
+	if err != nil {
+		return JoinResult{}, err
+	}
+	return JoinResult{
+		Participant: res.Participant, Session: res.Session, Token: token, URL: s.PublicURL,
+		CanSpeak: res.Participant.CanSpeak, Roster: rosters[channelID],
+	}, nil
+}
+
+// Leave ends the caller's voice connection (idempotent).
+func (s *Service) Leave(ctx context.Context, issuer, subject string) error {
+	userID, err := s.actor(ctx, issuer, subject)
+	if err != nil {
+		return err
+	}
+	p, err := s.Store.Leave(ctx, userID, voice.StateLeft, "LEFT", s.now())
+	if err != nil || p == nil {
+		return err
+	}
+	if err := s.Rooms.RemoveParticipant(ctx, p.RoomName, p.Identity); err != nil {
+		log.Printf("media: remove on leave: %v", err)
+	}
+	s.Publisher.Publish(ctx, event(*p))
+	return nil
+}
+
+// SetSelfState records the caller's own mute/deafen for the roster.
+func (s *Service) SetSelfState(ctx context.Context, issuer, subject string, mute, deaf bool) (ports.Participant, error) {
+	userID, err := s.actor(ctx, issuer, subject)
+	if err != nil {
+		return ports.Participant{}, err
+	}
+	p, err := s.Store.SetSelfState(ctx, userID, mute || deaf, deaf) // deafen implies mute (Discord)
+	if errors.Is(err, ports.ErrNotFound) {
+		return ports.Participant{}, ErrNotConnected
+	}
+	if err != nil {
+		return ports.Participant{}, err
+	}
+	s.Publisher.Publish(ctx, event(*p))
+	return *p, nil
+}
+
+// Current is the caller's active admission (nil when not connected).
+func (s *Service) Current(ctx context.Context, issuer, subject string) (*ports.Participant, error) {
+	userID, err := s.actor(ctx, issuer, subject)
+	if err != nil {
+		return nil, err
+	}
+	return s.Store.ActiveByUser(ctx, userID)
+}
+
+// MaxRosterChannels bounds one roster request (sidebar of one community).
+const MaxRosterChannels = 100
+
+// Rosters returns who is in each voice channel the caller can see.
+func (s *Service) Rosters(ctx context.Context, issuer, subject string, channelIDs []uuid.UUID) (map[uuid.UUID][]ports.Participant, error) {
+	if len(channelIDs) == 0 || len(channelIDs) > MaxRosterChannels {
+		return nil, ErrInvalidInput
+	}
+	userID, err := s.actor(ctx, issuer, subject)
+	if err != nil {
+		return nil, err
+	}
+	allowed, err := s.Authz.CheckBatch(ctx, userID, channelIDs, []string{PermView})
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	visible := make([]uuid.UUID, 0, len(channelIDs))
+	for _, id := range channelIDs {
+		if allowed[id] {
+			visible = append(visible, id)
+		}
+	}
+	return s.Store.Rosters(ctx, visible)
+}
+
+// Moderation actions.
+const (
+	ActMute       = "mute"
+	ActUnmute     = "unmute"
+	ActDeafen     = "deafen"
+	ActUndeafen   = "undeafen"
+	ActDisconnect = "disconnect"
+)
+
+// Moderate applies a server action on another member's voice connection.
+func (s *Service) Moderate(ctx context.Context, issuer, subject string, channelID, targetID uuid.UUID, action string) (*ports.Participant, error) {
+	need := map[string]string{ActMute: PermMute, ActUnmute: PermMute, ActDeafen: PermDeafen, ActUndeafen: PermDeafen, ActDisconnect: PermMove}[action]
+	if need == "" || channelID == uuid.Nil || targetID == uuid.Nil {
+		return nil, ErrInvalidInput
+	}
+	actorID, err := s.actor(ctx, issuer, subject)
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.Authz.Check(ctx, actorID, channelID, []string{PermView, need})
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	if d.ChannelType != "VOICE" {
+		return nil, ErrNotFound
+	}
+	if !d.Allowed {
+		return nil, ErrForbidden
+	}
+	sess, err := s.Store.OpenSession(ctx, channelID)
+	if err != nil {
+		return nil, err
+	}
+	if sess == nil {
+		return nil, ErrNotConnected
+	}
+	now := s.now()
+	if action == ActDisconnect {
+		p, err := s.endTarget(ctx, sess, targetID, "DISCONNECTED_BY_MODERATOR", now)
+		if err != nil || p == nil {
+			return p, err
+		}
+		if err := s.Store.RecordDisconnect(ctx, sess.ID, actorID, targetID, now); err != nil {
+			log.Printf("media: audit disconnect: %v", err)
+		}
+		return p, nil
+	}
+	t, f := true, false
+	var mute, deaf *bool
+	audit := map[string]string{ActMute: "SERVER_MUTE", ActUnmute: "SERVER_UNMUTE", ActDeafen: "SERVER_DEAFEN", ActUndeafen: "SERVER_UNDEAFEN"}[action]
+	switch action {
+	case ActMute:
+		mute = &t
+	case ActUnmute:
+		mute = &f
+	case ActDeafen:
+		deaf = &t
+	case ActUndeafen:
+		deaf = &f
+	}
+	p, err := s.Store.SetServerState(ctx, sess.ID, actorID, targetID, mute, deaf, audit, now)
+	if errors.Is(err, ports.ErrNotFound) {
+		return nil, ErrNotConnected
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Rooms.SetPermission(ctx, p.RoomName, p.Identity, p.CanSpeak && !p.ServerMute, !p.ServerDeaf); err != nil {
+		log.Printf("media: apply server state at SFU: %v", err)
+		return nil, ErrUnavailable
+	}
+	s.Publisher.Publish(ctx, event(*p))
+	return p, nil
+}
+
+func (s *Service) endTarget(ctx context.Context, sess *ports.Session, targetID uuid.UUID, reason string, now time.Time) (*ports.Participant, error) {
+	rosters, err := s.Store.Rosters(ctx, []uuid.UUID{sess.ChannelID})
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range rosters[sess.ChannelID] {
+		if p.UserID != targetID {
+			continue
+		}
+		ended, err := s.Store.EndByIdentity(ctx, p.RoomName, p.Identity, voice.StateRevoked, reason, now)
+		if err != nil || ended == nil {
+			return ended, err
+		}
+		if err := s.Rooms.RemoveParticipant(ctx, ended.RoomName, ended.Identity); err != nil {
+			log.Printf("media: remove participant: %v", err)
+		}
+		s.Publisher.Publish(ctx, event(*ended))
+		return ended, nil
+	}
+	return nil, ErrNotConnected
+}
+
+// Admit is the RTC edge check (Traefik ForwardAuth before LiveKit signaling):
+// the token must be ours and unexpired, and its identity must still be the
+// user's current admission in that room. Any error denies.
+func (s *Service) Admit(ctx context.Context, token string) bool {
+	if token == "" {
+		return false
+	}
+	identity, room, err := s.Tokens.Verify(token)
+	if err != nil {
+		return false
+	}
+	userID, fence, err := voice.ParseIdentity(identity)
+	if err != nil {
+		return false
+	}
+	ok, err := s.Store.AdmissionValid(ctx, userID, fence, room)
+	return err == nil && ok
+}

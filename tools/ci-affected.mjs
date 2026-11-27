@@ -13,6 +13,7 @@ const GO_PROJECTS = new Set([
   "notification",
   "realtime",
   "subscription",
+  "media",
   "gateway-auth",
 ]);
 

@@ -12,6 +12,7 @@ CREATE SCHEMA IF NOT EXISTS subscription;
 CREATE SCHEMA IF NOT EXISTS notification;
 CREATE SCHEMA IF NOT EXISTS realtime;
 CREATE SCHEMA IF NOT EXISTS search;
+CREATE SCHEMA IF NOT EXISTS media;
 
 -- Migration owners (DDL) and runtime app roles (DML) per context
 DO $$
@@ -73,11 +74,19 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'search_app') THEN
     EXECUTE format('CREATE ROLE search_app LOGIN PASSWORD %L', local_pw);
   END IF;
+
+  -- media (Media Control, GL-ADR-032)
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'media_migrate') THEN
+    EXECUTE format('CREATE ROLE media_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'media_app') THEN
+    EXECUTE format('CREATE ROLE media_app LOGIN PASSWORD %L', local_pw);
+  END IF;
 END
 $$;
 
 -- migrate CLIs may run CREATE SCHEMA IF NOT EXISTS (needs DB CREATE)
-GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate;
+GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate, media_migrate;
 
 -- Ownership + grants: migrate owns schema; app has DML only after migrations
 GRANT USAGE, CREATE ON SCHEMA identity TO identity_migrate;
@@ -107,6 +116,9 @@ ALTER SCHEMA realtime OWNER TO realtime_migrate;
 GRANT USAGE, CREATE ON SCHEMA search TO search_migrate;
 GRANT USAGE ON SCHEMA search TO search_app;
 ALTER SCHEMA search OWNER TO search_migrate;
+GRANT USAGE, CREATE ON SCHEMA media TO media_migrate;
+GRANT USAGE ON SCHEMA media TO media_app;
+ALTER SCHEMA media OWNER TO media_migrate;
 
 -- Default privileges so future tables created by migrate are usable by app
 ALTER DEFAULT PRIVILEGES FOR ROLE identity_migrate IN SCHEMA identity
@@ -143,3 +155,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE search_migrate IN SCHEMA search
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO search_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE search_migrate IN SCHEMA search
   GRANT USAGE, SELECT ON SEQUENCES TO search_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE media_migrate IN SCHEMA media
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO media_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE media_migrate IN SCHEMA media
+  GRANT USAGE, SELECT ON SEQUENCES TO media_app;

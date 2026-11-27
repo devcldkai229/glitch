@@ -1,0 +1,330 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/devcldkai229/glitch/services/media/internal/application/voice"
+	"github.com/devcldkai229/glitch/services/media/internal/auth"
+	"github.com/devcldkai229/glitch/services/media/internal/ports"
+	"github.com/google/uuid"
+	lkproto "github.com/livekit/protocol/livekit"
+)
+
+// Webhooks verifies LiveKit webhook signatures.
+type Webhooks interface {
+	ReceiveWebhook(r *http.Request) (*lkproto.WebhookEvent, error)
+}
+
+// Deps wires Media Control HTTP.
+type Deps struct {
+	Verifier auth.Verifier
+	Voice    *voice.Service
+	Webhooks Webhooks
+}
+
+// NewMux returns the Media Control HTTP handler.
+//
+//	public (access token):  /v1/voice/...
+//	ForwardAuth (Traefik):  GET /internal/rtc/admit   — never routed from the edge
+//	LiveKit webhook:        POST /internal/livekit/webhook (signed by LiveKit)
+func NewMux(d Deps) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	authMW := RequireAccessToken(d.Verifier)
+	mux.Handle("POST /v1/voice/channels/{id}/join", authMW(http.HandlerFunc(join(d))))
+	mux.Handle("POST /v1/voice/leave", authMW(http.HandlerFunc(leave(d))))
+	mux.Handle("GET /v1/voice/me", authMW(http.HandlerFunc(me(d))))
+	mux.Handle("POST /v1/voice/state", authMW(http.HandlerFunc(selfState(d))))
+	mux.Handle("POST /v1/voice/rosters", authMW(http.HandlerFunc(rosters(d))))
+	mux.Handle("POST /v1/voice/channels/{id}/members/{uid}/{action}", authMW(http.HandlerFunc(moderate(d))))
+	mux.HandleFunc("GET /internal/rtc/admit", admit(d))
+	mux.HandleFunc("POST /internal/livekit/webhook", webhook(d))
+	return mux
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, map[string]string{"error": code, "message": msg})
+}
+
+func writeAppError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, voice.ErrInvalidInput):
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request")
+	case errors.Is(err, voice.ErrForbidden):
+		writeError(w, http.StatusForbidden, "VOICE_FORBIDDEN", "you cannot do that in this voice channel")
+	case errors.Is(err, voice.ErrNotFound):
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "voice channel not found")
+	case errors.Is(err, voice.ErrRoomFull):
+		writeError(w, http.StatusConflict, "ROOM_FULL", "this voice channel is full")
+	case errors.Is(err, voice.ErrStaleKey):
+		writeError(w, http.StatusConflict, "IDEMPOTENCY_STALE", "join again with a new idempotency key")
+	case errors.Is(err, voice.ErrNotConnected):
+		writeError(w, http.StatusConflict, "NOT_CONNECTED", "not connected to this voice channel")
+	case errors.Is(err, voice.ErrInactive):
+		writeError(w, http.StatusForbidden, "FORBIDDEN", "account is not active")
+	case errors.Is(err, voice.ErrUnavailable):
+		w.Header().Set("Retry-After", "2")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "voice is temporarily unavailable")
+	default:
+		log.Printf("media: internal error: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "unexpected error")
+	}
+}
+
+func principal(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
+	p, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "missing principal")
+	}
+	return p, ok
+}
+
+func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(dst); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+		return false
+	}
+	return true
+}
+
+func participantJSON(p ports.Participant) map[string]any {
+	out := map[string]any{
+		"user_id": p.UserID.String(), "state": p.State, "can_speak": p.CanSpeak,
+		"self_mute": p.SelfMute, "self_deaf": p.SelfDeaf, "server_mute": p.ServerMute, "server_deaf": p.ServerDeaf,
+		"fence": p.Fence,
+	}
+	if p.JoinedAt != nil {
+		out["joined_at"] = p.JoinedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return out
+}
+
+func rosterJSON(list []ports.Participant) []map[string]any {
+	out := make([]map[string]any, 0, len(list))
+	for _, p := range list {
+		out = append(out, participantJSON(p))
+	}
+	return out
+}
+
+// POST /v1/voice/channels/{id}/join {idempotency_key, display_name?}
+func join(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		ch, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "id must be a UUID")
+			return
+		}
+		var body struct {
+			IdempotencyKey string `json:"idempotency_key"`
+			DisplayName    string `json:"display_name"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		idem, err := uuid.Parse(body.IdempotencyKey)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "idempotency_key must be a UUID")
+			return
+		}
+		name := strings.TrimSpace(body.DisplayName)
+		if len([]rune(name)) > 64 {
+			name = string([]rune(name)[:64])
+		}
+		res, err := d.Voice.Join(r.Context(), p.Issuer, p.Subject, ch, idem, name)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"channel_id": ch.String(), "session_id": res.Session.ID.String(), "room": res.Session.RoomName,
+			"url": res.URL, "token": res.Token, "can_speak": res.CanSpeak, "user_limit": res.Session.UserLimit,
+			"me": participantJSON(res.Participant), "roster": rosterJSON(res.Roster),
+		})
+	}
+}
+
+// POST /v1/voice/leave → 204
+func leave(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		if err := d.Voice.Leave(r.Context(), p.Issuer, p.Subject); err != nil {
+			writeAppError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// GET /v1/voice/me → {connected, channel_id?, me?}
+func me(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		cur, err := d.Voice.Current(r.Context(), p.Issuer, p.Subject)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		if cur == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"connected": false})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"connected": true, "channel_id": cur.ChannelID.String(), "me": participantJSON(*cur)})
+	}
+}
+
+// POST /v1/voice/state {self_mute, self_deaf}
+func selfState(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		var body struct {
+			SelfMute bool `json:"self_mute"`
+			SelfDeaf bool `json:"self_deaf"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		out, err := d.Voice.SetSelfState(r.Context(), p.Issuer, p.Subject, body.SelfMute, body.SelfDeaf)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, participantJSON(out))
+	}
+}
+
+// POST /v1/voice/rosters {channel_ids:[≤100]} → {items:[{channel_id, participants}]}
+func rosters(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		var body struct {
+			ChannelIDs []string `json:"channel_ids"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		ids := make([]uuid.UUID, 0, len(body.ChannelIDs))
+		for _, s := range body.ChannelIDs {
+			id, err := uuid.Parse(s)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_input", "channel_ids must be UUIDs")
+				return
+			}
+			ids = append(ids, id)
+		}
+		out, err := d.Voice.Rosters(r.Context(), p.Issuer, p.Subject, ids)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		items := make([]map[string]any, 0, len(out))
+		for ch, list := range out {
+			items = append(items, map[string]any{"channel_id": ch.String(), "participants": rosterJSON(list)})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
+// POST /v1/voice/channels/{id}/members/{uid}/{mute|unmute|deafen|undeafen|disconnect}
+func moderate(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		ch, err1 := uuid.Parse(r.PathValue("id"))
+		uid, err2 := uuid.Parse(r.PathValue("uid"))
+		if err1 != nil || err2 != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "ids must be UUIDs")
+			return
+		}
+		out, err := d.Voice.Moderate(r.Context(), p.Issuer, p.Subject, ch, uid, r.PathValue("action"))
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		if out == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		writeJSON(w, http.StatusOK, participantJSON(*out))
+	}
+}
+
+// GET /internal/rtc/admit — Traefik ForwardAuth in front of LiveKit signaling.
+// The participant token arrives as ?access_token= on the original URI
+// (X-Forwarded-Uri) or as a Bearer header. 200 allows the upgrade; anything
+// else (bad token, stale fence, store error) is 401: fail closed. The token
+// is never logged.
+func admit(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token := ""
+		if u, err := url.Parse(r.Header.Get("X-Forwarded-Uri")); err == nil {
+			token = u.Query().Get("access_token")
+		}
+		if token == "" {
+			token = strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		}
+		if d.Voice.Admit(r.Context(), token) {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		writeError(w, http.StatusUnauthorized, "rtc_denied", "voice admission is not valid")
+	}
+}
+
+// POST /internal/livekit/webhook — LiveKit signs the body; unsigned → 401.
+func webhook(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+		ev, err := d.Webhooks.ReceiveWebhook(r)
+		if err != nil {
+			_, _ = io.Copy(io.Discard, r.Body)
+			writeError(w, http.StatusUnauthorized, "unauthorized", "invalid webhook signature")
+			return
+		}
+		in := voice.WebhookEvent{ID: ev.GetId(), Event: ev.GetEvent()}
+		if ev.Room != nil {
+			in.Room = ev.Room.Name
+		}
+		if ev.Participant != nil {
+			in.Identity, in.SID = ev.Participant.Identity, ev.Participant.Sid
+		}
+		if err := d.Voice.HandleWebhook(r.Context(), in); err != nil {
+			log.Printf("media: webhook %s: %v", in.Event, err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "retry")
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+}

@@ -66,6 +66,31 @@ http:
       stripPrefix:
         prefixes:
           - /search
+    strip-media:
+      stripPrefix:
+        prefixes:
+          - /media
+    # RTC edge (GL-ADR-032): Media Control decides every LiveKit handshake from
+    # the participant token in the original URI (X-Forwarded-Uri). No compress
+    # (would break the WebSocket upgrade).
+    media-rtc-admit:
+      forwardAuth:
+        address: http://host.docker.internal:8087/internal/rtc/admit
+        trustForwardHeader: false
+    media-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-media
+    media-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-media
     strip-messaging:
       stripPrefix:
         prefixes:

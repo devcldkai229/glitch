@@ -10,6 +10,7 @@ $script:GlitchServices = @(
   @{ Name = "realtime";     Port = 8084; RelPath = "services/realtime" }
   @{ Name = "notification"; Port = 8085; RelPath = "services/notification"; Workers = @("outbox-relay", "worker") }
   @{ Name = "subscription"; Port = 8086; RelPath = "services/subscription"; Workers = @("outbox-relay", "worker", "payos-mock") }
+  @{ Name = "media";        Port = 8087; RelPath = "services/media" }
   # Python (uv workspace, GL-ADR-029): entry points from services/search/pyproject.toml
   # (search-api, search-indexer, search-chunker). Skipped when uv is missing.
   @{ Name = "search";       Port = 8090; RelPath = "services/search"; Lang = "py"; Workers = @("indexer", "chunker") }

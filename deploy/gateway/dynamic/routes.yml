@@ -62,6 +62,27 @@ http:
       service: search
       middlewares: [glitch-deny-edge]
       priority: 200
+    media-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/media/internal`)
+      entryPoints: [web]
+      service: media
+      middlewares: [glitch-deny-edge]
+      priority: 200
+    # LiveKit signaling (GL-ADR-032): every WS handshake (/rtc, /rtc/validate,
+    # reconnects with refreshed tokens) passes Media Control's admission check.
+    # LiveKit's admin API (/twirp) is never served here.
+    rtc-signaling:
+      rule: Host(`rtc.localhost`) && PathPrefix(`/rtc`)
+      entryPoints: [web]
+      service: livekit
+      middlewares: [media-rtc-admit]
+      priority: 100
+    rtc-deny-other:
+      rule: Host(`rtc.localhost`)
+      entryPoints: [web]
+      service: livekit
+      middlewares: [glitch-deny-edge]
+      priority: 50
     messaging-internal-block:
       rule: Host(`api.localhost`) && PathPrefix(`/messaging/internal`)
       entryPoints: [web]
@@ -162,6 +183,18 @@ http:
       service: search
       middlewares: [search-protected]
       priority: 10
+    media-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/media/health`)
+      entryPoints: [web]
+      service: media
+      middlewares: [media-public]
+      priority: 100
+    media-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/media`)
+      entryPoints: [web]
+      service: media
+      middlewares: [media-protected]
+      priority: 10
     messaging-api:
       rule: Host(`api.localhost`) && PathPrefix(`/messaging`)
       entryPoints: [web]
@@ -207,6 +240,14 @@ http:
       loadBalancer:
         servers:
           - url: http://host.docker.internal:8083
+    media:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8087
+    livekit:
+      loadBalancer:
+        servers:
+          - url: http://glitch-livekit:7880
     search:
       loadBalancer:
         # SSE answers: flush every chunk as it arrives.
