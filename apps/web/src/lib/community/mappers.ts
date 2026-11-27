@@ -4,6 +4,7 @@
  * bitstring.ts / permissions.ts / Go bits.go.
  */
 
+import { communityTheme } from "./community-theme.ts";
 import type {
   AuditEvent,
   BanRecord,
@@ -262,6 +263,8 @@ export function previewToPublicChannels(
         name: ch.name,
         slug: ch.slug,
         channelType: ch.channel_type as ChannelType,
+        topic: ch.topic ?? undefined,
+        categoryName: cat.name,
       });
     }
   }
@@ -278,20 +281,22 @@ export function communityPreviewToWorld(
     .slice(0, 2)
     .map((w) => w[0]?.toUpperCase() ?? "")
     .join("") || preview.slug.slice(0, 2).toUpperCase();
+  const theme = communityTheme(preview.topic_keys, preview.name);
   return {
     id: preview.id,
     slug: preview.slug,
     name: preview.name,
     description: preview.description ?? "",
     lettermark,
-    accent: "workshop",
+    accent: theme.accent,
     visibility: preview.visibility as CommunityVisibility,
     joinPolicy: preview.join_policy as JoinPolicy,
     memberCount: preview.member_count,
     memberLimit: null,
-    topicKeys: [],
-    topicCategory: "technology",
+    topicKeys: theme.topicKeys,
+    topicCategory: theme.category,
     coverImage: "",
+    artwork: theme.artwork,
     rules: preview.rules ?? [],
     publicChannels: previewToPublicChannels(preview),
   };

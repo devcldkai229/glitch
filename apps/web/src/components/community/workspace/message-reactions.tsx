@@ -37,6 +37,10 @@ export function MessageReactions({
   const bundle = ensureBundle(communityId);
   const actorId = actorMemberId(bundle);
 
+  // No reactions yet: render nothing (the hover toolbar adds the first one), so an
+  // empty row never pushes conversations apart.
+  if (reactions.length === 0) return null;
+
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-1">
       {reactions.map((r) => (

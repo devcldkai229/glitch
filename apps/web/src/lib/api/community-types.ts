@@ -48,6 +48,8 @@ export type CommunityHeaderDto = {
   rules_version?: number;
   /** settings.ai: AI consent (default off) and channels opted out (GL-ADR-029). */
   ai?: CommunityAiSettingsDto;
+  /** settings.topic_keys, primary first. */
+  topic_keys?: string[];
   version: number;
   icon_object_key?: string | null;
   banner_object_key?: string | null;
@@ -97,6 +99,10 @@ export type DiscoverCommunityItemDto = {
   member_count: number;
   created_at: string;
   icon_object_key?: string | null;
+  banner_object_key?: string | null;
+  description?: string | null;
+  /** settings.topic_keys, primary first. */
+  topic_keys?: string[];
 };
 
 /** #8 preview channel under category */
@@ -133,6 +139,8 @@ export type CommunityPreviewDto = {
   rules_version?: number;
   icon_object_key?: string | null;
   banner_object_key?: string | null;
+  /** settings.topic_keys, primary first. */
+  topic_keys?: string[];
   categories: PreviewCategoryDto[];
 };
 

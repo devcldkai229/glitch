@@ -263,6 +263,7 @@ func handleGetCommunity(h *getcommunity.Handler) http.HandlerFunc {
 			"member_count":   hdr.MemberCount,
 			"state":          hdr.State,
 			"policy_version": hdr.PolicyVersion,
+			"topic_keys":     topicsJSON(hdr.TopicKeys),
 			"version":        hdr.Version,
 			"created_at":     hdr.CreatedAt.UTC().Format(time.RFC3339),
 			"updated_at":     hdr.UpdatedAt.UTC().Format(time.RFC3339),

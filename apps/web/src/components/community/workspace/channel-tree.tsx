@@ -46,7 +46,7 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
   const canManage = can("MANAGE_CHANNELS");
 
   return (
-    <nav aria-label={t("workspace.channels")} className="flex flex-col gap-1">
+    <nav aria-label={t("workspace.channels")} className="flex flex-col gap-3">
       {tree.map((group) => {
         const catId = group.category?.id ?? "uncategorized";
         const isCollapsed =
@@ -59,17 +59,17 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
             open={!isCollapsed}
             onOpenChange={() => toggleCollapsed(catId)}
           >
-            <CollapsibleTrigger className="flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-[10px] font-semibold tracking-[0.08em] text-glitch-muted uppercase hover:text-glitch-text">
+            <CollapsibleTrigger className="group/cat flex w-full items-center gap-1 rounded-md px-1 pb-1 text-[11px] font-semibold tracking-[0.06em] text-glitch-muted/90 uppercase outline-none hover:text-glitch-text focus-visible:ring-2 focus-visible:ring-glitch-accent">
               <ChevronDown
                 className={cn(
-                  "size-3 transition-transform",
+                  "size-3 shrink-0 opacity-70 transition-transform group-hover/cat:opacity-100",
                   isCollapsed && "-rotate-90",
                 )}
                 aria-hidden
               />
-              {label}
+              <span className="truncate">{label}</span>
             </CollapsibleTrigger>
-            <CollapsibleContent className="mt-0.5 flex flex-col gap-0.5">
+            <CollapsibleContent className="flex flex-col gap-px">
               {group.channels.map((channel) => {
                 const href = `/app/communities/${community.slug}/channels/${channel.id}`;
                 const active = pathname === href;
@@ -85,22 +85,25 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
                         <Link
                           href={href}
                           className={cn(
-                            "group relative flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-glitch-accent",
+                            "group relative flex h-8 items-center gap-2 rounded-md px-2 text-[14px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-glitch-accent",
                             active
-                              ? "bg-glitch-accent/10 font-medium text-glitch-text"
+                              ? "bg-glitch-surface-2 font-medium text-glitch-text"
                               : showUnread
-                                ? "font-medium text-glitch-text hover:bg-glitch-surface/60"
-                                : "text-glitch-muted hover:bg-glitch-surface/60 hover:text-glitch-text",
+                                ? "font-semibold text-glitch-text hover:bg-glitch-surface/70"
+                                : "text-glitch-muted hover:bg-glitch-surface/70 hover:text-glitch-text/90",
                             channel.state === "ARCHIVED" && "opacity-60",
                           )}
                           aria-current={active ? "page" : undefined}
                         />
                       }
                     >
-                      {active ? (
+                      {active || showUnread ? (
                         <span
                           aria-hidden
-                          className="absolute top-1/2 left-0 h-4 w-0.5 -translate-y-1/2 rounded-full bg-glitch-accent"
+                          className={cn(
+                            "absolute top-1/2 -left-2 w-1 -translate-y-1/2 rounded-r-full",
+                            active ? "h-5 bg-glitch-accent" : "h-2 bg-glitch-text",
+                          )}
                         />
                       ) : null}
                       <TypeIcon channel={channel} />
@@ -111,16 +114,13 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
                         unreadLabel ? (
                           <span
                             aria-label={t("workspace.unreadCount", { count: unreadLabel })}
-                            className="min-w-4 rounded-full bg-glitch-accent/90 px-1 text-center text-[10px] font-semibold text-glitch-bg"
+                            className="shrink-0 rounded-md bg-glitch-surface-2 px-1.5 py-px text-[11px] font-medium tabular-nums text-glitch-text/80"
                             title={t("workspace.unreadCount", { count: unreadLabel })}
                           >
                             {unreadLabel}
                           </span>
                         ) : (
-                          <span
-                            aria-label={t("workspace.unreadDot")}
-                            className="size-2 shrink-0 rounded-full bg-glitch-accent"
-                          />
+                          <span aria-label={t("workspace.unreadDot")} className="sr-only" />
                         )
                       ) : null}
                     </TooltipTrigger>

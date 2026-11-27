@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { MessageGroup } from "@/components/community/workspace/message-group";
 import { Button } from "@/components/ui/button";
 import type { CommunityWorkspaceBundle, SampleMessage } from "@/data/community/types";
+import { usePresence } from "@/hooks/use-presence";
 import { buildMessageListItems, findUnreadBoundaryMessageId } from "@/lib/community/message-layout";
 import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
@@ -34,6 +35,8 @@ export function ChannelMessageList({
   );
   const [showJump, setShowJump] = useState(false);
   const items = buildMessageListItems(messages);
+  // Presence for the authors on screen (capped server-side at 100 ids).
+  const presence = usePresence(messages.map((m) => m.authorId));
   const unreadId = findUnreadBoundaryMessageId(messages);
   const hasUnread = items.some((i) => i.kind === "unread");
 
@@ -79,8 +82,7 @@ export function ChannelMessageList({
       <div
         ref={scrollerRef}
         className={cn(
-          "flex-1 space-y-0.5 overflow-y-auto px-2 py-3 [scrollbar-width:none] sm:px-3 [&::-webkit-scrollbar]:hidden",
-          announcement && "space-y-4 px-3 sm:px-5",
+          "flex-1 overflow-y-auto pt-2 pb-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
         )}
       >
         {hasMoreBefore === false ? (
@@ -104,16 +106,12 @@ export function ChannelMessageList({
         {items.map((item) => {
           if (item.kind === "date") {
             return (
-              <div
-                key={item.id}
-                className="flex items-center gap-3 px-3 py-3"
-                role="separator"
-              >
-                <span className="h-px flex-1 bg-glitch-border/60" />
-                <span className="text-[11px] font-medium uppercase tracking-wide text-glitch-muted">
+              <div key={item.id} className="mt-5 mb-1 flex items-center gap-3 px-4 sm:px-5" role="separator">
+                <span className="h-px flex-1 bg-glitch-border/70" />
+                <span className="rounded-full border border-glitch-border/70 px-2.5 py-0.5 text-[11px] font-semibold text-glitch-muted">
                   {item.label}
                 </span>
-                <span className="h-px flex-1 bg-glitch-border/60" />
+                <span className="h-px flex-1 bg-glitch-border/70" />
               </div>
             );
           }
@@ -140,6 +138,7 @@ export function ChannelMessageList({
               message={item.message}
               showHeader={item.showHeader}
               announcement={announcement}
+              online={presence[item.message.authorId]}
             />
           );
         })}

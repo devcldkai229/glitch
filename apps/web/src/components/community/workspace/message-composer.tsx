@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Paperclip, SendHorizontal, Smile, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import { canPublishAnnouncement } from "@/lib/community/permissions";
 import { TypingIndicator } from "@/components/community/workspace/typing-indicator";
 import { useT } from "@/i18n/provider";
 import { useTypingNotifier } from "@/providers/realtime-provider";
+import { encodeMentions } from "@/lib/community/mentions";
 import { cn } from "@/lib/utils";
 import { isMessagingLiveQuota, quotaMessage } from "@/lib/messaging/quota";
 import { attachmentTypeAllowed, MAX_FILES_PER_MESSAGE, uploadAttachment } from "@/lib/messaging/upload";
@@ -66,7 +67,11 @@ export function MessageComposer({
 
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [mentionOpen, setMentionOpen] = useState(false);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  // Handles the author picked from the mention list -> user ids, encoded as <@id> on send.
+  const pickedRef = useRef(new Map<string, string>());
 
   const bundle = ensureBundle(communityId);
   const can = useMessagingCan();
@@ -91,29 +96,90 @@ export function MessageComposer({
     if (threadRootId) setThreadDraft(threadRootId, text);
     else setDraft(channel.id, text);
     if (!threadRootId && text.trim()) notifyTyping(channel.id);
-    setMentionOpen(text.endsWith("@") || /(?:^|\s)@[\w]*$/.test(text));
+    const open = /(?:^|\s)@[\w]*$/.test(text);
+    setMentionOpen(open);
+    if (open) setMentionIndex(0);
   }
+
+  // Grow with the content: one line when empty, up to ~40% of the viewport.
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
+  }, [draft]);
 
   function onSend() {
     if (editing) {
       const res = editMessage(
         communityId,
         editing.id,
-        draft,
+        encodeMentions(draft, pickedRef.current),
         editing.version ?? 1,
       );
-      if (res.ok) updateDraft("");
+      if (res.ok) {
+        updateDraft("");
+        pickedRef.current.clear();
+      }
       return;
     }
     if (!canSend || uploading || (!draft.trim() && attachmentDrafts.length === 0)) return;
-    const res = sendMessage(communityId, channel.id, draft, {
+    const res = sendMessage(communityId, channel.id, encodeMentions(draft, pickedRef.current), {
       replyToId: replyTargetId,
       threadRootId: threadRootId ?? null,
     });
+    if (res.ok) pickedRef.current.clear();
     if (res.ok && threadRootId) setThreadDraft(threadRootId, "");
   }
 
+  function pickMention(handle: string, userId: string | null) {
+    if (userId) pickedRef.current.set(handle.toLowerCase(), userId);
+    updateDraft(draft.replace(/@[\w]*$/, `@${handle} `));
+    setMentionOpen(false);
+    textRef.current?.focus();
+  }
+
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (mentionOpen && mentionOptions.length > 0) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const d = e.key === "ArrowDown" ? 1 : -1;
+        setMentionIndex((i) => (i + d + mentionOptions.length) % mentionOptions.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        const o = mentionOptions[mentionIndex] ?? mentionOptions[0];
+        pickMention(o.handle, o.userId);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMentionOpen(false);
+        return;
+      }
+    }
+    if (e.key === "Escape" && (editing || replyTo)) {
+      e.preventDefault();
+      if (editing) {
+        setEditTargetId(null);
+        updateDraft("");
+      }
+      if (replyTo) setReplyTargetId(null);
+      return;
+    }
+    // Up on an empty composer edits your latest message here, as in most chat apps.
+    if (e.key === "ArrowUp" && !draft && !editing && !threadRootId) {
+      const mine = [...bundle.messages]
+        .reverse()
+        .find((m) => m.channelId === channel.id && m.authorId === bundle.actorId && m.status !== "DELETED");
+      if (mine) {
+        e.preventDefault();
+        setEditTargetId(mine.id);
+        setDraft(channel.id, mine.body);
+      }
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       onSend();
@@ -157,10 +223,24 @@ export function MessageComposer({
     }
   }
 
-  const members = bundle.members.slice(0, 8);
+  const mentionQuery = (draft.match(/@([\w]*)$/)?.[1] ?? "").toLowerCase();
+  const mentionOptions = (() => {
+    const out: { handle: string; label: string; userId: string | null }[] = [];
+    if (can("MENTION_EVERYONE") && "everyone".startsWith(mentionQuery)) {
+      out.push({ handle: "everyone", label: "", userId: null });
+    }
+    for (const m of bundle.members) {
+      if (out.length >= 8) break;
+      if (m.id === bundle.actorId) continue;
+      if (m.handle.toLowerCase().startsWith(mentionQuery) || m.displayName.toLowerCase().includes(mentionQuery)) {
+        out.push({ handle: m.handle, label: m.displayName, userId: m.id });
+      }
+    }
+    return out;
+  })();
 
   return (
-    <footer className="shrink-0 border-t border-glitch-border/70 bg-glitch-bg/90 px-3 py-3 backdrop-blur-md sm:px-5">
+    <footer className="relative shrink-0 bg-glitch-bg px-3 pt-1 pb-3 sm:px-5">
       {accessRevoked ? (
         <p className="mb-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-100/90">
           {t("composer.accessLost")}
@@ -264,7 +344,7 @@ export function MessageComposer({
 
       <div
         className={cn(
-          "rounded-2xl border border-glitch-border/80 bg-glitch-surface/35 motion-safe:transition-colors motion-safe:duration-200 focus-within:border-glitch-accent/40",
+          "relative rounded-xl bg-glitch-surface/70 ring-1 ring-glitch-border/70 motion-safe:transition-shadow motion-safe:duration-200 focus-within:ring-glitch-accent/50",
           (!canSend || sendBlockedByConn) && "opacity-70",
         )}
         onDragOver={(e) => {
@@ -277,61 +357,26 @@ export function MessageComposer({
           onFiles(e.dataTransfer.files);
         }}
       >
-        <label className="sr-only" htmlFor={`composer-${draftKey}`}>
-          {t("composer.draftLabel")}
-        </label>
-        <textarea
-          id={`composer-${draftKey}`}
-          rows={2}
-          disabled={(!canSend && !editing) || accessRevoked}
-          value={draft}
-          maxLength={maxChars}
-          onChange={(e) => updateDraft(e.target.value)}
-          onKeyDown={onKeyDown}
-          placeholder={
-            accessRevoked
-              ? t("workspace.placeholderRevoked")
-              : canSend || editing
-                ? threadRootId
-                  ? t("workspace.placeholderThread")
-                  : t("workspace.placeholderChannel", { name: channel.name })
-                : channel.state === "ARCHIVED"
-                  ? t("workspace.placeholderArchived")
-                  : t("workspace.placeholderNoSend")
-          }
-          className="min-h-[2.75rem] w-full resize-none bg-transparent px-3.5 pt-3 text-[15px] text-glitch-text placeholder:text-glitch-muted focus:outline-none disabled:opacity-50"
-        />
-
-        {mentionOpen && canSend ? (
-          <ul className="mx-2 mb-1 max-h-36 overflow-y-auto rounded-lg border border-glitch-border/60 bg-glitch-bg py-1 text-sm">
-            {can("MENTION_EVERYONE") ? (
-              <li>
+        {mentionOpen && canSend && mentionOptions.length > 0 ? (
+          <ul
+            role="listbox"
+            aria-label={t("composer.mentionList")}
+            className="absolute inset-x-0 bottom-full mb-2 max-h-64 overflow-y-auto rounded-xl border border-glitch-border/70 bg-glitch-surface py-1 text-sm shadow-2xl"
+          >
+            {mentionOptions.map((o, i) => (
+              <li key={o.handle} role="option" aria-selected={i === mentionIndex}>
                 <button
                   type="button"
-                  className="w-full px-3 py-1.5 text-left hover:bg-glitch-surface/50"
-                  onClick={() => {
-                    updateDraft(draft.replace(/@[\w]*$/, "@everyone "));
-                    setMentionOpen(false);
-                  }}
+                  className={cn(
+                    "flex w-full items-center gap-2 px-3 py-1.5 text-left",
+                    i === mentionIndex ? "bg-glitch-accent/15 text-glitch-text" : "hover:bg-glitch-surface-2",
+                  )}
+                  onMouseEnter={() => setMentionIndex(i)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => pickMention(o.handle, o.userId)}
                 >
-                  @everyone
-                </button>
-              </li>
-            ) : null}
-            {members.map((m) => (
-              <li key={m.id}>
-                <button
-                  type="button"
-                  className="w-full px-3 py-1.5 text-left hover:bg-glitch-surface/50"
-                  onClick={() => {
-                    updateDraft(
-                      draft.replace(/@[\w]*$/, `@${m.handle} `),
-                    );
-                    setMentionOpen(false);
-                  }}
-                >
-                  @{m.handle}{" "}
-                  <span className="text-glitch-muted">{m.displayName}</span>
+                  <span className="font-medium">{o.label || `@${o.handle}`}</span>
+                  {o.label ? <span className="truncate text-glitch-muted">@{o.handle}</span> : null}
                 </button>
               </li>
             ))}
@@ -339,15 +384,16 @@ export function MessageComposer({
         ) : null}
 
         {emojiOpen ? (
-          <div className="mx-2 mb-1 grid grid-cols-6 gap-0.5 rounded-lg border border-glitch-border/60 bg-glitch-bg p-2">
+          <div className="absolute right-0 bottom-full mb-2 grid grid-cols-6 gap-0.5 rounded-xl border border-glitch-border/70 bg-glitch-surface p-2 shadow-2xl">
             {REACTION_EMOJI_PICKER.map((em) => (
               <button
                 key={em}
                 type="button"
-                className="rounded-md p-1.5 text-lg hover:bg-glitch-surface/50"
+                className="rounded-md p-1.5 text-lg hover:bg-glitch-surface-2"
                 onClick={() => {
                   updateDraft(draft + em);
                   setEmojiOpen(false);
+                  textRef.current?.focus();
                 }}
               >
                 {em}
@@ -356,7 +402,7 @@ export function MessageComposer({
           </div>
         ) : null}
 
-        <div className="flex items-center gap-1 px-2 pb-2">
+        <div className="flex items-end gap-1 p-1.5">
           <input
             ref={fileRef}
             type="file"
@@ -371,29 +417,62 @@ export function MessageComposer({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-8 w-8 p-0 text-glitch-muted"
+            className="size-9 shrink-0 rounded-lg p-0 text-glitch-muted hover:text-glitch-text"
             disabled={!canAttach}
             aria-label={t("composer.attach")}
             title={canAttach ? t("composer.attach") : t("composer.attachDisabled")}
             onClick={() => fileRef.current?.click()}
           >
-            <Paperclip className="size-4" />
+            <Paperclip className="size-[18px]" />
           </Button>
+          <label className="sr-only" htmlFor={`composer-${draftKey}`}>
+            {t("composer.draftLabel")}
+          </label>
+          <textarea
+            ref={textRef}
+            id={`composer-${draftKey}`}
+            rows={1}
+            disabled={(!canSend && !editing) || accessRevoked}
+            value={draft}
+            maxLength={maxChars}
+            onChange={(e) => updateDraft(e.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder={
+              accessRevoked
+                ? t("workspace.placeholderRevoked")
+                : canSend || editing
+                  ? threadRootId
+                    ? t("workspace.placeholderThread")
+                    : t("workspace.placeholderChannel", { name: channel.name })
+                  : channel.state === "ARCHIVED"
+                    ? t("workspace.placeholderArchived")
+                    : t("workspace.placeholderNoSend")
+            }
+            className="max-h-[40vh] min-h-9 flex-1 resize-none bg-transparent px-1 py-[7px] text-[15px] leading-[1.45] text-glitch-text placeholder:text-glitch-muted focus:outline-none disabled:opacity-50"
+          />
+          {draft.length > maxChars * 0.8 ? (
+            <span
+              className={cn(
+                "shrink-0 self-center px-1 text-[11px] tabular-nums",
+                draft.length >= maxChars ? "text-glitch-danger" : "text-glitch-muted",
+              )}
+            >
+              {maxChars - draft.length}
+            </span>
+          ) : null}
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="h-8 w-8 p-0 text-glitch-muted"
+            className="size-9 shrink-0 rounded-lg p-0 text-glitch-muted hover:text-glitch-text"
             disabled={!canSend && !editing}
             aria-label={t("composer.emoji")}
+            aria-expanded={emojiOpen}
             title={t("composer.emoji")}
             onClick={() => setEmojiOpen((o) => !o)}
           >
-            <Smile className="size-4" />
+            <Smile className="size-[18px]" />
           </Button>
-          <span className="ml-auto mr-2 hidden text-[10px] text-glitch-muted sm:inline" title={t("composer.sendHint")}>
-            {draft.length}/{maxChars}
-          </span>
           <Button
             type="button"
             size="sm"
@@ -403,12 +482,12 @@ export function MessageComposer({
               uploading ||
               (!draft.trim() && attachmentDrafts.length === 0)
             }
-            className="h-8 gap-1 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90"
+            className="size-9 shrink-0 rounded-lg bg-glitch-accent p-0 text-glitch-bg hover:bg-glitch-accent/90 disabled:bg-glitch-surface-2 disabled:text-glitch-muted"
             onClick={onSend}
+            aria-label={editing ? t("composer.saveEdit") : t("composer.send")}
             title={uploading ? t("composer.waitUploads") : t("composer.sendHint")}
           >
-            <SendHorizontal className="size-3.5" aria-hidden />
-            {editing ? t("composer.saveEdit") : t("composer.send")}
+            <SendHorizontal className="size-4" aria-hidden />
           </Button>
         </div>
       </div>

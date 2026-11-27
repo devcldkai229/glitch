@@ -111,6 +111,7 @@ export async function GET(_req: Request, ctx: RouteCtx) {
       isMember: header.is_member ?? false,
       isOwner: header.is_owner ?? false,
       lettermark: header.name.slice(0, 1).toUpperCase() || "?",
+      topicKeys: header.topic_keys ?? [],
     },
     permissions,
     categories,

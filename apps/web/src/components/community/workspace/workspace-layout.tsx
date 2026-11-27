@@ -81,9 +81,9 @@ function WorkspaceChrome({
   return (
     <AppShell title={community.name}>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
-          <aside className="hidden w-[280px] shrink-0 flex-col border-r border-glitch-border/80 bg-glitch-surface/20 lg:flex">
+          <aside className="hidden w-[260px] shrink-0 flex-col border-r border-glitch-border/70 bg-glitch-surface/25 lg:flex">
             <CommunityNavHeader community={community} />
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-3 pb-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <ChannelTree community={community} />
             </div>
           </aside>
@@ -103,7 +103,8 @@ function WorkspaceChrome({
                 {conflictNotice ?? lastNotice}
               </p>
             )}
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {/* Pages scroll here; the channel view fills it and scrolls its own message list. */}
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
               {children}
             </div>
           </div>

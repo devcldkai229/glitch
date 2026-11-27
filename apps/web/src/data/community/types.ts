@@ -22,6 +22,10 @@ export type PublicChannelPreview = {
   name: string;
   slug: string;
   channelType: ChannelType;
+  /** Channel topic line, when the hosts set one. */
+  topic?: string;
+  /** Category the channel sits in (preview grouping). */
+  categoryName?: string;
 };
 
 export type CommunityWorld = {
@@ -37,9 +41,14 @@ export type CommunityWorld = {
   joinPolicy: JoinPolicy;
   memberCount: number;
   memberLimit: number | null;
+  /** Community settings.topic_keys (catalog keys, primary first). */
   topicKeys: string[];
-  topicCategory: TopicCategory;
+  /** Category of the primary topic; null when the community has no topics. */
+  topicCategory: TopicCategory | null;
+  /** Uploaded banner URL ("" when none or not resolvable yet). */
   coverImage: string;
+  /** Topic artwork (/topics/<key>.webp) used when there is no uploaded banner. */
+  artwork: string | null;
   iconImage?: string;
   rules: string[];
   /** Channels visible on public/preview surfaces */

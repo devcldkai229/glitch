@@ -13,6 +13,7 @@ import { formatMessageTime } from "@/lib/community/message-layout";
 import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useT } from "@/i18n/provider";
+import { UserAvatar } from "@/components/common/user-avatar";
 import { usePresence } from "@/hooks/use-presence";
 import { cn } from "@/lib/utils";
 
@@ -59,33 +60,46 @@ export function CommunityContextPanel({
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {mode === "members" ? (
-          <ul className="space-y-2">
-            {bundle.members.map((m) => (
-              <li key={m.id} className="flex items-center gap-2.5">
-                <span className="relative flex size-8 items-center justify-center rounded-full bg-glitch-surface text-xs font-semibold text-glitch-text">
-                  {m.lettermark}
-                  {online[m.id] !== undefined ? (
-                    <span
-                      className={cn(
-                        "absolute bottom-0 right-0 size-2 rounded-full ring-2 ring-glitch-bg",
-                        online[m.id] ? "bg-emerald-500" : "bg-glitch-muted/60",
-                      )}
-                      title={online[m.id] ? t("common.online") : t("common.offline")}
-                      aria-label={online[m.id] ? t("common.online") : t("common.offline")}
-                    />
-                  ) : null}
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate text-sm text-glitch-text">
-                    {m.displayName}
-                  </p>
-                  <p className="truncate text-[11px] text-glitch-muted">
-                    {m.roleLabel} · @{m.handle}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ul>
+          <div className="space-y-5">
+            {(
+              [
+                ["online", bundle.members.filter((m) => online[m.id])],
+                ["offline", bundle.members.filter((m) => !online[m.id])],
+              ] as const
+            ).map(([group, list]) =>
+              list.length === 0 ? null : (
+                <section key={group}>
+                  <h3 className="mb-1.5 px-1 text-[11px] font-semibold tracking-[0.06em] text-glitch-muted uppercase">
+                    {t(group === "online" ? "common.online" : "common.offline")} — {list.length}
+                  </h3>
+                  <ul className="space-y-px">
+                    {list.map((m) => (
+                      <li
+                        key={m.id}
+                        className={cn(
+                          "flex items-center gap-2.5 rounded-lg px-1.5 py-1 hover:bg-glitch-surface/60",
+                          group === "offline" && "opacity-60 hover:opacity-100",
+                        )}
+                      >
+                        <UserAvatar
+                          name={m.displayName}
+                          dicebearSeed={m.avatarSeed}
+                          size="sm"
+                          status={online[m.id] === undefined ? undefined : online[m.id] ? "online" : "offline"}
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-glitch-text">{m.displayName}</p>
+                          <p className="truncate text-[11px] text-glitch-muted">
+                            {m.roleLabel ? `${m.roleLabel} · ` : ""}@{m.handle}
+                          </p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ),
+            )}
+          </div>
         ) : null}
 
         {mode === "pins" ? (
