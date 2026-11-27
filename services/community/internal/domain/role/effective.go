@@ -211,18 +211,25 @@ func EvaluateEffective(in EffectiveInput) (bits PermissionSet, ok bool) {
 		}
 	}
 
+	if in.Channel != nil && in.Channel.ChannelType != "VOICE" {
+		// Voice bits only mean something on a VOICE channel (GL-ADR-032).
+		bits = bits.AndNot(VoiceBits)
+	}
+
 	if in.Channel != nil && in.Channel.State == "ARCHIVED" {
 		// Archive = read-only (#41): keep VIEW/READ; strip write/manage-content bits.
 		bits = bits.AndNot(PermissionSet{}.With(
 			BitSendMessages, BitSendInThreads, BitCreateThreads,
 			BitAddReactions, BitAttachFiles, BitEmbedLinks, BitMentionEveryone,
 			BitManageMessages, BitManageThreads, BitStartLive,
+			BitConnectVoice, BitSpeak, BitStream,
 		))
 	}
 
 	if in.MutedUntil != nil && in.MutedUntil.After(now) {
 		bits = bits.AndNot(PermissionSet{}.With(
 			BitSendMessages, BitSendInThreads, BitAddReactions, BitStartLive,
+			BitConnectVoice, BitSpeak, BitStream, // a timed-out member cannot join or talk in voice
 		))
 	}
 

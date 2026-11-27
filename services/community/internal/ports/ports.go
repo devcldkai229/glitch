@@ -160,6 +160,7 @@ type ChannelRow struct {
 	Version           int64
 	SlowmodeSeconds   *int
 	RetentionDays     *int
+	UserLimit         *int
 }
 
 // ChannelOverrideRow is a ROLE principal override (guest: @everyone only).
@@ -244,6 +245,7 @@ type CreateChannelInput struct {
 	Topic           *string
 	NSFW            bool
 	SlowmodeSeconds *int
+	UserLimit       *int
 	ActorUserID     uuid.UUID
 	AuditID         uuid.UUID
 	OutboxID        uuid.UUID
@@ -263,6 +265,8 @@ type PatchChannelInput struct {
 	Visibility      *string
 	RetentionDays   *int
 	ClearRetention  bool
+	UserLimit       *int
+	ClearUserLimit  bool
 	ActorUserID     uuid.UUID
 	AuditID         uuid.UUID
 	OutboxID        uuid.UUID
@@ -303,6 +307,7 @@ type ChannelDetail struct {
 	State             string
 	Version           int64
 	UpdatedAt         time.Time
+	UserLimit         *int
 }
 
 // ChannelLifecycleInput drives archive / restore / soft-delete (#41–#42).

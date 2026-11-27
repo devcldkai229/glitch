@@ -28,6 +28,8 @@ type Input struct {
 	Topic           *string
 	NSFW            bool
 	SlowmodeSeconds *int
+	// UserLimit caps a VOICE channel (1..25; nil = default 25).
+	UserLimit *int
 }
 
 // Handler creates a channel.
@@ -71,6 +73,9 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.ChannelDetail, er
 	if in.SlowmodeSeconds != nil && (*in.SlowmodeSeconds < 0 || *in.SlowmodeSeconds > 21600) {
 		return ports.ChannelDetail{}, apperrors.ErrInvalidInput
 	}
+	if in.UserLimit != nil && (ct != channel.ChannelTypeVoice || *in.UserLimit < 1 || *in.UserLimit > channel.DefaultVoiceUserLimit) {
+		return ports.ChannelDetail{}, apperrors.ErrInvalidInput
+	}
 	var topic *string
 	if in.Topic != nil {
 		t := strings.TrimSpace(*in.Topic)
@@ -103,7 +108,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.ChannelDetail, er
 		MaxChannels: maxChannels,
 		CommunityID: in.CommunityID, ChannelID: uuid.Must(uuid.NewV7()), CategoryID: in.CategoryID,
 		Name: name, Slug: slug, ChannelType: string(ct), Visibility: string(vis),
-		Topic: topic, NSFW: in.NSFW, SlowmodeSeconds: in.SlowmodeSeconds,
+		Topic: topic, NSFW: in.NSFW, SlowmodeSeconds: in.SlowmodeSeconds, UserLimit: in.UserLimit,
 		ActorUserID: userID, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
 		Now: time.Now().UTC(),
 	})

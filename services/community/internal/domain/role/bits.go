@@ -29,7 +29,17 @@ const (
 	BitViewAuditLog    = 22
 	BitStartLive       = 23
 	BitAdministrator   = 24
+	// Voice (GL-ADR-032). Meaningful on VOICE channels only (see effective.go).
+	BitConnectVoice  = 25
+	BitSpeak         = 26
+	BitMuteMembers   = 27
+	BitDeafenMembers = 28
+	BitMoveMembers   = 29 // disconnect / move members out of a voice channel
+	BitStream        = 30 // camera + screen share (Phase 2)
 )
+
+// VoiceBits are the bits that only apply to VOICE channels.
+var VoiceBits = PermissionSet{}.With(BitConnectVoice, BitSpeak, BitMuteMembers, BitDeafenMembers, BitMoveMembers, BitStream)
 
 // AllBits is every defined permission bit set.
 var AllBits = PermissionSet{}.With(
@@ -38,12 +48,14 @@ var AllBits = PermissionSet{}.With(
 	BitManageThreads, BitCreateInvite, BitManageInvites, BitChangeNickname, BitManageNicknames,
 	BitModerateMembers, BitKickMembers, BitBanMembers, BitManageMembers, BitManageChannels,
 	BitManageRoles, BitManageCommunity, BitViewAuditLog, BitStartLive, BitAdministrator,
+	BitConnectVoice, BitSpeak, BitMuteMembers, BitDeafenMembers, BitMoveMembers, BitStream,
 )
 
 // EveryoneDefaultAllow is the @everyone allow mask (plan §6 checkmarks).
 var EveryoneDefaultAllow = PermissionSet{}.With(
 	BitViewChannel, BitReadHistory, BitSendMessages, BitSendInThreads, BitCreateThreads,
 	BitAddReactions, BitAttachFiles, BitEmbedLinks, BitCreateInvite, BitChangeNickname,
+	BitConnectVoice, BitSpeak,
 )
 
 // With returns a copy of p with the given bit indices set.
