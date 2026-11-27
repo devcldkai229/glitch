@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, Lock } from "lucide-react";
 
 import { CommunityIcon, UserAvatar } from "@/components/common/user-avatar";
 import { ProfileSocialActions } from "@/components/social/profile-social-actions";
@@ -90,6 +90,12 @@ export function UserProfileCard({
           />
           <h2 className="mt-3 font-display text-2xl leading-tight font-semibold text-glitch-text">{p.displayName}</h2>
           <p className="font-mono text-sm text-glitch-muted">@{p.handle}</p>
+          {p.restricted ? (
+            <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-glitch-surface px-2.5 py-1 text-[12px] font-medium text-glitch-muted ring-1 ring-glitch-border">
+              <Lock className="size-3.5" aria-hidden />
+              {t("profileCard.privateBadge")}
+            </p>
+          ) : null}
 
           <div className="mt-4 flex items-start gap-2">
             <ProfileSocialActions userId={p.id} onNavigate={onNavigate} />
@@ -124,6 +130,17 @@ export function UserProfileCard({
         </div>
       </section>
 
+      {p.restricted ? (
+        <section className="grid min-h-80 place-items-center p-8 text-center">
+          <div className="max-w-xs">
+            <div className="mx-auto grid size-16 place-items-center rounded-full bg-glitch-surface-2 text-glitch-muted ring-1 ring-glitch-border">
+              <Lock className="size-7" aria-hidden />
+            </div>
+            <p className="mt-4 font-display text-lg font-semibold text-glitch-text">{t("profileCard.privateTitle")}</p>
+            <p className="mt-1.5 text-sm text-glitch-muted">{t("profileCard.privateBody", { name: p.displayName })}</p>
+          </div>
+        </section>
+      ) : (
       <section className="flex min-h-80 flex-col p-6">
         <div role="tablist" className="flex gap-6 border-b border-glitch-border/70">
           {(
@@ -179,6 +196,7 @@ export function UserProfileCard({
           </ul>
         )}
       </section>
+      )}
     </div>
   );
 }

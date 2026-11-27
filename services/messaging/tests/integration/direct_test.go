@@ -155,8 +155,8 @@ func TestDirectMessages(t *testing.T) {
 	if _, err := msg("x", "let me in"); !errors.Is(err, apperrors.ErrNotFound) {
 		t.Fatalf("stranger send err=%v", err)
 	}
-	// No threads, pins or files in DMs.
-	for _, need := range [][]string{{"SEND_IN_THREADS"}, {"MANAGE_MESSAGES"}, {"ATTACH_FILES"}, {"CREATE_THREADS"}} {
+	// Never moderation in a DM (pins are granted by the pin use case).
+	for _, need := range [][]string{{"MANAGE_MESSAGES"}, {"MANAGE_THREADS"}, {"VIEW_CHANNEL", "MANAGE_MESSAGES"}} {
 		if az, err := checker.Check(ctx, a, conv.ID, need); err != nil || az.Allowed {
 			t.Fatalf("need %v must be refused: %+v err=%v", need, az, err)
 		}

@@ -37,6 +37,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/revisions"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sendmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/thread"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/typing"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/upload"
 	"github.com/devcldkai229/glitch/services/messaging/internal/auth"
 	"github.com/devcldkai229/glitch/services/messaging/internal/config"
@@ -184,6 +185,7 @@ func main() {
 		Pins:       &pin.Handler{Users: users, Authz: authz, Pins: postgres.NewPinRepo(db.Pool), Messages: repo},
 
 		DMs:                &directmessage.Handler{Users: users, Repo: dmRepo, Access: authz},
+		Typing:             &typing.Handler{Users: users, Access: authz, Limiter: limiter, Publisher: &redisx.TypingPublisher{Client: rdb}},
 		ClearReactions:     &reaction.Clear{Users: users, Authz: authz, Repo: internalRepo},
 		InternalKey:        cfg.InternalAPIKey,
 		ContentDeletionKey: cfg.ContentDeletionKey,

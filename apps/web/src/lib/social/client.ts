@@ -41,6 +41,8 @@ export const socialApi = {
   dm: (id: string) => messagingCall<DMWire>("GET", `dms/${enc(id)}`),
   openDM: (userId: string) => messagingCall<DMWire>("POST", "dms", { body: { user_id: userId } }),
   hideDM: (id: string) => messagingCall<void>("DELETE", `dms/${enc(id)}`),
+  /** Announce typing in a DM (best effort; the server throttles to one per 2s). */
+  typing: (channelId: string) => messagingCall<void>("POST", `channels/${enc(channelId)}/typing`),
   dmUnread: () => messagingCall<{ conversations: number }>("GET", "dms/unread"),
 };
 

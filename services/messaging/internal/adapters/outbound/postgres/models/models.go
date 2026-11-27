@@ -87,20 +87,21 @@ func (MessageIdempotencyKey) TableName() string { return "messaging.message_idem
 
 // Thread maps messaging.threads.
 type Thread struct {
-	ID              uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
-	CommunityID     uuid.UUID  `gorm:"column:community_id;type:uuid"`
-	ChannelID       uuid.UUID  `gorm:"column:channel_id;type:uuid"`
-	RootMessageID   uuid.UUID  `gorm:"column:root_message_id;type:uuid"`
-	CreatedByUserID uuid.UUID  `gorm:"column:created_by_user_id;type:uuid"`
-	Name            *string    `gorm:"column:name"`
-	State           string     `gorm:"column:state"`
-	ReplyCount      int64      `gorm:"column:reply_count"`
-	LastReplySeq    *int64     `gorm:"column:last_reply_seq"`
-	ArchivedAt      *time.Time `gorm:"column:archived_at"`
-	LockedAt        *time.Time `gorm:"column:locked_at"`
-	CreatedAt       time.Time  `gorm:"column:created_at"`
-	UpdatedAt       time.Time  `gorm:"column:updated_at"`
-	Version         int64      `gorm:"column:version"`
+	ID                   uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
+	CommunityID          *uuid.UUID `gorm:"column:community_id;type:uuid"` // NULL for a DM thread (00016)
+	DirectConversationID *uuid.UUID `gorm:"column:direct_conversation_id;type:uuid"`
+	ChannelID            uuid.UUID  `gorm:"column:channel_id;type:uuid"`
+	RootMessageID        uuid.UUID  `gorm:"column:root_message_id;type:uuid"`
+	CreatedByUserID      uuid.UUID  `gorm:"column:created_by_user_id;type:uuid"`
+	Name                 *string    `gorm:"column:name"`
+	State                string     `gorm:"column:state"`
+	ReplyCount           int64      `gorm:"column:reply_count"`
+	LastReplySeq         *int64     `gorm:"column:last_reply_seq"`
+	ArchivedAt           *time.Time `gorm:"column:archived_at"`
+	LockedAt             *time.Time `gorm:"column:locked_at"`
+	CreatedAt            time.Time  `gorm:"column:created_at"`
+	UpdatedAt            time.Time  `gorm:"column:updated_at"`
+	Version              int64      `gorm:"column:version"`
 }
 
 func (Thread) TableName() string { return "messaging.threads" }

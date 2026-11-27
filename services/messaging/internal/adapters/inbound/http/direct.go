@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/directmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/typing"
 	"github.com/google/uuid"
 )
 
@@ -171,6 +172,29 @@ func handleGetDM(h *directmessage.Handler) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, toDMJSON(v))
+	}
+}
+
+// POST /v1/channels/{cid}/typing → 204 (DM only; best effort)
+func handleTyping(h *typing.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			dmUnavailable(w)
+			return
+		}
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		ids, ok := pathUUIDs(w, r, "cid")
+		if !ok {
+			return
+		}
+		if err := h.Handle(r.Context(), p.Issuer, p.Subject, ids[0]); err != nil {
+			writeAppError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 

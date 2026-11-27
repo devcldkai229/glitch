@@ -5,10 +5,10 @@
 //
 //   - only the two participants see a conversation; anyone else gets the same
 //     "not allowed" as an unknown channel (404 upstream);
-//   - a DM grants VIEW_CHANNEL, READ_HISTORY, SEND_MESSAGES, ADD_REACTIONS
-//     (and MENTION_EVERYONE, which is harmless: DMs store no mentions); no
-//     moderation, pins, threads or attachments;
-//   - SEND_MESSAGES additionally asks Identity (blocks both ways, allow_dm,
+//   - a DM grants reading, writing, reactions, files and threads (see
+//     dmPerms; MENTION_EVERYONE is harmless: DMs store no mentions); never
+//     moderation. Pins are granted by the pin use case to both participants;
+//   - every write additionally asks Identity (blocks both ways, allow_dm,
 //     account status). Identity down → error (fail closed), never "allowed".
 //
 // Caches: participants are immutable, so a conversation is cached for 10
@@ -37,10 +37,16 @@ const (
 	maxCacheSize = 50_000
 )
 
+// dmPerms: what either participant may do. Writing (messages, files, thread
+// replies, new threads) also needs Identity's OK; reading never does.
+// Moderation (MANAGE_*) is never granted: nobody deletes the other's messages.
 var dmPerms = map[string]bool{
-	"VIEW_CHANNEL": true, "READ_HISTORY": true, "SEND_MESSAGES": true,
-	"ADD_REACTIONS": true, "MENTION_EVERYONE": true,
+	"VIEW_CHANNEL": true, "READ_HISTORY": true, "SEND_MESSAGES": true, "ADD_REACTIONS": true,
+	"MENTION_EVERYONE": true, "ATTACH_FILES": true, "CREATE_THREADS": true, "SEND_IN_THREADS": true,
 }
+
+// dmWrites need the DM rule (blocks, allow_dm) on top of being a participant.
+var dmWrites = map[string]bool{"SEND_MESSAGES": true, "ATTACH_FILES": true, "CREATE_THREADS": true, "SEND_IN_THREADS": true}
 
 type convEntry struct {
 	conv    ports.Conversation
@@ -149,7 +155,7 @@ func (c *Checker) Check(ctx context.Context, userID, channelID uuid.UUID, need [
 		if !dmPerms[p] {
 			return res, nil // Allowed=false: moderation, threads, pins, files
 		}
-		sending = sending || p == "SEND_MESSAGES"
+		sending = sending || dmWrites[p]
 	}
 	if sending {
 		reason, err := c.SendReason(ctx, userID, res.PeerUserID)
@@ -213,7 +219,7 @@ func (c *Checker) CheckBatch(ctx context.Context, userID uuid.UUID, channelIDs [
 
 func allDM(need []string) bool {
 	for _, p := range need {
-		if !dmPerms[p] || p == "SEND_MESSAGES" {
+		if !dmPerms[p] || dmWrites[p] {
 			return false
 		}
 	}

@@ -85,6 +85,8 @@ const RULES: Rule[] = [
   rule("GET", "dms/unread", "none"),
   rule("GET", "dms/{id}", "dm"),
   rule("DELETE", "dms/{id}", "none"),
+  // DM typing (community channels announce typing over the Realtime socket).
+  rule("POST", "channels/{id}/typing", "none"),
 ];
 
 /** Query parameters forwarded upstream; anything else is dropped. */

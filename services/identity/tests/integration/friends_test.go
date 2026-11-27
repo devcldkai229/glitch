@@ -12,6 +12,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/createblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/dmeligibility"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/friendrelation"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listfriends"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/removefriend"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/requestfriend"
@@ -102,6 +103,18 @@ func TestFriendships(t *testing.T) {
 		t.Fatalf("mutual outcome=%s", got)
 	}
 	send(d, a)
+
+	// A PRIVATE profile: full for a friend (a↔c), basics only for a stranger (d).
+	if _, err := db.Pool.Exec(ctx, `UPDATE identity.user_profiles SET profile_visibility = 'PRIVATE', bio = 'hidden' WHERE id = $1`, c.id); err != nil {
+		t.Fatal(err)
+	}
+	gp := &getprofile.Handler{Repo: profileRepo, Friends: friends}
+	if v, err := gp.ByID(ctx, getprofile.Viewer{Issuer: iss, Subject: a.sub}, c.id); err != nil || v.Restricted || v.Bio == nil {
+		t.Fatalf("friend view of private profile: %+v err=%v", v, err)
+	}
+	if v, err := gp.ByID(ctx, getprofile.Viewer{Issuer: iss, Subject: d.sub}, c.id); err != nil || !v.Restricted || v.Bio != nil || v.DisplayName == "" {
+		t.Fatalf("stranger view of private profile: %+v err=%v", v, err)
+	}
 
 	// a: two friends on page 1 of size 1 + cursor, one incoming request.
 	p1, err := list.Handle(ctx, listfriends.Input{Issuer: iss, Subject: a.sub, Limit: 1})

@@ -18,13 +18,16 @@ export type ProfileCardResponse = {
   /** Communities both the viewer and this user belong to (Community decides). */
   mutual: { id: string; slug: string; name: string; joinedAt: string | null }[];
   mutualChecked: number;
+  /** PRIVATE profile and the viewer is not a friend: only the basics are known. */
+  restricted: boolean;
 };
 
 const MAX_MUTUAL_CHECKS = 30;
 
 /**
  * Profile card for another user: Identity applies profile visibility (a private
- * profile is 404 unless it is yours); only display-safe fields are returned (no
+ * profile is full for its owner and friends, otherwise "restricted": avatar,
+ * name and handle only, GL-ADR-031); only display-safe fields are returned (no
  * locale, timezone or last-seen). Mutual communities are computed by asking
  * Community, per community the viewer belongs to, whether the user is an ACTIVE
  * member there — Community authorizes each lookup.
@@ -47,11 +50,13 @@ export async function GET(_req: Request, ctx: RouteCtx) {
   if (!res) return NextResponse.json({ error: "upstream_error" }, { status: 502 });
   if (res.status === 404) return NextResponse.json({ error: "not_found" }, { status: 404 });
   if (!res.ok) return NextResponse.json({ error: "upstream_error" }, { status: 502 });
-  const p = (await res.json()) as MeProfile;
+  const p = (await res.json()) as MeProfile & { restricted?: boolean };
+  const restricted = p.restricted === true;
 
   let mutual: ProfileCardResponse["mutual"] = [];
   let checked = 0;
-  try {
+  // A locked profile shares nothing more, not even which communities they are in.
+  if (!restricted) try {
     const mine = (await fetchMyCommunities(token, 50)).items.slice(0, MAX_MUTUAL_CHECKS);
     checked = mine.length;
     const cards = await Promise.allSettled(mine.map((c) => fetchMemberCard(token, c.id, p.id)));
@@ -69,11 +74,12 @@ export async function GET(_req: Request, ctx: RouteCtx) {
     id: p.id,
     handle: p.handle,
     displayName: p.display_name,
-    bio: p.bio ?? null,
+    bio: restricted ? null : (p.bio ?? null),
     avatarSeed: p.avatar_kind === "DICEBEAR" ? (p.avatar_seed ?? null) : null,
     memberSince: p.created_at,
     mutual,
     mutualChecked: checked,
+    restricted,
   };
   return NextResponse.json(body);
 }

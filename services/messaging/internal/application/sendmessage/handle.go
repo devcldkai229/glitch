@@ -116,9 +116,6 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	}
 	var direct *ports.Conversation
 	if az.DirectConversationID != uuid.Nil {
-		if thread != nil {
-			return Result{}, apperrors.ErrNotFound // DMs have no threads
-		}
 		c := ports.Conversation{ID: az.DirectConversationID}
 		c.UserLowID, c.UserHighID = pairOrder(userID, az.PeerUserID)
 		direct = &c

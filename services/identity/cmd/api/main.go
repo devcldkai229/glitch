@@ -113,7 +113,7 @@ func main() {
 	syncH := &syncprofile.Handler{Repo: repo, Preferences: prefRepo}
 	getMeH := &getme.Handler{Repo: repo, Sync: syncH}
 	provisionH := &provision.Handler{Sync: syncH}
-	getProfileH := &getprofile.Handler{Repo: repo}
+	getProfileH := &getprofile.Handler{Repo: repo, Friends: friendRepo}
 	handleAvailH := &handleavailability.Handler{Repo: repo}
 	getPrefsH := &getpreferences.Handler{Profiles: repo, Preferences: prefRepo}
 	updatePrefsH := &updatepreferences.Handler{

@@ -20,6 +20,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/revisions"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sendmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/thread"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/typing"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/upload"
 	"github.com/devcldkai229/glitch/services/messaging/internal/auth"
 )
@@ -46,6 +47,8 @@ type Deps struct {
 	Pins      *pin.Handler
 	// DMs is the 1:1 inbox (GL-ADR-031); messages use the channel routes.
 	DMs *directmessage.Handler
+	// Typing announces typing in a DM (community channels use the socket).
+	Typing *typing.Handler
 	// ClearReactions is #12 (moderator).
 	ClearReactions *reaction.Clear
 
@@ -92,6 +95,7 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("GET /v1/dms", authMW(http.HandlerFunc(handleListDMs(deps.DMs))))
 	mux.Handle("GET /v1/dms/unread", authMW(http.HandlerFunc(handleDMUnread(deps.DMs))))
 	mux.Handle("GET /v1/dms/{did}", authMW(http.HandlerFunc(handleGetDM(deps.DMs))))
+	mux.Handle("POST /v1/channels/{cid}/typing", authMW(http.HandlerFunc(handleTyping(deps.Typing))))
 	mux.Handle("DELETE /v1/dms/{did}", authMW(http.HandlerFunc(handleHideDM(deps.DMs))))
 	// M2: revisions, threads (replies share the send use case), pins.
 	mux.Handle("GET /v1/channels/{cid}/messages/{mid}/revisions", authMW(http.HandlerFunc(handleListRevisions(deps.Revisions))))

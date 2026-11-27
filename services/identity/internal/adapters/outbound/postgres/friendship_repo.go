@@ -60,6 +60,18 @@ func (r *FriendshipRepo) Get(ctx context.Context, a, b uuid.UUID) (friendship.Fr
 	return f, err
 }
 
+// AreFriends probes uq_friendships_pair for an ACCEPTED row.
+func (r *FriendshipRepo) AreFriends(ctx context.Context, a, b uuid.UUID) (bool, error) {
+	low, high := friendship.Pair(a, b)
+	var ok bool
+	err := r.db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM identity.friendships
+		WHERE user_low_id = $1 AND user_high_id = $2 AND status = 'ACCEPTED')`, low, high).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("postgres: are friends: %w", err)
+	}
+	return ok, nil
+}
+
 func (r *FriendshipRepo) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	tx, err := r.db.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {

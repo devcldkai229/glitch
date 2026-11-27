@@ -219,7 +219,7 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 			attIDs[i] = uuid.Must(uuid.NewV7())
 		}
 		batch.Queue(FinalizeAttachmentsSQL,
-			in.AttachmentIDs, in.AuthorUserID, in.CommunityID, in.MessageID, now, attIDs, n)
+			in.AttachmentIDs, in.AuthorUserID, communityPtr(in.CommunityID), in.MessageID, now, attIDs, n, directID)
 	}
 	if in.StickerID != nil {
 		batch.Queue(SendStickerRecentSQL, in.AuthorUserID, *in.StickerID, now)

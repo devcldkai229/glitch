@@ -141,15 +141,17 @@ type ObjectStore interface {
 
 // NewAsset is an upload intent row (#23): INITIATED, PENDING.
 type NewAsset struct {
-	ID               uuid.UUID
-	OwnerUserID      uuid.UUID
-	CommunityID      uuid.UUID
-	ObjectKey        string
-	Bucket           string
-	OriginalFilename string
-	ContentType      string
-	SizeBytes        int64
-	QuotaPerHour     int
+	ID          uuid.UUID
+	OwnerUserID uuid.UUID
+	CommunityID uuid.UUID // Nil for a DM upload
+	// DirectConversationID scopes a DM upload (GL-ADR-031); Nil for a community.
+	DirectConversationID uuid.UUID
+	ObjectKey            string
+	Bucket               string
+	OriginalFilename     string
+	ContentType          string
+	SizeBytes            int64
+	QuotaPerHour         int
 }
 
 // AssetForComplete is what #24 needs to verify an upload.
@@ -158,6 +160,8 @@ type AssetForComplete struct {
 	ContentType string
 	SizeBytes   int64
 	UploadState string
+	// Direct: a DM upload (no community plan, so no storage reservation to commit).
+	Direct bool
 }
 
 // AssetAccess is what #25 needs to decide and sign a download.

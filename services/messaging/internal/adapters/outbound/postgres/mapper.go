@@ -113,7 +113,7 @@ func ChannelSequenceFromModel(row models.ChannelSequence) sequence.ChannelSequen
 func ThreadToModel(t thread.Thread) models.Thread {
 	return models.Thread{
 		ID:              t.ID,
-		CommunityID:     t.CommunityID,
+		CommunityID:     communityPtr(t.CommunityID),
 		ChannelID:       t.ChannelID,
 		RootMessageID:   t.RootMessageID,
 		CreatedByUserID: t.CreatedByUserID,
@@ -133,7 +133,7 @@ func ThreadToModel(t thread.Thread) models.Thread {
 func ThreadFromModel(row models.Thread) thread.Thread {
 	return thread.Thread{
 		ID:              row.ID,
-		CommunityID:     row.CommunityID,
+		CommunityID:     communityVal(row.CommunityID),
 		ChannelID:       row.ChannelID,
 		RootMessageID:   row.RootMessageID,
 		CreatedByUserID: row.CreatedByUserID,

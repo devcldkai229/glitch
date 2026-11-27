@@ -332,7 +332,9 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - Chỉ tạo DM mới khi quy tắc cho phép. DM đã có vẫn mở được để đọc lịch sử, còn ô soạn tin thì bị khoá kèm lý do.
   - Realtime: relay tra participant theo lô (một truy vấn `= ANY` cho mỗi batch) rồi gửi vào `rt:user` của hai người, không dùng `rt:ch`. Realtime gateway không cần thay đổi.
   - Tin DM không tạo thông báo trong chuông; badge chưa đọc của DM (`GET /v1/dms/unread`) thay cho thông báo.
-  - v1 chưa có: đính kèm, ghim, thread, typing trong DM.
+  - DM có đủ: đính kèm (không có gói của community, nên chỉ giới hạn theo `MaxBytes` và quota upload mỗi giờ; tệp DM chỉ gắn được vào chính DM đó), ghim (cả hai người đều ghim được, không cần `MANAGE_MESSAGES`), thread (Messaging 00016–00017 thay `chk_messages_scope` và thêm `threads.direct_conversation_id`), "đang nhập" (`POST /v1/channels/{id}/typing`, gửi tạm thời vào `rt:user` của người kia; DM không có subscription kênh trên Realtime).
+  - Không ai có quyền kiểm duyệt trong DM: không xoá tin của người kia, không khoá thread.
+  - Hồ sơ `PRIVATE`: chủ hồ sơ và bạn bè xem đầy đủ. Người khác thấy bản khoá (ảnh đại diện, tên, handle, `restricted: true`), không có bio và không có community chung.
 - **Validation:** integration schema test (ràng buộc, cột nullable, constraint đã validate); khi làm API: test âm (người thứ ba đọc DM, người bị chặn gửi, `allow_dm=false`, token thiếu, tài khoản không ACTIVE).
 - **Revisit trigger:** cần nhóm chat riêng (thêm bảng thành viên), cần "hộp thư chờ" cho người lạ, hoặc cần đưa DM vào tìm kiếm cá nhân.
 

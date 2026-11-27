@@ -172,7 +172,7 @@ func handleGetByID(h *getprofile.Handler) http.HandlerFunc {
 			writeAppError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, toMeResponse(profile))
+		writeJSON(w, http.StatusOK, toProfileView(profile))
 	}
 }
 
@@ -192,7 +192,7 @@ func handleGetByHandle(h *getprofile.Handler) http.HandlerFunc {
 			writeAppError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, toMeResponse(profile))
+		writeJSON(w, http.StatusOK, toProfileView(profile))
 	}
 }
 
@@ -677,6 +677,24 @@ func writeAppError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "object storage temporarily unavailable")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "unexpected error")
+	}
+}
+
+// toProfileView is another user's profile. A restricted (private, not a
+// friend) view carries only the basics plus "restricted": true.
+func toProfileView(v getprofile.View) any {
+	if !v.Restricted {
+		return toMeResponse(v.Profile)
+	}
+	kind := string(v.AvatarKind)
+	if kind == "" {
+		kind = string(userprofile.AvatarKindNone)
+	}
+	return map[string]any{
+		"id": v.ID.String(), "handle": v.Handle, "display_name": v.DisplayName, "status": string(v.Status),
+		"profile_visibility": string(v.ProfileVisibility), "avatar_kind": kind, "avatar_style": v.AvatarStyle,
+		"avatar_seed": v.AvatarSeed, "avatar_object_key": v.AvatarObjectKey, "restricted": true,
+		"created_at": v.CreatedAt.UTC().Format(time.RFC3339),
 	}
 }
 

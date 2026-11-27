@@ -167,4 +167,10 @@ func TestMessagingSchemaConstraints(t *testing.T) {
 	if err := insertDM(true); err != nil {
 		t.Fatalf("DM message rejected: %v", err)
 	}
+	// 00016/00017: DM threads allowed; the replaced constraints are validated.
+	var v2 int
+	if err := db.QueryRow(`SELECT count(*) FROM pg_constraint WHERE convalidated
+		AND conname IN ('chk_messages_scope', 'chk_threads_scope', 'fk_threads_direct_conversation')`).Scan(&v2); err != nil || v2 != 3 {
+		t.Fatalf("validated 00016 constraints=%d err=%v", v2, err)
+	}
 }
