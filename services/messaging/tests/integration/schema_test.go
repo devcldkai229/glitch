@@ -116,4 +116,55 @@ func TestMessagingSchemaConstraints(t *testing.T) {
 			t.Fatalf("assert_true(%s) err=%v", v, err)
 		}
 	}
+
+	// 00014/00015: direct messages. community_id is nullable on the stream
+	// tables (match models.Message / ChannelSequence / UploadedAsset), and the
+	// scope CHECK is validated.
+	var nullable int
+	if err := db.QueryRow(`
+		SELECT count(*) FROM information_schema.columns
+		WHERE table_schema='messaging' AND column_name='community_id' AND is_nullable='YES'
+		  AND table_name IN ('messages', 'channel_sequences', 'uploaded_assets')`).Scan(&nullable); err != nil {
+		t.Fatal(err)
+	}
+	if nullable != 3 {
+		t.Fatalf("expected community_id nullable on 3 stream tables after 00014, got %d", nullable)
+	}
+	var validated int
+	if err := db.QueryRow(`
+		SELECT count(*) FROM pg_constraint
+		WHERE convalidated AND conname IN ('chk_messages_scope', 'fk_messages_direct_conversation',
+		  'chk_uploaded_assets_scope', 'fk_uploaded_assets_direct_conversation')`).Scan(&validated); err != nil {
+		t.Fatal(err)
+	}
+	if validated != 4 {
+		t.Fatalf("expected 4 validated DM constraints after 00015, got %d", validated)
+	}
+	lo, hi := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()) // v7: lo < hi
+	if _, err := db.Exec(`INSERT INTO messaging.direct_conversations (id, user_low_id, user_high_id, created_by_user_id)
+		VALUES ($1, $2, $3, $2)`, uuid.Must(uuid.NewV7()), hi, lo); err == nil {
+		t.Fatal("expected chk_direct_conversations_pair_order to reject low > high")
+	}
+	dm := uuid.Must(uuid.NewV7())
+	if _, err := db.Exec(`INSERT INTO messaging.direct_conversations (id, user_low_id, user_high_id, created_by_user_id)
+		VALUES ($1, $2, $3, $2)`, dm, lo, hi); err != nil {
+		t.Fatal(err)
+	}
+	insertDM := func(withConversation bool) error {
+		id := uuid.Must(uuid.NewV7())
+		var conv any
+		if withConversation {
+			conv = dm
+		}
+		_, err := db.Exec(`INSERT INTO messaging.messages (id, community_id, channel_id, channel_seq, author_user_id,
+			client_message_id, body_text, body_format, kind, status, attachments_count, created_at, updated_at, direct_conversation_id)
+			VALUES ($1, NULL, $2, 1, $3, $1, 'hi', 'PLAIN', 'USER', 'ACTIVE', 0, now(), now(), $4)`, id, dm, lo, conv)
+		return err
+	}
+	if err := insertDM(false); err == nil {
+		t.Fatal("expected chk_messages_scope to reject a community-less message without a conversation")
+	}
+	if err := insertDM(true); err != nil {
+		t.Fatalf("DM message rejected: %v", err)
+	}
 }

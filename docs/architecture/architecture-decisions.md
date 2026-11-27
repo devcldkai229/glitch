@@ -47,6 +47,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-027 | **Accepted** (2026-11-19) | Synchronous internal calls on per-request hot paths use gRPC (protobuf, HTTP/2, persistent connections): Community authz #57/#58/#64/#65 and Identity by-oidc + blocks/check. Contracts in `contracts/proto`, code generated per module by `tools/proto-gen.mjs` (buf + pinned plugins, committed). Auth = per-caller internal key in metadata `x-glitch-internal-key` (constant-time), empty server key refuses all; deadlines propagated; clients prefer gRPC when `*_GRPC_ADDR` is set and fall back to REST | REST `/internal/*` stays (fallback, tooling, BFF). Events stay on SNS/SQS (GL-ADR-011). Plaintext inside the service network like internal REST; TLS/mTLS is a deployment decision before any shared environment |
 | GL-ADR-029 | **Accepted** (2026-11-22) | AI phase 1 = 3 Python services riêng: `services/search` (AI-2 Search & Ask), `services/qa` (AI-3 Q&A Agent), `services/catchup` (AI-5 Catch-up & Radio); mỗi service sở hữu schema/index riêng, dùng chung thư viện `libs/py/glitch_ai` (không phải service). Stack: FastAPI, asyncpg, goose SQL migrations, grpcio (contracts/proto), OTel GenAI. Thiết kế: [ai/](ai/) | Thay hàng `services/search` (Go) và `services/intelligence` (Python gộp) trong service-boundaries khi Accepted; RAG là pipeline tất định (không tool calling) |
 | GL-ADR-030 | **Accepted** (2026-11-22) | Model access qua 3 port theo năng lực (`ChatModel`, `EmbeddingModel`, `SpeechSynthesizer`) với adapter **Ollama (mặc định dev)**, **AWS Bedrock**, **Meta Llama API** (chỉ chat — không có embedding), **Piper** (TTS local; Polly chưa có tiếng Việt) và Fake (test); định tuyến theo task profile + fallback chain + budget guard | Provider trả phí bị khoá bởi `AI_ALLOW_PAID_PROVIDERS=false` tới khi owner duyệt (GL-ADR-006); đổi embedding model = index mới + reindex |
+| GL-ADR-031 | **Accepted** (2026-11-27) | Bạn bè do **Identity** sở hữu (`identity.friendships`, một dòng cho mỗi cặp không thứ tự); tin nhắn riêng **1-1** do **Messaging** sở hữu (`messaging.direct_conversations`, id = `channel_id` của tin; `messages.community_id` NULL). Người lạ nhắn được (trừ khi bị chặn hoặc `allow_dm=false`); không có nhóm chat riêng; DM không vào Search/AI | Messaging tự cấp quyền DM (không hỏi Community); consumer Search/AI phải bỏ qua tin có `community_id` NULL |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -314,6 +315,19 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 - **Consequences:** Meta không thể làm embedding provider (fail-fast khi cấu hình); tiếng Việt TTS dùng Piper; Bedrock tốn phí → khoá mặc định.
 - **Validation:** contract test chung cho mọi adapter (cùng bộ test, adapter thật chạy thủ công); Fake trong CI.
 - **Revisit trigger:** provider bổ sung embedding/TTS tiếng Việt; chi phí/latency đo được.
+
+## 3.13 GL-ADR-031 — Bạn bè và tin nhắn riêng 1-1 (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-27 (schema đã áp dụng; API/UI chưa làm)
+- **Context:** Owner muốn kết bạn và nhắn riêng. Đã chốt: người lạ nhắn được; chỉ DM 1-1, không nhóm chat riêng; DM không đưa vào tìm kiếm và AI.
+- **Decision:**
+  - Identity sở hữu `identity.friendships` (00009): `(user_low_id < user_high_id)` UNIQUE, `status PENDING|ACCEPTED`; từ chối/huỷ/huỷ kết bạn = xoá dòng (kèm outbox event). Mặc định `allow_dm` cho tài khoản mới đổi thành `true`.
+  - Messaging sở hữu `messaging.direct_conversations` (00014): cặp có thứ tự, UNIQUE, trạng thái từng phía (ẩn, tắt tiếng) nằm trên dòng. Tin DM dùng chung `messages`: `community_id` NULL, `direct_conversation_id = channel_id`, không có thread (`chk_messages_scope`). Sequence, read cursor, idempotency, reaction, pin, sticker dùng lại nguyên.
+  - Quyền DM: người gửi là một trong hai phía, không bị chặn (hai chiều), người nhận `allow_dm`; Messaging hỏi Identity, không hỏi Community. Fail closed khi Identity không trả lời.
+  - Notification thêm loại `DIRECT_MESSAGE`, `FRIEND_REQUEST`, `FRIEND_ACCEPTED` (00007).
+- **Alternatives considered:** "community ẩn" cho mỗi cặp (giả DM bằng kênh, trái `promptui1.md` và làm bẩn quyền Community); bảng tin nhắn riêng cho DM (nhân đôi pipeline gửi, cursor, reaction); bảng thành viên hội thoại (cần cho nhóm chat, thừa với 1-1); giữ dòng DECLINED (phải xử lý gửi lại, không cần cho sản phẩm).
+- **Consequences:** Mọi chỗ đọc `community_id` của tin phải chấp nhận NULL; Search/AI consumer bỏ qua tin DM; retention theo community không áp dụng cho DM. Model GORM đã đổi `community_id` sang con trỏ, domain dùng `uuid.Nil` nghĩa là "không có community".
+- **Validation:** integration schema test (ràng buộc, cột nullable, constraint đã validate); khi làm API: test âm (người thứ ba đọc DM, người bị chặn gửi, `allow_dm=false`, token thiếu, tài khoản không ACTIVE).
+- **Revisit trigger:** cần nhóm chat riêng (thêm bảng thành viên), cần "hộp thư chờ" cho người lạ, hoặc cần đưa DM vào tìm kiếm cá nhân.
 
 ## 4. Cách thêm/sửa ADR
 

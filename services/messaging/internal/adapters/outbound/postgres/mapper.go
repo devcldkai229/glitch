@@ -6,6 +6,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/domain/readcursor"
 	"github.com/devcldkai229/glitch/services/messaging/internal/domain/sequence"
 	"github.com/devcldkai229/glitch/services/messaging/internal/domain/thread"
+	"github.com/google/uuid"
 )
 
 // MessageToModel maps domain Message to a GORM model.
@@ -17,7 +18,7 @@ func MessageToModel(m message.Message) models.Message {
 	}
 	return models.Message{
 		ID:                  m.ID,
-		CommunityID:         m.CommunityID,
+		CommunityID:         communityPtr(m.CommunityID),
 		ChannelID:           m.ChannelID,
 		ChannelSeq:          m.ChannelSeq,
 		AuthorUserID:        m.AuthorUserID,
@@ -52,7 +53,7 @@ func MessageFromModel(row models.Message) message.Message {
 	}
 	return message.Message{
 		ID:                  row.ID,
-		CommunityID:         row.CommunityID,
+		CommunityID:         communityVal(row.CommunityID),
 		ChannelID:           row.ChannelID,
 		ChannelSeq:          row.ChannelSeq,
 		AuthorUserID:        row.AuthorUserID,
@@ -83,7 +84,7 @@ func ChannelSequenceToModel(s sequence.ChannelSequence) models.ChannelSequence {
 	return models.ChannelSequence{
 		ID:              s.ID,
 		ChannelID:       s.ChannelID,
-		CommunityID:     s.CommunityID,
+		CommunityID:     communityPtr(s.CommunityID),
 		LastSeq:         s.LastSeq,
 		Epoch:           s.Epoch,
 		UpdatedAtSource: s.UpdatedAtSource,
@@ -98,7 +99,7 @@ func ChannelSequenceFromModel(row models.ChannelSequence) sequence.ChannelSequen
 	return sequence.ChannelSequence{
 		ID:              row.ID,
 		ChannelID:       row.ChannelID,
-		CommunityID:     row.CommunityID,
+		CommunityID:     communityVal(row.CommunityID),
 		LastSeq:         row.LastSeq,
 		Epoch:           row.Epoch,
 		UpdatedAtSource: row.UpdatedAtSource,
@@ -178,4 +179,20 @@ func ReadCursorFromModel(row models.ReadCursor) readcursor.ReadCursor {
 		UpdatedAt:         row.UpdatedAt,
 		Version:           row.Version,
 	}
+}
+
+// communityPtr / communityVal bridge the nullable community_id column (00014:
+// NULL for a direct conversation) and the domain, where uuid.Nil means "no community".
+func communityPtr(id uuid.UUID) *uuid.UUID {
+	if id == uuid.Nil {
+		return nil
+	}
+	return &id
+}
+
+func communityVal(id *uuid.UUID) uuid.UUID {
+	if id == nil {
+		return uuid.Nil
+	}
+	return *id
 }
