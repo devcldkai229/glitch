@@ -372,6 +372,8 @@ export const vi: Messages = {
     noTopic: "Chưa có chủ đề",
     moveUp: "Lên trên",
     moveDown: "Xuống dưới",
+    dragHandle: "Kéo để đổi thứ tự #{name}. Phím mũi tên cũng di chuyển được.",
+    reorderHint: "Nắm tay cầm và kéo để đổi thứ tự kênh trong cùng danh mục.",
     moveToCategory: "Chuyển sang danh mục",
     noCategory: "Không có danh mục",
     deleteConfirm: "Xoá #{name}? Tin nhắn trong kênh sẽ không còn hiển thị.",

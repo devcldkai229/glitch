@@ -1,12 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { Reorder, useDragControls, useReducedMotion } from "motion/react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
   ArrowDown,
   ArrowUp,
+  GripVertical,
   Plus,
   RotateCcw,
   Trash2,
@@ -93,6 +95,93 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
     [channels],
   );
 
+  // Channels are ordered within their category (positions are per category on the server),
+  // so each category is its own drag list. The channel tree is cached in Community and only
+  // invalidated by the outbox relay, so a refetch right after a move can still return the old
+  // order: a local order is shown while the server still returns the order it was made from
+  // (`base`), and is dropped as soon as the server order changes.
+  type LocalOrder = Record<string, { ids: string[]; base: string }>;
+  const [localOrder, setLocalOrder] = useState<LocalOrder>({});
+  const latestOrder = useRef<LocalOrder>({});
+  const versions = useRef<Record<string, number>>({});
+  const byId = useMemo(() => new Map(sortedChannels.map((c) => [c.id, c])), [sortedChannels]);
+  const groups = useMemo(() => {
+    const sections: { key: string; categoryId: string | null; name: string }[] = [
+      { key: "__none__", categoryId: null, name: t("workspace.uncategorized") },
+      ...categories.map((c) => ({ key: c.id, categoryId: c.id as string | null, name: c.name })),
+    ];
+    return sections
+      .map((g) => {
+        const server = sortedChannels.filter((c) => (c.categoryId ?? null) === g.categoryId).map((c) => c.id);
+        const local = localOrder[g.key];
+        const ids = local && local.base === server.join() && local.ids.length === server.length ? local.ids : server;
+        return { ...g, ids, server };
+      })
+      .filter((g) => g.ids.length > 0);
+  }, [categories, sortedChannels, localOrder, t]);
+
+  function serverIds(group: string) {
+    return groups.find((g) => g.key === group)?.server ?? [];
+  }
+
+  function currentIds(group: string) {
+    const local = latestOrder.current[group];
+    if (local && local.base === serverIds(group).join()) return local.ids;
+    return groups.find((g) => g.key === group)?.ids ?? [];
+  }
+
+  function setGroupOrder(group: string, ids: string[]) {
+    latestOrder.current = { ...latestOrder.current, [group]: { ids, base: serverIds(group).join() } };
+    setLocalOrder(latestOrder.current);
+  }
+
+  function resetGroupOrder(group: string) {
+    const next = { ...latestOrder.current };
+    delete next[group];
+    latestOrder.current = next;
+    setLocalOrder(next);
+  }
+
+  /** Persist ch's place in its category: the server puts it at the midpoint of its new neighbours. */
+  function commitMove(ch: ChannelNode, group: string, next?: string[]) {
+    const ids = next ?? currentIds(group);
+    const server = serverIds(group);
+    const i = ids.indexOf(ch.id);
+    if (!accessToken || i < 0 || ids.join() === server.join()) return;
+    const token = accessToken;
+    void run(async () => {
+      const ver = await channelVersion(ch.id, ch.version);
+      const moved = await getCommunityClient().moveChannel(
+        token,
+        ch.id,
+        {
+          category_id: ch.categoryId,
+          before_id: ids[i - 1] ?? null,
+          after_id: ids[i + 1] ?? null,
+        },
+        ver,
+      );
+      versions.current[ch.id] = moved.version;
+    }, t("manage.done.channelMoved")).then((ok) => {
+      if (!ok) {
+        resetGroupOrder(group);
+        return;
+      }
+      // Pick up the relay's cache invalidation.
+      window.setTimeout(() => void treeQ.refetch(), 1500);
+    });
+  }
+
+  function stepMove(ch: ChannelNode, group: string, dir: -1 | 1) {
+    const ids = [...currentIds(group)];
+    const i = ids.indexOf(ch.id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    setGroupOrder(group, ids);
+    commitMove(ch, group, ids);
+  }
+
   async function invalidate() {
     void queryClient.invalidateQueries({
       queryKey: workspaceHydrateQueryKey(community.slug),
@@ -103,14 +192,15 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
     await treeQ.refetch();
   }
 
-  async function run(fn: () => Promise<void>, ok: string) {
-    if (!accessToken) return;
+  async function run(fn: () => Promise<void>, ok: string): Promise<boolean> {
+    if (!accessToken) return false;
     setBusy(true);
     setNotice(null);
     try {
       await fn();
       setNotice(ok);
       await invalidate();
+      return true;
     } catch (err) {
       const e = err instanceof IdentityApiError ? err : null;
       setNotice(
@@ -122,14 +212,17 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
               ? t("manage.conflict")
               : t("manage.failed"),
       );
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
   async function channelVersion(channelId: string, fallback: number) {
-    if (!accessToken) return fallback;
-    if (fallback > 0) return fallback;
+    // A move answers with the new version; the cached tree may still carry the old one.
+    const known = Math.max(versions.current[channelId] ?? 0, fallback);
+    if (!accessToken) return known;
+    if (known > 0) return known;
     const detail = await getCommunityClient().getChannel(
       accessToken,
       channelId,
@@ -309,11 +402,31 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
             {t("manage.createChannel")}
           </Button>
         </div>
-        <ul className="space-y-2">
-          {sortedChannels.map((ch, idx) => (
-            <li
+        <p className="mb-3 text-xs text-glitch-muted">{t("manage.reorderHint")}</p>
+        <div className="space-y-5">
+          {groups.map((g) => (
+            <div key={g.key}>
+              <h3 className="mb-2 px-1 text-[11px] font-semibold tracking-wider text-glitch-muted uppercase">
+                {g.name}
+              </h3>
+              <Reorder.Group
+                as="ul"
+                axis="y"
+                values={g.ids}
+                onReorder={(ids: string[]) => setGroupOrder(g.key, ids)}
+                className="space-y-2"
+              >
+          {g.ids.map((id, idx) => {
+            const ch = byId.get(id);
+            if (!ch) return null;
+            return (
+            <DraggableChannelRow
               key={ch.id}
-              className="flex flex-wrap items-center gap-2 rounded-xl border border-glitch-border/70 px-3 py-2.5"
+              value={ch.id}
+              disabled={busy}
+              label={t("manage.dragHandle", { name: ch.name })}
+              onDrop={() => commitMove(ch, g.key)}
+              onStep={(dir) => stepMove(ch, g.key, dir)}
             >
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -336,22 +449,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                   className="border-glitch-border"
                   disabled={busy || idx === 0}
                   aria-label={t("manage.moveUp")}
-                  onClick={() =>
-                    void run(async () => {
-                      const ver = await channelVersion(ch.id, ch.version);
-                      const before = sortedChannels[idx - 1];
-                      await getCommunityClient().moveChannel(
-                        accessToken,
-                        ch.id,
-                        {
-                          category_id: ch.categoryId,
-                          before_id: before?.id ?? null,
-                          after_id: null,
-                        },
-                        ver,
-                      );
-                    }, t("manage.done.channelMoved"))
-                  }
+                  onClick={() => stepMove(ch, g.key, -1)}
                 >
                   <ArrowUp className="size-3.5" />
                 </Button>
@@ -360,24 +458,9 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                   variant="outline"
                   size="icon-sm"
                   className="border-glitch-border"
-                  disabled={busy || idx >= sortedChannels.length - 1}
+                  disabled={busy || idx >= g.ids.length - 1}
                   aria-label={t("manage.moveDown")}
-                  onClick={() =>
-                    void run(async () => {
-                      const ver = await channelVersion(ch.id, ch.version);
-                      const after = sortedChannels[idx + 1];
-                      await getCommunityClient().moveChannel(
-                        accessToken,
-                        ch.id,
-                        {
-                          category_id: ch.categoryId,
-                          before_id: null,
-                          after_id: after?.id ?? null,
-                        },
-                        ver,
-                      );
-                    }, t("manage.done.channelMoved"))
-                  }
+                  onClick={() => stepMove(ch, g.key, 1)}
                 >
                   <ArrowDown className="size-3.5" />
                 </Button>
@@ -493,9 +576,13 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                   <Trash2 className="size-3.5" />
                 </Button>
               </div>
-            </li>
+            </DraggableChannelRow>
+            );
+          })}
+              </Reorder.Group>
+            </div>
           ))}
-        </ul>
+        </div>
       </section>
 
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
@@ -630,5 +717,59 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/** One channel row; only the grip starts a drag, so buttons and selects keep working. */
+function DraggableChannelRow({
+  value,
+  disabled,
+  label,
+  onDrop,
+  onStep,
+  children,
+}: {
+  value: string;
+  disabled: boolean;
+  label: string;
+  onDrop: () => void;
+  onStep: (dir: -1 | 1) => void;
+  children: React.ReactNode;
+}) {
+  const controls = useDragControls();
+  const reduce = useReducedMotion();
+  return (
+    <Reorder.Item
+      as="li"
+      value={value}
+      dragListener={false}
+      dragControls={controls}
+      onDragEnd={onDrop}
+      layout={reduce ? undefined : "position"}
+      whileDrag={{ scale: 1.01, boxShadow: "0 14px 36px rgb(0 0 0 / 0.4)", zIndex: 20 }}
+      className="relative flex flex-wrap items-center gap-2 rounded-xl border border-glitch-border/70 bg-glitch-bg px-2 py-2.5"
+    >
+      <button
+        type="button"
+        aria-label={label}
+        title={label}
+        disabled={disabled}
+        onPointerDown={(e) => {
+          if (disabled) return;
+          e.preventDefault();
+          controls.start(e);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            onStep(e.key === "ArrowUp" ? -1 : 1);
+          }
+        }}
+        className="grid h-9 w-6 shrink-0 cursor-grab touch-none place-items-center rounded-md text-glitch-muted outline-none hover:bg-glitch-surface hover:text-glitch-text focus-visible:ring-2 focus-visible:ring-glitch-accent active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-40"
+      >
+        <GripVertical className="size-4" />
+      </button>
+      {children}
+    </Reorder.Item>
   );
 }
