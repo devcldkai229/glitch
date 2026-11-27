@@ -43,6 +43,10 @@ function keysFor(i: Invalidation): QueryKey[] {
       return [["community", "workspace"]];
     case "members":
       return [["community", "members"], ["community", "members-bff"]];
+    case "friends":
+      return [["social", "friends"], ["social", "friends-summary"], ["social", "relation"]];
+    case "dms":
+      return [["social", "dms"], ["social", "dm-unread"], ["social", "dm"]];
   }
 }
 

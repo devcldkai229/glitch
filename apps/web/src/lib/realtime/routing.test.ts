@@ -26,7 +26,7 @@ test("pins refresh on pin, unpin and deleting a pinned message", () => {
 
 test("user and community streams", () => {
   assert.deepEqual(routeEvent({ type: "notification.created", payload: { user_id: "u" } }).map(invalidationKey), ["shell", "notifications"]);
-  assert.deepEqual(routeEvent({ type: "read_cursor.advanced", payload: {} }).map(invalidationKey), ["readStates"]);
+  assert.deepEqual(routeEvent({ type: "read_cursor.advanced", payload: {} }).map(invalidationKey), ["readStates", "dms"]);
   assert.deepEqual(routeEvent({ type: "member.kicked", payload: { community_id: "c1" } }).map(invalidationKey),
     ["members:c1", "workspace:c1", "shell"]);
   assert.deepEqual(routeEvent({ type: "channel.created", payload: { community_id: "c1" } }).map(invalidationKey), ["workspace:c1"]);
@@ -35,7 +35,7 @@ test("user and community streams", () => {
 
 test("resync scopes", () => {
   assert.deepEqual(routeResync({ channel_id: CH }).map(invalidationKey), [`history:${CH}`, `pins:${CH}`]);
-  assert.deepEqual(routeResync({ scope: "user" }).map(invalidationKey), ["readStates", "shell", "notifications"]);
+  assert.deepEqual(routeResync({ scope: "user" }).map(invalidationKey), ["readStates", "shell", "notifications", "friends", "dms"]);
   assert.deepEqual(routeResync({ scope: "community", community_id: "c1" }).map(invalidationKey), ["workspace:c1", "members:c1"]);
 });
 
@@ -50,4 +50,18 @@ test("close codes", () => {
   assert.equal(closeAction(4008), "reconnect");
   assert.equal(closeAction(1011), "reconnect");
   assert.equal(closeAction(1000), "stop");
+});
+
+test("GL-ADR-031: friend events and DM messages", () => {
+  assert.deepEqual(routeEvent({ type: "identity.friend.requested", payload: { user_id: "u" } }).map(invalidationKey), ["friends"]);
+  assert.deepEqual(
+    routeEvent({ type: "message.created", channel_id: CH, payload: { direct_conversation_id: CH, channel_id: CH } }).map(invalidationKey),
+    ["dms", `history:${CH}`, "readStates"],
+  );
+  assert.deepEqual(
+    routeEvent({ type: "message.edited", channel_id: CH, payload: { channel_id: CH, community_id: null } }).map(invalidationKey),
+    ["dms", `history:${CH}`],
+  );
+  // A community message never touches the DM inbox.
+  assert.ok(!routeEvent({ type: "message.created", channel_id: CH, payload: { community_id: "c1" } }).some((i) => i.kind === "dms"));
 });

@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Copy, MessageCircle } from "lucide-react";
+import { Check, Copy } from "lucide-react";
 
 import { CommunityIcon, UserAvatar } from "@/components/common/user-avatar";
+import { ProfileSocialActions } from "@/components/social/profile-social-actions";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { usePresence } from "@/hooks/use-presence";
@@ -35,7 +36,16 @@ function bannerHue(seed: string): number {
  * actions, dates), what you share on the right (about, mutual communities).
  * Only real data: Identity's public fields and Community's membership answers.
  */
-export function UserProfileCard({ handle, contextCommunityId }: { handle: string; contextCommunityId?: string }) {
+export function UserProfileCard({
+  handle,
+  contextCommunityId,
+  onNavigate,
+}: {
+  handle: string;
+  contextCommunityId?: string;
+  /** Called before the card navigates away (opening a DM): the dialog closes. */
+  onNavigate?: () => void;
+}) {
   const t = useT();
   const fmt = useFormat();
   const q = useProfileCard(handle);
@@ -81,16 +91,8 @@ export function UserProfileCard({ handle, contextCommunityId }: { handle: string
           <h2 className="mt-3 font-display text-2xl leading-tight font-semibold text-glitch-text">{p.displayName}</h2>
           <p className="font-mono text-sm text-glitch-muted">@{p.handle}</p>
 
-          <div className="mt-4 flex gap-2">
-            <Button
-              type="button"
-              disabled
-              title={t("profileCard.messageSoon")}
-              className="flex-1 gap-1.5 bg-glitch-accent text-glitch-bg"
-            >
-              <MessageCircle className="size-4" aria-hidden />
-              {t("profileCard.message")}
-            </Button>
+          <div className="mt-4 flex items-start gap-2">
+            <ProfileSocialActions userId={p.id} onNavigate={onNavigate} />
             <Button
               type="button"
               variant="outline"
@@ -106,7 +108,6 @@ export function UserProfileCard({ handle, contextCommunityId }: { handle: string
               {copied ? <Check className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
             </Button>
           </div>
-          <p className="mt-1.5 text-[11px] text-glitch-muted">{t("profileCard.messageSoon")}</p>
 
           <dl className="mt-5 space-y-4 text-sm">
             <div>
@@ -199,7 +200,7 @@ export function UserProfileDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-[calc(100%-2rem)] gap-0 overflow-hidden p-0 sm:max-w-3xl">
         <DialogTitle className="sr-only">{t("profileCard.title", { handle })}</DialogTitle>
-        {open ? <UserProfileCard handle={handle} contextCommunityId={contextCommunityId} /> : null}
+        {open ? <UserProfileCard handle={handle} contextCommunityId={contextCommunityId} onNavigate={() => onOpenChange(false)} /> : null}
       </DialogContent>
     </Dialog>
   );

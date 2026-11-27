@@ -28,7 +28,10 @@ export type Invalidation =
   | { kind: "notifications" }
   | { kind: "readStates" }
   | { kind: "workspace"; communityId: string }
-  | { kind: "members"; communityId: string };
+  | { kind: "members"; communityId: string }
+  // GL-ADR-031: friend lists/relations, and the DM inbox + unread badge.
+  | { kind: "friends" }
+  | { kind: "dms" };
 
 /** Stable identity of an invalidation, for coalescing. */
 export function invalidationKey(i: Invalidation): string {
@@ -58,6 +61,11 @@ export function routeEvent(ev: EventData): Invalidation[] {
   const out: Invalidation[] = [];
 
   if (t.startsWith("message.") || t === "reaction.changed" || t === "attachment.scanned") {
+    // A DM event arrives on the user stream: it carries direct_conversation_id
+    // on create, and community_id null on edit/delete; it moves the inbox.
+    if (str(p.direct_conversation_id) || (t.startsWith("message.") && "community_id" in p && p.community_id === null)) {
+      out.push({ kind: "dms" });
+    }
     const threadId = str(p.thread_id);
     if (threadId) {
       out.push({ kind: "thread", threadId });
@@ -79,7 +87,8 @@ export function routeEvent(ev: EventData): Invalidation[] {
     if (threadId) out.push({ kind: "thread", threadId });
     return out;
   }
-  if (t === "read_cursor.advanced") return [{ kind: "readStates" }];
+  if (t === "read_cursor.advanced") return [{ kind: "readStates" }, { kind: "dms" }];
+  if (t.startsWith("identity.friend.")) return [{ kind: "friends" }];
   if (t === "notification.created" || t === "notification.read") {
     return [{ kind: "shell" }, { kind: "notifications" }];
   }
@@ -101,7 +110,9 @@ export function routeEvent(ev: EventData): Invalidation[] {
 export function routeResync(d: Record<string, unknown>): Invalidation[] {
   const channelId = str(d.channel_id);
   if (channelId) return [{ kind: "history", channelId }, { kind: "pins", channelId }];
-  if (d.scope === "user") return [{ kind: "readStates" }, { kind: "shell" }, { kind: "notifications" }];
+  if (d.scope === "user") {
+    return [{ kind: "readStates" }, { kind: "shell" }, { kind: "notifications" }, { kind: "friends" }, { kind: "dms" }];
+  }
   const communityId = str(d.community_id);
   if (d.scope === "community" && communityId) return [{ kind: "workspace", communityId }, { kind: "members", communityId }];
   return [];

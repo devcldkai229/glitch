@@ -10,8 +10,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 
-import { useShell } from "@/components/app-shell/shell-context";
 import { RailCommunities } from "@/components/app-shell/rail-communities";
+import { MessagesBadge, useMessagesBadge } from "@/components/social/messages-badge";
 import { UserMenu } from "@/components/app-shell/user-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useShellUser } from "@/hooks/use-shell-user";
@@ -141,8 +141,8 @@ function RailResizer() {
 
 export function NavigationRail() {
   const pathname = usePathname();
-  const { showNotice } = useShell();
   const t = useT();
+  const messages = useMessagesBadge();
   const user = useShellUser();
   const width = useUiStore((s) => s.railWidth);
   const setWidth = useUiStore((s) => s.setRailWidth);
@@ -190,12 +190,12 @@ export function NavigationRail() {
           <Compass className="size-5 shrink-0" aria-hidden />
         </RailButton>
         <RailButton
-          label={t("nav.directMessages")}
-          onClick={() =>
-            showNotice(t("nav.dmSoonTitle"), t("nav.dmSoonBody"))
-          }
+          label={messages.label ? `${t("nav.directMessages")} (${messages.label})` : t("nav.directMessages")}
+          href="/app/messages"
+          active={pathname.startsWith("/app/messages")}
         >
           <MessageSquare className="size-5 shrink-0" aria-hidden />
+          <MessagesBadge label={messages.label} />
         </RailButton>
         <NotificationBellPopover
           className={railItemClass(expanded, pathname.startsWith("/app/notifications"))}

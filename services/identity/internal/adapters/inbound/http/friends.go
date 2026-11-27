@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/identity/internal/application/acceptfriend"
@@ -174,24 +175,29 @@ func handleRequestFriend(d FriendDeps) http.HandlerFunc {
 		}
 		var req struct {
 			UserID string `json:"user_id"`
+			Handle string `json:"handle"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
 			return
 		}
-		target, err := uuid.Parse(req.UserID)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_input", "user_id must be a UUID")
-			return
+		in := requestfriend.Input{Issuer: p.Issuer, Subject: p.Subject, TargetHandle: strings.TrimPrefix(strings.TrimSpace(req.Handle), "@")}
+		if req.UserID != "" {
+			target, err := uuid.Parse(req.UserID)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_input", "user_id must be a UUID")
+				return
+			}
+			in.TargetUserID = target
 		}
-		res, err := d.Request.Handle(r.Context(), requestfriend.Input{Issuer: p.Issuer, Subject: p.Subject, TargetUserID: target})
+		res, err := d.Request.Handle(r.Context(), in)
 		if err != nil {
 			writeFriendError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"outcome":    res.Outcome,
-			"friendship": friendItem(res.Friendship, res.Friendship.RelationFor(res.ActorID), target, userprofile.Profile{}),
+			"friendship": friendItem(res.Friendship, res.Friendship.RelationFor(res.ActorID), res.TargetID, userprofile.Profile{}),
 		})
 	}
 }

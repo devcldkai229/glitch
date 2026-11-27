@@ -80,3 +80,23 @@ describe("collectProfileIds", () => {
     assert.deepEqual(collectProfileIds("items", null), []);
   });
 });
+
+describe("direct messages (GL-ADR-031)", () => {
+  const id = "01a30000-0000-7000-8000-0000000000d1";
+  it("allows the inbox routes only", () => {
+    assert.equal(matchMessagingRoute("POST", ["dms"])?.shape, "dm");
+    assert.equal(matchMessagingRoute("GET", ["dms"])?.shape, "dms");
+    assert.equal(matchMessagingRoute("GET", ["dms", "unread"])?.shape, "none");
+    assert.equal(matchMessagingRoute("GET", ["dms", id])?.servicePath, `/v1/dms/${id}`);
+    assert.equal(matchMessagingRoute("DELETE", ["dms", id])?.shape, "none");
+    assert.equal(matchMessagingRoute("PATCH", ["dms", id]), null);
+    assert.equal(matchMessagingRoute("GET", ["dms", "not-a-uuid"]), null);
+  });
+  it("collects peers and last authors", () => {
+    assert.deepEqual(
+      collectProfileIds("dms", { items: [{ peer_user_id: "p", last_message: { author_id: "me" } }, { peer_user_id: "q" }] }).sort(),
+      ["me", "p", "q"],
+    );
+    assert.deepEqual(collectProfileIds("dm", { peer_user_id: "p" }), ["p"]);
+  });
+});

@@ -317,7 +317,7 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 - **Revisit trigger:** provider bổ sung embedding/TTS tiếng Việt; chi phí/latency đo được.
 
 ## 3.13 GL-ADR-031 — Bạn bè và tin nhắn riêng 1-1 (Accepted)
-- **Status:** Accepted · **Date:** 2026-11-27 (schema đã áp dụng; API/UI chưa làm)
+- **Status:** Accepted · **Date:** 2026-11-27 (schema, API, realtime và UI đã làm; xem repo map)
 - **Context:** Owner muốn kết bạn và nhắn riêng. Đã chốt: người lạ nhắn được; chỉ DM 1-1, không nhóm chat riêng; DM không đưa vào tìm kiếm và AI.
 - **Decision:**
   - Identity sở hữu `identity.friendships` (00009): `(user_low_id < user_high_id)` UNIQUE, `status PENDING|ACCEPTED`; từ chối/huỷ/huỷ kết bạn = xoá dòng (kèm outbox event). Mặc định `allow_dm` cho tài khoản mới đổi thành `true`.
@@ -326,6 +326,13 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - Notification thêm loại `DIRECT_MESSAGE`, `FRIEND_REQUEST`, `FRIEND_ACCEPTED` (00007).
 - **Alternatives considered:** "community ẩn" cho mỗi cặp (giả DM bằng kênh, trái `promptui1.md` và làm bẩn quyền Community); bảng tin nhắn riêng cho DM (nhân đôi pipeline gửi, cursor, reaction); bảng thành viên hội thoại (cần cho nhóm chat, thừa với 1-1); giữ dòng DECLINED (phải xử lý gửi lại, không cần cho sản phẩm).
 - **Consequences:** Mọi chỗ đọc `community_id` của tin phải chấp nhận NULL; Search/AI consumer bỏ qua tin DM; retention theo community không áp dụng cho DM. Model GORM đã đổi `community_id` sang con trỏ, domain dùng `uuid.Nil` nghĩa là "không có community".
+- **Implementation notes (2026-11-27):**
+  - `allow_dm=false` nghĩa là "chỉ bạn bè nhắn được": bạn bè vẫn nhắn. Người chặn nhận lý do `BLOCKING`; người bị chặn và tài khoản không ACTIVE cùng nhận `UNAVAILABLE`, để không lộ ai chặn ai.
+  - Gửi lời mời theo đúng tên người dùng được phép với mọi chế độ hiển thị hồ sơ; phản hồi không chứa hồ sơ.
+  - Chỉ tạo DM mới khi quy tắc cho phép. DM đã có vẫn mở được để đọc lịch sử, còn ô soạn tin thì bị khoá kèm lý do.
+  - Realtime: relay tra participant theo lô (một truy vấn `= ANY` cho mỗi batch) rồi gửi vào `rt:user` của hai người, không dùng `rt:ch`. Realtime gateway không cần thay đổi.
+  - Tin DM không tạo thông báo trong chuông; badge chưa đọc của DM (`GET /v1/dms/unread`) thay cho thông báo.
+  - v1 chưa có: đính kèm, ghim, thread, typing trong DM.
 - **Validation:** integration schema test (ràng buộc, cột nullable, constraint đã validate); khi làm API: test âm (người thứ ba đọc DM, người bị chặn gửi, `allow_dm=false`, token thiếu, tài khoản không ACTIVE).
 - **Revisit trigger:** cần nhóm chat riêng (thêm bảng thành viên), cần "hộp thư chờ" cho người lạ, hoặc cần đưa DM vào tìm kiếm cá nhân.
 

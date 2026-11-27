@@ -17,7 +17,9 @@ export type ProfileShape =
   | "reactors" // { user_ids: [] }
   | "revisions" // { items: [{ editor_id }] }
   | "thread" // single thread
-  | "threads"; // { items: thread[] }
+  | "threads" // { items: thread[] }
+  | "dm" // one direct conversation { peer_user_id, last_message }
+  | "dms"; // { items: dm[] }
 
 export type RouteMatch = {
   /** Upstream path, e.g. /v1/channels/<uuid>/messages */
@@ -76,6 +78,13 @@ const RULES: Rule[] = [
   rule("PUT", "me/sticker-favorites/{id}", "none"),
   rule("DELETE", "me/sticker-favorites/{id}", "none"),
   rule("GET", "me/sticker-recents", "none"),
+  // 1:1 direct messages (GL-ADR-031). Their messages use the channel routes
+  // above with the conversation id; Messaging authorizes both participants.
+  rule("POST", "dms", "dm"),
+  rule("GET", "dms", "dms"),
+  rule("GET", "dms/unread", "none"),
+  rule("GET", "dms/{id}", "dm"),
+  rule("DELETE", "dms/{id}", "none"),
 ];
 
 /** Query parameters forwarded upstream; anything else is dropped. */
@@ -137,6 +146,16 @@ function messageIds(m: unknown, out: Set<string>) {
   if (replyAuthor) out.add(replyAuthor);
 }
 
+function dmIds(d: unknown, out: Set<string>) {
+  if (!d || typeof d !== "object") return;
+  const r = d as AnyRecord;
+  const peer = str(r.peer_user_id);
+  if (peer) out.add(peer);
+  const last = r.last_message as AnyRecord | undefined;
+  const author = last ? str(last.author_id) : null;
+  if (author) out.add(author);
+}
+
 /** Distinct user ids a response needs profiles for (bounded by the page size). */
 export function collectProfileIds(shape: ProfileShape, body: unknown): string[] {
   const out = new Set<string>();
@@ -184,6 +203,12 @@ export function collectProfileIds(shape: ProfileShape, body: unknown): string[] 
         const by = str((it as AnyRecord).created_by);
         if (by) out.add(by);
       }
+      break;
+    case "dm":
+      dmIds(b, out);
+      break;
+    case "dms":
+      items.forEach((d) => dmIds(d, out));
       break;
     case "none":
       break;

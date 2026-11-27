@@ -1,13 +1,15 @@
 "use client";
 
 import { useState, type ReactElement, type ReactNode } from "react";
-import { UserRound } from "lucide-react";
+import { MessageCircle, UserRound } from "lucide-react";
+import { useSession } from "next-auth/react";
 
 import { UserAvatar } from "@/components/common/user-avatar";
 import { UserProfileDialog } from "@/components/profile/user-profile-card";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { WorkspaceMember } from "@/data/community/types";
+import { useOpenDM } from "@/hooks/social/use-social";
 import { useT } from "@/i18n/provider";
 
 /**
@@ -31,6 +33,8 @@ export function MemberProfilePopover({
   const t = useT();
   const [open, setOpen] = useState(false);
   const [full, setFull] = useState(false);
+  const openDM = useOpenDM();
+  const meId = useSession().data?.userId;
   if (!member) return <>{children}</>;
   return (
     <>
@@ -72,19 +76,36 @@ export function MemberProfilePopover({
               </span>
             ) : null}
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="mt-4 w-full gap-1.5"
-            onClick={() => {
-              setOpen(false);
-              setFull(true);
-            }}
-          >
-            <UserRound className="size-3.5" aria-hidden />
-            {t("profileCard.view")}
-          </Button>
+          <div className="mt-4 flex gap-2">
+            {member.id !== meId ? (
+              <Button
+                type="button"
+                size="sm"
+                className="flex-1 gap-1.5 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90"
+                disabled={openDM.isPending}
+                onClick={() => {
+                  setOpen(false);
+                  openDM.mutate(member.id);
+                }}
+              >
+                <MessageCircle className="size-3.5" aria-hidden />
+                {t("social.message")}
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="flex-1 gap-1.5"
+              onClick={() => {
+                setOpen(false);
+                setFull(true);
+              }}
+            >
+              <UserRound className="size-3.5" aria-hidden />
+              {t("profileCard.view")}
+            </Button>
+          </div>
         </div>
       </PopoverContent>
     </Popover>

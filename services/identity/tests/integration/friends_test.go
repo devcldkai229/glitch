@@ -161,6 +161,23 @@ func TestFriendships(t *testing.T) {
 		t.Fatalf("request to blocker err=%v", err)
 	}
 
+	// By exact username, whatever the profile visibility; an unknown name is 404.
+	if _, err := db.Pool.Exec(ctx, `UPDATE identity.user_profiles SET profile_visibility = 'PRIVATE' WHERE id = $1`, c.id); err != nil {
+		t.Fatal(err)
+	}
+	if err := rm.Handle(ctx, removefriend.Input{Issuer: iss, Subject: a.sub, OtherUserID: c.id}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := req.Handle(ctx, requestfriend.Input{Issuer: iss, Subject: a.sub, TargetHandle: "FriendCC"}); err != nil || res.TargetID != c.id || res.Outcome != friendship.OutcomeRequested {
+		t.Fatalf("by handle: %+v %v", res, err)
+	}
+	if _, err := req.Handle(ctx, requestfriend.Input{Issuer: iss, Subject: a.sub, TargetHandle: "nobody_here"}); !errors.Is(err, requestfriend.ErrNotFound) {
+		t.Fatalf("unknown handle err=%v", err)
+	}
+	if _, err := req.Handle(ctx, requestfriend.Input{Issuer: iss, Subject: a.sub, TargetUserID: c.id, TargetHandle: "friendcc"}); !errors.Is(err, requestfriend.ErrInvalidInput) {
+		t.Fatalf("both id and handle err=%v", err)
+	}
+
 	// Negative: self, unknown target, non-ACTIVE actor.
 	if _, err := req.Handle(ctx, requestfriend.Input{Issuer: iss, Subject: a.sub, TargetUserID: a.id}); !errors.Is(err, requestfriend.ErrInvalidInput) {
 		t.Fatalf("self request err=%v", err)

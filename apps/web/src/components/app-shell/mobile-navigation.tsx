@@ -9,7 +9,7 @@ import {
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { useShell } from "@/components/app-shell/shell-context";
+import { MessagesBadge, useMessagesBadge } from "@/components/social/messages-badge";
 import { UserMenu } from "@/components/app-shell/user-menu";
 import { NotificationBellPopover } from "@/components/notification/notification-bell-popover";
 import {
@@ -31,12 +31,13 @@ import { useT } from "@/i18n/provider";
 export function MobileNavigation() {
   const t = useT();
   const pathname = usePathname();
-  const { showNotice } = useShell();
+  const messages = useMessagesBadge();
   const user = useShellUser();
   const communities = useShellAggregate().data?.communities ?? [];
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
   const isHome = pathname === "/app";
+  const isMessages = pathname.startsWith("/app/messages");
   const isDiscover =
     pathname === "/app/discover/communities" ||
     pathname.startsWith("/app/discover/");
@@ -69,16 +70,20 @@ export function MobileNavigation() {
           <Compass className="size-5" aria-hidden />
           {t("nav.discover")}
         </Link>
-        <button
-          type="button"
-          className="flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] text-glitch-muted"
-          onClick={() =>
-            showNotice(t("nav.dmSoonTitle"), t("nav.dmSoonBody"))
-          }
+        <Link
+          href="/app/messages"
+          className={cn(
+            "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px]",
+            isMessages ? "text-glitch-accent" : "text-glitch-muted",
+          )}
+          aria-current={isMessages ? "page" : undefined}
         >
-          <MessageSquare className="size-5" aria-hidden />
+          <span className="relative">
+            <MessageSquare className="size-5" aria-hidden />
+            <MessagesBadge label={messages.label} />
+          </span>
           {t("nav.directMessages")}
-        </button>
+        </Link>
         <NotificationBellPopover
           showLabel
           label={t("nav.alerts")}

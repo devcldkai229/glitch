@@ -1,6 +1,6 @@
 "use client";
 
-import { AtSign, Check, Crown, MailOpen, Reply, ShieldAlert, Trash2, UserPlus } from "lucide-react";
+import { AtSign, Check, Crown, MailOpen, MessageCircle, Reply, ShieldAlert, Trash2, UserCheck, UserPlus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -9,6 +9,7 @@ import { UserAvatar } from "@/components/common/user-avatar";
 import { Button } from "@/components/ui/button";
 import { useShell } from "@/hooks/bff/use-shell";
 import { fetchTarget, useNotificationActions } from "@/hooks/notification/use-live-notifications";
+import { useFriendActions, useFriendRelation, useOpenDM } from "@/hooks/social/use-social";
 import { BffError } from "@/lib/bff/client";
 import { relativeTime, type LiveNotification } from "@/lib/notification/live";
 import { cn } from "@/lib/utils";
@@ -19,6 +20,9 @@ const TYPE_ICON = {
   REPLY: { icon: Reply, tone: "bg-glitch-accent text-white" },
   INVITE: { icon: UserPlus, tone: "bg-glitch-success text-white" },
   SYSTEM: { icon: ShieldAlert, tone: "bg-glitch-surface-2 text-glitch-text" },
+  FRIEND_REQUEST: { icon: UserPlus, tone: "bg-glitch-accent text-white" },
+  FRIEND_ACCEPTED: { icon: UserCheck, tone: "bg-glitch-success text-white" },
+  DIRECT_MESSAGE: { icon: MessageCircle, tone: "bg-glitch-accent text-white" },
 } as const;
 
 /**
@@ -31,11 +35,27 @@ export function LiveNotificationRow({ n, compact = false, onNavigate }: { n: Liv
   const { markRead, hide } = useNotificationActions();
   const shell = useShell();
   const [opening, setOpening] = useState(false);
+  const openDM = useOpenDM();
+  const { accept, remove } = useFriendActions();
+  // Inline answer to a friend request; the relation tells whether it is still pending.
+  const relation = useFriendRelation(n.type === "FRIEND_REQUEST" ? n.actorId : null);
+  const pendingRequest = n.type === "FRIEND_REQUEST" && relation.data?.relation === "INCOMING";
   const meta = TYPE_ICON[n.type];
   const Icon = n.type === "SYSTEM" && n.preview === null && n.headline === t("notif.ownership", { where: n.communityName ?? t("notif.aCommunity") }) ? Crown : meta.icon;
 
   async function open() {
     if (!n.read) markRead.mutate(n.id);
+    // Friend events open the Friends page (request) or the DM with them (accepted).
+    if (n.type === "FRIEND_REQUEST") {
+      onNavigate?.();
+      router.push("/app/messages/friends");
+      return;
+    }
+    if (n.type === "FRIEND_ACCEPTED" && n.actorId) {
+      onNavigate?.();
+      openDM.mutate(n.actorId);
+      return;
+    }
     if (!n.channelId && !n.communityId) return;
     setOpening(true);
     try {
@@ -81,8 +101,40 @@ export function LiveNotificationRow({ n, compact = false, onNavigate }: { n: Liv
         ) : null}
         <p className="mt-1 text-xs text-glitch-muted">
           <time dateTime={n.createdAt}>{relativeTime(n.createdAt)}</time>
+          {n.type === "FRIEND_REQUEST" && relation.data && !pendingRequest ? (
+            <span className="ml-2">· {relation.data.relation === "FRIENDS" ? t("social.isFriend") : t("social.errGone")}</span>
+          ) : null}
         </p>
       </button>
+      {pendingRequest && n.actorId ? (
+        <div className="flex shrink-0 items-center gap-1 self-center">
+          <Button
+            size="icon-sm"
+            className="rounded-full bg-glitch-success text-white hover:bg-glitch-success/90"
+            aria-label={t("social.accept")}
+            title={t("social.accept")}
+            onClick={() => {
+              if (!n.read) markRead.mutate(n.id);
+              accept.mutate(n.actorId!);
+            }}
+          >
+            <Check />
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="outline"
+            className="rounded-full"
+            aria-label={t("social.decline")}
+            title={t("social.decline")}
+            onClick={() => {
+              if (!n.read) markRead.mutate(n.id);
+              remove.mutate(n.actorId!);
+            }}
+          >
+            <X />
+          </Button>
+        </div>
+      ) : null}
       {!n.read ? <span aria-label={t("notif.unread")} className="mt-2 size-2.5 shrink-0 rounded-full bg-glitch-accent" /> : null}
       {!compact ? (
         <div className="absolute top-2 right-2 flex gap-0.5 rounded-lg border border-glitch-border/60 bg-glitch-surface p-0.5 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-sm:hidden">

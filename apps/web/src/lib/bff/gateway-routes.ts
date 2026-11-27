@@ -113,7 +113,7 @@ const ACTION_RE = /^[a-z][a-z-]{0,40}$/;
 const ID_COLLECTIONS = new Set([
   "channels", "categories", "roles", "members", "bans", "notifications", "subscriptions", "invoices",
   "ownership-transfers", "join-requests", "overrides", "blocks", "sessions", "threads", "messages", "pins",
-  "ask",
+  "ask", "friends",
 ]);
 
 /**
