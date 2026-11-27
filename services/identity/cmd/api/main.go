@@ -18,13 +18,16 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/resendmail"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/s3store"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/acceptfriend"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/canceldeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/checkblocks"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/createblock"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/dmeligibility"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/friendrelation"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
@@ -34,12 +37,15 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/listfriends"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listsessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/managesessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/removefriend"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/requestdeletion"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/requestfriend"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebatch"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebyoidc"
@@ -101,6 +107,7 @@ func main() {
 	interestRepo := postgres.NewInterestRepo(db)
 	prefRepo := postgres.NewPreferenceRepo(db)
 	blockRepo := postgres.NewBlockRepo(db)
+	friendRepo := postgres.NewFriendshipRepo(db)
 	sessionRepo := postgres.NewSessionRepo(db)
 	deletionRepo := &cachedrepo.Deletions{DeletionRequestRepository: postgres.NewDeletionRepo(db), Profiles: repo}
 	syncH := &syncprofile.Handler{Repo: repo, Preferences: prefRepo}
@@ -217,6 +224,14 @@ func main() {
 		AvatarComplete:     avatarComplete,
 		AvatarDiceBear:     avatarDiceBear,
 		AvatarAccess:       avatarAccess,
+		Friends: httpapi.FriendDeps{
+			Request:  &requestfriend.Handler{Profiles: repo, Friends: friendRepo},
+			Accept:   &acceptfriend.Handler{Profiles: repo, Friends: friendRepo},
+			Remove:   &removefriend.Handler{Profiles: repo, Friends: friendRepo},
+			List:     &listfriends.Handler{Profiles: repo, Friends: friendRepo},
+			Relation: &friendrelation.Handler{Profiles: repo, Friends: friendRepo},
+			DM:       &dmeligibility.Handler{Friends: friendRepo},
+		},
 	})
 
 	srv := &http.Server{

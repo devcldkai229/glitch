@@ -24,6 +24,18 @@ type AuthzResult struct {
 	SlowmodeSeconds *int
 	MutedUntil      *time.Time
 	TTL             time.Duration
+	// DirectConversationID is set (and CommunityID is Nil) when the channel is
+	// a 1:1 DM (GL-ADR-031); PeerUserID is the other participant.
+	DirectConversationID uuid.UUID
+	PeerUserID           uuid.UUID
+	// DenyReason explains a refused DM send: BLOCKING | DM_CLOSED | UNAVAILABLE.
+	DenyReason string
+}
+
+// Scoped reports whether the result names a stream the caller may use:
+// a community channel or a direct conversation.
+func (r AuthzResult) Scoped() bool {
+	return r.CommunityID != uuid.Nil || r.DirectConversationID != uuid.Nil
 }
 
 // AuthzChecker calls Community internal authz with cache.
@@ -230,7 +242,9 @@ type SendInput struct {
 	// parent channel's seq and bumps the thread counters in the same transaction.
 	ThreadID     *uuid.UUID
 	ThreadRootID *uuid.UUID
-	Now          time.Time
+	// Direct is set for a DM send (CommunityID is Nil, ChannelID = Direct.ID).
+	Direct *Conversation
+	Now    time.Time
 }
 
 // MessageRow is a message loaded for API responses.

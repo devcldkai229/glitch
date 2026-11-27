@@ -24,6 +24,13 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 }
 
 func writeAppError(w http.ResponseWriter, err error) {
+	var dm *apperrors.DMDeniedError
+	if errors.As(err, &dm) {
+		// The composer shows why: the sender blocked them, DMs are friends-only,
+		// or the user is unavailable (one code for "blocked you" and inactive).
+		writeError(w, http.StatusForbidden, "DM_"+dm.Reason, "you cannot send messages to this user")
+		return
+	}
 	var quota *apperrors.QuotaError
 	if errors.As(err, &quota) {
 		writeJSON(w, http.StatusConflict, map[string]any{

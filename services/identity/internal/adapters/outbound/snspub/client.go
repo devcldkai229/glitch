@@ -33,6 +33,9 @@ var durableEvents = map[string]bool{
 	"identity.user.deletion_started":   true,
 	"identity.user.deletion_cancelled": true,
 	"identity.user.deleted":            true,
+	// GL-ADR-031: Notification writes FRIEND_REQUEST / FRIEND_ACCEPTED rows.
+	"identity.friend.requested": true,
+	"identity.friend.accepted":  true,
 }
 
 // Durable reports whether an event type is published to SNS.

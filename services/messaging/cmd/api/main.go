@@ -24,6 +24,8 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/channelactivity"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/contentdeletion"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/deletemessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/directmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/dmaccess"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/listhistory"
@@ -70,7 +72,7 @@ func main() {
 		users.GRPC = identityv1.NewUsersServiceClient(conn)
 		log.Printf("messaging: identity over gRPC at %s", os.Getenv("IDENTITY_GRPC_ADDR"))
 	}
-	authz := &communityclient.AuthzClient{
+	communityAuthz := &communityclient.AuthzClient{
 		BaseURL:     cfg.CommunityBaseURL,
 		InternalKey: cfg.CommunityInternalKey,
 		Client:      &http.Client{Timeout: 5 * time.Second},
@@ -79,8 +81,18 @@ func main() {
 	if conn, err := grpcx.Dial(os.Getenv("COMMUNITY_GRPC_ADDR"), cfg.CommunityInternalKey); err != nil {
 		log.Fatalf("grpc community: %v", err)
 	} else if conn != nil {
-		authz.GRPC = communityv1.NewAuthzServiceClient(conn)
+		communityAuthz.GRPC = communityv1.NewAuthzServiceClient(conn)
 		log.Printf("messaging: community over gRPC at %s", os.Getenv("COMMUNITY_GRPC_ADDR"))
+	}
+
+	// DMs (GL-ADR-031) are authorized here; every other channel goes to Community.
+	dmRepo := postgres.NewDirectRepo(db.Pool)
+	authz := &dmaccess.Checker{
+		Community: communityAuthz, CommunityBatch: communityAuthz, DMs: dmRepo,
+		Eligibility: &identityclient.DMClient{
+			BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
+			Client: &http.Client{Timeout: 3 * time.Second},
+		},
 	}
 
 	var limiter interface {
@@ -171,6 +183,7 @@ func main() {
 		Threads:    &thread.Handler{Users: users, Authz: authz, Threads: threads, Messages: repo},
 		Pins:       &pin.Handler{Users: users, Authz: authz, Pins: postgres.NewPinRepo(db.Pool), Messages: repo},
 
+		DMs:                &directmessage.Handler{Users: users, Repo: dmRepo, Access: authz},
 		ClearReactions:     &reaction.Clear{Users: users, Authz: authz, Repo: internalRepo},
 		InternalKey:        cfg.InternalAPIKey,
 		ContentDeletionKey: cfg.ContentDeletionKey,

@@ -8,12 +8,17 @@ const (
 	TypeReply   Type = "REPLY"
 	TypeInvite  Type = "INVITE"
 	TypeSystem  Type = "SYSTEM"
+	// GL-ADR-031 (00007). DIRECT_MESSAGE is reserved: DMs are surfaced by the
+	// DM unread badge, not by one bell row per message.
+	TypeDirectMessage  Type = "DIRECT_MESSAGE"
+	TypeFriendRequest  Type = "FRIEND_REQUEST"
+	TypeFriendAccepted Type = "FRIEND_ACCEPTED"
 )
 
 // Valid reports whether t is an allowed Type.
 func (t Type) Valid() bool {
 	switch t {
-	case TypeMention, TypeReply, TypeInvite, TypeSystem:
+	case TypeMention, TypeReply, TypeInvite, TypeSystem, TypeDirectMessage, TypeFriendRequest, TypeFriendAccepted:
 		return true
 	default:
 		return false

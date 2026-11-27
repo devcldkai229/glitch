@@ -45,8 +45,8 @@ const (
 		INSERT INTO messaging.messages (
 		    id, community_id, channel_id, channel_seq, author_user_id, client_message_id,
 		    body_text, body_format, reply_to_message_id, thread_root_message_id, kind, status,
-		    attachments_count, created_at, updated_at, sticker_id)
-		SELECT $4, $2, $3, s.last_seq, $5, $6, $7, $8, $9, $10, 'USER', 'ACTIVE', $12, $11, $11, $13
+		    attachments_count, created_at, updated_at, sticker_id, direct_conversation_id)
+		SELECT $4, $2, $3, s.last_seq, $5, $6, $7, $8, $9, $10, 'USER', 'ACTIVE', $12, $11, $11, $13, $14
 		FROM s, r
 		RETURNING channel_seq`
 
@@ -107,6 +107,26 @@ const (
 		SELECT pg_notify('messaging_outbox', '') FROM ob`
 )
 
+// SendDirectTouchSQL moves the conversation's activity to this message (PK
+// update; the guard keeps the newest message when two sends race) and
+// advances the sender's own read cursor to it, so a DM the sender wrote is
+// never unread for them. Both run inside the send pipeline (same implicit TX).
+const SendDirectTouchSQL = `
+	WITH m AS (
+	    SELECT id, channel_seq FROM messaging.messages WHERE id = $2
+	), c AS (
+	    UPDATE messaging.direct_conversations
+	       SET last_message_id = $2, last_message_at = $3, updated_at = $3, version = version + 1
+	     WHERE id = $1 AND (last_message_at IS NULL OR last_message_at <= $3)
+	    RETURNING 1
+	)
+	INSERT INTO messaging.read_cursors (id, user_id, channel_id, last_read_seq, read_at, created_at, updated_at)
+	SELECT $4, $5, $1, m.channel_seq, $3, $3, $3 FROM m
+	ON CONFLICT (user_id, channel_id) DO UPDATE
+	   SET last_read_seq = GREATEST(messaging.read_cursors.last_read_seq, EXCLUDED.last_read_seq),
+	       read_at = EXCLUDED.read_at, updated_at = EXCLUDED.updated_at,
+	       version = messaging.read_cursors.version + 1`
+
 // Invariant codes raised by messaging.assert_true (SQLSTATE GL001).
 const (
 	assertSQLState        = "GL001"
@@ -139,9 +159,20 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 	body := in.BodyText
 	payload := map[string]any{
 		"id": in.MessageID.String(), "channel_id": in.ChannelID.String(),
-		"community_id": in.CommunityID.String(),
-		"author_id":    in.AuthorUserID.String(), "body": body, "format": string(in.BodyFormat),
+		"author_id": in.AuthorUserID.String(), "body": body, "format": string(in.BodyFormat),
 		"attachment_ids": in.AttachmentIDs,
+	}
+	var directID *uuid.UUID
+	if in.Direct != nil {
+		// DM (GL-ADR-031): no community, no mentions. direct_user_ids lets
+		// Notification address the recipient and Search skip the event.
+		id := in.Direct.ID
+		directID = &id
+		in.Mentions = nil
+		payload["direct_conversation_id"] = id.String()
+		payload["direct_user_ids"] = []string{in.Direct.UserLowID.String(), in.Direct.UserHighID.String()}
+	} else {
+		payload["community_id"] = in.CommunityID.String()
 	}
 	if in.ReplyToID != nil {
 		payload["reply_to_id"] = in.ReplyToID.String()
@@ -170,8 +201,8 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 
 	batch := &pgx.Batch{}
 	batch.Queue(SendMessageSQL,
-		uuid.Must(uuid.NewV7()), in.CommunityID, in.ChannelID, in.MessageID, in.AuthorUserID, in.ClientMessageID,
-		body, string(in.BodyFormat), in.ReplyToID, in.ThreadRootID, now, int16(len(in.AttachmentIDs)), in.StickerID)
+		uuid.Must(uuid.NewV7()), communityPtr(in.CommunityID), in.ChannelID, in.MessageID, in.AuthorUserID, in.ClientMessageID,
+		body, string(in.BodyFormat), in.ReplyToID, in.ThreadRootID, now, int16(len(in.AttachmentIDs)), in.StickerID, directID)
 	if len(in.Mentions) > 0 {
 		ids := make([]uuid.UUID, len(in.Mentions))
 		types := make([]string, len(in.Mentions))
@@ -195,6 +226,9 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 	}
 	if in.ThreadID != nil {
 		batch.Queue(SendThreadReplySQL, *in.ThreadID, in.MessageID, in.ChannelID, now, uuid.Must(uuid.NewV7()))
+	}
+	if in.Direct != nil {
+		batch.Queue(SendDirectTouchSQL, in.Direct.ID, in.MessageID, now, uuid.Must(uuid.NewV7()), in.AuthorUserID)
 	}
 	batch.Queue(SendOutboxSQL, in.OutboxEventID, in.MessageID, now, payloadJSON)
 

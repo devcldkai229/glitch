@@ -8,6 +8,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/channelactivity"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/contentdeletion"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/deletemessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/directmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/listhistory"
@@ -43,6 +44,8 @@ type Deps struct {
 	Revisions *revisions.Handler
 	Threads   *thread.Handler
 	Pins      *pin.Handler
+	// DMs is the 1:1 inbox (GL-ADR-031); messages use the channel routes.
+	DMs *directmessage.Handler
 	// ClearReactions is #12 (moderator).
 	ClearReactions *reaction.Clear
 
@@ -85,6 +88,11 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("PUT /v1/me/sticker-favorites/{stickerId}", authMW(http.HandlerFunc(handleStickerFavorite(deps.Stickers, true))))
 	mux.Handle("DELETE /v1/me/sticker-favorites/{stickerId}", authMW(http.HandlerFunc(handleStickerFavorite(deps.Stickers, false))))
 	mux.Handle("GET /v1/me/sticker-recents", authMW(http.HandlerFunc(handleStickerList(deps.Stickers, true))))
+	mux.Handle("POST /v1/dms", authMW(http.HandlerFunc(handleOpenDM(deps.DMs))))
+	mux.Handle("GET /v1/dms", authMW(http.HandlerFunc(handleListDMs(deps.DMs))))
+	mux.Handle("GET /v1/dms/unread", authMW(http.HandlerFunc(handleDMUnread(deps.DMs))))
+	mux.Handle("GET /v1/dms/{did}", authMW(http.HandlerFunc(handleGetDM(deps.DMs))))
+	mux.Handle("DELETE /v1/dms/{did}", authMW(http.HandlerFunc(handleHideDM(deps.DMs))))
 	// M2: revisions, threads (replies share the send use case), pins.
 	mux.Handle("GET /v1/channels/{cid}/messages/{mid}/revisions", authMW(http.HandlerFunc(handleListRevisions(deps.Revisions))))
 	mux.Handle("POST /v1/channels/{cid}/messages/{mid}/thread", authMW(http.HandlerFunc(handleCreateThread(deps.Threads))))

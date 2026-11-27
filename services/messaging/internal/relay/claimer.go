@@ -2,6 +2,8 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -127,6 +129,10 @@ func (c *Claimer) ProcessOnce(ctx context.Context, pub Publisher) (int, error) {
 
 	var okIDs, failIDs []uuid.UUID
 	failCode := "publish_failed"
+	dms, err := directParticipants(ctx, tx, events)
+	if err != nil {
+		return 0, err
+	}
 	for _, e := range events {
 		env, ch, err := BuildEnvelope(e)
 		if err != nil {
@@ -134,7 +140,13 @@ func (c *Claimer) ProcessOnce(ctx context.Context, pub Publisher) (int, error) {
 			failCode = "bad_envelope"
 			continue
 		}
-		if err := pub.Publish(ctx, ch, env); err != nil {
+		// A DM (GL-ADR-031) has no Community ACL behind its channel id: its
+		// events go to the two participants' private streams instead of rt:ch.
+		targets := []string{ch}
+		if users, ok := dms[env.ChannelID]; ok && strings.HasPrefix(ch, "rt:ch:") {
+			targets = []string{"rt:user:" + users[0], "rt:user:" + users[1]}
+		}
+		if err := publishAll(ctx, pub, targets, env); err != nil {
 			failIDs = append(failIDs, e.EventID)
 			continue
 		}
@@ -150,4 +162,58 @@ func (c *Claimer) ProcessOnce(ctx context.Context, pub Publisher) (int, error) {
 		return 0, err
 	}
 	return len(okIDs) + len(failIDs), nil
+}
+
+// directParticipants maps the channel ids of this batch that are direct
+// conversations to their two users: one PK lookup (= ANY) per batch, inside
+// the claim transaction.
+func directParticipants(ctx context.Context, tx pgx.Tx, events []Event) (map[string][2]string, error) {
+	ids := make([]uuid.UUID, 0, len(events))
+	seen := map[uuid.UUID]bool{}
+	for _, e := range events {
+		var meta struct {
+			ChannelID string `json:"channel_id"`
+		}
+		if json.Unmarshal(e.Payload, &meta) != nil {
+			continue
+		}
+		if id, err := uuid.Parse(meta.ChannelID); err == nil && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	out := map[string][2]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT id, user_low_id, user_high_id FROM messaging.direct_conversations WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, low, high uuid.UUID
+		if err := rows.Scan(&id, &low, &high); err != nil {
+			return nil, err
+		}
+		out[id.String()] = [2]string{low.String(), high.String()}
+	}
+	return out, rows.Err()
+}
+
+// publishAll sends one envelope to several Redis channels. A FanoutPublisher
+// publishes the durable copy (SNS) once; otherwise each target is a Publish.
+func publishAll(ctx context.Context, pub Publisher, targets []string, env Envelope) error {
+	if len(targets) == 1 {
+		return pub.Publish(ctx, targets[0], env)
+	}
+	if f, ok := pub.(FanoutPublisher); ok {
+		return f.PublishFanout(ctx, targets, env)
+	}
+	for _, t := range targets {
+		if err := pub.Publish(ctx, t, env); err != nil {
+			return err
+		}
+	}
+	return nil
 }

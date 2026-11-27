@@ -75,6 +75,8 @@ type Deps struct {
 	AvatarComplete     *avatar.CompleteHandler
 	AvatarDiceBear     *avatar.DiceBearHandler
 	AvatarAccess       *avatar.AccessHandler
+	// Friends (GL-ADR-031).
+	Friends FriendDeps
 }
 
 // NewMux returns the HTTP handler for Identity.
@@ -94,6 +96,7 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("POST /internal/users/resolve-batch", internalMW(http.HandlerFunc(handleResolveBatch(deps.ResolveBatch))))
 	mux.Handle("POST /internal/users/blocks/check", internalMW(http.HandlerFunc(handleCheckBlocks(deps.CheckBlocks))))
 	mux.Handle("GET /internal/users/by-oidc", internalMW(http.HandlerFunc(handleResolveByOIDC(deps.ResolveByOIDC))))
+	mux.Handle("POST /internal/users/dm-eligibility", internalMW(http.HandlerFunc(handleDMEligibility(deps.Friends))))
 	mux.Handle("GET /internal/users/{id}/status", internalMW(http.HandlerFunc(handleGetUserStatus(deps.GetUserStatus))))
 
 	authMW := RequireAccessToken(deps.Verifier)
@@ -105,6 +108,12 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("GET /me/blocks", authMW(http.HandlerFunc(handleListBlocks(deps.ListBlocks))))
 	mux.Handle("POST /me/blocks", authMW(http.HandlerFunc(handlePostBlock(deps.CreateBlock))))
 	mux.Handle("DELETE /me/blocks/{userId}", authMW(http.HandlerFunc(handleDeleteBlock(deps.Unblock))))
+	mux.Handle("GET /me/friends", authMW(http.HandlerFunc(handleListFriends(deps.Friends))))
+	mux.Handle("POST /me/friends", authMW(http.HandlerFunc(handleRequestFriend(deps.Friends))))
+	mux.Handle("GET /me/friends/summary", authMW(http.HandlerFunc(handleFriendSummary(deps.Friends))))
+	mux.Handle("GET /me/friends/{userId}", authMW(http.HandlerFunc(handleFriendRelation(deps.Friends))))
+	mux.Handle("POST /me/friends/{userId}/accept", authMW(http.HandlerFunc(handleAcceptFriend(deps.Friends))))
+	mux.Handle("DELETE /me/friends/{userId}", authMW(http.HandlerFunc(handleRemoveFriend(deps.Friends))))
 	mux.Handle("GET /me/sessions", authMW(http.HandlerFunc(handleListSessions(deps.ListSessions, deps.ManageSessions))))
 	mux.Handle("POST /me/sessions", authMW(http.HandlerFunc(handleRegisterSession(deps.ManageSessions))))
 	mux.Handle("POST /me/sessions/touch", authMW(http.HandlerFunc(handleTouchSession(deps.ManageSessions))))

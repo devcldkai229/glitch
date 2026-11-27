@@ -1,6 +1,7 @@
 package sendmessage
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -107,8 +108,21 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	if err != nil {
 		return Result{}, access.MapAuthzErr(err)
 	}
-	if !az.Allowed || az.CommunityID == uuid.Nil {
+	if az.DenyReason != "" {
+		return Result{}, &apperrors.DMDeniedError{Reason: az.DenyReason}
+	}
+	if !az.Allowed || !az.Scoped() {
 		return Result{}, apperrors.ErrNotFound
+	}
+	var direct *ports.Conversation
+	if az.DirectConversationID != uuid.Nil {
+		if thread != nil {
+			return Result{}, apperrors.ErrNotFound // DMs have no threads
+		}
+		c := ports.Conversation{ID: az.DirectConversationID}
+		c.UserLowID, c.UserHighID = pairOrder(userID, az.PeerUserID)
+		direct = &c
+		parsed = nil // no mentions in DMs
 	}
 	if thread != nil {
 		if thread.CommunityID != az.CommunityID {
@@ -155,7 +169,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		MessageID: msgID, OutboxEventID: outboxID, CommunityID: az.CommunityID,
 		ChannelID: in.ChannelID, AuthorUserID: userID, ClientMessageID: in.ClientMessageID,
 		BodyText: body, BodyFormat: format, ReplyToID: in.ReplyToID, Mentions: parsed,
-		AttachmentIDs: in.AttachmentIDs, StickerID: in.StickerID, Now: now,
+		AttachmentIDs: in.AttachmentIDs, StickerID: in.StickerID, Direct: direct, Now: now,
 	}
 	if thread != nil {
 		tid, root := thread.ID, thread.RootMessageID
@@ -191,6 +205,14 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		return Result{}, err
 	}
 	return Result{DTO: dtos[0], Created: true}, nil
+}
+
+// pairOrder orders two ids by bytes, the order PostgreSQL uses for uuid.
+func pairOrder(a, b uuid.UUID) (uuid.UUID, uuid.UUID) {
+	if bytes.Compare(a[:], b[:]) < 0 {
+		return a, b
+	}
+	return b, a
 }
 
 func sameSticker(a, b *uuid.UUID) bool {

@@ -93,6 +93,10 @@ func (h *Handler) Handle(ctx context.Context, env Envelope) (Result, error) {
 		return h.joinRejected(ctx, env)
 	case "identity.user.deletion_started":
 		return h.erase(ctx, env)
+	case "identity.friend.requested":
+		return h.friend(ctx, env, notification.TypeFriendRequest)
+	case "identity.friend.accepted":
+		return h.friend(ctx, env, notification.TypeFriendAccepted)
 	}
 	return Result{Skipped: true}, nil
 }
@@ -117,6 +121,22 @@ type messagePayload struct {
 	ThreadRootAuthorID string          `json:"thread_root_author_id"`
 	// StickerName is set for a sticker message (Messaging adds it to message.created).
 	StickerName *string `json:"sticker_name"`
+	// DirectConversationID marks a 1:1 DM (GL-ADR-031): no community, no bell row.
+	DirectConversationID string `json:"direct_conversation_id"`
+}
+
+// isDirect reports a DM create (it carries direct_conversation_id).
+func (p messagePayload) isDirect() bool { return p.DirectConversationID != "" }
+
+// directChange reports a DM edit/delete: Messaging writes community_id as an
+// explicit JSON null for a DM message (a community message always has one).
+func directChange(raw json.RawMessage) bool {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	v, ok := m["community_id"]
+	return ok && string(v) == "null"
 }
 
 func parseIDs(raw []string) []uuid.UUID {
@@ -140,6 +160,10 @@ func (h *Handler) messageCreated(ctx context.Context, env Envelope) (Result, err
 	var p messagePayload
 	if err := json.Unmarshal(env.Payload, &p); err != nil {
 		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
+	}
+	if p.isDirect() {
+		// DMs surface through the DM unread badge and realtime, not the bell.
+		return Result{Skipped: true}, nil
 	}
 	ev := notification.MessageEvent{
 		EventID: uuid.MustParse(env.EventID), Seq: p.Seq,
@@ -261,6 +285,9 @@ func (h *Handler) messageEdited(ctx context.Context, env Envelope) (Result, erro
 	if err := json.Unmarshal(env.Payload, &p); err != nil {
 		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
 	}
+	if directChange(env.Payload) {
+		return Result{Skipped: true}, nil // no notification exists for a DM message
+	}
 	id := optID(p.ID)
 	if id == nil {
 		return Result{}, fmt.Errorf("%w: message id", ErrPoison)
@@ -283,6 +310,9 @@ func (h *Handler) messageDeleted(ctx context.Context, env Envelope) (Result, err
 	var p messagePayload
 	if err := json.Unmarshal(env.Payload, &p); err != nil {
 		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
+	}
+	if directChange(env.Payload) {
+		return Result{Skipped: true}, nil
 	}
 	id := optID(p.ID)
 	if id == nil {
@@ -458,4 +488,46 @@ func (h *Handler) erase(ctx context.Context, env Envelope) (Result, error) {
 		}
 	}
 	return Result{}, fmt.Errorf("fanout: erasure of %s not finished", *request)
+}
+
+// friend writes one FRIEND_REQUEST / FRIEND_ACCEPTED row for payload user_id
+// (Identity names the recipient; the actor is the requester or the accepter).
+// A block in either direction drops it (FR-005); the bell's in-app switch
+// (GLOBAL preference) applies like any activity.
+func (h *Handler) friend(ctx context.Context, env Envelope, t notification.Type) (Result, error) {
+	var p struct {
+		UserID       string `json:"user_id"`
+		ActorUserID  string `json:"actor_user_id"`
+		FriendshipID string `json:"friendship_id"`
+	}
+	if err := json.Unmarshal(env.Payload, &p); err != nil {
+		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
+	}
+	recipient, actor, friendship := optID(p.UserID), optID(p.ActorUserID), optID(p.FriendshipID)
+	if recipient == nil || actor == nil || friendship == nil || *recipient == *actor {
+		return Result{}, fmt.Errorf("%w: %s ids", ErrPoison, env.EventType)
+	}
+	blocked, err := h.Blocks.Blocked(ctx, *actor, []uuid.UUID{*recipient})
+	if err != nil {
+		return Result{}, err
+	}
+	if blocked[*recipient] {
+		return Result{Skipped: true}, nil
+	}
+	prefs, err := h.Prefs.ForRecipients(ctx, []uuid.UUID{*recipient}, nil, nil)
+	if err != nil {
+		return Result{}, err
+	}
+	if !preference.Resolve(prefs, *recipient, uuid.Nil, uuid.Nil, h.now()).AllowsActivity(false) {
+		return Result{Skipped: true}, nil
+	}
+	objectType, title := "friendship", env.EventType // the client maps the code to localized copy
+	inserted, err := h.Store.Insert(ctx, []ports.NewNotification{{
+		ID: uuid.Must(uuid.NewV7()), RecipientID: *recipient, SourceEventID: uuid.MustParse(env.EventID),
+		Type: t, ActorID: actor, ObjectType: &objectType, ObjectID: friendship, Title: &title,
+	}}, h.now())
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Inserted: inserted}, nil
 }
