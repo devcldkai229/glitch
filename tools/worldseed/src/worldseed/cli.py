@@ -93,7 +93,7 @@ def cmd_materialize(args: argparse.Namespace) -> None:
     p = load_profile(args.profile)
     out = _out(args)
     t0 = time.time()
-    man = run(World.load(p, out), out)
+    man = run(World.load(p, out), out, stickers=args.stickers)
     summary = {
         "seconds": round(time.time() - t0, 1),
         "stats": man["stats"],
@@ -174,6 +174,10 @@ def cmd_stickers(args: argparse.Namespace) -> None:
         from .stickers import load
 
         _print(load(_target(args), root))
+    elif args.action == "seed-messages":
+        from .stickers import seed_messages
+
+        _print(seed_messages(_target(args), root, Path(args.out or DEFAULT_OUT) / args.profile.upper()))
 
 
 def main() -> None:
@@ -194,6 +198,7 @@ def main() -> None:
     ge.add_argument("--retry-failed", action="store_true", help="retry sessions that failed every attempt before")
     ma = sub.add_parser("materialize", help="world + accepted sessions -> per-owner table shards (offline)")
     ma.add_argument("--profile", required=True)
+    ma.add_argument("--stickers", action="store_true", help="mix catalog stickers into conversations (new profiles only)")
     for name, hlp in (
         ("load", "COPY the materialized rows into a local Postgres container"),
         ("unload", "delete exactly the rows of this profile's manifest"),
@@ -215,12 +220,13 @@ def main() -> None:
     ac.add_argument("--db", default="glitch")
     ac.add_argument("--confirm", action="store_true")
     st = sub.add_parser("stickers", help="sticker/animated emoji catalog (licensed sources, normalized WebP)")
-    st.add_argument("action", choices=["fetch", "load"])
+    st.add_argument("action", choices=["fetch", "load", "seed-messages"])
     st.add_argument("--sources", default="vietnamese,noto,inbt,mssgs")
     st.add_argument("--container", default="glitch-postgres")
     st.add_argument("--db-user", default="glitch")
     st.add_argument("--db", default="glitch")
     st.add_argument("--confirm", action="store_true")
+    st.add_argument("--profile", default="S", help="seed-messages: which loaded profile to add stickers to")
     args = ap.parse_args()
     cmds = {"stickers": cmd_stickers, "accounts": cmd_accounts, "plan": cmd_plan, "sessions": cmd_sessions, "generate": cmd_generate, "materialize": cmd_materialize,
             "load": cmd_load, "unload": cmd_unload, "sync-topics": cmd_sync_topics}

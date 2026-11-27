@@ -23,7 +23,7 @@ import time
 import unicodedata
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -447,3 +447,147 @@ COMMIT;
     t.script(iter([sql.encode("utf8")]))
     rows = t.query("select (select count(*) from messaging.sticker_packs), (select count(*) from messaging.stickers)")[0]
     return {"packs": int(rows[0]), "stickers": int(rows[1])}
+
+
+# —— conversation stickers (WorldSeed) ——
+# Folded cue → catalog keywords. A sticker answers the mood of the message it follows.
+MOODS: list[tuple[tuple[str, ...], tuple[str, ...]]] = [
+    (("haha", "hihi", "=))", ":))", "cuoi", "lol", "xiu", "lmao", "hehe"), ("laugh", "cuoi", "lol", "haha")),
+    (("cam on", "thanks", "thank", "tks", "camon"), ("thanks", "cam on")),
+    (("yeu", "thuong", "love", "<3", "❤"), ("love", "yeu", "heart", "thuong")),
+    (("buon", "khoc", "sad", "cry", "huhu", "tiec"), ("cry", "sad", "khoc", "buon")),
+    (("ok", "oke", "duoc", "dong y", "chuan", "dung roi", "agree", "yes"), ("ok", "chuan", "yes", "agree")),
+    (("wow", "ua", "troi", "omg", "that ha", "really", "what"), ("wow", "surprise", "shock", "ua")),
+    (("chao", "hello", "hi ", "bye", "tam biet", "hey"), ("hello", "wave", "bye", "chao")),
+    (("an ", "doi", "com", "bun", "pho", "tra sua", "food", "eat", "lunch"), ("food", "eat", "hungry", "an")),
+    (("ngu", "good night", "met", "tired", "sleep"), ("sleep", "ngu ngon", "tired", "met")),
+    (("xin loi", "sorry"), ("sorry", "xin loi")),
+    (("co len", "fighting", "gogo", "let's go"), ("co len", "let's go", "fighting")),
+]
+FALLBACK_MOOD = ("ok", "laugh", "chuan", "haha")
+
+
+class StickerIndex:
+    """Folded keyword -> sticker ids, built from catalog.json (STICKER packs first)."""
+
+    def __init__(self, catalog: dict[str, Any]) -> None:
+        kind = {p["id"]: p["kind"] for p in catalog["packs"]}
+        self.by_kw: dict[str, list[str]] = {}
+        for s in catalog["stickers"]:
+            for k in s.get("keywords", []):
+                lst = self.by_kw.setdefault(k, [])
+                # Character stickers read better in chat than bare emoji: put them first.
+                if kind.get(s["pack_id"]) == "STICKER":
+                    lst.insert(0, s["id"])
+                else:
+                    lst.append(s["id"])
+
+    @classmethod
+    def load(cls, root: Path) -> StickerIndex | None:
+        f = root / "catalog.json"
+        return cls(json.loads(f.read_text(encoding="utf8"))) if f.exists() else None
+
+    def pick(self, text: str, r: Any) -> str | None:
+        t = " " + fold(text) + " "
+        keys = next((kws for cues, kws in MOODS if any(c in t for c in cues)), FALLBACK_MOOD)
+        pool = [sid for k in keys for sid in self.by_kw.get(k, [])[:60]]
+        return r.choice(pool) if pool else None
+
+
+SEED_TAIL_SQL = r"""
+WITH last AS (
+    SELECT DISTINCT ON (m.channel_id) m.channel_id, m.community_id, m.channel_seq, m.author_user_id,
+           replace(replace(coalesce(m.body_text, ''), E'\t', ' '), E'\n', ' ') AS body, m.created_at
+    FROM messaging.messages m
+    WHERE m.community_id = ANY('{COMMUNITIES}'::uuid[])
+      AND m.status = 'ACTIVE' AND m.thread_root_message_id IS NULL
+    ORDER BY m.channel_id, m.channel_seq DESC
+), prev AS (
+    SELECT DISTINCT ON (l.channel_id) l.channel_id, p.author_user_id AS responder
+    FROM last l
+    JOIN messaging.messages p ON p.channel_id = l.channel_id AND p.channel_seq < l.channel_seq
+     AND p.channel_seq >= l.channel_seq - 20 AND p.author_user_id <> l.author_user_id AND p.status = 'ACTIVE'
+    ORDER BY l.channel_id, p.channel_seq DESC
+)
+SELECT l.channel_id, l.community_id, s.last_seq, p.responder, l.body,
+       to_char(l.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+FROM last l JOIN prev p USING (channel_id)
+JOIN messaging.channel_sequences s ON s.channel_id = l.channel_id
+WHERE s.last_seq = l.channel_seq
+"""
+
+SEED_INSERT_SQL = """
+WITH ins AS (
+  INSERT INTO messaging.messages (id, community_id, channel_id, channel_seq, author_user_id, client_message_id, body_text,
+      body_format, kind, status, attachments_count, created_at, updated_at, sticker_id)
+  SELECT w.id, w.community_id, w.channel_id, w.seq, w.author, w.id, '', 'PLAIN', 'USER', 'ACTIVE', 0, w.at, w.at, w.sticker
+  FROM ws_st w JOIN messaging.channel_sequences s ON s.channel_id = w.channel_id AND s.last_seq = w.seq - 1
+  ON CONFLICT DO NOTHING
+  RETURNING id, channel_id, channel_seq, author_user_id, sticker_id, created_at
+), seq AS (
+  UPDATE messaging.channel_sequences s SET last_seq = i.channel_seq, updated_at_source = i.created_at, updated_at = now(),
+      version = s.version + 1
+  FROM ins i WHERE s.channel_id = i.channel_id
+  RETURNING 1
+), ch AS (
+  UPDATE community.channels c SET message_count = c.message_count + 1, last_message_id = i.id
+  FROM ins i WHERE c.id = i.channel_id
+  RETURNING 1
+), rec AS (
+  INSERT INTO messaging.sticker_recents (user_id, sticker_id, used_at)
+  SELECT author_user_id, sticker_id, created_at FROM ins
+  ON CONFLICT (user_id, sticker_id) DO UPDATE SET used_at = greatest(messaging.sticker_recents.used_at, EXCLUDED.used_at)
+  RETURNING 1
+)
+SELECT (SELECT count(*) FROM ins), (SELECT count(*) FROM seq), (SELECT count(*) FROM ch), (SELECT count(*) FROM rec);
+"""
+
+
+def seed_messages(t: Any, root: Path, profile_out: Path, share: float = 0.35, seed: int = 20261127) -> dict[str, int]:
+    """Append sticker replies to the end of seed channels already loaded locally.
+
+    Only new rows at the channel tail (seq = last_seq + 1, a few seconds to
+    minutes after the last message, by a member who just spoke there), so
+    nothing already loaded is rewritten. Deterministic and idempotent: rows use
+    fixed ids, and a channel whose tail moved is skipped by the seq guard.
+    """
+    import random
+
+    idx = StickerIndex.load(root)
+    if idx is None:
+        raise SystemExit("catalog.json not found: run `worldseed stickers fetch` first")
+    from .shards import read_rows
+
+    # Seed communities of this profile (ids from its manifest), so real users' spaces are never touched.
+    import uuid as _uuid
+
+    # str(UUID(...)) rejects anything that is not a UUID before it reaches the SQL literal.
+    communities = [str(_uuid.UUID(c["id"])) for c in read_rows(profile_out / "operational" / "community", "communities")]
+    if not communities:
+        raise SystemExit(f"no materialized communities under {profile_out}")
+    query = SEED_TAIL_SQL.replace("{COMMUNITIES}", "{" + ",".join(communities) + "}")
+    plan = []
+    for channel_id, community_id, last_seq, responder, body, at in t.query(query):
+        r = random.Random(f"{seed}:{channel_id}")
+        if r.random() > share:
+            continue
+        sid = idx.pick(body, r)
+        if not sid:
+            continue
+        ts = datetime.fromisoformat(at.replace("Z", "+00:00")) + timedelta(seconds=r.randint(4, 240))
+        mid = uuid7_at(ts, f"sticker-msg:{channel_id}:{last_seq}")
+        plan.append((mid, community_id, channel_id, int(last_seq) + 1, responder, sid, ts.isoformat()))
+    if not plan:
+        return {"planned": 0}
+    vals = ",\n".join(
+        f"('{m}'::uuid, '{c}'::uuid, '{ch}'::uuid, {seq}, '{a}'::uuid, '{s}'::uuid, '{ts}'::timestamptz)"
+        for m, c, ch, seq, a, s, ts in plan
+    )
+    sql = (
+        "BEGIN;\nCREATE TEMP TABLE ws_st (id uuid, community_id uuid, channel_id uuid, seq bigint, author uuid,"
+        " sticker uuid, at timestamptz);\n"
+        f"INSERT INTO ws_st VALUES {vals};\n{SEED_INSERT_SQL}COMMIT;\n"
+    )
+    t.script(iter([sql.encode("utf8")]))
+    n = t.query("select count(*) from messaging.messages where sticker_id is not null")[0][0]
+    return {"planned": len(plan), "sticker_messages_total": int(n)}

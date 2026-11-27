@@ -555,6 +555,7 @@ def messaging_rows(
     stats: Counter[str],
     ch_stats: dict[str, dict[str, Any]],
     notif: list[dict[str, Any]],
+    stickers: Any = None,
 ) -> None:
     p = w.p
     m_by_id = {m.id: m for m in w.memberships}
@@ -583,6 +584,12 @@ def messaging_rows(
                 if len(sp) > 1 and r.random() < 0.05:
                     other = r.choice([x for x in sp if x != t["s"]])
                     ext.append({"s": other, "t": _nonlexical(r, plan["lang"]), "nonlex": True})
+                # ~3%: someone answers with a sticker that fits the mood of the line (catalog-aware).
+                elif stickers is not None and len(sp) > 1 and r.random() < 0.03:
+                    sid = stickers.pick(t["t"], r)
+                    if sid:
+                        other = r.choice([x for x in sp if x != t["s"]])
+                        ext.append({"s": other, "t": "", "nonlex": True, "sticker": sid})
             delays = _delays(r, ext)
             t0 = _ts(plan["start"])
             ts = t0
@@ -604,6 +611,7 @@ def messaging_rows(
                         "ts": ts,
                         "letters": sp,
                         "nonlex": t.get("nonlex", False),
+                        "sticker": t.get("sticker"),
                     }
                 )
             if len(msgs) > start_idx:
@@ -709,6 +717,7 @@ def messaging_rows(
                 # COPY cannot fall back to a column default per row, so every row carries these.
                 "pinned_at": None,
                 "attachments_count": 0,
+                "sticker_id": None if status == "DELETED" else mm.get("sticker"),
                 "created_at": _iso(mm["ts"]),
                 "updated_at": deleted_at or (_iso(edited_at) if edited_at else _iso(mm["ts"])),
             }
@@ -1403,7 +1412,13 @@ def subscription_rows(w: World, o: Out, stats: Counter[str]) -> None:
 
 
 # ------------------------------------------------------------------------ driver
-def run(w: World, out: Path, chunk_messages: int = 400_000) -> dict[str, Any]:
+def run(w: World, out: Path, chunk_messages: int = 400_000, stickers: bool = False) -> dict[str, Any]:
+    from .stickers import StickerIndex
+
+    # Opt-in (--stickers): sticker replies shift the RNG stream and turn ids, so an
+    # already-loaded profile must not be re-materialized with them (use
+    # `stickers seed-messages` there). Needs `worldseed stickers fetch` first.
+    sticker_index = StickerIndex.load(out.parent / "stickers") if stickers else None
     building = out / "operational.building"
     if building.exists():
         shutil.rmtree(building)  # a previous interrupted materialize; it is always rebuilt from world + journal
@@ -1437,7 +1452,7 @@ def run(w: World, out: Path, chunk_messages: int = 400_000) -> dict[str, Any]:
             by_ch[pl["channel_id"]][sid] = pl
         notif: list[dict[str, Any]] = []
         for ch_id, pl_map in by_ch.items():
-            messaging_rows(w, o, pl_map, gen, [w.channels[ch_id]], elig, stats, ch_stats, notif)
+            messaging_rows(w, o, pl_map, gen, [w.channels[ch_id]], elig, stats, ch_stats, notif, sticker_index)
         if notif:
             notification_rows(w, o, notif, elig, stats)
         elig._cache.clear()
