@@ -6,6 +6,7 @@ import { useSession } from "next-auth/react";
 import { UserAvatar } from "@/components/common/user-avatar";
 import { StatusBadge } from "@/components/community/status-badge";
 import { MessageAttachments } from "@/components/community/workspace/message-attachments";
+import { MemberProfilePopover } from "@/components/community/workspace/member-profile-popover";
 import { MessageHoverActions } from "@/components/community/workspace/message-hover-actions";
 import { MessageReactions } from "@/components/community/workspace/message-reactions";
 import { RichMessageContent, type MentionContext } from "@/components/community/workspace/rich-message-content";
@@ -95,13 +96,15 @@ export function MessageGroup({
 
       <div>
         {head ? (
-          <UserAvatar
-            className="mt-0.5"
-            name={authorName}
-            dicebearSeed={author?.avatarSeed}
-            size="md"
-            status={online === undefined ? undefined : online ? "online" : "offline"}
-          />
+          <MemberProfilePopover member={author} online={online}>
+            <UserAvatar
+              className="mt-0.5"
+              name={authorName}
+              dicebearSeed={author?.avatarSeed}
+              size="md"
+              status={online === undefined ? undefined : online ? "online" : "offline"}
+            />
+          </MemberProfilePopover>
         ) : (
           <time
             className="block pt-[3px] text-right text-[10px] leading-5 tabular-nums text-glitch-muted opacity-0 group-hover:opacity-100 max-sm:hidden"
@@ -116,9 +119,16 @@ export function MessageGroup({
       <div className="min-w-0">
         {head ? (
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 leading-5">
-            <span className={cn("text-[15px] font-semibold text-glitch-text", announcement && "font-display text-base")}>
-              {authorName}
-            </span>
+            <MemberProfilePopover member={author} online={online}>
+              <span
+                className={cn(
+                  "cursor-pointer text-[15px] font-semibold text-glitch-text underline-offset-2 hover:underline",
+                  announcement && "font-display text-base",
+                )}
+              >
+                {authorName}
+              </span>
+            </MemberProfilePopover>
             {author?.roleLabel ? (
               <span className="rounded bg-glitch-accent/15 px-1 text-[10px] font-semibold tracking-wide text-glitch-accent uppercase">
                 {author.roleLabel}

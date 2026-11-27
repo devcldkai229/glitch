@@ -579,6 +579,10 @@ export const en = {
     count: "{n}/{max} chosen",
     hint: "Up to 3. The first is the main topic; its artwork becomes the banner until you upload one.",
   },
+  profileCard: {
+    open: "Open {name}'s profile card",
+    view: "View profile",
+  },
   communityPage: {
     loading: "Loading community…",
     notFound: "Community not found",

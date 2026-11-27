@@ -577,6 +577,10 @@ export const vi: Messages = {
     count: "Đã chọn {n}/{max}",
     hint: "Tối đa 3. Chủ đề đầu tiên là chủ đề chính; ảnh của nó làm banner cho đến khi bạn tải ảnh lên.",
   },
+  profileCard: {
+    open: "Xem thẻ hồ sơ của {name}",
+    view: "Xem hồ sơ",
+  },
   communityPage: {
     loading: "Đang tải cộng đồng…",
     notFound: "Không tìm thấy cộng đồng",

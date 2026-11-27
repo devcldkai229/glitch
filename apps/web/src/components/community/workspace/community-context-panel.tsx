@@ -14,6 +14,7 @@ import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useT } from "@/i18n/provider";
 import { UserAvatar } from "@/components/common/user-avatar";
+import { MemberProfilePopover } from "@/components/community/workspace/member-profile-popover";
 import { usePresence } from "@/hooks/use-presence";
 import { cn } from "@/lib/utils";
 
@@ -74,13 +75,21 @@ export function CommunityContextPanel({
                   </h3>
                   <ul className="space-y-px">
                     {list.map((m) => (
-                      <li
-                        key={m.id}
-                        className={cn(
-                          "flex items-center gap-2.5 rounded-lg px-1.5 py-1 hover:bg-glitch-surface/60",
-                          group === "offline" && "opacity-60 hover:opacity-100",
-                        )}
-                      >
+                      <li key={m.id}>
+                        <MemberProfilePopover
+                          member={m}
+                          online={online[m.id]}
+                          trigger={
+                            <button
+                              type="button"
+                              aria-label={t("profileCard.open", { name: m.displayName })}
+                              className={cn(
+                                "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-1.5 py-1 text-left outline-none hover:bg-glitch-surface/60 focus-visible:ring-2 focus-visible:ring-glitch-accent",
+                                group === "offline" && "opacity-60 hover:opacity-100",
+                              )}
+                            />
+                          }
+                        >
                         <UserAvatar
                           name={m.displayName}
                           dicebearSeed={m.avatarSeed}
@@ -93,6 +102,7 @@ export function CommunityContextPanel({
                             {m.roleLabel ? `${m.roleLabel} · ` : ""}@{m.handle}
                           </p>
                         </div>
+                        </MemberProfilePopover>
                       </li>
                     ))}
                   </ul>
