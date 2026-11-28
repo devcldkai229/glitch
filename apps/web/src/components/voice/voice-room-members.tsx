@@ -4,6 +4,7 @@ import { HeadphoneOff, MicOff, Video } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 
 import { UserAvatar } from "@/components/common/user-avatar";
+import { VoiceWave } from "@/components/voice/voice-wave";
 import { useT } from "@/i18n/provider";
 import { membersOf, type VoiceMember } from "@/lib/voice/roster";
 import { cn } from "@/lib/utils";
@@ -29,7 +30,9 @@ function MemberRow({ m }: { m: VoiceMember }) {
           m.connecting && "opacity-50",
         )}
       />
-      <span className={cn("min-w-0 flex-1 truncate", speaking && "text-glitch-text")}>{name}</span>
+      <span className={cn("min-w-0 truncate", speaking && "text-glitch-text")}>{name}</span>
+      <VoiceWave userId={m.userId} />
+      <span className="flex-1" />
       {m.screen ? (
         <span
           className="shrink-0 rounded bg-glitch-danger px-1 py-px text-[9px] font-bold tracking-wide text-white"

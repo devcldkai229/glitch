@@ -25,6 +25,7 @@ import { useShallow } from "zustand/react/shallow";
 import { UserAvatar } from "@/components/common/user-avatar";
 import { useJoinVoice } from "@/components/voice/use-join-voice";
 import { useVideoEntry, VideoControls, VideoView } from "@/components/voice/video-tile";
+import { VoiceWave } from "@/components/voice/voice-wave";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -178,9 +179,12 @@ function PersonTile({
         <UserAvatar name={name} dicebearSeed={profile?.avatarSeed} size={compact ? "md" : "xl"} className="pointer-events-none" />
       )}
       <div className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center gap-1.5">
-        <span className="min-w-0 truncate rounded-md bg-glitch-bg/80 px-2 py-0.5 text-xs font-medium text-glitch-text">
-          {name}
-          {isSelf ? ` (${t("voice.you")})` : ""}
+        <span className="flex min-w-0 items-center rounded-md bg-glitch-bg/80 px-2 py-0.5 text-xs font-medium text-glitch-text">
+          <span className="truncate">
+            {name}
+            {isSelf ? ` (${t("voice.you")})` : ""}
+          </span>
+          <VoiceWave userId={m.userId} size={compact ? "sm" : "md"} className="data-[active]:ml-1.5" />
         </span>
         <StatusBadges m={m} />
       </div>

@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { tNow } from "@/i18n/now";
 import { BffError, bffFetch } from "@/lib/bff/client";
 import type { ProfileRef } from "@/lib/community/mappers";
+import { attachLevel, detachAllLevels, detachLevel, isMeasured, onSpeakingChange } from "@/lib/voice/audio-levels";
 import { classifyMediaError, isMissingSavedDevice } from "@/lib/voice/media-errors";
 import { loadPrefs, savePrefs, type VoicePrefs } from "@/lib/voice/prefs";
 import { userIdFromIdentity, type VoiceParticipantWire } from "@/lib/voice/roster";
@@ -264,6 +265,7 @@ function micFailed(err: unknown) {
 async function openMic(r: Room): Promise<void> {
   try {
     await r.localParticipant.setMicrophoneEnabled(true, captureOptions());
+    measureSelf(r);
   } catch (err) {
     if (isMissingSavedDevice(err) && store().prefs.inputDeviceId) {
       savePrefPatch({ inputDeviceId: null });
@@ -277,6 +279,13 @@ async function openMic(r: Room): Promise<void> {
     }
     micFailed(err);
   }
+}
+
+/** Re-attach the own level meter (the mic track changes on a device switch). */
+function measureSelf(r: Room) {
+  const uid = store().selfId;
+  const pub = r.localParticipant.getTrackPublication("microphone" as never);
+  if (uid) attachLevel(uid, pub?.track?.mediaStreamTrack);
 }
 
 /** "Try again" after the mic was blocked/busy (the user fixed the browser or closed the other app). */
@@ -346,6 +355,7 @@ async function teardown(): Promise<void> {
     intentional = false;
   }
   audioHost().replaceChildren();
+  detachAllLevels();
 }
 
 function canSpeakFrom(r: Room): boolean {
@@ -365,14 +375,15 @@ function wireRoom(r: Room, mod: typeof import("livekit-client"), target: VoiceTa
     applySubscriptions();
   });
   r.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, p: RemoteParticipant) => {
+    const uid = userIdFromIdentity(p.identity);
+    const src = sourceOf(pub);
     if (track.kind === T.Kind.Audio) {
       const el = track.attach() as HTMLAudioElement;
       el.muted = deafened();
       audioHost().appendChild(el);
+      if (uid && src === "mic") attachLevel(uid, track.mediaStreamTrack);
       return;
     }
-    const uid = userIdFromIdentity(p.identity);
-    const src = sourceOf(pub);
     if (uid && (src === "camera" || src === "screen")) setVideo(uid, src, { userId: uid, source: src, track, local: false });
   });
   r.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, p: RemoteParticipant) => {
@@ -381,6 +392,7 @@ function wireRoom(r: Room, mod: typeof import("livekit-client"), target: VoiceTa
     });
     const uid = userIdFromIdentity(p.identity);
     const src = sourceOf(pub);
+    if (uid && src === "mic") detachLevel(uid);
     if (uid && (src === "camera" || src === "screen") && getVideo(uid, src)?.track === track) setVideo(uid, src, null);
   });
   r.on(RoomEvent.TrackUnpublished, (pub: RemoteTrackPublication, p: RemoteParticipant) => {
@@ -392,6 +404,7 @@ function wireRoom(r: Room, mod: typeof import("livekit-client"), target: VoiceTa
   r.on(RoomEvent.LocalTrackPublished, (pub: LocalTrackPublication) => {
     const uid = store().selfId;
     const src = sourceOf(pub);
+    if (uid && src === "mic") attachLevel(uid, pub.track?.mediaStreamTrack);
     if (!uid || !pub.track || (src !== "camera" && src !== "screen")) return;
     setVideo(uid, src, { userId: uid, source: src, track: pub.track, local: true });
     store().set(src === "camera" ? { cameraOn: true } : { screenOn: true });
@@ -403,13 +416,18 @@ function wireRoom(r: Room, mod: typeof import("livekit-client"), target: VoiceTa
     setVideo(uid, src, null);
     store().set(src === "camera" ? { cameraOn: false } : { screenOn: false });
   });
+  // "Speaking" comes from the local level meters (audio-levels): instant and
+  // in step with the wave bars. The SFU's active speakers are the fallback
+  // for anyone this tab cannot measure.
+  onSpeakingChange((ids) => store().setSpeaking(ids));
   r.on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
     const ids: string[] = [];
     for (const p of speakers) {
       const id = userIdFromIdentity(p.identity);
-      if (id) ids.push(id);
+      if (id && !isMeasured(id)) ids.push(id);
     }
-    store().setSpeaking(ids);
+    const local = Object.keys(store().speaking).filter(isMeasured);
+    store().setSpeaking([...new Set([...local, ...ids])]);
   });
   r.on(RoomEvent.ConnectionQualityChanged, (quality: string, p: Participant) => {
     if (p.identity !== r.localParticipant.identity) return;
@@ -739,6 +757,7 @@ export async function updatePrefs(patch: Partial<VoicePrefs>): Promise<void> {
       patch.noiseSuppression !== undefined || patch.echoCancellation !== undefined || patch.autoGainControl !== undefined;
     if (patch.inputDeviceId !== undefined && next.inputDeviceId && !processing) {
       await r.switchActiveDevice("audioinput", next.inputDeviceId);
+      measureSelf(r);
     } else if (processing || patch.inputDeviceId !== undefined) {
       // Constraints change: republish the mic with the new capture options.
       const pub = r.localParticipant.getTrackPublication("microphone" as never);
