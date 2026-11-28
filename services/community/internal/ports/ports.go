@@ -91,9 +91,11 @@ type CommunityHeader struct {
 	AI AISettings
 	// TopicKeys is settings.topic_keys: the community's topic identity, primary first.
 	TopicKeys []string
-	Version   int64
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	// PrimaryLanguage is the community's main language (ISO 639-1 / "mul"); nil = not set.
+	PrimaryLanguage *string
+	Version         int64
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // AISettings is communities.settings.ai: community-level consent for AI
@@ -382,6 +384,8 @@ type PatchCommunityInput struct {
 	Rules *[]string
 	// AI when non-nil replaces settings.ai and emits community.ai_settings_changed.
 	AI *AISettings
+	// PrimaryLanguage when non-nil sets the main language ("" clears it).
+	PrimaryLanguage *string
 	// TopicKeys when non-nil replaces settings.topic_keys.
 	TopicKeys   *[]string
 	ActorUserID uuid.UUID

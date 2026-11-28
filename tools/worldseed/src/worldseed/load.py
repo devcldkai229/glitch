@@ -10,6 +10,7 @@ never disabled, so a bad row fails that table and nothing of it is written.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -201,6 +202,37 @@ def sync_topics(t: Target, out: Path) -> dict[str, int]:
     ).encode()]))
     n = t.query("select count(*) from community.communities where settings ? 'topic_keys'")[0][0]
     return {"communities_with_topics": int(n), "seed_rows": len(vals)}
+
+
+def sync_languages(t: Target, out: Path) -> dict[str, int]:
+    """Set communities.primary_language from the world plan (GL-ADR-033).
+
+    The world gives each community a language (vi, en, bilingual, ja, ko, zh,
+    th, es); the loader dropped it before the column existed. bilingual maps
+    to "mul". Only rows still NULL are set, so an admin's choice is kept.
+    """
+    from .shards import read_rows as read_world
+
+    mapping = {"bilingual": "mul"}
+    vals = []
+    for c in read_world(out / "world", "communities"):
+        lang = c.get("lang")
+        if not lang:
+            continue
+        code = mapping.get(lang, lang)
+        if not re.fullmatch(r"[a-z]{2,3}", code):
+            continue
+        vals.append(f"('{c['id']}'::uuid, '{code}')")
+    if not vals:
+        return {"updated": 0}
+    t.script(iter([(
+        "BEGIN;" + chr(10) + "CREATE TEMP TABLE ws_lang (id uuid PRIMARY KEY, lang text);" + chr(10)
+        + f"INSERT INTO ws_lang VALUES {','.join(vals)};" + chr(10)
+        + "UPDATE community.communities c SET primary_language = w.lang, version = c.version + 1, updated_at = now() "
+        + "FROM ws_lang w WHERE c.id = w.id AND c.primary_language IS NULL;" + chr(10) + "COMMIT;" + chr(10)
+    ).encode()]))
+    n = t.query("select count(*) from community.communities where primary_language is not null")[0][0]
+    return {"communities_with_language": int(n), "seed_rows": len(vals)}
 
 
 def unload(t: Target, out: Path, log: Callable[[str], None]) -> dict[str, int]:

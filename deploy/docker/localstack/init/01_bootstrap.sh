@@ -20,7 +20,8 @@ REGION="${AWS_DEFAULT_REGION:-ap-southeast-1}"
 ACCOUNT="000000000000"
 TOPIC="glitch-local-domain-events"
 QUEUES=(glitch-local-realtime glitch-local-search glitch-local-moderation glitch-local-notification
-        glitch-local-identity glitch-local-messaging glitch-local-community glitch-local-subscription)
+        glitch-local-identity glitch-local-messaging glitch-local-community glitch-local-subscription
+        glitch-local-community-discovery)
 BUCKETS=(glitch-local-uploads glitch-local-assets)
 aws() { awslocal --region "$REGION" "$@"; }
 
@@ -37,6 +38,8 @@ declare -A FILTERS=(
   [glitch-local-messaging]='{"event_type":["identity.user.deletion_started"]}'
   [glitch-local-community]='{"event_type":["identity.user.deletion_started","entitlement.changed"]}'
   [glitch-local-subscription]='{"event_type":["identity.user.deletion_started"]}'
+  # Home & Discover read models (GL-ADR-033): activity of public communities.
+  [glitch-local-community-discovery]='{"event_type":["message.created","message.deleted","message.author_purged","thread.created","thread.updated","member.joined","member.left"]}'
 )
 
 for q in "${QUEUES[@]}"; do

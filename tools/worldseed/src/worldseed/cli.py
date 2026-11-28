@@ -134,6 +134,18 @@ def cmd_sync_topics(args: argparse.Namespace) -> None:
     _print(sync_topics(_target(args), _out(args)))
 
 
+def cmd_sync_languages(args: argparse.Namespace) -> None:
+    from .load import sync_languages
+
+    _print(sync_languages(_target(args), _out(args)))
+
+
+def cmd_discovery_backfill(args: argparse.Namespace) -> None:
+    from .discovery_backfill import backfill
+
+    _print(backfill(_target(args)))
+
+
 def cmd_unload(args: argparse.Namespace) -> None:
     from .load import unload
 
@@ -207,6 +219,8 @@ def main() -> None:
         ("load", "COPY the materialized rows into a local Postgres container"),
         ("unload", "delete exactly the rows of this profile's manifest"),
         ("sync-topics", "merge settings.topic_keys into loaded seed communities (in place)"),
+        ("sync-languages", "set communities.primary_language from the world plan (in place)"),
+        ("discovery-backfill", "rebuild Home & Discover read models for the last 14 days of seeded history"),
     ):
         lo = sub.add_parser(name, help=hlp)
         lo.add_argument("--profile", required=True)
@@ -233,7 +247,8 @@ def main() -> None:
     st.add_argument("--profile", default="S", help="seed-messages: which loaded profile to add stickers to")
     args = ap.parse_args()
     cmds = {"stickers": cmd_stickers, "accounts": cmd_accounts, "plan": cmd_plan, "sessions": cmd_sessions, "generate": cmd_generate, "materialize": cmd_materialize,
-            "load": cmd_load, "unload": cmd_unload, "sync-topics": cmd_sync_topics}
+            "load": cmd_load, "unload": cmd_unload, "sync-topics": cmd_sync_topics,
+            "sync-languages": cmd_sync_languages, "discovery-backfill": cmd_discovery_backfill}
     cmds[args.cmd](args)
 
 

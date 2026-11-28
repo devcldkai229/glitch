@@ -62,41 +62,11 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		return Result{ETag: etag, NotModified: true}, nil
 	}
 
-	now := time.Now().UTC()
-	overridesByCh := map[uuid.UUID][]role.ChannelOverride{}
-	for _, o := range tree.Overrides {
-		overridesByCh[o.ChannelID] = append(overridesByCh[o.ChannelID], role.ChannelOverride{
-			PrincipalType: o.PrincipalType,
-			PrincipalID:   o.PrincipalID,
-			Allow:         o.Allow,
-			Deny:          o.Deny,
-		})
-	}
-
 	cats := tree.Categories
 	if len(cats) > apperrors.MaxCategoriesPerCommunity {
 		cats = cats[:apperrors.MaxCategoriesPerCommunity]
 	}
-	channels := make([]ports.ChannelRow, 0, len(tree.Channels))
-	for _, ch := range tree.Channels {
-		if len(channels) >= apperrors.MaxChannelsPerCommunity {
-			break
-		}
-		chEval := &role.ChannelEval{
-			ID: ch.ID, CommunityID: in.CommunityID, Visibility: ch.Visibility,
-			State: ch.State, ChannelType: ch.ChannelType, PermissionVersion: ch.PermissionVersion,
-		}
-		_, ok := role.EvaluateEffective(role.EffectiveInput{
-			OwnerUserID: tree.OwnerUserID, UserID: userID, MembershipID: tree.MembershipID,
-			MemberStatus: tree.MemberStatus, BannedUntil: tree.BannedUntil, MutedUntil: tree.MutedUntil,
-			CommunityID: in.CommunityID, CommunityState: tree.CommunityState,
-			Roles: tree.Roles, Channel: chEval, Overrides: overridesByCh[ch.ID], Now: now,
-		})
-		if !ok {
-			continue
-		}
-		channels = append(channels, ch)
-	}
+	channels := VisibleChannels(tree, in.CommunityID, userID, time.Now().UTC())
 	return Result{Categories: cats, Channels: channels, ETag: etag}, nil
 }
 
@@ -109,4 +79,38 @@ func mapResolveErr(err error) error {
 	default:
 		return err
 	}
+}
+
+// VisibleChannels filters a member's channel tree to what the user may view
+// (shared by #33 and the home index).
+func VisibleChannels(tree ports.ChannelTreeData, communityID, userID uuid.UUID, now time.Time) []ports.ChannelRow {
+	overridesByCh := map[uuid.UUID][]role.ChannelOverride{}
+	for _, o := range tree.Overrides {
+		overridesByCh[o.ChannelID] = append(overridesByCh[o.ChannelID], role.ChannelOverride{
+			PrincipalType: o.PrincipalType,
+			PrincipalID:   o.PrincipalID,
+			Allow:         o.Allow,
+			Deny:          o.Deny,
+		})
+	}
+	channels := make([]ports.ChannelRow, 0, len(tree.Channels))
+	for _, ch := range tree.Channels {
+		if len(channels) >= apperrors.MaxChannelsPerCommunity {
+			break
+		}
+		chEval := &role.ChannelEval{
+			ID: ch.ID, CommunityID: communityID, Visibility: ch.Visibility,
+			State: ch.State, ChannelType: ch.ChannelType, PermissionVersion: ch.PermissionVersion,
+		}
+		_, ok := role.EvaluateEffective(role.EffectiveInput{
+			OwnerUserID: tree.OwnerUserID, UserID: userID, MembershipID: tree.MembershipID,
+			MemberStatus: tree.MemberStatus, BannedUntil: tree.BannedUntil, MutedUntil: tree.MutedUntil,
+			CommunityID: communityID, CommunityState: tree.CommunityState,
+			Roles: tree.Roles, Channel: chEval, Overrides: overridesByCh[ch.ID], Now: now,
+		})
+		if ok {
+			channels = append(channels, ch)
+		}
+	}
+	return channels
 }

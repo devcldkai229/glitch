@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/devcldkai229/glitch/services/community/internal/application/discovery"
 	"log"
 	"net/http"
 	"os"
@@ -183,7 +184,18 @@ func main() {
 	}()
 	defer grpcSrv.GracefulStop()
 
+	// Home & Discover (GL-ADR-033): reads over the discovery read models.
+	discoveryQuery := &discovery.Query{
+		Repo: postgres.NewDiscoveryRepo(db), Community: readRepo, Users: users,
+		Guest: &discovery.GuestCatalog{Repo: repo, TTL: time.Minute},
+	}
+	var assets httpapi.AssetReader
+	if store != nil {
+		assets = store
+	}
 	mux := httpapi.NewMux(httpapi.Deps{
+		Discovery:                   discoveryQuery,
+		Assets:                      assets,
 		Verifier:                    verifier,
 		InternalKey:                 cfg.InternalAPIKey,
 		InternalAuthz:               authzCheck,

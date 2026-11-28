@@ -2,6 +2,7 @@ package community
 
 import (
 	"errors"
+	"sort"
 	"strings"
 )
 
@@ -35,6 +36,16 @@ func init() {
 	} {
 		topicCatalog[k] = struct{}{}
 	}
+}
+
+// TopicKeys lists the catalog keys (sorted).
+func TopicKeys() []string {
+	out := make([]string, 0, len(topicCatalog))
+	for k := range topicCatalog {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // TopicCatalogSize is exposed for tests that check parity with other catalogs.

@@ -37,6 +37,8 @@ type Input struct {
 	AI *ports.AISettings
 	// TopicKeys replaces settings.topic_keys (catalog keys, at most 3).
 	TopicKeys *[]string
+	// PrimaryLanguage sets the main language ("" clears).
+	PrimaryLanguage *string
 }
 
 // Handler patches community fields with MANAGE_COMMUNITY / owner authz.
@@ -89,6 +91,9 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.CommunityHeader, 
 		}
 	}
 
+	if in.PrimaryLanguage != nil && !community.ValidLanguage(*in.PrimaryLanguage) {
+		return ports.CommunityHeader{}, apperrors.ErrInvalidInput
+	}
 	if in.TopicKeys != nil {
 		topics, err := community.NormalizeTopicKeys(*in.TopicKeys)
 		if err != nil {
@@ -123,6 +128,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.CommunityHeader, 
 		Rules:           in.Rules,
 		AI:              in.AI,
 		TopicKeys:       in.TopicKeys,
+		PrimaryLanguage: in.PrimaryLanguage,
 		ActorUserID:     userID,
 		AuditID:         uuid.Must(uuid.NewV7()),
 		OutboxID:        uuid.Must(uuid.NewV7()),

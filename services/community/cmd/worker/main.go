@@ -1,6 +1,8 @@
-// Command worker consumes Community's SQS queue (glitch-local-community):
-// the account erasure saga step (identity.user.deletion_started) and plan
-// member limits (entitlement.changed).
+// Command worker consumes Community's SQS queues:
+//   - glitch-local-community: the account erasure saga step
+//     (identity.user.deletion_started) and plan member limits (entitlement.changed);
+//   - glitch-local-community-discovery: message/thread/member events folded
+//     into the Home & Discover read models (GL-ADR-033), plus the scorer.
 package main
 
 import (
@@ -15,6 +17,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/inbound/sqsconsumer"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/subscriptionclient"
+	"github.com/devcldkai229/glitch/services/community/internal/application/discovery"
 	"github.com/devcldkai229/glitch/services/community/internal/application/erasure"
 	"github.com/devcldkai229/glitch/services/community/internal/application/planlimits"
 )
@@ -62,6 +65,30 @@ func main() {
 		}
 		return nil
 	}
+	// Discovery: its own queue (never delays the erasure saga) and the scorer.
+	if os.Getenv("DISCOVERY_DISABLED") != "1" {
+		dq := os.Getenv("SQS_DISCOVERY_QUEUE_URL")
+		if dq == "" {
+			dq = strings.TrimRight(q, "/") + "-discovery"
+		}
+		dc, err := sqsconsumer.New(sqsconsumer.Config{
+			Endpoint: os.Getenv("SQS_ENDPOINT"), Region: os.Getenv("SQS_REGION"), QueueURL: dq,
+			AccessKeyID: os.Getenv("SQS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("SQS_SECRET_ACCESS_KEY"),
+		})
+		if err != nil {
+			log.Fatalf("discovery sqs: %v", err)
+		}
+		drepo := postgres.NewDiscoveryRepo(db)
+		ingest := &discovery.Consumer{Repo: drepo, Guest: &discovery.GuestCatalog{Repo: repo, TTL: 5 * time.Minute}}
+		go func() {
+			log.Printf("community worker: consuming %s", dq)
+			if err := dc.Run(ctx, ingest.HandleMessage, 2*time.Minute); err != nil && ctx.Err() == nil {
+				log.Printf("discovery consumer stopped: %v", err)
+			}
+		}()
+		go (&discovery.Scorer{Repo: drepo}).Run(ctx)
+	}
+
 	log.Printf("community worker: consuming %s", q)
 	if err := c.Run(ctx, handle, 2*time.Minute); err != nil && ctx.Err() == nil {
 		log.Fatalf("worker: %v", err)

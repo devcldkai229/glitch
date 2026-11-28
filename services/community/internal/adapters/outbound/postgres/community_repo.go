@@ -213,7 +213,7 @@ func (r *CommunityRepo) ListSidebar(ctx context.Context, userID uuid.UUID) ([]po
 const communityHeaderSelect = `
 		SELECT id, owner_user_id, slug, name, description, icon_object_key, banner_object_key,
 		       visibility, join_policy, member_count, member_limit, state, policy_version,
-		       rules_version, settings, version, created_at, updated_at
+		       rules_version, settings, version, created_at, updated_at, primary_language
 		FROM community.communities`
 
 // GetHeaderByID loads a community by PK.
@@ -234,7 +234,7 @@ func (r *CommunityRepo) scanHeader(ctx context.Context, sql string, arg any) (po
 	err := r.pool.QueryRow(ctx, sql, arg).Scan(
 		&h.ID, &h.OwnerUserID, &h.Slug, &h.Name, &h.Description, &h.IconObjectKey, &h.BannerObjectKey,
 		&h.Visibility, &h.JoinPolicy, &h.MemberCount, &h.MemberLimit, &h.State, &h.PolicyVersion,
-		&h.RulesVersion, &settings, &h.Version, &h.CreatedAt, &h.UpdatedAt,
+		&h.RulesVersion, &settings, &h.Version, &h.CreatedAt, &h.UpdatedAt, &h.PrimaryLanguage,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.CommunityHeader{}, ErrNotFound
@@ -321,7 +321,7 @@ func scanHeaderRow(br pgx.BatchResults) (ports.CommunityHeader, error) {
 	err := br.QueryRow().Scan(
 		&h.ID, &h.OwnerUserID, &h.Slug, &h.Name, &h.Description, &h.IconObjectKey, &h.BannerObjectKey,
 		&h.Visibility, &h.JoinPolicy, &h.MemberCount, &h.MemberLimit, &h.State, &h.PolicyVersion,
-		&h.RulesVersion, &settings, &h.Version, &h.CreatedAt, &h.UpdatedAt,
+		&h.RulesVersion, &settings, &h.Version, &h.CreatedAt, &h.UpdatedAt, &h.PrimaryLanguage,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.CommunityHeader{}, ErrNotFound
@@ -591,6 +591,13 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 		if in.BannerObjectKey != nil {
 			updates["banner_object_key"] = *in.BannerObjectKey
 		}
+		if in.PrimaryLanguage != nil {
+			if *in.PrimaryLanguage == "" {
+				updates["primary_language"] = nil
+			} else {
+				updates["primary_language"] = *in.PrimaryLanguage
+			}
+		}
 		if in.Rules != nil || in.AI != nil || in.TopicKeys != nil {
 			var cur struct {
 				Settings []byte `gorm:"column:settings"`
@@ -642,6 +649,7 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			Description     *string
 			IconObjectKey   *string
 			BannerObjectKey *string
+			PrimaryLanguage *string `gorm:"column:primary_language"`
 			Visibility      string
 			JoinPolicy      string
 			MemberCount     int
@@ -655,7 +663,7 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			UpdatedAt       time.Time
 		}
 		if err := tx.Table("community.communities").
-			Select("id, owner_user_id, slug, name, description, icon_object_key, banner_object_key, visibility, join_policy, member_count, member_limit, state, policy_version, rules_version, settings, version, created_at, updated_at").
+			Select("id, owner_user_id, slug, name, description, icon_object_key, banner_object_key, visibility, join_policy, member_count, member_limit, state, policy_version, rules_version, settings, version, created_at, updated_at, primary_language").
 			Where("id = ?", in.ID).
 			Take(&row).Error; err != nil {
 			return err
@@ -716,8 +724,8 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			Visibility: row.Visibility, JoinPolicy: row.JoinPolicy, MemberCount: row.MemberCount,
 			MemberLimit: row.MemberLimit, State: row.State, PolicyVersion: row.PolicyVersion,
 			Rules: rules, RulesVersion: row.RulesVersion, AI: aiFromSettings(row.Settings),
-			TopicKeys: topicsFromSettings(row.Settings),
-			Version:   row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+			TopicKeys: topicsFromSettings(row.Settings), PrimaryLanguage: row.PrimaryLanguage,
+			Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		}
 		return nil
 	})

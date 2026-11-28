@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"github.com/devcldkai229/glitch/services/community/internal/application/discovery"
 	"net/http"
 
 	"github.com/devcldkai229/glitch/services/community/internal/application/acceptownershiptransfer"
@@ -71,6 +72,9 @@ import (
 
 // Deps wires Community HTTP handlers.
 type Deps struct {
+	// Discovery is Home & Discover (GL-ADR-033); Assets streams community images.
+	Discovery                   *discovery.Query
+	Assets                      AssetReader
 	Verifier                    auth.Verifier
 	InternalKey                 string
 	InternalAuthz               *internalauthz.Handler
@@ -219,6 +223,7 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("PATCH /v1/communities/{id}", authMW(http.HandlerFunc(handlePatchCommunity(deps.Patch))))
 	mux.Handle("POST /v1/communities/{id}/assets/upload-url", authMW(http.HandlerFunc(handleUploadURL(deps.UploadURL))))
 	mux.Handle("GET /v1/me/communities", authMW(http.HandlerFunc(handleMyCommunities(deps.MyCommunities))))
+	registerDiscovery(mux, deps, authMW, optAuthMW, internalMW)
 	return mux
 }
 
