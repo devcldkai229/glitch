@@ -106,7 +106,9 @@ func (s *Store) AssetPublished(ctx context.Context, id uuid.UUID) (bool, error) 
 	var ok bool
 	err := s.Pool.QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM cosmetics.item_revisions r JOIN cosmetics.items i ON i.id = r.item_id
-		               WHERE r.render_spec ->> 'asset' = $1 AND i.status IN ('PUBLISHED', 'RETIRED'))`, "asset/"+id.String()).Scan(&ok)
+		               WHERE (r.render_spec ->> 'asset' = $1
+		                      OR r.render_spec -> 'scene' @> jsonb_build_array(jsonb_build_object('asset', $1::text)))
+		                 AND i.status IN ('PUBLISHED', 'RETIRED'))`, "asset/"+id.String()).Scan(&ok)
 	return ok, err
 }
 
@@ -221,17 +223,20 @@ func collectionID(ctx context.Context, tx pgx.Tx, slug string) (uuid.UUID, error
 	return id, err
 }
 
-// checkAsset refuses a render spec that names an uploaded asset that is not READY.
+// checkAsset refuses a render spec that draws an uploaded asset (main sprite
+// or scene sprite) that is not READY.
 func checkAsset(ctx context.Context, tx pgx.Tx, spec domain.RenderSpec) error {
-	id := spec.UploadedAssetID()
-	if id == "" {
+	ids := spec.UploadedAssetIDs()
+	if len(ids) == 0 {
 		return nil
 	}
-	var ok bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cosmetics.assets WHERE id = $1::uuid AND state = 'READY')`, id).Scan(&ok); err != nil {
+	var missing int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FROM unnest($1::uuid[]) a(id)
+		WHERE NOT EXISTS (SELECT 1 FROM cosmetics.assets x WHERE x.id = a.id AND x.state = 'READY')`, ids).Scan(&missing); err != nil {
 		return err
 	}
-	if !ok {
+	if missing > 0 {
 		return fmt.Errorf("%w: asset is not in the library", ports.ErrInvalid)
 	}
 	return nil
@@ -534,7 +539,7 @@ func (s *Store) Publish(ctx context.Context, actor uuid.UUID, collection string,
 		}
 		// Items to publish: the collection's own items and every item its packs use.
 		rows, err := tx.Query(ctx, `
-			SELECT i.id, r.render_spec ->> 'asset'
+			SELECT i.id, r.render_spec
 			FROM cosmetics.items i JOIN cosmetics.item_revisions r ON r.item_id = i.id AND r.revision = i.current_revision
 			WHERE i.status = 'DRAFT' AND (i.collection_id = $1 OR i.id IN (
 			    SELECT ds.item_id FROM cosmetics.decorated_set_slots ds JOIN cosmetics.decorated_sets d ON d.id = ds.set_id
@@ -547,15 +552,15 @@ func (s *Store) Publish(ctx context.Context, actor uuid.UUID, collection string,
 		var assets []string
 		for rows.Next() {
 			var id uuid.UUID
-			var asset string
-			if err := rows.Scan(&id, &asset); err != nil {
+			var raw []byte
+			if err := rows.Scan(&id, &raw); err != nil {
 				rows.Close()
 				return err
 			}
 			ids = append(ids, id) // IN (...) yields each item once
-			if strings.HasPrefix(asset, "asset/") {
-				assets = append(assets, strings.TrimPrefix(asset, "asset/"))
-			}
+			var spec domain.RenderSpec
+			_ = json.Unmarshal(raw, &spec)
+			assets = append(assets, spec.UploadedAssetIDs()...) // main and scene sprites
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {

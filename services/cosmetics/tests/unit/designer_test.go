@@ -23,10 +23,10 @@ func TestRenderSpecDesignerFields(t *testing.T) {
 	if err := ok.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if ok.UploadedAssetID() != "01a2b3c4-0000-7000-8000-000000000001" {
+	if ids := ok.UploadedAssetIDs(); len(ids) != 1 || ids[0] != "01a2b3c4-0000-7000-8000-000000000001" {
 		t.Fatal("asset id")
 	}
-	far := [2]float64{0.6, 0}
+	far := [2]float64{1.6, 0}
 	for _, s := range []domain.RenderSpec{
 		{Asset: "asset/not-a-uuid"},
 		{Asset: "asset/01A2B3C4-0000-7000-8000-000000000001"},
@@ -282,5 +282,51 @@ func TestPremiumEntranceRules(t *testing.T) {
 	}
 	if (domain.RenderSpec{Asset: "pvfx/a/b", Shake: "earthquake"}).Validate() == nil {
 		t.Fatal("unknown shake accepted")
+	}
+}
+
+func TestSceneLayers(t *testing.T) {
+	t.Parallel()
+	good := domain.RenderSpec{Scene: []domain.SceneLayer{
+		{Type: "glow", X: 0.5, Y: 0.2, W: 0.8, Colors: []string{"#fde68a"}, Blend: "screen", Anim: "pulse", Opacity: 0.7},
+		{Type: "vignette", X: 0.5, Y: 0.5, Softness: 0.6, Colors: []string{"#000000"}},
+		{Type: "sprite", Asset: "asset/01a2b3c4-0000-7000-8000-000000000001", X: -0.3, Y: 1.4, Scale: 2, Z: "back",
+			Motion: &domain.Motion{From: [2]float64{-0.3, 1.4}, To: [2]float64{1.2, -0.2}, DurationMS: 4000, Easing: "ease-in-out", Repeat: "pingpong"}},
+		{Type: "sparkles", X: 0.5, Y: 0.5, W: 1, H: 1, Count: 40, Anim: "twinkle"},
+	}}
+	if err := good.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if keys := good.AssetKeys(); len(keys) != 1 || len(good.UploadedAssetIDs()) != 1 {
+		t.Fatalf("asset keys %v", keys)
+	}
+	off := [2]float64{1.2, -1.4}
+	if err := (domain.RenderSpec{Asset: "pvfx/a/b", Offset: &off}).Validate(); err != nil {
+		t.Fatalf("offset up to ±1.5: %v", err)
+	}
+	bad := []domain.SceneLayer{
+		{Type: "iframe", X: 0.5, Y: 0.5},
+		{Type: "glow", Asset: "pvfx/a/b", X: 0.5, Y: 0.5},
+		{Type: "sprite", Asset: "https://evil/x.png", X: 0.5, Y: 0.5},
+		{Type: "glow", X: 3, Y: 0.5},
+		{Type: "glow", X: 0.5, Y: 0.5, Blend: "difference;background:url(x)"},
+		{Type: "glow", X: 0.5, Y: 0.5, Colors: []string{"red"}},
+		{Type: "sparkles", X: 0.5, Y: 0.5, Count: 500},
+		{Type: "glow", X: 0.5, Y: 0.5, Motion: &domain.Motion{To: [2]float64{0.5, 0.5}, DurationMS: 50}},
+	}
+	for i, l := range bad {
+		if (domain.RenderSpec{Scene: []domain.SceneLayer{l}}).Validate() == nil {
+			t.Fatalf("bad layer %d accepted", i)
+		}
+	}
+	if (domain.RenderSpec{}).Validate() == nil {
+		t.Fatal("empty spec accepted")
+	}
+	many := make([]domain.SceneLayer, domain.MaxSceneLayers+1)
+	for i := range many {
+		many[i] = domain.SceneLayer{Type: "glow", X: 0.5, Y: 0.5}
+	}
+	if (domain.RenderSpec{Scene: many}).Validate() == nil {
+		t.Fatal("too many layers accepted")
 	}
 }

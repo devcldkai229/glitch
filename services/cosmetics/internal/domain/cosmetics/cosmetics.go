@@ -78,6 +78,8 @@ type RenderSpec struct {
 	// intro. Only LEGENDARY community-entrance items may carry them.
 	Shake     string `json:"shake,omitempty"`
 	Cinematic bool   `json:"cinematic,omitempty"`
+	// Scene (GL-ADR-037): extra layers composed on the same surface.
+	Scene []SceneLayer `json:"scene,omitempty"`
 }
 
 // Shakes a premium entrance may request (viewers can turn shaking off).
@@ -104,21 +106,25 @@ func ValidatePremium(slot, rarity string, s RenderSpec) error {
 // Anchors a render spec may name.
 var Anchors = map[string]bool{"center": true, "top": true, "bottom": true, "left": true, "right": true}
 
-// UploadedAssetID returns the asset id of an asset/<uuid> key ("" for bundled sheets).
-func (s RenderSpec) UploadedAssetID() string {
-	if len(s.Asset) > 6 && s.Asset[:6] == "asset/" {
-		return s.Asset[6:]
-	}
-	return ""
-}
-
 // ErrInvalidSpec: a render spec outside the whitelist.
 var ErrInvalidSpec = errors.New("cosmetics: invalid render spec")
 
 // Validate checks a render spec against the whitelist.
 func (s RenderSpec) Validate() error {
-	if !assetKey.MatchString(s.Asset) {
+	// A spec draws a main sprite, a scene, or both.
+	if s.Asset == "" && len(s.Scene) == 0 {
+		return fmt.Errorf("%w: nothing to draw", ErrInvalidSpec)
+	}
+	if s.Asset != "" && !assetKey.MatchString(s.Asset) {
 		return fmt.Errorf("%w: asset %q", ErrInvalidSpec, s.Asset)
+	}
+	if len(s.Scene) > MaxSceneLayers {
+		return fmt.Errorf("%w: at most %d scene layers", ErrInvalidSpec, MaxSceneLayers)
+	}
+	for i, l := range s.Scene {
+		if err := l.Validate(i); err != nil {
+			return err
+		}
 	}
 	if len(s.Colors) > 2 {
 		return fmt.Errorf("%w: at most 2 colors", ErrInvalidSpec)
@@ -142,7 +148,7 @@ func (s RenderSpec) Validate() error {
 	}
 	if s.Offset != nil {
 		for _, v := range s.Offset {
-			if v < -0.5 || v > 0.5 || v != v {
+			if !within(v, -MaxOffset, MaxOffset) {
 				return fmt.Errorf("%w: offset", ErrInvalidSpec)
 			}
 		}

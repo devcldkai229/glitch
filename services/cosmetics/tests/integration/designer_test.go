@@ -55,8 +55,18 @@ func TestDesignerStudioFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A second upload used only inside a scene layer (GL-ADR-037).
+	in2 := in
+	in2.ContentHash, in2.ObjectKey, in2.Name = []byte{9, 9}, "cosmetics/assets/02.png", "Ember mote"
+	b, _, err := store.CreateAsset(ctx, in2)
+	if err != nil {
+		t.Fatal(err)
+	}
 	plate, err := store.SaveItem(ctx, d, ports.ItemInput{Slot: "nameplate.base", Collection: col.Slug, Rarity: "RARE", NameEN: "Ember plate", NameVI: "Bảng than",
-		Render: domain.RenderSpec{Asset: "pvfx/fire/campfire"}})
+		Render: domain.RenderSpec{Scene: []domain.SceneLayer{
+			{Type: "gradient", X: 0.5, Y: 0.5, Colors: []string{"#f97316", "#7c2d12"}, Angle: 90},
+			{Type: "sprite", Asset: "asset/" + b.ID.String(), X: 0.8, Y: 0.5, Scale: 1},
+		}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +113,9 @@ func TestDesignerStudioFlow(t *testing.T) {
 	}
 	if pub, _ := store.AssetPublished(ctx, a.ID); !pub {
 		t.Fatal("asset of a published item must be visible")
+	}
+	if pub, _ := store.AssetPublished(ctx, b.ID); !pub {
+		t.Fatal("an asset used only in a published scene layer must be visible")
 	}
 
 	cat, err := store.Catalog(ctx)
