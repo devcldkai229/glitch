@@ -388,7 +388,36 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
     - từ lúc bấm đến khi kết nối RTC ~2,0 s, trong đó ~1,1 s là ICE/DTLS.
   - Next `Permissions-Policy` đổi `microphone=()` thành `microphone=(self)`; nếu không đổi thì trình duyệt chặn micro.
   - Giới hạn người bị cache 5s ở Media: khi gặp ROOM_FULL thì đọc lại giới hạn một lần. Trần ở SFU luôn là 25, Media mới là nơi đếm chỗ.
-- **Revisit trigger:** camera/chia sẻ màn hình (Phase 2), gọi trong DM, nhiều vùng/nhiều node LiveKit, hoặc cần thu hồi quyền tức thì.
+- **Phase 2 — camera và chia sẻ màn hình (2026-11-28, owner chốt):**
+  - Hai quyền riêng: bit 30 `STREAM` = camera/phát trực tiếp, bit 31 `SHARE_SCREEN` = chia sẻ màn hình (kèm âm thanh). Mặc định mọi thành viên có cả hai (Community 00011 OR vào role mặc định); admin tắt được theo role hoặc theo kênh.
+  - **Publish slot** (Media 00002 `media_publish_slots`, PK `(participant_id, source)`) là quyền gửi một nguồn video trong phòng:
+    - `POST /v1/voice/publish|unpublish {source}`;
+    - trần mỗi phòng 8 camera / 2 màn hình (`MEDIA_MAX_CAMERA`/`MEDIA_MAX_SCREEN`), đếm dưới khoá session;
+    - sau đó Media cập nhật `canPublishSources` ở LiveKit, nên SFU từ chối mọi nguồn chưa được cấp (không chỉ chặn ở UI);
+    - token join vẫn chỉ có micro.
+  - Slot được giải phóng khi: người dùng dừng, webhook `track_unpublished` (nút "Stop sharing" của OS), kiểm duyệt viên `stop-camera`/`stop-screen` (cần `MUTE_MEMBERS`, có audit), rời phòng/bị thu hồi (xoá trong cùng transaction), hoặc reconciler thấy slot quá 30s mà không có track.
+  - Web:
+    - client tự quản lý subscription (`autoSubscribe:false`): micro và camera của mọi người, còn màn hình chỉ khi bấm **Xem**, nên không tải và không phát tiếng stream chưa xem;
+    - chế độ focus, fullscreen, PiP, nhãn chất lượng thực nhận;
+    - cửa sổ nổi trong app khi rời trang kênh;
+    - camera 720p simulcast (180/360/720), màn hình 1080p15 (chữ) hoặc 720p30 (chuyển động).
+  - Gia cố voice:
+    - join không còn kẹt trạng thái (`try/finally`); tự thử lại một lần khi 502/503/504 (cùng idempotency key); timeout kết nối 15s kèm lỗi `RTC_UNREACHABLE` và nút Thử lại;
+    - loa đã lưu mà không còn thì quay về mặc định;
+    - phân loại lỗi micro/camera (`denied`/`busy`/`none`/`insecure`) kèm "Thử lại micro";
+    - sau khi bỏ server-deafen thì subscribe lại;
+    - tab Chẩn đoán (secure context, quyền, kiểu ICE, RTT, mất gói, bitrate).
+  - Môi trường: Redis cache cluster mất kết nối khi Docker đổi IP container; `pnpm infra:redis-heal` (`CLUSTER MEET`, idempotent) sửa lại. Join API giảm từ ~500 ms xuống ~110 ms sau khi sửa.
+  - Kiểm chứng:
+    - Media integration: 12 người tranh 8 slot camera → đúng 8; cap màn hình 2; idempotent; 403; webhook; moderation + audit; reconciler; leave xoá slot.
+    - E2E Playwright hai tài khoản, fake media, 33/33 (hai lần liên tiếp):
+      - âm thanh có tín hiệu thật (RMS); deafen → 0 byte, undeafen → nghe lại;
+      - camera hiển thị (`videoWidth>0`);
+      - màn hình: chưa Xem thì chỉ 1 track video, Xem thì 2 track (~180 KB/2,5s);
+      - mini-player trên trang khác; stop-camera; LIVE biến mất khi dừng chia sẻ.
+    - Thiết bị thật trên hai máy: chưa chạy.
+  - Giới hạn: mic/camera trên IP LAN qua HTTP bị trình duyệt chặn (chỉ localhost/HTTPS); dựng HTTPS cho LAN chưa làm. Bắt tay ICE local qua cổng Docker trên Windows mất ~2–3s.
+- **Revisit trigger:** gọi trong DM, reaction/VFX trên video, nhiều vùng/nhiều node LiveKit, chất lượng video theo gói Subscription, hoặc cần thu hồi quyền tức thì.
 
 ## 4. Cách thêm/sửa ADR
 
