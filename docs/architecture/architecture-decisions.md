@@ -417,6 +417,11 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
       - mini-player trên trang khác; stop-camera; LIVE biến mất khi dừng chia sẻ.
     - Thiết bị thật trên hai máy: chưa chạy.
   - Giới hạn: mic/camera trên IP LAN qua HTTP bị trình duyệt chặn (chỉ localhost/HTTPS); dựng HTTPS cho LAN chưa làm. Bắt tay ICE local qua cổng Docker trên Windows mất ~2–3s.
+- **Bổ sung 2026-11-28 (theo phản hồi owner):**
+  - Sóng âm và vòng sóng lan tỏa quanh avatar người đang nói (WebAudio analyser trên trình duyệt, một vòng rAF ~30 fps, ghi thẳng vào DOM); icon loa của kênh chuyển xanh khi có người nói. Âm báo chỉ còn khi chính mình vào hoặc rời phòng.
+  - Bộ đếm thời gian cuộc gọi: Media 00004 `media_sessions.active_since`, đặt khi mở phòng và khi có người vào một phòng đang trống; đi kèm mỗi participant và sự kiện (`room_active_since`).
+  - F5 khi đang gọi: tab tự vào lại phòng (`sessionStorage`, trong 30s), không vào lại sau khi đã chủ động ngắt hoặc bị ngắt. Lần bấm hoặc gõ phím đầu tiên mở khoá âm thanh mà trình duyệt chặn sau khi tải lại.
+  - Kiểm tra micro (thanh mức âm, nghe lại giọng mình) và sóng của chính mình trên thanh cuộc gọi. Sidebar community kéo giãn được 200–440 px và được nhớ.
 - **Revisit trigger:** gọi trong DM, reaction/VFX trên video, nhiều vùng/nhiều node LiveKit, chất lượng video theo gói Subscription, hoặc cần thu hồi quyền tức thì.
 
 ## 4. Cách thêm/sửa ADR

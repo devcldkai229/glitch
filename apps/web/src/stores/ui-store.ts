@@ -28,12 +28,41 @@ export function saveRailWidth(px: number): void {
   }
 }
 
+/** Community sidebar (channel list) width (px). */
+export const SIDEBAR_MIN = 200;
+export const SIDEBAR_MAX = 440;
+export const SIDEBAR_DEFAULT = 260;
+const SIDEBAR_KEY = "glitch.communitySidebarWidth";
+
+export function clampSidebar(px: number): number {
+  return Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, px)));
+}
+
+export function readSidebarWidth(): number | null {
+  try {
+    const v = Number(window.localStorage.getItem(SIDEBAR_KEY));
+    return Number.isFinite(v) && v > 0 ? clampSidebar(v) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSidebarWidth(px: number): void {
+  try {
+    window.localStorage.setItem(SIDEBAR_KEY, String(clampSidebar(px)));
+  } catch {
+    /* not remembered */
+  }
+}
+
 type UiState = {
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
   toggleSidebar: () => void;
   railWidth: number;
   setRailWidth: (px: number) => void;
+  sidebarWidth: number;
+  setSidebarWidth: (px: number) => void;
 };
 
 export const useUiStore = create<UiState>((set) => ({
@@ -43,6 +72,8 @@ export const useUiStore = create<UiState>((set) => ({
   // Server and first client render use the default; the stored width is applied after mount.
   railWidth: RAIL_MIN,
   setRailWidth: (px) => set({ railWidth: clampRail(px) }),
+  sidebarWidth: SIDEBAR_DEFAULT,
+  setSidebarWidth: (px) => set({ sidebarWidth: clampSidebar(px) }),
 }));
 
 export const useRailExpanded = () => useUiStore((s) => s.railWidth >= RAIL_EXPAND_AT);

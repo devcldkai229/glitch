@@ -25,6 +25,8 @@ import { useShallow } from "zustand/react/shallow";
 import { UserAvatar } from "@/components/common/user-avatar";
 import { useJoinVoice } from "@/components/voice/use-join-voice";
 import { useVideoEntry, VideoControls, VideoView } from "@/components/voice/video-tile";
+import { SpeakingRipple } from "@/components/voice/speaking-ripple";
+import { VoiceTimer } from "@/components/voice/voice-timer";
 import { VoiceWave } from "@/components/voice/voice-wave";
 import { Button } from "@/components/ui/button";
 import {
@@ -176,7 +178,9 @@ function PersonTile({
       {camera ? (
         <VideoView entry={camera} fit={focused ? "contain" : "cover"} onVideo={setVideo} className="pointer-events-none absolute inset-0" />
       ) : (
-        <UserAvatar name={name} dicebearSeed={profile?.avatarSeed} size={compact ? "md" : "xl"} className="pointer-events-none" />
+        <SpeakingRipple userId={m.userId} className="pointer-events-none">
+          <UserAvatar name={name} dicebearSeed={profile?.avatarSeed} size={compact ? "md" : "xl"} />
+        </SpeakingRipple>
       )}
       <div className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center gap-1.5">
         <span className="flex min-w-0 items-center rounded-md bg-glitch-bg/80 px-2 py-0.5 text-xs font-medium text-glitch-text">
@@ -410,6 +414,7 @@ export function VoiceStage({
         <p className="flex items-center gap-1.5 text-xs text-glitch-muted">
           <Users className="size-3.5" aria-hidden />
           {t("voice.capacity", { count: members.length, limit })}
+          <VoiceTimer channelId={channel.id} className="ml-2" />
         </p>
         <div className="flex items-center gap-1">
           {focusTile ? (

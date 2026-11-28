@@ -18,6 +18,8 @@ import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useT } from "@/i18n/provider";
 import { useJoinVoice } from "@/components/voice/use-join-voice";
 import { VoiceRoomMembers } from "@/components/voice/voice-room-members";
+import { VoiceTimer } from "@/components/voice/voice-timer";
+import { useRoomSpeaking } from "@/components/voice/speaking-ripple";
 import { useVoiceRosters } from "@/hooks/use-voice-rosters";
 import { useVoiceStore } from "@/stores/voice-store";
 
@@ -32,9 +34,20 @@ function TypeIcon({ channel }: { channel: ChannelNode }) {
     return <Radio className="size-3.5 shrink-0" aria-hidden />;
   }
   if (channel.channelType === "VOICE") {
-    return <Volume2 className="size-4 shrink-0" aria-hidden />;
+    return <VoiceChannelIcon channelId={channel.id} />;
   }
   return <Hash className="size-3.5 shrink-0" aria-hidden />;
+}
+
+/** Speaker icon: green and gently pulsing while someone in the room talks. */
+function VoiceChannelIcon({ channelId }: { channelId: string }) {
+  const talking = useRoomSpeaking(channelId);
+  return (
+    <Volume2
+      className={cn("size-4 shrink-0 transition-colors", talking && "voice-icon-pulse text-glitch-success")}
+      aria-hidden
+    />
+  );
 }
 
 export function ChannelTree({ community }: { community: CommunityWorld }) {
@@ -139,6 +152,7 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
                       <span className={cn("min-w-0 flex-1 truncate", inRoom && "text-glitch-success")}>
                         {channel.name}
                       </span>
+                      {isVoice ? <VoiceTimer channelId={channel.id} /> : null}
                       {isVoice && channel.userLimit && voiceCount > 0 ? (
                         <span className="shrink-0 rounded-md bg-glitch-surface-2 px-1.5 py-px text-[11px] tabular-nums text-glitch-muted">
                           {String(voiceCount).padStart(2, "0")}/{String(channel.userLimit).padStart(2, "0")}

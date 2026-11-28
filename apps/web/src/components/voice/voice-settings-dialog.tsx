@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { MicTest } from "@/components/voice/mic-test";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n/provider";
@@ -209,6 +210,7 @@ export function VoiceSettingsDialog() {
           </div>
 
           <div className="space-y-4">
+            <MicTest />
             <ToggleRow
               id="voice-ns"
               label={t("voice.settings.noiseSuppression")}

@@ -43,6 +43,14 @@ function audioContext(): AudioContext | null {
   return ctx;
 }
 
+/**
+ * Resume the meters' AudioContext. Browsers keep it suspended until a user
+ * gesture (e.g. right after an F5 auto-rejoin): call from a click / key handler.
+ */
+export function resumeLevels(): void {
+  if (ctx && ctx.state === "suspended") void ctx.resume().catch(() => undefined);
+}
+
 /** Called with the full speaking set whenever it changes. */
 export function onSpeakingChange(fn: ((ids: string[]) => void) | null): void {
   speakingListener = fn;

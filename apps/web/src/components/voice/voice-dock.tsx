@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 
 import { VoiceSettingsDialog } from "@/components/voice/voice-settings-dialog";
+import { VoiceWave } from "@/components/voice/voice-wave";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useT } from "@/i18n/provider";
 import {
@@ -115,6 +116,7 @@ export function VoiceDock() {
   const screenOn = useVoiceStore((s) => s.screenOn);
   const videoPending = useVoiceStore((s) => s.videoPending);
   const lastFailure = useVoiceStore((s) => s.lastFailure);
+  const selfId = useVoiceStore((s) => s.selfId);
   const setStore = useVoiceStore((s) => s.set);
 
   if (status === "idle" || !target) {
@@ -188,6 +190,7 @@ export function VoiceDock() {
               <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
             )}
             {statusText}
+            {selfId ? <VoiceWave userId={selfId} className="data-[active]:ml-1" /> : null}
           </p>
           <Link
             href={href}

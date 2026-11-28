@@ -17,6 +17,8 @@ export type VoiceParticipantWire = {
   /** Holds a camera / screen-share publish slot (GL-ADR-032 Phase 2). */
   camera?: boolean;
   screen?: boolean;
+  /** When the room's current conversation started (call timer). */
+  room_active_since?: string;
   joined_at?: string;
 };
 
@@ -125,4 +127,14 @@ export function keyLabel(code: string): string {
   if (code === "Space") return "Space";
   if (code.startsWith("Mouse")) return code.replace("Mouse", "Mouse ");
   return code;
+}
+
+/** Call timer text: "0:07", "12:34", "1:02:03". */
+export function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const sec = total % 60;
+  const ss = String(sec).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }

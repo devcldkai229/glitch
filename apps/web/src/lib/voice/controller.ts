@@ -16,7 +16,7 @@ import { toast } from "sonner";
 import { tNow } from "@/i18n/now";
 import { BffError, bffFetch } from "@/lib/bff/client";
 import type { ProfileRef } from "@/lib/community/mappers";
-import { attachLevel, detachAllLevels, detachLevel, isMeasured, onSpeakingChange } from "@/lib/voice/audio-levels";
+import { attachLevel, detachAllLevels, detachLevel, isMeasured, onSpeakingChange, resumeLevels } from "@/lib/voice/audio-levels";
 import { classifyMediaError, isMissingSavedDevice } from "@/lib/voice/media-errors";
 import { loadPrefs, savePrefs, type VoicePrefs } from "@/lib/voice/prefs";
 import { userIdFromIdentity, type VoiceParticipantWire } from "@/lib/voice/roster";
@@ -75,6 +75,8 @@ let micChain: Promise<unknown> = Promise.resolve();
 let pttTimer: ReturnType<typeof setTimeout> | null = null;
 let prefsLoaded = false;
 let muteBeforeDeaf = false;
+/** The page is unloading (reload / close): the SDK's own disconnect is expected. */
+let unloading = false;
 
 /** userId → source → track. Module scope: Track objects never go into React state. */
 const videos = new Map<string, Partial<Record<VideoSource, VideoEntry>>>();
@@ -82,6 +84,46 @@ const videos = new Map<string, Partial<Record<VideoSource, VideoEntry>>>();
 let localScreen: LocalTrack[] = [];
 
 const store = () => useVoiceStore.getState();
+
+// --- resume after a page reload -------------------------------------------------
+// A reload tears down every WebRTC connection; the call comes back by joining
+// again. sessionStorage is per tab and survives F5, so only this tab resumes,
+// and only shortly after it was unloaded (not hours later in a restored tab).
+const RESUME_KEY = "glitch.voice.resume.v1";
+const RESUME_WINDOW_MS = 30_000;
+
+function saveResume(target: VoiceTarget) {
+  try {
+    window.sessionStorage.setItem(RESUME_KEY, JSON.stringify({ target, at: Date.now() }));
+  } catch {
+    /* no resume without storage */
+  }
+}
+
+export function clearResume(): void {
+  try {
+    window.sessionStorage.removeItem(RESUME_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** The call this tab was in right before a reload (null when none or too old). */
+export function readResume(): VoiceTarget | null {
+  try {
+    const raw = window.sessionStorage.getItem(RESUME_KEY);
+    if (!raw) return null;
+    const v = JSON.parse(raw) as { target?: VoiceTarget; at?: number };
+    const t = v.target;
+    if (!t || typeof t.channelId !== "string" || typeof v.at !== "number" || Date.now() - v.at > RESUME_WINDOW_MS) {
+      clearResume();
+      return null;
+    }
+    return t;
+  } catch {
+    return null;
+  }
+}
 
 function cue(c: Cue) {
   if (store().prefs.sounds) playCue(c);
@@ -370,10 +412,7 @@ function wireRoom(r: Room, mod: typeof import("livekit-client"), target: VoiceTa
   const { RoomEvent, Track: T, DisconnectReason } = mod;
 
   r.on(RoomEvent.TrackPublished, () => applySubscriptions());
-  r.on(RoomEvent.ParticipantConnected, () => {
-    cue("peer-join");
-    applySubscriptions();
-  });
+  r.on(RoomEvent.ParticipantConnected, () => applySubscriptions());
   r.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, pub: RemoteTrackPublication, p: RemoteParticipant) => {
     const uid = userIdFromIdentity(p.identity);
     const src = sourceOf(pub);
@@ -436,7 +475,6 @@ function wireRoom(r: Room, mod: typeof import("livekit-client"), target: VoiceTa
   r.on(RoomEvent.AudioPlaybackStatusChanged, () => {
     store().set({ needsAudioUnlock: !r.canPlaybackAudio });
   });
-  r.on(RoomEvent.ParticipantDisconnected, () => cue("peer-leave"));
   r.on(RoomEvent.ParticipantPermissionsChanged, (_prev: unknown, p: Participant) => {
     if (p.identity !== r.localParticipant.identity) return;
     store().set({ canSpeak: canSpeakFrom(r) });
@@ -452,6 +490,12 @@ function wireRoom(r: Room, mod: typeof import("livekit-client"), target: VoiceTa
   });
   r.on(RoomEvent.Disconnected, (reason?: number) => {
     if (intentional || room !== r) return;
+    if (unloading) {
+      // Reload / tab close: never rejoin from a dying page (the request would
+      // be cancelled); the next page resumes from sessionStorage instead.
+      room = null;
+      return;
+    }
     room = null;
     audioHost().replaceChildren();
     removeSelfFromRoster(target.channelId);
@@ -462,6 +506,7 @@ function wireRoom(r: Room, mod: typeof import("livekit-client"), target: VoiceTa
       reason === DisconnectReason.ROOM_DELETED;
     resetCallState();
     if (removed) {
+      clearResume();
       toast.info(tNow("voice.notice.REMOVED"));
       return;
     }
@@ -533,6 +578,9 @@ export async function joinVoice(target: VoiceTarget, self: SelfInfo): Promise<bo
     } catch (err) {
       if (my !== attempt) return false;
       const code = errorCode(err);
+      // Forget the resume only on a definite "no" from the server, not on a
+      // network error (offline, cancelled during a reload).
+      if (err instanceof BffError && err.status >= 400 && err.status < 500) clearResume();
       if (code === "UNAVAILABLE") store().set({ lastFailure: "UNAVAILABLE" });
       toast.error(tNow(`voice.notice.${code}`));
       return false;
@@ -602,6 +650,7 @@ export async function joinVoice(target: VoiceTarget, self: SelfInfo): Promise<bo
     }
     if (my !== attempt || room !== r) return false;
     autoRejoined = false;
+    saveResume(target);
     store().set({ status: "connected", needsAudioUnlock: !r.canPlaybackAudio });
     cue("join");
     applySubscriptions();
@@ -629,6 +678,7 @@ export function retryJoin(): void {
 
 export async function leaveVoice(): Promise<void> {
   attempt++;
+  clearResume();
   const channelId = store().target?.channelId;
   const wasIn = Boolean(room);
   await teardown();
@@ -644,7 +694,17 @@ export async function leaveVoice(): Promise<void> {
 }
 
 /** Best effort on tab close: LiveKit's own leave plus a keepalive request. */
+/** Called first on pagehide/beforeunload (capture phase, before the SDK's own handler). */
+export function markUnloading(): void {
+  if (unloading) return;
+  unloading = true;
+  const s = store();
+  // A reload within RESUME_WINDOW_MS joins again.
+  if (s.target && (s.status === "connected" || s.status === "reconnecting" || s.status === "connecting")) saveResume(s.target);
+}
+
 export function leaveOnUnload(): void {
+  markUnloading();
   if (!room) return;
   try {
     void fetch(`${GW}/leave`, {
@@ -674,10 +734,8 @@ export function toggleMute(): void {
   const s = store();
   if (s.selfMute || s.selfDeaf) {
     s.set({ selfMute: false, selfDeaf: false });
-    cue("unmute");
   } else {
     s.set({ selfMute: true });
-    cue("mute");
   }
   void selfChanged();
 }
@@ -688,11 +746,9 @@ export function toggleDeaf(): void {
   const s = store();
   if (s.selfDeaf) {
     s.set({ selfDeaf: false, selfMute: muteBeforeDeaf });
-    cue("unmute");
   } else {
     muteBeforeDeaf = s.selfMute;
     s.set({ selfDeaf: true, selfMute: true });
-    cue("mute");
   }
   void selfChanged();
 }
@@ -714,7 +770,6 @@ export function setPtt(held: boolean): void {
     }
     if (s.pttHeld) return;
     s.set({ pttHeld: true });
-    if (micWanted()) cue("ptt-on");
     void applyMic();
     return;
   }
@@ -723,7 +778,6 @@ export function setPtt(held: boolean): void {
     pttTimer = null;
     store().set({ pttHeld: false });
     void applyMic();
-    if (!store().selfMute) cue("ptt-off");
   }, s.prefs.pttReleaseMs);
 }
 
@@ -772,6 +826,7 @@ export async function updatePrefs(patch: Partial<VoicePrefs>): Promise<void> {
 }
 
 export async function unlockAudio(): Promise<void> {
+  resumeLevels();
   try {
     await room?.startAudio();
   } finally {

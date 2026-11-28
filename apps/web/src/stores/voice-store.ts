@@ -55,6 +55,8 @@ export type VoiceData = {
   /** userId → speaking now. */
   speaking: Record<string, true>;
   rosters: Rosters;
+  /** channelId → ISO time the room's current conversation started. */
+  roomSince: Record<string, string>;
   profiles: Record<string, ProfileRef>;
   prefs: VoicePrefs;
   settingsOpen: boolean;
@@ -91,15 +93,32 @@ export const useVoiceStore = create<VoiceData & VoiceActions>((set) => ({
   quality: "unknown",
   speaking: {},
   rosters: {},
+  roomSince: {},
   profiles: {},
   prefs: DEFAULT_PREFS,
   settingsOpen: false,
   set: (patch) => set(patch),
-  applyRoster: (channelIds, items) => set((s) => ({ rosters: applySnapshot(s.rosters, channelIds, items) })),
+  applyRoster: (channelIds, items) =>
+    set((s) => {
+      const roomSince = { ...s.roomSince };
+      for (const id of channelIds) delete roomSince[id];
+      for (const it of items) {
+        const since = it.participants.find((p) => p.room_active_since)?.room_active_since;
+        if (since) roomSince[it.channel_id] = since;
+      }
+      return { rosters: applySnapshot(s.rosters, channelIds, items), roomSince };
+    }),
   applyRosterEvent: (channelId, p) =>
     set((s) => {
       const next = applyEvent(s.rosters, channelId, p);
-      return next === s.rosters ? s : { rosters: next };
+      const since = p.room_active_since;
+      const active = p.state === "CONNECTED" || p.state === "CONNECTING";
+      const sinceChanged = active && since && s.roomSince[channelId] !== since;
+      if (next === s.rosters && !sinceChanged) return s;
+      return {
+        rosters: next,
+        roomSince: sinceChanged ? { ...s.roomSince, [channelId]: since } : s.roomSince,
+      };
     }),
   mergeProfiles: (p) => {
     if (!p || Object.keys(p).length === 0) return;

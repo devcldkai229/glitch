@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { applyEvent, applySnapshot, isMuted, keyLabel, membersOf, userIdFromIdentity, type VoiceParticipantWire } from "./roster.ts";
+import { applyEvent, applySnapshot, formatElapsed, isMuted, keyLabel, membersOf, userIdFromIdentity, type VoiceParticipantWire } from "./roster.ts";
 
 const p = (user_id: string, state = "CONNECTED", extra: Partial<VoiceParticipantWire> = {}): VoiceParticipantWire => ({
   user_id, state, can_speak: true, self_mute: false, self_deaf: false, server_mute: false, server_deaf: false, ...extra,
@@ -60,4 +60,11 @@ test("camera / screen flags follow the events", () => {
   r = applyEvent(r, "a", p("u1", "CONNECTED", { camera: false, screen: true }));
   assert.equal(r.a.u1.camera, false);
   assert.equal(r.a.u1.screen, true);
+});
+
+test("call timer format", () => {
+  assert.equal(formatElapsed(3_400), "0:03");
+  assert.equal(formatElapsed(754_000), "12:34");
+  assert.equal(formatElapsed(3_723_000), "1:02:03");
+  assert.equal(formatElapsed(-5), "0:00");
 });

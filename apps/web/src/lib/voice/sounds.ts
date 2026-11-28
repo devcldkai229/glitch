@@ -1,45 +1,46 @@
 "use client";
 
 /**
- * Short local cues (join, leave, mute, unmute, PTT) synthesised with WebAudio:
- * no assets to download, nothing sent anywhere.
+ * The only voice sounds: a soft two-note chime when you join a voice channel
+ * and the reverse when you leave (turn off in Voice settings). No beeps for
+ * mute, push-to-talk or other people coming and going: those are shown on
+ * screen instead. Synthesised locally with WebAudio (no assets, nothing sent).
  */
 
-export type Cue = "join" | "leave" | "mute" | "unmute" | "ptt-on" | "ptt-off" | "peer-join" | "peer-leave";
+export type Cue = "join" | "leave";
 
-const NOTES: Record<Cue, Array<[number, number]>> = {
-  join: [[523, 0], [784, 0.09]],
-  leave: [[659, 0], [440, 0.09]],
-  "peer-join": [[660, 0], [880, 0.07]],
-  "peer-leave": [[700, 0], [520, 0.07]],
-  mute: [[392, 0]],
-  unmute: [[587, 0]],
-  "ptt-on": [[880, 0]],
-  "ptt-off": [[660, 0]],
+// Gentle major-third chime, bell-like (sine + quiet octave, slow decay).
+const NOTES: Record<Cue, number[]> = {
+  join: [587.33, 739.99], // D5 → F#5
+  leave: [739.99, 587.33], // F#5 → D5
 };
 
 let ctx: AudioContext | null = null;
 
-export function playCue(cue: Cue, volume = 0.06): void {
+export function playCue(cue: Cue, volume = 0.035): void {
   if (typeof window === "undefined") return;
   try {
     ctx ??= new AudioContext();
     if (ctx.state === "suspended") void ctx.resume();
-    const now = ctx.currentTime;
-    const short = cue.startsWith("ptt") || cue === "mute" || cue === "unmute";
-    const len = short ? 0.06 : 0.12;
-    for (const [freq, at] of NOTES[cue]) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.0001, now + at);
-      gain.gain.exponentialRampToValueAtTime(volume, now + at + 0.01);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + at + len);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(now + at);
-      osc.stop(now + at + len + 0.02);
-    }
+    const start = ctx.currentTime + 0.01;
+    NOTES[cue].forEach((freq, i) => {
+      const at = start + i * 0.11;
+      for (const [mult, gainMul] of [
+        [1, 1],
+        [2, 0.18],
+      ] as const) {
+        const osc = ctx!.createOscillator();
+        const gain = ctx!.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq * mult;
+        gain.gain.setValueAtTime(0.0001, at);
+        gain.gain.linearRampToValueAtTime(volume * gainMul, at + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.38);
+        osc.connect(gain).connect(ctx!.destination);
+        osc.start(at);
+        osc.stop(at + 0.4);
+      }
+    });
   } catch {
     /* audio unavailable */
   }

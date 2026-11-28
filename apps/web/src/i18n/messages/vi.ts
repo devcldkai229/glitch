@@ -217,6 +217,7 @@ export const vi: Messages = {
     },
   },
   workspace: {
+    resizeSidebar: "Kéo để đổi độ rộng danh sách kênh",
     addReaction: "Thêm biểu cảm",
     react: "Thả {emoji}",
     reply: "Trả lời",
@@ -1882,6 +1883,16 @@ export const vi: Messages = {
     requestsBadge: "{n} lời mời kết bạn",
   },
   voice: {
+    micTest: {
+      title: "Kiểm tra micro",
+      hint: "Hãy nói và xem thanh mức âm có chạy không. Nên đeo tai nghe khi nghe lại.",
+      start: "Kiểm tra",
+      stop: "Dừng",
+      level: "Mức âm của micro",
+      speak: "Hãy nói gì đó…",
+      ok: "Micro đang thu được giọng của bạn.",
+      loopback: "Nghe lại giọng mình",
+    },
     dismiss: "Đóng",
     cameraOn: "Bật camera",
     cameraOff: "Tắt camera",
@@ -2040,7 +2051,7 @@ export const vi: Messages = {
       noiseSuppressionHint: "Lọc tiếng ồn nền đều (quạt, bàn phím).",
       echoCancellation: "Khử tiếng vọng",
       autoGain: "Tự động điều chỉnh âm lượng",
-      sounds: "Âm báo vào phòng và tắt mic",
+      sounds: "Âm báo khi vào hoặc rời phòng",
       shortcutsNote: "Phím tắt: Ctrl+Shift+M tắt mic, Ctrl+Shift+D tắt nghe.",
     },
   },

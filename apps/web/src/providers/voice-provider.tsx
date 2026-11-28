@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect } from "react";
+import { useSession } from "next-auth/react";
+import { useEffect, useRef, useState } from "react";
 
-import { ensurePrefs, leaveOnUnload, setBlurred, setPtt, toggleDeaf, toggleMute } from "@/lib/voice/controller";
+import { useShell } from "@/hooks/bff/use-shell";
+
+import { ensurePrefs, joinVoice, leaveOnUnload, markUnloading, readResume, unlockAudio, setBlurred, setPtt, toggleDeaf, toggleMute } from "@/lib/voice/controller";
 import { isTypingTarget, mouseCode } from "@/lib/voice/prefs";
 import { useRealtimeFollow } from "@/providers/realtime-provider";
 import { useVoiceStore } from "@/stores/voice-store";
@@ -25,6 +28,17 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     ensurePrefs();
   }, []);
+
+  // Back into the call after F5 (the reload dropped the WebRTC connection).
+  const [resume] = useState(() => (typeof window === "undefined" ? null : readResume()));
+  const { status: authStatus } = useSession();
+  const me = useShell(Boolean(resume) && authStatus === "authenticated").data?.me;
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (!resume || !me || resumed.current) return;
+    resumed.current = true;
+    void joinVoice(resume, { id: me.id, displayName: me.displayName, handle: me.handle, avatarSeed: me.avatarSeed });
+  }, [resume, me]);
 
   useEffect(() => {
     if (!inCall) return;
@@ -73,10 +87,30 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     };
   }, [inCall, inputMode, pttKey]);
 
+  // Browsers block call audio (and the level meters) until a user gesture,
+  // e.g. after an F5 auto-rejoin: the first click or key anywhere unlocks it.
+  const needsUnlock = useVoiceStore((s) => s.needsAudioUnlock);
   useEffect(() => {
     if (!inCall) return;
-    window.addEventListener("pagehide", leaveOnUnload);
-    return () => window.removeEventListener("pagehide", leaveOnUnload);
+    const unlock = () => void unlockAudio();
+    window.addEventListener("pointerdown", unlock, { capture: true });
+    window.addEventListener("keydown", unlock, { capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock, { capture: true });
+      window.removeEventListener("keydown", unlock, { capture: true });
+    };
+  }, [inCall, needsUnlock]);
+
+  useEffect(() => {
+    if (!inCall) return;
+    // Capture phase: runs before LiveKit's own pagehide/beforeunload disconnect,
+    // so the controller knows the drop is a reload, not a network failure.
+    window.addEventListener("beforeunload", markUnloading, { capture: true });
+    window.addEventListener("pagehide", leaveOnUnload, { capture: true });
+    return () => {
+      window.removeEventListener("beforeunload", markUnloading, { capture: true });
+      window.removeEventListener("pagehide", leaveOnUnload, { capture: true });
+    };
   }, [inCall]);
 
   return children;

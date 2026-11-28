@@ -219,6 +219,7 @@ export const en = {
     },
   },
   workspace: {
+    resizeSidebar: "Resize the channel list",
     addReaction: "Add reaction",
     react: "React with {emoji}",
     reply: "Reply",
@@ -1884,6 +1885,16 @@ export const en = {
     requestsBadge: "{n} friend requests",
   },
   voice: {
+    micTest: {
+      title: "Microphone test",
+      hint: "Talk and watch the bar move. Use headphones for playback.",
+      start: "Test",
+      stop: "Stop",
+      level: "Microphone level",
+      speak: "Say something…",
+      ok: "Your microphone is picking you up.",
+      loopback: "Play my voice back",
+    },
     dismiss: "Dismiss",
     cameraOn: "Turn on camera",
     cameraOff: "Turn off camera",
@@ -2042,7 +2053,7 @@ export const en = {
       noiseSuppressionHint: "Filters steady background noise (fans, keyboards).",
       echoCancellation: "Echo cancellation",
       autoGain: "Automatic gain control",
-      sounds: "Join and mute sounds",
+      sounds: "Sound when you join or leave",
       shortcutsNote: "Shortcuts: Ctrl+Shift+M mute, Ctrl+Shift+D deafen.",
     },
   },

@@ -200,6 +200,50 @@
   }
 }
 
+/* Voice (GL-ADR-032): rings radiating from a speaking avatar. */
+@keyframes voice-ripple {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+.voice-ripple {
+  animation: voice-ripple 1.4s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-ripple {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+/* Speaker icon of a voice channel while someone in it talks. */
+@keyframes voice-icon-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.voice-icon-pulse {
+  animation: voice-icon-pulse 0.9s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-icon-pulse {
+    animation: none;
+  }
+}
+
 @keyframes cta-dust-float {
   0%,
   100% {

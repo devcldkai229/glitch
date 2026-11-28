@@ -4,6 +4,7 @@ import { HeadphoneOff, MicOff, Video } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 
 import { UserAvatar } from "@/components/common/user-avatar";
+import { SpeakingRipple } from "@/components/voice/speaking-ripple";
 import { VoiceWave } from "@/components/voice/voice-wave";
 import { useT } from "@/i18n/provider";
 import { membersOf, type VoiceMember } from "@/lib/voice/roster";
@@ -20,16 +21,9 @@ function MemberRow({ m }: { m: VoiceMember }) {
   const deaf = m.selfDeaf || m.serverDeaf;
   return (
     <li className="flex h-7 items-center gap-2 rounded-md px-2 text-[13px] text-glitch-muted hover:bg-glitch-surface/70 hover:text-glitch-text">
-      <UserAvatar
-        name={name}
-        dicebearSeed={profile?.avatarSeed}
-        size="xs"
-        className={cn(
-          "rounded-full transition-shadow duration-150 [&_[data-slot=avatar]]:size-5",
-          speaking && "ring-2 ring-glitch-success ring-offset-1 ring-offset-glitch-bg",
-          m.connecting && "opacity-50",
-        )}
-      />
+      <SpeakingRipple userId={m.userId} className={cn(m.connecting && "opacity-50")}>
+        <UserAvatar name={name} dicebearSeed={profile?.avatarSeed} size="xs" className="[&_[data-slot=avatar]]:size-5" />
+      </SpeakingRipple>
       <span className={cn("min-w-0 truncate", speaking && "text-glitch-text")}>{name}</span>
       <VoiceWave userId={m.userId} />
       <span className="flex-1" />
