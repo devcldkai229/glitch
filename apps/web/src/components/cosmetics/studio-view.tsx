@@ -219,7 +219,7 @@ export function StudioView() {
                           <span className="relative block h-32" style={themeStyle(col?.colors)}>
                             <ItemPreview item={it} me={me} playing={on} compact />
                             {!has ? (
-                              <span className="absolute inset-0 grid place-items-center bg-glitch-bg/55 text-xs text-glitch-text backdrop-blur-[1px]">
+                              <span className="absolute inset-0 z-30 grid place-items-end justify-center bg-glitch-bg/45 pb-2 text-xs font-medium text-glitch-text">
                                 <span className="inline-flex items-center gap-1">
                                   <Lock className="size-3.5" aria-hidden /> {t("cosmetics.studio.notOwned")}
                                 </span>

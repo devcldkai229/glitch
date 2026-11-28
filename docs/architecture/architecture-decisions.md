@@ -502,7 +502,7 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - Go unit: catalog nhúng hợp lệ và từ chối tài liệu sai; whitelist render spec; plan loadout toàn bộ hoặc không gì; luật entrance (thành viên, cooldown, không item) và first-message (tin người khác, tin cũ, tin đã xoá, DM, kênh lưu trữ, chỉ một lần).
   - Integration (testcontainers): sync idempotent + revision mới; trang bị khi chưa sở hữu bị từ chối; set thiếu không đổi gì; claim set idempotent; version cũ → conflict; projection batch; 3 lượt sửa song song chỉ một thắng.
   - Web unit: `lib/cosmetics/sprite-math.test.ts`.
-  - E2E hai tài khoản: script đã viết nhưng chưa chạy được, vì dev server Next cũ bị treo (xem báo cáo).
+  - E2E hai tài khoản (bản build production ở :3001, 2026-11-28): 9/12 đạt. Đạt: catalog 9/63/9; claim + apply set; version cũ → 409; trang bị khi chưa sở hữu → 409 `NOT_OWNED`; sai slot → 400; dùng bộ nổi bật từ UI cửa hàng; Studio vẽ sprite; batch loadout; tin thứ hai không phát lại. Ba bước hiệu ứng realtime trên màn hình người kia chưa kiểm được, vì Realtime chỉ nhận origin `localhost:3000` mà dev server :3000 bị treo. Phía server đã kiểm riêng bằng `SUBSCRIBE` Redis: first-message phát `cosmetic.trigger` lên `rt:ch:{channel}`, lần hai `not_eligible`, entrance lần hai `cooldown`, người ngoài community 403.
 - **Rollback:** dừng process `cosmetics`; web tự ẩn decoration khi API lỗi (loadout trả lỗi thì coi như không trang trí). Bảng độc lập, không ảnh hưởng service khác.
 - **Revisit trigger:** bán vật phẩm có giá (Commerce + thanh toán), override theo community, presence epoch thật, policy hiệu ứng theo community, Admin Cosmetic Studio.
 

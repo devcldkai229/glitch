@@ -244,7 +244,7 @@ export function ShopView() {
                 </div>
                 <div className="relative grid min-h-72 place-items-center">
                   <HeroBurst asset={catalog.data.items.find((i) => i.slug === featured.set!.slots["community.entrance"])?.render.asset ?? ""} />
-                  <div className="relative z-10 flex flex-col items-center gap-4">
+                  <div className="relative z-10 flex flex-col items-center gap-14 py-8">
                     <DecoratedAvatar
                       size={80}
                       animate="always"
