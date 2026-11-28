@@ -52,6 +52,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-033 | **Accepted** (2026-11-28) | Home & Discover "Living Social Universe": **module Discovery trong Community** (không thêm deployable). Hoạt động công khai đếm qua queue SQS riêng vào bucket theo giờ + HyperLogLog ẩn danh theo ngày; scorer 10 phút tính trending/rising/gem; Messaging `POST /v1/feed/channels`, Media occupancy/live; BFF `/api/bff/{home,discover}` ghép từng phần, chịu lỗi từng phần | `communities.primary_language`; Discover chỉ hiện tiêu đề thread của kênh khách xem được (không NSFW); không bao giờ quét tin khi mở trang |
 | GL-ADR-034 | **Accepted** (2026-11-28) | Trang trí hồ sơ: deployable mới **Cosmetics** (Go, :8091, schema `cosmetics`) sở hữu catalog (revision bất biến), grant/inventory, loadout GLOBAL có version, Decorated set áp dụng nguyên khối, projection loadout công khai, và hai trigger hiệu ứng (xuất hiện trong community, tin nhắn đầu tiên trong kênh) qua Redis claim + Realtime. Artwork: sprite sheet PVFX Foundry CC0, nhập có kiểm checksum | Commerce/thanh toán chưa làm: giai đoạn ra mắt mọi vật phẩm là quà miễn phí (`LAUNCH_GIFT`); trigger không chặn gửi tin hay presence |
 | GL-ADR-035 | **Accepted** (2026-11-28) | Designer Studio trong **Cosmetics** (không thêm deployable): role `designer` do Cosmetics sở hữu (`cosmetics.designers`, cấp bằng `pnpm cosmetics:designer`), thư viện asset (sprite sheet trên LocalStack S3 bucket `glitch-local-assets`, metadata + manifest khung trong Postgres), hiệu ứng/bộ sưu tập/gói do designer tạo với vị trí tuỳ chỉnh (`anchor` + `offset`) và giá niêm yết trên gói; phát hành nguyên khối | Mua bán chưa mở: gói có giá hiện “Sắp mở bán”, không claim được; asset trên LocalStack mất khi restart LocalStack (chủ dự án chọn S3) |
+| GL-ADR-036 | **Accepted** (2026-11-28) | Hiệu ứng xuất hiện cao cấp và xuất hiện khi vào kênh thoại: render spec thêm `shake` (soft/strong) và `cinematic`, chỉ cho hiệu ứng xuất hiện LEGENDARY; `POST /v1/effects/voice-join` phát hiệu ứng xuất hiện khi Media xác nhận người dùng đang ở phòng thoại đó (route nội bộ mới `GET /internal/v1/voice/users/{id}`); mọi gói phải có hiệu ứng xuất hiện | Rung tắt được theo người xem và không bao giờ rung khi giảm chuyển động; không nháy sáng |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -573,6 +574,52 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - E2E cosmetics cũ (GL-ADR-034) vẫn đạt 12/12.
 - **Rollback:** tắt route bằng cách bỏ `S3_ENDPOINT` (upload tắt) hoặc thu hồi role; retire bộ sưu tập. Migration 00002 chỉ thêm bảng, cột và index.
 - **Revisit trigger:** Commerce (mua gói, hoàn tiền), hàng đợi duyệt, xoá asset hoặc nháp, persist S3 hay object storage thật, quyền theo từng designer.
+
+## 3.18 GL-ADR-036 — Hiệu ứng xuất hiện cao cấp và xuất hiện khi vào kênh thoại (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-28. Owner yêu cầu: một số bộ hiệu ứng đắt tiền được rung màn hình và có màn xuất hiện đẹp; bộ hiệu ứng nào khi vào kênh thoại cũng phải có hiệu ứng xuất hiện.
+- **Decision:**
+  - **Render spec (schema version 1, thêm trường, tương thích ngược):**
+    - Thêm `shake` (`soft` | `strong`) và `cinematic` (bool).
+    - Quy tắc `ValidatePremium`: chỉ item ô `community.entrance` có độ hiếm `LEGENDARY` mới được dùng hai trường này. Server kiểm ở catalog nhúng và ở Designer Studio; trường hợp khác trả 400.
+    - Catalog ra mắt: Phoenix Rise và Thunderstrike (`strong`); Heavens Open, Shadow Step và Beam Down (`soft`). Cả năm đều có `cinematic`.
+    - Sync tạo revision mới cho các item này. Người đang trang bị giữ revision cũ cho tới khi áp lại bộ (nguyên tắc ghim revision của GL-ADR-034).
+  - **Màn xuất hiện (web `components/cosmetics/cinematic.tsx`):**
+    - Lớp toàn màn hình 3,4 s, `pointer-events: none` nên không chặn thao tác.
+    - Nền tối theo màu chủ đề, tia sáng xoay chậm, sprite lớn quanh avatar, thẻ tên trượt vào.
+    - Một lần mờ dần, không nhấp nháy (an toàn cho người nhạy cảm ánh sáng).
+    - Khi bật giảm chuyển động: khung tĩnh, không xoay.
+  - **Rung màn hình:**
+    - Dùng Web Animations trên `document.body`, tự trở về vị trí cũ, biên độ giảm dần: `soft` 4 px / 450 ms, `strong` 9 px / 700 ms.
+    - Không rung khi bật `prefers-reduced-motion`, hoặc khi người xem tắt "Cho phép rung màn hình" (tuỳ chọn mới, lưu trên trình duyệt).
+  - **Xuất hiện khi vào kênh thoại** (`POST /v1/effects/voice-join {channel_id}`):
+    - Server kiểm: người gọi có trang bị hiệu ứng xuất hiện (không có thì `no_item`). Media xác nhận người gọi đang có admission CONNECTING/CONNECTED ở đúng kênh đó (sai kênh hoặc chưa vào thì `not_eligible`). Kênh phải là kênh community (cuộc gọi DM không bao giờ phát). Claim Redis `fx:voice:{user}:{channel}` 2 phút.
+    - Sau đó `PUBLISH rt:comm:{community}` một `cosmetic.trigger` `kind=voice_join`, `channel_id` nằm trong payload. Media không trả lời được thì fail closed (503).
+    - Web gọi API này sau khi LiveKit kết nối xong, mỗi kênh một lần trong một phiên tab. Người xem community thấy banner, hoặc màn xuất hiện nếu item có `cinematic`, ghi "vừa vào kênh thoại #kênh", cộng burst trên tile của người đó ở voice stage (`data-voice-user`).
+  - **Hợp đồng nội bộ mới của Media:**
+    - `GET /internal/v1/voice/users/{id}` → `{connected, channel_id, state}`.
+    - Bảo vệ bằng `X-Glitch-Internal-Key` (`MEDIA_INTERNAL_API_KEY`, so sánh thời gian hằng); thiếu cấu hình trả 503.
+    - Traefik đã chặn `/media/internal` từ edge.
+    - Cosmetics gọi với timeout 3 s.
+  - **Gói:** mọi gói (Designer Studio) phải có hiệu ứng xuất hiện, để bộ nào cũng có hiệu ứng khi vào kênh thoại. Catalog ra mắt đã đủ 7 ô.
+  - **Xem thử:**
+    - Studio và hộp xem trước ở Shop phát màn xuất hiện thật của item cao cấp, chỉ ở máy người xem (`previewTrigger`), không gửi lên server.
+    - Designer Studio có mục "Hiệu ứng xuất hiện cao cấp" (rung, màn toàn màn hình, xem thử). Mục này chỉ mở khi ô là hiệu ứng xuất hiện và độ hiếm là Huyền thoại.
+- **Alternatives considered:**
+  - Phát voice-join từ webhook LiveKit (`participant_joined`) phía Media: chính xác hơn, nhưng Media sẽ phải biết loadout cosmetics, hoặc phải có thêm một event mới cho Cosmetics tiêu thụ. Cách client gọi sau khi kết nối, server kiểm admission qua Media, cho cùng bảo đảm mà ít phụ thuộc hơn.
+  - Gắn “cao cấp” theo giá gói thay vì độ hiếm: giá thay đổi theo gói, trong khi một item nằm được ở nhiều gói. Độ hiếm là thuộc tính của chính item.
+- **Consequences:** thêm một route nội bộ ở Media và một key nội bộ (`pnpm services:env` sinh và ghi cho Media lẫn Cosmetics). Người đã trang bị bộ trước khi có tính năng này phải áp lại bộ mới thấy màn xuất hiện.
+- **Validation:**
+  - Go unit:
+    - rule premium (LEGENDARY entrance được; EPIC hoặc ô khác bị từ chối; `shake` lạ bị từ chối); gói thiếu hiệu ứng xuất hiện bị từ chối;
+    - voice-join: phát một lần, lần sau cooldown; kênh khác `not_eligible`; chưa vào phòng `not_eligible`; DM không phát; Media lỗi → `ErrUnavailable`; không có item → `no_item`;
+    - route nội bộ Media: thiếu key hoặc sai key trả 401, chưa cấu hình trả 503, đang ở phòng hoặc không.
+  - Integration: gói thiếu hiệu ứng xuất hiện bị từ chối; gói có hiệu ứng xuất hiện premium thì phát hành được.
+  - E2E Playwright (2026-11-28):
+    - premium + voice 16/16: chưa vào phòng `not_eligible`; vào phòng (Media) rồi `played`; người xem thấy màn xuất hiện sau 0,84 s, có tên kênh; trang người xem rung đúng 1 lần; lần hai cooldown; tự biến mất; xem thử trong Studio chỉ ở máy mình; designer API trả 400 cho premium sai chỗ;
+    - vào kênh thoại qua UI (mic giả, LiveKit thật): client tự gọi một lần, người xem thấy màn xuất hiện;
+    - Designer 23/23, cosmetics 12/12.
+- **Rollback:** bỏ `MEDIA_INTERNAL_URL/KEY` ở Cosmetics (voice-join tắt). Bỏ `shake`/`cinematic` khỏi catalog thì sync tạo revision thường.
+- **Revisit trigger:** hiệu ứng theo webhook LiveKit, policy hiệu ứng theo community, giới hạn số màn xuất hiện mỗi phút trong phòng đông người.
 
 ## 4. Cách thêm/sửa ADR
 
