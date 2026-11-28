@@ -12,7 +12,8 @@
  * Leaf module (no imports) so node --test runs it directly.
  */
 
-export type GatewayService = "identity" | "community" | "subscription" | "notification" | "search" | "media" | "cosmetics";
+export type GatewayService = "identity" | "community" | "subscription" | "notification" | "search" | "media" | "cosmetics"
+  | "publishing" | "broadcast" | "commerce";
 
 export type GatewayMatch = {
   service: GatewayService;
@@ -62,6 +63,11 @@ const RULES: Record<GatewayService, ServiceRule> = {
   media: { prefixes: ["v1/voice"], publicPaths: [], methods: new Set(["GET", "POST"]) },
   // Profile cosmetics (GL-ADR-034): catalog, inventory, claims, loadout, effect triggers.
   cosmetics: { prefixes: ["v1"], publicPaths: [], methods: new Set(["GET", "POST", "PUT"]) },
+  // GLINT & LIVE. Each service's /internal routes are never reachable here
+  // (only the v1 prefix is allowed).
+  publishing: { prefixes: ["v1"], publicPaths: [], methods: ALL },
+  broadcast: { prefixes: ["v1"], publicPaths: [], methods: ALL },
+  commerce: { prefixes: ["v1"], publicPaths: [], methods: new Set(["GET", "POST"]) },
 };
 
 export function isGatewayService(s: string): s is GatewayService {

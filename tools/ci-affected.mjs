@@ -15,6 +15,9 @@ const GO_PROJECTS = new Set([
   "subscription",
   "media",
   "cosmetics",
+  "publishing",
+  "broadcast",
+  "commerce",
   "gateway-auth",
 ]);
 

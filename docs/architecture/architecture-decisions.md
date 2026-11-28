@@ -54,6 +54,11 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-035 | **Accepted** (2026-11-28) | Designer Studio trong **Cosmetics** (không thêm deployable): role `designer` do Cosmetics sở hữu (`cosmetics.designers`, cấp bằng `pnpm cosmetics:designer`), thư viện asset (sprite sheet trên LocalStack S3 bucket `glitch-local-assets`, metadata + manifest khung trong Postgres), hiệu ứng/bộ sưu tập/gói do designer tạo với vị trí tuỳ chỉnh (`anchor` + `offset`) và giá niêm yết trên gói; phát hành nguyên khối | Mua bán chưa mở: gói có giá hiện “Sắp mở bán”, không claim được; asset trên LocalStack mất khi restart LocalStack (chủ dự án chọn S3) |
 | GL-ADR-036 | **Accepted** (2026-11-28) | Hiệu ứng xuất hiện cao cấp và xuất hiện khi vào kênh thoại: render spec thêm `shake` (soft/strong) và `cinematic`, chỉ cho hiệu ứng xuất hiện LEGENDARY; `POST /v1/effects/voice-join` phát hiệu ứng xuất hiện khi Media xác nhận người dùng đang ở phòng thoại đó (route nội bộ mới `GET /internal/v1/voice/users/{id}`); mọi gói phải có hiệu ứng xuất hiện | Rung tắt được theo người xem và không bao giờ rung khi giảm chuyển động; không nháy sáng |
 | GL-ADR-037 | **Accepted** (2026-11-28) | Scene layers cho Designer Studio: render spec thêm `scene` (≤16 lớp whitelist: sprite, glow, vignette, gradient, rays, sparkles, beam, ring; vị trí −1..2, kích thước, xoay, độ đậm, blend, hoạt cảnh, chuyển động A→B); item có thể chỉ gồm cảnh; độ lệch sprite chính ±1,5; lớp của khung hồ sơ vẽ được ngoài thẻ; studio kéo-thả có tay nắm A/B, xoá/hoàn tác | Chỉ dữ liệu whitelist (không URL/CSS/script); avatar, bảng tên, thẻ, khung thẻ nhận cảnh; xuất hiện và tin nhắn đầu tiên vẫn một sprite |
+| GL-ADR-038 | **Accepted** (2026-11-29) | Publishing service (Go, :8092, schema `publishing`) sở hữu Glints: origin PERSONAL/COMMUNITY/CHANNEL bất biến, audience theo origin, media pipeline (quarantine → scan → transcode → READY), pin/feature, reactions, bookmarks, poll, comments; Community thêm bit 32 PUBLISH_GLINTS, 33 MANAGE_GLINTS | Comments thuộc Publishing (thread Messaging gắn channel); category là phép gộp, không phải origin; pin không mở rộng quyền xem |
+| GL-ADR-039 | **Accepted** (2026-11-29) | Follow một chiều trong Identity (`user_follows`): tài khoản PRIVATE phải duyệt; block thắng (xoá cả hai chiều, mọi đọc lọc block); bộ đếm bằng trigger; internal `follows/check`, `following` | Không suy ra bạn bè từ follow; Following feed chỉ dùng edge ACCEPTED |
+| GL-ADR-040 | **Accepted** (2026-11-29) | Broadcast Control (Go, :8093, schema `broadcast`) + đường video: stage = Media `BROADCAST_STAGE` (≤ 8), LiveKit Egress RoomComposite → RTMP → MediaMTX → LL-HLS (`hls.localhost`), LIVE chỉ sau manifest phát được đầu tiên, playback grant ngắn hạn qua callback auth của MediaMTX | Không đưa người xem vào phòng SFU; generation + fence cho encoder; local không giả lập CDN |
+| GL-ADR-041 | **Accepted** (2026-11-29) | Live lane: cùng binary Realtime chạy `--mode=live` (:8095) với Redis riêng `redis-live`; chat có rate limit/slow mode, reaction và hiệu ứng quà gộp theo bucket 250 ms, số người xem gần đúng | Tách tài nguyên khỏi chat/voice; không có roster người xem; quà tài chính không bao giờ bị lấy mẫu |
+| GL-ADR-042 | **Accepted** (2026-11-29) | Commerce (Go, :8094, schema `commerce`): Flares là **simulator** credits trên sổ cái kép bất biến (tổng delta = 0 kiểm khi COMMIT, entry không sửa/xoá, số dư user ≥ 0), gửi quà idempotent, hoàn bằng bút toán bù, trần chi tiêu, đối soát | Không tiền thật, không nạp, không rút, không trả creator; tiền thật cần review pháp lý riêng |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -690,6 +695,72 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - Integration: bảng tên chỉ có cảnh; asset chỉ dùng trong cảnh hiện được sau khi phát hành.
   - E2E studio 11/11: lớp thêm trên avatar; lớp tự do trên bảng tên kéo quá mép (x = 1,02); quầng sáng trong thẻ và tia sáng ngoài thẻ (x = −0,08); bảng màu; chuyển động A→B kéo bằng tay nắm; Delete rồi Ctrl+Z; tin nhắn đầu tiên lệch tới 1,5; lưu một gói 7 thành phần, 269.000 VND.
   - Hồi quy: trình thiết kế bộ 10/10, Designer 23/23, hiệu ứng cao cấp 16/16, cosmetics 12/12.
+
+## 3.20 GL-ADR-038 — Publishing: Glints (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-29.
+- **Context:** `docs/GLITCH_GLINT_Live_Master_Design.md` thêm nội dung cá nhân, community và channel (Glints), Glint Flow, pin/feature, Relay/Collab/Trails, Signals. Khảo sát repo: chưa có publishing, rendition hay transcode; thread của Messaging gắn cứng với channel nên không chứa được bình luận của Glint cá nhân.
+- **Decision:**
+  - Deployable mới **Publishing** (Go, cổng 8092, schema `publishing`, role `publishing_migrate`/`publishing_app`). Một authority cho Glint, media pipeline, placements, reactions, bookmarks, poll và **comments** (không dual-write với Messaging).
+  - Origin bất biến sau publish: `PERSONAL` (không community/channel), `COMMUNITY` (community), `CHANNEL` (community + channel), CHECK trong DB. Audience theo origin: PERSONAL `ONLY_ME | FOLLOWERS | FRIENDS | PUBLIC`; COMMUNITY `MEMBERS | PUBLIC`; CHANNEL chỉ `CHANNEL` (kế thừa ACL hiện hành, không thể rộng hơn).
+  - Category không phải origin: danh sách category gộp các channel mà viewer đọc được (Community trả danh sách) rồi merge keyset.
+  - Server tự resolve ancestry và quyền: client không gửi origin, community hay author. Quyền: Community bit 32 `PUBLISH_GLINTS` (mặc định bật cho @everyone, migration 00015; bị gỡ khi community ARCHIVED hoặc thành viên bị timeout), bit 33 `MANAGE_GLINTS` (pin/feature/gỡ, cấp theo role); Live dùng lại bit 23 `START_LIVE`.
+  - Pin/feature là `glint_placements` (một placement ACTIVE cho mỗi (surface, glint), trần 10 qua dòng `placement_surfaces` khoá theo surface), hiển thị nhãn "Từ #channel" và **không** mở rộng quyền xem: viewer không đọc được nguồn thì không thấy cả tiêu đề, tác giả lẫn số đếm.
+  - Media: upload presign vào `glitch-local-uploads` (quarantine), worker `cmd/transcoder` (container có ffmpeg) chạy job `SCAN` → `TRANSCODE` có lease + fence, rendition 360p/720p H.264/AAC + poster vào `glitch-local-assets`; chỉ rendition READY mới publish được.
+  - Lifecycle: DRAFT → PROCESSING → (REVIEW_PENDING) → PUBLISHED → ARCHIVED/REMOVED/EXPIRED/DELETED; FAILED_PROCESSING retry được.
+  - Hàng tổng hợp WorldSeed đánh dấu `synthetic = true`.
+- **Alternatives considered:** đặt Glint trong Community (Community phình to, Glint cá nhân không thuộc community nào); bình luận qua thread Messaging (thread gắn channel, phải bịa channel cho Glint cá nhân); một service "Content + Streaming + Wallet" (design §5 cấm).
+- **Consequences:** thêm một deployable và một schema; BFF gọi Publishing qua `/api/gw/publishing/v1/*`; Discovery ingest `glint.*` (M3). Chi tiết route và event trong `contracts/` khi M2 xong.
+- **Validation:** integration: CHECK scope/audience, placement unique + trần 10, comment depth ≤ 1 và reply cùng Glint, một phiếu poll mỗi người, list channel dùng partial index. M2 thêm test ACL không lộ.
+
+## 3.21 GL-ADR-039 — Follow một chiều trong Identity (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-29.
+- **Context:** audience FOLLOWERS và Following feed cần social graph một chiều; Identity đã sở hữu friendships và blocks (GL-ADR-031).
+- **Decision:**
+  - `identity.user_follows` (PK follower/followee, CHECK khác nhau, `PENDING | ACCEPTED`). Tài khoản `PRIVATE` phải duyệt (PENDING), PUBLIC/UNLISTED được follow ngay.
+  - Bỏ follow, từ chối, gỡ follower: xoá dòng.
+  - **Block thắng:** follow mới bị từ chối (một lỗi `follow_unavailable` cho cả hai chiều để không lộ ai chặn ai), block xoá cả hai chiều trong transaction của block, mọi đọc (list, relation, check) lọc block còn hiệu lực. Xoá tài khoản xoá các edge của user.
+  - Bộ đếm `user_follow_stats` do trigger duy trì (chỉ ACCEPTED), lấy dòng theo thứ tự user_id nên follow chéo đồng thời không deadlock.
+  - Routes: `GET/POST /me/follows`, `GET/DELETE /me/follows/{id}`, `GET /me/follow-stats`, `POST /me/followers/{id}/accept`, `DELETE /me/followers/{id}`; internal `POST /internal/users/follows/check` (≤ 500 id), `GET /internal/users/{id}/following` (keyset, ≤ 1000/trang).
+  - Outbox: `identity.follow.created | requested | accepted | removed`.
+- **Consequences:** Notification có thể báo follow (chưa nối); Publishing dùng `follows/check` cho audience FOLLOWERS.
+- **Validation:** integration `TestFollows` (follow public/idempotent, private duyệt, sai bên duyệt → 404, list hai phía, keyset, gỡ follower/unfollow, block xoá edge + chặn follow + check ẩn cả dòng ghi lén, 20 cặp follow chéo đồng thời đếm đúng).
+
+## 3.22 GL-ADR-040 — Broadcast Control và đường video Live (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-29.
+- **Context:** LiveKit (GL-ADR-032) là SFU tương tác, một phòng ở một node; không thể đưa cả khán giả vào một phòng. Design §7 yêu cầu tách stage (≤ 8) khỏi phân phối một-nhiều.
+- **Decision:**
+  - Deployable mới **Broadcast Control** (Go, cổng 8093, schema `broadcast`): máy trạng thái DRAFT → STARTING → LIVE ↔ RECONNECTING → ENDING → ENDED (FAILED/CANCELLED), một broadcast hoạt động mỗi host (partial unique), `generation` tăng mỗi lần encoder khởi động lại, outputs unique theo (broadcast, generation, profile, provider), roles host/cohost/moderator, consent ghi hình, audit moderation.
+  - Stage = Media session `BROADCAST_STAGE` (Media migration 00005, tối đa 8 người phát) dùng lại lease/fence của Media; người xem không bao giờ nhận token publish.
+  - Đường video local: LiveKit Egress (RoomComposite, Chrome headless) → RTMP → **MediaMTX** → LL-HLS (HLS thường vẫn đọc được) qua Traefik `hls.localhost`. Egress và LiveKit trao đổi qua Redis `redis-live` db 1. Cả hai container nằm sau profile `live`.
+  - MediaMTX gọi `POST /internal/v1/origin/auth` của Broadcast Control cho **mọi** publish/read: publish phải là encoder của generation hiện tại, read phải có playback grant ngắn hạn. Broadcast Control chết thì từ chối (fail closed).
+  - Chỉ công bố LIVE sau khi manifest đầu tiên phát được; stage khoẻ không có nghĩa là broadcast phát được.
+- **Alternatives considered:** OvenMediaEngine (nặng hơn cho local, license edition cần rà); AWS MediaLive/MediaPackage (tốn tiền, không local-first); đưa khán giả vào phòng LiveKit (không scale).
+- **Consequences:** Egress tốn CPU (mỗi composite ≈ 2 core); trên Docker Desktop đi qua mạng `glitch`. Không có CDN local nên số đo chỉ cho môi trường local. Replay mặc định tắt.
+- **Validation:** integration: CHECK scope/audience, một broadcast hoạt động mỗi host, stream key unique, output unique theo generation. M5 thêm test máy trạng thái, fence và E2E host → HLS.
+
+## 3.23 GL-ADR-041 — Live lane của Realtime (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-29.
+- **Context:** chat, reaction và hiệu ứng quà của Live có thể bùng nổ; không được làm chậm chat thường, ticket hay điều khiển voice.
+- **Decision:**
+  - Cùng binary Realtime, chạy `--mode=live` trên cổng 8095 với Redis riêng `redis-live` (db 0, khoá `rt:live:{broadcast}`).
+  - Ticket xem cấp theo broadcast; chat có rate limit, slow mode, cấm/timeout từ Broadcast Control.
+  - Reaction và hiệu ứng quà gộp theo bucket 250 ms (lấy mẫu hạt hiệu ứng, số đếm vẫn đúng gần đúng); sự kiện tài chính (biên lai quà) không bao giờ bị lấy mẫu hay bỏ.
+  - Số người xem gần đúng: heartbeat từng node có TTL, gộp định kỳ; không có dòng Postgres cho mỗi heartbeat, không có roster người xem.
+- **Consequences:** thêm một tiến trình; scale ngang độc lập với chat. Triển khai ở M5.
+- **Validation:** k6 WS live chat (M7), test gộp bucket và rate limit.
+
+## 3.24 GL-ADR-042 — Commerce: Flares simulator (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-29.
+- **Context:** design §8 thêm quà tặng có ví và sổ cái. Owner chọn credits giả lập. Store/Cosmetics trước đây loại trừ tiền ảo, nên đây là mở rộng phạm vi rõ ràng.
+- **Decision:**
+  - Deployable mới **Commerce** (Go, cổng 8094, schema `commerce`), độc lập với video và cosmetics.
+  - **Chỉ simulator:** đơn vị `FLARE_CREDIT` (số nguyên), cấp miễn phí theo ngày (trần mỗi ngày), không mua, không rút, không quy đổi, không trả creator.
+  - Sổ cái kép: `ledger_transactions` (unique theo nghiệp vụ và theo (actor, idempotency key)) + `ledger_entries` bất biến (trigger từ chối UPDATE/DELETE); tổng delta mỗi đơn vị = 0 kiểm bằng constraint trigger hoãn tới COMMIT; số dư USER ≥ 0 (CHECK trên cache cập nhật cùng transaction); tài khoản PLATFORM (nguồn cấp, nơi nhận quà) cố định.
+  - Gửi quà: khoá tài khoản theo thứ tự cố định, kiểm số dư, ghi entries + `gift_sends` + outbox trong một transaction, rồi mới ACK; cùng key + cùng request trả lại biên lai cũ, khác request → conflict; không gọi mạng trong transaction.
+  - Hoàn tiền bằng bút toán bù (`reversal_of`, tối đa một lần). Host tắt được quà; người xem ẩn được hiệu ứng.
+  - Không quà ngẫu nhiên trả phí, không tự tặng, không xếp hạng theo chi tiêu mặc định.
+- **Consequences:** tiền thật, payout, thuế, tuổi, AML cần review pháp lý riêng trước khi bật (ngoài phạm vi). Overlay đi qua live lane, dedup theo `gift_send_id`.
+- **Validation:** integration `TestLedgerInvariants` (giao dịch lệch bị từ chối khi COMMIT, entry không sửa/xoá được, số dư user âm bị chặn, trùng key/nghiệp vụ bị chặn, một reversal, không tự tặng, tổng = đơn giá × số lượng). M6 thêm test gửi đồng thời vượt số dư và retry trùng.
 
 ## 4. Cách thêm/sửa ADR
 

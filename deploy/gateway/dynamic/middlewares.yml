@@ -109,6 +109,60 @@ http:
           - glitch-rate-limit
           - glitch-auth
           - strip-cosmetics
+    strip-publishing:
+      stripPrefix:
+        prefixes:
+          - /publishing
+    publishing-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-publishing
+    publishing-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-publishing
+    strip-broadcast:
+      stripPrefix:
+        prefixes:
+          - /broadcast
+    broadcast-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-broadcast
+    broadcast-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-broadcast
+    strip-commerce:
+      stripPrefix:
+        prefixes:
+          - /commerce
+    commerce-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-commerce
+    commerce-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-commerce
     strip-messaging:
       stripPrefix:
         prefixes:

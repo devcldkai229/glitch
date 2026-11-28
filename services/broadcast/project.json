@@ -1,0 +1,52 @@
+{
+  "name": "broadcast",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "root": "services/broadcast",
+  "sourceRoot": "services/broadcast",
+  "tags": [
+    "type:service",
+    "lang:go",
+    "scope:broadcast"
+  ],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/broadcast",
+        "command": "node ../../tools/gofmt-check.mjs"
+      }
+    },
+    "vet": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/broadcast",
+        "command": "go vet ./..."
+      }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/broadcast",
+        "command": "go test ./tests/unit/..."
+      }
+    },
+    "test-integration": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/broadcast",
+        "command": "go test ./tests/integration/..."
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": [
+        "{projectRoot}/bin"
+      ],
+      "options": {
+        "cwd": "services/broadcast",
+        "command": "go build -o bin/api ./cmd/api"
+      }
+    }
+  }
+}

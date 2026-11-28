@@ -115,7 +115,7 @@ if (-not $dbPw) { throw "Identity DATABASE_URL must carry the local Postgres rol
 $dbPwEnc = [System.Uri]::EscapeDataString($dbPw)
 
 $existing = @{}
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce")) {
   $existing[$n] = Read-DotEnv (Join-Path (& $svcDir $n) ".env")
 }
 $all = @($idEnv) + @($existing.Values)
@@ -137,6 +137,10 @@ $keys = @{
   LIVEKIT_API_SECRET              = Get-Or-NewKey "LIVEKIT_API_SECRET" @($existing["media"], (Read-DotEnv (Join-Path $root "deploy\docker\.env")))
   # Media internal reads (GL-ADR-036): Cosmetics asks who is in which voice room.
   MEDIA_INTERNAL_API_KEY          = Get-Or-NewKey "MEDIA_INTERNAL_API_KEY" @($existing["media"], $existing["cosmetics"])
+  # GLINT & LIVE (GL-ADR-038/040/042): each new service's own internal key.
+  PUBLISHING_INTERNAL_API_KEY     = Get-Or-NewKey "PUBLISHING_INTERNAL_API_KEY" @($existing["publishing"])
+  BROADCAST_INTERNAL_API_KEY      = Get-Or-NewKey "BROADCAST_INTERNAL_API_KEY" @($existing["broadcast"], $existing["commerce"])
+  COMMERCE_INTERNAL_API_KEY       = Get-Or-NewKey "COMMERCE_INTERNAL_API_KEY" @($existing["commerce"])
 }
 
 # Elasticsearch password: shared by Compose (deploy/docker/.env) and Search.
@@ -207,7 +211,7 @@ Set-DotEnv $identityEnvPath $idVals "identity"
 
 Set-DotEnv $dockerEnvPath @{ ELASTIC_PASSWORD = $esPw; LIVEKIT_API_SECRET = $keys.LIVEKIT_API_SECRET } "deploy/docker"
 
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce")) {
   $dir = & $svcDir $n
   $envPath = Join-Path $dir ".env"
   if (-not (Test-Path -LiteralPath $envPath)) {
@@ -283,6 +287,34 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       # Voice-join entrance (GL-ADR-036): Media internal read.
       $v["MEDIA_INTERNAL_URL"] = "http://127.0.0.1:8087"; $v["MEDIA_INTERNAL_API_KEY"] = $keys.MEDIA_INTERNAL_API_KEY
     }
+    "publishing" {
+      # Publishing (GL-ADR-038): Glints; LocalStack S3 quarantine + assets buckets, SNS events.
+      # Keeps CACHE_REDIS_ADDRS: hot Glint reads go through cachex (M7).
+      foreach ($k in @("IDENTITY_GRPC_ADDR", "COMMUNITY_GRPC_ADDR")) { $v.Remove($k) }
+      $v["PORT"] = "8092"; $v["HTTP_BIND"] = "127.0.0.1"
+      $v["PUBLISHING_INTERNAL_API_KEY"] = $keys.PUBLISHING_INTERNAL_API_KEY
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+      $v["S3_ENDPOINT"] = "http://127.0.0.1:4566"; $v["S3_REGION"] = "ap-southeast-1"
+      $v["S3_QUARANTINE_BUCKET"] = "glitch-local-uploads"; $v["S3_BUCKET"] = "glitch-local-assets"
+      $v["S3_ACCESS_KEY_ID"] = "test"; $v["S3_SECRET_ACCESS_KEY"] = "test"
+    }
+    "broadcast" {
+      # Broadcast Control (GL-ADR-040): Media stage, LiveKit Egress, MediaMTX auth callback.
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_GRPC_ADDR", "COMMUNITY_GRPC_ADDR")) { $v.Remove($k) }
+      $v["PORT"] = "8093"; $v["HTTP_BIND"] = "127.0.0.1"
+      $v["BROADCAST_INTERNAL_API_KEY"] = $keys.BROADCAST_INTERNAL_API_KEY
+      $v["MEDIA_INTERNAL_URL"] = "http://127.0.0.1:8087"; $v["MEDIA_INTERNAL_API_KEY"] = $keys.MEDIA_INTERNAL_API_KEY
+      $v["LIVEKIT_API_URL"] = "http://127.0.0.1:7880"; $v["LIVEKIT_API_KEY"] = "glitch-local"; $v["LIVEKIT_API_SECRET"] = $keys.LIVEKIT_API_SECRET
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+    }
+    "commerce" {
+      # Commerce (GL-ADR-042): Flares simulator; asks Broadcast Control who may receive gifts.
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_GRPC_ADDR", "COMMUNITY_GRPC_ADDR")) { $v.Remove($k) }
+      $v["PORT"] = "8094"; $v["HTTP_BIND"] = "127.0.0.1"
+      $v["COMMERCE_INTERNAL_API_KEY"] = $keys.COMMERCE_INTERNAL_API_KEY
+      $v["BROADCAST_INTERNAL_URL"] = "http://127.0.0.1:8093"; $v["BROADCAST_INTERNAL_API_KEY"] = $keys.BROADCAST_INTERNAL_API_KEY
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+    }
     "realtime" {
       $v["WS_PUBLIC_URL"] = "ws://127.0.0.1:8084/ws"; $v["WS_ALLOWED_ORIGINS"] = "localhost:3000"
       foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP")) { $v.Remove($k) }
@@ -302,6 +334,8 @@ Set-DotEnv $webEnv @{
   NOTIFICATION_INTERNAL_URL = "http://127.0.0.1:8085"; SUBSCRIPTION_INTERNAL_URL = "http://127.0.0.1:8086"
   SEARCH_INTERNAL_URL = "http://127.0.0.1:8090"; MEDIA_INTERNAL_URL = "http://127.0.0.1:8087"
   COSMETICS_INTERNAL_URL = "http://127.0.0.1:8091"
+  PUBLISHING_INTERNAL_URL = "http://127.0.0.1:8092"; BROADCAST_INTERNAL_URL = "http://127.0.0.1:8093"
+  COMMERCE_INTERNAL_URL = "http://127.0.0.1:8094"
   NEXT_PUBLIC_REALTIME_WS_URL = "ws://127.0.0.1:8084/ws"
   IDENTITY_INTERNAL_KEY = $keys.IDENTITY_INTERNAL_API_KEY
   NEXT_PUBLIC_COMMUNITY_DATA_SOURCE = "live"; NEXT_PUBLIC_MESSAGING_DATA_SOURCE = "live"

@@ -6,7 +6,8 @@
  */
 
 export type UpstreamService =
-  | "identity" | "community" | "messaging" | "subscription" | "notification" | "realtime" | "search" | "media" | "cosmetics";
+  | "identity" | "community" | "messaging" | "subscription" | "notification" | "realtime" | "search" | "media" | "cosmetics"
+  | "publishing" | "broadcast" | "commerce";
 
 const INTERNAL_ENV: Record<UpstreamService, string> = {
   identity: "IDENTITY_INTERNAL_URL",
@@ -18,6 +19,9 @@ const INTERNAL_ENV: Record<UpstreamService, string> = {
   search: "SEARCH_INTERNAL_URL",
   media: "MEDIA_INTERNAL_URL",
   cosmetics: "COSMETICS_INTERNAL_URL",
+  publishing: "PUBLISHING_INTERNAL_URL",
+  broadcast: "BROADCAST_INTERNAL_URL",
+  commerce: "COMMERCE_INTERNAL_URL",
 };
 
 /** Absolute upstream URL for a service path such as `/v1/plans?scope=USER`. */

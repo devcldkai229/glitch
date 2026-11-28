@@ -99,3 +99,14 @@ test("media gateway (GL-ADR-032): only /v1/voice, never internal routes", () => 
   assert.equal(matchGatewayRoute("media", "POST", ["v1", "other"]), null);
   assert.equal(matchGatewayRoute("media", "DELETE", ["v1", "voice", "leave"]), null);
 });
+
+test("GLINT & LIVE gateways: v1 only, never internal routes; commerce has no writes beyond POST", () => {
+  for (const svc of ["publishing", "broadcast", "commerce"] as const) {
+    assert.equal(matchGatewayRoute(svc, "GET", ["v1", "x"])?.servicePath, "/v1/x");
+    assert.equal(matchGatewayRoute(svc, "GET", ["v1", "x"])?.public, false);
+    assert.equal(matchGatewayRoute(svc, "POST", ["internal", "v1", "x"]), null);
+    assert.equal(matchGatewayRoute(svc, "GET", ["health", "ready"]), null);
+  }
+  assert.equal(matchGatewayRoute("commerce", "DELETE", ["v1", "wallet"]), null);
+  assert.notEqual(matchGatewayRoute("publishing", "PATCH", ["v1", "glints", "01a30000-0000-7000-8000-0000000000d1"]), null);
+});

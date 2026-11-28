@@ -14,6 +14,9 @@ CREATE SCHEMA IF NOT EXISTS realtime;
 CREATE SCHEMA IF NOT EXISTS search;
 CREATE SCHEMA IF NOT EXISTS media;
 CREATE SCHEMA IF NOT EXISTS cosmetics;
+CREATE SCHEMA IF NOT EXISTS publishing;
+CREATE SCHEMA IF NOT EXISTS broadcast;
+CREATE SCHEMA IF NOT EXISTS commerce;
 
 -- Migration owners (DDL) and runtime app roles (DML) per context
 DO $$
@@ -91,11 +94,35 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cosmetics_app') THEN
     EXECUTE format('CREATE ROLE cosmetics_app LOGIN PASSWORD %L', local_pw);
   END IF;
+
+  -- publishing (GL-ADR-038)
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'publishing_migrate') THEN
+    EXECUTE format('CREATE ROLE publishing_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'publishing_app') THEN
+    EXECUTE format('CREATE ROLE publishing_app LOGIN PASSWORD %L', local_pw);
+  END IF;
+
+  -- broadcast (GL-ADR-040)
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'broadcast_migrate') THEN
+    EXECUTE format('CREATE ROLE broadcast_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'broadcast_app') THEN
+    EXECUTE format('CREATE ROLE broadcast_app LOGIN PASSWORD %L', local_pw);
+  END IF;
+
+  -- commerce (GL-ADR-042)
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'commerce_migrate') THEN
+    EXECUTE format('CREATE ROLE commerce_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'commerce_app') THEN
+    EXECUTE format('CREATE ROLE commerce_app LOGIN PASSWORD %L', local_pw);
+  END IF;
 END
 $$;
 
 -- migrate CLIs may run CREATE SCHEMA IF NOT EXISTS (needs DB CREATE)
-GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate, media_migrate, cosmetics_migrate;
+GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate, media_migrate, cosmetics_migrate, publishing_migrate, broadcast_migrate, commerce_migrate;
 
 -- Ownership + grants: migrate owns schema; app has DML only after migrations
 GRANT USAGE, CREATE ON SCHEMA identity TO identity_migrate;
@@ -131,6 +158,15 @@ ALTER SCHEMA media OWNER TO media_migrate;
 GRANT USAGE, CREATE ON SCHEMA cosmetics TO cosmetics_migrate;
 GRANT USAGE ON SCHEMA cosmetics TO cosmetics_app;
 ALTER SCHEMA cosmetics OWNER TO cosmetics_migrate;
+GRANT USAGE, CREATE ON SCHEMA publishing TO publishing_migrate;
+GRANT USAGE ON SCHEMA publishing TO publishing_app;
+ALTER SCHEMA publishing OWNER TO publishing_migrate;
+GRANT USAGE, CREATE ON SCHEMA broadcast TO broadcast_migrate;
+GRANT USAGE ON SCHEMA broadcast TO broadcast_app;
+ALTER SCHEMA broadcast OWNER TO broadcast_migrate;
+GRANT USAGE, CREATE ON SCHEMA commerce TO commerce_migrate;
+GRANT USAGE ON SCHEMA commerce TO commerce_app;
+ALTER SCHEMA commerce OWNER TO commerce_migrate;
 
 -- Default privileges so future tables created by migrate are usable by app
 ALTER DEFAULT PRIVILEGES FOR ROLE identity_migrate IN SCHEMA identity
@@ -175,3 +211,15 @@ ALTER DEFAULT PRIVILEGES FOR ROLE cosmetics_migrate IN SCHEMA cosmetics
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO cosmetics_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE cosmetics_migrate IN SCHEMA cosmetics
   GRANT USAGE, SELECT ON SEQUENCES TO cosmetics_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE publishing_migrate IN SCHEMA publishing
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO publishing_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE publishing_migrate IN SCHEMA publishing
+  GRANT USAGE, SELECT ON SEQUENCES TO publishing_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE broadcast_migrate IN SCHEMA broadcast
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO broadcast_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE broadcast_migrate IN SCHEMA broadcast
+  GRANT USAGE, SELECT ON SEQUENCES TO broadcast_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE commerce_migrate IN SCHEMA commerce
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO commerce_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE commerce_migrate IN SCHEMA commerce
+  GRANT USAGE, SELECT ON SEQUENCES TO commerce_app;

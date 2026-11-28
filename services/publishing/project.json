@@ -1,0 +1,52 @@
+{
+  "name": "publishing",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "root": "services/publishing",
+  "sourceRoot": "services/publishing",
+  "tags": [
+    "type:service",
+    "lang:go",
+    "scope:publishing"
+  ],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/publishing",
+        "command": "node ../../tools/gofmt-check.mjs"
+      }
+    },
+    "vet": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/publishing",
+        "command": "go vet ./..."
+      }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/publishing",
+        "command": "go test ./tests/unit/..."
+      }
+    },
+    "test-integration": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/publishing",
+        "command": "go test ./tests/integration/..."
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": [
+        "{projectRoot}/bin"
+      ],
+      "options": {
+        "cwd": "services/publishing",
+        "command": "go build -o bin/api ./cmd/api"
+      }
+    }
+  }
+}

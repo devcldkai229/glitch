@@ -1,0 +1,84 @@
+// Package config loads commerce settings from the environment and fails fast
+// on anything missing (no secrets have defaults).
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// DefaultPort is the commerce local port (tools/services.ps1).
+const DefaultPort = "8094"
+
+// Config is the process configuration.
+type Config struct {
+	Port        string
+	DatabaseURL string
+	// DBMaxConns bounds the pgx pool (DB_MAX_CONNS, default 20). Two replicas
+	// of a service share the cluster's max_connections, so keep it explicit.
+	DBMaxConns int32
+	RedisURL   string
+
+	Issuer       string
+	ClientID     string
+	JWKSURL      string
+	JWKSCacheTTL time.Duration
+
+	// InternalKey gates /internal/* routes of this service.
+	InternalKey string
+
+	IdentityBaseURL      string
+	IdentityInternalKey  string
+	CommunityBaseURL     string
+	CommunityInternalKey string
+	MediaBaseURL         string
+	MediaInternalKey     string
+	BroadcastBaseURL     string
+	BroadcastInternalKey string
+}
+
+func env(k string) string { return strings.TrimSpace(os.Getenv(k)) }
+
+// Load reads and validates the environment.
+func Load() (Config, error) {
+	c := Config{
+		Port: env("PORT"), DatabaseURL: env("DATABASE_URL"), RedisURL: env("REDIS_URL"), DBMaxConns: 20,
+		Issuer: env("COGNITO_ISSUER"), ClientID: env("COGNITO_CLIENT_ID"), JWKSURL: env("JWKS_URL"),
+		JWKSCacheTTL: time.Hour, InternalKey: env("COMMERCE_INTERNAL_API_KEY"),
+		IdentityBaseURL: env("IDENTITY_INTERNAL_URL"), IdentityInternalKey: env("IDENTITY_INTERNAL_API_KEY"),
+		CommunityBaseURL: env("COMMUNITY_INTERNAL_URL"), CommunityInternalKey: env("COMMUNITY_INTERNAL_API_KEY"),
+		MediaBaseURL: env("MEDIA_INTERNAL_URL"), MediaInternalKey: env("MEDIA_INTERNAL_API_KEY"),
+		BroadcastBaseURL: env("BROADCAST_INTERNAL_URL"), BroadcastInternalKey: env("BROADCAST_INTERNAL_API_KEY"),
+	}
+	if c.Port == "" {
+		c.Port = DefaultPort
+	}
+	if raw := env("DB_MAX_CONNS"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 2 || n > 200 {
+			return Config{}, fmt.Errorf("config: DB_MAX_CONNS must be 2..200")
+		}
+		c.DBMaxConns = int32(n)
+	}
+	if c.JWKSURL == "" && c.Issuer != "" {
+		c.JWKSURL = strings.TrimRight(c.Issuer, "/") + "/.well-known/jwks.json"
+	}
+	var missing []string
+	for k, v := range map[string]string{
+		"DATABASE_URL": c.DatabaseURL, "COGNITO_ISSUER": c.Issuer, "COGNITO_CLIENT_ID": c.ClientID,
+	} {
+		if v == "" || strings.Contains(v, "<") {
+			missing = append(missing, k)
+		}
+	}
+	if len(missing) > 0 {
+		return Config{}, fmt.Errorf("config: missing or placeholder: %s", strings.Join(missing, ", "))
+	}
+	if !strings.HasPrefix(c.Issuer, "https://") {
+		return Config{}, fmt.Errorf("config: COGNITO_ISSUER must be https")
+	}
+	return c, nil
+}
