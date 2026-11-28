@@ -128,9 +128,9 @@ export function useLoadout(userId: string | undefined | null) {
 
 /* ---- Viewer preferences (this browser only) ------------------------------ */
 
-export type CosmeticPrefs = { showOthers: boolean; playEffects: boolean };
+export type CosmeticPrefs = { showOthers: boolean; playEffects: boolean; allowShake: boolean };
 const PREFS_KEY = "glitch.cosmetics.prefs";
-const DEFAULT_PREFS: CosmeticPrefs = { showOthers: true, playEffects: true };
+const DEFAULT_PREFS: CosmeticPrefs = { showOthers: true, playEffects: true, allowShake: true };
 let prefsCache: CosmeticPrefs | null = null;
 const prefListeners = new Set<() => void>();
 

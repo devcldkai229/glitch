@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { createPortal } from "react-dom";
 
 import { UserAvatar } from "@/components/common/user-avatar";
+import { Cinematic, useShakeOnce } from "@/components/cosmetics/cinematic";
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
 import { cosmeticsKeys, useCosmeticPrefs } from "@/hooks/cosmetics/use-cosmetics";
 import { useT } from "@/i18n/provider";
@@ -37,12 +38,85 @@ function useMember(communityId: string, userId: string) {
   });
 }
 
-/** Entrance: a short banner at the top of the screen with the burst over the avatar. */
-function Entrance({ t }: { t: Trigger }) {
-  const onDone = useCallback(() => useFxStore.getState().done(t.trigger_id), [t.trigger_id]);
+function useChannelName(communityId: string, channelId: string | undefined) {
+  return useCommunityWorkspaceStore((s) => (channelId ? s.bundles[communityId]?.channels.find((c) => c.id === channelId)?.name : undefined));
+}
+
+/**
+ * Who arrived and how: a voice join says which room; a LEGENDARY entrance
+ * with `cinematic` gets the full-screen intro (GL-ADR-036), others the banner.
+ */
+function Arrival({ t, allowShake }: { t: Trigger; allowShake: boolean }) {
   const tr = useT();
   const member = useMember(t.community_id, t.user_id);
+  const channel = useChannelName(t.community_id, t.channel_id);
+  const onDone = useCallback(() => useFxStore.getState().done(t.trigger_id), [t.trigger_id]);
+  const name = t.preview_name ?? member?.displayName ?? tr("cosmetics.fx.someone");
+  const seed = t.preview_seed ?? member?.avatarSeed;
+  const line =
+    t.kind === "voice_join"
+      ? channel
+        ? tr("cosmetics.fx.joinedVoiceIn", { channel })
+        : tr("cosmetics.fx.joinedVoice")
+      : tr("cosmetics.fx.arrived");
+  return (
+    <>
+      {t.render.cinematic ? (
+        <Cinematic render={t.render} name={name} avatarSeed={seed} line={line} allowShake={allowShake} onDone={onDone} />
+      ) : (
+        <Entrance t={t} name={name} seed={seed} line={line} allowShake={allowShake} onDone={onDone} />
+      )}
+      {t.kind === "voice_join" ? <TileBurst t={t} /> : null}
+    </>
+  );
+}
+
+/** Voice join: the burst over the joiner's tile when the room is on screen. */
+function TileBurst({ t }: { t: Trigger }) {
   const sheet = useSheet(t.render.asset);
+  const [rect, setRect] = useState<DOMRect | null>(null);
+  useEffect(() => {
+    let tries = 0;
+    let timer = 0;
+    const find = () => {
+      const el = document.querySelector<HTMLElement>(`[data-voice-user="${CSS.escape(t.user_id)}"]`);
+      if (el) setRect(el.getBoundingClientRect());
+      else if (++tries < 15) timer = window.setTimeout(find, 150);
+    };
+    find();
+    return () => window.clearTimeout(timer);
+  }, [t.user_id]);
+  if (!rect || !sheet) return null;
+  return createPortal(
+    <span
+      className="pointer-events-none fixed z-[75]"
+      style={{ left: rect.left + rect.width / 2, top: rect.top + rect.height / 2, transform: "translate(-50%, -50%)" }}
+      aria-hidden
+    >
+      <Sprite asset={t.render.asset} mode="once" scale={pixelScale(sheet, Math.min(rect.height * 1.4, 260) * (t.render.scale ?? 1))} />
+    </span>,
+    document.body,
+  );
+}
+
+/** Entrance: a short banner at the top of the screen with the burst over the avatar. */
+function Entrance({
+  t,
+  name,
+  seed,
+  line,
+  allowShake,
+  onDone,
+}: {
+  t: Trigger;
+  name: string;
+  seed?: string | null;
+  line: string;
+  allowShake: boolean;
+  onDone: () => void;
+}) {
+  const sheet = useSheet(t.render.asset);
+  useShakeOnce(t.render, allowShake, 150);
   const [gone, setGone] = useState(false);
   useEffect(() => {
     const id = window.setTimeout(() => setGone(true), 4200);
@@ -51,7 +125,6 @@ function Entrance({ t }: { t: Trigger }) {
   useEffect(() => {
     if (gone) onDone();
   }, [gone, onDone]);
-  const name = member?.displayName ?? tr("cosmetics.fx.someone");
   const colors = t.render.colors ?? ["#818cf8", "#22d3ee"];
   return (
     <div
@@ -75,10 +148,10 @@ function Entrance({ t }: { t: Trigger }) {
               <Sprite asset={t.render.asset} mode="once" scale={pixelScale(sheet, 132 * (t.render.scale ?? 1))} />
             </span>
           ) : null}
-          <UserAvatar name={name} dicebearSeed={member?.avatarSeed} size="md" />
+          <UserAvatar name={name} dicebearSeed={seed} size="md" />
         </span>
         <span className="text-sm text-white">
-          <span className="font-semibold">{name}</span> {tr("cosmetics.fx.arrived")}
+          <span className="font-semibold">{name}</span> {line}
         </span>
       </div>
     </div>
@@ -164,10 +237,10 @@ export function CosmeticsFx() {
       <MyLoadoutBridge />
       {prefs.playEffects
         ? active.map((t) =>
-            t.kind === "entrance" ? (
-              <Entrance key={t.trigger_id} t={t} />
-            ) : (
+            t.kind === "first_message" ? (
               <FirstMessage key={t.trigger_id} t={t} />
+            ) : (
+              <Arrival key={t.trigger_id} t={t} allowShake={prefs.allowShake} />
             ),
           )
         : null}

@@ -64,8 +64,8 @@ function PackPreview({ look, me, colors }: { look: Loadout; me: Me; colors: stri
       <ProfileDecor loadout={look}>
         <div className="h-16 bg-linear-to-br from-glitch-accent/30 via-glitch-surface-2 to-glitch-surface" />
         <div className="-mt-9 px-5 pb-5">
-          <DecoratedAvatar loadout={look} size={72}>
-            <UserAvatar name={me.name} dicebearSeed={me.seed} size="xl" className="size-18 ring-4 ring-glitch-surface" />
+          <DecoratedAvatar loadout={look} size={80}>
+            <UserAvatar name={me.name} dicebearSeed={me.seed} size="xl" className="rounded-full ring-4 ring-glitch-surface" />
           </DecoratedAvatar>
           <Nameplate loadout={look} className="-mx-2 mt-3 px-2 py-1">
             <p className="font-display text-lg font-semibold text-glitch-text">{me.name}</p>
@@ -172,10 +172,11 @@ function PackEditor({ ws, me, collection, pack, onSaved }: { ws: Workspace; me: 
             </Select>
           </Field>
         </fieldset>
+        {!draft.slots["community.entrance"] ? <p className="text-xs text-amber-200">{t("designer.pack.needsEntrance")}</p> : null}
         <p className="text-xs text-glitch-muted">{t("designer.pack.saleNote")}</p>
         <button
           type="button"
-          disabled={locked || save.isPending || filled < 2 || !priceOk || !draft.name.en.trim() || !draft.name.vi.trim()}
+          disabled={locked || save.isPending || filled < 2 || !draft.slots["community.entrance"] || !priceOk || !draft.name.en.trim() || !draft.name.vi.trim()}
           onClick={submit}
           className={cn(buttonVariants(), "gap-1.5 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90")}
         >

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ImagePlus, Loader2, Plus, RotateCcw, Save } from "lucide-react";
+import { ImagePlus, Loader2, Play, Plus, RotateCcw, Save } from "lucide-react";
 import { toast } from "sonner";
 
 import { useBilingual } from "@/components/cosmetics/shop-view";
@@ -14,6 +14,7 @@ import { useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
 import type { Anchor } from "@/lib/cosmetics/sprite-math";
 import { SLOT_ORDER, type SlotKey } from "@/lib/cosmetics/types";
+import { previewTrigger } from "@/lib/cosmetics/triggers";
 import { cn } from "@/lib/utils";
 
 const RARITIES = ["COMMON", "RARE", "EPIC", "LEGENDARY"] as const;
@@ -70,6 +71,8 @@ export function EffectsTab({ ws, me, seedAsset }: { ws: Workspace; me: Me; seedA
   const colors = draft.render.colors ?? [];
   const offset = draft.render.offset ?? [0, 0];
   const ready = draft.render.asset && draft.name.en.trim() && draft.name.vi.trim();
+  // Shake and the full-screen intro are for LEGENDARY entrance effects only (server-checked too).
+  const legendary = draft.slot === "community.entrance" && draft.rarity === "LEGENDARY";
 
   const submit = () =>
     save.mutate(
@@ -79,6 +82,8 @@ export function EffectsTab({ ws, me, seedAsset }: { ws: Workspace; me: Me; seedA
           ...draft.render,
           colors: colors.length ? colors : undefined,
           offset: offset[0] || offset[1] ? offset : undefined,
+          shake: legendary ? draft.render.shake : undefined,
+          cinematic: legendary ? draft.render.cinematic : undefined,
           scale: draft.render.scale === 1 ? undefined : draft.render.scale,
           opacity: draft.render.opacity === 1 ? undefined : draft.render.opacity,
         },
@@ -282,6 +287,59 @@ export function EffectsTab({ ws, me, seedAsset }: { ws: Workspace; me: Me; seedA
               <span className="w-10 text-right tabular-nums">{Math.round((draft.render.opacity ?? 1) * 100)}%</span>
             </label>
           </fieldset>
+
+          {draft.slot === "community.entrance" ? (
+            <fieldset className="space-y-2 rounded-xl bg-glitch-bg/40 p-3 ring-1 ring-amber-400/30">
+              <legend className="px-1 text-xs font-semibold text-amber-200">{t("designer.effect.premium")}</legend>
+              <p className="text-[11px] text-glitch-muted">{t("designer.effect.premiumHint")}</p>
+              <div role="radiogroup" aria-label={t("designer.effect.shake")} className="flex flex-wrap items-center gap-1">
+                <span className="mr-1 w-16 text-xs text-glitch-muted">{t("designer.effect.shake")}</span>
+                {(["", "soft", "strong"] as const).map((v) => (
+                  <button
+                    key={v || "none"}
+                    type="button"
+                    role="radio"
+                    disabled={!legendary}
+                    aria-checked={(draft.render.shake ?? "") === v}
+                    onClick={() => setRender({ shake: v || undefined })}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 text-xs ring-1 disabled:opacity-40",
+                      (draft.render.shake ?? "") === v ? "bg-amber-400 text-glitch-bg ring-amber-400" : "text-glitch-muted ring-glitch-border hover:text-glitch-text",
+                    )}
+                  >
+                    {t(`designer.effect.shake_${v || "none"}`)}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center gap-2 text-xs text-glitch-text">
+                <input
+                  type="checkbox"
+                  disabled={!legendary}
+                  checked={Boolean(draft.render.cinematic)}
+                  onChange={(e) => setRender({ cinematic: e.target.checked || undefined })}
+                  className="size-4 accent-amber-400"
+                />
+                {t("designer.effect.cinematic")}
+              </label>
+              <button
+                type="button"
+                disabled={!draft.render.asset}
+                onClick={() =>
+                  previewTrigger({
+                    kind: "entrance",
+                    user_id: me.id,
+                    community_id: "preview",
+                    render: legendary ? draft.render : { ...draft.render, shake: undefined, cinematic: undefined },
+                    preview_name: me.name,
+                    preview_seed: me.seed,
+                  })
+                }
+                className={cn(buttonVariants({ size: "sm", variant: "outline" }), "gap-1.5")}
+              >
+                <Play className="size-3.5" aria-hidden /> {t("designer.effect.playIntro")}
+              </button>
+            </fieldset>
+          ) : null}
 
           <fieldset className="space-y-2">
             <legend className="text-xs font-semibold text-glitch-muted">{t("designer.effect.colors")}</legend>

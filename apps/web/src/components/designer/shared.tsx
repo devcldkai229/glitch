@@ -265,8 +265,8 @@ export function PlacementStage({
     surface = (
       <div className="grid h-72 place-items-center">
         <div ref={host} className="inline-flex">
-          <DecoratedAvatar loadout={look} size={112} animate="always">
-            <UserAvatar name={me.name} dicebearSeed={me.seed} size="xl" className="size-28" />
+          <DecoratedAvatar loadout={look} size={80} animate="always">
+            <UserAvatar name={me.name} dicebearSeed={me.seed} size="xl" />
           </DecoratedAvatar>
         </div>
       </div>

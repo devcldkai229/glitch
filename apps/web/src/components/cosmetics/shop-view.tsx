@@ -89,6 +89,11 @@ function ItemCard({
         <span className={cn("absolute top-2 left-2 rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase", RARITY_CLASS[item.rarity])}>
           {t(`cosmetics.rarity.${item.rarity}`)}
         </span>
+        {item.render.cinematic ? (
+          <span className="absolute bottom-2 left-2 rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-amber-200 uppercase ring-1 ring-amber-300/40">
+            {t("cosmetics.premiumBadge")}
+          </span>
+        ) : null}
         {equipped ? (
           <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-glitch-success/20 px-2 py-0.5 text-[10px] font-semibold text-glitch-success">
             <Check className="size-3" aria-hidden /> {t("cosmetics.wearing")}

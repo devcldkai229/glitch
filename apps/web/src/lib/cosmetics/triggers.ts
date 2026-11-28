@@ -62,6 +62,27 @@ export function onCommunityOpened(communityId: string) {
   );
 }
 
+/**
+ * After the viewer joins a voice channel (fresh join, not a reconnect): their
+ * entrance plays for the community (GL-ADR-036). Media confirms the room.
+ */
+export function onVoiceJoined(channelId: string) {
+  if (!mine?.slots["community.entrance"]) return;
+  if (!onceInSession(`glitch.fx.voice.${channelId}`, 2 * 60_000)) return;
+  void bffFetch("/api/gw/cosmetics/v1/effects/voice-join", { method: "POST", body: { channel_id: channelId } }).catch(() => undefined);
+}
+
+/** Play an effect locally (Studio / Designer Studio previews); never sent anywhere. */
+export function previewTrigger(t: Omit<Trigger, "trigger_id" | "expires_at" | "revision" | "item">) {
+  useFxStore.getState().push({
+    ...t,
+    item: "preview",
+    revision: 0,
+    trigger_id: `preview-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    expires_at: new Date(Date.now() + 8_000).toISOString(),
+  });
+}
+
 /* ---- Incoming triggers ---------------------------------------------------- */
 
 type FxState = {

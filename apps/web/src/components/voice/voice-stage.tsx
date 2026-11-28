@@ -162,6 +162,7 @@ function PersonTile({
   return (
     <li
       ref={setBox}
+      data-voice-user={m.userId}
       className={cn(
         "group relative flex min-h-0 items-center justify-center overflow-hidden rounded-xl border bg-glitch-surface transition-[border-color,box-shadow] duration-150",
         compact ? "aspect-video w-44 shrink-0" : focused ? "size-full" : "aspect-video min-h-36",

@@ -29,6 +29,7 @@ import { useFormat, useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
 import { pixelScale } from "@/lib/cosmetics/sprite-math";
 import { SLOT_ORDER, type CatalogItem, type Loadout, type SlotKey } from "@/lib/cosmetics/types";
+import { previewTrigger } from "@/lib/cosmetics/triggers";
 import { cn } from "@/lib/utils";
 
 type Draft = Partial<Record<SlotKey, string | null>>;
@@ -119,7 +120,11 @@ export function StudioView() {
       return;
     }
     // One-shot effects play right away in the preview on the right.
-    if (active === "community.entrance") setReplay((r) => ({ kind: "entrance", n: r.n + 1 }));
+    if (active === "community.entrance") {
+      if (it.render.cinematic || it.render.shake) {
+        previewTrigger({ kind: "entrance", user_id: me.id, community_id: "preview", render: it.render, preview_name: me.name, preview_seed: me.seed });
+      } else setReplay((r) => ({ kind: "entrance", n: r.n + 1 }));
+    }
     if (active === "message.first") setReplay((r) => ({ kind: "first", n: r.n + 1 }));
     setDraft((d) => {
       const next = { ...d, [active]: it.slug };
@@ -346,7 +351,15 @@ export function StudioView() {
               <button
                 type="button"
                 disabled={!entranceAsset}
-                onClick={() => setReplay((r) => ({ kind: "entrance", n: r.n + 1 }))}
+                onClick={() => {
+                  const entrance = preview.slots["community.entrance"];
+                  // Premium entrances (GL-ADR-036) play their real full-screen intro.
+                  if (entrance && (entrance.render.cinematic || entrance.render.shake)) {
+                    previewTrigger({ kind: "entrance", user_id: me.id, community_id: "preview", render: entrance.render, preview_name: me.name, preview_seed: me.seed });
+                  } else {
+                    setReplay((r) => ({ kind: "entrance", n: r.n + 1 }));
+                  }
+                }}
                 className={cn(buttonVariants({ size: "sm", variant: "outline" }), "gap-1.5")}
               >
                 <Play className="size-3.5" aria-hidden /> {t("cosmetics.studio.playEntrance")}
@@ -384,6 +397,10 @@ export function StudioView() {
               <label className="flex items-center justify-between gap-3 text-sm text-glitch-text">
                 {t("cosmetics.prefs.playEffects")}
                 <Switch checked={prefs.playEffects} onCheckedChange={(v) => setCosmeticPrefs({ playEffects: v })} />
+              </label>
+              <label className="flex items-center justify-between gap-3 text-sm text-glitch-text">
+                {t("cosmetics.prefs.allowShake")}
+                <Switch checked={prefs.allowShake} onCheckedChange={(v) => setCosmeticPrefs({ allowShake: v })} />
               </label>
               <p className="text-xs text-glitch-muted">{t("cosmetics.prefs.note")}</p>
             </div>

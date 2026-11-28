@@ -15,6 +15,7 @@ import { toast } from "sonner";
 
 import { tNow } from "@/i18n/now";
 import { BffError, bffFetch } from "@/lib/bff/client";
+import { onVoiceJoined } from "@/lib/cosmetics/triggers";
 import type { ProfileRef } from "@/lib/community/mappers";
 import { attachLevel, detachAllLevels, detachLevel, isMeasured, onSpeakingChange, resumeLevels } from "@/lib/voice/audio-levels";
 import { classifyMediaError, isMissingSavedDevice } from "@/lib/voice/media-errors";
@@ -653,6 +654,10 @@ export async function joinVoice(target: VoiceTarget, self: SelfInfo): Promise<bo
     saveResume(target);
     store().set({ status: "connected", needsAudioUnlock: !r.canPlaybackAudio });
     cue("join");
+    // Entrance effect for the room (GL-ADR-036). The server confirms the
+    // admission and dedups; a reload that resumes the call does not replay
+    // (once per channel per tab session, plus the server cooldown).
+    onVoiceJoined(target.channelId);
     applySubscriptions();
 
     if (res.can_speak && !res.me.server_mute) await openMic(r);

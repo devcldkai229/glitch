@@ -8,6 +8,9 @@ export type RenderSpec = {
   /** Designer Studio placement (GL-ADR-035). */
   anchor?: "center" | "top" | "bottom" | "left" | "right";
   offset?: [number, number];
+  /** Premium entrance (GL-ADR-036, LEGENDARY entrance items only). */
+  shake?: "soft" | "strong";
+  cinematic?: boolean;
 };
 
 export type SlotKey =
@@ -77,7 +80,7 @@ export type Catalog = { collections: CatalogCollection[]; items: CatalogItem[]; 
 
 export type Trigger = {
   trigger_id: string;
-  kind: "entrance" | "first_message";
+  kind: "entrance" | "first_message" | "voice_join";
   user_id: string;
   community_id: string;
   channel_id?: string;
@@ -86,4 +89,7 @@ export type Trigger = {
   revision: number;
   render: RenderSpec;
   expires_at: string;
+  /** Local previews only (Studio / Designer Studio): who to show. */
+  preview_name?: string;
+  preview_seed?: string | null;
 };

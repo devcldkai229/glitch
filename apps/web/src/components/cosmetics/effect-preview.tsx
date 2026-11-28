@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useT } from "@/i18n/provider";
 import { pixelScale } from "@/lib/cosmetics/sprite-math";
 import type { Bilingual, CatalogCollection, CatalogItem } from "@/lib/cosmetics/types";
+import { previewTrigger } from "@/lib/cosmetics/triggers";
 import { cn } from "@/lib/utils";
 
 /** The one-shot burst, drawn over (in front of) the avatar it sits on. */
@@ -104,12 +105,19 @@ export function EffectPreviewDialog({
                 <DialogDescription>
                   {t(`cosmetics.slot.${item.slots[0]}`)} · {t(`cosmetics.rarity.${item.rarity}`)}
                   {collection ? ` · ${name(collection.name)}` : ""}
+                  {item.render.cinematic ? ` · ${t("cosmetics.premiumBadge")}` : ""}
                 </DialogDescription>
               </DialogHeader>
               {oneShot ? <InContext item={item} me={me} n={n} /> : null}
               <button
                 type="button"
-                onClick={() => setN((x) => x + 1)}
+                onClick={() => {
+                  setN((x) => x + 1);
+                  // Premium entrances (GL-ADR-036) replay their real full-screen intro.
+                  if (item.render.cinematic || item.render.shake) {
+                    previewTrigger({ kind: "entrance", user_id: me.id, community_id: "preview", render: item.render, preview_name: me.name, preview_seed: me.seed });
+                  }
+                }}
                 className={cn(buttonVariants({ size: "sm", variant: "outline" }), "gap-1.5")}
               >
                 <RotateCcw className="size-3.5" aria-hidden /> {t("cosmetics.replay")}
