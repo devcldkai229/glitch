@@ -29,8 +29,11 @@ func TestVoicePermissions(t *testing.T) {
 	if !ok || !bits.Has(role.BitConnectVoice) || !bits.Has(role.BitSpeak) || !bits.Has(role.BitSendMessages) {
 		t.Fatalf("member on VOICE: connect+speak+chat expected, got %s", bits.HexString())
 	}
-	if bits.Has(role.BitMuteMembers) || bits.Has(role.BitMoveMembers) || bits.Has(role.BitStream) {
-		t.Fatal("moderation/stream bits are not default")
+	if bits.Has(role.BitMuteMembers) || bits.Has(role.BitMoveMembers) {
+		t.Fatal("moderation bits are not default")
+	}
+	if !bits.Has(role.BitStream) || !bits.Has(role.BitShareScreen) {
+		t.Fatal("camera and screen share are on for @everyone by default (owner decision)")
 	}
 	if bits, _ := role.EvaluateEffective(in("TEXT", "ACTIVE")); !bits.Disjoint(role.VoiceBits) {
 		t.Fatal("voice bits must be stripped outside VOICE channels")
@@ -45,17 +48,17 @@ func TestVoicePermissions(t *testing.T) {
 	if bits, _ := role.EvaluateEffective(o); !bits.Covers(role.VoiceBits) {
 		t.Fatal("owner has every voice bit on VOICE")
 	}
-	if bits, _ := role.EvaluateEffective(in("VOICE", "ARCHIVED")); bits.Has(role.BitConnectVoice) || bits.Has(role.BitSpeak) {
+	if bits, _ := role.EvaluateEffective(in("VOICE", "ARCHIVED")); bits.Has(role.BitConnectVoice) || bits.Has(role.BitSpeak) || bits.Has(role.BitShareScreen) {
 		t.Fatal("archived VOICE channel is read-only")
 	}
 	timedOut := in("VOICE", "ACTIVE")
 	until := now.Add(time.Hour)
 	timedOut.MutedUntil = &until
-	if bits, _ := role.EvaluateEffective(timedOut); bits.Has(role.BitConnectVoice) || bits.Has(role.BitSpeak) {
+	if bits, _ := role.EvaluateEffective(timedOut); bits.Has(role.BitConnectVoice) || bits.Has(role.BitSpeak) || bits.Has(role.BitStream) || bits.Has(role.BitShareScreen) {
 		t.Fatal("a timed-out member cannot join or talk")
 	}
 
-	names, okNames := role.ParsePermissionNames([]string{"CONNECT_VOICE", "SPEAK", "MUTE_MEMBERS", "DEAFEN_MEMBERS", "MOVE_MEMBERS", "STREAM"})
+	names, okNames := role.ParsePermissionNames([]string{"CONNECT_VOICE", "SPEAK", "MUTE_MEMBERS", "DEAFEN_MEMBERS", "MOVE_MEMBERS", "STREAM", "SHARE_SCREEN"})
 	if !okNames || !names.Covers(role.VoiceBits) || !role.VoiceBits.Covers(names) {
 		t.Fatalf("permission names: %v", names)
 	}

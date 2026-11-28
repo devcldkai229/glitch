@@ -35,11 +35,12 @@ const (
 	BitMuteMembers   = 27
 	BitDeafenMembers = 28
 	BitMoveMembers   = 29 // disconnect / move members out of a voice channel
-	BitStream        = 30 // camera + screen share (Phase 2)
+	BitStream        = 30 // camera / live video in a voice channel
+	BitShareScreen   = 31 // share the screen (and its audio) in a voice channel
 )
 
 // VoiceBits are the bits that only apply to VOICE channels.
-var VoiceBits = PermissionSet{}.With(BitConnectVoice, BitSpeak, BitMuteMembers, BitDeafenMembers, BitMoveMembers, BitStream)
+var VoiceBits = PermissionSet{}.With(BitConnectVoice, BitSpeak, BitMuteMembers, BitDeafenMembers, BitMoveMembers, BitStream, BitShareScreen)
 
 // AllBits is every defined permission bit set.
 var AllBits = PermissionSet{}.With(
@@ -48,14 +49,14 @@ var AllBits = PermissionSet{}.With(
 	BitManageThreads, BitCreateInvite, BitManageInvites, BitChangeNickname, BitManageNicknames,
 	BitModerateMembers, BitKickMembers, BitBanMembers, BitManageMembers, BitManageChannels,
 	BitManageRoles, BitManageCommunity, BitViewAuditLog, BitStartLive, BitAdministrator,
-	BitConnectVoice, BitSpeak, BitMuteMembers, BitDeafenMembers, BitMoveMembers, BitStream,
+	BitConnectVoice, BitSpeak, BitMuteMembers, BitDeafenMembers, BitMoveMembers, BitStream, BitShareScreen,
 )
 
 // EveryoneDefaultAllow is the @everyone allow mask (plan §6 checkmarks).
 var EveryoneDefaultAllow = PermissionSet{}.With(
 	BitViewChannel, BitReadHistory, BitSendMessages, BitSendInThreads, BitCreateThreads,
 	BitAddReactions, BitAttachFiles, BitEmbedLinks, BitCreateInvite, BitChangeNickname,
-	BitConnectVoice, BitSpeak,
+	BitConnectVoice, BitSpeak, BitStream, BitShareScreen,
 )
 
 // With returns a copy of p with the given bit indices set.

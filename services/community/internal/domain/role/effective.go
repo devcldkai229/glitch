@@ -222,14 +222,14 @@ func EvaluateEffective(in EffectiveInput) (bits PermissionSet, ok bool) {
 			BitSendMessages, BitSendInThreads, BitCreateThreads,
 			BitAddReactions, BitAttachFiles, BitEmbedLinks, BitMentionEveryone,
 			BitManageMessages, BitManageThreads, BitStartLive,
-			BitConnectVoice, BitSpeak, BitStream,
+			BitConnectVoice, BitSpeak, BitStream, BitShareScreen,
 		))
 	}
 
 	if in.MutedUntil != nil && in.MutedUntil.After(now) {
 		bits = bits.AndNot(PermissionSet{}.With(
 			BitSendMessages, BitSendInThreads, BitAddReactions, BitStartLive,
-			BitConnectVoice, BitSpeak, BitStream, // a timed-out member cannot join or talk in voice
+			BitConnectVoice, BitSpeak, BitStream, BitShareScreen, // a timed-out member cannot join or talk in voice
 		))
 	}
 
