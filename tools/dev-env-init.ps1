@@ -126,6 +126,8 @@ $keys = @{
   SEARCH_INTERNAL_API_KEY         = Get-Or-NewKey "SEARCH_INTERNAL_API_KEY" @($existing["search"])
   # LiveKit (GL-ADR-032): one secret shared by the SFU container and Media Control.
   LIVEKIT_API_SECRET              = Get-Or-NewKey "LIVEKIT_API_SECRET" @($existing["media"], (Read-DotEnv (Join-Path $root "deploy\docker\.env")))
+  # Media internal reads (GL-ADR-036): Cosmetics asks who is in which voice room.
+  MEDIA_INTERNAL_API_KEY          = Get-Or-NewKey "MEDIA_INTERNAL_API_KEY" @($existing["media"], $existing["cosmetics"])
 }
 
 # Elasticsearch password: shared by Compose (deploy/docker/.env) and Search.
@@ -244,6 +246,7 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["PORT"] = "8087"; $v["HTTP_BIND"] = "127.0.0.1"
       $v["LIVEKIT_API_URL"] = "http://127.0.0.1:7880"; $v["LIVEKIT_PUBLIC_URL"] = "ws://rtc.localhost"
       $v["LIVEKIT_API_KEY"] = "glitch-local"; $v["LIVEKIT_API_SECRET"] = $keys.LIVEKIT_API_SECRET
+      $v["MEDIA_INTERNAL_API_KEY"] = $keys.MEDIA_INTERNAL_API_KEY
     }
     "cosmetics" {
       # Cosmetics (GL-ADR-034): Community + Messaging internal reads for the effect triggers.
@@ -253,6 +256,8 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       # Designer Studio asset library (GL-ADR-035): LocalStack S3, shared assets bucket.
       $v["S3_ENDPOINT"] = "http://127.0.0.1:4566"; $v["S3_REGION"] = "ap-southeast-1"; $v["S3_BUCKET"] = "glitch-local-assets"
       $v["S3_ACCESS_KEY_ID"] = "test"; $v["S3_SECRET_ACCESS_KEY"] = "test"
+      # Voice-join entrance (GL-ADR-036): Media internal read.
+      $v["MEDIA_INTERNAL_URL"] = "http://127.0.0.1:8087"; $v["MEDIA_INTERNAL_API_KEY"] = $keys.MEDIA_INTERNAL_API_KEY
     }
     "realtime" {
       $v["WS_PUBLIC_URL"] = "ws://127.0.0.1:8084/ws"; $v["WS_ALLOWED_ORIGINS"] = "localhost:3000"

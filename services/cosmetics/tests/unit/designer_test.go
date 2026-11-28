@@ -96,9 +96,13 @@ func TestPackRules(t *testing.T) {
 		"frame": {Slug: "frame", Kind: domain.KindAvatarDecoration, Slots: []string{"avatar.frame"}, Status: "DRAFT"},
 		"plate": {Slug: "plate", Kind: domain.KindNameplate, Slots: []string{"nameplate.base"}, Status: "PUBLISHED"},
 		"old":   {Slug: "old", Kind: domain.KindNameplate, Slots: []string{"nameplate.base"}, Status: "RETIRED"},
+		"enter": {Slug: "enter", Kind: domain.KindCommunityEntrance, Slots: []string{"community.entrance"}, Status: "DRAFT"},
 	}
-	if err := domain.ValidatePack(map[string]string{"avatar.frame": "frame", "nameplate.base": "plate"}, items); err != nil {
+	if err := domain.ValidatePack(map[string]string{"avatar.frame": "frame", "nameplate.base": "plate", "community.entrance": "enter"}, items); err != nil {
 		t.Fatal(err)
+	}
+	if domain.ValidatePack(map[string]string{"avatar.frame": "frame", "nameplate.base": "plate"}, items) == nil {
+		t.Fatal("pack without an entrance effect accepted")
 	}
 	for name, slots := range map[string]map[string]string{
 		"one slot":     {"avatar.frame": "frame"},
@@ -258,5 +262,25 @@ func TestClaimRefusesPricedPacksAndDesignerSingles(t *testing.T) {
 	}
 	if _, err := svc.Claim(ctx, "i", "s", []string{"gift"}, ""); err != nil {
 		t.Fatalf("catalog gift: %v", err)
+	}
+}
+
+func TestPremiumEntranceRules(t *testing.T) {
+	t.Parallel()
+	spec := domain.RenderSpec{Asset: "pvfx/fire/phoenix-burst", Shake: "strong", Cinematic: true}
+	if err := spec.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := domain.ValidatePremium("community.entrance", "LEGENDARY", spec); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(domain.ValidatePremium("community.entrance", "EPIC", spec), domain.ErrPremiumNotAllowed) {
+		t.Fatal("premium on an epic entrance accepted")
+	}
+	if !errors.Is(domain.ValidatePremium("avatar.frame", "LEGENDARY", domain.RenderSpec{Asset: "pvfx/a/b", Cinematic: true}), domain.ErrPremiumNotAllowed) {
+		t.Fatal("cinematic on an avatar frame accepted")
+	}
+	if (domain.RenderSpec{Asset: "pvfx/a/b", Shake: "earthquake"}).Validate() == nil {
+		t.Fatal("unknown shake accepted")
 	}
 }

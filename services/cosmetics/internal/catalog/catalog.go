@@ -89,6 +89,9 @@ func Parse(b []byte) (Catalog, error) {
 			if err := it.Render.Validate(); err != nil {
 				return Catalog{}, fmt.Errorf("catalog: item %q: %w", it.Slug, err)
 			}
+			if err := domain.ValidatePremium(it.Slot, it.Rarity, it.Render); err != nil {
+				return Catalog{}, fmt.Errorf("catalog: item %q: %w", it.Slug, err)
+			}
 			items[it.Slug] = it
 		}
 	}

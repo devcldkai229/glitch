@@ -148,3 +148,32 @@ func (m *Messaging) Get(ctx context.Context, id uuid.UUID) (ports.MessageInfo, e
 	}
 	return ports.MessageInfo{}, ports.ErrNotFound
 }
+
+// Media implements ports.Voice (GET /internal/v1/voice/users/{id}).
+type Media struct{ c caller }
+
+// NewMedia builds the Media client.
+func NewMedia(baseURL, key string) *Media {
+	return &Media{c: caller{base: baseURL, key: key, http: &http.Client{Timeout: 4 * time.Second}}}
+}
+
+// Active returns the user's current voice admission.
+func (m *Media) Active(ctx context.Context, userID uuid.UUID) (ports.VoiceState, error) {
+	var out struct {
+		Connected bool   `json:"connected"`
+		ChannelID string `json:"channel_id"`
+		State     string `json:"state"`
+	}
+	if _, err := m.c.do(ctx, http.MethodGet, "/internal/v1/voice/users/"+userID.String(), nil, &out); err != nil {
+		return ports.VoiceState{}, err
+	}
+	st := ports.VoiceState{Connected: out.Connected, State: out.State}
+	if out.Connected {
+		id, err := uuid.Parse(out.ChannelID)
+		if err != nil {
+			return ports.VoiceState{}, fmt.Errorf("%w: bad channel id", ErrUnavailable)
+		}
+		st.ChannelID = id
+	}
+	return st, nil
+}

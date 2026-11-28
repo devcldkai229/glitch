@@ -190,6 +190,11 @@ func ValidatePack(slots map[string]string, items map[string]Item) error {
 	if len(slots) < 2 || len(slots) > MaxPackSlots {
 		return invalid("a pack holds 2..%d slots", MaxPackSlots)
 	}
+	// Every pack brings an entrance effect: it also plays when the owner
+	// joins a voice channel (GL-ADR-036).
+	if slots[SlotEntrance] == "" {
+		return invalid("every pack needs an entrance effect")
+	}
 	for slot, slug := range slots {
 		if _, ok := SlotKind[slot]; !ok {
 			return invalid("unknown slot %q", slot)

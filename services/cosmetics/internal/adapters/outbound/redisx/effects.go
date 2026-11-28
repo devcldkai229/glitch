@@ -46,6 +46,11 @@ func (e *Effects) Publish(ctx context.Context, stream string, t ports.Trigger) e
 		"event_id": t.ID.String(), "event_type": "cosmetic.trigger", "schema_version": 1,
 		"occurred_at": time.Now().UTC().Format(time.RFC3339Nano), "payload": payload,
 	}
+	if t.Kind == "voice_join" {
+		// The voice channel rides in the payload only: the event is a community
+		// stream event (rt:comm), not a channel one.
+		payload["channel_id"] = t.ChannelID.String()
+	}
 	if t.Kind == "first_message" {
 		payload["channel_id"] = t.ChannelID.String()
 		payload["message_id"] = t.MessageID.String()

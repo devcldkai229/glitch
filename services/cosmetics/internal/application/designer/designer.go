@@ -84,7 +84,8 @@ func mapErr(err error) error {
 		return ErrNotFound
 	case errors.Is(err, ports.ErrConflict):
 		return ErrConflict
-	case errors.Is(err, domain.ErrInvalidDesign), errors.Is(err, domain.ErrInvalidSpec), errors.Is(err, ports.ErrInvalid):
+	case errors.Is(err, domain.ErrInvalidDesign), errors.Is(err, domain.ErrInvalidSpec), errors.Is(err, domain.ErrPremiumNotAllowed),
+		errors.Is(err, ports.ErrInvalid):
 		return fmt.Errorf("%w: %s", ErrInvalidInput, reason(err))
 	}
 	return err
@@ -230,7 +231,8 @@ func (s *Service) SaveItem(ctx context.Context, issuer, subject string, in ports
 		return ports.DesignerItem{}, ErrNotFound
 	}
 	in.NameEN, in.NameVI = strings.TrimSpace(in.NameEN), strings.TrimSpace(in.NameVI)
-	for _, err := range []error{domain.ValidateNames(in.NameEN, in.NameVI), domain.ValidateRarity(in.Rarity), in.Render.Validate()} {
+	for _, err := range []error{domain.ValidateNames(in.NameEN, in.NameVI), domain.ValidateRarity(in.Rarity), in.Render.Validate(),
+		domain.ValidatePremium(in.Slot, in.Rarity, in.Render)} {
 		if err != nil {
 			return ports.DesignerItem{}, mapErr(err)
 		}

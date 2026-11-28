@@ -74,11 +74,22 @@ func TestDesignerStudioFlow(t *testing.T) {
 	if _, err := store.Publish(ctx, d, col.Slug, col.Version); !errors.Is(err, ports.ErrInvalid) {
 		t.Fatalf("publish without packs: %v", err)
 	}
-	if _, err := store.SaveSet(ctx, d, ports.SetInput{Collection: col.Slug, NameEN: "Solo", NameVI: "Solo", Slots: map[string]string{"avatar.frame": frame.Slug}}); !errors.Is(err, domain.ErrInvalidDesign) {
+	if _, err := store.SaveSet(ctx, d, ports.SetInput{Collection: col.Slug, NameEN: "Solo", NameVI: "Solo", Slots: map[string]string{"community.entrance": frame.Slug}}); !errors.Is(err, domain.ErrInvalidDesign) {
 		t.Fatalf("one-slot pack: %v", err)
 	}
+	// A pack without an entrance effect is refused (GL-ADR-036).
+	if _, err := store.SaveSet(ctx, d, ports.SetInput{Collection: col.Slug, NameEN: "No entrance", NameVI: "Không xuất hiện",
+		Slots: map[string]string{"avatar.frame": frame.Slug, "nameplate.base": plate.Slug}}); !errors.Is(err, domain.ErrInvalidDesign) {
+		t.Fatalf("pack without entrance: %v", err)
+	}
+	enter, err := store.SaveItem(ctx, d, ports.ItemInput{Slot: "community.entrance", Collection: col.Slug, Rarity: "LEGENDARY", NameEN: "Ember arrival",
+		NameVI: "Than hồng xuất hiện", Render: domain.RenderSpec{Asset: "pvfx/fire/phoenix-burst", Shake: "strong", Cinematic: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	pack, err := store.SaveSet(ctx, d, ports.SetInput{Collection: col.Slug, NameEN: "Ember pack", NameVI: "Gói than",
-		Slots: map[string]string{"avatar.frame": frame.Slug, "nameplate.base": plate.Slug}, Price: &domain.Price{AmountMinor: 499, Currency: "USD"}})
+		Slots: map[string]string{"avatar.frame": frame.Slug, "nameplate.base": plate.Slug, "community.entrance": enter.Slug},
+		Price: &domain.Price{AmountMinor: 499, Currency: "USD"}})
 	if err != nil || pack.Price == nil || pack.Price.AmountMinor != 499 {
 		t.Fatalf("pack: %+v %v", pack, err)
 	}
@@ -87,7 +98,7 @@ func TestDesignerStudioFlow(t *testing.T) {
 		t.Fatalf("stale publish: %v", err)
 	}
 	res, err := store.Publish(ctx, d, col.Slug, col.Version)
-	if err != nil || res.Items != 2 || res.Sets != 1 {
+	if err != nil || res.Items != 3 || res.Sets != 1 {
 		t.Fatalf("publish: %+v %v", res, err)
 	}
 	if pub, _ := store.AssetPublished(ctx, a.ID); !pub {
@@ -104,7 +115,7 @@ func TestDesignerStudioFlow(t *testing.T) {
 			listed = &cat.Sets[i]
 		}
 	}
-	if listed == nil || !listed.Price.Priced() || listed.Origin != "DESIGNER" || len(listed.Slots) != 2 {
+	if listed == nil || !listed.Price.Priced() || listed.Origin != "DESIGNER" || len(listed.Slots) != 3 {
 		t.Fatalf("catalog pack: %+v", listed)
 	}
 

@@ -49,6 +49,8 @@ const (
 	// FirstMessageMaxAge: a trigger request for an older message is refused.
 	FirstMessageMaxAge = 2 * time.Minute
 	TriggerTTL         = 8 * time.Second
+	// VoiceJoinCooldown: one voice-join entrance per (user, voice channel).
+	VoiceJoinCooldown = 2 * time.Minute
 	// CatalogTTL bounds how stale another instance's cached catalog can be
 	// after a Designer Studio publish (this instance drops its cache at once).
 	CatalogTTL = 60 * time.Second
@@ -61,6 +63,7 @@ type Service struct {
 	Community ports.Community
 	Messages  ports.Messages
 	Effects   ports.Effects
+	Voice     ports.Voice // nil: voice-join entrances are off
 	Now       func() time.Time
 
 	mu       sync.Mutex
@@ -372,6 +375,58 @@ func (s *Service) FirstMessage(ctx context.Context, issuer, subject string, chan
 		ChannelID: channelID, MessageID: messageID, Item: eq.Item, Revision: eq.Revision, Render: eq.Render, ExpiresAt: now.Add(TriggerTTL)}
 	if err := s.Effects.Publish(ctx, "rt:ch:"+channelID.String(), t); err != nil {
 		log.Printf("cosmetics: first-message publish: %v", err)
+		return TriggerResult{Reason: "unavailable"}, nil
+	}
+	return TriggerResult{Played: true, Reason: "played"}, nil
+}
+
+// VoiceJoin plays the caller's entrance effect when they join a voice
+// channel (GL-ADR-036): Media must confirm the caller is admitted to that
+// channel right now, the channel must be a community channel, and one play
+// per (user, channel) per cooldown. People viewing the community see it
+// (Realtime rt:comm:{id}); the voice stage anchors it on the joiner's tile.
+func (s *Service) VoiceJoin(ctx context.Context, issuer, subject string, channelID uuid.UUID) (TriggerResult, error) {
+	uid, err := s.actor(ctx, issuer, subject)
+	if err != nil {
+		return TriggerResult{}, err
+	}
+	if s.Voice == nil {
+		return TriggerResult{Reason: "unavailable"}, nil
+	}
+	l, err := s.Store.Loadout(ctx, uid)
+	if err != nil {
+		return TriggerResult{}, err
+	}
+	eq := equipped(l, domain.SlotEntrance)
+	if eq == nil {
+		return TriggerResult{Reason: "no_item"}, nil
+	}
+	v, err := s.Voice.Active(ctx, uid)
+	if err != nil {
+		return TriggerResult{}, ErrUnavailable
+	}
+	if !v.Connected || v.ChannelID != channelID {
+		return TriggerResult{Reason: "not_eligible"}, nil // not in that room: nothing to celebrate
+	}
+	ch, err := s.Community.Channel(ctx, channelID)
+	if errors.Is(err, ports.ErrNotFound) {
+		return TriggerResult{Reason: "not_eligible"}, nil // DM calls never play
+	}
+	if err != nil {
+		return TriggerResult{}, ErrUnavailable
+	}
+	claimed, err := s.Effects.Claim(ctx, "fx:voice:"+uid.String()+":"+channelID.String(), VoiceJoinCooldown)
+	if err != nil {
+		log.Printf("cosmetics: voice-join claim: %v", err)
+		return TriggerResult{Reason: "unavailable"}, nil
+	}
+	if !claimed {
+		return TriggerResult{Reason: "cooldown"}, nil
+	}
+	t := ports.Trigger{ID: uuid.Must(uuid.NewV7()), Kind: "voice_join", UserID: uid, CommunityID: ch.CommunityID, ChannelID: channelID,
+		Item: eq.Item, Revision: eq.Revision, Render: eq.Render, ExpiresAt: s.now().Add(TriggerTTL)}
+	if err := s.Effects.Publish(ctx, "rt:comm:"+ch.CommunityID.String(), t); err != nil {
+		log.Printf("cosmetics: voice-join publish: %v", err)
 		return TriggerResult{Reason: "unavailable"}, nil
 	}
 	return TriggerResult{Played: true, Reason: "played"}, nil

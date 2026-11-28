@@ -81,6 +81,11 @@ func main() {
 		Messages:  internalapi.NewMessaging(cfg.MessagingBaseURL, cfg.MessagingInternalKey),
 		Effects:   &redisx.Effects{Client: rdb},
 	}
+	if cfg.MediaBaseURL != "" && cfg.MediaInternalKey != "" {
+		svc.Voice = internalapi.NewMedia(cfg.MediaBaseURL, cfg.MediaInternalKey)
+	} else {
+		log.Printf("cosmetics: MEDIA_INTERNAL_URL/KEY unset, voice-join entrances are off")
+	}
 
 	// Designer Studio (GL-ADR-035): asset bytes in LocalStack S3.
 	studio := &designer.Service{Store: store, Users: svc.Users, CatalogChanged: svc.ResetCatalogCache}

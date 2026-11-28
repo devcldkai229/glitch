@@ -74,6 +74,31 @@ type RenderSpec struct {
 	Opacity float64     `json:"opacity,omitempty"`
 	Anchor  string      `json:"anchor,omitempty"`
 	Offset  *[2]float64 `json:"offset,omitempty"`
+	// Premium entrance (GL-ADR-036): a bounded screen shake and a full-screen
+	// intro. Only LEGENDARY community-entrance items may carry them.
+	Shake     string `json:"shake,omitempty"`
+	Cinematic bool   `json:"cinematic,omitempty"`
+}
+
+// Shakes a premium entrance may request (viewers can turn shaking off).
+var Shakes = map[string]bool{"soft": true, "strong": true}
+
+// Premium reports whether the spec asks for premium entrance effects.
+func (s RenderSpec) Premium() bool { return s.Shake != "" || s.Cinematic }
+
+// ErrPremiumNotAllowed: shake or cinematic on an item that may not carry it.
+var ErrPremiumNotAllowed = errors.New("cosmetics: screen shake and cinematic intros are for legendary entrance effects")
+
+// ValidatePremium allows premium entrance effects only on LEGENDARY
+// community-entrance items.
+func ValidatePremium(slot, rarity string, s RenderSpec) error {
+	if !s.Premium() {
+		return nil
+	}
+	if slot != SlotEntrance || rarity != "LEGENDARY" {
+		return ErrPremiumNotAllowed
+	}
+	return nil
 }
 
 // Anchors a render spec may name.
@@ -108,6 +133,9 @@ func (s RenderSpec) Validate() error {
 	}
 	if s.Opacity < 0 || s.Opacity > 1 {
 		return fmt.Errorf("%w: opacity", ErrInvalidSpec)
+	}
+	if s.Shake != "" && !Shakes[s.Shake] {
+		return fmt.Errorf("%w: shake %q", ErrInvalidSpec, s.Shake)
 	}
 	if s.Anchor != "" && !Anchors[s.Anchor] {
 		return fmt.Errorf("%w: anchor %q", ErrInvalidSpec, s.Anchor)

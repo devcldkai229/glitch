@@ -148,7 +148,7 @@ type Messages interface {
 // Trigger is one effect playback request fanned out by Realtime.
 type Trigger struct {
 	ID          uuid.UUID
-	Kind        string // entrance | first_message
+	Kind        string // entrance | first_message | voice_join
 	UserID      uuid.UUID
 	CommunityID uuid.UUID
 	ChannelID   uuid.UUID // first_message only
@@ -299,4 +299,16 @@ type DesignerStore interface {
 type ObjectStore interface {
 	Put(ctx context.Context, key, contentType string, body []byte) error
 	Get(ctx context.Context, key string) (io.ReadCloser, int64, error)
+}
+
+// VoiceState is Media's view of a user's active voice admission.
+type VoiceState struct {
+	Connected bool
+	ChannelID uuid.UUID
+	State     string // CONNECTING | CONNECTED
+}
+
+// Voice asks Media where a user is connected (Media internal, GL-ADR-036).
+type Voice interface {
+	Active(ctx context.Context, userID uuid.UUID) (VoiceState, error)
 }

@@ -233,3 +233,54 @@ func TestFirstMessageRules(t *testing.T) {
 		}
 	}
 }
+
+type voiceAt struct {
+	state ports.VoiceState
+	err   error
+}
+
+func (v voiceAt) Active(context.Context, uuid.UUID) (ports.VoiceState, error) { return v.state, v.err }
+
+// GL-ADR-036: joining a voice channel plays the entrance effect, only when
+// Media confirms the caller is in that room, once per cooldown.
+func TestVoiceJoinRules(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	uid, ch, comm := uuid.New(), uuid.New(), uuid.New()
+	fx := &effects{claimed: map[string]bool{}}
+	svc := &app.Service{Users: users{uid}, Store: &store{loadout: equippedWith(uid, domain.SlotEntrance)},
+		Community: community{channel: ports.ChannelInfo{CommunityID: comm, Type: "VOICE", State: "ACTIVE"}}, Effects: fx,
+		Voice: voiceAt{state: ports.VoiceState{Connected: true, ChannelID: ch, State: "CONNECTED"}}}
+	r, err := svc.VoiceJoin(ctx, "iss", "sub", ch)
+	if err != nil || !r.Played || len(fx.published) != 1 || fx.published[0] != "rt:comm:"+comm.String() {
+		t.Fatalf("voice join: %+v %v %v", r, err, fx.published)
+	}
+	if r, _ := svc.VoiceJoin(ctx, "iss", "sub", ch); r.Played || r.Reason != "cooldown" {
+		t.Fatalf("second join should be on cooldown: %+v", r)
+	}
+	// Claiming another room than the one Media sees: refused.
+	if r, _ := svc.VoiceJoin(ctx, "iss", "sub", uuid.New()); r.Played || r.Reason != "not_eligible" {
+		t.Fatalf("other room: %+v", r)
+	}
+	away := &app.Service{Users: users{uid}, Store: &store{loadout: equippedWith(uid, domain.SlotEntrance)},
+		Community: community{}, Effects: &effects{claimed: map[string]bool{}}, Voice: voiceAt{}}
+	if r, _ := away.VoiceJoin(ctx, "iss", "sub", ch); r.Played || r.Reason != "not_eligible" {
+		t.Fatalf("not connected: %+v", r)
+	}
+	dm := &app.Service{Users: users{uid}, Store: &store{loadout: equippedWith(uid, domain.SlotEntrance)},
+		Community: community{dm: true}, Effects: &effects{claimed: map[string]bool{}},
+		Voice: voiceAt{state: ports.VoiceState{Connected: true, ChannelID: ch}}}
+	if r, _ := dm.VoiceJoin(ctx, "iss", "sub", ch); r.Played {
+		t.Fatalf("DM call played: %+v", r)
+	}
+	down := &app.Service{Users: users{uid}, Store: &store{loadout: equippedWith(uid, domain.SlotEntrance)},
+		Community: community{}, Effects: &effects{claimed: map[string]bool{}}, Voice: voiceAt{err: errors.New("down")}}
+	if _, err := down.VoiceJoin(ctx, "iss", "sub", ch); !errors.Is(err, app.ErrUnavailable) {
+		t.Fatalf("media down must fail closed: %v", err)
+	}
+	bare := &app.Service{Users: users{uid}, Store: &store{loadout: equippedWith(uid)}, Community: community{},
+		Effects: &effects{claimed: map[string]bool{}}, Voice: voiceAt{state: ports.VoiceState{Connected: true, ChannelID: ch}}}
+	if r, _ := bare.VoiceJoin(ctx, "iss", "sub", ch); r.Played || r.Reason != "no_item" {
+		t.Fatalf("no item: %+v", r)
+	}
+}

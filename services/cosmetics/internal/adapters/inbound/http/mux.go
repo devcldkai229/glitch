@@ -41,6 +41,7 @@ func NewMux(d Deps) *http.ServeMux {
 	mux.Handle("POST /v1/loadouts/batch", authMW(http.HandlerFunc(batchLoadouts(d))))
 	mux.Handle("POST /v1/effects/entrance", authMW(http.HandlerFunc(entrance(d))))
 	mux.Handle("POST /v1/effects/first-message", authMW(http.HandlerFunc(firstMessage(d))))
+	mux.Handle("POST /v1/effects/voice-join", authMW(http.HandlerFunc(voiceJoin(d))))
 	if d.Designer != nil {
 		registerDesigner(mux, d, authMW)
 	}
@@ -376,4 +377,30 @@ func acquireType(origin string) string {
 		return "PACK_ONLY"
 	}
 	return "LAUNCH_GIFT"
+}
+
+// POST /v1/effects/voice-join {channel_id}
+func voiceJoin(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		var body struct {
+			ChannelID uuid.UUID `json:"channel_id"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		if body.ChannelID == uuid.Nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "channel_id is required")
+			return
+		}
+		res, err := d.Service.VoiceJoin(r.Context(), p.Issuer, p.Subject, body.ChannelID)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, triggerJSON(res))
+	}
 }
