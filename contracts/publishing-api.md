@@ -1,0 +1,80 @@
+# Publishing API (GL-ADR-038) — Glints
+
+Service: `services/publishing` (:8092, schema `publishing`). Browser access only through the BFF gateway
+`/api/gw/publishing/v1/*` (session access token attached server-side). Every route needs a verified Cognito
+access token; `/internal/*` is never routed from the edge (Traefik internal-block + BFF prefix allowlist).
+
+Status: **IMPLEMENTED (M2 backend, 2026-11-29)**. Web UI = M3.
+
+## Read rule (decided by Publishing on every response)
+
+| Origin | Audience | Who sees it |
+|---|---|---|
+| PERSONAL | ONLY_ME / FOLLOWERS / FRIENDS / PUBLIC | author / + accepted followers (Identity) / + friends / everyone |
+| COMMUNITY | MEMBERS / PUBLIC | active members (Community) / + anyone when the community is ACTIVE and PUBLIC |
+| CHANNEL | CHANNEL | VIEW_CHANNEL + READ_HISTORY on that channel now (Community `authz/check-batch`) |
+
+Always: PUBLISHED, not removed by moderation, not expired; a block in either direction hides it; the author
+also sees their own drafts. Pins never widen the rule. An invisible Glint answers **404**, not 403. Any
+authority error → **503** (fail closed).
+
+## Composer
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/v1/uploads` `{content_type, size}` | → `{asset_id, upload_url, headers}`; presigned PUT into `glitch-local-uploads` (10 min, size bound). Types: jpeg/png/webp/gif ≤ 20 MiB, mp4/webm/mov ≤ 500 MiB (≤ 180 s), mp3/m4a/ogg/wav/webm ≤ 100 MiB (≤ 600 s) |
+| POST | `/v1/uploads/{id}/complete` | HeadObject size check → `UPLOADED`, queues SCAN |
+| GET | `/v1/uploads/{id}` | `PENDING_UPLOAD → UPLOADED → PROCESSING → READY` or `FAILED` / `REJECTED` |
+| POST | `/v1/glints` | `{origin_type, community_id?, channel_id?, format, title?, caption, audience?, discoverable?, allow_comments?, expires_at?, topics[], media[{asset_id, alt_text?}], poll_options[], publish?}`. The channel's community is resolved by the server; a mismatching `community_id` → 400. Permission: COMMUNITY needs `PUBLISH_GLINTS` (community), CHANNEL needs `VIEW_CHANNEL + PUBLISH_GLINTS` (channel). COMMUNITY + PUBLIC only in a PUBLIC community. `discoverable` only with PUBLIC |
+| PATCH | `/v1/glints/{id}` + `If-Match: <version>` | title, caption, topics, discoverable, allow_comments; stale → 409 |
+| POST | `/v1/glints/{id}/publish` + `If-Match` | permission re-checked; `PUBLISHED` now, or `PROCESSING` until every asset is READY (the worker publishes it) |
+| DELETE | `/v1/glints/{id}` | author → DELETED; `MANAGE_GLINTS` holder (who can see it) → REMOVED; placements invalidated |
+
+Formats: TEXT (caption required), PHOTO (1 image), GALLERY (2–10 images), VIDEO (1 video), AUDIO (1 audio + optional
+cover), POLL (2–4 options). Topics ≤ 5 (`^[a-z0-9][a-z0-9_-]{0,63}$`). Signals: `expires_at` 1–72 h ahead.
+
+Media worker (`cmd/transcoder`, host ffmpeg): type from magic bytes (never the extension; SVG/HTML/archives
+rejected), ffprobe limits, renditions with metadata stripped — image `display` (≤ 2048 w) + `thumb` (≤ 480 w)
+JPEG; video `720p` + `360p` H.264/AAC faststart + poster; audio `aac`. Jobs leased with SKIP LOCKED and a fence.
+
+## Reads
+
+`GET /v1/flow`, `/v1/me/glints?state=draft,published,…`, `/v1/me/bookmarks`, `/v1/users/{id}/glints`,
+`/v1/communities/{id}/glints` (News: COMMUNITY origin + `pinned` featured Glints of any origin in the community),
+`/v1/channels/{id}/glints` (+ `pinned`), `/v1/communities/{id}/categories/{cat}/glints` (channels of the category
+the viewer can read, merged by keyset). `?limit=1..50&cursor=`. Page: `{items, pinned, next_cursor?}`.
+
+A Glint: `{id, author_user_id, origin_type, community_id, channel_id, format, title, caption, audience, discoverable,
+allow_comments, state, published_at, expires_at, reaction_count, comment_count, version, topics, media[{position,
+asset_id, kind, state, alt_text, width, height, duration_ms, urls{profile: signed URL (15 min)}, poster_url}], poll[{position,
+label, votes}], my_reactions, bookmarked, my_vote, placement, can_manage}`. Names (author, channel, community)
+are resolved by the BFF/web from Identity and Community.
+
+## Interactions
+
+| Method | Path | Notes |
+|---|---|---|
+| PUT/DELETE | `/v1/glints/{id}/reactions/{key}` | keys `like fire laugh wow sad clap`; idempotent; → `{reaction_count}` |
+| PUT/DELETE | `/v1/glints/{id}/bookmark` | private |
+| POST | `/v1/glints/{id}/vote` `{position}` | one vote per user |
+| POST | `/v1/glints/{id}/not-interested` `{author}` | hides the Glint (or its author) from this viewer's lists |
+| GET/POST | `/v1/glints/{id}/comments[?parent=]` | depth ≤ 1, ≤ 2000 chars, oldest first; comments by users in a block with the viewer are omitted |
+| DELETE | `/v1/comments/{id}` | comment author → DELETED; Glint author or manager → REMOVED |
+| PUT/DELETE | `/v1/communities/{id}/featured/{glintId}` | `MANAGE_GLINTS` in the community; source inside the community |
+| PUT/DELETE | `/v1/channels/{id}/pinned/{glintId}` | `MANAGE_GLINTS` on the channel; source in the channel |
+| PUT/DELETE | `/v1/users/{me}/pinned/{glintId}` | own PERSONAL Glints |
+
+At most 10 active placements per surface (serialized on `placement_surfaces`).
+
+## Events (outbox → SNS, `event_type`)
+
+`glint.published`, `glint.updated`, `glint.removed`, `glint.placement_changed`, `glint.asset_ready`,
+`glint.asset_failed`. Payload: ids, origin, audience, discoverable, state, topics, version — never the caption
+or media URLs. No SNS relay for Publishing yet (outbox rows accumulate; relay + Discovery ingest = M3).
+
+## Dependencies (internal key)
+
+Identity: `GET /internal/users/by-oidc`, `POST /internal/users/blocks/check`, `POST /internal/users/follows/check`,
+`POST /internal/users/dm-eligibility` (`friends`). Community: `POST /internal/v1/authz/check-batch`,
+`POST /internal/v1/authz/community-check`, `POST /internal/v1/channels/readable`, `POST /internal/v1/communities/public`.
+Decisions cached ≤ 5 s (public communities 30 s, user resolution 60 s).
