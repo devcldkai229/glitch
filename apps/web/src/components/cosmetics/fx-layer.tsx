@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { UserAvatar } from "@/components/common/user-avatar";
@@ -79,10 +79,19 @@ function Entrance({ t }: { t: Trigger }) {
 }
 
 /** First message: a one-shot burst anchored on the message's avatar. */
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if ((o === "auto" || o === "scroll") && p.scrollHeight > p.clientHeight) return p;
+  }
+  return null;
+}
+
 function FirstMessage({ t }: { t: Trigger }) {
   const onDone = useCallback(() => useFxStore.getState().done(t.trigger_id), [t.trigger_id]);
   const sheet = useSheet(t.render.asset);
-  const [rect, setRect] = useState<DOMRect | null>(null);
+  const [target, setTarget] = useState<HTMLElement | null>(null);
+  const boxRef = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
     let tries = 0;
     let timer = 0;
@@ -90,7 +99,7 @@ function FirstMessage({ t }: { t: Trigger }) {
       const el = document.getElementById(`msg-${t.message_id}`);
       if (el) {
         const r = el.getBoundingClientRect();
-        if (r.bottom > 0 && r.top < window.innerHeight) setRect(r);
+        if (r.bottom > 0 && r.top < window.innerHeight) setTarget(el);
         else onDone();
         return;
       }
@@ -100,14 +109,38 @@ function FirstMessage({ t }: { t: Trigger }) {
     find();
     return () => window.clearTimeout(timer);
   }, [t.message_id, onDone]);
-  if (!rect || !sheet) return null;
+  // The list may still be scrolling to the new message: follow it every frame.
+  useLayoutEffect(() => {
+    if (!target) return;
+    const listEl = scrollParent(target);
+    let raf = 0;
+    const follow = () => {
+      const box = boxRef.current;
+      if (box) {
+        const r = target.getBoundingClientRect();
+        // Centre on the start of the message text, kept inside the scrolling list
+        // so the burst never sits on the composer or the header.
+        const list = listEl?.getBoundingClientRect();
+        const half = box.offsetHeight / 2;
+        let y = r.top + r.height / 2;
+        if (list) y = Math.min(Math.max(y, list.top + half), list.bottom - half);
+        box.style.left = `${r.left + 72}px`;
+        box.style.top = `${y}px`;
+      }
+      raf = requestAnimationFrame(follow);
+    };
+    follow();
+    return () => cancelAnimationFrame(raf);
+  }, [target, sheet]);
+  if (!target || !sheet) return null;
   return createPortal(
     <span
+      ref={boxRef}
       className="pointer-events-none fixed z-[70]"
-      style={{ left: rect.left + 36, top: rect.top + 22, transform: "translate(-50%, -50%)" }}
+      style={{ transform: "translate(-50%, -50%)" }}
       aria-hidden
     >
-      <Sprite asset={t.render.asset} mode="once" scale={pixelScale(sheet, 150)} onDone={onDone} />
+      <Sprite asset={t.render.asset} mode="once" scale={pixelScale(sheet, 190)} onDone={onDone} />
     </span>,
     document.body,
   );
