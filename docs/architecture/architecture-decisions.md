@@ -51,6 +51,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-032 | **Accepted** (2026-11-27) | Kênh **Đàm thoại** (`channel_type=VOICE`) trong community, voice Phase 1: deployable mới **Media Control** (Go, :8087, schema `media`) giữ lease có fence, phiên phòng, roster; **LiveKit self-hosted** làm SFU; Traefik ForwardAuth trước `/rtc`; roster qua `rt:ch:{channel}` (`voice.state`) | Community thêm bit 25–30 và `channels.user_limit`; Realtime không đổi; camera/share màn hình để Phase 2 (bit `STREAM` đã có) |
 | GL-ADR-033 | **Accepted** (2026-11-28) | Home & Discover "Living Social Universe": **module Discovery trong Community** (không thêm deployable). Hoạt động công khai đếm qua queue SQS riêng vào bucket theo giờ + HyperLogLog ẩn danh theo ngày; scorer 10 phút tính trending/rising/gem; Messaging `POST /v1/feed/channels`, Media occupancy/live; BFF `/api/bff/{home,discover}` ghép từng phần, chịu lỗi từng phần | `communities.primary_language`; Discover chỉ hiện tiêu đề thread của kênh khách xem được (không NSFW); không bao giờ quét tin khi mở trang |
 | GL-ADR-034 | **Accepted** (2026-11-28) | Trang trí hồ sơ: deployable mới **Cosmetics** (Go, :8091, schema `cosmetics`) sở hữu catalog (revision bất biến), grant/inventory, loadout GLOBAL có version, Decorated set áp dụng nguyên khối, projection loadout công khai, và hai trigger hiệu ứng (xuất hiện trong community, tin nhắn đầu tiên trong kênh) qua Redis claim + Realtime. Artwork: sprite sheet PVFX Foundry CC0, nhập có kiểm checksum | Commerce/thanh toán chưa làm: giai đoạn ra mắt mọi vật phẩm là quà miễn phí (`LAUNCH_GIFT`); trigger không chặn gửi tin hay presence |
+| GL-ADR-035 | **Accepted** (2026-11-28) | Designer Studio trong **Cosmetics** (không thêm deployable): role `designer` do Cosmetics sở hữu (`cosmetics.designers`, cấp bằng `pnpm cosmetics:designer`), thư viện asset (sprite sheet trên LocalStack S3 bucket `glitch-local-assets`, metadata + manifest khung trong Postgres), hiệu ứng/bộ sưu tập/gói do designer tạo với vị trí tuỳ chỉnh (`anchor` + `offset`) và giá niêm yết trên gói; phát hành nguyên khối | Mua bán chưa mở: gói có giá hiện “Sắp mở bán”, không claim được; asset trên LocalStack mất khi restart LocalStack (chủ dự án chọn S3) |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -505,6 +506,73 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - E2E hai tài khoản trên dev server :3000 (2026-11-28): 12/12 đạt. Gồm: catalog 9/63/9; claim + apply set; version cũ → 409; trang bị khi chưa sở hữu → 409 `NOT_OWNED`; sai slot → 400; dùng bộ nổi bật từ UI cửa hàng; Studio vẽ sprite; batch loadout; B thấy hiệu ứng xuất hiện của A (2,7s sau khi A mở trang); B thấy hiệu ứng tin nhắn đầu tiên trên tin của A (0,56s sau khi gửi); tin thứ hai không phát lại; decoration hiển thị trong chat và member list. Phía server kiểm thêm bằng `SUBSCRIBE` Redis: lần hai `not_eligible`/`cooldown`, người ngoài community 403.
 - **Rollback:** dừng process `cosmetics`; web tự ẩn decoration khi API lỗi (loadout trả lỗi thì coi như không trang trí). Bảng độc lập, không ảnh hưởng service khác.
 - **Revisit trigger:** bán vật phẩm có giá (Commerce + thanh toán), override theo community, presence epoch thật, policy hiệu ứng theo community, Admin Cosmetic Studio.
+
+## 3.17 GL-ADR-035 — Designer Studio: role designer, thư viện asset, gói có giá (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-28. Owner yêu cầu: trang cho role Designer để import thư mục asset, tự tạo gói hiệu ứng, căn vị trí hiệu ứng trên profile, tạo bộ theo chủ đề và nhập giá, để người dùng sau này mua cả gói rồi áp dụng.
+- **Owner chốt (2026-11-28):**
+  - Role do Cosmetics tự quản lý, cấp bằng CLI local (không dùng Cognito group).
+  - Phát hành lên Shop ngay, không qua duyệt.
+  - Chỉ niêm yết giá; việc mua làm sau.
+  - Asset lưu trên LocalStack S3.
+- **Decision:**
+  - **Không thêm deployable.** Designer Studio là một phần của Cosmetics vì cùng sở hữu catalog. Use case nằm trong `internal/application/designer`, quy tắc thuần trong `internal/domain/cosmetics/designer.go`.
+  - **Role:** bảng `cosmetics.designers (user_id, granted_by, revoked_at)`. Mọi route `/v1/designer/*` resolve actor từ access token, rồi kiểm grant còn hiệu lực; không có thì 403 `NOT_DESIGNER`. Web chỉ ẩn mục điều hướng, không phải lớp phân quyền. Cấp và thu hồi bằng `pnpm cosmetics:designer grant|revoke|list <handle>`: tool đọc `identity.user_profiles` (chỉ đọc, để đổi handle sang id) và ghi qua `psql` trong container `glitch-postgres` local.
+  - **Thư viện asset (migration 00002):**
+    - Bảng `assets` có `png_sha256`, `content_hash` UNIQUE (PNG + manifest), `object_key` `cosmetics/assets/<sha256>.png`, kích thước, số khung, `sheet` jsonb `{w,h,pivot,loop,frames:[[x,y,ms]]}`, `license` (CC0 | CC-BY | OWN | LICENSED, hai loại sau bắt buộc ghi công), `state`.
+    - Upload qua route BFF nhị phân `/api/cosmetics/designer/assets` (multipart, ≤ 4 MB). Cosmetics kiểm magic bytes PNG, `png.DecodeConfig` (≤ 4096 px), khung nằm trong ảnh, 1–512 khung, 16–5000 ms. Bytes được đưa lên S3 trước, rồi mới ghi row; không có transaction nào bao quanh lệnh gọi S3.
+    - Import lại cùng sheet trả về asset cũ (idempotent).
+  - **Import thư mục (web, `lib/cosmetics/import-parse.ts`):**
+    - Định dạng nhận: PVFX Foundry (`manifest.json` + `sprite-sheet.png`; mặc định chỉ lit/grid; không bao giờ đọc `recipe.json`), GLITCH `sheet.json` + `sheet.png`, sprite sheet xuất từ Aseprite, chuỗi PNG đánh số (ghép lưới bằng canvas), PNG đơn.
+    - Có thể chọn thư mục hoặc kéo thả, thấy tiến độ, dừng giữa chừng; upload song song 3 sheet.
+  - **Phục vụ asset:**
+    - Route: `GET /v1/assets/{id}/sheet.json|sheet.png`, qua BFF `/api/cosmetics/assets/{id}/{file}`. Asset key mới `asset/<uuid>` nằm trong whitelist render spec, cùng với `pvfx/...`.
+    - Ai được xem: designer; người dùng khác chỉ khi một revision của item PUBLISHED/RETIRED dùng asset đó (index trên `render_spec->>'asset'`). Asset nháp trả 404.
+    - Cache: `private, immutable`, có ETag.
+  - **Render spec mở rộng (tương thích ngược, vẫn schema version 1):** thêm `anchor` (center | top | bottom | left | right) và `offset` [x, y] trong khoảng −0.5..0.5 (tỉ lệ theo hộp chứa). Server kiểm whitelist; renderer web (`placement`, `anchorTranslate`) áp dụng cho avatar, profile, hiệu ứng xuất hiện và tin nhắn đầu tiên. Nameplate và khung hồ sơ có bố cục cố định.
+  - **Hiệu ứng / bộ sưu tập / gói:**
+    - Tái dùng các bảng của GL-ADR-034, thêm `origin` (CATALOG | DESIGNER) và `created_by`. Slug của designer luôn bắt đầu bằng `dz-`; catalog sync không bao giờ chạm tới các dòng này.
+    - Item nháp sửa trực tiếp revision 1. Item đã phát hành sinh revision mới khi đổi hình, nên người đang dùng vẫn giữ revision cũ. Item đã phát hành không đổi được ô.
+    - Gói (`decorated_sets`) cần 2–7 ô, đúng loại cho từng ô, có `price_minor` + `currency` (USD | VND, NULL hoặc 0 là miễn phí).
+    - Optimistic `version` trên mọi lần sửa (409 `VERSION_CONFLICT`).
+  - **Phát hành** (`POST /v1/designer/collections/{slug}/publish`): một transaction khoá bộ sưu tập, kiểm có ít nhất một gói, mọi gói ≥ 2 ô, mọi asset dùng tới còn READY; sau đó chuyển item nháp (của bộ sưu tập hoặc nằm trong gói), các gói và bộ sưu tập sang PUBLISHED; ghi audit; xoá cache catalog.
+  - **Ngừng bán** (`retire`): bộ sưu tập, gói và item rời Shop; người đã sở hữu vẫn giữ grant và loadout.
+  - **Bán:**
+    - Catalog trả `price` và `acquire` cho gói (`PRICE` | `LAUNCH_GIFT`) và item (`PACK_ONLY` cho item của designer).
+    - Claim một gói có giá, hoặc một item lẻ của designer, trả 409 `NOT_FOR_SALE`. Gói miễn phí vẫn claim cả gói được.
+    - Shop hiện giá thật và nhãn “Sắp mở bán”. Không có tiền ảo, không giả thanh toán.
+  - **Cache catalog:** in-process, TTL 60 s; instance phát hành xoá cache ngay.
+  - **Web:**
+    - `/app/designer`, ba tab: Thư viện asset, Hiệu ứng, Bộ sưu tập & gói.
+    - Trình sửa hiệu ứng có khung xem trước kéo-thả để căn vị trí, chỉnh điểm neo, độ lệch, kích thước, độ đậm và màu.
+    - Trình sửa gói có ô nhập giá và xem trước cả gói trên thẻ hồ sơ.
+    - Rail hiện mục “Designer Studio” cho designer; người khác vào trang thấy trạng thái khoá.
+- **Alternatives considered:**
+  - Cognito group `designer`: đúng chuẩn IdP, nhưng phải sửa Cognito thật (Terraform `live/dev`) để cấp một role chỉ Cosmetics dùng. Owner chọn để Cosmetics tự quản lý.
+  - Lưu bytes asset trong Postgres: bền hơn ở local, nhưng owner chọn S3 cho khớp mô hình object storage.
+  - Hàng đợi duyệt (admin review): owner chọn phát hành ngay. Audit và retire là đường lùi.
+  - Làm Commerce ngay: lớn và cần chốt chính sách giá, thuế, hoàn tiền; owner chọn “chỉ niêm yết giá”.
+- **Consequences:**
+  - LocalStack Community không persist S3: sau khi restart LocalStack, sheet đã upload mất bytes (row vẫn còn; sprite không hiện; Cosmetics trả 404). Designer import lại cùng thư mục là khôi phục, vì key là hash nội dung và import idempotent.
+  - Mọi designer thấy và sửa được toàn bộ nội dung của designer (một nhóm chung); `created_by` và audit ghi người làm.
+  - Chưa có xoá asset, xoá nháp hay khôi phục revision cũ.
+- **Validation:**
+  - Go unit: whitelist render spec mới; manifest sheet; license và ghi công; giá; luật gói; designer bắt buộc; import kiểm PNG; asset nháp ẩn với người khác; claim gói có giá hoặc item lẻ bị từ chối, gói miễn phí vẫn claim được.
+  - Integration (testcontainers):
+    - role; import idempotent; tìm kiếm thư viện; asset lạ bị từ chối;
+    - gói 1 ô bị từ chối; phát hành không có gói bị từ chối; `version` cũ trả conflict;
+    - phát hành → catalog có giá; claim gói có giá bị từ chối;
+    - sửa item đã phát hành tạo revision 2; item đã phát hành không đổi được ô; retire.
+  - Web unit: `import-parse.test.ts` (PVFX lit/grid, biến thể, chọn thẳng thư mục family, GLITCH, Aseprite, chuỗi PNG, layout packed bị từ chối, lưới), `sprite-math.test.ts` (asset key `asset/`, placement).
+  - E2E Playwright (designer `ly_kim_hanh` + người mua `pham_an`, 2026-11-28) đạt 22/22:
+    - người thường bị 403 ở API Designer;
+    - import thư mục PVFX `holy` qua UI (14 sheet, import lại: 14 đã có, 0 lỗi);
+    - kéo để căn vị trí (offset lưu −0.36);
+    - tạo bộ sưu tập, gói $4.99, phát hành;
+    - người mua thấy giá và “Sắp mở bán”; claim trả 409; sheet đã phát hành tải được, sheet nháp trả 404;
+    - người thường vào `/app/designer` thấy trang khoá.
+  - E2E cosmetics cũ (GL-ADR-034) vẫn đạt 12/12.
+- **Rollback:** tắt route bằng cách bỏ `S3_ENDPOINT` (upload tắt) hoặc thu hồi role; retire bộ sưu tập. Migration 00002 chỉ thêm bảng, cột và index.
+- **Revisit trigger:** Commerce (mua gói, hoàn tiền), hàng đợi duyệt, xoá asset hoặc nháp, persist S3 hay object storage thật, quyền theo từng designer.
 
 ## 4. Cách thêm/sửa ADR
 
