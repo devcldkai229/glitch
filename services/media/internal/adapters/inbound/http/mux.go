@@ -29,6 +29,8 @@ type Deps struct {
 	Verifier auth.Verifier
 	Voice    *voice.Service
 	Webhooks Webhooks
+	// InternalKey gates /internal/v1 (service-to-service, never routed from the edge).
+	InternalKey string
 }
 
 // NewMux returns the Media Control HTTP handler.
@@ -36,6 +38,7 @@ type Deps struct {
 //	public (access token):  /v1/voice/...
 //	ForwardAuth (Traefik):  GET /internal/rtc/admit   — never routed from the edge
 //	LiveKit webhook:        POST /internal/livekit/webhook (signed by LiveKit)
+//	internal (shared key):  GET /internal/v1/voice/users/{id} (Cosmetics, GL-ADR-036)
 func NewMux(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
@@ -52,6 +55,7 @@ func NewMux(d Deps) http.Handler {
 	mux.Handle("POST /v1/voice/channels/{id}/members/{uid}/{action}", authMW(http.HandlerFunc(moderate(d))))
 	mux.HandleFunc("GET /internal/rtc/admit", admit(d))
 	mux.HandleFunc("POST /internal/livekit/webhook", webhook(d))
+	mux.Handle("GET /internal/v1/voice/users/{id}", RequireInternalKey(d.InternalKey)(http.HandlerFunc(voiceOfUser(d))))
 	return mux
 }
 
@@ -442,5 +446,28 @@ func liveRooms(d Deps) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": occupancyJSON(out)})
+	}
+}
+
+// GET /internal/v1/voice/users/{id} → the user's active voice admission
+// (Cosmetics checks it before playing a voice-join entrance, GL-ADR-036).
+func voiceOfUser(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "id must be a UUID")
+			return
+		}
+		p, err := d.Voice.ActiveOf(r.Context(), id)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		if p == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"connected": false})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"connected": true, "channel_id": p.ChannelID.String(), "state": p.State})
 	}
 }

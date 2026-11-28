@@ -76,7 +76,7 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port,
-		Handler:           httpapi.NewMux(httpapi.Deps{Verifier: verifier, Voice: svc, Webhooks: lk}),
+		Handler:           httpapi.NewMux(httpapi.Deps{Verifier: verifier, Voice: svc, Webhooks: lk, InternalKey: cfg.InternalKey}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {

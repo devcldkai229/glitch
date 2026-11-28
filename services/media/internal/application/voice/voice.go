@@ -253,6 +253,16 @@ func (s *Service) Current(ctx context.Context, issuer, subject string) (*ports.P
 	return s.Store.ActiveByUser(ctx, userID)
 }
 
+// ActiveOf is a user's active admission by id (internal callers that already
+// identified the user; nil when not connected).
+func (s *Service) ActiveOf(ctx context.Context, userID uuid.UUID) (*ports.Participant, error) {
+	p, err := s.Store.ActiveByUser(ctx, userID)
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	return p, nil
+}
+
 // MaxRosterChannels bounds one roster request (sidebar of one community).
 const MaxRosterChannels = 100
 

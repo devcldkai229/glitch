@@ -28,6 +28,9 @@ type Config struct {
 	IdentityInternalKey  string
 	CommunityBaseURL     string
 	CommunityInternalKey string
+	// InternalKey gates Media's own /internal/v1 reads (Cosmetics voice-join
+	// effect, GL-ADR-036). Empty: those routes answer 503.
+	InternalKey string
 
 	// LiveKit: private RoomService URL, API key/secret (signing), and the
 	// browser-facing signaling URL (through the Traefik RTC edge).
@@ -53,6 +56,7 @@ func Load() (Config, error) {
 		JWKSCacheTTL:    time.Hour,
 		IdentityBaseURL: env("IDENTITY_INTERNAL_URL"), IdentityInternalKey: env("IDENTITY_INTERNAL_API_KEY"),
 		CommunityBaseURL: env("COMMUNITY_INTERNAL_URL"), CommunityInternalKey: env("COMMUNITY_INTERNAL_API_KEY"),
+		InternalKey:   env("MEDIA_INTERNAL_API_KEY"),
 		LiveKitAPIURL: env("LIVEKIT_API_URL"), LiveKitAPIKey: env("LIVEKIT_API_KEY"),
 		LiveKitAPISecret: env("LIVEKIT_API_SECRET"), LiveKitPublicURL: env("LIVEKIT_PUBLIC_URL"),
 		ReconcileEvery: 10 * time.Second,
