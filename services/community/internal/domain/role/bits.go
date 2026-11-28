@@ -37,6 +37,10 @@ const (
 	BitMoveMembers   = 29 // disconnect / move members out of a voice channel
 	BitStream        = 30 // camera / live video in a voice channel
 	BitShareScreen   = 31 // share the screen (and its audio) in a voice channel
+	// Glints (GL-ADR-038): publish a Glint into a community / channel, and
+	// manage (pin, feature, remove) Glints of others there.
+	BitPublishGlints = 32
+	BitManageGlints  = 33
 )
 
 // VoiceBits are the bits that only apply to VOICE channels.
@@ -50,6 +54,7 @@ var AllBits = PermissionSet{}.With(
 	BitModerateMembers, BitKickMembers, BitBanMembers, BitManageMembers, BitManageChannels,
 	BitManageRoles, BitManageCommunity, BitViewAuditLog, BitStartLive, BitAdministrator,
 	BitConnectVoice, BitSpeak, BitMuteMembers, BitDeafenMembers, BitMoveMembers, BitStream, BitShareScreen,
+	BitPublishGlints, BitManageGlints,
 )
 
 // EveryoneDefaultAllow is the @everyone allow mask (plan §6 checkmarks).
@@ -57,6 +62,7 @@ var EveryoneDefaultAllow = PermissionSet{}.With(
 	BitViewChannel, BitReadHistory, BitSendMessages, BitSendInThreads, BitCreateThreads,
 	BitAddReactions, BitAttachFiles, BitEmbedLinks, BitCreateInvite, BitChangeNickname,
 	BitConnectVoice, BitSpeak, BitStream, BitShareScreen,
+	BitPublishGlints,
 )
 
 // With returns a copy of p with the given bit indices set.

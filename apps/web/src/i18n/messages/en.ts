@@ -1004,6 +1004,14 @@ export const en = {
         label: "Share screen",
         description: "Share a screen, window or tab (with its audio) in voice channels.",
       },
+      PUBLISH_GLINTS: {
+        label: "Publish Glints",
+        description: "Publish Glints (posts, photos, short videos) in this community and its channels.",
+      },
+      MANAGE_GLINTS: {
+        label: "Manage Glints",
+        description: "Pin, feature or remove other people's Glints here.",
+      },
       START_LIVE: {
         label: "Start live",
         description: "Start a live session in LIVE channels.",

@@ -70,6 +70,8 @@ describe("ALL_PERMISSION_BITS order", () => {
       "MOVE_MEMBERS",
       "STREAM",
       "SHARE_SCREEN",
+      "PUBLISH_GLINTS",
+      "MANAGE_GLINTS",
     ];
     assert.deepEqual(ALL_PERMISSION_BITS, expected);
     assert.equal(ALL_PERMISSION_BITS.indexOf("CREATE_INVITE"), 11);

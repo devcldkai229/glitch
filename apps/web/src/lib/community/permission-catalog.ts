@@ -203,6 +203,18 @@ export const PERMISSION_CATALOG: PermissionMeta[] = [
     description: "Share a screen, window or tab (with its audio) in voice channels.",
   },
   {
+    bit: "PUBLISH_GLINTS",
+    group: "OTHER",
+    label: "Publish Glints",
+    description: "Publish Glints (posts, photos, short videos) in this community and its channels.",
+  },
+  {
+    bit: "MANAGE_GLINTS",
+    group: "OTHER",
+    label: "Manage Glints",
+    description: "Pin, feature or remove other people's Glints here.",
+  },
+  {
     bit: "START_LIVE",
     group: "OTHER",
     label: "Start live",

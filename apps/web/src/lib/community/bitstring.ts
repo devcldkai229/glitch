@@ -42,6 +42,8 @@ export const PERMISSION_BIT_ORDER: readonly PermissionBit[] = [
   "MOVE_MEMBERS",
   "STREAM",
   "SHARE_SCREEN",
+  "PUBLISH_GLINTS",
+  "MANAGE_GLINTS",
 ] as const;
 
 export class BitstringError extends Error {

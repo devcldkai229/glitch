@@ -1002,6 +1002,14 @@ export const vi: Messages = {
         label: "Chia sẻ màn hình",
         description: "Chia sẻ màn hình, cửa sổ hoặc tab (kèm âm thanh) trong kênh đàm thoại.",
       },
+      PUBLISH_GLINTS: {
+        label: "Đăng Glint",
+        description: "Đăng Glint (bài viết, ảnh, video ngắn) trong community và các kênh của nó.",
+      },
+      MANAGE_GLINTS: {
+        label: "Quản lý Glint",
+        description: "Ghim, đưa lên nổi bật hoặc gỡ Glint của người khác tại đây.",
+      },
       START_LIVE: {
         label: "Bắt đầu phát trực tiếp",
         description: "Bắt đầu phiên trực tiếp trong kênh LIVE.",

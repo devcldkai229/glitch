@@ -103,7 +103,10 @@ export type PermissionBit =
   | "DEAFEN_MEMBERS"
   | "MOVE_MEMBERS"
   | "STREAM"
-  | "SHARE_SCREEN";
+  | "SHARE_SCREEN"
+  // Glints (GL-ADR-038), bits 32–33.
+  | "PUBLISH_GLINTS"
+  | "MANAGE_GLINTS";
 
 export type OverrideState = "INHERIT" | "ALLOW" | "DENY";
 
