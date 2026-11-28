@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,6 +45,8 @@ func NewMux(d Deps) http.Handler {
 	mux.Handle("GET /v1/voice/me", authMW(http.HandlerFunc(me(d))))
 	mux.Handle("POST /v1/voice/state", authMW(http.HandlerFunc(selfState(d))))
 	mux.Handle("POST /v1/voice/rosters", authMW(http.HandlerFunc(rosters(d))))
+	mux.Handle("POST /v1/voice/occupancy", authMW(http.HandlerFunc(occupancy(d))))
+	mux.Handle("GET /v1/voice/live", authMW(http.HandlerFunc(liveRooms(d))))
 	mux.Handle("POST /v1/voice/publish", authMW(http.HandlerFunc(publish(d, true))))
 	mux.Handle("POST /v1/voice/unpublish", authMW(http.HandlerFunc(publish(d, false))))
 	mux.Handle("POST /v1/voice/channels/{id}/members/{uid}/{action}", authMW(http.HandlerFunc(moderate(d))))
@@ -389,4 +392,55 @@ func videoSource(src lkproto.TrackSource) string {
 		return domain.SourceScreen
 	}
 	return ""
+}
+
+func occupancyJSON(list []ports.Occupancy) []map[string]any {
+	out := make([]map[string]any, 0, len(list))
+	for _, o := range list {
+		out = append(out, map[string]any{
+			"channel_id": o.ChannelID.String(), "community_id": o.CommunityID.String(), "participants": o.Participants,
+			"cameras": o.Cameras, "screens": o.Screens, "user_limit": o.UserLimit,
+			"full":         o.UserLimit > 0 && o.Participants >= o.UserLimit,
+			"active_since": o.ActiveSince.UTC().Format(time.RFC3339Nano),
+		})
+	}
+	return out
+}
+
+// POST /v1/voice/occupancy {channel_ids:[≤200]} → {items:[…]} for viewable rooms.
+func occupancy(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		var body struct {
+			ChannelIDs []uuid.UUID `json:"channel_ids"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		out, err := d.Voice.Occupancy(r.Context(), p.Issuer, p.Subject, body.ChannelIDs)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": occupancyJSON(out)})
+	}
+}
+
+// GET /v1/voice/live?limit= → public open rooms (counts only).
+func liveRooms(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := principal(w, r); !ok {
+			return
+		}
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		out, err := d.Voice.Live(r.Context(), limit)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": occupancyJSON(out)})
+	}
 }

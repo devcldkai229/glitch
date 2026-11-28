@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/media/internal/domain/voice"
@@ -491,4 +492,92 @@ func (s *Service) revokeVideo(ctx context.Context, p ports.Participant) {
 		log.Printf("media: revoke video at SFU: %v", err) // the reconciler retries via the slot check
 	}
 	s.Publisher.Publish(ctx, event(p))
+}
+
+// MaxOccupancyChannels bounds one occupancy request (a home page's rooms).
+const MaxOccupancyChannels = 200
+
+// Occupancy returns live counts for the voice channels the caller may view
+// (Home "Happening now"); others are dropped silently.
+func (s *Service) Occupancy(ctx context.Context, issuer, subject string, channelIDs []uuid.UUID) ([]ports.Occupancy, error) {
+	if len(channelIDs) == 0 || len(channelIDs) > MaxOccupancyChannels {
+		return nil, ErrInvalidInput
+	}
+	userID, err := s.actor(ctx, issuer, subject)
+	if err != nil {
+		return nil, err
+	}
+	occ, err := s.Store.Occupancy(ctx, channelIDs, MaxOccupancyChannels)
+	if err != nil || len(occ) == 0 {
+		return occ, err
+	}
+	ids := make([]uuid.UUID, 0, len(occ))
+	for _, o := range occ {
+		ids = append(ids, o.ChannelID)
+	}
+	allowed, err := s.Authz.CheckBatch(ctx, userID, ids, []string{PermView})
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	out := occ[:0]
+	for _, o := range occ {
+		if allowed[o.ChannelID] {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+type liveCache struct {
+	mu   sync.Mutex
+	at   time.Time
+	rows []ports.Occupancy
+}
+
+var live liveCache
+
+// Live returns the busiest open rooms of PUBLIC communities in guest-visible
+// channels (Discover "Live now" / Drop In): counts only, cached 15s.
+func (s *Service) Live(ctx context.Context, limit int) ([]ports.Occupancy, error) {
+	if limit <= 0 || limit > 48 {
+		limit = 24
+	}
+	live.mu.Lock()
+	if time.Since(live.at) < 15*time.Second {
+		rows := live.rows
+		live.mu.Unlock()
+		return trim(rows, limit), nil
+	}
+	live.mu.Unlock()
+	occ, err := s.Store.Occupancy(ctx, nil, 100)
+	if err != nil {
+		return nil, err
+	}
+	pairs := make(map[uuid.UUID]uuid.UUID, len(occ))
+	for _, o := range occ {
+		pairs[o.ChannelID] = o.CommunityID
+	}
+	var visible []ports.Occupancy
+	if len(pairs) > 0 {
+		ok, err := s.Authz.GuestVisible(ctx, pairs)
+		if err != nil {
+			return nil, ErrUnavailable
+		}
+		for _, o := range occ {
+			if ok[o.ChannelID] {
+				visible = append(visible, o)
+			}
+		}
+	}
+	live.mu.Lock()
+	live.at, live.rows = time.Now(), visible
+	live.mu.Unlock()
+	return trim(visible, limit), nil
+}
+
+func trim(rows []ports.Occupancy, n int) []ports.Occupancy {
+	if len(rows) > n {
+		return rows[:n]
+	}
+	return rows
 }

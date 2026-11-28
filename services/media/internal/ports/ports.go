@@ -43,6 +43,20 @@ type Authz interface {
 	// UserLimit is the channel's seat cap (nil = default). fresh skips the
 	// short cache (used once after a ROOM_FULL, so a raised limit applies at once).
 	UserLimit(ctx context.Context, channelID uuid.UUID, fresh bool) (*int, error)
+	// GuestVisible keeps the channels a guest of a PUBLIC community may see
+	// (Discover "Live now"): channel id → community id in, visible ids out.
+	GuestVisible(ctx context.Context, channels map[uuid.UUID]uuid.UUID) (map[uuid.UUID]bool, error)
+}
+
+// Occupancy is the live state of one voice room (counts only, no identities).
+type Occupancy struct {
+	ChannelID    uuid.UUID
+	CommunityID  uuid.UUID
+	Participants int
+	Cameras      int
+	Screens      int
+	UserLimit    int
+	ActiveSince  time.Time
 }
 
 // Session is an open room of a voice channel.
@@ -147,6 +161,10 @@ type Store interface {
 	ParticipantByIdentity(ctx context.Context, room, identity string) (*Participant, error)
 	// OldSlots are slots created before olderThan (checked against the SFU).
 	OldSlots(ctx context.Context, olderThan time.Time, limit int) ([]SlotRef, error)
+
+	// Occupancy of open rooms: for these channels, or (channelIDs nil) the
+	// busiest open rooms platform-wide, at most limit.
+	Occupancy(ctx context.Context, channelIDs []uuid.UUID, limit int) ([]Occupancy, error)
 }
 
 // Grants is what the SFU lets one participant do (LiveKit permissions).

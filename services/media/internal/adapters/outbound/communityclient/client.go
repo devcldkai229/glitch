@@ -214,3 +214,28 @@ func (c *Client) UserLimit(ctx context.Context, channelID uuid.UUID, fresh bool)
 	}
 	return v.(*int), nil
 }
+
+// GuestVisible implements ports.Authz (Community internal guest-visible check).
+func (c *Client) GuestVisible(ctx context.Context, channels map[uuid.UUID]uuid.UUID) (map[uuid.UUID]bool, error) {
+	type pair struct {
+		ChannelID   uuid.UUID `json:"channel_id"`
+		CommunityID uuid.UUID `json:"community_id"`
+	}
+	body := struct {
+		Channels []pair `json:"channels"`
+	}{}
+	for ch, co := range channels {
+		body.Channels = append(body.Channels, pair{ChannelID: ch, CommunityID: co})
+	}
+	var out struct {
+		ChannelIDs []uuid.UUID `json:"channel_ids"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/internal/v1/channels/guest-visible", body, &out); err != nil {
+		return nil, err
+	}
+	res := make(map[uuid.UUID]bool, len(out.ChannelIDs))
+	for _, id := range out.ChannelIDs {
+		res[id] = true
+	}
+	return res, nil
+}

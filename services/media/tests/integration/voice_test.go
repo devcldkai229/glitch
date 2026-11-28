@@ -86,6 +86,7 @@ type authz struct {
 	deny    map[uuid.UUID]map[string]bool // user → denied permission names
 	limit   *int
 	stale   *int // when set, what a cached (non-fresh) read returns
+	private map[uuid.UUID]bool
 	errDown bool
 }
 
@@ -116,6 +117,16 @@ func (a *authz) CheckBatch(ctx context.Context, user uuid.UUID, ids []uuid.UUID,
 			return nil, err
 		}
 		out[id] = d.Allowed
+	}
+	return out, nil
+}
+
+func (a *authz) GuestVisible(_ context.Context, ch map[uuid.UUID]uuid.UUID) (map[uuid.UUID]bool, error) {
+	out := map[uuid.UUID]bool{}
+	for id := range ch {
+		if a.voice[id] && !a.private[id] {
+			out[id] = true
+		}
 	}
 	return out, nil
 }
@@ -607,5 +618,43 @@ func TestRoomActiveSince(t *testing.T) {
 	}
 	if !again.Participant.RoomActiveSince.Equal(clock) {
 		t.Fatalf("rejoining an empty room restarts the timer: %v want %v", again.Participant.RoomActiveSince, clock)
+	}
+}
+
+// Home "Happening now" and Discover "Live now" (GL-ADR-033): counts only.
+func TestOccupancyAndLive(t *testing.T) {
+	pool := migrated(t)
+	ctx := context.Background()
+	pubCh, priv := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	az := &authz{voice: map[uuid.UUID]bool{pubCh: true, priv: true}, deny: map[uuid.UUID]map[string]bool{},
+		private: map[uuid.UUID]bool{priv: true}}
+	us := users{"o1": uuid.Must(uuid.NewV7()), "o2": uuid.Must(uuid.NewV7()), "o3": uuid.Must(uuid.NewV7()), "outsider": uuid.Must(uuid.NewV7())}
+	svc := &voice.Service{Users: us, Authz: az, Store: &postgres.Store{Pool: pool}, Rooms: &rooms{present: map[string]map[string]string{}},
+		Tokens: tokens{}, Publisher: &pub{}, PublicURL: "ws://rtc.localhost"}
+	for _, j := range []struct {
+		sub string
+		ch  uuid.UUID
+	}{{"o1", pubCh}, {"o2", pubCh}, {"o3", priv}} {
+		if _, err := svc.Join(ctx, "iss", j.sub, j.ch, uuid.Must(uuid.NewV7()), j.sub); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.Publish(ctx, "iss", "o1", domain.SourceCamera); err != nil {
+		t.Fatal(err)
+	}
+	occ, err := svc.Occupancy(ctx, "iss", "o1", []uuid.UUID{pubCh, priv})
+	if err != nil || len(occ) != 2 {
+		t.Fatalf("occupancy: %+v %v", occ, err)
+	}
+	if occ[0].ChannelID != pubCh || occ[0].Participants != 2 || occ[0].Cameras != 1 {
+		t.Fatalf("busiest first with camera count: %+v", occ[0])
+	}
+	az.deny[us["outsider"]] = map[string]bool{voice.PermView: true}
+	if occ, _ := svc.Occupancy(ctx, "iss", "outsider", []uuid.UUID{pubCh, priv}); len(occ) != 0 {
+		t.Fatalf("rooms the caller cannot view are dropped: %+v", occ)
+	}
+	liveRows, err := svc.Live(ctx, 10)
+	if err != nil || len(liveRows) != 1 || liveRows[0].ChannelID != pubCh {
+		t.Fatalf("live lists only guest-visible rooms: %+v %v", liveRows, err)
 	}
 }

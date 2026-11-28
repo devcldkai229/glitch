@@ -667,3 +667,41 @@ func (st *Store) OldSlots(ctx context.Context, olderThan time.Time, limit int) (
 	}
 	return out, rows.Err()
 }
+
+// Occupancy counts active participants, cameras and screens per open room
+// (uq_media_sessions_open + idx_media_participants_session_active).
+func (st *Store) Occupancy(ctx context.Context, channelIDs []uuid.UUID, limit int) ([]ports.Occupancy, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	filter := channelIDs != nil
+	if channelIDs == nil {
+		channelIDs = []uuid.UUID{}
+	}
+	rows, err := st.Pool.Query(ctx, `
+		SELECT s.context_id, COALESCE(s.community_id, '00000000-0000-0000-0000-000000000000'::uuid), s.user_limit,
+		       COALESCE(s.active_since, s.opened_at),
+		       count(DISTINCT p.id),
+		       count(ps.participant_id) FILTER (WHERE ps.source = 'CAMERA'),
+		       count(ps.participant_id) FILTER (WHERE ps.source = 'SCREEN')
+		FROM media.media_sessions s
+		JOIN media.media_participants p ON p.session_id = s.id AND p.state IN ('CONNECTING', 'CONNECTED')
+		LEFT JOIN media.media_publish_slots ps ON ps.participant_id = p.id
+		WHERE s.state = 'OPEN' AND s.context_type = $1 AND (NOT $2 OR s.context_id = ANY($3))
+		GROUP BY s.id
+		ORDER BY count(DISTINCT p.id) DESC, COALESCE(s.active_since, s.opened_at)
+		LIMIT $4`, voice.ContextCommunityVoice, filter, channelIDs, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ports.Occupancy
+	for rows.Next() {
+		var o ports.Occupancy
+		if err := rows.Scan(&o.ChannelID, &o.CommunityID, &o.UserLimit, &o.ActiveSince, &o.Participants, &o.Cameras, &o.Screens); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
