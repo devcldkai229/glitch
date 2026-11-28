@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/feed"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sticker"
 	"net/http"
 
@@ -35,11 +36,13 @@ type Deps struct {
 	Delete     *deletemessage.Handler
 	MarkRead   *readstate.Advance
 	ReadStates *readstate.Query
-	Reactions  *reaction.Handler
-	Reactors   *reaction.Reactors
-	Uploads    *upload.Create
-	Completes  *upload.Complete
-	AssetURLs  *upload.URL
+	// Feed is the Home slices across channels (GL-ADR-033).
+	Feed      *feed.Handler
+	Reactions *reaction.Handler
+	Reactors  *reaction.Reactors
+	Uploads   *upload.Create
+	Completes *upload.Complete
+	AssetURLs *upload.URL
 	// Stickers serves the sticker picker and files (nil → 503).
 	Stickers  *sticker.Handler
 	Revisions *revisions.Handler
@@ -104,6 +107,7 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("GET /v1/threads/{tid}/messages", authMW(http.HandlerFunc(handleThreadReplies(deps.Threads))))
 	mux.Handle("POST /v1/threads/{tid}/messages", authMW(http.HandlerFunc(handleThreadReply(deps.Send))))
 	mux.Handle("PATCH /v1/threads/{tid}", authMW(http.HandlerFunc(handleUpdateThread(deps.Threads))))
+	mux.Handle("POST /v1/feed/channels", authMW(http.HandlerFunc(handleFeed(deps.Feed))))
 	mux.Handle("PUT /v1/channels/{cid}/pins/{mid}", authMW(http.HandlerFunc(handlePin(deps.Pins, true))))
 	mux.Handle("DELETE /v1/channels/{cid}/pins/{mid}", authMW(http.HandlerFunc(handlePin(deps.Pins, false))))
 	mux.Handle("GET /v1/channels/{cid}/pins", authMW(http.HandlerFunc(handleListPins(deps.Pins))))

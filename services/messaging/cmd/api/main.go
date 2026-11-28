@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/feed"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sticker"
 	"log"
 	"net/http"
@@ -174,6 +175,7 @@ func main() {
 		Delete:     &deletemessage.Handler{Users: users, Authz: authz, Repo: repo},
 		MarkRead:   &readstate.Advance{Users: users, Authz: authz, Repo: readRepo},
 		ReadStates: &readstate.Query{Users: users, Authz: authz, Repo: readRepo},
+		Feed:       &feed.Handler{Users: users, Authz: authz, Repo: postgres.NewFeedRepo(db.Pool)},
 		Reactions:  &reaction.Handler{Users: users, Authz: authz, Limiter: limiter, Repo: reactions},
 		Reactors:   &reaction.Reactors{Users: users, Authz: authz, Repo: reactions},
 		Uploads:    uploads,
