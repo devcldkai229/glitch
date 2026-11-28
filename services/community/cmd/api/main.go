@@ -202,6 +202,8 @@ func main() {
 		InternalAuthzBatch:          authzBatch,
 		InternalAuthzUsers:          authzUsers,
 		InternalAuthzCommunity:      authzCommunity,
+		InternalReadable:            &internalauthz.ReadableHandler{Repo: readRepo, Directory: repo},
+		PublicCommunities:           repo,
 		InternalRoleMembers:         &internalauthz.RoleMembersHandler{Repo: repo},
 		InternalChannel:             &internalchannel.Handler{Repo: repo},
 		InternalMemberships:         &internalmemberships.Handler{Repo: repo},

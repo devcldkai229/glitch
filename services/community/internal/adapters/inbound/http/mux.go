@@ -73,14 +73,17 @@ import (
 // Deps wires Community HTTP handlers.
 type Deps struct {
 	// Discovery is Home & Discover (GL-ADR-033); Assets streams community images.
-	Discovery                   *discovery.Query
-	Assets                      AssetReader
-	Verifier                    auth.Verifier
-	InternalKey                 string
-	InternalAuthz               *internalauthz.Handler
-	InternalAuthzBatch          *internalauthz.BatchHandler
-	InternalAuthzUsers          *internalauthz.UsersHandler
-	InternalAuthzCommunity      *internalauthz.CommunityHandler
+	Discovery              *discovery.Query
+	Assets                 AssetReader
+	Verifier               auth.Verifier
+	InternalKey            string
+	InternalAuthz          *internalauthz.Handler
+	InternalAuthzBatch     *internalauthz.BatchHandler
+	InternalAuthzUsers     *internalauthz.UsersHandler
+	InternalAuthzCommunity *internalauthz.CommunityHandler
+	// Publishing reads (GL-ADR-038).
+	InternalReadable            *internalauthz.ReadableHandler
+	PublicCommunities           PublicCommunityReader
 	InternalRoleMembers         *internalauthz.RoleMembersHandler
 	InternalChannel             *internalchannel.Handler
 	InternalMemberships         *internalmemberships.Handler
@@ -157,6 +160,8 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("GET /internal/v1/users/{id}/memberships", internalMW(http.HandlerFunc(handleInternalMemberships(deps.InternalMemberships))))
 	mux.Handle("GET /internal/v1/users/{id}/owned-communities", internalMW(http.HandlerFunc(handleInternalOwnedCommunities(deps.InternalOwnedCommunities))))
 	mux.Handle("POST /internal/v1/authz/check-users", internalMW(http.HandlerFunc(handleInternalAuthzCheckUsers(deps.InternalAuthzUsers))))
+	mux.Handle("POST /internal/v1/channels/readable", internalMW(http.HandlerFunc(handleInternalReadable(deps.InternalReadable))))
+	mux.Handle("POST /internal/v1/communities/public", internalMW(http.HandlerFunc(handleInternalPublicCommunities(deps.PublicCommunities))))
 	mux.Handle("POST /internal/v1/authz/community-check", internalMW(http.HandlerFunc(handleInternalAuthzCommunityCheck(deps.InternalAuthzCommunity))))
 	mux.Handle("GET /internal/v1/communities/{cid}/roles/{rid}/members", internalMW(http.HandlerFunc(handleInternalRoleMembers(deps.InternalRoleMembers))))
 

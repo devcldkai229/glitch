@@ -1000,6 +1000,8 @@ type Entitlements interface {
 type ChannelRef struct {
 	ID    uuid.UUID
 	State string
+	// CategoryID is nil for a channel outside any category.
+	CategoryID *uuid.UUID
 }
 
 // CommunityChannels is a community's live channels plus its AI settings
