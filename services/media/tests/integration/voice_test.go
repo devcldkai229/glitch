@@ -131,6 +131,8 @@ type rooms struct {
 	mu      sync.Mutex
 	removed []string
 	present map[string]map[string]string
+	grants  map[string]ports.Grants               // identity → last applied grants
+	video   map[string]map[string]map[string]bool // room → identity → sources
 }
 
 func (r *rooms) EnsureRoom(context.Context, string, int) error { return nil }
@@ -140,8 +142,21 @@ func (r *rooms) RemoveParticipant(_ context.Context, _, id string) error {
 	r.removed = append(r.removed, id)
 	return nil
 }
-func (r *rooms) SetPermission(context.Context, string, string, bool, bool) error { return nil }
-func (r *rooms) DeleteRoom(context.Context, string) error                        { return nil }
+func (r *rooms) SetPermission(_ context.Context, _, identity string, g ports.Grants) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.grants == nil {
+		r.grants = map[string]ports.Grants{}
+	}
+	r.grants[identity] = g
+	return nil
+}
+func (r *rooms) DeleteRoom(context.Context, string) error { return nil }
+func (r *rooms) ListVideo(_ context.Context, room string) (map[string]map[string]bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.video[room], nil
+}
 func (r *rooms) ListIdentities(_ context.Context, room string) (map[string]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -367,5 +382,191 @@ func TestVoiceAdmission(t *testing.T) {
 	}
 	if len(pb.evs) == 0 {
 		t.Fatal("roster events must be published")
+	}
+}
+
+// GL-ADR-032 Phase 2: camera / screen publish slots.
+func TestVideoSlots(t *testing.T) {
+	pool := migrated(t)
+	ctx := context.Background()
+	ch := uuid.Must(uuid.NewV7())
+	az := &authz{voice: map[uuid.UUID]bool{ch: true}, deny: map[uuid.UUID]map[string]bool{}}
+	us := users{}
+	for i := 0; i < 14; i++ {
+		us[fmt.Sprintf("v%d", i)] = uuid.Must(uuid.NewV7())
+	}
+	rm := &rooms{present: map[string]map[string]string{}, video: map[string]map[string]map[string]bool{}}
+	pb := &pub{}
+	clock := time.Now().UTC()
+	svc := &voice.Service{Users: us, Authz: az, Store: &postgres.Store{Pool: pool}, Rooms: rm, Tokens: tokens{}, Publisher: pb,
+		PublicURL: "ws://rtc.localhost", Now: func() time.Time { return clock }}
+	joined := map[string]voice.JoinResult{}
+	for i := 0; i < 14; i++ {
+		sub := fmt.Sprintf("v%d", i)
+		r, err := svc.Join(ctx, "iss", sub, ch, uuid.Must(uuid.NewV7()), sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined[sub] = r
+	}
+
+	// 1. 12 people race for 8 camera slots → exactly 8.
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	ok, full := 0, 0
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, err := svc.Publish(ctx, "iss", fmt.Sprintf("v%d", i), domain.SourceCamera)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				ok++
+			case errors.Is(err, voice.ErrSourceFull):
+				full++
+			default:
+				t.Errorf("publish %d: %v", i, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if ok != domain.DefaultMaxCamera || full != 12-domain.DefaultMaxCamera {
+		t.Fatalf("camera race: ok=%d full=%d", ok, full)
+	}
+
+	// 2. Screen cap 2, idempotent re-publish, grants follow the slot.
+	if _, err := svc.Publish(ctx, "iss", "v12", domain.SourceScreen); err != nil {
+		t.Fatal(err)
+	}
+	p, err := svc.Publish(ctx, "iss", "v12", domain.SourceScreen)
+	if err != nil || !p.Screen {
+		t.Fatalf("idempotent screen publish: %+v %v", p, err)
+	}
+	if g := rm.grants[joined["v12"].Participant.Identity]; !g.Screen || !g.Speak || g.Camera {
+		t.Fatalf("grants after screen: %+v", g)
+	}
+	if _, err := svc.Publish(ctx, "iss", "v13", domain.SourceScreen); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Publish(ctx, "iss", "v0", domain.SourceScreen); !errors.Is(err, voice.ErrSourceFull) {
+		t.Fatalf("third screen: %v", err)
+	}
+
+	// 3. Negative: no SHARE_SCREEN, bad source, not connected.
+	az.deny[us["v1"]] = map[string]bool{voice.PermScreen: true}
+	if _, err := svc.Publish(ctx, "iss", "v1", domain.SourceScreen); !errors.Is(err, voice.ErrVideoForbidden) {
+		t.Fatalf("screen without permission: %v", err)
+	}
+	if _, err := svc.Publish(ctx, "iss", "v1", "MICROPHONE"); !errors.Is(err, voice.ErrInvalidInput) {
+		t.Fatalf("bad source: %v", err)
+	}
+	us["outsider"] = uuid.Must(uuid.NewV7())
+	if _, err := svc.Publish(ctx, "iss", "outsider", domain.SourceCamera); !errors.Is(err, voice.ErrNotConnected) {
+		t.Fatalf("not connected: %v", err)
+	}
+
+	// 4. Unpublish frees the slot; the roster shows it.
+	if _, err := svc.Unpublish(ctx, "iss", "v13", domain.SourceScreen); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Publish(ctx, "iss", "v0", domain.SourceScreen); err != nil {
+		t.Fatalf("freed screen slot: %v", err)
+	}
+	ros, _ := svc.Rosters(ctx, "iss", "v2", []uuid.UUID{ch})
+	screens := 0
+	for _, r := range ros[ch] {
+		if r.Screen {
+			screens++
+		}
+	}
+	if screens != 2 {
+		t.Fatalf("roster screens: %d", screens)
+	}
+
+	// 5. Webhook track_unpublished (OS "Stop sharing") frees the slot; a slot
+	// newer than the event survives.
+	room := joined["v0"].Session.RoomName
+	clock = clock.Add(2 * time.Second)
+	if err := svc.HandleWebhook(ctx, voice.WebhookEvent{ID: "t1", Event: "track_unpublished", Room: room,
+		Identity: joined["v0"].Participant.Identity, TrackSource: domain.SourceScreen, CreatedAt: clock.Add(-10 * time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	if cur, _ := svc.Current(ctx, "iss", "v0"); cur == nil || !cur.Screen {
+		t.Fatal("a slot newer than the unpublish event must survive")
+	}
+	if err := svc.HandleWebhook(ctx, voice.WebhookEvent{ID: "t2", Event: "track_unpublished", Room: room,
+		Identity: joined["v0"].Participant.Identity, TrackSource: domain.SourceScreen, CreatedAt: clock}); err != nil {
+		t.Fatal(err)
+	}
+	if cur, _ := svc.Current(ctx, "iss", "v0"); cur == nil || cur.Screen {
+		t.Fatal("track_unpublished must free the screen slot")
+	}
+
+	// 6. Moderator stop-camera (needs MUTE_MEMBERS) + audit.
+	az.deny[us["v9"]] = map[string]bool{voice.PermMute: true}
+	if _, err := svc.Moderate(ctx, "iss", "v9", ch, us["v2"], voice.ActStopCamera); !errors.Is(err, voice.ErrForbidden) {
+		t.Fatalf("stop-camera without permission: %v", err)
+	}
+	var cameraUser string
+	for i := 0; i < 12; i++ {
+		if cur, _ := svc.Current(ctx, "iss", fmt.Sprintf("v%d", i)); cur != nil && cur.Camera {
+			cameraUser = fmt.Sprintf("v%d", i)
+			break
+		}
+	}
+	if p, err := svc.Moderate(ctx, "iss", "v10", ch, us[cameraUser], voice.ActStopCamera); err != nil || p.Camera {
+		t.Fatalf("stop-camera: %+v %v", p, err)
+	}
+	if g := rm.grants[joined[cameraUser].Participant.Identity]; g.Camera {
+		t.Fatal("stopped camera must lose the SFU grant")
+	}
+	var audits int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM media.media_moderation_actions WHERE action = 'STOP_CAMERA'`).Scan(&audits)
+	if audits != 1 {
+		t.Fatalf("stop-camera audit rows: %d", audits)
+	}
+
+	// 7. Reconciler: a slot with no published track past the grace is freed;
+	// one with a live track stays.
+	var live, ghost string
+	for i := 0; i < 12; i++ {
+		sub := fmt.Sprintf("v%d", i)
+		if cur, _ := svc.Current(ctx, "iss", sub); cur != nil && cur.Camera {
+			if live == "" {
+				live = sub
+			} else if ghost == "" {
+				ghost = sub
+			}
+		}
+	}
+	rm.video[room] = map[string]map[string]bool{joined[live].Participant.Identity: {domain.SourceCamera: true}}
+	present := map[string]string{}
+	for sub, r := range joined {
+		present[r.Participant.Identity] = "PA_" + sub // everyone is connected at the SFU
+	}
+	rm.present[room] = present
+	clock = clock.Add(voice.SlotGrace + time.Second)
+	svc.Reconcile(ctx)
+	if cur, _ := svc.Current(ctx, "iss", live); cur == nil || !cur.Camera {
+		t.Fatal("a slot with a live track must stay")
+	}
+	if cur, _ := svc.Current(ctx, "iss", ghost); cur == nil || cur.Camera {
+		t.Fatal("a slot without a track must be freed by the reconciler")
+	}
+
+	// 8. Leaving drops the slots (and the event says so).
+	if err := svc.Leave(ctx, "iss", live); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM media.media_publish_slots WHERE participant_id = $1`, joined[live].Participant.ID).Scan(&left)
+	if left != 0 {
+		t.Fatalf("slots after leave: %d", left)
+	}
+	last := pb.evs[len(pb.evs)-1]
+	if last.UserID != us[live] || last.Camera {
+		t.Fatalf("leave event must show camera off: %+v", last)
 	}
 }

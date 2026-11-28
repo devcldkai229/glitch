@@ -57,6 +57,7 @@ func main() {
 	}
 
 	svc := &voice.Service{
+		MaxCamera: cfg.MaxCamera, MaxScreen: cfg.MaxScreen,
 		Users: &identityclient.Resolver{BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
 			HTTP: &http.Client{Timeout: 4 * time.Second}, TTL: 60 * time.Second},
 		Authz: &communityclient.Client{BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey,

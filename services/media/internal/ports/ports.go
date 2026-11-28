@@ -18,6 +18,8 @@ var (
 	ErrInactive = errors.New("ports: inactive user")
 	// ErrStaleIdempotency: the key was used for an admission that has ended.
 	ErrStaleIdempotency = errors.New("ports: idempotency key already used")
+	// ErrSourceFull: the room already has the maximum number of this video source.
+	ErrSourceFull = errors.New("ports: video source full")
 )
 
 // UserResolver maps a verified (issuer, subject) to an ACTIVE Identity user.
@@ -69,8 +71,18 @@ type Participant struct {
 	SelfDeaf   bool
 	ServerMute bool
 	ServerDeaf bool
-	JoinedAt   *time.Time
-	CreatedAt  time.Time
+	// Camera / Screen: the participant holds a publish slot for that source.
+	Camera    bool
+	Screen    bool
+	JoinedAt  *time.Time
+	CreatedAt time.Time
+}
+
+// SlotRef is one publish slot with its participant (reconciler).
+type SlotRef struct {
+	Participant Participant
+	Source      string
+	CreatedAt   time.Time
 }
 
 // JoinInput is one admission request.
@@ -117,17 +129,41 @@ type Store interface {
 	CloseEmpty(ctx context.Context, emptySince time.Time, limit int, now time.Time) ([]Session, error)
 	RecordWebhook(ctx context.Context, eventID, eventType string) (bool, error)
 	RecordDisconnect(ctx context.Context, sessionID, actorID, targetID uuid.UUID, now time.Time) error
+
+	// Video publish slots (Phase 2). ReservePublish is idempotent and counts
+	// the room's slots of that source under the session lock (ErrSourceFull).
+	ReservePublish(ctx context.Context, userID uuid.UUID, source string, limit int, now time.Time) (*Participant, error)
+	// ReleasePublish drops the caller's slot; released=false when there was none.
+	ReleasePublish(ctx context.Context, userID uuid.UUID, source string) (p *Participant, released bool, err error)
+	// ReleaseByIdentity drops a slot created before `before` (webhook track_unpublished).
+	ReleaseByIdentity(ctx context.Context, room, identity, source string, before time.Time) (*Participant, error)
+	// StopSource is a moderator's stop-camera / stop-screen plus its audit row.
+	StopSource(ctx context.Context, sessionID, actorID, targetID uuid.UUID, source, action string, now time.Time) (*Participant, error)
+	// ParticipantByIdentity is the active admission behind a LiveKit identity (nil when none).
+	ParticipantByIdentity(ctx context.Context, room, identity string) (*Participant, error)
+	// OldSlots are slots created before olderThan (checked against the SFU).
+	OldSlots(ctx context.Context, olderThan time.Time, limit int) ([]SlotRef, error)
+}
+
+// Grants is what the SFU lets one participant do (LiveKit permissions).
+type Grants struct {
+	Speak  bool // microphone
+	Hear   bool // subscribe
+	Camera bool
+	Screen bool // screen share video + audio
 }
 
 // Rooms is the SFU (LiveKit RoomService), always called outside transactions.
 type Rooms interface {
 	EnsureRoom(ctx context.Context, room string, maxParticipants int) error
 	RemoveParticipant(ctx context.Context, room, identity string) error
-	// SetPermission applies server mute/deafen at the SFU: canSpeak gates the
-	// microphone source, canHear gates subscribing (and mutes the live mic track).
-	SetPermission(ctx context.Context, room, identity string, canSpeak, canHear bool) error
+	// SetPermission applies the full grant set at the SFU: removing a source
+	// stops it (LiveKit unpublishes it; a live mic is muted).
+	SetPermission(ctx context.Context, room, identity string, g Grants) error
 	DeleteRoom(ctx context.Context, room string) error
 	ListIdentities(ctx context.Context, room string) (map[string]string, error) // identity → sid
+	// ListVideo is identity → published video sources ("CAMERA", "SCREEN").
+	ListVideo(ctx context.Context, room string) (map[string]map[string]bool, error)
 }
 
 // Tokens signs participant tokens and verifies them at the RTC edge.
@@ -147,6 +183,8 @@ type RosterEvent struct {
 	ServerMute bool
 	ServerDeaf bool
 	CanSpeak   bool
+	Camera     bool
+	Screen     bool
 	// Fence orders a user's admissions: a late event of an older connection
 	// (lower fence) must not remove the newer one from a roster.
 	Fence int64

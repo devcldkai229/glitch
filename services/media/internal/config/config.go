@@ -5,6 +5,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -36,6 +37,10 @@ type Config struct {
 	LiveKitPublicURL string
 
 	ReconcileEvery time.Duration
+
+	// Per-room video caps (MEDIA_MAX_CAMERA / MEDIA_MAX_SCREEN, default 8 / 2).
+	MaxCamera int
+	MaxScreen int
 }
 
 func env(k string) string { return strings.TrimSpace(os.Getenv(k)) }
@@ -57,6 +62,15 @@ func Load() (Config, error) {
 	}
 	if c.JWKSURL == "" && c.Issuer != "" {
 		c.JWKSURL = strings.TrimRight(c.Issuer, "/") + "/.well-known/jwks.json"
+	}
+	for k, dst := range map[string]*int{"MEDIA_MAX_CAMERA": &c.MaxCamera, "MEDIA_MAX_SCREEN": &c.MaxScreen} {
+		if v := env(k); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 || n > 25 {
+				return Config{}, fmt.Errorf("config: %s must be 0..25", k)
+			}
+			*dst = n
+		}
 	}
 	if v := env("RECONCILE_EVERY"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d >= time.Second {

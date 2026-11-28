@@ -36,6 +36,8 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 
 const participantCols = `p.id, p.session_id, s.context_id, s.provider_room_name, p.user_id, p.lease_fence,
 	p.provider_identity, p.state, p.can_speak, p.self_mute, p.self_deaf, p.server_mute, p.server_deaf,
+	EXISTS (SELECT 1 FROM media.media_publish_slots ps WHERE ps.participant_id = p.id AND ps.source = 'CAMERA'),
+	EXISTS (SELECT 1 FROM media.media_publish_slots ps WHERE ps.participant_id = p.id AND ps.source = 'SCREEN'),
 	p.joined_at, p.created_at`
 
 const participantFrom = ` FROM media.media_participants p JOIN media.media_sessions s ON s.id = p.session_id`
@@ -43,7 +45,7 @@ const participantFrom = ` FROM media.media_participants p JOIN media.media_sessi
 func scanParticipant(row pgx.Row) (ports.Participant, error) {
 	var p ports.Participant
 	err := row.Scan(&p.ID, &p.SessionID, &p.ChannelID, &p.RoomName, &p.UserID, &p.Fence, &p.Identity, &p.State,
-		&p.CanSpeak, &p.SelfMute, &p.SelfDeaf, &p.ServerMute, &p.ServerDeaf, &p.JoinedAt, &p.CreatedAt)
+		&p.CanSpeak, &p.SelfMute, &p.SelfDeaf, &p.ServerMute, &p.ServerDeaf, &p.Camera, &p.Screen, &p.JoinedAt, &p.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.Participant{}, ports.ErrNotFound
 	}
@@ -87,6 +89,11 @@ func lockLease(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (fence int64, a
 // endParticipant moves an active participant to a terminal state and stamps
 // the room as empty when it was the last one. The caller holds the lease lock.
 func endParticipant(ctx context.Context, tx pgx.Tx, id uuid.UUID, state, reason string, now time.Time) (*ports.Participant, error) {
+	// An ended admission publishes nothing: its video slots go first, so the
+	// returned row (and its roster event) already shows camera/screen off.
+	if _, err := tx.Exec(ctx, `DELETE FROM media.media_publish_slots WHERE participant_id = $1`, id); err != nil {
+		return nil, fmt.Errorf("postgres: drop slots: %w", err)
+	}
 	p, err := scanParticipant(tx.QueryRow(ctx, `
 		WITH u AS (
 		    UPDATE media.media_participants
@@ -472,4 +479,181 @@ func (st *Store) RecordWebhook(ctx context.Context, eventID, eventType string) (
 		return false, err
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// activeParticipant is the user's active admission under the lease lock.
+func activeParticipant(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (*ports.Participant, error) {
+	_, active, err := lockLease(ctx, tx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if active == nil {
+		return nil, nil
+	}
+	p, err := scanParticipant(tx.QueryRow(ctx, `SELECT `+participantCols+participantFrom+`
+		WHERE p.id = $1 AND p.state IN ('CONNECTING', 'CONNECTED')`, *active))
+	if errors.Is(err, ports.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func reread(ctx context.Context, tx pgx.Tx, id uuid.UUID) (*ports.Participant, error) {
+	p, err := scanParticipant(tx.QueryRow(ctx, `SELECT `+participantCols+participantFrom+` WHERE p.id = $1`, id))
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// ReservePublish grants the caller one video source in their current room.
+// Lock order lease → session (same as Join); the cap is counted under the
+// session lock, so concurrent reservations never exceed it.
+func (st *Store) ReservePublish(ctx context.Context, userID uuid.UUID, source string, limit int, now time.Time) (*ports.Participant, error) {
+	var out *ports.Participant
+	err := st.tx(ctx, func(tx pgx.Tx) error {
+		p, err := activeParticipant(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if p == nil {
+			return ports.ErrNotFound
+		}
+		if (source == voice.SourceCamera && p.Camera) || (source == voice.SourceScreen && p.Screen) {
+			out = p // idempotent: already granted
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM media.media_sessions WHERE id = $1 FOR UPDATE`, p.SessionID); err != nil {
+			return err
+		}
+		var used int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM media.media_publish_slots WHERE session_id = $1 AND source = $2`,
+			p.SessionID, source).Scan(&used); err != nil {
+			return err
+		}
+		if used >= limit {
+			return ports.ErrSourceFull
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO media.media_publish_slots (participant_id, session_id, source, created_at)
+			VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, p.ID, p.SessionID, source, now); err != nil {
+			return err
+		}
+		out, err = reread(ctx, tx, p.ID)
+		return err
+	})
+	return out, err
+}
+
+// ReleasePublish drops the caller's slot for source (idempotent).
+func (st *Store) ReleasePublish(ctx context.Context, userID uuid.UUID, source string) (*ports.Participant, bool, error) {
+	var out *ports.Participant
+	released := false
+	err := st.tx(ctx, func(tx pgx.Tx) error {
+		p, err := activeParticipant(ctx, tx, userID)
+		if err != nil || p == nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM media.media_publish_slots WHERE participant_id = $1 AND source = $2`, p.ID, source)
+		if err != nil {
+			return err
+		}
+		released = tag.RowsAffected() == 1
+		out, err = reread(ctx, tx, p.ID)
+		return err
+	})
+	return out, released, err
+}
+
+// ReleaseByIdentity drops a slot of the admission behind identity when the
+// slot is older than the event (a newer reservation after a quick
+// stop/start survives a late track_unpublished).
+func (st *Store) ReleaseByIdentity(ctx context.Context, room, identity, source string, before time.Time) (*ports.Participant, error) {
+	var out *ports.Participant
+	err := st.tx(ctx, func(tx pgx.Tx) error {
+		var pid uuid.UUID
+		err := tx.QueryRow(ctx, `
+			DELETE FROM media.media_publish_slots ps
+			 USING media.media_participants p, media.media_sessions s
+			 WHERE ps.participant_id = p.id AND s.id = p.session_id
+			   AND s.provider_room_name = $1 AND p.provider_identity = $2 AND ps.source = $3
+			   AND ps.created_at < $4
+			RETURNING p.id`, room, identity, source, before).Scan(&pid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		out, err = reread(ctx, tx, pid)
+		return err
+	})
+	return out, err
+}
+
+// StopSource removes the target's slot in this session and audits it.
+func (st *Store) StopSource(ctx context.Context, sessionID, actorID, targetID uuid.UUID, source, action string, now time.Time) (*ports.Participant, error) {
+	var out *ports.Participant
+	err := st.tx(ctx, func(tx pgx.Tx) error {
+		var pid uuid.UUID
+		err := tx.QueryRow(ctx, `
+			DELETE FROM media.media_publish_slots ps
+			 USING media.media_participants p
+			 WHERE ps.participant_id = p.id AND p.session_id = $1 AND p.user_id = $2
+			   AND p.state IN ('CONNECTING', 'CONNECTED') AND ps.source = $3
+			RETURNING p.id`, sessionID, targetID, source).Scan(&pid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ports.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO media.media_moderation_actions (id, session_id, actor_user_id, target_user_id, action, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6)`, uuid.Must(uuid.NewV7()), sessionID, actorID, targetID, action, now); err != nil {
+			return err
+		}
+		out, err = reread(ctx, tx, pid)
+		return err
+	})
+	return out, err
+}
+
+// ParticipantByIdentity is the active admission behind a LiveKit identity.
+func (st *Store) ParticipantByIdentity(ctx context.Context, room, identity string) (*ports.Participant, error) {
+	p, err := scanParticipant(st.Pool.QueryRow(ctx, `SELECT `+participantCols+participantFrom+`
+		WHERE s.provider_room_name = $1 AND p.provider_identity = $2 AND p.state IN ('CONNECTING', 'CONNECTED')`, room, identity))
+	if errors.Is(err, ports.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// OldSlots lists slots older than olderThan, oldest first.
+func (st *Store) OldSlots(ctx context.Context, olderThan time.Time, limit int) ([]ports.SlotRef, error) {
+	rows, err := st.Pool.Query(ctx, `SELECT `+participantCols+`, ps.source, ps.created_at
+		FROM media.media_publish_slots ps
+		JOIN media.media_participants p ON p.id = ps.participant_id
+		JOIN media.media_sessions s ON s.id = p.session_id
+		WHERE ps.created_at < $1 ORDER BY ps.created_at LIMIT $2`, olderThan, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ports.SlotRef
+	for rows.Next() {
+		var r ports.SlotRef
+		p := &r.Participant
+		if err := rows.Scan(&p.ID, &p.SessionID, &p.ChannelID, &p.RoomName, &p.UserID, &p.Fence, &p.Identity, &p.State,
+			&p.CanSpeak, &p.SelfMute, &p.SelfDeaf, &p.ServerMute, &p.ServerDeaf, &p.Camera, &p.Screen, &p.JoinedAt, &p.CreatedAt,
+			&r.Source, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

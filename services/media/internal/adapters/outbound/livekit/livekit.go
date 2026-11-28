@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devcldkai229/glitch/services/media/internal/domain/voice"
+	"github.com/devcldkai229/glitch/services/media/internal/ports"
 	"github.com/livekit/protocol/auth"
 	lkproto "github.com/livekit/protocol/livekit"
 	"github.com/livekit/protocol/webhook"
@@ -49,31 +51,80 @@ func (c *Client) RemoveParticipant(ctx context.Context, room, identity string) e
 	return err
 }
 
-// SetPermission applies server mute (no microphone source; the live mic
-// track is muted at the SFU) and server deafen (no subscriptions).
-func (c *Client) SetPermission(ctx context.Context, room, identity string, canSpeak, canHear bool) error {
-	perm := &lkproto.ParticipantPermission{CanSubscribe: canHear, CanPublishData: false}
-	if canSpeak {
-		perm.CanPublish = true
-		perm.CanPublishSources = []lkproto.TrackSource{lkproto.TrackSource_MICROPHONE}
+// SetPermission applies the full grant set. Sources not granted any more
+// are stopped by LiveKit (unpublished); a live microphone losing Speak is
+// also muted explicitly (server mute must take effect at once).
+func (c *Client) SetPermission(ctx context.Context, room, identity string, g ports.Grants) error {
+	perm := &lkproto.ParticipantPermission{CanSubscribe: g.Hear, CanPublishData: false}
+	if g.Speak {
+		perm.CanPublishSources = append(perm.CanPublishSources, lkproto.TrackSource_MICROPHONE)
 	}
+	if g.Camera {
+		perm.CanPublishSources = append(perm.CanPublishSources, lkproto.TrackSource_CAMERA)
+	}
+	if g.Screen {
+		perm.CanPublishSources = append(perm.CanPublishSources,
+			lkproto.TrackSource_SCREEN_SHARE, lkproto.TrackSource_SCREEN_SHARE_AUDIO)
+	}
+	perm.CanPublish = len(perm.CanPublishSources) > 0
 	info, err := c.rooms.UpdateParticipant(ctx, &lkproto.UpdateParticipantRequest{Room: room, Identity: identity, Permission: perm})
 	if isNotFound(err) {
 		return nil
 	}
-	if err != nil || canSpeak || info == nil {
+	if err != nil || info == nil {
 		return err
 	}
 	for _, t := range info.Tracks {
-		if t.Source == lkproto.TrackSource_MICROPHONE && !t.Muted {
-			if _, err := c.rooms.MutePublishedTrack(ctx, &lkproto.MuteRoomTrackRequest{
-				Room: room, Identity: identity, TrackSid: t.Sid, Muted: true,
-			}); err != nil && !isNotFound(err) {
-				return err
-			}
+		if t.Muted {
+			continue
+		}
+		stop := (t.Source == lkproto.TrackSource_MICROPHONE && !g.Speak) ||
+			(t.Source == lkproto.TrackSource_CAMERA && !g.Camera) ||
+			((t.Source == lkproto.TrackSource_SCREEN_SHARE || t.Source == lkproto.TrackSource_SCREEN_SHARE_AUDIO) && !g.Screen)
+		if !stop {
+			continue
+		}
+		if _, err := c.rooms.MutePublishedTrack(ctx, &lkproto.MuteRoomTrackRequest{
+			Room: room, Identity: identity, TrackSid: t.Sid, Muted: true,
+		}); err != nil && !isNotFound(err) {
+			return err
 		}
 	}
 	return nil
+}
+
+// ListVideo is identity → published video sources of a room ("CAMERA", "SCREEN").
+func (c *Client) ListVideo(ctx context.Context, room string) (map[string]map[string]bool, error) {
+	res, err := c.rooms.ListParticipants(ctx, &lkproto.ListParticipantsRequest{Room: room})
+	if isNotFound(err) {
+		return map[string]map[string]bool{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]map[string]bool, len(res.Participants))
+	for _, p := range res.Participants {
+		set := map[string]bool{}
+		for _, t := range p.Tracks {
+			if src := VideoSource(t.Source); src != "" {
+				set[src] = true
+			}
+		}
+		out[p.Identity] = set
+	}
+	return out, nil
+}
+
+// VideoSource maps a LiveKit track source to a publish slot source ("" for
+// the microphone and screen-share audio, which ride on the screen slot).
+func VideoSource(s lkproto.TrackSource) string {
+	switch s {
+	case lkproto.TrackSource_CAMERA:
+		return voice.SourceCamera
+	case lkproto.TrackSource_SCREEN_SHARE:
+		return voice.SourceScreen
+	}
+	return ""
 }
 
 // DeleteRoom ends a room; "not found" is success.

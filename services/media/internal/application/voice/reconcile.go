@@ -15,6 +15,10 @@ type WebhookEvent struct {
 	Room     string
 	Identity string
 	SID      string
+	// Track events: the slot source ("CAMERA"/"SCREEN", "" for audio) and when
+	// LiveKit emitted the event.
+	TrackSource string
+	CreatedAt   time.Time
 }
 
 // HandleWebhook applies one verified LiveKit event. Events are at-least-once
@@ -49,6 +53,36 @@ func (s *Service) HandleWebhook(ctx context.Context, ev WebhookEvent) error {
 			return err
 		}
 		s.Publisher.Publish(ctx, event(*p))
+	case "track_published":
+		if ev.TrackSource == "" {
+			return nil
+		}
+		p, err := s.Store.ParticipantByIdentity(ctx, ev.Room, ev.Identity)
+		if err != nil || p == nil {
+			return err
+		}
+		has := (ev.TrackSource == voice.SourceCamera && p.Camera) || (ev.TrackSource == voice.SourceScreen && p.Screen)
+		if !has {
+			// Published without a slot (a stale grant): re-apply the real grants.
+			if err := s.Rooms.SetPermission(ctx, ev.Room, ev.Identity, grantsOf(*p)); err != nil {
+				log.Printf("media: re-apply grants: %v", err)
+			}
+		}
+	case "track_unpublished":
+		if ev.TrackSource == "" {
+			return nil
+		}
+		before := ev.CreatedAt
+		if before.IsZero() {
+			before = now
+		}
+		// The browser stopped the source (OS "Stop sharing", closed tab):
+		// free the slot so someone else can share.
+		p, err := s.Store.ReleaseByIdentity(ctx, ev.Room, ev.Identity, ev.TrackSource, before)
+		if err != nil || p == nil {
+			return err
+		}
+		s.revokeVideo(ctx, *p)
 	}
 	return nil
 }
@@ -56,6 +90,7 @@ func (s *Service) HandleWebhook(ctx context.Context, ev WebhookEvent) error {
 // Reconciler timings (design Rev3 §5.3 / §13).
 const (
 	ConnectGrace   = 30 * time.Second // CONNECTING without the SFU confirming
+	SlotGrace      = 30 * time.Second // publish slot without a published track
 	EmptyGrace     = 60 * time.Second // empty room before it is closed
 	reconcileBatch = 200
 )
@@ -105,6 +140,30 @@ func (s *Service) Reconcile(ctx context.Context) {
 				log.Printf("media: remove revoked: %v", err)
 			}
 			s.Publisher.Publish(ctx, event(*e))
+		}
+	}
+
+	// 4. Video slots whose track never appeared or is gone (client crashed
+	// between reserve and publish, missed webhook) → give them back.
+	slots, err := s.Store.OldSlots(ctx, now.Add(-SlotGrace), reconcileBatch)
+	if err != nil {
+		log.Printf("media: reconcile slots: %v", err)
+	}
+	video := map[string]map[string]map[string]bool{}
+	for _, sl := range slots {
+		room := sl.Participant.RoomName
+		byID, ok := video[room]
+		if !ok {
+			if byID, err = s.Rooms.ListVideo(ctx, room); err != nil {
+				continue // SFU down: decide next pass
+			}
+			video[room] = byID
+		}
+		if byID[sl.Participant.Identity][sl.Source] {
+			continue
+		}
+		if p, err := s.Store.ReleaseByIdentity(ctx, room, sl.Participant.Identity, sl.Source, now); err == nil && p != nil {
+			s.revokeVideo(ctx, *p)
 		}
 	}
 

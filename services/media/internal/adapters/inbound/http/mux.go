@@ -12,6 +12,7 @@ import (
 
 	"github.com/devcldkai229/glitch/services/media/internal/application/voice"
 	"github.com/devcldkai229/glitch/services/media/internal/auth"
+	domain "github.com/devcldkai229/glitch/services/media/internal/domain/voice"
 	"github.com/devcldkai229/glitch/services/media/internal/ports"
 	"github.com/google/uuid"
 	lkproto "github.com/livekit/protocol/livekit"
@@ -43,6 +44,8 @@ func NewMux(d Deps) http.Handler {
 	mux.Handle("GET /v1/voice/me", authMW(http.HandlerFunc(me(d))))
 	mux.Handle("POST /v1/voice/state", authMW(http.HandlerFunc(selfState(d))))
 	mux.Handle("POST /v1/voice/rosters", authMW(http.HandlerFunc(rosters(d))))
+	mux.Handle("POST /v1/voice/publish", authMW(http.HandlerFunc(publish(d, true))))
+	mux.Handle("POST /v1/voice/unpublish", authMW(http.HandlerFunc(publish(d, false))))
 	mux.Handle("POST /v1/voice/channels/{id}/members/{uid}/{action}", authMW(http.HandlerFunc(moderate(d))))
 	mux.HandleFunc("GET /internal/rtc/admit", admit(d))
 	mux.HandleFunc("POST /internal/livekit/webhook", webhook(d))
@@ -75,6 +78,10 @@ func writeAppError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "NOT_CONNECTED", "not connected to this voice channel")
 	case errors.Is(err, voice.ErrInactive):
 		writeError(w, http.StatusForbidden, "FORBIDDEN", "account is not active")
+	case errors.Is(err, voice.ErrVideoForbidden):
+		writeError(w, http.StatusForbidden, "VIDEO_FORBIDDEN", "you cannot share video in this voice channel")
+	case errors.Is(err, voice.ErrSourceFull):
+		writeError(w, http.StatusConflict, "SOURCE_FULL", "this voice channel already has the maximum number of streams")
 	case errors.Is(err, voice.ErrUnavailable):
 		w.Header().Set("Retry-After", "2")
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "voice is temporarily unavailable")
@@ -104,7 +111,7 @@ func participantJSON(p ports.Participant) map[string]any {
 	out := map[string]any{
 		"user_id": p.UserID.String(), "state": p.State, "can_speak": p.CanSpeak,
 		"self_mute": p.SelfMute, "self_deaf": p.SelfDeaf, "server_mute": p.ServerMute, "server_deaf": p.ServerDeaf,
-		"fence": p.Fence,
+		"fence": p.Fence, "camera": p.Camera, "screen": p.Screen,
 	}
 	if p.JoinedAt != nil {
 		out["joined_at"] = p.JoinedAt.UTC().Format(time.RFC3339Nano)
@@ -320,6 +327,12 @@ func webhook(d Deps) http.HandlerFunc {
 		if ev.Participant != nil {
 			in.Identity, in.SID = ev.Participant.Identity, ev.Participant.Sid
 		}
+		if ev.Track != nil {
+			in.TrackSource = videoSource(ev.Track.Source)
+		}
+		if ev.CreatedAt > 0 {
+			in.CreatedAt = time.Unix(ev.CreatedAt, 0).UTC()
+		}
 		if err := d.Voice.HandleWebhook(r.Context(), in); err != nil {
 			log.Printf("media: webhook %s: %v", in.Event, err)
 			writeError(w, http.StatusInternalServerError, "internal_error", "retry")
@@ -327,4 +340,52 @@ func webhook(d Deps) http.HandlerFunc {
 		}
 		w.WriteHeader(http.StatusOK)
 	}
+}
+
+// POST /v1/voice/publish|unpublish {source: "CAMERA"|"SCREEN"}
+func publish(d Deps, on bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		var body struct {
+			Source string `json:"source"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		source := strings.ToUpper(strings.TrimSpace(body.Source))
+		if on {
+			out, err := d.Voice.Publish(r.Context(), p.Issuer, p.Subject, source)
+			if err != nil {
+				writeAppError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, participantJSON(out))
+			return
+		}
+		out, err := d.Voice.Unpublish(r.Context(), p.Issuer, p.Subject, source)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		if out == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		writeJSON(w, http.StatusOK, participantJSON(*out))
+	}
+}
+
+// videoSource maps a LiveKit track source to a publish slot source ("" for
+// the microphone and screen-share audio, which rides on the screen slot).
+func videoSource(src lkproto.TrackSource) string {
+	switch src {
+	case lkproto.TrackSource_CAMERA:
+		return domain.SourceCamera
+	case lkproto.TrackSource_SCREEN_SHARE:
+		return domain.SourceScreen
+	}
+	return ""
 }

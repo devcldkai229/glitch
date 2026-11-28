@@ -31,6 +31,18 @@ const ContextCommunityVoice = "COMMUNITY_VOICE"
 // DefaultUserLimit applies when the channel has no user_limit (Community).
 const DefaultUserLimit = 25
 
+// Video sources (publish slots) and their default per-room caps (Rev3 §1:
+// 8 camera publishers, 2 screen shares; owner-approved 2026-11-28).
+const (
+	SourceCamera     = "CAMERA"
+	SourceScreen     = "SCREEN"
+	DefaultMaxCamera = 8
+	DefaultMaxScreen = 2
+)
+
+// ValidSource reports whether s is a video publish source.
+func ValidSource(s string) bool { return s == SourceCamera || s == SourceScreen }
+
 // MaxUserLimit is the absolute ceiling (Community CHECK 1..25). The SFU room
 // is created with this cap; the channel's own limit is enforced by Media's
 // seat count, which can change while a room is open.

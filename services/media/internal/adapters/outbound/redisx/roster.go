@@ -36,7 +36,7 @@ func (p *Publisher) Publish(ctx context.Context, ev ports.RosterEvent) {
 			"channel_id": ev.ChannelID.String(), "user_id": ev.UserID.String(), "state": ev.State,
 			"self_mute": ev.SelfMute, "self_deaf": ev.SelfDeaf,
 			"server_mute": ev.ServerMute, "server_deaf": ev.ServerDeaf, "can_speak": ev.CanSpeak,
-			"fence": ev.Fence,
+			"fence": ev.Fence, "camera": ev.Camera, "screen": ev.Screen,
 		},
 	})
 	if err != nil {

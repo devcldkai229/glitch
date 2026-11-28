@@ -27,6 +27,10 @@ var (
 	ErrInactive     = errors.New("voice: inactive")    // account not ACTIVE
 	ErrStaleKey     = errors.New("voice: idempotency key reused")
 	ErrNotConnected = errors.New("voice: not connected")
+	// ErrVideoForbidden: no STREAM (camera) / SHARE_SCREEN permission here.
+	ErrVideoForbidden = errors.New("voice: video forbidden")
+	// ErrSourceFull: the room already has the maximum cameras / screen shares.
+	ErrSourceFull = errors.New("voice: video source full")
 )
 
 // Permission names (Community role.NameToBit).
@@ -37,6 +41,8 @@ const (
 	PermMute    = "MUTE_MEMBERS"
 	PermDeafen  = "DEAFEN_MEMBERS"
 	PermMove    = "MOVE_MEMBERS"
+	PermStream  = "STREAM"       // camera / live video
+	PermScreen  = "SHARE_SCREEN" // screen share (+ its audio)
 )
 
 // TokenTTL is the participant token lifetime: long enough to connect,
@@ -55,6 +61,29 @@ type Service struct {
 	// PublicURL is the browser-facing LiveKit signaling URL (through the RTC edge).
 	PublicURL string
 	Now       func() time.Time
+	// MaxCamera / MaxScreen are the per-room video caps (0 = domain default).
+	MaxCamera int
+	MaxScreen int
+}
+
+func (s *Service) limitFor(source string) int {
+	if source == voice.SourceScreen {
+		if s.MaxScreen > 0 {
+			return s.MaxScreen
+		}
+		return voice.DefaultMaxScreen
+	}
+	if s.MaxCamera > 0 {
+		return s.MaxCamera
+	}
+	return voice.DefaultMaxCamera
+}
+
+// grantsOf is the SFU permission set an admission must have: server mute only
+// takes the microphone, server deafen only takes subscribing, and video
+// sources follow the publish slots.
+func grantsOf(p ports.Participant) ports.Grants {
+	return ports.Grants{Speak: p.CanSpeak && !p.ServerMute, Hear: !p.ServerDeaf, Camera: p.Camera, Screen: p.Screen}
 }
 
 func (s *Service) now() time.Time {
@@ -81,7 +110,8 @@ func (s *Service) actor(ctx context.Context, issuer, subject string) (uuid.UUID,
 func event(p ports.Participant) ports.RosterEvent {
 	return ports.RosterEvent{
 		ChannelID: p.ChannelID, UserID: p.UserID, State: p.State, CanSpeak: p.CanSpeak,
-		SelfMute: p.SelfMute, SelfDeaf: p.SelfDeaf, ServerMute: p.ServerMute, ServerDeaf: p.ServerDeaf, Fence: p.Fence,
+		SelfMute: p.SelfMute, SelfDeaf: p.SelfDeaf, ServerMute: p.ServerMute, ServerDeaf: p.ServerDeaf,
+		Camera: p.Camera, Screen: p.Screen, Fence: p.Fence,
 	}
 }
 
@@ -254,11 +284,14 @@ const (
 	ActDeafen     = "deafen"
 	ActUndeafen   = "undeafen"
 	ActDisconnect = "disconnect"
+	ActStopCamera = "stop-camera"
+	ActStopScreen = "stop-screen"
 )
 
 // Moderate applies a server action on another member's voice connection.
 func (s *Service) Moderate(ctx context.Context, issuer, subject string, channelID, targetID uuid.UUID, action string) (*ports.Participant, error) {
-	need := map[string]string{ActMute: PermMute, ActUnmute: PermMute, ActDeafen: PermDeafen, ActUndeafen: PermDeafen, ActDisconnect: PermMove}[action]
+	need := map[string]string{ActMute: PermMute, ActUnmute: PermMute, ActDeafen: PermDeafen, ActUndeafen: PermDeafen,
+		ActDisconnect: PermMove, ActStopCamera: PermMute, ActStopScreen: PermMute}[action]
 	if need == "" || channelID == uuid.Nil || targetID == uuid.Nil {
 		return nil, ErrInvalidInput
 	}
@@ -284,6 +317,25 @@ func (s *Service) Moderate(ctx context.Context, issuer, subject string, channelI
 		return nil, ErrNotConnected
 	}
 	now := s.now()
+	if action == ActStopCamera || action == ActStopScreen {
+		source, audit := voice.SourceCamera, "STOP_CAMERA"
+		if action == ActStopScreen {
+			source, audit = voice.SourceScreen, "STOP_SCREEN"
+		}
+		p, err := s.Store.StopSource(ctx, sess.ID, actorID, targetID, source, audit, now)
+		if errors.Is(err, ports.ErrNotFound) {
+			return nil, ErrNotConnected
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := s.Rooms.SetPermission(ctx, p.RoomName, p.Identity, grantsOf(*p)); err != nil {
+			log.Printf("media: stop source at SFU: %v", err)
+			return nil, ErrUnavailable
+		}
+		s.Publisher.Publish(ctx, event(*p))
+		return p, nil
+	}
 	if action == ActDisconnect {
 		p, err := s.endTarget(ctx, sess, targetID, "DISCONNECTED_BY_MODERATOR", now)
 		if err != nil || p == nil {
@@ -314,7 +366,7 @@ func (s *Service) Moderate(ctx context.Context, issuer, subject string, channelI
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Rooms.SetPermission(ctx, p.RoomName, p.Identity, p.CanSpeak && !p.ServerMute, !p.ServerDeaf); err != nil {
+	if err := s.Rooms.SetPermission(ctx, p.RoomName, p.Identity, grantsOf(*p)); err != nil {
 		log.Printf("media: apply server state at SFU: %v", err)
 		return nil, ErrUnavailable
 	}
@@ -361,4 +413,82 @@ func (s *Service) Admit(ctx context.Context, token string) bool {
 	}
 	ok, err := s.Store.AdmissionValid(ctx, userID, fence, room)
 	return err == nil && ok
+}
+
+// Publish grants the caller one video source ("CAMERA" or "SCREEN") in the
+// room they are in: Community decides the permission (STREAM / SHARE_SCREEN),
+// the slot is counted against the room cap, then the SFU starts accepting
+// that source. The browser publishes only after this returns.
+func (s *Service) Publish(ctx context.Context, issuer, subject, source string) (ports.Participant, error) {
+	if !voice.ValidSource(source) {
+		return ports.Participant{}, ErrInvalidInput
+	}
+	userID, err := s.actor(ctx, issuer, subject)
+	if err != nil {
+		return ports.Participant{}, err
+	}
+	cur, err := s.Store.ActiveByUser(ctx, userID)
+	if err != nil {
+		return ports.Participant{}, err
+	}
+	if cur == nil {
+		return ports.Participant{}, ErrNotConnected
+	}
+	need := PermStream
+	if source == voice.SourceScreen {
+		need = PermScreen
+	}
+	d, err := s.Authz.Check(ctx, userID, cur.ChannelID, []string{PermView, PermConnect, need})
+	if err != nil {
+		return ports.Participant{}, ErrUnavailable
+	}
+	if !d.Allowed {
+		return ports.Participant{}, ErrVideoForbidden
+	}
+	p, err := s.Store.ReservePublish(ctx, userID, source, s.limitFor(source), s.now())
+	switch {
+	case errors.Is(err, ports.ErrSourceFull):
+		return ports.Participant{}, ErrSourceFull
+	case errors.Is(err, ports.ErrNotFound):
+		return ports.Participant{}, ErrNotConnected
+	case err != nil:
+		return ports.Participant{}, err
+	}
+	if err := s.Rooms.SetPermission(ctx, p.RoomName, p.Identity, grantsOf(*p)); err != nil {
+		log.Printf("media: grant %s at SFU: %v", source, err)
+		// Give the slot back: the browser could not publish anyway.
+		if back, _, rerr := s.Store.ReleasePublish(ctx, userID, source); rerr == nil && back != nil {
+			s.Publisher.Publish(ctx, event(*back))
+		}
+		return ports.Participant{}, ErrUnavailable
+	}
+	s.Publisher.Publish(ctx, event(*p))
+	return *p, nil
+}
+
+// Unpublish gives the caller's video source back (idempotent).
+func (s *Service) Unpublish(ctx context.Context, issuer, subject, source string) (*ports.Participant, error) {
+	if !voice.ValidSource(source) {
+		return nil, ErrInvalidInput
+	}
+	userID, err := s.actor(ctx, issuer, subject)
+	if err != nil {
+		return nil, err
+	}
+	p, released, err := s.Store.ReleasePublish(ctx, userID, source)
+	if err != nil || p == nil {
+		return p, err
+	}
+	if released {
+		s.revokeVideo(ctx, *p)
+	}
+	return p, nil
+}
+
+// revokeVideo re-applies the grants after a slot went away and tells the room.
+func (s *Service) revokeVideo(ctx context.Context, p ports.Participant) {
+	if err := s.Rooms.SetPermission(ctx, p.RoomName, p.Identity, grantsOf(p)); err != nil {
+		log.Printf("media: revoke video at SFU: %v", err) // the reconciler retries via the slot check
+	}
+	s.Publisher.Publish(ctx, event(p))
 }
