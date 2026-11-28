@@ -25,8 +25,16 @@ const (
 // Active reports whether a participant holds a seat.
 func Active(state string) bool { return state == StateConnecting || state == StateConnected }
 
-// ContextCommunityVoice is the only Phase 1 context.
+// ContextCommunityVoice is a voice channel's room (Phase 1).
 const ContextCommunityVoice = "COMMUNITY_VOICE"
+
+// ContextBroadcastStage is a Live broadcast's host + cohost stage
+// (GL-ADR-040, migration 00005); context_id is the broadcast id. Viewers watch
+// HLS and never take a seat here.
+const ContextBroadcastStage = "BROADCAST_STAGE"
+
+// MaxStageSize caps stage publishers (CHECK chk_media_sessions_stage_limit).
+const MaxStageSize = 8
 
 // DefaultUserLimit applies when the channel has no user_limit (Community).
 const DefaultUserLimit = 25
