@@ -38,14 +38,15 @@ const participantCols = `p.id, p.session_id, s.context_id, s.provider_room_name,
 	p.provider_identity, p.state, p.can_speak, p.self_mute, p.self_deaf, p.server_mute, p.server_deaf,
 	EXISTS (SELECT 1 FROM media.media_publish_slots ps WHERE ps.participant_id = p.id AND ps.source = 'CAMERA'),
 	EXISTS (SELECT 1 FROM media.media_publish_slots ps WHERE ps.participant_id = p.id AND ps.source = 'SCREEN'),
-	p.joined_at, p.created_at`
+	COALESCE(s.active_since, s.opened_at), p.joined_at, p.created_at`
 
 const participantFrom = ` FROM media.media_participants p JOIN media.media_sessions s ON s.id = p.session_id`
 
 func scanParticipant(row pgx.Row) (ports.Participant, error) {
 	var p ports.Participant
 	err := row.Scan(&p.ID, &p.SessionID, &p.ChannelID, &p.RoomName, &p.UserID, &p.Fence, &p.Identity, &p.State,
-		&p.CanSpeak, &p.SelfMute, &p.SelfDeaf, &p.ServerMute, &p.ServerDeaf, &p.Camera, &p.Screen, &p.JoinedAt, &p.CreatedAt)
+		&p.CanSpeak, &p.SelfMute, &p.SelfDeaf, &p.ServerMute, &p.ServerDeaf, &p.Camera, &p.Screen, &p.RoomActiveSince,
+		&p.JoinedAt, &p.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.Participant{}, ports.ErrNotFound
 	}
@@ -53,11 +54,11 @@ func scanParticipant(row pgx.Row) (ports.Participant, error) {
 }
 
 const sessionCols = `id, context_id, COALESCE(community_id, '00000000-0000-0000-0000-000000000000'::uuid), generation,
-	provider_room_name, state, user_limit`
+	provider_room_name, state, user_limit, COALESCE(active_since, opened_at)`
 
 func scanSession(row pgx.Row) (ports.Session, error) {
 	var s ports.Session
-	err := row.Scan(&s.ID, &s.ChannelID, &s.CommunityID, &s.Generation, &s.RoomName, &s.State, &s.UserLimit)
+	err := row.Scan(&s.ID, &s.ChannelID, &s.CommunityID, &s.Generation, &s.RoomName, &s.State, &s.UserLimit, &s.ActiveSince)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.Session{}, ports.ErrNotFound
 	}
@@ -162,8 +163,8 @@ func (st *Store) Join(ctx context.Context, in ports.JoinInput) (ports.JoinResult
 			}
 			sess, err = scanSession(tx.QueryRow(ctx, `
 				INSERT INTO media.media_sessions (id, context_type, context_id, community_id, generation,
-				    provider_room_name, state, user_limit, opened_at, created_at, updated_at)
-				VALUES ($1, $2, $3, $4, $5, $6, 'OPEN', $7, $8, $8, $8)
+				    provider_room_name, state, user_limit, opened_at, active_since, created_at, updated_at)
+				VALUES ($1, $2, $3, $4, $5, $6, 'OPEN', $7, $8, $8, $8, $8)
 				-- A concurrent join may win either unique (open room, or the same
 				-- next generation): both mean "it exists now", so re-read it locked.
 				ON CONFLICT DO NOTHING
@@ -196,6 +197,18 @@ func (st *Store) Join(ctx context.Context, in ports.JoinInput) (ports.JoinResult
 			return ports.ErrRoomFull
 		}
 
+		// First person into a room that had become empty: a new conversation
+		// starts (the call timer restarts). Before the insert, so the returned
+		// participant already carries the new start.
+		tag, err := tx.Exec(ctx, `UPDATE media.media_sessions SET last_empty_at = NULL, active_since = $2
+			WHERE id = $1 AND last_empty_at IS NOT NULL`, sess.ID, in.Now)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 1 {
+			sess.ActiveSince = in.Now
+		}
+
 		fence++
 		pid := uuid.Must(uuid.NewV7())
 		p, err := scanParticipant(tx.QueryRow(ctx, `
@@ -213,9 +226,6 @@ func (st *Store) Join(ctx context.Context, in ports.JoinInput) (ports.JoinResult
 			UPDATE media.media_user_leases
 			   SET fence = $2, active_session_id = $3, active_participant_id = $4, updated_at = $5, version = version + 1
 			 WHERE user_id = $1`, in.UserID, fence, sess.ID, pid, in.Now); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE media.media_sessions SET last_empty_at = NULL WHERE id = $1 AND last_empty_at IS NOT NULL`, sess.ID); err != nil {
 			return err
 		}
 		out.Session, out.Participant = sess, p
@@ -649,8 +659,8 @@ func (st *Store) OldSlots(ctx context.Context, olderThan time.Time, limit int) (
 		var r ports.SlotRef
 		p := &r.Participant
 		if err := rows.Scan(&p.ID, &p.SessionID, &p.ChannelID, &p.RoomName, &p.UserID, &p.Fence, &p.Identity, &p.State,
-			&p.CanSpeak, &p.SelfMute, &p.SelfDeaf, &p.ServerMute, &p.ServerDeaf, &p.Camera, &p.Screen, &p.JoinedAt, &p.CreatedAt,
-			&r.Source, &r.CreatedAt); err != nil {
+			&p.CanSpeak, &p.SelfMute, &p.SelfDeaf, &p.ServerMute, &p.ServerDeaf, &p.Camera, &p.Screen, &p.RoomActiveSince,
+			&p.JoinedAt, &p.CreatedAt, &r.Source, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

@@ -111,7 +111,7 @@ func event(p ports.Participant) ports.RosterEvent {
 	return ports.RosterEvent{
 		ChannelID: p.ChannelID, UserID: p.UserID, State: p.State, CanSpeak: p.CanSpeak,
 		SelfMute: p.SelfMute, SelfDeaf: p.SelfDeaf, ServerMute: p.ServerMute, ServerDeaf: p.ServerDeaf,
-		Camera: p.Camera, Screen: p.Screen, Fence: p.Fence,
+		Camera: p.Camera, Screen: p.Screen, Fence: p.Fence, RoomActiveSince: p.RoomActiveSince,
 	}
 }
 

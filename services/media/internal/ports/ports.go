@@ -54,6 +54,8 @@ type Session struct {
 	RoomName    string
 	State       string
 	UserLimit   int
+	// ActiveSince: the current conversation started (call timer).
+	ActiveSince time.Time
 }
 
 // Participant is one admission.
@@ -72,10 +74,12 @@ type Participant struct {
 	ServerMute bool
 	ServerDeaf bool
 	// Camera / Screen: the participant holds a publish slot for that source.
-	Camera    bool
-	Screen    bool
-	JoinedAt  *time.Time
-	CreatedAt time.Time
+	Camera bool
+	Screen bool
+	// RoomActiveSince is the session's ActiveSince (carried for the call timer).
+	RoomActiveSince time.Time
+	JoinedAt        *time.Time
+	CreatedAt       time.Time
 }
 
 // SlotRef is one publish slot with its participant (reconciler).
@@ -185,6 +189,8 @@ type RosterEvent struct {
 	CanSpeak   bool
 	Camera     bool
 	Screen     bool
+	// RoomActiveSince is when the room's current conversation started.
+	RoomActiveSince time.Time
 	// Fence orders a user's admissions: a late event of an older connection
 	// (lower fence) must not remove the newer one from a roster.
 	Fence int64

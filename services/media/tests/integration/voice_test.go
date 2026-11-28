@@ -570,3 +570,42 @@ func TestVideoSlots(t *testing.T) {
 		t.Fatalf("leave event must show camera off: %+v", last)
 	}
 }
+
+// The call timer: active_since is set when a room opens, kept while people
+// come and go, and restarts when someone joins a room that had become empty.
+func TestRoomActiveSince(t *testing.T) {
+	pool := migrated(t)
+	ctx := context.Background()
+	ch := uuid.Must(uuid.NewV7())
+	az := &authz{voice: map[uuid.UUID]bool{ch: true}, deny: map[uuid.UUID]map[string]bool{}}
+	us := users{"t1": uuid.Must(uuid.NewV7()), "t2": uuid.Must(uuid.NewV7())}
+	clock := time.Now().UTC().Truncate(time.Millisecond)
+	svc := &voice.Service{Users: us, Authz: az, Store: &postgres.Store{Pool: pool}, Rooms: &rooms{present: map[string]map[string]string{}},
+		Tokens: tokens{}, Publisher: &pub{}, PublicURL: "ws://rtc.localhost", Now: func() time.Time { return clock }}
+	first, err := svc.Join(ctx, "iss", "t1", ch, uuid.Must(uuid.NewV7()), "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := first.Participant.RoomActiveSince
+	if !start.Equal(clock) {
+		t.Fatalf("active_since on open: %v want %v", start, clock)
+	}
+	clock = clock.Add(30 * time.Second)
+	second, err := svc.Join(ctx, "iss", "t2", ch, uuid.Must(uuid.NewV7()), "t2")
+	if err != nil || !second.Participant.RoomActiveSince.Equal(start) {
+		t.Fatalf("a second person keeps the start: %v %v", second.Participant.RoomActiveSince, err)
+	}
+	_ = svc.Leave(ctx, "iss", "t1")
+	_ = svc.Leave(ctx, "iss", "t2")
+	clock = clock.Add(10 * time.Second) // empty, still inside the close grace
+	again, err := svc.Join(ctx, "iss", "t1", ch, uuid.Must(uuid.NewV7()), "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Session.ID != first.Session.ID {
+		t.Fatal("same session expected inside the grace period")
+	}
+	if !again.Participant.RoomActiveSince.Equal(clock) {
+		t.Fatalf("rejoining an empty room restarts the timer: %v want %v", again.Participant.RoomActiveSince, clock)
+	}
+}

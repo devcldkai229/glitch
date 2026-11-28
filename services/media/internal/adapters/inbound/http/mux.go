@@ -112,6 +112,7 @@ func participantJSON(p ports.Participant) map[string]any {
 		"user_id": p.UserID.String(), "state": p.State, "can_speak": p.CanSpeak,
 		"self_mute": p.SelfMute, "self_deaf": p.SelfDeaf, "server_mute": p.ServerMute, "server_deaf": p.ServerDeaf,
 		"fence": p.Fence, "camera": p.Camera, "screen": p.Screen,
+		"room_active_since": p.RoomActiveSince.UTC().Format(time.RFC3339Nano),
 	}
 	if p.JoinedAt != nil {
 		out["joined_at"] = p.JoinedAt.UTC().Format(time.RFC3339Nano)

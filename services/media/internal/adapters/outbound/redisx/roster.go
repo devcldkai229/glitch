@@ -37,6 +37,7 @@ func (p *Publisher) Publish(ctx context.Context, ev ports.RosterEvent) {
 			"self_mute": ev.SelfMute, "self_deaf": ev.SelfDeaf,
 			"server_mute": ev.ServerMute, "server_deaf": ev.ServerDeaf, "can_speak": ev.CanSpeak,
 			"fence": ev.Fence, "camera": ev.Camera, "screen": ev.Screen,
+			"room_active_since": ev.RoomActiveSince.UTC().Format(time.RFC3339Nano),
 		},
 	})
 	if err != nil {
