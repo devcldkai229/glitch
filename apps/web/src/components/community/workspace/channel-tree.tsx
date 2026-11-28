@@ -104,8 +104,7 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
                 const unreadApprox = active ? 0 : (readStates[channel.id]?.unread ?? 0);
                 const unreadLabel = unreadBadgeLabel(unreadApprox);
                 const isVoice = channel.channelType === "VOICE";
-                const showUnread =
-                  !isVoice && !active && (channel.unread || unreadApprox > 0);
+                const showUnread = !active && (channel.unread || unreadApprox > 0);
                 const inRoom = isVoice && voiceChannelId === channel.id;
                 const voiceCount = isVoice ? Object.keys(voiceCounts[channel.id] ?? {}).length : 0;
                 const onVoiceClick = () => {

@@ -251,7 +251,7 @@ export function DMComposer({
               <Smile className="size-[18px]" />
             </Button>
             {emojiOpen ? (
-              <div className="absolute right-0 bottom-full z-20 mb-2 grid grid-cols-6 gap-0.5 rounded-xl border border-glitch-border/70 bg-glitch-surface p-2 shadow-2xl">
+              <div className="absolute right-0 bottom-full z-20 mb-2 grid w-max grid-cols-6 gap-0.5 rounded-xl border border-glitch-border/70 bg-glitch-surface p-2 shadow-2xl">
                 {REACTION_EMOJI_PICKER.map((em) => (
                   <button
                     key={em}

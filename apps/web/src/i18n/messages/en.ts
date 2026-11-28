@@ -1885,6 +1885,15 @@ export const en = {
     requestsBadge: "{n} friend requests",
   },
   voice: {
+    chatUnread: "Chat, {count} unread",
+    chatToast: {
+      titleNoName: "New message · {channel}",
+      title: "{name} · {channel}",
+      open: "Open chat",
+      sticker: "Sent a sticker",
+      attachment: "Sent an attachment",
+      offPage: "New message in your voice channel's chat",
+    },
     micTest: {
       title: "Microphone test",
       hint: "Talk and watch the bar move. Use headphones for playback.",

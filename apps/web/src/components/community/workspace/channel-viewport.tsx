@@ -16,7 +16,10 @@ import { ReconnectBanner } from "@/components/realtime/reconnect-banner";
 import { SyncProgressNotice } from "@/components/realtime/sync-progress-notice";
 import { Button } from "@/components/ui/button";
 import { VoiceStage } from "@/components/voice/voice-stage";
-import { messagesForChannel } from "@/lib/community/workspace-selectors";
+import { memberById, messagesForChannel } from "@/lib/community/workspace-selectors";
+import { useReadStates } from "@/hooks/messaging/use-read-states";
+import { useShellUser } from "@/hooks/use-shell-user";
+import { toast } from "sonner";
 import type { CommunityWorld } from "@/data/community/types";
 import { findChannel } from "@/lib/community/channel-tree";
 import { canViewChannel } from "@/lib/community/permissions";
@@ -64,12 +67,53 @@ export function ChannelViewport({
       : 0,
   );
 
+  const isVoiceChannel = channel?.channelType === "VOICE";
+  // A voice channel's chat is read only while its panel is open: until then
+  // its messages stay unread (badge on the Chat button and in the sidebar).
+  const chatVisible = !isVoiceChannel || voiceChatOpen;
+
   // On open and whenever a newer server message arrives
   // (#21: the store debounces 1s and only sends forward progress).
   useEffect(() => {
-    if (!resolvedChannelId) return;
+    if (!resolvedChannelId || !chatVisible) return;
     clearUnread(community.id, resolvedChannelId);
-  }, [resolvedChannelId, community.id, clearUnread, newestSeq]);
+  }, [resolvedChannelId, community.id, clearUnread, newestSeq, chatVisible]);
+
+  const voiceReadState = useReadStates(isVoiceChannel && resolvedChannelId ? [resolvedChannelId] : []);
+  const chatUnread = isVoiceChannel && resolvedChannelId && !voiceChatOpen ? (voiceReadState[resolvedChannelId]?.unread ?? 0) : 0;
+
+  // New messages while the voice chat is closed: a small toast (bottom right)
+  // with the author and the start of the message, and "Open chat".
+  const me = useShellUser();
+  const toastedSeq = useRef<number | null>(null);
+  useEffect(() => {
+    if (!isVoiceChannel || !resolvedChannelId) return;
+    if (toastedSeq.current === null || voiceChatOpen) {
+      toastedSeq.current = newestSeq; // baseline: history already on screen / read
+      return;
+    }
+    if (newestSeq <= toastedSeq.current) return;
+    const from = toastedSeq.current;
+    toastedSeq.current = newestSeq;
+    const fresh = messagesForChannel(bundle, resolvedChannelId)
+      .filter((m) => (m.seq ?? 0) > from && !m.sendState && m.authorId !== me?.id && m.status !== "DELETED")
+      .slice(-3);
+    for (const m of fresh) {
+      const name = memberById(bundle, m.authorId)?.displayName ?? t("workspace.member");
+      const text = m.body?.trim()
+        ? m.body.trim().slice(0, 120)
+        : m.sticker
+          ? t("voice.chatToast.sticker")
+          : m.attachments.length > 0
+            ? t("voice.chatToast.attachment")
+            : "";
+      toast(t("voice.chatToast.title", { name, channel: channel?.name ?? "" }), {
+        id: `voice-chat-${m.id}`,
+        description: text,
+        action: { label: t("voice.chatToast.open"), onClick: () => setVoiceChatOpen(true) },
+      });
+    }
+  }, [newestSeq, isVoiceChannel, resolvedChannelId, voiceChatOpen, bundle, me?.id, t, channel?.name]);
 
   useEffect(() => {
     setOpenThreadId(null);
@@ -189,6 +233,7 @@ export function ChannelViewport({
               community={community}
               channel={channel}
               chatOpen={voiceChatOpen}
+              chatUnread={chatUnread}
               onToggleChat={() => setVoiceChatOpen((v) => !v)}
             />
             {voiceChatOpen ? (

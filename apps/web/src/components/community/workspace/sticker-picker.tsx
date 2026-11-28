@@ -332,6 +332,7 @@ function StickerCell({
   onPick: () => void;
   label: string;
 }) {
+  const [failed, setFailed] = useState(false);
   return (
     <button
       type="button"
@@ -343,15 +344,23 @@ function StickerCell({
       onClick={onPick}
       className="group/cell grid aspect-square place-items-center rounded-lg p-1 transition-colors outline-none hover:bg-glitch-surface-2 focus-visible:bg-glitch-surface-2 focus-visible:ring-2 focus-visible:ring-glitch-accent"
     >
-      {/* eslint-disable-next-line @next/next/no-img-element -- same-origin, content-hash cached */}
-      <img
-        src={stickerSrc(sticker.id, !(animate && sticker.animated))}
-        alt=""
-        loading="lazy"
-        decoding="async"
-        draggable={false}
-        className="size-full object-contain transition-transform duration-150 group-hover/cell:scale-110 motion-reduce:transition-none motion-reduce:group-hover/cell:scale-100"
-      />
+      {failed ? (
+        // File missing in storage: show the emoji / name, never a broken-image icon.
+        <span className="line-clamp-2 px-1 text-center text-[11px] leading-tight text-glitch-muted">
+          {sticker.emoji || label}
+        </span>
+      ) : (
+        /* eslint-disable-next-line @next/next/no-img-element -- same-origin, content-hash cached */
+        <img
+          src={stickerSrc(sticker.id, !(animate && sticker.animated))}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={() => setFailed(true)}
+          className="size-full object-contain transition-transform duration-150 group-hover/cell:scale-110 motion-reduce:transition-none motion-reduce:group-hover/cell:scale-100"
+        />
+      )}
     </button>
   );
 }

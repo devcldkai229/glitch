@@ -2,7 +2,11 @@
 
 import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { getSession, useSession } from "next-auth/react";
+import { useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { toast } from "sonner";
+
+import { tNow } from "@/i18n/now";
 
 import { bffKeys } from "@/lib/bff/query-keys";
 import { messagingQueryKeys } from "@/lib/messaging/query-keys";
@@ -69,12 +73,47 @@ function makeScheduler(qc: QueryClient) {
 }
 
 /**
+ * A message in the voice channel you are in, while you are on another page:
+ * a small toast with a link back (client navigation, so the call stays up).
+ * On the channel page itself the viewport shows its own toast / badge.
+ */
+function voiceChatToast(channelId: string, authorId: string) {
+  const v = useVoiceStore.getState();
+  const target = v.target;
+  if (!target || target.channelId !== channelId || v.status === "idle" || authorId === v.selfId) return;
+  const href = `/app/communities/${target.communitySlug}/channels/${target.channelId}`;
+  if (typeof window !== "undefined" && window.location.pathname === href) return;
+  const name = v.profiles[authorId]?.displayName;
+  const title = name
+    ? tNow("voice.chatToast.title", { name, channel: target.channelName })
+    : tNow("voice.chatToast.titleNoName", { channel: target.channelName });
+  toast(title, {
+    id: `voice-chat-off-${channelId}`, // one toast per channel, updated by bursts
+    description: tNow("voice.chatToast.offPage"),
+    action: {
+      label: tNow("voice.chatToast.open"),
+      onClick: () => window.dispatchEvent(new CustomEvent("glitch:navigate", { detail: href })),
+    },
+  });
+}
+
+/**
  * Owns the tab's Realtime connection while a session exists. Events become
  * coalesced query invalidations (active queries refetch once per burst);
  * idle pages make no requests at all.
  */
 export function RealtimeProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
+  const router = useRouter();
+  // Toast actions created outside React navigate through this event.
+  useEffect(() => {
+    const onNav = (e: Event) => {
+      const href = (e as CustomEvent<string>).detail;
+      if (typeof href === "string" && href.startsWith("/app/")) router.push(href);
+    };
+    window.addEventListener("glitch:navigate", onNav);
+    return () => window.removeEventListener("glitch:navigate", onNav);
+  }, [router]);
   const { status } = useSession();
   const [revokedListeners] = useState(() => new Set<RevokedListener>());
   // Built (not started) during render when a session exists; the effect
@@ -103,6 +142,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
           }
           if (ev.type === "message.created" && ev.channel_id && p.author_id) {
             useTypingStore.getState().clear(ev.channel_id, p.author_id);
+            voiceChatToast(ev.channel_id, p.author_id);
           }
           schedule(routeEvent(ev));
         }

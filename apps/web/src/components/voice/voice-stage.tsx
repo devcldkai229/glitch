@@ -342,11 +342,13 @@ export function VoiceStage({
   community,
   channel,
   chatOpen,
+  chatUnread = 0,
   onToggleChat,
 }: {
   community: CommunityWorld;
   channel: ChannelNode;
   chatOpen: boolean;
+  chatUnread?: number;
   onToggleChat: () => void;
 }) {
   const t = useT();
@@ -423,9 +425,21 @@ export function VoiceStage({
               {t("voice.video.grid")}
             </Button>
           ) : null}
-          <Button type="button" size="sm" variant={chatOpen ? "secondary" : "ghost"} onClick={onToggleChat} aria-pressed={chatOpen}>
+          <Button
+            type="button"
+            size="sm"
+            variant={chatOpen ? "secondary" : "ghost"}
+            onClick={onToggleChat}
+            aria-pressed={chatOpen}
+            aria-label={chatUnread > 0 ? t("voice.chatUnread", { count: chatUnread }) : undefined}
+          >
             <MessageSquareText className="size-4" aria-hidden />
             {t("voice.chat")}
+            {chatUnread > 0 ? (
+              <span className="ml-0.5 min-w-5 rounded-full bg-glitch-unread px-1.5 py-px text-center text-[11px] font-semibold tabular-nums text-white">
+                {chatUnread > 99 ? "99+" : chatUnread}
+              </span>
+            ) : null}
           </Button>
         </div>
       </div>

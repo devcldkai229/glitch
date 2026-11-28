@@ -1883,6 +1883,15 @@ export const vi: Messages = {
     requestsBadge: "{n} lời mời kết bạn",
   },
   voice: {
+    chatUnread: "Trò chuyện, {count} tin chưa đọc",
+    chatToast: {
+      titleNoName: "Tin nhắn mới · {channel}",
+      title: "{name} · {channel}",
+      open: "Mở chat",
+      sticker: "Đã gửi một sticker",
+      attachment: "Đã gửi tệp đính kèm",
+      offPage: "Tin nhắn mới trong khung chat của kênh thoại bạn đang ở",
+    },
     micTest: {
       title: "Kiểm tra micro",
       hint: "Hãy nói và xem thanh mức âm có chạy không. Nên đeo tai nghe khi nghe lại.",

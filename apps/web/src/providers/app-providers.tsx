@@ -9,6 +9,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { RealtimeProvider } from "@/providers/realtime-provider";
 import { SessionGuard } from "@/providers/session-guard";
 import { VoiceProvider } from "@/providers/voice-provider";
+import { useVoiceStore } from "@/stores/voice-store";
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
@@ -33,9 +34,15 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
           <RealtimeProvider>
             <VoiceProvider>{children}</VoiceProvider>
           </RealtimeProvider>
-          <Toaster position="bottom-right" richColors closeButton />
+          <AppToaster />
         </QueryClientProvider>
       </SessionProvider>
     </ThemeProvider>
   );
+}
+
+/** Toasts sit above the voice call bar while a call is on (it occupies the bottom edge). */
+function AppToaster() {
+  const inCall = useVoiceStore((s) => s.status !== "idle");
+  return <Toaster position="bottom-right" richColors closeButton offset={inCall ? { bottom: 96, right: 24 } : undefined} />;
 }
