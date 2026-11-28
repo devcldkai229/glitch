@@ -207,6 +207,70 @@ http:
       service: cosmetics
       middlewares: [cosmetics-protected]
       priority: 10
+    publishing-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/publishing/internal`)
+      entryPoints: [web]
+      service: publishing
+      middlewares: [glitch-deny-edge]
+      priority: 200
+    publishing-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/publishing/health`)
+      entryPoints: [web]
+      service: publishing
+      middlewares: [publishing-public]
+      priority: 100
+    publishing-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/publishing`)
+      entryPoints: [web]
+      service: publishing
+      middlewares: [publishing-protected]
+      priority: 10
+    broadcast-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/broadcast/internal`)
+      entryPoints: [web]
+      service: broadcast
+      middlewares: [glitch-deny-edge]
+      priority: 200
+    broadcast-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/broadcast/health`)
+      entryPoints: [web]
+      service: broadcast
+      middlewares: [broadcast-public]
+      priority: 100
+    broadcast-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/broadcast`)
+      entryPoints: [web]
+      service: broadcast
+      middlewares: [broadcast-protected]
+      priority: 10
+    commerce-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/commerce/internal`)
+      entryPoints: [web]
+      service: commerce
+      middlewares: [glitch-deny-edge]
+      priority: 200
+    commerce-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/commerce/health`)
+      entryPoints: [web]
+      service: commerce
+      middlewares: [commerce-public]
+      priority: 100
+    commerce-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/commerce`)
+      entryPoints: [web]
+      service: commerce
+      middlewares: [commerce-protected]
+      priority: 10
+    # Live playback (GL-ADR-040): LL-HLS from the local origin. MediaMTX asks
+    # Broadcast Control to authorize every read (playback grant), so the
+    # router itself needs no ForwardAuth.
+    hls:
+      rule: Host(`hls.localhost`)
+      entryPoints: [web]
+      service: mediamtx
+      # No compression: segments are already compressed and LL-HLS blocking
+      # playlist reloads must not be buffered.
+      priority: 10
     messaging-api:
       rule: Host(`api.localhost`) && PathPrefix(`/messaging`)
       entryPoints: [web]
@@ -256,10 +320,26 @@ http:
       loadBalancer:
         servers:
           - url: http://host.docker.internal:8087
+    mediamtx:
+      loadBalancer:
+        servers:
+          - url: http://mediamtx:8888
     cosmetics:
       loadBalancer:
         servers:
           - url: http://host.docker.internal:8091
+    publishing:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8092
+    broadcast:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8093
+    commerce:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8094
     livekit:
       loadBalancer:
         servers:

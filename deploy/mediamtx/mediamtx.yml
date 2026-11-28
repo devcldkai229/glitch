@@ -1,0 +1,40 @@
+# Local live origin for GLITCH Live (GL-ADR-040). LiveKit Egress publishes the
+# composited stage over RTMP; viewers pull LL-HLS through Traefik
+# (hls.localhost). Every publish and read is authorized by Broadcast Control
+# (authHTTPAddress); nothing here is public on its own. No secret in this file.
+logLevel: info
+
+authMethod: http
+# Broadcast Control checks: publish = the encoder of the current generation
+# (path live/<stream_key>, password = per-generation publish token); read =
+# a short-lived playback grant (query ?grant=…). Fails closed when down.
+authHTTPAddress: http://host.docker.internal:8093/internal/v1/origin/auth
+authHTTPExclude: []
+
+api: false
+metrics: false
+pprof: false
+playback: false
+
+rtsp: false
+webrtc: false
+srt: false
+
+rtmp: true
+rtmpAddress: :1935
+
+hls: true
+hlsAddress: :8888
+hlsAllowOrigin: "http://localhost:3000"
+# LL-HLS with parts; plain HLS players still read the full segments.
+hlsVariant: lowLatency
+hlsSegmentCount: 7
+hlsSegmentDuration: 1s
+hlsPartDuration: 200ms
+hlsSegmentMaxSize: 50M
+hlsAlwaysRemux: false
+
+paths:
+  "~^live/[A-Za-z0-9_-]{16,64}$":
+    source: publisher
+    overridePublisher: true

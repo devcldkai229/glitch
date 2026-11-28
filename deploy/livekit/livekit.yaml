@@ -1,7 +1,12 @@
-# Local LiveKit SFU for GLITCH voice (GL-ADR-032). Single node, no Redis.
+# Local LiveKit SFU for GLITCH voice (GL-ADR-032) and the Live stage
+# (GL-ADR-040). Single node; Redis (redis-live db 1) is the bus Egress uses
+# to receive composite jobs from this server.
 # Keys come from the LIVEKIT_KEYS env var (set by Compose from deploy/docker/.env,
 # written by `pnpm services:env`); never put a secret in this file.
 port: 7880
+redis:
+  address: redis-live:6379
+  db: 1
 bind_addresses:
   - "0.0.0.0"
 rtc:

@@ -23,6 +23,7 @@ networks:
 volumes:
   postgres_data:
   redis_data:
+  redis_live_data:
   localstack_data:
   es_data:
 
@@ -265,6 +266,61 @@ services:
       - traefik.http.routers.dashboard.rule=Host(`traefik.localhost`)
       - traefik.http.routers.dashboard.service=api@internal
 
+  # Live lane Redis (GL-ADR-041): live chat / reaction / gift fan-out
+  # (db 0, rt:live:*) and the LiveKit <-> Egress bus (db 1). Separate from
+  # `redis` so a live audience burst cannot starve chat, tickets or voice.
+  redis-live:
+    image: redis:7.4.2-alpine
+    container_name: glitch-redis-live
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1:${REDIS_LIVE_PORT:-6380}:6379"
+    volumes:
+      - redis_live_data:/data
+    networks:
+      - glitch
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Live origin (GL-ADR-040): RTMP in from Egress, LL-HLS out to viewers via
+  # Traefik hls.localhost. Profile `live`: docker compose --profile live up -d
+  mediamtx:
+    profiles: ["live"]
+    image: bluenviron/mediamtx:1.11.3
+    container_name: glitch-mediamtx
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ../mediamtx/mediamtx.yml:/mediamtx.yml:ro
+    networks:
+      - glitch
+
+  # LiveKit Egress (GL-ADR-040): headless Chrome composites the stage room and
+  # pushes RTMP to mediamtx. CPU heavy; profile `live` only.
+  livekit-egress:
+    profiles: ["live"]
+    image: livekit/egress:v1.9.0
+    container_name: glitch-livekit-egress
+    restart: unless-stopped
+    cap_add:
+      - SYS_ADMIN
+    environment:
+      EGRESS_CONFIG_FILE: /etc/egress.yaml
+      LIVEKIT_API_KEY: glitch-local
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?run pnpm services:env first}
+    volumes:
+      - ../livekit/egress.yaml:/etc/egress.yaml:ro
+    depends_on:
+      redis-live:
+        condition: service_healthy
+    networks:
+      - glitch
+
   # LiveKit SFU (GL-ADR-032): carries voice media. Browsers reach signaling only
   # through Traefik (rtc.localhost, ForwardAuth → Media Control). 7880 is
   # published on loopback for Media Control's private RoomService API.
@@ -283,6 +339,9 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ../livekit/livekit.yaml:/etc/livekit.yaml:ro
+    depends_on:
+      redis-live:
+        condition: service_healthy
     networks:
       - glitch
 
