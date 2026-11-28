@@ -26,6 +26,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/createblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/dmeligibility"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/follows"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/friendrelation"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getdeletion"
@@ -108,6 +109,8 @@ func main() {
 	prefRepo := postgres.NewPreferenceRepo(db)
 	blockRepo := postgres.NewBlockRepo(db)
 	friendRepo := postgres.NewFriendshipRepo(db)
+	followRepo := postgres.NewFollowRepo(db)
+	followDeps := follows.Deps{Profiles: repo, Follows: followRepo}
 	sessionRepo := postgres.NewSessionRepo(db)
 	deletionRepo := &cachedrepo.Deletions{DeletionRequestRepository: postgres.NewDeletionRepo(db), Profiles: repo}
 	syncH := &syncprofile.Handler{Repo: repo, Preferences: prefRepo}
@@ -231,6 +234,15 @@ func main() {
 			List:     &listfriends.Handler{Profiles: repo, Friends: friendRepo},
 			Relation: &friendrelation.Handler{Profiles: repo, Friends: friendRepo},
 			DM:       &dmeligibility.Handler{Friends: friendRepo},
+		},
+		Follows: httpapi.FollowDeps{
+			Follow:    &follows.FollowHandler{Deps: followDeps},
+			Accept:    &follows.AcceptHandler{Deps: followDeps},
+			Remove:    &follows.RemoveHandler{Deps: followDeps},
+			List:      &follows.ListHandler{Deps: followDeps},
+			Relation:  &follows.RelationHandler{Deps: followDeps},
+			Check:     &follows.CheckHandler{Follows: followRepo},
+			Following: &follows.FollowingHandler{Follows: followRepo},
 		},
 	})
 

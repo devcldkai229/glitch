@@ -287,6 +287,8 @@ func (r *DeletionRepo) CompleteStep(ctx context.Context, requestID uuid.UUID, se
 		for _, q := range []string{
 			`DELETE FROM identity.user_topic_interests WHERE user_id = ?`,
 			`DELETE FROM identity.user_blocks WHERE blocker_user_id = ?`,
+			`DELETE FROM identity.user_follows WHERE follower_id = ?`,
+			`DELETE FROM identity.user_follows WHERE followee_id = ?`,
 			`DELETE FROM identity.user_sessions_audit WHERE user_id = ?`,
 			`DELETE FROM identity.user_preferences WHERE user_id = ?`,
 		} {
