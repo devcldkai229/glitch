@@ -49,6 +49,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-030 | **Accepted** (2026-11-22) | Model access qua 3 port theo năng lực (`ChatModel`, `EmbeddingModel`, `SpeechSynthesizer`) với adapter **Ollama (mặc định dev)**, **AWS Bedrock**, **Meta Llama API** (chỉ chat — không có embedding), **Piper** (TTS local; Polly chưa có tiếng Việt) và Fake (test); định tuyến theo task profile + fallback chain + budget guard | Provider trả phí bị khoá bởi `AI_ALLOW_PAID_PROVIDERS=false` tới khi owner duyệt (GL-ADR-006); đổi embedding model = index mới + reindex |
 | GL-ADR-031 | **Accepted** (2026-11-27) | Bạn bè do **Identity** sở hữu (`identity.friendships`, một dòng cho mỗi cặp không thứ tự); tin nhắn riêng **1-1** do **Messaging** sở hữu (`messaging.direct_conversations`, id = `channel_id` của tin; `messages.community_id` NULL). Người lạ nhắn được (trừ khi bị chặn hoặc `allow_dm=false`); không có nhóm chat riêng; DM không vào Search/AI | Messaging tự cấp quyền DM (không hỏi Community); consumer Search/AI phải bỏ qua tin có `community_id` NULL |
 | GL-ADR-032 | **Accepted** (2026-11-27) | Kênh **Đàm thoại** (`channel_type=VOICE`) trong community, voice Phase 1: deployable mới **Media Control** (Go, :8087, schema `media`) giữ lease có fence, phiên phòng, roster; **LiveKit self-hosted** làm SFU; Traefik ForwardAuth trước `/rtc`; roster qua `rt:ch:{channel}` (`voice.state`) | Community thêm bit 25–30 và `channels.user_limit`; Realtime không đổi; camera/share màn hình để Phase 2 (bit `STREAM` đã có) |
+| GL-ADR-033 | **Accepted** (2026-11-28) | Home & Discover "Living Social Universe": **module Discovery trong Community** (không thêm deployable). Hoạt động công khai đếm qua queue SQS riêng vào bucket theo giờ + HyperLogLog ẩn danh theo ngày; scorer 10 phút tính trending/rising/gem; Messaging `POST /v1/feed/channels`, Media occupancy/live; BFF `/api/bff/{home,discover}` ghép từng phần, chịu lỗi từng phần | `communities.primary_language`; Discover chỉ hiện tiêu đề thread của kênh khách xem được (không NSFW); không bao giờ quét tin khi mở trang |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -423,6 +424,43 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - F5 khi đang gọi: tab tự vào lại phòng (`sessionStorage`, trong 30s), không vào lại sau khi đã chủ động ngắt hoặc bị ngắt. Lần bấm hoặc gõ phím đầu tiên mở khoá âm thanh mà trình duyệt chặn sau khi tải lại.
   - Kiểm tra micro (thanh mức âm, nghe lại giọng mình) và sóng của chính mình trên thanh cuộc gọi. Sidebar community kéo giãn được 200–440 px và được nhớ.
 - **Revisit trigger:** gọi trong DM, reaction/VFX trên video, nhiều vùng/nhiều node LiveKit, chất lượng video theo gói Subscription, hoặc cần thu hồi quyền tức thì.
+
+## 3.15 GL-ADR-033 — Home & Discover: module Discovery trong Community (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-28 (owner chốt 5 câu hỏi trong plan).
+- **Context:** Home và Discover cũ chỉ là lưới community mới nhất, không có dữ liệu xếp hạng, ảnh upload không hiển thị, không có ngôn ngữ, không liệt kê được phòng thoại đang mở. Owner muốn một "thế giới đang sống" dùng **dữ liệu thật** (không số giả, không placeholder), tôn trọng ACL/chặn/consent, không quét tin nhắn khi mở trang, và chịu lỗi từng phần.
+- **Decision:**
+  - **Discovery là module trong Community** (`internal/{domain,application}/discovery`, adapter `postgres/discovery_repo.go`), chạy trong `cmd/worker` hiện có. Không thêm deployable.
+  - **Ingest:** queue mới `glitch-local-community-discovery` (bootstrap LocalStack + Terraform `live/local`), filter `message.created|deleted|author_purged`, `thread.created|updated`, `member.joined|left`. Idempotent qua `community.consumer_inbox` (`consumer_name=discovery`). Bỏ DM. Không lưu nội dung tin.
+  - **Dữ liệu (00012–00014):**
+    - `communities.primary_language` (`^[a-z]{2,3}$`, NOT VALID → VALIDATE; danh sách cho phép trong `domain/community/language.go`, `mul` = đa ngôn ngữ); PATCH cần `MANAGE_COMMUNITY`.
+    - GIN trên `settings->'topic_keys'` (thay cho bảng `community_topics` trong plan: không phải ghi song song).
+    - `discovery_activity_hourly` (giữ 35 ngày), `discovery_authors_daily` (HLL p=8, 256 byte, giữ 15 ngày), `discovery_scores`, `discovery_topic_hourly`, `discovery_threads` (chỉ kênh khách xem được, không NSFW, chỉ tiêu đề + số trả lời; thread không tên bị bỏ; giữ 30 ngày).
+  - **Đếm người khác nhau bằng HyperLogLog trong Postgres** (FNV-1a 64 + splitmix64, salt cố định), không lưu danh sách user. Bản Python trong WorldSeed khớp từng bit (test ghim).
+  - **Scorer** mỗi 10 phút dưới `pg_try_advisory_lock`: `a = msg + 2·reply + 3·thread + 1.5·attachment`; trending = Σ72h a·2^(−tuổi/12h)·min(1, authors24h/3); rising = (joins7d + 0.5·authors7d)/(members − joins7d + 10) · (act7d+5)/(actPrev7d+5) khi authors7d ≥ 3 và act7d ≥ 20; gem = authors7d/(members+5)·ln(1+act7d) với members ≤ trung vị, không thuộc top 20 trending. Rollup theo 49 topic; purge mỗi ngày.
+  - **Endpoint Community:** `GET /v1/discovery/{communities,pulse,discussions,languages}`, `POST /v1/discovery/channels`, `GET /v1/me/home-index`, `GET /v1/communities/{id}/assets/{icon|banner}` (stream S3, ETag; community riêng tư chỉ thành viên), internal `POST /internal/v1/channels/guest-visible`. Số `authors_7d` dưới 3 trả `null`, không trả 0.
+  - **Messaging:** `POST /v1/feed/channels` (≤300 kênh, VIEW_CHANNEL + READ_HISTORY qua Community #58): latest/media (ảnh CLEAN có kích thước)/threads, mỗi loại là LATERAL theo kênh; index `idx_messages_channel_media` (00018, `CREATE INDEX CONCURRENTLY`, migration NO TRANSACTION đầu tiên của repo).
+  - **Media:** `POST /v1/voice/occupancy` (lọc VIEW_CHANNEL) và `GET /v1/voice/live` (phòng công khai khách xem được, cache 15s). Chỉ trả số, không trả danh tính.
+  - **BFF:** `/api/bff/home` (pha 1: interests, home-index, bạn bè, chặn; pha 2 song song: read-states, feed, occupancy → rosters, presence, discovery), `/api/bff/discover`, `/api/bff/discover/topics/[key]`, `/api/community-assets/[id]/[kind]`. Mỗi phần có timeout riêng; phần lỗi chỉ ẩn mục của nó (`degraded`); mục rỗng không xuất hiện. Lọc tác giả bị chặn.
+  - **Web:** Home mới, Discover hub (Radar, Featured, For You, Live now/Drop In, Pulse, thảo luận, Rising, Hidden gems, Around the world, Collections, Topic worlds, Newest), thư mục có lọc topic/ngôn ngữ/sort, Topic World. Ảnh: banner thật → ảnh topic có giấy phép (crop theo id) → gradient theo nhóm; ảnh lỗi tự lùi một bậc. Font tiêu đề Be Vietnam Pro (Syne không có dấu tiếng Việt, chỉ còn cho wordmark). `useMotionBudget` giảm chuyển động khi reduced-motion, khi đang gọi hoặc tab ẩn.
+  - **Intent** (Radar/Drop In) chỉ là ánh xạ sang nhóm topic, ghi rõ trên UI; không suy đoán hành vi.
+- **Alternatives considered:**
+  - Service Recommendation riêng: thêm deployable và một bản sao dữ liệu community; ADR mới không đáng ở giai đoạn local-first.
+  - Đếm khi mở trang bằng truy vấn trên `messaging.messages`: quét tin, chậm và vượt ranh giới schema.
+  - Redis HLL theo giờ (plan ban đầu): mất khi Redis bị dọn, không backfill được; HLL trong Postgres bền và dễ backfill.
+  - Bảng `community_topics`: phải ghi song song với `settings.topic_keys`; GIN trên JSONB đủ cho 49 topic.
+- **Consequences:**
+  - Thêm một queue và một consumer trong worker Community; tạo queue cần restart LocalStack (mất file S3 local → `pnpm stickers:restore`; ảnh community có fallback).
+  - HLL là thống kê ẩn danh: không xoá được riêng một user khi xoá tài khoản; sketch tự hết hạn sau 15 ngày.
+  - Dữ liệu seed cũ hơn 7 ngày làm trending/rising trống: đúng hành vi, mục bị ẩn.
+  - `allow_behavior_tracking` chưa dùng: chỉ xếp hạng theo tín hiệu rõ ràng (interests, membership, ngôn ngữ). Không gợi ý người.
+- **Validation:**
+  - Go unit: HLL (sai số, merge, khớp bản Python), công thức điểm, intent. Media integration `TestOccupancyAndLive`.
+  - Web unit: `lib/discovery/{shape,home-shape,discover-shape}.test.ts` (mục rỗng bị bỏ, lỗi từng phần, lọc người bị chặn, phòng cần tên kênh, collection ≥ 3).
+  - Backfill local (WorldSeed `discovery-backfill`, 14 ngày): 805 bucket giờ, 177 sketch, 168 thread công khai.
+  - BFF local (warm): `/api/bff/home` ~70–120 ms, `/api/bff/discover` ~80 ms, Topic World ~80 ms; cold 0,3–2 s (biên dịch dev).
+  - Ảnh trước/sau ở 1440/1024/390: `docs/screenshots/home-discover/{before,after}/`.
+- **Rollback / migration:** đặt `DISCOVERY_DISABLED=1` cho worker để dừng ingest và scorer; các bảng discovery độc lập, BFF tự ẩn mục khi endpoint lỗi.
+- **Revisit trigger:** cần gợi ý người, dùng hành vi duyệt trang để xếp hạng, hoặc lưu lượng đủ lớn để tách Discovery thành service riêng.
 
 ## 4. Cách thêm/sửa ADR
 
