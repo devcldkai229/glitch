@@ -1,12 +1,38 @@
 "use client";
 
 import Link from "next/link";
-import { HeadphoneOff, Headphones, Loader2, Mic, MicOff, PhoneOff, Settings2, SignalHigh, SignalLow, SignalMedium, Volume2 } from "lucide-react";
+import {
+  HeadphoneOff,
+  Headphones,
+  Loader2,
+  Mic,
+  MicOff,
+  MonitorOff,
+  MonitorUp,
+  PhoneOff,
+  RotateCcw,
+  Settings2,
+  SignalHigh,
+  SignalLow,
+  SignalMedium,
+  Video,
+  VideoOff,
+  Volume2,
+} from "lucide-react";
 
 import { VoiceSettingsDialog } from "@/components/voice/voice-settings-dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useT } from "@/i18n/provider";
-import { leaveVoice, toggleDeaf, toggleMute, unlockAudio } from "@/lib/voice/controller";
+import {
+  leaveVoice,
+  retryJoin,
+  retryMic,
+  toggleCamera,
+  toggleDeaf,
+  toggleMute,
+  toggleScreenShare,
+  unlockAudio,
+} from "@/lib/voice/controller";
 import { keyLabel } from "@/lib/voice/roster";
 import { cn } from "@/lib/utils";
 import { useVoiceStore, type VoiceQuality } from "@/stores/voice-store";
@@ -22,12 +48,16 @@ function DockButton({
   onClick,
   active,
   danger,
+  on,
+  disabled,
   children,
 }: {
   label: string;
   onClick: () => void;
   active?: boolean;
   danger?: boolean;
+  on?: boolean;
+  disabled?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -37,11 +67,14 @@ function DockButton({
           <button
             type="button"
             onClick={onClick}
+            disabled={disabled}
             aria-label={label}
-            aria-pressed={active}
+            aria-pressed={active || on}
             className={cn(
-              "inline-flex size-8 items-center justify-center rounded-md outline-none transition-colors focus-visible:ring-2 focus-visible:ring-glitch-accent",
-              danger
+              "inline-flex size-8 items-center justify-center rounded-md outline-none transition-colors focus-visible:ring-2 focus-visible:ring-glitch-accent disabled:cursor-not-allowed disabled:opacity-50",
+              on
+                ? "text-glitch-success hover:bg-glitch-surface-2"
+                : danger
                 ? "text-glitch-text hover:bg-glitch-danger/20 hover:text-glitch-danger"
                 : active
                   ? "text-glitch-danger hover:bg-glitch-surface-2"
@@ -78,9 +111,43 @@ export function VoiceDock() {
   const pttHeld = useVoiceStore((s) => s.pttHeld);
   const pttBlurred = useVoiceStore((s) => s.pttBlurred);
   const micUnavailable = useVoiceStore((s) => s.micUnavailable);
+  const cameraOn = useVoiceStore((s) => s.cameraOn);
+  const screenOn = useVoiceStore((s) => s.screenOn);
+  const videoPending = useVoiceStore((s) => s.videoPending);
+  const lastFailure = useVoiceStore((s) => s.lastFailure);
   const setStore = useVoiceStore((s) => s.set);
 
-  if (status === "idle" || !target) return <VoiceSettingsDialog />;
+  if (status === "idle" || !target) {
+    if (lastFailure) {
+      return (
+        <section aria-label={t("voice.dockLabel")} className="shrink-0 border-t border-glitch-border/80 bg-glitch-surface/60 px-3 py-2">
+          <div className="flex items-center gap-3">
+            <p className="min-w-0 flex-1 text-xs text-glitch-danger" role="alert">
+              {t(`voice.notice.${lastFailure}`)}
+            </p>
+            <button
+              type="button"
+              onClick={retryJoin}
+              className="inline-flex items-center gap-1 rounded-md bg-glitch-surface-2 px-2.5 py-1 text-xs font-medium text-glitch-text outline-none hover:bg-glitch-surface-2/70 focus-visible:ring-2 focus-visible:ring-glitch-accent"
+            >
+              <RotateCcw className="size-3.5" aria-hidden />
+              {t("common.retry")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setStore({ lastFailure: null })}
+              className="text-xs text-glitch-muted outline-none hover:text-glitch-text focus-visible:ring-2 focus-visible:ring-glitch-accent"
+            >
+              {t("voice.dismiss")}
+            </button>
+          </div>
+          <VoiceSettingsDialog />
+        </section>
+      );
+    }
+    return <VoiceSettingsDialog />;
+  }
+  const canScreen = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getDisplayMedia);
 
   const live = status === "connected";
   const statusText =
@@ -91,7 +158,7 @@ export function VoiceDock() {
   let hint: string | null = null;
   if (serverMute) hint = t("voice.hint.serverMuted");
   else if (!canSpeak) hint = t("voice.hint.listenOnly");
-  else if (micUnavailable) hint = t(micUnavailable === "none" ? "voice.notice.NO_MIC" : "voice.notice.MIC_DENIED");
+  else if (micUnavailable) hint = t(`voice.mic.${micUnavailable}`);
   else if (inputMode === "ptt" && !selfMute && !selfDeaf) {
     hint = pttBlurred
       ? t("voice.hint.pttBlurred")
@@ -162,6 +229,36 @@ export function VoiceDock() {
               <Headphones className="size-[18px]" aria-hidden />
             )}
           </DockButton>
+          <DockButton
+            label={cameraOn ? t("voice.cameraOff") : t("voice.cameraOn")}
+            onClick={() => void toggleCamera()}
+            on={cameraOn}
+            disabled={!live || videoPending !== null}
+          >
+            {videoPending === "camera" ? (
+              <Loader2 className="size-[18px] motion-safe:animate-spin" aria-hidden />
+            ) : cameraOn ? (
+              <Video className="size-[18px]" aria-hidden />
+            ) : (
+              <VideoOff className="size-[18px]" aria-hidden />
+            )}
+          </DockButton>
+          {canScreen ? (
+            <DockButton
+              label={screenOn ? t("voice.screenOff") : t("voice.screenOn")}
+              onClick={() => void toggleScreenShare()}
+              on={screenOn}
+              disabled={!live || videoPending !== null}
+            >
+              {videoPending === "screen" ? (
+                <Loader2 className="size-[18px] motion-safe:animate-spin" aria-hidden />
+              ) : screenOn ? (
+                <MonitorOff className="size-[18px]" aria-hidden />
+              ) : (
+                <MonitorUp className="size-[18px]" aria-hidden />
+              )}
+            </DockButton>
+          ) : null}
           <DockButton label={t("voice.openSettings")} onClick={() => setStore({ settingsOpen: true })}>
             <Settings2 className="size-[18px]" aria-hidden />
           </DockButton>
@@ -171,7 +268,18 @@ export function VoiceDock() {
         </div>
       </div>
       {hint ? (
-        <p className={cn("mt-1 truncate text-[11px]", pttHeld ? "text-glitch-success" : "text-glitch-muted")}>{hint}</p>
+        <div className="mt-1 flex items-center gap-2">
+          <p className={cn("min-w-0 flex-1 truncate text-[11px]", pttHeld ? "text-glitch-success" : "text-glitch-muted")}>{hint}</p>
+          {micUnavailable && micUnavailable !== "insecure" ? (
+            <button
+              type="button"
+              onClick={() => void retryMic()}
+              className="shrink-0 text-[11px] font-medium text-glitch-accent outline-none hover:underline focus-visible:ring-2 focus-visible:ring-glitch-accent"
+            >
+              {t("voice.mic.retry")}
+            </button>
+          ) : null}
+        </div>
       ) : null}
       <VoiceSettingsDialog />
     </section>

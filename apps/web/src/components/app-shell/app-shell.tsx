@@ -11,6 +11,7 @@ import { ShellProvider } from "@/components/app-shell/shell-context";
 import { DeletionBanner } from "@/components/profile/settings/account-deletion";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { VoiceDock } from "@/components/voice/voice-dock";
+import { VoiceMiniPlayer } from "@/components/voice/voice-mini-player";
 
 type AppShellProps = {
   title?: string;
@@ -38,6 +39,7 @@ export function AppShell({ title, children }: AppShellProps) {
           <MobileNavigation />
           <CommandSearch />
           <ShellNoticeDialog />
+          <VoiceMiniPlayer />
         </div>
       </TooltipProvider>
     </ShellProvider>

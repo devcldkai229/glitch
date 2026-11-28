@@ -44,6 +44,7 @@ export const ALL_PERMISSION_BITS: PermissionBit[] = [
   "DEAFEN_MEMBERS", // 28
   "MOVE_MEMBERS", // 29
   "STREAM", // 30
+  "SHARE_SCREEN", // 31
 ];
 
 /** Answers whether the caller holds a bit (see useMessagingCan / useLiveCommunityGate). */

@@ -5,6 +5,8 @@
  */
 
 export type InputMode = "vad" | "ptt";
+/** Screen share encoding: sharp text (1080p, 15 fps) or smooth motion (720p, 30 fps). */
+export type ScreenPreset = "text" | "motion";
 
 export type VoicePrefs = {
   inputMode: InputMode;
@@ -19,6 +21,10 @@ export type VoicePrefs = {
   autoGainControl: boolean;
   /** Join/leave/mute cues. */
   sounds: boolean;
+  cameraDeviceId: string | null;
+  screenPreset: ScreenPreset;
+  /** Share the tab/system audio with the screen when the browser offers it. */
+  screenAudio: boolean;
 };
 
 export const DEFAULT_PREFS: VoicePrefs = {
@@ -31,6 +37,9 @@ export const DEFAULT_PREFS: VoicePrefs = {
   echoCancellation: true,
   autoGainControl: true,
   sounds: true,
+  cameraDeviceId: null,
+  screenPreset: "text",
+  screenAudio: true,
 };
 
 const KEY = "glitch.voice.prefs.v1";
@@ -55,7 +64,9 @@ export function parsePrefs(raw: string | null): VoicePrefs {
   }
   if (typeof o.inputDeviceId === "string" && o.inputDeviceId.length <= 256) out.inputDeviceId = o.inputDeviceId;
   if (typeof o.outputDeviceId === "string" && o.outputDeviceId.length <= 256) out.outputDeviceId = o.outputDeviceId;
-  for (const k of ["noiseSuppression", "echoCancellation", "autoGainControl", "sounds"] as const) {
+  if (typeof o.cameraDeviceId === "string" && o.cameraDeviceId.length <= 256) out.cameraDeviceId = o.cameraDeviceId;
+  if (o.screenPreset === "text" || o.screenPreset === "motion") out.screenPreset = o.screenPreset;
+  for (const k of ["noiseSuppression", "echoCancellation", "autoGainControl", "sounds", "screenAudio"] as const) {
     if (typeof o[k] === "boolean") out[k] = o[k];
   }
   return out;

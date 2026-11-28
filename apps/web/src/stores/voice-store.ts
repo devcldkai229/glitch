@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 import type { ProfileRef } from "@/lib/community/mappers";
+import type { MediaFailure } from "@/lib/voice/media-errors";
 import { DEFAULT_PREFS, type VoicePrefs } from "@/lib/voice/prefs";
 import { applyEvent, applySnapshot, type Rosters, type VoiceParticipantWire } from "@/lib/voice/roster";
 
@@ -36,7 +37,19 @@ export type VoiceData = {
   pttHeld: boolean;
   /** PTT mode while the tab is not focused: the key cannot be read. */
   pttBlurred: boolean;
-  micUnavailable: "denied" | "none" | null;
+  /** Why the microphone cannot be used (null = fine). */
+  micUnavailable: Exclude<MediaFailure, "cancelled" | "unknown"> | "unknown" | null;
+  /** Local video (GL-ADR-032 Phase 2). */
+  cameraOn: boolean;
+  screenOn: boolean;
+  /** A camera / screen start in progress (button spinner). */
+  videoPending: "camera" | "screen" | null;
+  /** Bumped when the module-scope video track registry changes. */
+  videoVersion: number;
+  /** User whose screen share this tab subscribes to (null = none). */
+  watching: string | null;
+  /** Last connection failure the dock offers a retry for. */
+  lastFailure: "RTC_UNREACHABLE" | "UNAVAILABLE" | null;
   needsAudioUnlock: boolean;
   quality: VoiceQuality;
   /** userId → speaking now. */
@@ -68,6 +81,12 @@ export const useVoiceStore = create<VoiceData & VoiceActions>((set) => ({
   pttHeld: false,
   pttBlurred: false,
   micUnavailable: null,
+  cameraOn: false,
+  screenOn: false,
+  videoPending: null,
+  videoVersion: 0,
+  watching: null,
+  lastFailure: null,
   needsAudioUnlock: false,
   quality: "unknown",
   speaking: {},

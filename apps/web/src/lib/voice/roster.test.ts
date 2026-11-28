@@ -8,7 +8,7 @@ const p = (user_id: string, state = "CONNECTED", extra: Partial<VoiceParticipant
 });
 
 test("snapshot replaces rooms and drops ended participants", () => {
-  const r = applySnapshot({ a: { old: { userId: "old", connecting: false, canSpeak: true, selfMute: false, selfDeaf: false, serverMute: false, serverDeaf: false, fence: 1, order: 0 } } },
+  const r = applySnapshot({ a: { old: { userId: "old", connecting: false, canSpeak: true, selfMute: false, selfDeaf: false, serverMute: false, serverDeaf: false, camera: false, screen: false, fence: 1, order: 0 } } },
     ["a", "b"], [{ channel_id: "a", participants: [p("u1"), p("u2", "LEFT"), p("u3", "CONNECTING")] }]);
   assert.deepEqual(membersOf(r, "a").map((m) => m.userId), ["u1", "u3"]);
   assert.equal(membersOf(r, "a")[1].connecting, true);
@@ -51,4 +51,13 @@ test("a late event of an older connection is ignored", () => {
   assert.equal(applyEvent(r, "a", p("u1", "CONNECTING", { fence: 1 })), r);
   r = applyEvent(r, "a", p("u1", "LEFT", { fence: 2 }));
   assert.deepEqual(r.a, {});
+});
+
+test("camera / screen flags follow the events", () => {
+  let r = applySnapshot({}, ["a"], [{ channel_id: "a", participants: [p("u1", "CONNECTED", { camera: true })] }]);
+  assert.equal(r.a.u1.camera, true);
+  assert.equal(r.a.u1.screen, false);
+  r = applyEvent(r, "a", p("u1", "CONNECTED", { camera: false, screen: true }));
+  assert.equal(r.a.u1.camera, false);
+  assert.equal(r.a.u1.screen, true);
 });

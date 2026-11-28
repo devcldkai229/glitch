@@ -12,9 +12,9 @@ const nextConfig: NextConfig = {
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "X-Frame-Options", value: "DENY" },
-          // Voice channels (GL-ADR-032) need the microphone on our own origin only;
-          // camera stays off until video (Phase 2).
-          { key: "Permissions-Policy", value: "camera=(), microphone=(self), geolocation=()" },
+          // Voice channels (GL-ADR-032): microphone, camera and screen capture
+          // are allowed for our own origin only (no third-party frames).
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(self), display-capture=(self), geolocation=()" },
         ],
       },
     ];

@@ -102,7 +102,8 @@ export type PermissionBit =
   | "MUTE_MEMBERS"
   | "DEAFEN_MEMBERS"
   | "MOVE_MEMBERS"
-  | "STREAM";
+  | "STREAM"
+  | "SHARE_SCREEN";
 
 export type OverrideState = "INHERIT" | "ALLOW" | "DENY";
 

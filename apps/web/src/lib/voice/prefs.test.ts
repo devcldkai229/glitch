@@ -27,3 +27,11 @@ test("push-to-talk keys and targets", () => {
   assert.equal(isTypingTarget({ tagName: "BUTTON" } as unknown as EventTarget), false);
   assert.equal(isTypingTarget(null), false);
 });
+
+test("video prefs", () => {
+  const p = parsePrefs(JSON.stringify({ screenPreset: "motion", screenAudio: false, cameraDeviceId: "cam1" }));
+  assert.equal(p.screenPreset, "motion");
+  assert.equal(p.screenAudio, false);
+  assert.equal(p.cameraDeviceId, "cam1");
+  assert.equal(parsePrefs(JSON.stringify({ screenPreset: "4k" })).screenPreset, "text");
+});

@@ -14,6 +14,9 @@ export type VoiceParticipantWire = {
   server_deaf: boolean;
   /** Admission counter of the user (newer connection = higher fence). */
   fence?: number;
+  /** Holds a camera / screen-share publish slot (GL-ADR-032 Phase 2). */
+  camera?: boolean;
+  screen?: boolean;
   joined_at?: string;
 };
 
@@ -25,6 +28,8 @@ export type VoiceMember = {
   selfDeaf: boolean;
   serverMute: boolean;
   serverDeaf: boolean;
+  camera: boolean;
+  screen: boolean;
   fence: number;
   /** Order of arrival in the room (stable list order). */
   order: number;
@@ -46,6 +51,8 @@ export function toMember(w: VoiceParticipantWire, order?: number): VoiceMember {
     selfDeaf: w.self_deaf,
     serverMute: w.server_mute,
     serverDeaf: w.server_deaf,
+    camera: Boolean(w.camera),
+    screen: Boolean(w.screen),
     fence: w.fence ?? 0,
     order: order ?? ++seq,
   };

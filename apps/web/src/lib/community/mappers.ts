@@ -93,6 +93,7 @@ const PERMISSION_BIT_ORDER: readonly PermissionBit[] = [
   "DEAFEN_MEMBERS",
   "MOVE_MEMBERS",
   "STREAM",
+  "SHARE_SCREEN",
 ];
 
 function normalizeBitString(raw: string): string {

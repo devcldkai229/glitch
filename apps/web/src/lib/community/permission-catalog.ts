@@ -193,8 +193,14 @@ export const PERMISSION_CATALOG: PermissionMeta[] = [
   {
     bit: "STREAM",
     group: "VOICE",
-    label: "Video",
-    description: "Share camera or screen in voice channels (coming soon).",
+    label: "Camera",
+    description: "Turn on the camera (live video) in voice channels.",
+  },
+  {
+    bit: "SHARE_SCREEN",
+    group: "VOICE",
+    label: "Share screen",
+    description: "Share a screen, window or tab (with its audio) in voice channels.",
   },
   {
     bit: "START_LIVE",

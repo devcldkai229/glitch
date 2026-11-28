@@ -1,6 +1,6 @@
 "use client";
 
-import { HeadphoneOff, MicOff } from "lucide-react";
+import { HeadphoneOff, MicOff, Video } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 
 import { UserAvatar } from "@/components/common/user-avatar";
@@ -30,6 +30,15 @@ function MemberRow({ m }: { m: VoiceMember }) {
         )}
       />
       <span className={cn("min-w-0 flex-1 truncate", speaking && "text-glitch-text")}>{name}</span>
+      {m.screen ? (
+        <span
+          className="shrink-0 rounded bg-glitch-danger px-1 py-px text-[9px] font-bold tracking-wide text-white"
+          title={t("voice.video.isSharing", { name })}
+        >
+          LIVE
+        </span>
+      ) : null}
+      {m.camera ? <Video className="size-3.5 shrink-0 opacity-80" aria-label={t("voice.video.cameraOnBadge")} /> : null}
       {deaf ? (
         <HeadphoneOff
           className={cn("size-3.5 shrink-0", m.serverDeaf ? "text-glitch-danger" : "opacity-80")}

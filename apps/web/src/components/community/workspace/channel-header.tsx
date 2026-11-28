@@ -26,9 +26,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { ChannelNode, CommunityWorld } from "@/data/community/types";
-import {
-  channelTypeLabel,
-} from "@/lib/community/permissions";
 import { cn } from "@/lib/utils";
 import {
   type ContextPanelMode,
@@ -96,7 +93,7 @@ export function ChannelHeader({
                 channel.channelType === "ANNOUNCEMENT" ? "accent" : "neutral"
               }
             >
-              {channelTypeLabel(channel.channelType)}
+              {t(`manage.types.${channel.channelType}`)}
             </StatusBadge>
             {channel.state === "ARCHIVED" ? (
               <StatusBadge tone="warn">
