@@ -22,7 +22,7 @@ function Burst({ asset, playing, target }: { asset: string; playing: boolean; ta
   const sheet = useSheet(asset);
   if (!sheet) return null;
   return (
-    <span className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" aria-hidden>
+    <span className="pointer-events-none absolute top-1/2 left-1/2 z-20 -translate-x-1/2 -translate-y-1/2" aria-hidden>
       <Sprite asset={asset} mode={playing ? "loop" : "static"} scale={pixelScale(sheet, target)} />
     </span>
   );

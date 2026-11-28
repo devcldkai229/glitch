@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { UserAvatar } from "@/components/common/user-avatar";
 import { ErrorState } from "@/components/common/states";
 import { DecoratedAvatar, Nameplate, ProfileDecor } from "@/components/cosmetics/decorations";
+import { EffectPreviewDialog } from "@/components/cosmetics/effect-preview";
 import { ItemPreview } from "@/components/cosmetics/item-preview";
 import { themeStyle, useBilingual, useMe } from "@/components/cosmetics/shop-view";
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
@@ -64,6 +65,7 @@ export function StudioView() {
   const [active, setActive] = useState<SlotKey>("avatar.frame");
   const [draft, setDraft] = useState<Draft>({});
   const [replay, setReplay] = useState<{ kind: "entrance" | "first"; n: number }>({ kind: "entrance", n: 0 });
+  const [previewing, setPreviewing] = useState<CatalogItem | null>(null);
   const owned = inventory.data ?? new Set<string>();
   const saved = mine.data;
   const items = useMemo(() => new Map((catalog.data?.items ?? []).map((i) => [i.slug, i])), [catalog.data]);
@@ -110,7 +112,14 @@ export function StudioView() {
   };
 
   const pick = (it: CatalogItem) => {
-    if (!owned.has(it.slug)) return;
+    // Not owned yet: show it large instead of doing nothing.
+    if (!owned.has(it.slug)) {
+      setPreviewing(it);
+      return;
+    }
+    // One-shot effects play right away in the preview on the right.
+    if (active === "community.entrance") setReplay((r) => ({ kind: "entrance", n: r.n + 1 }));
+    if (active === "message.first") setReplay((r) => ({ kind: "first", n: r.n + 1 }));
     setDraft((d) => {
       const next = { ...d, [active]: it.slug };
       if (saved?.slots?.[active]?.item === it.slug) delete next[active];
@@ -208,12 +217,11 @@ export function StudioView() {
                         <button
                           type="button"
                           onClick={() => pick(it)}
-                          disabled={!has}
                           aria-pressed={on}
                           className={cn(
                             "group relative flex w-full flex-col overflow-hidden rounded-xl text-left ring-1 transition focus-visible:ring-2 focus-visible:ring-glitch-accent focus-visible:outline-none",
                             on ? "ring-2 ring-glitch-accent" : "ring-glitch-border hover:ring-glitch-accent/40",
-                            !has && "cursor-not-allowed",
+                            !has && "cursor-zoom-in",
                           )}
                         >
                           <span className="relative block h-32" style={themeStyle(col?.colors)}>
@@ -374,6 +382,15 @@ export function StudioView() {
           </aside>
         </div>
       </div>
+      <EffectPreviewDialog
+        item={previewing}
+        me={me}
+        collection={catalog.data?.collections.find((c) => c.slug === previewing?.collection)}
+        name={name}
+        onOpenChange={(open) => {
+          if (!open) setPreviewing(null);
+        }}
+      />
     </main>
   );
 }

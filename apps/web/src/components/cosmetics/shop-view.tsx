@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { UserAvatar } from "@/components/common/user-avatar";
 import { ErrorState } from "@/components/common/states";
 import { DecoratedAvatar, Nameplate } from "@/components/cosmetics/decorations";
+import { EffectPreviewDialog } from "@/components/cosmetics/effect-preview";
 import { ItemPreview, type Me } from "@/components/cosmetics/item-preview";
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
 import { buttonVariants } from "@/components/ui/button";
@@ -53,6 +54,7 @@ function ItemCard({
   collection,
   onClaim,
   onEquip,
+  onPreview,
   busy,
 }: {
   item: CatalogItem;
@@ -62,6 +64,7 @@ function ItemCard({
   collection?: CatalogCollection;
   onClaim: () => void;
   onEquip: () => void;
+  onPreview: () => void;
   busy: boolean;
 }) {
   const t = useT();
@@ -76,6 +79,12 @@ function ItemCard({
       onBlur={() => setHover(false)}
     >
       <div className="relative h-40" style={themeStyle(collection?.colors)}>
+        <button
+          type="button"
+          onClick={onPreview}
+          aria-label={t("cosmetics.previewItem", { name: name(item.name) })}
+          className="absolute inset-0 z-[25] cursor-zoom-in focus-visible:ring-2 focus-visible:ring-glitch-accent focus-visible:outline-none focus-visible:ring-inset"
+        />
         <ItemPreview item={item} me={me} playing={hover} />
         <span className={cn("absolute top-2 left-2 rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase", RARITY_CLASS[item.rarity])}>
           {t(`cosmetics.rarity.${item.rarity}`)}
@@ -150,6 +159,7 @@ export function ShopView() {
   const setLoadout = useSetLoadout();
   const applySet = useApplySet();
   const [slot, setSlot] = useState<SlotKey | "all">("all");
+  const [previewing, setPreviewing] = useState<CatalogItem | null>(null);
   const owned = inventory.data ?? new Set<string>();
   const loadout: Loadout | undefined = mine.data;
   const busy = claim.isPending || setLoadout.isPending || applySet.isPending;
@@ -341,6 +351,7 @@ export function ShopView() {
                         busy={busy}
                         onClaim={() => doClaim({ items: [it.slug] }, name(it.name))}
                         onEquip={() => equip(it)}
+                        onPreview={() => setPreviewing(it)}
                       />
                     ))}
                   </ul>
@@ -351,6 +362,15 @@ export function ShopView() {
           </>
         )}
       </div>
+      <EffectPreviewDialog
+        item={previewing}
+        me={me}
+        collection={catalog.data?.collections.find((c) => c.slug === previewing?.collection)}
+        name={name}
+        onOpenChange={(open) => {
+          if (!open) setPreviewing(null);
+        }}
+      />
     </main>
   );
 }

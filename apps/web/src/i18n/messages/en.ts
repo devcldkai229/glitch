@@ -2235,6 +2235,8 @@ export const en = {
     equip: "Wear",
     equipped: "Now wearing {name}",
     wearing: "Wearing",
+    replay: "Play again",
+    previewItem: "Preview {name}",
     wearSet: "Wear the whole set",
     claimSet: "Get the whole set",
     applySet: "Wear this set",

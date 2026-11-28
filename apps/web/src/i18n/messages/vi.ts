@@ -2233,6 +2233,8 @@ export const vi: Messages = {
     equip: "Dùng",
     equipped: "Đang dùng {name}",
     wearing: "Đang dùng",
+    replay: "Phát lại",
+    previewItem: "Xem trước {name}",
     wearSet: "Dùng cả bộ",
     claimSet: "Nhận cả bộ",
     applySet: "Dùng bộ này",

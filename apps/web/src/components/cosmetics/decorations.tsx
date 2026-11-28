@@ -31,7 +31,8 @@ function slot(l: Loadout | null | undefined, key: keyof Loadout["slots"]): Equip
 }
 
 /**
- * An avatar with its owner's avatar frame (behind) and aura (over). Pass
+ * An avatar with its owner's avatar frame and aura, both drawn in front of the
+ * avatar (the art is transparent in the middle, so the face stays visible). Pass
  * `loadout` to preview a look that is not saved yet.
  */
 export function DecoratedAvatar({
@@ -63,9 +64,9 @@ export function DecoratedAvatar({
       onMouseEnter={animate === "hover" ? () => setHover(true) : undefined}
       onMouseLeave={animate === "hover" ? () => setHover(false) : undefined}
     >
-      {frame ? <Centered spec={frame.render} target={size * 1.7} mode={mode} z={0} /> : null}
       <span className="relative z-[1] inline-flex">{children}</span>
-      {aura ? <Centered spec={aura.render} target={size * 1.35} mode={mode} z={2} lift={size * 0.12} /> : null}
+      {frame ? <Centered spec={frame.render} target={size * 1.7} mode={mode} z={2} /> : null}
+      {aura ? <Centered spec={aura.render} target={size * 1.35} mode={mode} z={3} lift={size * 0.12} /> : null}
     </span>
   );
 }
