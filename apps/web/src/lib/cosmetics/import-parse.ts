@@ -7,7 +7,10 @@
  * Recognised layouts, per directory:
  * - PVFX Foundry: manifest.json + sprite-sheet.png (recipe.json is never read)
  * - GLITCH: sheet.json + sheet.png (the format the renderer reads)
- * - Aseprite "Export Sprite Sheet": <name>.json (frames + meta.image) + its png
+ * - Pairs <name>.json + <name>.png, many per folder: Aseprite "Export Sprite
+ *   Sheet" (frames + meta.image) or a strip/grid manifest (frames,
+ *   frame_width, frame_height, frame_duration_ms | fps), e.g. Fantasy Spell
+ *   Effects; the JSON decides at build time (sheetFromPair)
  * - A PNG sequence (frame_000.png, frame_001.png, …): packed into a grid
  * - A single PNG: one still frame
  */
@@ -25,7 +28,7 @@ export type ImportMeta = {
   sheet: Sheet;
 };
 
-export type JobKind = "pvfx" | "glitch" | "aseprite" | "sequence" | "single";
+export type JobKind = "pvfx" | "glitch" | "pair" | "sequence" | "single";
 
 export type Job = {
   /** Directory of the job inside the picked folder ("" for the root). */
@@ -99,6 +102,21 @@ export function nameFromDir(dir: string, fallbackFamily = "imported"): { name: s
   return { name: titleCase(last ?? "Untitled").slice(0, 80) || "Untitled", family: slugify(parent ?? fallbackFamily) };
 }
 
+/** Pack-level previews and contact sheets are not effects. */
+function isPreview(path: string): boolean {
+  return /(^|[_\-\s])(preview|thumbnail|thumb|contact|cover|banner)([_\-\s.]|$)/i.test(baseOf(path).replace(/\.png$/i, ""));
+}
+
+function single(dir: string, p: string): Job {
+  return { dir, kind: "single", name: cleanName(baseOf(p).replace(/\.png$/i, "")), family: slugify(baseOf(dir) || "imported"), pngs: [p] };
+}
+
+/** "fx_f2_ancestralpact" → "Ancestralpact": drops pack prefixes (fx, f2, bbs). */
+export function cleanName(base: string): string {
+  const words = base.split(/[-_\s]+/).filter((w) => w && !/^(fx|vfx|sfx|f\d+|bbs|spr|anim)$/i.test(w));
+  return (titleCase(words.join("-")) || titleCase(base) || "Untitled").slice(0, 80);
+}
+
 function frameNumber(path: string): number {
   const m = /(\d+)(?=\.png$)/i.exec(baseOf(path));
   return m ? Number(m[1]) : Number.NaN;
@@ -140,13 +158,16 @@ export function planImport(paths: string[], opts: PlanOptions = {}): { jobs: Job
       jobs.push({ dir, kind: "glitch", name, family, pngs: [gPng], json: gSheet });
       continue;
     }
-    // Aseprite: a json next to a png with the same base name.
-    const asePair = jsons
-      .map((j) => ({ j, png: pngs.find((p) => p.replace(/\.png$/i, "") === j.replace(/\.json$/i, "")) }))
-      .find((x) => x.png);
-    if (asePair?.png) {
-      const base = baseOf(asePair.png).replace(/\.png$/i, "");
-      jobs.push({ dir, kind: "aseprite", name: titleCase(base), family, pngs: [asePair.png], json: asePair.j });
+    // <name>.json + <name>.png pairs (Aseprite exports, strip manifests): many per folder.
+    const paired = new Set<string>();
+    for (const j of jsons) {
+      const png = pngs.find((p) => p.replace(/\.png$/i, "") === j.replace(/\.json$/i, ""));
+      if (!png) continue;
+      paired.add(png);
+      jobs.push({ dir, kind: "pair", name: cleanName(baseOf(png).replace(/\.png$/i, "")), family: slugify(baseOf(dir) || "imported"), pngs: [png], json: j });
+    }
+    if (paired.size > 0) {
+      for (const p of pngs) if (!paired.has(p) && !isPreview(p)) jobs.push(single(dir, p));
       continue;
     }
     if (pngs.length >= 2 && pngs.every((p) => Number.isFinite(frameNumber(p)))) {
@@ -158,10 +179,7 @@ export function planImport(paths: string[], opts: PlanOptions = {}): { jobs: Job
       jobs.push({ dir, kind: "sequence", name, family, pngs: ordered });
       continue;
     }
-    for (const p of pngs) {
-      const base = baseOf(p).replace(/\.png$/i, "");
-      jobs.push({ dir, kind: "single", name: titleCase(base), family: slugify(baseOf(dir) || "imported"), pngs: [p] });
-    }
+    for (const p of pngs) if (!isPreview(p)) jobs.push(single(dir, p));
     if (pngs.length === 0 && files.some((f) => !/\.(json|txt|md)$/i.test(f))) skipped.push(dir);
   }
   return { jobs, skipped };
@@ -229,4 +247,37 @@ export function gridFor(n: number, w: number, h: number, ms = 100): { cols: numb
   const frames: [number, number, number][] = [];
   for (let i = 0; i < n; i++) frames.push([(i % cols) * w, Math.floor(i / cols) * h, clampMs(ms)]);
   return { cols, rows, sheet: { w, h, pivot: [Math.floor(w / 2), h], loop: true, frames } };
+}
+
+type StripManifest = { frames?: number; frame_width?: number; frame_height?: number; frame_duration_ms?: number; fps?: number; loop?: boolean };
+
+/**
+ * Strip/grid manifest (equal cells, row-major, effect centred in each cell)
+ * → Sheet, given the image size. Spell effects are one-shots unless the
+ * manifest says loop.
+ */
+export function sheetFromStrip(j: unknown, imgW: number, imgH: number): Sheet | null {
+  const m = j as StripManifest;
+  const n = m?.frames;
+  const w = m?.frame_width;
+  const h = m?.frame_height;
+  if (!Number.isInteger(n) || !Number.isInteger(w) || !Number.isInteger(h) || n! < 1 || w! < 1 || h! < 1) return null;
+  const cols = Math.floor(imgW / w!);
+  if (cols < 1 || Math.ceil(n! / cols) * h! > imgH) return null;
+  const ms = m.frame_duration_ms ?? (m.fps ? 1000 / m.fps : 100);
+  const frames: [number, number, number][] = [];
+  for (let i = 0; i < n!; i++) frames.push([(i % cols) * w!, Math.floor(i / cols) * h!, clampMs(ms)]);
+  return { w: w!, h: h!, pivot: [Math.floor(w! / 2), Math.floor(h! / 2)], loop: m.loop === true, frames };
+}
+
+/** A <name>.json + <name>.png pair: GLITCH sheet, Aseprite export or strip manifest. */
+export function sheetFromPair(j: unknown, imgW: number, imgH: number): Sheet | null {
+  return sheetFromGlitch(j) ?? sheetFromAseprite(j) ?? sheetFromStrip(j, imgW, imgH);
+}
+
+/** Server limit: a sheet image is at most 4096 px a side; wider strips are re-packed into a grid. */
+export const MAX_SHEET_SIDE = 4096;
+
+export function needsRepack(imgW: number, imgH: number): boolean {
+  return imgW > MAX_SHEET_SIDE || imgH > MAX_SHEET_SIDE;
 }

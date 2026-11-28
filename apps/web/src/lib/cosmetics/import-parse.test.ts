@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { gridFor, nameFromDir, planImport, sheetFromAseprite, sheetFromGlitch, sheetFromPvfx } from "./import-parse.ts";
+import { cleanName, gridFor, nameFromDir, needsRepack, planImport, sheetFromAseprite, sheetFromGlitch, sheetFromPair, sheetFromPvfx, sheetFromStrip } from "./import-parse.ts";
 
 test("PVFX folders: lit/grid by default, recipe.json never read", () => {
   const root = "pvfx/effects/fire/campfire";
@@ -38,7 +38,7 @@ test("variants, GLITCH sheets, Aseprite, sequences and singles", () => {
   ]);
   const kinds = Object.fromEntries(jobs.map((j) => [j.kind, j]));
   assert.equal(kinds.glitch?.name, "Halo");
-  assert.equal(kinds.aseprite?.name, "Spark");
+  assert.equal(kinds.pair?.name, "Spark");
   assert.deepEqual(kinds.sequence?.pngs, ["seq/flame/frame_1.png", "seq/flame/frame_2.png", "seq/flame/frame_10.png"]);
   assert.equal(kinds.single?.name, "Star");
 });
@@ -64,4 +64,44 @@ test("manifest conversions", () => {
   assert.equal(g?.rows, 3);
   assert.deepEqual(g?.sheet.frames[5], [32, 32, 100]);
   assert.equal(gridFor(2000, 1024, 1024), null);
+});
+
+test("Fantasy Spell Effects layout: many pairs per folder, gifs and previews ignored", () => {
+  const { jobs } = planImport([
+    "fx/README.txt",
+    "fx/index.json",
+    "fx/preview_sheet.png",
+    "fx/effects/arcane/fx_carddraw.gif",
+    "fx/effects/arcane/fx_carddraw.json",
+    "fx/effects/arcane/fx_carddraw.png",
+    "fx/effects/arcane/fx_f2_ancestralpact.json",
+    "fx/effects/arcane/fx_f2_ancestralpact.png",
+    "fx/effects/fire/f3_fx_blaze.json",
+    "fx/effects/fire/f3_fx_blaze.png",
+  ]);
+  assert.deepEqual(
+    jobs.map((j) => [j.kind, j.family, j.name]),
+    [
+      ["pair", "arcane", "Carddraw"],
+      ["pair", "arcane", "Ancestralpact"],
+      ["pair", "fire", "Blaze"],
+    ],
+  );
+  assert.equal(cleanName("fx_f2_bbs_arcaneheart"), "Arcaneheart");
+});
+
+test("strip manifests and repacking", () => {
+  const m = { frames: 28, frame_width: 200, frame_height: 200, fps: 12.5, frame_duration_ms: 80 };
+  const strip = sheetFromStrip(m, 5600, 200);
+  assert.equal(strip?.frames.length, 28);
+  assert.deepEqual(strip?.frames[27], [5400, 0, 80]);
+  assert.deepEqual(strip?.pivot, [100, 100]);
+  assert.equal(strip?.loop, false);
+  assert.equal(needsRepack(5600, 200), true);
+  assert.equal(needsRepack(4000, 200), false);
+  // Image too small for the declared frames: refused.
+  assert.equal(sheetFromStrip(m, 1000, 200), null);
+  // sheetFromPair prefers explicit formats, then strips.
+  assert.equal(sheetFromPair({ w: 8, h: 8, frames: [[0, 0, 80]] }, 8, 8)?.w, 8);
+  assert.equal(sheetFromPair(m, 5600, 200)?.frames.length, 28);
 });

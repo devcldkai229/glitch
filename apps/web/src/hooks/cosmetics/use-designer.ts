@@ -119,8 +119,30 @@ export async function uploadAsset(png: Blob, meta: ImportMeta, signal?: AbortSig
   form.set("png", png, "sheet.png");
   const res = await fetch("/api/cosmetics/designer/assets", { method: "POST", body: form, signal, credentials: "same-origin" });
   const body = (await res.json().catch(() => ({}))) as LibraryAsset & { error?: string; message?: string };
-  if (!res.ok) throw new BffError(res.status, body.error ?? "upload_failed", body.message ?? "Upload failed");
+  if (!res.ok) {
+    const retryAfter = Number(res.headers.get("retry-after") ?? "0");
+    throw new BffError(res.status, body.error ?? "upload_failed", body.message ?? "Upload failed", { retryAfter });
+  }
   return body;
+}
+
+/**
+ * Upload with polite retries: the BFF rate limit (429) and a briefly busy
+ * service (503) wait Retry-After (or back off) and try again; other errors
+ * fail at once.
+ */
+export async function uploadAssetWithRetry(png: Blob, meta: ImportMeta, signal?: AbortSignal, attempts = 6): Promise<LibraryAsset> {
+  for (let i = 1; ; i++) {
+    try {
+      return await uploadAsset(png, meta, signal);
+    } catch (e) {
+      const retryable = e instanceof BffError && (e.status === 429 || e.status === 503);
+      if (!retryable || i >= attempts || signal?.aborted) throw e;
+      const after = Number((e as BffError).details.retryAfter) || 0;
+      const wait = Math.min(15_000, Math.max(after * 1000, 400 * 2 ** (i - 1)));
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
 }
 
 function useSave<TIn, TOut>(fn: (input: TIn) => Promise<TOut>) {

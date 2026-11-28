@@ -525,6 +525,13 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - **Import thư mục (web, `lib/cosmetics/import-parse.ts`):**
     - Định dạng nhận: PVFX Foundry (`manifest.json` + `sprite-sheet.png`; mặc định chỉ lit/grid; không bao giờ đọc `recipe.json`), GLITCH `sheet.json` + `sheet.png`, sprite sheet xuất từ Aseprite, chuỗi PNG đánh số (ghép lưới bằng canvas), PNG đơn.
     - Có thể chọn thư mục hoặc kéo thả, thấy tiến độ, dừng giữa chừng; upload song song 3 sheet.
+  - **Import file ZIP (bổ sung 2026-11-28):**
+    - `lib/cosmetics/zip.ts` chỉ đọc central directory, rồi giải nén từng file khi cần bằng `DecompressionStream("deflate-raw")` có sẵn trong trình duyệt. Không thêm thư viện.
+    - Chặn: ZIP64, file mã hoá, phương thức nén ngoài stored/deflate, đường dẫn thoát khỏi archive (zip-slip), `__MACOSX`. Giới hạn 20.000 file và 16 MB mỗi file; dừng ngay khi dữ liệu giải nén vượt kích thước khai báo (zip bomb).
+    - Sau khi đọc, giao diện hiện toàn bộ hiệu ứng tìm thấy, gom theo nhóm, có ô chọn cho từng nhóm và từng hiệu ứng.
+    - Nhận nhiều cặp `<tên>.json` + `<tên>.png` trong một thư mục (Aseprite, hoặc manifest dạng dải/lưới `frames`/`frame_width`/`frame_height`/`frame_duration_ms` như Fantasy Spell Effects). Dải rộng hơn 4096 px được xếp lại thành lưới bằng canvas. Ảnh preview tổng hợp bị bỏ qua.
+    - Upload tự thử lại khi gặp 429/503 (theo `Retry-After`).
+    - Kiểm chứng: gói Fantasy Spell Effects (CC0, 20 MB zip) nhận đủ 241 hiệu ứng / 15 nhóm trong 0,2 s; import 0 lỗi (gói có 2 file trùng nội dung nên thư viện gộp thành 240 asset). Test unit `zip.test.ts`, `import-parse.test.ts`.
   - **Phục vụ asset:**
     - Route: `GET /v1/assets/{id}/sheet.json|sheet.png`, qua BFF `/api/cosmetics/assets/{id}/{file}`. Asset key mới `asset/<uuid>` nằm trong whitelist render spec, cùng với `pvfx/...`.
     - Ai được xem: designer; người dùng khác chỉ khi một revision của item PUBLISHED/RETIRED dùng asset đó (index trên `render_spec->>'asset'`). Asset nháp trả 404.
