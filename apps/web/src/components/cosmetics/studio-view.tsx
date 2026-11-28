@@ -25,7 +25,7 @@ import {
   useSetLoadout,
 } from "@/hooks/cosmetics/use-cosmetics";
 import { useMotionBudget } from "@/hooks/use-motion-budget";
-import { useT } from "@/i18n/provider";
+import { useFormat, useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
 import { pixelScale } from "@/lib/cosmetics/sprite-math";
 import { SLOT_ORDER, type CatalogItem, type Loadout, type SlotKey } from "@/lib/cosmetics/types";
@@ -51,6 +51,7 @@ function Replay({ asset, nonce }: { asset: string | undefined; nonce: number }) 
  */
 export function StudioView() {
   const t = useT();
+  const fmt = useFormat();
   const name = useBilingual();
   const me = useMe();
   const motion = useMotionBudget();
@@ -279,14 +280,21 @@ export function StudioView() {
                         <p className="text-xs text-glitch-muted">
                           {missing ? t("cosmetics.studio.setMissing", { n: missing }) : t("cosmetics.studio.setOwned")}
                         </p>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void wearSet(s.slug, missing > 0)}
-                          className={cn(buttonVariants({ size: "sm" }), "w-full gap-1.5 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90")}
-                        >
-                          <Sparkles className="size-3.5" aria-hidden /> {missing ? t("cosmetics.claimSet") : t("cosmetics.applySet")}
-                        </button>
+                        {missing && s.acquire?.type === "PRICE" && s.price ? (
+                          <p className="flex items-center justify-between rounded-md bg-glitch-surface-2 px-2.5 py-1.5 text-xs">
+                            <span className="font-semibold text-glitch-accent">{fmt.money(s.price.amount_minor, s.price.currency)}</span>
+                            <span className="text-glitch-muted">{t("cosmetics.comingSoon")}</span>
+                          </p>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void wearSet(s.slug, missing > 0)}
+                            className={cn(buttonVariants({ size: "sm" }), "w-full gap-1.5 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90")}
+                          >
+                            <Sparkles className="size-3.5" aria-hidden /> {missing ? t("cosmetics.claimSet") : t("cosmetics.applySet")}
+                          </button>
+                        )}
                       </div>
                     </li>
                   );

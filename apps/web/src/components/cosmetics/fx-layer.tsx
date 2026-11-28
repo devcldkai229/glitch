@@ -11,7 +11,7 @@ import { cosmeticsKeys, useCosmeticPrefs } from "@/hooks/cosmetics/use-cosmetics
 import { useT } from "@/i18n/provider";
 import { bffFetch } from "@/lib/bff/client";
 import { memberById } from "@/lib/community/workspace-selectors";
-import { pixelScale } from "@/lib/cosmetics/sprite-math";
+import { anchorTranslate, pixelScale, placement } from "@/lib/cosmetics/sprite-math";
 import { rememberMyLoadout, useFxStore } from "@/lib/cosmetics/triggers";
 import type { Loadout, Trigger } from "@/lib/cosmetics/types";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
@@ -64,8 +64,15 @@ function Entrance({ t }: { t: Trigger }) {
       >
         <span className="relative grid size-11 place-items-center">
           {sheet ? (
-            <span className="absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2">
-              <Sprite asset={t.render.asset} mode="once" scale={pixelScale(sheet, 132)} />
+            <span
+              className="absolute z-10"
+              style={{
+                left: `${placement(t.render.anchor, t.render.offset).left}%`,
+                top: `${placement(t.render.anchor, t.render.offset).top}%`,
+                transform: anchorTranslate(t.render.anchor),
+              }}
+            >
+              <Sprite asset={t.render.asset} mode="once" scale={pixelScale(sheet, 132 * (t.render.scale ?? 1))} />
             </span>
           ) : null}
           <UserAvatar name={name} dicebearSeed={member?.avatarSeed} size="md" />
@@ -124,14 +131,16 @@ function FirstMessage({ t }: { t: Trigger }) {
         const half = box.offsetHeight / 2;
         let y = r.top + r.height / 2;
         if (list) y = Math.min(Math.max(y, list.top + half), list.bottom - half);
-        box.style.left = `${r.left + 72}px`;
-        box.style.top = `${y}px`;
+        // Designer offset (GL-ADR-035): a fraction of the burst's own size.
+        const [dx, dy] = t.render.offset ?? [0, 0];
+        box.style.left = `${r.left + 72 + dx * box.offsetWidth}px`;
+        box.style.top = `${y + dy * box.offsetHeight}px`;
       }
       raf = requestAnimationFrame(follow);
     };
     follow();
     return () => cancelAnimationFrame(raf);
-  }, [target, sheet]);
+  }, [target, sheet, t.render]);
   if (!target || !sheet) return null;
   return createPortal(
     <span
@@ -140,7 +149,7 @@ function FirstMessage({ t }: { t: Trigger }) {
       style={{ transform: "translate(-50%, -50%)" }}
       aria-hidden
     >
-      <Sprite asset={t.render.asset} mode="once" scale={pixelScale(sheet, 190)} onDone={onDone} />
+      <Sprite asset={t.render.asset} mode="once" scale={pixelScale(sheet, 190 * (t.render.scale ?? 1))} onDone={onDone} />
     </span>,
     document.body,
   );

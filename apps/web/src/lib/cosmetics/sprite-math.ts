@@ -13,9 +13,16 @@ export type Sheet = {
 };
 
 const KEY = /^pvfx\/([a-z]+)\/([a-z0-9-]+)(?:@([a-z]+))?$/;
+const UPLOADED = /^asset\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
-/** Bundled sprite-sheet folder for an asset key, or null for anything off the whitelist. */
+/**
+ * Sprite-sheet folder for an asset key, or null for anything off the
+ * whitelist: bundled PVFX sheets are static files; Designer Studio uploads
+ * (asset/<uuid>, GL-ADR-035) stream through the BFF from Cosmetics.
+ */
 export function assetBase(key: string): string | null {
+  const up = UPLOADED.exec(key);
+  if (up) return `/api/cosmetics/assets/${up[1]}`;
   const m = KEY.exec(key);
   if (!m) return null;
   const [, family, effect, variant] = m;
@@ -61,4 +68,35 @@ export function pixelScale(sheet: Pick<Sheet, "w" | "h">, targetPx: number): num
   const raw = targetPx / Math.max(sheet.w, sheet.h, 1);
   if (raw >= 1) return Math.max(1, Math.round(raw));
   return Math.max(0.25, raw);
+}
+
+export type Anchor = "center" | "top" | "bottom" | "left" | "right";
+
+/**
+ * Where a sprite sits in its host box, as CSS percentages of the box: the
+ * anchor's reference point moved by the offset (fractions of the box, each
+ * clamped to -0.5..0.5). Used with translate(-50%, -50%) on the sprite.
+ */
+export function placement(anchor: Anchor | undefined, offset: [number, number] | undefined): { left: number; top: number } {
+  const base: Record<Anchor, [number, number]> = { center: [50, 50], top: [50, 0], bottom: [50, 100], left: [0, 50], right: [100, 50] };
+  const [bx, by] = base[anchor ?? "center"] ?? base.center;
+  const clamp = (v: number) => Math.max(-0.5, Math.min(0.5, Number.isFinite(v) ? v : 0));
+  const [dx, dy] = offset ?? [0, 0];
+  return { left: bx + clamp(dx) * 100, top: by + clamp(dy) * 100 };
+}
+
+/** CSS translate that keeps a sprite inside its box at the anchor edge. */
+export function anchorTranslate(anchor: Anchor | undefined): string {
+  switch (anchor) {
+    case "top":
+      return "translate(-50%, 0)";
+    case "bottom":
+      return "translate(-50%, -100%)";
+    case "left":
+      return "translate(0, -50%)";
+    case "right":
+      return "translate(-100%, -50%)";
+    default:
+      return "translate(-50%, -50%)";
+  }
 }

@@ -3,8 +3,8 @@
 import { UserAvatar } from "@/components/common/user-avatar";
 import { DecoratedAvatar, Nameplate, ProfileDecor, type Animate } from "@/components/cosmetics/decorations";
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
-import { pixelScale } from "@/lib/cosmetics/sprite-math";
-import type { CatalogItem, Loadout, SlotKey } from "@/lib/cosmetics/types";
+import { anchorTranslate, pixelScale, placement } from "@/lib/cosmetics/sprite-math";
+import type { CatalogItem, Loadout, RenderSpec, SlotKey } from "@/lib/cosmetics/types";
 
 export type Me = { id: string; name: string; seed: string | null };
 
@@ -18,12 +18,17 @@ export function previewLoadout(item: CatalogItem, base?: Loadout | null): Loadou
   };
 }
 
-function Burst({ asset, playing, target }: { asset: string; playing: boolean; target: number }) {
-  const sheet = useSheet(asset);
+function Burst({ spec, playing, target }: { spec: RenderSpec; playing: boolean; target: number }) {
+  const sheet = useSheet(spec.asset);
   if (!sheet) return null;
+  const at = placement(spec.anchor, spec.offset);
   return (
-    <span className="pointer-events-none absolute top-1/2 left-1/2 z-20 -translate-x-1/2 -translate-y-1/2" aria-hidden>
-      <Sprite asset={asset} mode={playing ? "loop" : "static"} scale={pixelScale(sheet, target)} />
+    <span
+      className="pointer-events-none absolute z-20"
+      style={{ left: `${at.left}%`, top: `${at.top}%`, transform: anchorTranslate(spec.anchor) }}
+      aria-hidden
+    >
+      <Sprite asset={spec.asset} mode={playing ? "loop" : "static"} scale={pixelScale(sheet, target * (spec.scale ?? 1))} opacity={spec.opacity} />
     </span>
   );
 }
@@ -73,7 +78,7 @@ export function ItemPreview({ item, me, playing, compact = false }: { item: Cata
       return (
         <div className="relative grid h-full place-items-center">
           {avatar(compact ? "lg" : "xl")}
-          <Burst asset={item.render.asset} playing={playing} target={compact ? 120 : 160} />
+          <Burst spec={item.render} playing={playing} target={compact ? 120 : 160} />
         </div>
       );
   }

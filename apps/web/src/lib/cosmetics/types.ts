@@ -5,6 +5,9 @@ export type RenderSpec = {
   colors?: string[];
   scale?: number;
   opacity?: number;
+  /** Designer Studio placement (GL-ADR-035). */
+  anchor?: "center" | "top" | "bottom" | "left" | "right";
+  offset?: [number, number];
 };
 
 export type SlotKey =
@@ -42,12 +45,33 @@ export type CatalogItem = {
   revision: number;
   render: RenderSpec;
   slots: SlotKey[];
+  /** LAUNCH_GIFT (free) or PACK_ONLY (Designer Studio items, sold inside packs). */
   acquire: { type: string };
+  origin?: "CATALOG" | "DESIGNER";
 };
 
-export type CatalogCollection = { slug: string; theme: string; colors: string[]; name: Bilingual; description: Bilingual };
+export type Price = { amount_minor: number; currency: "USD" | "VND" };
 
-export type CatalogSet = { slug: string; collection: string; name: Bilingual; slots: Partial<Record<SlotKey, string>> };
+export type CatalogCollection = {
+  slug: string;
+  theme: string;
+  colors: string[];
+  name: Bilingual;
+  description: Bilingual;
+  origin?: "CATALOG" | "DESIGNER";
+};
+
+export type CatalogSet = {
+  slug: string;
+  collection: string;
+  name: Bilingual;
+  slots: Partial<Record<SlotKey, string>>;
+  origin?: "CATALOG" | "DESIGNER";
+  /** List price (null or 0: free). Buying opens with Commerce. */
+  price?: Price | null;
+  /** LAUNCH_GIFT (claim free) or PRICE (listed, not on sale yet). */
+  acquire?: { type: string };
+};
 
 export type Catalog = { collections: CatalogCollection[]; items: CatalogItem[]; sets: CatalogSet[]; slots: SlotKey[] };
 

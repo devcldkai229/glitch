@@ -6,6 +6,7 @@ import {
   MessageSquare,
   Plus,
   Sparkles,
+  Brush,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -22,6 +23,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useDesignerMe } from "@/hooks/cosmetics/use-designer";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n/provider";
 import {
@@ -151,6 +153,8 @@ export function NavigationRail() {
   const isHome = pathname === "/app";
   const isDiscover = pathname === "/app/discover" || pathname.startsWith("/app/discover/");
   const isShop = pathname.startsWith("/app/shop") || pathname.startsWith("/app/profile/decorate");
+  // Designer Studio (GL-ADR-035): shown to designers only; Cosmetics enforces the role.
+  const isDesigner = useDesignerMe().data === true;
 
   useEffect(() => {
     const stored = readRailWidth();
@@ -192,6 +196,11 @@ export function NavigationRail() {
         <RailButton label={t("nav.shop")} href="/app/shop" active={isShop}>
           <Sparkles className="size-5 shrink-0" aria-hidden />
         </RailButton>
+        {isDesigner ? (
+          <RailButton label={t("nav.designer")} href="/app/designer" active={pathname.startsWith("/app/designer")}>
+            <Brush className="size-5 shrink-0" aria-hidden />
+          </RailButton>
+        ) : null}
         <RailButton
           label={messages.label ? `${t("nav.directMessages")} (${messages.label})` : t("nav.directMessages")}
           href="/app/messages"

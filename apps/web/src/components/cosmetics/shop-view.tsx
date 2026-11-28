@@ -15,7 +15,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { useShell } from "@/hooks/bff/use-shell";
 import { useApplySet, useCatalog, useClaim, useInventory, useMyLoadout, useSetLoadout } from "@/hooks/cosmetics/use-cosmetics";
 import { useMotionBudget } from "@/hooks/use-motion-budget";
-import { useLocale, useT } from "@/i18n/provider";
+import { useFormat, useLocale, useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
 import { pixelScale } from "@/lib/cosmetics/sprite-math";
 import type { Bilingual, CatalogCollection, CatalogItem, Loadout, SlotKey } from "@/lib/cosmetics/types";
@@ -110,6 +110,8 @@ function ItemCard({
             >
               {equipped ? t("cosmetics.wearing") : t("cosmetics.equip")}
             </button>
+          ) : item.acquire.type === "PACK_ONLY" ? (
+            <p className="rounded-md bg-glitch-surface-2 px-2 py-1.5 text-center text-xs text-glitch-muted">{t("cosmetics.packOnly")}</p>
           ) : (
             <button
               type="button"
@@ -150,6 +152,7 @@ function errorText(t: ReturnType<typeof useT>, err: unknown): string {
 export function ShopView() {
   const t = useT();
   const name = useBilingual();
+  const fmt = useFormat();
   const me = useMe();
   const motion = useMotionBudget();
   const catalog = useCatalog();
@@ -167,13 +170,20 @@ export function ShopView() {
   const cols = useMemo(() => {
     const c = catalog.data;
     if (!c) return [];
-    return c.collections.map((col) => ({
-      col,
-      items: c.items.filter((i) => i.collection === col.slug && (slot === "all" || i.slots.includes(slot))),
-      set: c.sets.find((s) => s.collection === col.slug),
-    }));
+    return c.collections.map((col) => {
+      // A collection shows its own items and every item its packs bundle
+      // (Designer Studio packs may use effects that belong to no collection).
+      const inPacks = new Set(c.sets.filter((s) => s.collection === col.slug).flatMap((s) => Object.values(s.slots) as string[]));
+      return {
+        col,
+        items: c.items.filter((i) => (i.collection === col.slug || inPacks.has(i.slug)) && (slot === "all" || i.slots.includes(slot))),
+        set: c.sets.find((s) => s.collection === col.slug),
+      };
+    });
   }, [catalog.data, slot]);
   const featured = cols[0];
+  // Every pack of a collection (designer collections may hold several, some priced).
+  const packs = (collection: string) => catalog.data?.sets.filter((x) => x.collection === collection) ?? [];
 
   const doClaim = (body: { items?: string[]; set?: string }, label: string) =>
     claim.mutate(body, {
@@ -310,7 +320,7 @@ export function ShopView() {
               ))}
             </div>
 
-            {cols.map(({ col, items, set }) =>
+            {cols.map(({ col, items }) =>
               items.length === 0 ? null : (
                 <section key={col.slug} aria-labelledby={`col-${col.slug}`} className="space-y-4">
                   <div className="flex flex-wrap items-end justify-between gap-3">
@@ -327,17 +337,33 @@ export function ShopView() {
                         <p className="text-sm text-glitch-muted">{name(col.description)}</p>
                       </div>
                     </div>
-                    {set ? (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void wearSet(set.slug, name(col.name), Object.values(set.slots).some((s) => !owned.has(s!)))}
-                        className={cn(buttonVariants({ size: "sm", variant: "outline" }), "gap-1.5")}
-                      >
-                        <Sparkles className="size-3.5" aria-hidden />
-                        {Object.values(set.slots).every((s) => owned.has(s!)) ? t("cosmetics.applySet") : t("cosmetics.claimSet")}
-                      </button>
-                    ) : null}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {packs(col.slug).map((set) => {
+                        const fullyOwned = Object.values(set.slots).every((s) => owned.has(s!));
+                        const priced = set.acquire?.type === "PRICE" && set.price && !fullyOwned;
+                        return priced ? (
+                          <span key={set.slug} className="inline-flex items-center gap-2 rounded-lg bg-glitch-surface px-3 py-1.5 text-sm ring-1 ring-glitch-border">
+                            <span className="font-medium text-glitch-text">{name(set.name)}</span>
+                            <span className="font-semibold text-glitch-accent">{fmt.money(set.price!.amount_minor, set.price!.currency)}</span>
+                            <span className="rounded bg-glitch-surface-2 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-glitch-muted uppercase">
+                              {t("cosmetics.comingSoon")}
+                            </span>
+                          </span>
+                        ) : (
+                          <button
+                            key={set.slug}
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void wearSet(set.slug, name(set.name), !fullyOwned)}
+                            className={cn(buttonVariants({ size: "sm", variant: "outline" }), "gap-1.5")}
+                          >
+                            <Sparkles className="size-3.5" aria-hidden />
+                            {set.origin === "DESIGNER" ? `${name(set.name)} · ` : ""}
+                            {fullyOwned ? t("cosmetics.applySet") : t("cosmetics.claimSet")}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                   <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
                     {items.map((it) => (

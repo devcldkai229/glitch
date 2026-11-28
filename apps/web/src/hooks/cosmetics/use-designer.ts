@@ -1,0 +1,203 @@
+"use client";
+
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { cosmeticsKeys } from "@/hooks/cosmetics/use-cosmetics";
+import { BffError, bffFetch } from "@/lib/bff/client";
+import type { ImportMeta } from "@/lib/cosmetics/import-parse";
+import type { Bilingual, Price, RenderSpec, SlotKey } from "@/lib/cosmetics/types";
+
+/** Designer Studio data (GL-ADR-035). The server checks the designer role on every call. */
+
+const GW = "/api/gw/cosmetics/v1/designer";
+
+export type DesignStatus = "DRAFT" | "PUBLISHED" | "RETIRED" | "REVOKED";
+
+export type LibraryAsset = {
+  id: string;
+  key: string;
+  name: string;
+  family: string;
+  width: number;
+  height: number;
+  frame_w: number;
+  frame_h: number;
+  frame_count: number;
+  loop: boolean;
+  bytes: number;
+  license: string;
+  attribution: string;
+  source_path: string;
+  created_at: string;
+  created?: boolean;
+};
+
+export type DesignerItem = {
+  slug: string;
+  kind: string;
+  slots: SlotKey[];
+  collection: string;
+  rarity: "COMMON" | "RARE" | "EPIC" | "LEGENDARY";
+  name: Bilingual;
+  status: DesignStatus;
+  revision: number;
+  render: RenderSpec;
+  version: number;
+  updated_at: string;
+};
+
+export type DesignerCollection = {
+  slug: string;
+  theme: string;
+  colors: string[];
+  status: DesignStatus;
+  version: number;
+  name: Bilingual;
+  description: Bilingual;
+};
+
+export type DesignerPack = {
+  slug: string;
+  collection: string;
+  slots: Partial<Record<SlotKey, string>>;
+  status: DesignStatus;
+  version: number;
+  name: Bilingual;
+  description: Bilingual;
+  price: Price | null;
+};
+
+export type Workspace = { collections: DesignerCollection[]; items: DesignerItem[]; sets: DesignerPack[] };
+
+export const designerKeys = {
+  me: ["designer", "me"] as const,
+  workspace: ["designer", "workspace"] as const,
+  assets: (q: string, family: string) => ["designer", "assets", q, family] as const,
+};
+
+/** Whether the signed-in user holds the designer role (drives the nav entry only). */
+export function useDesignerMe() {
+  return useQuery({
+    queryKey: designerKeys.me,
+    queryFn: ({ signal }) => bffFetch<{ designer: boolean }>(`${GW}/me`, { signal }),
+    staleTime: 5 * 60_000,
+    retry: false,
+    select: (d) => d.designer,
+  });
+}
+
+export function useWorkspace(enabled = true) {
+  return useQuery({
+    queryKey: designerKeys.workspace,
+    queryFn: ({ signal }) => bffFetch<Workspace>(`${GW}/workspace`, { signal }),
+    staleTime: 15_000,
+    enabled,
+  });
+}
+
+export function useLibrary(q: string, family: string, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: designerKeys.assets(q, family),
+    initialPageParam: "",
+    queryFn: ({ pageParam, signal }) => {
+      const p = new URLSearchParams({ limit: "60" });
+      if (q) p.set("q", q);
+      if (family) p.set("family", family);
+      if (pageParam) p.set("cursor", pageParam);
+      return bffFetch<{ items: LibraryAsset[]; next: string | null }>(`${GW}/assets?${p}`, { signal });
+    },
+    getNextPageParam: (last) => last.next ?? undefined,
+    staleTime: 30_000,
+    enabled,
+  });
+}
+
+/** Upload one sheet (multipart through the binary BFF route). */
+export async function uploadAsset(png: Blob, meta: ImportMeta, signal?: AbortSignal): Promise<LibraryAsset> {
+  const form = new FormData();
+  form.set("meta", JSON.stringify(meta));
+  form.set("png", png, "sheet.png");
+  const res = await fetch("/api/cosmetics/designer/assets", { method: "POST", body: form, signal, credentials: "same-origin" });
+  const body = (await res.json().catch(() => ({}))) as LibraryAsset & { error?: string; message?: string };
+  if (!res.ok) throw new BffError(res.status, body.error ?? "upload_failed", body.message ?? "Upload failed");
+  return body;
+}
+
+function useSave<TIn, TOut>(fn: (input: TIn) => Promise<TOut>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: designerKeys.workspace });
+      void qc.invalidateQueries({ queryKey: cosmeticsKeys.catalog });
+    },
+  });
+}
+
+export type ItemDraft = {
+  slug?: string;
+  slot: SlotKey;
+  collection: string;
+  rarity: DesignerItem["rarity"];
+  name: Bilingual;
+  render: RenderSpec;
+  expected_version: number;
+};
+
+export function useSaveItem() {
+  return useSave(({ slug, ...body }: ItemDraft) =>
+    bffFetch<DesignerItem>(slug ? `${GW}/items/${encodeURIComponent(slug)}` : `${GW}/items`, { method: slug ? "PUT" : "POST", body }),
+  );
+}
+
+export type CollectionDraft = {
+  slug?: string;
+  theme: string;
+  name: Bilingual;
+  description: Bilingual;
+  colors: string[];
+  expected_version: number;
+};
+
+export function useSaveCollection() {
+  return useSave(({ slug, ...body }: CollectionDraft) =>
+    bffFetch<DesignerCollection>(slug ? `${GW}/collections/${encodeURIComponent(slug)}` : `${GW}/collections`, {
+      method: slug ? "PUT" : "POST",
+      body,
+    }),
+  );
+}
+
+export type PackDraft = {
+  slug?: string;
+  collection: string;
+  name: Bilingual;
+  description: Bilingual;
+  slots: Partial<Record<SlotKey, string>>;
+  price: Price | null;
+  expected_version: number;
+};
+
+export function useSavePack() {
+  return useSave(({ slug, collection, ...body }: PackDraft) =>
+    bffFetch<DesignerPack>(
+      slug ? `${GW}/sets/${encodeURIComponent(slug)}` : `${GW}/collections/${encodeURIComponent(collection)}/sets`,
+      { method: slug ? "PUT" : "POST", body: { ...body, collection } },
+    ),
+  );
+}
+
+export function usePublish() {
+  return useSave(({ slug, expected_version }: { slug: string; expected_version: number }) =>
+    bffFetch<{ items: number; sets: number }>(`${GW}/collections/${encodeURIComponent(slug)}/publish`, {
+      method: "POST",
+      body: { expected_version },
+    }),
+  );
+}
+
+export function useRetire() {
+  return useSave(({ slug, expected_version }: { slug: string; expected_version: number }) =>
+    bffFetch<null>(`${GW}/collections/${encodeURIComponent(slug)}/retire`, { method: "POST", body: { expected_version } }),
+  );
+}

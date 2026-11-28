@@ -1,0 +1,371 @@
+"use client";
+
+import { useMemo, useRef, useState, type DragEvent } from "react";
+import { FileUp, FolderUp, Loader2, Search, Sparkles, X } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+
+import { AssetTile, Field, Select, prettyKey, useBundledAssets } from "@/components/designer/shared";
+import { buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
+import { uploadAsset, useLibrary } from "@/hooks/cosmetics/use-designer";
+import { useT } from "@/i18n/provider";
+import { BffError } from "@/lib/bff/client";
+import {
+  gridFor,
+  planImport,
+  sheetFromAseprite,
+  sheetFromGlitch,
+  sheetFromPvfx,
+  type Job,
+  type License,
+} from "@/lib/cosmetics/import-parse";
+import type { Sheet } from "@/lib/cosmetics/sprite-math";
+import { cn } from "@/lib/utils";
+
+const MAX_PNG = 4 * 1024 * 1024;
+const CONCURRENCY = 3;
+
+type JobState = { job: Job; state: "queued" | "working" | "created" | "duplicate" | "failed"; error?: string };
+
+function relPath(f: File): string {
+  const p = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
+  return p.replace(/\\/g, "/");
+}
+
+/** Walk a dropped folder (FileSystemEntry API) into files with their relative paths. */
+async function filesFromDrop(e: DragEvent): Promise<Map<string, File>> {
+  const out = new Map<string, File>();
+  const walk = async (entry: FileSystemEntry, prefix: string): Promise<void> => {
+    if (entry.isFile) {
+      const file = await new Promise<File>((res, rej) => (entry as FileSystemFileEntry).file(res, rej));
+      out.set(prefix + entry.name, file);
+      return;
+    }
+    const reader = (entry as FileSystemDirectoryEntry).createReader();
+    for (;;) {
+      const batch = await new Promise<FileSystemEntry[]>((res, rej) => reader.readEntries(res, rej));
+      if (batch.length === 0) break;
+      for (const child of batch) await walk(child, `${prefix}${entry.name}/`);
+    }
+  };
+  const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry()).filter((x): x is FileSystemEntry => Boolean(x));
+  for (const entry of entries) await walk(entry, "");
+  return out;
+}
+
+async function packSequence(files: File[]): Promise<{ png: Blob; sheet: Sheet }> {
+  const bitmaps = await Promise.all(files.map((f) => createImageBitmap(f)));
+  const { width: w, height: h } = bitmaps[0]!;
+  if (bitmaps.some((b) => b.width !== w || b.height !== h)) throw new Error("frames differ in size");
+  const grid = gridFor(bitmaps.length, w, h);
+  if (!grid) throw new Error("too many or too large frames");
+  const canvas = document.createElement("canvas");
+  canvas.width = grid.cols * w;
+  canvas.height = grid.rows * h;
+  const ctx = canvas.getContext("2d")!;
+  bitmaps.forEach((b, i) => ctx.drawImage(b, (i % grid.cols) * w, Math.floor(i / grid.cols) * h));
+  bitmaps.forEach((b) => b.close());
+  const png = await new Promise<Blob>((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error("encode failed"))), "image/png"));
+  return { png, sheet: grid.sheet };
+}
+
+async function buildJob(job: Job, files: Map<string, File>): Promise<{ png: Blob; sheet: Sheet }> {
+  const text = async (p?: string) => (p ? JSON.parse(await files.get(p)!.text()) : null);
+  if (job.kind === "sequence") return packSequence(job.pngs.map((p) => files.get(p)!));
+  const png = files.get(job.pngs[0]!)!;
+  let sheet: Sheet | null = null;
+  if (job.kind === "pvfx") sheet = sheetFromPvfx(await text(job.json));
+  else if (job.kind === "glitch") sheet = sheetFromGlitch(await text(job.json));
+  else if (job.kind === "aseprite") sheet = sheetFromAseprite(await text(job.json));
+  else {
+    const b = await createImageBitmap(png);
+    sheet = { w: b.width, h: b.height, pivot: [Math.floor(b.width / 2), b.height], loop: true, frames: [[0, 0, 100]] };
+    b.close();
+  }
+  if (!sheet) throw new Error("unsupported manifest");
+  return { png, sheet };
+}
+
+/** Import panel: pick or drop a folder, review what was found, upload with a license. */
+function Importer({ onDone }: { onDone: () => void }) {
+  const t = useT();
+  const folderRef = useRef<HTMLInputElement | null>(null);
+  const filesRef = useRef<HTMLInputElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const [files, setFiles] = useState<Map<string, File>>(new Map());
+  const [litOnly, setLitOnly] = useState(true);
+  const [license, setLicense] = useState<License>("CC0");
+  const [attribution, setAttribution] = useState("");
+  const [states, setStates] = useState<JobState[]>([]);
+  const [running, setRunning] = useState(false);
+  const [over, setOver] = useState(false);
+
+  const plan = useMemo(() => planImport([...files.keys()], { preferLitGrid: litOnly }), [files, litOnly]);
+  const done = states.filter((s) => s.state !== "queued" && s.state !== "working").length;
+  const counts = states.reduce<Record<string, number>>((m, s) => ({ ...m, [s.state]: (m[s.state] ?? 0) + 1 }), {});
+
+  const take = (list: FileList | null) => {
+    if (!list) return;
+    const m = new Map<string, File>();
+    for (const f of list) m.set(relPath(f), f);
+    setFiles(m);
+    setStates([]);
+  };
+
+  const run = async () => {
+    const jobs = plan.jobs;
+    const st: JobState[] = jobs.map((job) => ({ job, state: "queued" }));
+    setStates(st);
+    setRunning(true);
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    let next = 0;
+    const update = (i: number, patch: Partial<JobState>) => {
+      st[i] = { ...st[i]!, ...patch };
+      setStates([...st]);
+    };
+    const worker = async () => {
+      while (!ctrl.signal.aborted) {
+        const i = next++;
+        if (i >= jobs.length) return;
+        const job = jobs[i]!;
+        update(i, { state: "working" });
+        try {
+          const { png, sheet } = await buildJob(job, files);
+          if (png.size > MAX_PNG) throw new Error(t("designer.import.tooLarge"));
+          const res = await uploadAsset(
+            png,
+            { name: job.name, family: job.family, source_path: job.dir, license, attribution: attribution.trim(), sheet },
+            ctrl.signal,
+          );
+          update(i, { state: res.created ? "created" : "duplicate" });
+        } catch (e) {
+          if (ctrl.signal.aborted) return;
+          update(i, { state: "failed", error: e instanceof BffError || e instanceof Error ? e.message : String(e) });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+    setRunning(false);
+    onDone();
+  };
+
+  const onDrop = async (e: DragEvent) => {
+    e.preventDefault();
+    setOver(false);
+    const m = await filesFromDrop(e);
+    setFiles(m);
+    setStates([]);
+  };
+
+  const failed = states.filter((s) => s.state === "failed");
+  return (
+    <section
+      aria-label={t("designer.import.title")}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => void onDrop(e)}
+      className={cn("space-y-4 rounded-2xl border-2 border-dashed p-5 transition", over ? "border-glitch-accent bg-glitch-accent/5" : "border-glitch-border")}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="font-display text-lg font-semibold text-glitch-text">{t("designer.import.title")}</h3>
+          <p className="text-sm text-glitch-muted">{t("designer.import.body")}</p>
+        </div>
+        <div className="flex gap-2">
+          <input
+            ref={folderRef}
+            type="file"
+            className="hidden"
+            multiple
+            {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
+            onChange={(e) => take(e.target.files)}
+          />
+          <input ref={filesRef} type="file" className="hidden" multiple accept=".png,.json,image/png,application/json" onChange={(e) => take(e.target.files)} />
+          <button type="button" disabled={running} onClick={() => folderRef.current?.click()} className={cn(buttonVariants({ size: "sm" }), "gap-1.5 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90")}>
+            <FolderUp className="size-4" aria-hidden /> {t("designer.import.folder")}
+          </button>
+          <button type="button" disabled={running} onClick={() => filesRef.current?.click()} className={cn(buttonVariants({ size: "sm", variant: "outline" }), "gap-1.5")}>
+            <FileUp className="size-4" aria-hidden /> {t("designer.import.files")}
+          </button>
+        </div>
+      </div>
+
+      {files.size > 0 ? (
+        <div className="space-y-4">
+          <p className="text-sm text-glitch-text">
+            {t("designer.import.found", { n: plan.jobs.length, files: files.size })}
+            {plan.skipped.length ? <span className="text-glitch-muted"> · {t("designer.import.skipped", { n: plan.skipped.length })}</span> : null}
+          </p>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label={t("designer.import.license")} htmlFor="imp-license" hint={t("designer.import.licenseHint")}>
+              <Select id="imp-license" value={license} disabled={running} onChange={(e) => setLicense(e.target.value as License)}>
+                {(["CC0", "CC-BY", "OWN", "LICENSED"] as const).map((l) => (
+                  <option key={l} value={l}>
+                    {t(`designer.license.${l}`)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label={t("designer.import.attribution")} htmlFor="imp-attr">
+              <Input id="imp-attr" value={attribution} maxLength={200} disabled={running} onChange={(e) => setAttribution(e.target.value)} placeholder={t("designer.import.attributionPh")} />
+            </Field>
+            <label className="flex items-center gap-2 self-end pb-2 text-sm text-glitch-text">
+              <input type="checkbox" checked={litOnly} disabled={running} onChange={(e) => setLitOnly(e.target.checked)} className="size-4 accent-(--glitch-accent)" />
+              {t("designer.import.litOnly")}
+            </label>
+          </div>
+          {states.length > 0 ? (
+            <div className="space-y-2">
+              <Progress value={(done / Math.max(1, states.length)) * 100} />
+              <p className="text-xs text-glitch-muted" aria-live="polite">
+                {t("designer.import.progress", { done, total: states.length, created: counts.created ?? 0, duplicate: counts.duplicate ?? 0, failed: counts.failed ?? 0 })}
+              </p>
+              {failed.length ? (
+                <ul className="max-h-40 space-y-1 overflow-y-auto rounded-lg bg-glitch-danger/5 p-2 text-xs text-glitch-danger">
+                  {failed.slice(0, 50).map((f) => (
+                    <li key={f.job.dir + f.job.name}>
+                      <span className="font-medium">{f.job.dir || f.job.name}</span>: {f.error}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={running || plan.jobs.length === 0 || ((license === "CC-BY" || license === "LICENSED") && !attribution.trim())}
+              onClick={() => void run()}
+              className={cn(buttonVariants(), "gap-1.5 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90")}
+            >
+              {running ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />}
+              {t("designer.import.start", { n: plan.jobs.length })}
+            </button>
+            {running ? (
+              <button type="button" onClick={() => abortRef.current?.abort()} className={cn(buttonVariants({ variant: "outline" }), "gap-1.5")}>
+                <X className="size-4" aria-hidden /> {t("designer.import.cancel")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setFiles(new Map());
+                  setStates([]);
+                }}
+                className={cn(buttonVariants({ variant: "ghost" }))}
+              >
+                {t("designer.import.clear")}
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <p className="text-xs text-glitch-muted">{t("designer.import.formats")}</p>
+      )}
+    </section>
+  );
+}
+
+/** Library: every uploaded sheet (searchable, by family) plus the bundled GLITCH sheets. */
+export function LibraryTab({ onMakeEffect }: { onMakeEffect: (key: string) => void }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const [q, setQ] = useState("");
+  const [family, setFamily] = useState("");
+  const [source, setSource] = useState<"uploads" | "bundled">("uploads");
+  const lib = useLibrary(q.trim(), family);
+  const bundled = useBundledAssets();
+  const uploads = useMemo(() => lib.data?.pages.flatMap((p) => p.items) ?? [], [lib.data]);
+  const families = useMemo(() => [...new Set(uploads.map((a) => a.family))].sort(), [uploads]);
+
+  return (
+    <div className="space-y-6">
+      <Importer onDone={() => void qc.invalidateQueries({ queryKey: ["designer", "assets"] })} />
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="radiogroup" aria-label={t("designer.picker.source")} className="flex gap-1 rounded-lg bg-glitch-surface p-1 ring-1 ring-glitch-border">
+          {(["uploads", "bundled"] as const).map((s) => (
+            <button
+              key={s}
+              type="button"
+              role="radio"
+              aria-checked={source === s}
+              onClick={() => setSource(s)}
+              className={cn("rounded-md px-3 py-1 text-xs font-medium", source === s ? "bg-glitch-accent text-glitch-bg" : "text-glitch-muted hover:text-glitch-text")}
+            >
+              {t(`designer.picker.${s}`)}
+              {s === "bundled" ? ` (${bundled.length})` : ""}
+            </button>
+          ))}
+        </div>
+        <div className="relative min-w-48 flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-glitch-muted" aria-hidden />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("designer.library.search")} className="pl-8" aria-label={t("designer.library.search")} />
+        </div>
+        {source === "uploads" ? (
+          <Select value={family} onChange={(e) => setFamily(e.target.value)} className="w-48" aria-label={t("designer.library.family")}>
+            <option value="">{t("designer.library.allFamilies")}</option>
+            {families.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </Select>
+        ) : null}
+      </div>
+
+      {source === "uploads" ? (
+        lib.isError ? (
+          <p className="text-sm text-glitch-danger">{t("designer.errors.generic")}</p>
+        ) : uploads.length === 0 ? (
+          <p className="rounded-2xl bg-glitch-surface p-8 text-center text-sm text-glitch-muted ring-1 ring-glitch-border">
+            {lib.isLoading ? t("designer.loading") : t("designer.library.empty")}
+          </p>
+        ) : (
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-8">
+            {uploads.map((a) => (
+              <li key={a.id} className="group relative">
+                <AssetTile assetKey={a.key} label={a.name} sub={`${a.family} · ${a.frame_count}f · ${a.frame_w}×${a.frame_h}`} />
+                <button
+                  type="button"
+                  onClick={() => onMakeEffect(a.key)}
+                  className="absolute top-3 right-3 rounded-md bg-glitch-bg/80 px-2 py-1 text-[10px] font-semibold text-glitch-text opacity-0 ring-1 ring-glitch-border transition group-hover:opacity-100 focus-visible:opacity-100"
+                >
+                  {t("designer.library.makeEffect")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : (
+        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-8">
+          {bundled
+            .filter((k) => !q.trim() || k.includes(q.trim().toLowerCase()))
+            .map((k) => (
+              <li key={k} className="group relative">
+                <AssetTile assetKey={k} label={prettyKey(k)} sub="CC0 · PVFX" />
+                <button
+                  type="button"
+                  onClick={() => onMakeEffect(k)}
+                  className="absolute top-3 right-3 rounded-md bg-glitch-bg/80 px-2 py-1 text-[10px] font-semibold text-glitch-text opacity-0 ring-1 ring-glitch-border transition group-hover:opacity-100 focus-visible:opacity-100"
+                >
+                  {t("designer.library.makeEffect")}
+                </button>
+              </li>
+            ))}
+        </ul>
+      )}
+      {source === "uploads" && lib.hasNextPage ? (
+        <div className="text-center">
+          <button type="button" disabled={lib.isFetchingNextPage} onClick={() => void lib.fetchNextPage()} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
+            {t("designer.library.more")}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}

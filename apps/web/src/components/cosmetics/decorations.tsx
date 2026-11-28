@@ -4,7 +4,7 @@ import { useState, type CSSProperties, type ReactNode } from "react";
 
 import { Sprite, useSheet, type SpriteMode } from "@/components/cosmetics/sprite";
 import { useLoadout } from "@/hooks/cosmetics/use-cosmetics";
-import { pixelScale } from "@/lib/cosmetics/sprite-math";
+import { anchorTranslate, pixelScale, placement } from "@/lib/cosmetics/sprite-math";
 import type { Equipped, Loadout, RenderSpec } from "@/lib/cosmetics/types";
 import { cn } from "@/lib/utils";
 
@@ -15,10 +15,12 @@ function Centered({ spec, target, mode, z, lift = 0 }: { spec: RenderSpec; targe
   const sheet = useSheet(spec.asset);
   if (!sheet) return null;
   const scale = pixelScale(sheet, target * (spec.scale ?? 1));
+  // Designer placement (GL-ADR-035): anchor + offset as a fraction of the avatar box.
+  const at = placement(spec.anchor, spec.offset);
   return (
     <span
-      className="pointer-events-none absolute top-1/2 left-1/2"
-      style={{ zIndex: z, transform: `translate(-50%, calc(-50% - ${lift}px))` }}
+      className="pointer-events-none absolute"
+      style={{ zIndex: z, left: `${at.left}%`, top: `${at.top}%`, transform: `${anchorTranslate(spec.anchor)} translateY(-${lift}px)` }}
       aria-hidden
     >
       <Sprite asset={spec.asset} mode={mode} scale={scale} opacity={spec.opacity} />
@@ -154,11 +156,18 @@ export function ProfileDecor({
             {tile ? (
               <Sprite asset={effect.render.asset} tile scale={2} opacity={0.8} />
             ) : (
-              <span className="absolute bottom-0 left-1/2 -translate-x-1/2">
+              <span
+                className="absolute"
+                style={(() => {
+                  const anchor = effect.render.anchor ?? "bottom";
+                  const at = placement(anchor, effect.render.offset);
+                  return { left: `${at.left}%`, top: `${at.top}%`, transform: anchorTranslate(anchor) };
+                })()}
+              >
                 <Sprite
                   asset={effect.render.asset}
                   mode={effectSheet.loop ? "loop" : "once"}
-                  scale={pixelScale(effectSheet, 220)}
+                  scale={pixelScale(effectSheet, 220 * (effect.render.scale ?? 1))}
                   opacity={0.85}
                   onDone={effectSheet.loop ? undefined : () => setEffectDone(true)}
                 />
