@@ -1,0 +1,74 @@
+// Package config loads cosmetics settings from the environment and fails
+// fast on anything missing (no secrets have defaults).
+package config
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+// DefaultPort is the cosmetics local port (tools/services.ps1).
+const DefaultPort = "8091"
+
+// Config is the process configuration.
+type Config struct {
+	Port        string
+	DatabaseURL string
+	RedisURL    string
+
+	Issuer       string
+	ClientID     string
+	JWKSURL      string
+	JWKSCacheTTL time.Duration
+
+	IdentityBaseURL      string
+	IdentityInternalKey  string
+	CommunityBaseURL     string
+	CommunityInternalKey string
+	MessagingBaseURL     string
+	MessagingInternalKey string
+
+	// SyncCatalog upserts the embedded launch catalog at start-up (default on).
+	SyncCatalog bool
+}
+
+func env(k string) string { return strings.TrimSpace(os.Getenv(k)) }
+
+// Load reads and validates the environment.
+func Load() (Config, error) {
+	c := Config{
+		Port: env("PORT"), DatabaseURL: env("DATABASE_URL"), RedisURL: env("REDIS_URL"),
+		Issuer: env("COGNITO_ISSUER"), ClientID: env("COGNITO_CLIENT_ID"), JWKSURL: env("JWKS_URL"),
+		JWKSCacheTTL:    time.Hour,
+		IdentityBaseURL: env("IDENTITY_INTERNAL_URL"), IdentityInternalKey: env("IDENTITY_INTERNAL_API_KEY"),
+		CommunityBaseURL: env("COMMUNITY_INTERNAL_URL"), CommunityInternalKey: env("COMMUNITY_INTERNAL_API_KEY"),
+		MessagingBaseURL: env("MESSAGING_INTERNAL_URL"), MessagingInternalKey: env("MESSAGING_INTERNAL_API_KEY"),
+		SyncCatalog: env("COSMETICS_SYNC_CATALOG") != "0",
+	}
+	if c.Port == "" {
+		c.Port = DefaultPort
+	}
+	if c.JWKSURL == "" && c.Issuer != "" {
+		c.JWKSURL = strings.TrimRight(c.Issuer, "/") + "/.well-known/jwks.json"
+	}
+	var missing []string
+	for k, v := range map[string]string{
+		"DATABASE_URL": c.DatabaseURL, "COGNITO_ISSUER": c.Issuer, "COGNITO_CLIENT_ID": c.ClientID,
+		"IDENTITY_INTERNAL_URL": c.IdentityBaseURL, "IDENTITY_INTERNAL_API_KEY": c.IdentityInternalKey,
+		"COMMUNITY_INTERNAL_URL": c.CommunityBaseURL, "COMMUNITY_INTERNAL_API_KEY": c.CommunityInternalKey,
+		"MESSAGING_INTERNAL_URL": c.MessagingBaseURL, "MESSAGING_INTERNAL_API_KEY": c.MessagingInternalKey,
+	} {
+		if v == "" || strings.Contains(v, "<") {
+			missing = append(missing, k)
+		}
+	}
+	if len(missing) > 0 {
+		return Config{}, fmt.Errorf("config: missing or placeholder: %s", strings.Join(missing, ", "))
+	}
+	if !strings.HasPrefix(c.Issuer, "https://") {
+		return Config{}, fmt.Errorf("config: COGNITO_ISSUER must be https")
+	}
+	return c, nil
+}

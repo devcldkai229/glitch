@@ -13,6 +13,7 @@ CREATE SCHEMA IF NOT EXISTS notification;
 CREATE SCHEMA IF NOT EXISTS realtime;
 CREATE SCHEMA IF NOT EXISTS search;
 CREATE SCHEMA IF NOT EXISTS media;
+CREATE SCHEMA IF NOT EXISTS cosmetics;
 
 -- Migration owners (DDL) and runtime app roles (DML) per context
 DO $$
@@ -82,11 +83,19 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'media_app') THEN
     EXECUTE format('CREATE ROLE media_app LOGIN PASSWORD %L', local_pw);
   END IF;
+
+  -- cosmetics (profile decorations, GL-ADR-034)
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cosmetics_migrate') THEN
+    EXECUTE format('CREATE ROLE cosmetics_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cosmetics_app') THEN
+    EXECUTE format('CREATE ROLE cosmetics_app LOGIN PASSWORD %L', local_pw);
+  END IF;
 END
 $$;
 
 -- migrate CLIs may run CREATE SCHEMA IF NOT EXISTS (needs DB CREATE)
-GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate, media_migrate;
+GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate, media_migrate, cosmetics_migrate;
 
 -- Ownership + grants: migrate owns schema; app has DML only after migrations
 GRANT USAGE, CREATE ON SCHEMA identity TO identity_migrate;
@@ -119,6 +128,9 @@ ALTER SCHEMA search OWNER TO search_migrate;
 GRANT USAGE, CREATE ON SCHEMA media TO media_migrate;
 GRANT USAGE ON SCHEMA media TO media_app;
 ALTER SCHEMA media OWNER TO media_migrate;
+GRANT USAGE, CREATE ON SCHEMA cosmetics TO cosmetics_migrate;
+GRANT USAGE ON SCHEMA cosmetics TO cosmetics_app;
+ALTER SCHEMA cosmetics OWNER TO cosmetics_migrate;
 
 -- Default privileges so future tables created by migrate are usable by app
 ALTER DEFAULT PRIVILEGES FOR ROLE identity_migrate IN SCHEMA identity
@@ -159,3 +171,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE media_migrate IN SCHEMA media
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO media_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE media_migrate IN SCHEMA media
   GRANT USAGE, SELECT ON SEQUENCES TO media_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE cosmetics_migrate IN SCHEMA cosmetics
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO cosmetics_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE cosmetics_migrate IN SCHEMA cosmetics
+  GRANT USAGE, SELECT ON SEQUENCES TO cosmetics_app;

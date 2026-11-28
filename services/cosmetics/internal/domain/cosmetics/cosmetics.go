@@ -1,0 +1,184 @@
+// Package cosmetics holds the pure rules of profile cosmetics (GL-ADR-034):
+// item kinds, equip slots, render-spec validation and loadout changes. No
+// I/O, no SQL, no HTTP.
+package cosmetics
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+)
+
+// Kinds of cosmetic items.
+const (
+	KindAvatarDecoration  = "AVATAR_DECORATION"
+	KindNameplate         = "NAMEPLATE"
+	KindProfileEffect     = "PROFILE_EFFECT"
+	KindProfileFrame      = "PROFILE_FRAME"
+	KindCommunityEntrance = "COMMUNITY_ENTRANCE"
+	KindFirstMessage      = "FIRST_MESSAGE_EFFECT"
+)
+
+// Equip slots. Each slot holds at most one item.
+const (
+	SlotAvatarFrame   = "avatar.frame"
+	SlotAvatarAura    = "avatar.aura"
+	SlotNameplate     = "nameplate.base"
+	SlotProfileEffect = "profile.effect"
+	SlotProfileFrame  = "profile.frame"
+	SlotEntrance      = "community.entrance"
+	SlotFirstMessage  = "message.first"
+)
+
+// SlotKind maps every slot to the only item kind it accepts.
+var SlotKind = map[string]string{
+	SlotAvatarFrame:   KindAvatarDecoration,
+	SlotAvatarAura:    KindAvatarDecoration,
+	SlotNameplate:     KindNameplate,
+	SlotProfileEffect: KindProfileEffect,
+	SlotProfileFrame:  KindProfileFrame,
+	SlotEntrance:      KindCommunityEntrance,
+	SlotFirstMessage:  KindFirstMessage,
+}
+
+// Slots lists the slot keys in display order.
+func Slots() []string {
+	return []string{SlotAvatarFrame, SlotAvatarAura, SlotNameplate, SlotProfileFrame, SlotProfileEffect, SlotEntrance, SlotFirstMessage}
+}
+
+// Rarities, lowest first.
+var Rarities = []string{"COMMON", "RARE", "EPIC", "LEGENDARY"}
+
+// RenderSchemaVersion is the render-spec version this service writes.
+const RenderSchemaVersion = 1
+
+var (
+	assetKey = regexp.MustCompile(`^pvfx/[a-z]+/[a-z0-9-]+(@[a-z]+)?$`)
+	hexColor = regexp.MustCompile(`^#[0-9a-f]{6}$`)
+)
+
+// RenderSpec is what a client needs to draw an item. Only whitelisted data:
+// an asset key (resolved by the client to a bundled sprite sheet), up to two
+// theme colours and bounded numbers. Never URLs, CSS, scripts or shaders.
+type RenderSpec struct {
+	Asset   string   `json:"asset"`
+	Colors  []string `json:"colors,omitempty"`
+	Scale   float64  `json:"scale,omitempty"`
+	Opacity float64  `json:"opacity,omitempty"`
+}
+
+// ErrInvalidSpec: a render spec outside the whitelist.
+var ErrInvalidSpec = errors.New("cosmetics: invalid render spec")
+
+// Validate checks a render spec against the whitelist.
+func (s RenderSpec) Validate() error {
+	if !assetKey.MatchString(s.Asset) {
+		return fmt.Errorf("%w: asset %q", ErrInvalidSpec, s.Asset)
+	}
+	if len(s.Colors) > 2 {
+		return fmt.Errorf("%w: at most 2 colors", ErrInvalidSpec)
+	}
+	for _, c := range s.Colors {
+		if !hexColor.MatchString(c) {
+			return fmt.Errorf("%w: color %q", ErrInvalidSpec, c)
+		}
+	}
+	if s.Scale < 0 || s.Scale > 4 {
+		return fmt.Errorf("%w: scale", ErrInvalidSpec)
+	}
+	if s.Opacity < 0 || s.Opacity > 1 {
+		return fmt.Errorf("%w: opacity", ErrInvalidSpec)
+	}
+	return nil
+}
+
+// Item is the part of a catalog item the equip rules need.
+type Item struct {
+	Slug   string
+	Kind   string
+	Slots  []string
+	Status string // PUBLISHED | RETIRED | REVOKED
+}
+
+// Fits reports whether item may go in slot.
+func (it Item) Fits(slot string) bool {
+	if SlotKind[slot] != it.Kind || it.Status == "REVOKED" {
+		return false
+	}
+	for _, s := range it.Slots {
+		if s == slot {
+			return true
+		}
+	}
+	return false
+}
+
+// Change is one requested slot change: Item empty means clear the slot.
+type Change struct {
+	Slot string
+	Item string
+}
+
+// Errors returned by Plan.
+var (
+	ErrUnknownSlot  = errors.New("cosmetics: unknown slot")
+	ErrUnknownItem  = errors.New("cosmetics: unknown item")
+	ErrIncompatible = errors.New("cosmetics: item does not fit this slot")
+	ErrNotOwned     = errors.New("cosmetics: item not owned")
+	ErrTooMany      = errors.New("cosmetics: too many changes")
+)
+
+// PlanError names the slot that failed.
+type PlanError struct {
+	Slot string
+	Item string
+	Err  error
+}
+
+func (e *PlanError) Error() string { return fmt.Sprintf("%s (%s=%s)", e.Err, e.Slot, e.Item) }
+func (e *PlanError) Unwrap() error { return e.Err }
+
+// Plan validates every change against the catalog and the owner's
+// inventory, all-or-nothing: the first failing slot rejects the whole set.
+// Changes are returned sorted by slot so callers write in a stable order.
+func Plan(changes []Change, items map[string]Item, owned map[string]bool) ([]Change, error) {
+	if len(changes) > len(SlotKind) {
+		return nil, ErrTooMany
+	}
+	seen := make(map[string]bool, len(changes))
+	out := make([]Change, 0, len(changes))
+	for _, c := range changes {
+		if _, ok := SlotKind[c.Slot]; !ok || seen[c.Slot] {
+			return nil, &PlanError{Slot: c.Slot, Item: c.Item, Err: ErrUnknownSlot}
+		}
+		seen[c.Slot] = true
+		if c.Item != "" {
+			it, ok := items[c.Item]
+			if !ok {
+				return nil, &PlanError{Slot: c.Slot, Item: c.Item, Err: ErrUnknownItem}
+			}
+			if !it.Fits(c.Slot) {
+				return nil, &PlanError{Slot: c.Slot, Item: c.Item, Err: ErrIncompatible}
+			}
+			if !owned[c.Item] {
+				return nil, &PlanError{Slot: c.Slot, Item: c.Item, Err: ErrNotOwned}
+			}
+		}
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Slot < out[j].Slot })
+	return out, nil
+}
+
+// Missing returns the set items the user does not own, sorted.
+func Missing(setItems []string, owned map[string]bool) []string {
+	var out []string
+	for _, s := range setItems {
+		if !owned[s] {
+			out = append(out, s)
+		}
+	}
+	sort.Strings(out)
+	return out
+}

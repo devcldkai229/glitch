@@ -106,7 +106,7 @@ if (-not $dbPw) { throw "Identity DATABASE_URL must carry the local Postgres rol
 $dbPwEnc = [System.Uri]::EscapeDataString($dbPw)
 
 $existing = @{}
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics")) {
   $existing[$n] = Read-DotEnv (Join-Path (& $svcDir $n) ".env")
 }
 $all = @($idEnv) + @($existing.Values)
@@ -181,7 +181,7 @@ Set-DotEnv $identityEnvPath $idVals "identity"
 
 Set-DotEnv $dockerEnvPath @{ ELASTIC_PASSWORD = $esPw; LIVEKIT_API_SECRET = $keys.LIVEKIT_API_SECRET } "deploy/docker"
 
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics")) {
   $dir = & $svcDir $n
   $envPath = Join-Path $dir ".env"
   if (-not (Test-Path -LiteralPath $envPath)) {
@@ -245,6 +245,12 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["LIVEKIT_API_URL"] = "http://127.0.0.1:7880"; $v["LIVEKIT_PUBLIC_URL"] = "ws://rtc.localhost"
       $v["LIVEKIT_API_KEY"] = "glitch-local"; $v["LIVEKIT_API_SECRET"] = $keys.LIVEKIT_API_SECRET
     }
+    "cosmetics" {
+      # Cosmetics (GL-ADR-034): Community + Messaging internal reads for the effect triggers.
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_GRPC_ADDR", "COMMUNITY_GRPC_ADDR")) { $v.Remove($k) }
+      $v["PORT"] = "8091"; $v["HTTP_BIND"] = "127.0.0.1"
+      $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"; $v["MESSAGING_INTERNAL_API_KEY"] = $keys.MESSAGING_INTERNAL_API_KEY
+    }
     "realtime" {
       $v["WS_PUBLIC_URL"] = "ws://127.0.0.1:8084/ws"; $v["WS_ALLOWED_ORIGINS"] = "localhost:3000"
       foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP")) { $v.Remove($k) }
@@ -263,6 +269,7 @@ Set-DotEnv $webEnv @{
   MESSAGING_INTERNAL_URL = "http://127.0.0.1:8083"; REALTIME_INTERNAL_URL = "http://127.0.0.1:8084"
   NOTIFICATION_INTERNAL_URL = "http://127.0.0.1:8085"; SUBSCRIPTION_INTERNAL_URL = "http://127.0.0.1:8086"
   SEARCH_INTERNAL_URL = "http://127.0.0.1:8090"; MEDIA_INTERNAL_URL = "http://127.0.0.1:8087"
+  COSMETICS_INTERNAL_URL = "http://127.0.0.1:8091"
   NEXT_PUBLIC_REALTIME_WS_URL = "ws://127.0.0.1:8084/ws"
   IDENTITY_INTERNAL_KEY = $keys.IDENTITY_INTERNAL_API_KEY
   NEXT_PUBLIC_COMMUNITY_DATA_SOURCE = "live"; NEXT_PUBLIC_MESSAGING_DATA_SOURCE = "live"

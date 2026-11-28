@@ -1,0 +1,102 @@
+// Cosmetics API (GL-ADR-034): profile decorations — catalog, launch-gift
+// claims, inventory, loadouts, decorated sets, the public loadout projection
+// and the entrance / first-message effect triggers.
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+
+	httpapi "github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/outbound/identityclient"
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/outbound/internalapi"
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/outbound/redisx"
+	app "github.com/devcldkai229/glitch/services/cosmetics/internal/application/cosmetics"
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/auth"
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/catalog"
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/config"
+)
+
+func main() {
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatal(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	pcfg, err := pgxpool.ParseConfig(cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("db: %v", err)
+	}
+	pcfg.MaxConnLifetime = 30 * time.Minute
+	pool, err := pgxpool.NewWithConfig(ctx, pcfg)
+	if err != nil {
+		log.Fatalf("db: %v", err)
+	}
+	defer pool.Close()
+	store := &postgres.Store{Pool: pool}
+
+	if cfg.SyncCatalog {
+		cat, err := catalog.Load()
+		if err != nil {
+			log.Fatal(err)
+		}
+		n, err := store.SyncCatalog(ctx, cat)
+		if err != nil {
+			log.Fatalf("catalog sync: %v", err)
+		}
+		log.Printf("cosmetics: catalog synced (%d new revisions)", n)
+	}
+
+	var rdb *redis.Client
+	if cfg.RedisURL != "" {
+		opt, err := redis.ParseURL(cfg.RedisURL)
+		if err != nil {
+			log.Fatalf("redis url: %v", err)
+		}
+		rdb = redis.NewClient(opt)
+		defer func() { _ = rdb.Close() }()
+	} else {
+		log.Printf("cosmetics: REDIS_URL unset, entrance and first-message effects are off")
+	}
+
+	svc := &app.Service{
+		Store: store,
+		Users: &identityclient.Resolver{BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
+			HTTP: &http.Client{Timeout: 4 * time.Second}, TTL: 60 * time.Second},
+		Community: internalapi.NewCommunity(cfg.CommunityBaseURL, cfg.CommunityInternalKey),
+		Messages:  internalapi.NewMessaging(cfg.MessagingBaseURL, cfg.MessagingInternalKey),
+		Effects:   &redisx.Effects{Client: rdb},
+	}
+
+	verifier := &auth.JWKSVerifier{
+		Issuer: cfg.Issuer, ClientID: cfg.ClientID, JWKSURL: cfg.JWKSURL, TTL: cfg.JWKSCacheTTL,
+		MinRefresh: time.Minute, Client: &http.Client{Timeout: 10 * time.Second},
+	}
+	srv := &http.Server{
+		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port,
+		Handler:           httpapi.NewMux(httpapi.Deps{Verifier: verifier, Service: svc}),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		log.Printf("cosmetics listening on %s", srv.Addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("listen: %v", err)
+		}
+	}()
+	<-ctx.Done()
+	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shutdown)
+}

@@ -195,6 +195,18 @@ http:
       service: media
       middlewares: [media-protected]
       priority: 10
+    cosmetics-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/cosmetics/health`)
+      entryPoints: [web]
+      service: cosmetics
+      middlewares: [cosmetics-public]
+      priority: 100
+    cosmetics-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/cosmetics`)
+      entryPoints: [web]
+      service: cosmetics
+      middlewares: [cosmetics-protected]
+      priority: 10
     messaging-api:
       rule: Host(`api.localhost`) && PathPrefix(`/messaging`)
       entryPoints: [web]
@@ -244,6 +256,10 @@ http:
       loadBalancer:
         servers:
           - url: http://host.docker.internal:8087
+    cosmetics:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8091
     livekit:
       loadBalancer:
         servers:

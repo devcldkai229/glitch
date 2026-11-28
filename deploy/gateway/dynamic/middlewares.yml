@@ -91,6 +91,24 @@ http:
           - glitch-rate-limit
           - glitch-auth
           - strip-media
+    strip-cosmetics:
+      stripPrefix:
+        prefixes:
+          - /cosmetics
+    cosmetics-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-cosmetics
+    cosmetics-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-cosmetics
     strip-messaging:
       stripPrefix:
         prefixes:

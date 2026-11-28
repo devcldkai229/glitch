@@ -1,0 +1,1402 @@
+{
+ "schema": 1,
+ "collections": [
+  {
+   "slug": "mystic-forest",
+   "theme": "forest",
+   "sort": 1,
+   "colors": [
+    "#34d399",
+    "#a3e635"
+   ],
+   "name": {
+    "en": "Mystic Forest",
+    "vi": "Rừng huyền bí"
+   },
+   "description": {
+    "en": "Fireflies, pollen and falling leaves for people who live in the green.",
+    "vi": "Đom đóm, phấn hoa và lá rơi cho những tâm hồn xanh."
+   },
+   "items": [
+    {
+     "slug": "heartwood-glow",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Heartwood Glow",
+      "vi": "Ánh lõi gỗ"
+     },
+     "render": {
+      "asset": "pvfx/holy/regen-aura",
+      "colors": [
+       "#34d399",
+       "#a3e635"
+      ]
+     }
+    },
+    {
+     "slug": "firefly-waltz",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.aura",
+     "rarity": "RARE",
+     "name": {
+      "en": "Firefly Waltz",
+      "vi": "Điệu valse đom đóm"
+     },
+     "render": {
+      "asset": "pvfx/ambient/fireflies",
+      "colors": [
+       "#34d399",
+       "#a3e635"
+      ]
+     }
+    },
+    {
+     "slug": "pollen-path",
+     "kind": "NAMEPLATE",
+     "slot": "nameplate.base",
+     "rarity": "COMMON",
+     "name": {
+      "en": "Pollen Path",
+      "vi": "Lối phấn hoa"
+     },
+     "render": {
+      "asset": "pvfx/nature/pollen-drift",
+      "colors": [
+       "#34d399",
+       "#a3e635"
+      ]
+     }
+    },
+    {
+     "slug": "autumn-canopy",
+     "kind": "PROFILE_EFFECT",
+     "slot": "profile.effect",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Autumn Canopy",
+      "vi": "Tán lá mùa thu"
+     },
+     "render": {
+      "asset": "pvfx/ambient/falling-leaves",
+      "colors": [
+       "#34d399",
+       "#a3e635"
+      ]
+     }
+    },
+    {
+     "slug": "lantern-grove",
+     "kind": "PROFILE_FRAME",
+     "slot": "profile.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Lantern Grove",
+      "vi": "Rừng đèn lồng"
+     },
+     "render": {
+      "asset": "pvfx/ambient/lantern-glow",
+      "colors": [
+       "#34d399",
+       "#a3e635"
+      ]
+     }
+    },
+    {
+     "slug": "sprouting-arrival",
+     "kind": "COMMUNITY_ENTRANCE",
+     "slot": "community.entrance",
+     "rarity": "LEGENDARY",
+     "name": {
+      "en": "Sprouting Arrival",
+      "vi": "Mầm non chào sân"
+     },
+     "render": {
+      "asset": "pvfx/nature/sprout-burst",
+      "colors": [
+       "#34d399",
+       "#a3e635"
+      ]
+     }
+    },
+    {
+     "slug": "first-bloom",
+     "kind": "FIRST_MESSAGE_EFFECT",
+     "slot": "message.first",
+     "rarity": "EPIC",
+     "name": {
+      "en": "First Bloom",
+      "vi": "Đoá hoa đầu tiên"
+     },
+     "render": {
+      "asset": "pvfx/nature/bloom-heal",
+      "colors": [
+       "#34d399",
+       "#a3e635"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "slug": "cyber-glitch",
+   "theme": "cyber",
+   "sort": 2,
+   "colors": [
+    "#22d3ee",
+    "#e879f9"
+   ],
+   "name": {
+    "en": "Cyber Glitch",
+    "vi": "Cyber Glitch"
+   },
+   "description": {
+    "en": "Holograms, live wires and a beam-down entrance.",
+    "vi": "Hologram, dây điện sống và màn dịch chuyển xuất hiện."
+   },
+   "items": [
+    {
+     "slug": "hex-barrier",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Hex Barrier",
+      "vi": "Lá chắn lục giác"
+     },
+     "render": {
+      "asset": "pvfx/scifi/energy-shield",
+      "colors": [
+       "#22d3ee",
+       "#e879f9"
+      ]
+     }
+    },
+    {
+     "slug": "holo-projector",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.aura",
+     "rarity": "RARE",
+     "name": {
+      "en": "Holo Projector",
+      "vi": "Máy chiếu ảo"
+     },
+     "render": {
+      "asset": "pvfx/scifi/hologram-glitch",
+      "colors": [
+       "#22d3ee",
+       "#e879f9"
+      ]
+     }
+    },
+    {
+     "slug": "live-wire",
+     "kind": "NAMEPLATE",
+     "slot": "nameplate.base",
+     "rarity": "COMMON",
+     "name": {
+      "en": "Live Wire",
+      "vi": "Dây điện sống"
+     },
+     "render": {
+      "asset": "pvfx/ambient/broken-wire-sparks",
+      "colors": [
+       "#22d3ee",
+       "#e879f9"
+      ]
+     }
+    },
+    {
+     "slug": "scan-line",
+     "kind": "PROFILE_EFFECT",
+     "slot": "profile.effect",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Scan Line",
+      "vi": "Tia quét"
+     },
+     "render": {
+      "asset": "pvfx/scifi/scanner-sweep",
+      "colors": [
+       "#22d3ee",
+       "#e879f9"
+      ]
+     }
+    },
+    {
+     "slug": "neon-portal",
+     "kind": "PROFILE_FRAME",
+     "slot": "profile.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Neon Portal",
+      "vi": "Cổng neon"
+     },
+     "render": {
+      "asset": "pvfx/ambient/portal-idle@spirit",
+      "colors": [
+       "#22d3ee",
+       "#e879f9"
+      ]
+     }
+    },
+    {
+     "slug": "beam-down",
+     "kind": "COMMUNITY_ENTRANCE",
+     "slot": "community.entrance",
+     "rarity": "LEGENDARY",
+     "name": {
+      "en": "Beam Down",
+      "vi": "Dịch chuyển tới"
+     },
+     "render": {
+      "asset": "pvfx/scifi/teleport-beam",
+      "colors": [
+       "#22d3ee",
+       "#e879f9"
+      ]
+     }
+    },
+    {
+     "slug": "emp-hello",
+     "kind": "FIRST_MESSAGE_EFFECT",
+     "slot": "message.first",
+     "rarity": "EPIC",
+     "name": {
+      "en": "EMP Hello",
+      "vi": "Xung EMP chào"
+     },
+     "render": {
+      "asset": "pvfx/scifi/emp-pulse",
+      "colors": [
+       "#22d3ee",
+       "#e879f9"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "slug": "inferno",
+   "theme": "fire",
+   "sort": 3,
+   "colors": [
+    "#f97316",
+    "#facc15"
+   ],
+   "name": {
+    "en": "Inferno",
+    "vi": "Hoả ngục"
+   },
+   "description": {
+    "en": "Embers, lava and a phoenix that announces you.",
+    "vi": "Tàn lửa, dung nham và một con phượng hoàng báo hiệu bạn đến."
+   },
+   "items": [
+    {
+     "slug": "ember-mantle",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Ember Mantle",
+      "vi": "Áo choàng than hồng"
+     },
+     "render": {
+      "asset": "pvfx/status/burning-aura",
+      "colors": [
+       "#f97316",
+       "#facc15"
+      ]
+     }
+    },
+    {
+     "slug": "rising-sparks",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.aura",
+     "rarity": "RARE",
+     "name": {
+      "en": "Rising Sparks",
+      "vi": "Tàn lửa bay"
+     },
+     "render": {
+      "asset": "pvfx/ambient/rising-embers",
+      "colors": [
+       "#f97316",
+       "#facc15"
+      ]
+     }
+    },
+    {
+     "slug": "molten-plate",
+     "kind": "NAMEPLATE",
+     "slot": "nameplate.base",
+     "rarity": "COMMON",
+     "name": {
+      "en": "Molten Plate",
+      "vi": "Bảng dung nham"
+     },
+     "render": {
+      "asset": "pvfx/ambient/lava-bubbles",
+      "colors": [
+       "#f97316",
+       "#facc15"
+      ]
+     }
+    },
+    {
+     "slug": "scorched-earth",
+     "kind": "PROFILE_EFFECT",
+     "slot": "profile.effect",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Scorched Earth",
+      "vi": "Đất cháy"
+     },
+     "render": {
+      "asset": "pvfx/fire/ground-flames",
+      "colors": [
+       "#f97316",
+       "#facc15"
+      ]
+     }
+    },
+    {
+     "slug": "torchlit-hall",
+     "kind": "PROFILE_FRAME",
+     "slot": "profile.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Torchlit Hall",
+      "vi": "Sảnh đuốc"
+     },
+     "render": {
+      "asset": "pvfx/ambient/wall-torch",
+      "colors": [
+       "#f97316",
+       "#facc15"
+      ]
+     }
+    },
+    {
+     "slug": "phoenix-rise",
+     "kind": "COMMUNITY_ENTRANCE",
+     "slot": "community.entrance",
+     "rarity": "LEGENDARY",
+     "name": {
+      "en": "Phoenix Rise",
+      "vi": "Phượng hoàng trỗi dậy"
+     },
+     "render": {
+      "asset": "pvfx/fire/phoenix-burst",
+      "colors": [
+       "#f97316",
+       "#facc15"
+      ]
+     }
+    },
+    {
+     "slug": "fire-starter",
+     "kind": "FIRST_MESSAGE_EFFECT",
+     "slot": "message.first",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Fire Starter",
+      "vi": "Mồi lửa"
+     },
+     "render": {
+      "asset": "pvfx/explosions/fire-nova",
+      "colors": [
+       "#f97316",
+       "#facc15"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "slug": "frozen-realm",
+   "theme": "ice",
+   "sort": 4,
+   "colors": [
+    "#7dd3fc",
+    "#e0f2fe"
+   ],
+   "name": {
+    "en": "Frozen Realm",
+    "vi": "Vương quốc băng giá"
+   },
+   "description": {
+    "en": "Crystal shells, first snow and a frost nova hello.",
+    "vi": "Vỏ pha lê, tuyết đầu mùa và lời chào bằng vụ nổ băng."
+   },
+   "items": [
+    {
+     "slug": "crystal-shell",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Crystal Shell",
+      "vi": "Vỏ pha lê"
+     },
+     "render": {
+      "asset": "pvfx/ice/frost-armor",
+      "colors": [
+       "#7dd3fc",
+       "#e0f2fe"
+      ]
+     }
+    },
+    {
+     "slug": "frostbite",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.aura",
+     "rarity": "RARE",
+     "name": {
+      "en": "Frostbite",
+      "vi": "Giá buốt"
+     },
+     "render": {
+      "asset": "pvfx/status/frozen-chill",
+      "colors": [
+       "#7dd3fc",
+       "#e0f2fe"
+      ]
+     }
+    },
+    {
+     "slug": "first-snow",
+     "kind": "NAMEPLATE",
+     "slot": "nameplate.base",
+     "rarity": "COMMON",
+     "name": {
+      "en": "First Snow",
+      "vi": "Tuyết đầu mùa"
+     },
+     "render": {
+      "asset": "pvfx/ambient/snowfall",
+      "colors": [
+       "#7dd3fc",
+       "#e0f2fe"
+      ]
+     }
+    },
+    {
+     "slug": "whiteout",
+     "kind": "PROFILE_EFFECT",
+     "slot": "profile.effect",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Whiteout",
+      "vi": "Bão tuyết"
+     },
+     "render": {
+      "asset": "pvfx/ice/blizzard",
+      "colors": [
+       "#7dd3fc",
+       "#e0f2fe"
+      ]
+     }
+    },
+    {
+     "slug": "glacier-light",
+     "kind": "PROFILE_FRAME",
+     "slot": "profile.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Glacier Light",
+      "vi": "Ánh băng hà"
+     },
+     "render": {
+      "asset": "pvfx/ambient/crystal-glow",
+      "colors": [
+       "#7dd3fc",
+       "#e0f2fe"
+      ]
+     }
+    },
+    {
+     "slug": "frost-nova",
+     "kind": "COMMUNITY_ENTRANCE",
+     "slot": "community.entrance",
+     "rarity": "LEGENDARY",
+     "name": {
+      "en": "Frost Nova",
+      "vi": "Vụ nổ băng giá"
+     },
+     "render": {
+      "asset": "pvfx/ice/frost-nova",
+      "colors": [
+       "#7dd3fc",
+       "#e0f2fe"
+      ]
+     }
+    },
+    {
+     "slug": "ice-breaker",
+     "kind": "FIRST_MESSAGE_EFFECT",
+     "slot": "message.first",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Ice Breaker",
+      "vi": "Phá băng"
+     },
+     "render": {
+      "asset": "pvfx/ice/ice-shatter",
+      "colors": [
+       "#7dd3fc",
+       "#e0f2fe"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "slug": "celestial",
+   "theme": "holy",
+   "sort": 5,
+   "colors": [
+    "#fde68a",
+    "#f8fafc"
+   ],
+   "name": {
+    "en": "Celestial",
+    "vi": "Thiên giới"
+   },
+   "description": {
+    "en": "A golden halo, vigil candles and light from above.",
+    "vi": "Vầng hào quang vàng, nến canh thức và ánh sáng từ trên cao."
+   },
+   "items": [
+    {
+     "slug": "sacred-orb",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Sacred Orb",
+      "vi": "Quả cầu thánh"
+     },
+     "render": {
+      "asset": "pvfx/holy/shield-bubble",
+      "colors": [
+       "#fde68a",
+       "#f8fafc"
+      ]
+     }
+    },
+    {
+     "slug": "golden-halo",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.aura",
+     "rarity": "RARE",
+     "name": {
+      "en": "Golden Halo",
+      "vi": "Vầng hào quang"
+     },
+     "render": {
+      "asset": "pvfx/holy/halo-crown",
+      "colors": [
+       "#fde68a",
+       "#f8fafc"
+      ]
+     }
+    },
+    {
+     "slug": "sunbeam-dust",
+     "kind": "NAMEPLATE",
+     "slot": "nameplate.base",
+     "rarity": "COMMON",
+     "name": {
+      "en": "Sunbeam Dust",
+      "vi": "Bụi nắng"
+     },
+     "render": {
+      "asset": "pvfx/ambient/dust-motes",
+      "colors": [
+       "#fde68a",
+       "#f8fafc"
+      ]
+     }
+    },
+    {
+     "slug": "sanctum",
+     "kind": "PROFILE_EFFECT",
+     "slot": "profile.effect",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Sanctum",
+      "vi": "Thánh địa"
+     },
+     "render": {
+      "asset": "pvfx/holy/sanctuary",
+      "colors": [
+       "#fde68a",
+       "#f8fafc"
+      ]
+     }
+    },
+    {
+     "slug": "vigil-candles",
+     "kind": "PROFILE_FRAME",
+     "slot": "profile.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Vigil Candles",
+      "vi": "Nến canh thức"
+     },
+     "render": {
+      "asset": "pvfx/ambient/candle-flame",
+      "colors": [
+       "#fde68a",
+       "#f8fafc"
+      ]
+     }
+    },
+    {
+     "slug": "heavens-open",
+     "kind": "COMMUNITY_ENTRANCE",
+     "slot": "community.entrance",
+     "rarity": "LEGENDARY",
+     "name": {
+      "en": "Heavens Open",
+      "vi": "Trời mở"
+     },
+     "render": {
+      "asset": "pvfx/holy/holy-nova",
+      "colors": [
+       "#fde68a",
+       "#f8fafc"
+      ]
+     }
+    },
+    {
+     "slug": "lucky-star",
+     "kind": "FIRST_MESSAGE_EFFECT",
+     "slot": "message.first",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Lucky Star",
+      "vi": "Ngôi sao may mắn"
+     },
+     "render": {
+      "asset": "pvfx/ui/star-burst-pickup",
+      "colors": [
+       "#fde68a",
+       "#f8fafc"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "slug": "arcane-library",
+   "theme": "arcane",
+   "sort": 6,
+   "colors": [
+    "#a78bfa",
+    "#f0abfc"
+   ],
+   "name": {
+    "en": "Arcane Library",
+    "vi": "Thư viện bí thuật"
+   },
+   "description": {
+    "en": "Mana domes, wandering motes and a grand summoning.",
+    "vi": "Vòm ma lực, hạt phép lang thang và một đại triệu hồi."
+   },
+   "items": [
+    {
+     "slug": "mana-dome",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Mana Dome",
+      "vi": "Vòm ma lực"
+     },
+     "render": {
+      "asset": "pvfx/arcane/mana-shield",
+      "colors": [
+       "#a78bfa",
+       "#f0abfc"
+      ]
+     }
+    },
+    {
+     "slug": "wandering-motes",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.aura",
+     "rarity": "RARE",
+     "name": {
+      "en": "Wandering Motes",
+      "vi": "Hạt phép lang thang"
+     },
+     "render": {
+      "asset": "pvfx/ambient/magic-motes",
+      "colors": [
+       "#a78bfa",
+       "#f0abfc"
+      ]
+     }
+    },
+    {
+     "slug": "spellbound-ink",
+     "kind": "NAMEPLATE",
+     "slot": "nameplate.base",
+     "rarity": "COMMON",
+     "name": {
+      "en": "Spellbound Ink",
+      "vi": "Mực bùa chú"
+     },
+     "render": {
+      "asset": "pvfx/ambient/magic-motes@spirit",
+      "colors": [
+       "#a78bfa",
+       "#f0abfc"
+      ]
+     }
+    },
+    {
+     "slug": "starfall-rite",
+     "kind": "PROFILE_EFFECT",
+     "slot": "profile.effect",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Starfall Rite",
+      "vi": "Nghi thức sao rơi"
+     },
+     "render": {
+      "asset": "pvfx/arcane/arcane-rain",
+      "colors": [
+       "#a78bfa",
+       "#f0abfc"
+      ]
+     }
+    },
+    {
+     "slug": "rift-archive",
+     "kind": "PROFILE_FRAME",
+     "slot": "profile.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Rift Archive",
+      "vi": "Kho vết nứt"
+     },
+     "render": {
+      "asset": "pvfx/ambient/portal-idle",
+      "colors": [
+       "#a78bfa",
+       "#f0abfc"
+      ]
+     }
+    },
+    {
+     "slug": "grand-summoning",
+     "kind": "COMMUNITY_ENTRANCE",
+     "slot": "community.entrance",
+     "rarity": "LEGENDARY",
+     "name": {
+      "en": "Grand Summoning",
+      "vi": "Đại triệu hồi"
+     },
+     "render": {
+      "asset": "pvfx/arcane/portal-summon",
+      "colors": [
+       "#a78bfa",
+       "#f0abfc"
+      ]
+     }
+    },
+    {
+     "slug": "arcane-quill",
+     "kind": "FIRST_MESSAGE_EFFECT",
+     "slot": "message.first",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Arcane Quill",
+      "vi": "Bút lông phép thuật"
+     },
+     "render": {
+      "asset": "pvfx/explosions/arcane-burst",
+      "colors": [
+       "#a78bfa",
+       "#f0abfc"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "slug": "stormcaller",
+   "theme": "storm",
+   "sort": 7,
+   "colors": [
+    "#60a5fa",
+    "#facc15"
+   ],
+   "name": {
+    "en": "Stormcaller",
+    "vi": "Kẻ gọi bão"
+   },
+   "description": {
+    "en": "Static rings, monsoon rain and an entrance by lightning.",
+    "vi": "Vòng tĩnh điện, mưa gió mùa và màn xuất hiện bằng tia sét."
+   },
+   "items": [
+    {
+     "slug": "storm-ring",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Storm Ring",
+      "vi": "Vòng bão"
+     },
+     "render": {
+      "asset": "pvfx/lightning/storm-field",
+      "colors": [
+       "#60a5fa",
+       "#facc15"
+      ]
+     }
+    },
+    {
+     "slug": "live-current",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.aura",
+     "rarity": "RARE",
+     "name": {
+      "en": "Live Current",
+      "vi": "Dòng điện sống"
+     },
+     "render": {
+      "asset": "pvfx/status/electrified",
+      "colors": [
+       "#60a5fa",
+       "#facc15"
+      ]
+     }
+    },
+    {
+     "slug": "monsoon",
+     "kind": "NAMEPLATE",
+     "slot": "nameplate.base",
+     "rarity": "COMMON",
+     "name": {
+      "en": "Monsoon",
+      "vi": "Gió mùa"
+     },
+     "render": {
+      "asset": "pvfx/ambient/rain",
+      "colors": [
+       "#60a5fa",
+       "#facc15"
+      ]
+     }
+    },
+    {
+     "slug": "thunderhead",
+     "kind": "PROFILE_EFFECT",
+     "slot": "profile.effect",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Thunderhead",
+      "vi": "Mây giông"
+     },
+     "render": {
+      "asset": "pvfx/lightning/thunder-cloud",
+      "colors": [
+       "#60a5fa",
+       "#facc15"
+      ]
+     }
+    },
+    {
+     "slug": "conduit",
+     "kind": "PROFILE_FRAME",
+     "slot": "profile.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Conduit",
+      "vi": "Ống dẫn điện"
+     },
+     "render": {
+      "asset": "pvfx/ambient/broken-wire-sparks",
+      "colors": [
+       "#60a5fa",
+       "#facc15"
+      ]
+     }
+    },
+    {
+     "slug": "thunderstrike",
+     "kind": "COMMUNITY_ENTRANCE",
+     "slot": "community.entrance",
+     "rarity": "LEGENDARY",
+     "name": {
+      "en": "Thunderstrike",
+      "vi": "Sét đánh"
+     },
+     "render": {
+      "asset": "pvfx/lightning/lightning-strike",
+      "colors": [
+       "#60a5fa",
+       "#facc15"
+      ]
+     }
+    },
+    {
+     "slug": "static-shock",
+     "kind": "FIRST_MESSAGE_EFFECT",
+     "slot": "message.first",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Static Shock",
+      "vi": "Sốc tĩnh điện"
+     },
+     "render": {
+      "asset": "pvfx/lightning/static-burst",
+      "colors": [
+       "#60a5fa",
+       "#facc15"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "slug": "cozy-friends",
+   "theme": "cozy",
+   "sort": 8,
+   "colors": [
+    "#f9a8d4",
+    "#fde68a"
+   ],
+   "name": {
+    "en": "Cozy Friends",
+    "vi": "Bạn thân ấm áp"
+   },
+   "description": {
+    "en": "Bubbles, orbiting hearts and fireworks for your crew.",
+    "vi": "Bong bóng, trái tim xoay vòng và pháo hoa cho hội bạn."
+   },
+   "items": [
+    {
+     "slug": "bubble-hug",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Bubble Hug",
+      "vi": "Bong bóng ôm"
+     },
+     "render": {
+      "asset": "pvfx/water/bubble-shield",
+      "colors": [
+       "#f9a8d4",
+       "#fde68a"
+      ]
+     }
+    },
+    {
+     "slug": "heart-orbit",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.aura",
+     "rarity": "RARE",
+     "name": {
+      "en": "Heart Orbit",
+      "vi": "Vòng tim"
+     },
+     "render": {
+      "asset": "pvfx/status/charm-hearts",
+      "colors": [
+       "#f9a8d4",
+       "#fde68a"
+      ]
+     }
+    },
+    {
+     "slug": "sunny-ripples",
+     "kind": "NAMEPLATE",
+     "slot": "nameplate.base",
+     "rarity": "COMMON",
+     "name": {
+      "en": "Sunny Ripples",
+      "vi": "Gợn nắng"
+     },
+     "render": {
+      "asset": "pvfx/ambient/water-sparkle",
+      "colors": [
+       "#f9a8d4",
+       "#fde68a"
+      ]
+     }
+    },
+    {
+     "slug": "daydream-clouds",
+     "kind": "PROFILE_EFFECT",
+     "slot": "profile.effect",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Daydream Clouds",
+      "vi": "Mây mơ màng"
+     },
+     "render": {
+      "asset": "pvfx/ambient/cloud-drift",
+      "colors": [
+       "#f9a8d4",
+       "#fde68a"
+      ]
+     }
+    },
+    {
+     "slug": "treasure-trove",
+     "kind": "PROFILE_FRAME",
+     "slot": "profile.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Treasure Trove",
+      "vi": "Rương báu"
+     },
+     "render": {
+      "asset": "pvfx/ui/treasure-glint",
+      "colors": [
+       "#f9a8d4",
+       "#fde68a"
+      ]
+     }
+    },
+    {
+     "slug": "party-popper",
+     "kind": "COMMUNITY_ENTRANCE",
+     "slot": "community.entrance",
+     "rarity": "LEGENDARY",
+     "name": {
+      "en": "Party Popper",
+      "vi": "Pháo hoa chào"
+     },
+     "render": {
+      "asset": "pvfx/explosions/firework-burst",
+      "colors": [
+       "#f9a8d4",
+       "#fde68a"
+      ]
+     }
+    },
+    {
+     "slug": "sweet-hello",
+     "kind": "FIRST_MESSAGE_EFFECT",
+     "slot": "message.first",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Sweet Hello",
+      "vi": "Lời chào ngọt"
+     },
+     "render": {
+      "asset": "pvfx/ui/heart-pickup",
+      "colors": [
+       "#f9a8d4",
+       "#fde68a"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "slug": "void-walker",
+   "theme": "void",
+   "sort": 9,
+   "colors": [
+    "#7c3aed",
+    "#ec4899"
+   ],
+   "name": {
+    "en": "Void Walker",
+    "vi": "Kẻ du hành hư không"
+   },
+   "description": {
+    "en": "Null barriers, creeping mist and a step out of the shadows.",
+    "vi": "Rào hư không, sương bò và bước ra từ bóng tối."
+   },
+   "items": [
+    {
+     "slug": "null-barrier",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Null Barrier",
+      "vi": "Rào hư không"
+     },
+     "render": {
+      "asset": "pvfx/scifi/energy-shield@void",
+      "colors": [
+       "#7c3aed",
+       "#ec4899"
+      ]
+     }
+    },
+    {
+     "slug": "doom-gaze",
+     "kind": "AVATAR_DECORATION",
+     "slot": "avatar.aura",
+     "rarity": "RARE",
+     "name": {
+      "en": "Doom Gaze",
+      "vi": "Ánh nhìn diệt vong"
+     },
+     "render": {
+      "asset": "pvfx/shadow/doom-mark",
+      "colors": [
+       "#7c3aed",
+       "#ec4899"
+      ]
+     }
+    },
+    {
+     "slug": "creeping-mist",
+     "kind": "NAMEPLATE",
+     "slot": "nameplate.base",
+     "rarity": "COMMON",
+     "name": {
+      "en": "Creeping Mist",
+      "vi": "Sương bò"
+     },
+     "render": {
+      "asset": "pvfx/shadow/dark-mist",
+      "colors": [
+       "#7c3aed",
+       "#ec4899"
+      ]
+     }
+    },
+    {
+     "slug": "tear-in-reality",
+     "kind": "PROFILE_EFFECT",
+     "slot": "profile.effect",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Tear in Reality",
+      "vi": "Vết rách thực tại"
+     },
+     "render": {
+      "asset": "pvfx/shadow/void-rift",
+      "colors": [
+       "#7c3aed",
+       "#ec4899"
+      ]
+     }
+    },
+    {
+     "slug": "void-crystal",
+     "kind": "PROFILE_FRAME",
+     "slot": "profile.frame",
+     "rarity": "RARE",
+     "name": {
+      "en": "Void Crystal",
+      "vi": "Pha lê hư không"
+     },
+     "render": {
+      "asset": "pvfx/ambient/crystal-glow@void",
+      "colors": [
+       "#7c3aed",
+       "#ec4899"
+      ]
+     }
+    },
+    {
+     "slug": "shadow-step",
+     "kind": "COMMUNITY_ENTRANCE",
+     "slot": "community.entrance",
+     "rarity": "LEGENDARY",
+     "name": {
+      "en": "Shadow Step",
+      "vi": "Bước bóng tối"
+     },
+     "render": {
+      "asset": "pvfx/shadow/shadow-step",
+      "colors": [
+       "#7c3aed",
+       "#ec4899"
+      ]
+     }
+    },
+    {
+     "slug": "hex-mark",
+     "kind": "FIRST_MESSAGE_EFFECT",
+     "slot": "message.first",
+     "rarity": "EPIC",
+     "name": {
+      "en": "Hex Mark",
+      "vi": "Dấu ấn nguyền"
+     },
+     "render": {
+      "asset": "pvfx/shadow/hex-sigil",
+      "colors": [
+       "#7c3aed",
+       "#ec4899"
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "sets": [
+  {
+   "slug": "mystic-forest-set",
+   "collection": "mystic-forest",
+   "name": {
+    "en": "Mystic Forest",
+    "vi": "Rừng huyền bí"
+   },
+   "slots": {
+    "avatar.frame": "heartwood-glow",
+    "avatar.aura": "firefly-waltz",
+    "nameplate.base": "pollen-path",
+    "profile.effect": "autumn-canopy",
+    "profile.frame": "lantern-grove",
+    "community.entrance": "sprouting-arrival",
+    "message.first": "first-bloom"
+   }
+  },
+  {
+   "slug": "cyber-glitch-set",
+   "collection": "cyber-glitch",
+   "name": {
+    "en": "Cyber Glitch",
+    "vi": "Cyber Glitch"
+   },
+   "slots": {
+    "avatar.frame": "hex-barrier",
+    "avatar.aura": "holo-projector",
+    "nameplate.base": "live-wire",
+    "profile.effect": "scan-line",
+    "profile.frame": "neon-portal",
+    "community.entrance": "beam-down",
+    "message.first": "emp-hello"
+   }
+  },
+  {
+   "slug": "inferno-set",
+   "collection": "inferno",
+   "name": {
+    "en": "Inferno",
+    "vi": "Hoả ngục"
+   },
+   "slots": {
+    "avatar.frame": "ember-mantle",
+    "avatar.aura": "rising-sparks",
+    "nameplate.base": "molten-plate",
+    "profile.effect": "scorched-earth",
+    "profile.frame": "torchlit-hall",
+    "community.entrance": "phoenix-rise",
+    "message.first": "fire-starter"
+   }
+  },
+  {
+   "slug": "frozen-realm-set",
+   "collection": "frozen-realm",
+   "name": {
+    "en": "Frozen Realm",
+    "vi": "Vương quốc băng giá"
+   },
+   "slots": {
+    "avatar.frame": "crystal-shell",
+    "avatar.aura": "frostbite",
+    "nameplate.base": "first-snow",
+    "profile.effect": "whiteout",
+    "profile.frame": "glacier-light",
+    "community.entrance": "frost-nova",
+    "message.first": "ice-breaker"
+   }
+  },
+  {
+   "slug": "celestial-set",
+   "collection": "celestial",
+   "name": {
+    "en": "Celestial",
+    "vi": "Thiên giới"
+   },
+   "slots": {
+    "avatar.frame": "sacred-orb",
+    "avatar.aura": "golden-halo",
+    "nameplate.base": "sunbeam-dust",
+    "profile.effect": "sanctum",
+    "profile.frame": "vigil-candles",
+    "community.entrance": "heavens-open",
+    "message.first": "lucky-star"
+   }
+  },
+  {
+   "slug": "arcane-library-set",
+   "collection": "arcane-library",
+   "name": {
+    "en": "Arcane Library",
+    "vi": "Thư viện bí thuật"
+   },
+   "slots": {
+    "avatar.frame": "mana-dome",
+    "avatar.aura": "wandering-motes",
+    "nameplate.base": "spellbound-ink",
+    "profile.effect": "starfall-rite",
+    "profile.frame": "rift-archive",
+    "community.entrance": "grand-summoning",
+    "message.first": "arcane-quill"
+   }
+  },
+  {
+   "slug": "stormcaller-set",
+   "collection": "stormcaller",
+   "name": {
+    "en": "Stormcaller",
+    "vi": "Kẻ gọi bão"
+   },
+   "slots": {
+    "avatar.frame": "storm-ring",
+    "avatar.aura": "live-current",
+    "nameplate.base": "monsoon",
+    "profile.effect": "thunderhead",
+    "profile.frame": "conduit",
+    "community.entrance": "thunderstrike",
+    "message.first": "static-shock"
+   }
+  },
+  {
+   "slug": "cozy-friends-set",
+   "collection": "cozy-friends",
+   "name": {
+    "en": "Cozy Friends",
+    "vi": "Bạn thân ấm áp"
+   },
+   "slots": {
+    "avatar.frame": "bubble-hug",
+    "avatar.aura": "heart-orbit",
+    "nameplate.base": "sunny-ripples",
+    "profile.effect": "daydream-clouds",
+    "profile.frame": "treasure-trove",
+    "community.entrance": "party-popper",
+    "message.first": "sweet-hello"
+   }
+  },
+  {
+   "slug": "void-walker-set",
+   "collection": "void-walker",
+   "name": {
+    "en": "Void Walker",
+    "vi": "Kẻ du hành hư không"
+   },
+   "slots": {
+    "avatar.frame": "null-barrier",
+    "avatar.aura": "doom-gaze",
+    "nameplate.base": "creeping-mist",
+    "profile.effect": "tear-in-reality",
+    "profile.frame": "void-crystal",
+    "community.entrance": "shadow-step",
+    "message.first": "hex-mark"
+   }
+  }
+ ]
+}
