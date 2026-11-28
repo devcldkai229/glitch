@@ -532,6 +532,20 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
     - Nhận nhiều cặp `<tên>.json` + `<tên>.png` trong một thư mục (Aseprite, hoặc manifest dạng dải/lưới `frames`/`frame_width`/`frame_height`/`frame_duration_ms` như Fantasy Spell Effects). Dải rộng hơn 4096 px được xếp lại thành lưới bằng canvas. Ảnh preview tổng hợp bị bỏ qua.
     - Upload tự thử lại khi gặp 429/503 (theo `Retry-After`).
     - Kiểm chứng: gói Fantasy Spell Effects (CC0, 20 MB zip) nhận đủ 241 hiệu ứng / 15 nhóm trong 0,2 s; import 0 lỗi (gói có 2 file trùng nội dung nên thư viện gộp thành 240 asset). Test unit `zip.test.ts`, `import-parse.test.ts`.
+  - **Trình thiết kế bộ (bổ sung 2026-11-28, tab mặc định):**
+    - Designer kéo hoạt hoạ từ thư viện (asset đã tải lên hoặc có sẵn của GLITCH) thả lên một profile mẫu dựng bằng chính các renderer thật: thẻ hồ sơ, avatar, bảng tên, tin nhắn chat, banner xuất hiện.
+    - Vùng thả tự gắn vào thành phần tương ứng:
+      - avatar → khung avatar (đổi được sang hào quang);
+      - nền thẻ → hiệu ứng hồ sơ; mép thẻ (16 px) → khung hồ sơ;
+      - tên → bảng tên; tin nhắn → tin nhắn đầu tiên; banner → hiệu ứng xuất hiện.
+    - Điểm thả thành `offset` theo đúng cách mỗi bề mặt hiển thị. Chọn lớp rồi kéo trên profile (hoặc dùng thanh trượt điểm neo, lệch, kích thước, độ đậm, màu, hiệu ứng cao cấp) để chỉnh tay.
+    - Bàn phím và màn hình cảm ứng: chọn hoạt hoạ rồi bấm vào vị trí trên profile.
+    - "Lưu gói" lưu cả bộ trong một thao tác: tạo bộ sưu tập (nếu chọn mới), tạo/sửa từng item (item đã phát hành giữ ô; dời sang ô khác thì tạo item mới; item GLITCH dùng nguyên thì tham chiếu), rồi tạo/sửa gói với giá.
+    - Mở lại gói đã có để sửa. Tab "Hiệu ứng lẻ" vẫn giữ cho chỉnh từng item.
+  - **Upload có ngân sách riêng:** `designerUpload` 30 dồn một lúc, 5/s, tách khỏi ngân sách chung của người dùng. Trình duyệt giãn nhịp khoảng 4 upload/s, 2 luồng, tối đa 10 lần thử lại theo `Retry-After`. Import lại 241 sheet: 0 lỗi. "Nhập thư mục" và "Nhập file" bỏ qua ZIP; ZIP chỉ đi qua nút "Nhập file .zip" hoặc kéo thả.
+  - **Kiểm chứng:** E2E trình thiết kế bộ 10/10:
+    - thả vào avatar, nền thẻ, tên, tin nhắn, banner (5 lớp); vị trí thả được lưu; kéo chỉnh tay trên avatar;
+    - lưu thành một gói 5 lớp, giá 499 USD; tạo gói mới thì sân khấu trống; mở lại gói khôi phục 5 lớp.
   - **Phục vụ asset:**
     - Route: `GET /v1/assets/{id}/sheet.json|sheet.png`, qua BFF `/api/cosmetics/assets/{id}/{file}`. Asset key mới `asset/<uuid>` nằm trong whitelist render spec, cùng với `pvfx/...`.
     - Ai được xem: designer; người dùng khác chỉ khi một revision của item PUBLISHED/RETIRED dùng asset đó (index trên `render_spec->>'asset'`). Asset nháp trả 404.

@@ -26,7 +26,7 @@ export async function POST(req: Request) {
   const session = await getServerSession(authOptions);
   const token = session?.accessToken;
   if (!token || !session?.userId) return json(401, "unauthorized", "Sign in required");
-  const retry = await rateLimit(`u:${session.userId}`, BUCKETS.user);
+  const retry = await rateLimit(`upload:${session.userId}`, BUCKETS.designerUpload);
   if (retry !== null) {
     return NextResponse.json({ error: "rate_limited", message: "Too many requests" }, { status: 429, headers: { "Retry-After": String(retry) } });
   }

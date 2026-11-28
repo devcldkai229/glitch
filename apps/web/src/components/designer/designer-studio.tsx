@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Brush, Layers, Library, Lock, Store } from "lucide-react";
+import { Brush, Layers, Library, Lock, Store, Wand2 } from "lucide-react";
 
 import { ErrorState } from "@/components/common/states";
 import { useMe } from "@/components/cosmetics/shop-view";
 import { CollectionsTab } from "@/components/designer/collections-tab";
+import { PackComposer } from "@/components/designer/pack-composer";
 import { EffectsTab } from "@/components/designer/effects-tab";
 import { LibraryTab } from "@/components/designer/library-tab";
 import { buttonVariants } from "@/components/ui/button";
@@ -15,7 +16,7 @@ import { useDesignerMe, useWorkspace } from "@/hooks/cosmetics/use-designer";
 import { useT } from "@/i18n/provider";
 import { cn } from "@/lib/utils";
 
-type Tab = "library" | "effects" | "collections";
+type Tab = "compose" | "library" | "effects" | "collections";
 
 /**
  * Designer Studio (GL-ADR-035): import sprite sheets, build effects with
@@ -28,7 +29,7 @@ export function DesignerStudio() {
   const me = useMe();
   const role = useDesignerMe();
   const ws = useWorkspace(role.data === true);
-  const [tab, setTab] = useState<Tab>("library");
+  const [tab, setTab] = useState<Tab>("compose");
   const [seed, setSeed] = useState<string | undefined>();
 
   if (role.isLoading) {
@@ -57,6 +58,7 @@ export function DesignerStudio() {
   }
 
   const tabs: { key: Tab; icon: typeof Library; label: string }[] = [
+    { key: "compose", icon: Wand2, label: t("designer.tabs.compose") },
     { key: "library", icon: Library, label: t("designer.tabs.library") },
     { key: "effects", icon: Brush, label: t("designer.tabs.effects") },
     { key: "collections", icon: Layers, label: t("designer.tabs.collections") },
@@ -104,6 +106,8 @@ export function DesignerStudio() {
           <ErrorState title={t("designer.errors.load")} description={t("states.errorBody")} onRetry={() => void ws.refetch()} />
         ) : !ws.data ? (
           <Skeleton className="h-96 w-full" />
+        ) : tab === "compose" ? (
+          <PackComposer ws={ws.data} me={me} />
         ) : tab === "effects" ? (
           <EffectsTab key={seed ?? "editor"} ws={ws.data} me={me} seedAsset={seed} />
         ) : (

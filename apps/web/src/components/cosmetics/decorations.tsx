@@ -128,12 +128,15 @@ export function ProfileDecor({
   children,
   className,
   play = true,
+  loop = false,
 }: {
   userId?: string | null;
   loadout?: Loadout | null;
   children: ReactNode;
   className?: string;
   play?: boolean;
+  /** Keep one-shot profile effects looping (editors, so placement stays visible). */
+  loop?: boolean;
 }) {
   const fetched = useLoadout(loadout === undefined ? userId : null);
   const l = loadout === undefined ? fetched : loadout;
@@ -166,10 +169,10 @@ export function ProfileDecor({
               >
                 <Sprite
                   asset={effect.render.asset}
-                  mode={effectSheet.loop ? "loop" : "once"}
+                  mode={effectSheet.loop || loop ? "loop" : "once"}
                   scale={pixelScale(effectSheet, 220 * (effect.render.scale ?? 1))}
                   opacity={0.85}
-                  onDone={effectSheet.loop ? undefined : () => setEffectDone(true)}
+                  onDone={effectSheet.loop || loop ? undefined : () => setEffectDone(true)}
                 />
               </span>
             )}

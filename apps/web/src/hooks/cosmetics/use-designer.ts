@@ -126,21 +126,42 @@ export async function uploadAsset(png: Blob, meta: ImportMeta, signal?: AbortSig
   return body;
 }
 
+/** Spacing between upload starts shared by every import worker (≈4/s, under the 5/s server budget). */
+const UPLOAD_SPACING_MS = 250;
+let nextSlot = 0;
+
+async function paced(signal?: AbortSignal) {
+  const now = Date.now();
+  const at = Math.max(now, nextSlot);
+  nextSlot = at + UPLOAD_SPACING_MS;
+  if (at > now) await sleep(at - now, signal);
+}
+
+function sleep(ms: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const id = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(id);
+      resolve();
+    });
+  });
+}
+
 /**
- * Upload with polite retries: the BFF rate limit (429) and a briefly busy
- * service (503) wait Retry-After (or back off) and try again; other errors
- * fail at once.
+ * Upload with pacing and polite retries: uploads start at most ≈4/s; the
+ * upload rate limit (429) and a briefly busy service (503) wait Retry-After
+ * (at least 1 s, growing) and try again; other errors fail at once.
  */
-export async function uploadAssetWithRetry(png: Blob, meta: ImportMeta, signal?: AbortSignal, attempts = 6): Promise<LibraryAsset> {
+export async function uploadAssetWithRetry(png: Blob, meta: ImportMeta, signal?: AbortSignal, attempts = 10): Promise<LibraryAsset> {
   for (let i = 1; ; i++) {
+    await paced(signal);
     try {
       return await uploadAsset(png, meta, signal);
     } catch (e) {
       const retryable = e instanceof BffError && (e.status === 429 || e.status === 503);
       if (!retryable || i >= attempts || signal?.aborted) throw e;
       const after = Number((e as BffError).details.retryAfter) || 0;
-      const wait = Math.min(15_000, Math.max(after * 1000, 400 * 2 ** (i - 1)));
-      await new Promise((r) => setTimeout(r, wait));
+      await sleep(Math.min(20_000, Math.max(after * 1000, 1000 * i)), signal);
     }
   }
 }

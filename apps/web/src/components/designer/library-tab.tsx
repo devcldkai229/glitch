@@ -26,7 +26,7 @@ import type { Sheet } from "@/lib/cosmetics/sprite-math";
 import { cn } from "@/lib/utils";
 
 const MAX_PNG = 4 * 1024 * 1024;
-const CONCURRENCY = 3;
+const CONCURRENCY = 2;
 
 type JobState = { job: Job; state: "queued" | "working" | "created" | "duplicate" | "failed"; error?: string };
 
@@ -186,18 +186,26 @@ function Importer({ onDone }: { onDone: () => void }) {
       reset(await zipSource(file));
     } catch (e) {
       reset(null);
-      setReadError(e instanceof Error ? e.message : String(e));
+      setReadError(t("designer.import.zipError", { reason: e instanceof Error ? e.message : String(e) }));
     } finally {
       setReading(false);
     }
   };
+  /** Folder or file picks: images and manifests only (ZIPs go through the ZIP button or a drop). */
   const take = (list: FileList | null, label: string) => {
     if (!list || list.length === 0) return;
-    const zip = [...list].find((f) => /\.zip$/i.test(f.name));
-    if (zip) return void openZip(zip);
     const m = new Map<string, File>();
-    for (const f of list) m.set(relPath(f), f);
+    for (const f of list) if (!/\.zip$/i.test(f.name)) m.set(relPath(f), f);
+    if (m.size === 0) {
+      reset(null);
+      setReadError(t("designer.import.useZipButton"));
+      return;
+    }
     reset(mapSource(label, m));
+  };
+  const takeZip = (list: FileList | null) => {
+    const zip = list ? [...list].find((f) => /\.zip$/i.test(f.name)) : undefined;
+    if (zip) void openZip(zip);
   };
 
   const toggle = (keys: string[], on: boolean) =>
@@ -282,8 +290,8 @@ function Importer({ onDone }: { onDone: () => void }) {
             {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
             onChange={(e) => take(e.target.files, t("designer.import.folderLabel"))}
           />
-          <input ref={filesRef} type="file" className="hidden" multiple accept=".png,.json,.zip,image/png,application/json,application/zip" onChange={(e) => take(e.target.files, t("designer.import.filesLabel"))} />
-          <input ref={zipRef} type="file" className="hidden" accept=".zip,application/zip" onChange={(e) => take(e.target.files, "zip")} />
+          <input ref={filesRef} type="file" className="hidden" multiple accept=".png,.json,image/png,application/json" onChange={(e) => take(e.target.files, t("designer.import.filesLabel"))} />
+          <input ref={zipRef} type="file" className="hidden" accept=".zip,application/zip" onChange={(e) => takeZip(e.target.files)} />
           <button type="button" disabled={running || reading} onClick={() => folderRef.current?.click()} className={cn(buttonVariants({ size: "sm" }), "gap-1.5 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90")}>
             <FolderUp className="size-4" aria-hidden /> {t("designer.import.folder")}
           </button>
@@ -301,7 +309,7 @@ function Importer({ onDone }: { onDone: () => void }) {
           <Loader2 className="size-4 animate-spin" aria-hidden /> {t("designer.import.reading")}
         </p>
       ) : null}
-      {readError ? <p className="text-sm text-glitch-danger">{t("designer.import.zipError", { reason: readError })}</p> : null}
+      {readError ? <p className="text-sm text-glitch-danger">{readError}</p> : null}
 
       {source ? (
         <div className="space-y-4">
