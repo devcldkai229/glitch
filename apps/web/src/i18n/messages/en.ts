@@ -2266,6 +2266,9 @@ export const en = {
       notOwned: "Get this item first.",
     },
     studio: {
+      updateAvailable: "New versions of {n} items you wear are out (new art or a premium intro).",
+      update: "Update",
+      updated: "Updated to the latest versions",
       title: "Decorate Studio",
       subtitle: "Build your look slot by slot, or wear a GLITCH set in one tap.",
       toShop: "Open the shop",

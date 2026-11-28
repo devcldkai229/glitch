@@ -12,10 +12,12 @@ import { cosmeticsKeys, useCosmeticPrefs } from "@/hooks/cosmetics/use-cosmetics
 import { useT } from "@/i18n/provider";
 import { bffFetch } from "@/lib/bff/client";
 import { memberById } from "@/lib/community/workspace-selectors";
-import { anchorTranslate, pixelScale, placement } from "@/lib/cosmetics/sprite-math";
+import { pivotTranslate, pixelScale, placement } from "@/lib/cosmetics/sprite-math";
 import { rememberMyLoadout, useFxStore } from "@/lib/cosmetics/triggers";
 import type { Loadout, Trigger } from "@/lib/cosmetics/types";
+import { useShell } from "@/hooks/bff/use-shell";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useVoiceStore } from "@/stores/voice-store";
 
 /** Keeps the viewer's own loadout available to the trigger helpers. */
 function MyLoadoutBridge() {
@@ -49,10 +51,15 @@ function useChannelName(communityId: string, channelId: string | undefined) {
 function Arrival({ t, allowShake }: { t: Trigger; allowShake: boolean }) {
   const tr = useT();
   const member = useMember(t.community_id, t.user_id);
+  // The workspace member page may not hold everyone (or yourself): fall back
+  // to the voice roster profile, then to your own profile.
+  const voiceProfile = useVoiceStore((s) => s.profiles[t.user_id]);
+  const me = useShell().data?.me;
+  const self = me?.id === t.user_id ? me : undefined;
   const channel = useChannelName(t.community_id, t.channel_id);
   const onDone = useCallback(() => useFxStore.getState().done(t.trigger_id), [t.trigger_id]);
-  const name = t.preview_name ?? member?.displayName ?? tr("cosmetics.fx.someone");
-  const seed = t.preview_seed ?? member?.avatarSeed;
+  const name = t.preview_name ?? member?.displayName ?? voiceProfile?.displayName ?? self?.displayName ?? tr("cosmetics.fx.someone");
+  const seed = t.preview_seed ?? member?.avatarSeed ?? voiceProfile?.avatarSeed ?? self?.avatarSeed;
   const line =
     t.kind === "voice_join"
       ? channel
@@ -71,7 +78,10 @@ function Arrival({ t, allowShake }: { t: Trigger; allowShake: boolean }) {
   );
 }
 
-/** Voice join: the burst over the joiner's tile when the room is on screen. */
+/**
+ * Voice join: the burst on the joiner's tile when the room is on screen,
+ * sized to the tile and clipped to it, the impact point on the tile centre.
+ */
 function TileBurst({ t }: { t: Trigger }) {
   const sheet = useSheet(t.render.asset);
   const [rect, setRect] = useState<DOMRect | null>(null);
@@ -87,13 +97,17 @@ function TileBurst({ t }: { t: Trigger }) {
     return () => window.clearTimeout(timer);
   }, [t.user_id]);
   if (!rect || !sheet) return null;
+  const scale = pixelScale(sheet, Math.min(rect.height, rect.width) * 0.9 * (t.render.scale ?? 1));
+  const at = placement(t.render.anchor, t.render.offset);
   return createPortal(
     <span
-      className="pointer-events-none fixed z-[75]"
-      style={{ left: rect.left + rect.width / 2, top: rect.top + rect.height / 2, transform: "translate(-50%, -50%)" }}
+      className="pointer-events-none fixed z-[75] overflow-hidden rounded-xl"
+      style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
       aria-hidden
     >
-      <Sprite asset={t.render.asset} mode="once" scale={pixelScale(sheet, Math.min(rect.height * 1.4, 260) * (t.render.scale ?? 1))} />
+      <span className="absolute" style={{ left: `${at.left}%`, top: `${at.top}%`, transform: pivotTranslate(sheet, scale) }}>
+        <Sprite asset={t.render.asset} mode="once" scale={scale} />
+      </span>
     </span>,
     document.body,
   );
@@ -129,7 +143,7 @@ function Entrance({
   return (
     <div
       role="status"
-      className="pointer-events-none fixed top-16 left-1/2 z-[70] -translate-x-1/2 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-4"
+      className="pointer-events-none fixed top-28 left-1/2 z-[70] -translate-x-1/2 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-4"
     >
       <div
         className="relative flex items-center gap-3 overflow-visible rounded-2xl py-2.5 pr-5 pl-3 shadow-2xl ring-1 ring-white/15 backdrop-blur"
@@ -142,10 +156,10 @@ function Entrance({
               style={{
                 left: `${placement(t.render.anchor, t.render.offset).left}%`,
                 top: `${placement(t.render.anchor, t.render.offset).top}%`,
-                transform: anchorTranslate(t.render.anchor),
+                transform: pivotTranslate(sheet, pixelScale(sheet, 112 * (t.render.scale ?? 1))),
               }}
             >
-              <Sprite asset={t.render.asset} mode="once" scale={pixelScale(sheet, 132 * (t.render.scale ?? 1))} />
+              <Sprite asset={t.render.asset} mode="once" scale={pixelScale(sheet, 112 * (t.render.scale ?? 1))} />
             </span>
           ) : null}
           <UserAvatar name={name} dicebearSeed={seed} size="md" />

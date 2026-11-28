@@ -2264,6 +2264,9 @@ export const vi: Messages = {
       notOwned: "Hãy nhận vật phẩm này trước.",
     },
     studio: {
+      updateAvailable: "{n} món bạn đang dùng có phiên bản mới (hình mới hoặc màn xuất hiện cao cấp).",
+      update: "Cập nhật",
+      updated: "Đã cập nhật lên phiên bản mới nhất",
       title: "Studio trang trí",
       subtitle: "Phối từng ô theo ý bạn, hoặc dùng một bộ GLITCH chỉ với một chạm.",
       toShop: "Mở cửa hàng",

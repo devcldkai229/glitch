@@ -90,6 +90,22 @@ export function StudioView() {
   const forSlot = (slot: SlotKey) => (catalog.data?.items ?? []).filter((i) => i.slots.includes(slot));
   const current = (slot: SlotKey) => preview.slots[slot]?.item;
 
+  // Equipped slots keep the revision they were equipped with; when GLITCH or a
+  // designer ships new art (or a premium intro), offer the update explicitly.
+  const outdated = SLOT_ORDER.filter((slot) => {
+    const eq = saved?.slots?.[slot];
+    const it = eq ? items.get(eq.item) : undefined;
+    return Boolean(eq && it && it.revision > eq.revision && it.status !== "REVOKED");
+  });
+  const updateAll = () =>
+    setLoadout.mutate(
+      { expected_version: saved?.version ?? 0, slots: Object.fromEntries(outdated.map((slot) => [slot, saved!.slots[slot]!.item])) },
+      {
+        onSuccess: () => toast.success(t("cosmetics.studio.updated")),
+        onError: (e) => toast.error(e instanceof BffError && e.code === "VERSION_CONFLICT" ? t("cosmetics.errors.conflict") : t("cosmetics.errors.generic")),
+      },
+    );
+
   const save = () =>
     setLoadout.mutate(
       { expected_version: saved?.version ?? 0, slots: draft },
@@ -309,6 +325,14 @@ export function StudioView() {
           </div>
 
           <aside className="space-y-4 lg:sticky lg:top-6 lg:self-start" aria-label={t("cosmetics.studio.preview")}>
+            {outdated.length > 0 && !dirty ? (
+              <div className="flex items-center justify-between gap-3 rounded-2xl bg-amber-400/10 p-3 ring-1 ring-amber-300/30">
+                <p className="text-sm text-amber-100">{t("cosmetics.studio.updateAvailable", { n: outdated.length })}</p>
+                <button type="button" disabled={busy} onClick={updateAll} className={cn(buttonVariants({ size: "sm" }), "shrink-0 bg-amber-400 text-glitch-bg hover:bg-amber-300")}>
+                  {t("cosmetics.studio.update")}
+                </button>
+              </div>
+            ) : null}
             <p className="text-xs font-semibold tracking-wide text-glitch-muted uppercase">{t("cosmetics.studio.preview")}</p>
             <div className="relative">
               <ProfileDecor loadout={preview}>

@@ -100,3 +100,13 @@ export function anchorTranslate(anchor: Anchor | undefined): string {
       return "translate(-50%, -50%)";
   }
 }
+
+/**
+ * CSS translate that puts the sheet's pivot (its impact / ground point) on
+ * the placement point: a lightning bolt strikes the avatar, a sprout grows
+ * from it. Entrance surfaces use this instead of centring the frame.
+ */
+export function pivotTranslate(sheet: Pick<Sheet, "pivot" | "w" | "h">, scale: number): string {
+  const [px, py] = sheet.pivot ?? [sheet.w / 2, sheet.h / 2];
+  return `translate(${-(px * scale)}px, ${-(py * scale)}px)`;
+}

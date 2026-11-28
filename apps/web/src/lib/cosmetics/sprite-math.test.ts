@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { assetBase, frameAt, pixelScale, placement, staticFrame, type Sheet } from "./sprite-math.ts";
+import { assetBase, frameAt, pivotTranslate, pixelScale, placement, staticFrame, type Sheet } from "./sprite-math.ts";
 
 const sheet: Sheet = { w: 40, h: 20, pivot: [20, 10], loop: true, frames: [[0, 0, 100], [40, 0, 50], [80, 0, 50]] };
 
@@ -35,4 +35,8 @@ test("placement anchors and clamps offsets", () => {
   assert.deepEqual(placement(undefined, undefined), { left: 50, top: 50 });
   assert.deepEqual(placement("bottom", [0.25, -0.1]), { left: 75, top: 90 });
   assert.deepEqual(placement("left", [2, Number.NaN]), { left: 50, top: 50 });
+});
+
+test("pivotTranslate lands the impact point on the placement point", () => {
+  assert.equal(pivotTranslate({ w: 96, h: 128, pivot: [38, 118] }, 2), "translate(-76px, -236px)");
 });

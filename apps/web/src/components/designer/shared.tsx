@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { useCatalog } from "@/hooks/cosmetics/use-cosmetics";
 import { useLibrary } from "@/hooks/cosmetics/use-designer";
 import { useT } from "@/i18n/provider";
-import { anchorTranslate, pixelScale, placement, type Anchor } from "@/lib/cosmetics/sprite-math";
+import { anchorTranslate, pivotTranslate, pixelScale, placement, type Anchor } from "@/lib/cosmetics/sprite-math";
 import type { Loadout, RenderSpec, SlotKey } from "@/lib/cosmetics/types";
 import { cn } from "@/lib/utils";
 
@@ -300,7 +300,15 @@ export function PlacementStage({
       <div ref={host} className="relative grid h-72 place-items-center">
         <UserAvatar name={me.name} dicebearSeed={me.seed} size="xl" />
         {sheet ? (
-          <span className="pointer-events-none absolute z-20" style={{ left: `${at.left}%`, top: `${at.top}%`, transform: anchorTranslate(spec.anchor) }} aria-hidden>
+          <span
+            className="pointer-events-none absolute z-20"
+            style={{
+              left: `${at.left}%`,
+              top: `${at.top}%`,
+              transform: slot === "community.entrance" ? pivotTranslate(sheet, pixelScale(sheet, 190 * (spec.scale ?? 1))) : anchorTranslate(spec.anchor),
+            }}
+            aria-hidden
+          >
             <Sprite key={replay} asset={spec.asset} mode="loop" scale={pixelScale(sheet, 190 * (spec.scale ?? 1))} opacity={spec.opacity} />
           </span>
         ) : null}

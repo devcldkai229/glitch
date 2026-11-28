@@ -5,7 +5,7 @@ import { motion, useReducedMotion } from "motion/react";
 
 import { UserAvatar } from "@/components/common/user-avatar";
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
-import { pixelScale } from "@/lib/cosmetics/sprite-math";
+import { pivotTranslate, pixelScale } from "@/lib/cosmetics/sprite-math";
 import type { RenderSpec } from "@/lib/cosmetics/types";
 
 /**
@@ -117,8 +117,8 @@ export function Cinematic({
           />
           <UserAvatar name={name} dicebearSeed={avatarSeed} size="xl" className="rounded-full ring-4 ring-white/20" />
           {sheet ? (
-            <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" aria-hidden>
-              <Sprite asset={render.asset} mode={reduced ? "static" : "once"} scale={pixelScale(sheet, 340 * (render.scale ?? 1))} />
+            <span className="absolute top-1/2 left-1/2" style={{ transform: pivotTranslate(sheet, pixelScale(sheet, 320 * (render.scale ?? 1))) }} aria-hidden>
+              <Sprite asset={render.asset} mode={reduced ? "static" : "once"} scale={pixelScale(sheet, 320 * (render.scale ?? 1))} />
             </span>
           ) : null}
         </motion.div>

@@ -3,7 +3,7 @@
 import { UserAvatar } from "@/components/common/user-avatar";
 import { DecoratedAvatar, Nameplate, ProfileDecor, type Animate } from "@/components/cosmetics/decorations";
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
-import { anchorTranslate, pixelScale, placement } from "@/lib/cosmetics/sprite-math";
+import { anchorTranslate, pivotTranslate, pixelScale, placement } from "@/lib/cosmetics/sprite-math";
 import type { CatalogItem, Loadout, RenderSpec, SlotKey } from "@/lib/cosmetics/types";
 
 export type Me = { id: string; name: string; seed: string | null };
@@ -18,17 +18,19 @@ export function previewLoadout(item: CatalogItem, base?: Loadout | null): Loadou
   };
 }
 
-function Burst({ spec, playing, target }: { spec: RenderSpec; playing: boolean; target: number }) {
+function Burst({ spec, playing, target, pivot = false }: { spec: RenderSpec; playing: boolean; target: number; pivot?: boolean }) {
   const sheet = useSheet(spec.asset);
   if (!sheet) return null;
   const at = placement(spec.anchor, spec.offset);
+  const scale = pixelScale(sheet, target * (spec.scale ?? 1));
   return (
     <span
       className="pointer-events-none absolute z-20"
-      style={{ left: `${at.left}%`, top: `${at.top}%`, transform: anchorTranslate(spec.anchor) }}
+      // Entrances land their impact point on the avatar, as they play for real.
+      style={{ left: `${at.left}%`, top: `${at.top}%`, transform: pivot ? pivotTranslate(sheet, scale) : anchorTranslate(spec.anchor) }}
       aria-hidden
     >
-      <Sprite asset={spec.asset} mode={playing ? "loop" : "static"} scale={pixelScale(sheet, target * (spec.scale ?? 1))} opacity={spec.opacity} />
+      <Sprite asset={spec.asset} mode={playing ? "loop" : "static"} scale={scale} opacity={spec.opacity} />
     </span>
   );
 }
@@ -78,7 +80,7 @@ export function ItemPreview({ item, me, playing, compact = false }: { item: Cata
       return (
         <div className="relative grid h-full place-items-center">
           {avatar(compact ? "lg" : "xl")}
-          <Burst spec={item.render} playing={playing} target={compact ? 120 : 160} />
+          <Burst spec={item.render} playing={playing} target={compact ? 110 : 140} pivot={slot === "community.entrance"} />
         </div>
       );
   }
