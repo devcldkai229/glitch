@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  Compass,
-  Home,
-  MessageSquare,
-  Plus,
-} from "lucide-react";
+import { Compass, Home, MessageSquare, Plus, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -38,9 +33,8 @@ export function MobileNavigation() {
   const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
   const isHome = pathname === "/app";
   const isMessages = pathname.startsWith("/app/messages");
-  const isDiscover =
-    pathname === "/app/discover/communities" ||
-    pathname.startsWith("/app/discover/");
+  const isDiscover = pathname === "/app/discover" || pathname.startsWith("/app/discover/");
+  const isShop = pathname.startsWith("/app/shop") || pathname.startsWith("/app/profile/decorate");
 
   return (
     <>
@@ -60,7 +54,7 @@ export function MobileNavigation() {
           {t("nav.home")}
         </Link>
         <Link
-          href="/app/discover/communities"
+          href="/app/discover"
           className={cn(
             "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px]",
             isDiscover ? "text-glitch-accent" : "text-glitch-muted",
@@ -69,6 +63,17 @@ export function MobileNavigation() {
         >
           <Compass className="size-5" aria-hidden />
           {t("nav.discover")}
+        </Link>
+        <Link
+          href="/app/shop"
+          className={cn(
+            "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px]",
+            isShop ? "text-glitch-accent" : "text-glitch-muted",
+          )}
+          aria-current={isShop ? "page" : undefined}
+        >
+          <Sparkles className="size-5" aria-hidden />
+          {t("nav.shop")}
         </Link>
         <Link
           href="/app/messages"

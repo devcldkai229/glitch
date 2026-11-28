@@ -5,6 +5,7 @@ import { SessionProvider } from "next-auth/react";
 import { ThemeProvider } from "next-themes";
 import { useState } from "react";
 
+import { CosmeticsFx } from "@/components/cosmetics/fx-layer";
 import { Toaster } from "@/components/ui/sonner";
 import { RealtimeProvider } from "@/providers/realtime-provider";
 import { SessionGuard } from "@/providers/session-guard";
@@ -33,6 +34,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         <QueryClientProvider client={queryClient}>
           <RealtimeProvider>
             <VoiceProvider>{children}</VoiceProvider>
+            <CosmeticsFx />
           </RealtimeProvider>
           <AppToaster />
         </QueryClientProvider>

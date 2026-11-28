@@ -4,6 +4,7 @@ import { CornerUpRight, MessagesSquare } from "lucide-react";
 import { useSession } from "next-auth/react";
 
 import { UserAvatar } from "@/components/common/user-avatar";
+import { DecoratedAvatar } from "@/components/cosmetics/decorations";
 import { StatusBadge } from "@/components/community/status-badge";
 import { MessageAttachments } from "@/components/community/workspace/message-attachments";
 import { MemberProfilePopover } from "@/components/community/workspace/member-profile-popover";
@@ -100,13 +101,14 @@ export function MessageGroup({
       <div>
         {head ? (
           <MemberProfilePopover member={author} online={online}>
-            <UserAvatar
-              className="mt-0.5"
-              name={authorName}
-              dicebearSeed={author?.avatarSeed}
-              size="md"
-              status={online === undefined ? undefined : online ? "online" : "offline"}
-            />
+            <DecoratedAvatar userId={message.authorId} size={40} className="mt-0.5">
+              <UserAvatar
+                name={authorName}
+                dicebearSeed={author?.avatarSeed}
+                size="md"
+                status={online === undefined ? undefined : online ? "online" : "offline"}
+              />
+            </DecoratedAvatar>
           </MemberProfilePopover>
         ) : (
           <time

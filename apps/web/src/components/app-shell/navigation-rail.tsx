@@ -5,6 +5,7 @@ import {
   Home,
   MessageSquare,
   Plus,
+  Sparkles,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -148,9 +149,8 @@ export function NavigationRail() {
   const setWidth = useUiStore((s) => s.setRailWidth);
   const expanded = useRailExpanded();
   const isHome = pathname === "/app";
-  const isDiscover =
-    pathname === "/app/discover/communities" ||
-    pathname.startsWith("/app/discover/");
+  const isDiscover = pathname === "/app/discover" || pathname.startsWith("/app/discover/");
+  const isShop = pathname.startsWith("/app/shop") || pathname.startsWith("/app/profile/decorate");
 
   useEffect(() => {
     const stored = readRailWidth();
@@ -184,10 +184,13 @@ export function NavigationRail() {
         </RailButton>
         <RailButton
           label={t("nav.discover")}
-          href="/app/discover/communities"
+          href="/app/discover"
           active={isDiscover}
         >
           <Compass className="size-5 shrink-0" aria-hidden />
+        </RailButton>
+        <RailButton label={t("nav.shop")} href="/app/shop" active={isShop}>
+          <Sparkles className="size-5 shrink-0" aria-hidden />
         </RailButton>
         <RailButton
           label={messages.label ? `${t("nav.directMessages")} (${messages.label})` : t("nav.directMessages")}

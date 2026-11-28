@@ -12,6 +12,8 @@ import { bffKeys } from "@/lib/bff/query-keys";
 import { messagingQueryKeys } from "@/lib/messaging/query-keys";
 import { RealtimeConnection, type ConnectionState } from "@/lib/realtime/connection";
 import { invalidationKey, routeEvent, routeResync, type EventData, type Invalidation } from "@/lib/realtime/routing";
+import { useFxStore } from "@/lib/cosmetics/triggers";
+import type { Trigger } from "@/lib/cosmetics/types";
 import { onRosterEvent } from "@/lib/voice/controller";
 import type { VoiceParticipantWire } from "@/lib/voice/roster";
 import { useTypingStore } from "@/stores/typing-store";
@@ -131,6 +133,10 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
           if (ev.type === "typing") {
             if (ev.channel_id && p.user_id) useTypingStore.getState().add(ev.channel_id, p.user_id);
             return; // ephemeral: no cache work
+          }
+          if (ev.type === "cosmetic.trigger") {
+            useFxStore.getState().push(ev.payload as Trigger);
+            return; // ephemeral effect playback (GL-ADR-034)
           }
           if (ev.type === "voice.state") {
             const v = ev.payload as VoiceParticipantWire | undefined;

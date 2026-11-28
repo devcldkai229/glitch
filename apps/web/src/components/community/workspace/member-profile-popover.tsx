@@ -5,6 +5,7 @@ import { MessageCircle, UserRound } from "lucide-react";
 import { useSession } from "next-auth/react";
 
 import { UserAvatar } from "@/components/common/user-avatar";
+import { DecoratedAvatar, ProfileDecor } from "@/components/cosmetics/decorations";
 import { UserProfileDialog } from "@/components/profile/user-profile-card";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -52,16 +53,19 @@ export function MemberProfilePopover({
       >
         {children}
       </PopoverTrigger>
-      <PopoverContent side="right" align="start" sideOffset={8} className="w-72 overflow-hidden p-0">
+      <PopoverContent side="right" align="start" sideOffset={8} className="w-72 overflow-visible bg-transparent p-0 ring-0 shadow-none">
+        <ProfileDecor userId={member.id} className="shadow-xl">
         <div className="h-14 bg-linear-to-br from-glitch-accent/30 via-glitch-surface-2 to-glitch-surface" aria-hidden />
         <div className="-mt-8 px-4 pb-4">
-          <UserAvatar
-            name={member.displayName}
-            dicebearSeed={member.avatarSeed}
-            size="lg"
-            status={online === undefined ? undefined : online ? "online" : "offline"}
-            className="ring-4 ring-glitch-surface"
-          />
+          <DecoratedAvatar userId={member.id} size={56} animate="always">
+            <UserAvatar
+              name={member.displayName}
+              dicebearSeed={member.avatarSeed}
+              size="lg"
+              status={online === undefined ? undefined : online ? "online" : "offline"}
+              className="ring-4 ring-glitch-surface"
+            />
+          </DecoratedAvatar>
           <p className="mt-2 font-display text-lg leading-tight font-semibold text-glitch-text">{member.displayName}</p>
           <p className="font-mono text-[13px] text-glitch-muted">@{member.handle}</p>
           <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
@@ -107,6 +111,7 @@ export function MemberProfilePopover({
             </Button>
           </div>
         </div>
+        </ProfileDecor>
       </PopoverContent>
     </Popover>
     <UserProfileDialog handle={member.handle} open={full} onOpenChange={setFull} contextCommunityId={member.communityId} />

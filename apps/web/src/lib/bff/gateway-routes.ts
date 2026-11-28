@@ -12,7 +12,7 @@
  * Leaf module (no imports) so node --test runs it directly.
  */
 
-export type GatewayService = "identity" | "community" | "subscription" | "notification" | "search" | "media";
+export type GatewayService = "identity" | "community" | "subscription" | "notification" | "search" | "media" | "cosmetics";
 
 export type GatewayMatch = {
   service: GatewayService;
@@ -60,6 +60,8 @@ const RULES: Record<GatewayService, ServiceRule> = {
   // Voice (GL-ADR-032): join/leave/state/rosters/moderation. Media Control's
   // /internal routes (RTC admit, LiveKit webhook) are never reachable here.
   media: { prefixes: ["v1/voice"], publicPaths: [], methods: new Set(["GET", "POST"]) },
+  // Profile cosmetics (GL-ADR-034): catalog, inventory, claims, loadout, effect triggers.
+  cosmetics: { prefixes: ["v1"], publicPaths: [], methods: new Set(["GET", "POST", "PUT"]) },
 };
 
 export function isGatewayService(s: string): s is GatewayService {

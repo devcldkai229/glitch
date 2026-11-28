@@ -5,6 +5,7 @@ import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
+import { onCommunityOpened } from "@/lib/cosmetics/triggers";
 import { isUnauthorized, messagingErrorText } from "@/lib/messaging/errors";
 import { messagingApi } from "@/lib/messaging/live-client";
 import { messagingQueryKeys } from "@/lib/messaging/query-keys";
@@ -49,6 +50,10 @@ export function useLiveChannel(communityId: string, channelId: string | undefine
   const rt = useRealtimeState();
   const poll = visible && rt !== "open" ? FALLBACK_POLL_MS : false;
   useRealtimeChannel(enabled ? communityId : undefined, enabled ? channelId : undefined);
+  // Entrance effect (GL-ADR-034): asked once per community per tab session; the server dedups.
+  useEffect(() => {
+    if (communityId) onCommunityOpened(communityId);
+  }, [communityId]);
 
   useEffect(() => {
     if (live && session?.userId) live.setActor(communityId, session.userId);

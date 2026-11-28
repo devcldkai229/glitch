@@ -23,6 +23,7 @@ import {
   toggleReactionCap,
 } from "@/lib/community/messaging-mutations";
 import { isUnauthorized, messagingErrorText } from "@/lib/messaging/errors";
+import { onMessageSent } from "@/lib/cosmetics/triggers";
 import { messagingApi, newClientMessageId } from "@/lib/messaging/live-client";
 import {
   mergeChannelMessages,
@@ -162,6 +163,7 @@ export function createLiveMessaging(set: Set, get: Get) {
         res = await messagingApi.replyInThread(threadId, body);
       } else {
         res = await messagingApi.send(local.channelId, body);
+        onMessageSent(local.channelId, res.id);
       }
       update(communityId, (b) => withProfiles(b, res.profiles));
       replaceLocal(communityId, local.id, wireToSampleMessage(res, threadRoot));

@@ -1,0 +1,181 @@
+"use client";
+
+import { useState, type CSSProperties, type ReactNode } from "react";
+
+import { Sprite, useSheet, type SpriteMode } from "@/components/cosmetics/sprite";
+import { useLoadout } from "@/hooks/cosmetics/use-cosmetics";
+import { pixelScale } from "@/lib/cosmetics/sprite-math";
+import type { Equipped, Loadout, RenderSpec } from "@/lib/cosmetics/types";
+import { cn } from "@/lib/utils";
+
+export type Animate = "always" | "hover" | "never";
+
+/** One sprite centred on its parent box, sized to about `target` CSS px. */
+function Centered({ spec, target, mode, z, lift = 0 }: { spec: RenderSpec; target: number; mode: SpriteMode; z: number; lift?: number }) {
+  const sheet = useSheet(spec.asset);
+  if (!sheet) return null;
+  const scale = pixelScale(sheet, target * (spec.scale ?? 1));
+  return (
+    <span
+      className="pointer-events-none absolute top-1/2 left-1/2"
+      style={{ zIndex: z, transform: `translate(-50%, calc(-50% - ${lift}px))` }}
+      aria-hidden
+    >
+      <Sprite asset={spec.asset} mode={mode} scale={scale} opacity={spec.opacity} />
+    </span>
+  );
+}
+
+function slot(l: Loadout | null | undefined, key: keyof Loadout["slots"]): Equipped | undefined {
+  return l?.slots?.[key];
+}
+
+/**
+ * An avatar with its owner's avatar frame (behind) and aura (over). Pass
+ * `loadout` to preview a look that is not saved yet.
+ */
+export function DecoratedAvatar({
+  userId,
+  loadout,
+  size,
+  animate = "hover",
+  children,
+  className,
+}: {
+  userId?: string | null;
+  loadout?: Loadout | null;
+  /** Avatar size in CSS px (sm 32, md 40, lg 56, xl 80). */
+  size: number;
+  animate?: Animate;
+  children: ReactNode;
+  className?: string;
+}) {
+  const fetched = useLoadout(loadout === undefined ? userId : null);
+  const l = loadout === undefined ? fetched : loadout;
+  const [hover, setHover] = useState(false);
+  const frame = slot(l, "avatar.frame");
+  const aura = slot(l, "avatar.aura");
+  if (!frame && !aura) return <>{children}</>;
+  const mode: SpriteMode = animate === "always" || (animate === "hover" && hover) ? "loop" : "static";
+  return (
+    <span
+      className={cn("relative inline-flex shrink-0", className)}
+      onMouseEnter={animate === "hover" ? () => setHover(true) : undefined}
+      onMouseLeave={animate === "hover" ? () => setHover(false) : undefined}
+    >
+      {frame ? <Centered spec={frame.render} target={size * 1.7} mode={mode} z={0} /> : null}
+      <span className="relative z-[1] inline-flex">{children}</span>
+      {aura ? <Centered spec={aura.render} target={size * 1.35} mode={mode} z={2} lift={size * 0.12} /> : null}
+    </span>
+  );
+}
+
+function gradient(colors: string[] | undefined, alpha: number): string {
+  const [a, b] = colors?.length ? colors : ["#818cf8", "#22d3ee"];
+  const mix = (c: string, p: number) => `color-mix(in oklab, ${c} ${Math.round(p * 100)}%, transparent)`;
+  return `linear-gradient(90deg, ${mix(a, alpha)}, ${mix(b ?? a, alpha * 0.55)} 55%, transparent)`;
+}
+
+/**
+ * Nameplate: a themed band with the item's ambient sprite tiled behind the
+ * name. The name and role text stay on top, unchanged and readable.
+ */
+export function Nameplate({
+  userId,
+  loadout,
+  animate = "hover",
+  children,
+  className,
+}: {
+  userId?: string | null;
+  loadout?: Loadout | null;
+  animate?: Animate;
+  children: ReactNode;
+  className?: string;
+}) {
+  const fetched = useLoadout(loadout === undefined ? userId : null);
+  const l = loadout === undefined ? fetched : loadout;
+  const plate = slot(l, "nameplate.base");
+  const [hover, setHover] = useState(false);
+  if (!plate) return <div className={className}>{children}</div>;
+  const mode: SpriteMode = animate === "always" || (animate === "hover" && hover) ? "loop" : "static";
+  return (
+    <div
+      className={cn("relative isolate overflow-hidden rounded-lg", className)}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+    >
+      <span className="pointer-events-none absolute inset-0 -z-10" style={{ background: gradient(plate.render.colors, 0.28) }} aria-hidden />
+      <span
+        className="pointer-events-none absolute inset-0 -z-10 opacity-60"
+        style={{ maskImage: "linear-gradient(90deg, black 30%, transparent)", WebkitMaskImage: "linear-gradient(90deg, black 30%, transparent)" }}
+        aria-hidden
+      >
+        <Sprite asset={plate.render.asset} mode={mode} tile scale={1} />
+      </span>
+      {children}
+    </div>
+  );
+}
+
+/** Profile frame (gradient border + corner sprites) and profile effect (inside the card). */
+export function ProfileDecor({
+  userId,
+  loadout,
+  children,
+  className,
+  play = true,
+}: {
+  userId?: string | null;
+  loadout?: Loadout | null;
+  children: ReactNode;
+  className?: string;
+  play?: boolean;
+}) {
+  const fetched = useLoadout(loadout === undefined ? userId : null);
+  const l = loadout === undefined ? fetched : loadout;
+  const frame = slot(l, "profile.frame");
+  const effect = slot(l, "profile.effect");
+  const effectSheet = useSheet(effect?.render.asset);
+  const frameSheet = useSheet(frame?.render.asset);
+  const [effectDone, setEffectDone] = useState(false);
+  const colors = frame?.render.colors ?? effect?.render.colors;
+  const border: CSSProperties | undefined = frame
+    ? { background: `linear-gradient(140deg, ${colors?.[0] ?? "#818cf8"}, ${colors?.[1] ?? colors?.[0] ?? "#22d3ee"})` }
+    : undefined;
+  const tile = Boolean(effectSheet && effectSheet.loop && effectSheet.w >= 120);
+  return (
+    <div className={cn("relative isolate", frame && "rounded-[14px] p-[2px]", className)} style={border}>
+      <div className="relative overflow-hidden rounded-xl bg-glitch-surface">
+        {children}
+        {effect && effectSheet && play && !effectDone ? (
+          <span className="pointer-events-none absolute inset-0 z-10 mix-blend-screen" aria-hidden>
+            {tile ? (
+              <Sprite asset={effect.render.asset} tile scale={2} opacity={0.8} />
+            ) : (
+              <span className="absolute bottom-0 left-1/2 -translate-x-1/2">
+                <Sprite
+                  asset={effect.render.asset}
+                  mode={effectSheet.loop ? "loop" : "once"}
+                  scale={pixelScale(effectSheet, 220)}
+                  opacity={0.85}
+                  onDone={effectSheet.loop ? undefined : () => setEffectDone(true)}
+                />
+              </span>
+            )}
+          </span>
+        ) : null}
+      </div>
+      {frame && frameSheet ? (
+        <>
+          <span className="pointer-events-none absolute -top-3 -left-3 z-20" aria-hidden>
+            <Sprite asset={frame.render.asset} scale={pixelScale(frameSheet, 44)} />
+          </span>
+          <span className="pointer-events-none absolute -top-3 -right-3 z-20 -scale-x-100" aria-hidden>
+            <Sprite asset={frame.render.asset} scale={pixelScale(frameSheet, 44)} />
+          </span>
+        </>
+      ) : null}
+    </div>
+  );
+}

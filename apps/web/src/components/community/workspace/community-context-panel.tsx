@@ -14,6 +14,7 @@ import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useT } from "@/i18n/provider";
 import { UserAvatar } from "@/components/common/user-avatar";
+import { DecoratedAvatar, Nameplate } from "@/components/cosmetics/decorations";
 import { MemberProfilePopover } from "@/components/community/workspace/member-profile-popover";
 import { usePresence } from "@/hooks/use-presence";
 import { cn } from "@/lib/utils";
@@ -90,18 +91,22 @@ export function CommunityContextPanel({
                             />
                           }
                         >
-                        <UserAvatar
-                          name={m.displayName}
-                          dicebearSeed={m.avatarSeed}
-                          size="sm"
-                          status={online[m.id] === undefined ? undefined : online[m.id] ? "online" : "offline"}
-                        />
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-glitch-text">{m.displayName}</p>
-                          <p className="truncate text-[11px] text-glitch-muted">
-                            {m.roleLabel ? `${m.roleLabel} · ` : ""}@{m.handle}
-                          </p>
-                        </div>
+                        <Nameplate userId={m.id} className="-mx-1.5 -my-1 flex min-w-0 flex-1 items-center gap-2.5 px-1.5 py-1">
+                          <DecoratedAvatar userId={m.id} size={32}>
+                            <UserAvatar
+                              name={m.displayName}
+                              dicebearSeed={m.avatarSeed}
+                              size="sm"
+                              status={online[m.id] === undefined ? undefined : online[m.id] ? "online" : "offline"}
+                            />
+                          </DecoratedAvatar>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-glitch-text">{m.displayName}</p>
+                            <p className="truncate text-[11px] text-glitch-muted">
+                              {m.roleLabel ? `${m.roleLabel} · ` : ""}@{m.handle}
+                            </p>
+                          </div>
+                        </Nameplate>
                         </MemberProfilePopover>
                       </li>
                     ))}
