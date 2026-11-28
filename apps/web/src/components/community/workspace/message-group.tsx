@@ -4,7 +4,7 @@ import { CornerUpRight, MessagesSquare } from "lucide-react";
 import { useSession } from "next-auth/react";
 
 import { UserAvatar } from "@/components/common/user-avatar";
-import { DecoratedAvatar } from "@/components/cosmetics/decorations";
+import { DecoratedAvatar, MessagePlate } from "@/components/cosmetics/decorations";
 import { StatusBadge } from "@/components/community/status-badge";
 import { MessageAttachments } from "@/components/community/workspace/message-attachments";
 import { MemberProfilePopover } from "@/components/community/workspace/member-profile-popover";
@@ -122,6 +122,7 @@ export function MessageGroup({
       </div>
 
       <div className="min-w-0">
+        <MessagePlate userId={deleted ? null : message.authorId} className={head ? "-ml-1" : "-ml-1 mt-0.5"}>
         {head ? (
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 leading-5">
             <MemberProfilePopover member={author} online={online}>
@@ -170,6 +171,12 @@ export function MessageGroup({
                 ) : null
               }
             />
+          </>
+        )}
+        </MessagePlate>
+
+        {deleted ? null : (
+          <>
             <MessageAttachments attachments={message.attachments} large={announcement} />
             <MessageReactions communityId={bundle.communityId} messageId={message.id} reactions={message.reactions} />
           </>

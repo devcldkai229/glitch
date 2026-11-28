@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
 
+import { DecoratedAvatar, ProfileDecor } from "@/components/cosmetics/decorations";
 import { InterestCollection } from "@/components/profile/interest-collection";
 import { ProfileCover } from "@/components/profile/profile-cover";
 import { buttonVariants } from "@/components/ui/button";
 import {
 } from "@/lib/profile/validation";
+import { useMyLoadout } from "@/hooks/cosmetics/use-cosmetics";
 import { cn } from "@/lib/utils";
 import { useCommittedProfile } from "@/stores/profile-store";
 import { useFormat, useT } from "@/i18n/provider";
@@ -21,6 +23,8 @@ export function ProfileOverview() {
   const t = useT();
   const fmt = useFormat();
   const { identity } = useCommittedProfile();
+  const look = useMyLoadout().data ?? null;
+  const framed = Boolean(look?.slots?.["profile.frame"]);
   const reduced = useReducedMotion();
 
   const editHref = "/app/profile/edit";
@@ -32,18 +36,21 @@ export function ProfileOverview() {
         initial={reduced ? false : { opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.45 }}
-        className="overflow-hidden rounded-2xl border border-glitch-border bg-glitch-surface/40"
+        className={cn(!framed && "overflow-hidden rounded-2xl border border-glitch-border bg-glitch-surface/40")}
       >
+        <ProfileDecor loadout={look} className={cn(framed && "rounded-2xl")}>
         <ProfileCover />
         <div className="relative px-4 pb-6 pt-0 sm:px-6">
           <div className="-mt-12 flex flex-col gap-4 sm:-mt-14 sm:flex-row sm:items-end sm:justify-between">
             <div className="flex items-end gap-4">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={identity.avatar.previewUrl}
-                alt={`${identity.displayName}'s avatar`}
-                className="size-24 rounded-full object-cover shadow-[0_12px_40px_rgba(0,0,0,0.5)] ring-4 ring-glitch-bg sm:size-28"
-              />
+              <DecoratedAvatar loadout={look} size={104} className="shrink-0">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={identity.avatar.previewUrl}
+                  alt={`${identity.displayName}'s avatar`}
+                  className="size-24 rounded-full object-cover shadow-[0_12px_40px_rgba(0,0,0,0.5)] ring-4 ring-glitch-bg sm:size-28"
+                />
+              </DecoratedAvatar>
               <div className="pb-1">
                 <h2 className="font-display text-2xl font-semibold tracking-tight text-glitch-text sm:text-3xl">
                   {identity.displayName}
@@ -69,7 +76,7 @@ export function ProfileOverview() {
             </div>
           </div>
 
-          <p className="mt-5 max-w-2xl whitespace-pre-wrap text-base leading-relaxed text-glitch-text/90">
+          <p className={cn(look?.slots?.["avatar.frame"] ? "mt-8" : "mt-5", "max-w-2xl whitespace-pre-wrap text-base leading-relaxed text-glitch-text/90")}>
             {identity.bio}
           </p>
 
@@ -92,6 +99,7 @@ export function ProfileOverview() {
             </div>
           </dl>
         </div>
+        </ProfileDecor>
       </motion.section>
 
       <section className="space-y-3">

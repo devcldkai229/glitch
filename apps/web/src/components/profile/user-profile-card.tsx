@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, Copy, Lock } from "lucide-react";
 
 import { CommunityIcon, UserAvatar } from "@/components/common/user-avatar";
+import { DecoratedAvatar, Nameplate, ProfileDecor } from "@/components/cosmetics/decorations";
 import { ProfileSocialActions } from "@/components/social/profile-social-actions";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -73,6 +74,7 @@ export function UserProfileCard({
   const here = contextCommunityId ? p.mutual.find((c) => c.id === contextCommunityId) : undefined;
 
   return (
+    <ProfileDecor userId={p.id}>
     <div className="grid overflow-hidden md:grid-cols-[320px_minmax(0,1fr)]">
       <section className="bg-glitch-surface-2/60 pb-6">
         <div
@@ -81,15 +83,19 @@ export function UserProfileCard({
           aria-hidden
         />
         <div className="-mt-12 px-6">
-          <UserAvatar
-            name={p.displayName}
-            dicebearSeed={p.avatarSeed}
-            size="xl"
-            status={online === undefined ? undefined : online ? "online" : "offline"}
-            className="rounded-full ring-[6px] ring-glitch-surface-2"
-          />
-          <h2 className="mt-3 font-display text-2xl leading-tight font-semibold text-glitch-text">{p.displayName}</h2>
-          <p className="font-mono text-sm text-glitch-muted">@{p.handle}</p>
+          <DecoratedAvatar userId={p.id} size={80}>
+            <UserAvatar
+              name={p.displayName}
+              dicebearSeed={p.avatarSeed}
+              size="xl"
+              status={online === undefined ? undefined : online ? "online" : "offline"}
+              className="rounded-full ring-[6px] ring-glitch-surface-2"
+            />
+          </DecoratedAvatar>
+          <Nameplate userId={p.id} className="-mx-2 mt-3 px-2 py-1">
+            <h2 className="font-display text-2xl leading-tight font-semibold text-glitch-text">{p.displayName}</h2>
+            <p className="font-mono text-sm text-glitch-muted">@{p.handle}</p>
+          </Nameplate>
           {p.restricted ? (
             <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-glitch-surface px-2.5 py-1 text-[12px] font-medium text-glitch-muted ring-1 ring-glitch-border">
               <Lock className="size-3.5" aria-hidden />
@@ -198,6 +204,7 @@ export function UserProfileCard({
       </section>
       )}
     </div>
+    </ProfileDecor>
   );
 }
 

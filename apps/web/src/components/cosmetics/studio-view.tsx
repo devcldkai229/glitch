@@ -268,7 +268,7 @@ export function StudioView() {
                   return (
                     <li key={s.slug} className="overflow-hidden rounded-2xl ring-1 ring-glitch-border">
                       <div className="grid h-36 place-items-center" style={themeStyle(col?.colors)}>
-                        <DecoratedAvatar loadout={look} size={56} animate="hover">
+                        <DecoratedAvatar loadout={look} size={56}>
                           <UserAvatar name={me.name} dicebearSeed={me.seed} size="lg" />
                         </DecoratedAvatar>
                       </div>

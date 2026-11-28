@@ -39,7 +39,7 @@ export function DecoratedAvatar({
   userId,
   loadout,
   size,
-  animate = "hover",
+  animate = "always",
   children,
   className,
 }: {
@@ -84,7 +84,7 @@ function gradient(colors: string[] | undefined, alpha: number): string {
 export function Nameplate({
   userId,
   loadout,
-  animate = "hover",
+  animate = "always",
   children,
   className,
 }: {
@@ -177,6 +177,44 @@ export function ProfileDecor({
           </span>
         </>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * A message wrapped in its author's nameplate: the same themed band and
+ * ambient sprite as the member list, behind the name and the text. Authors
+ * without a nameplate get the plain message.
+ */
+export function MessagePlate({
+  userId,
+  className,
+  children,
+}: {
+  userId?: string | null;
+  className?: string;
+  children: ReactNode;
+}) {
+  const l = useLoadout(userId);
+  const plate = slot(l, "nameplate.base");
+  if (!plate) return <>{children}</>;
+  const [a, b] = plate.render.colors?.length ? plate.render.colors : ["#818cf8", "#22d3ee"];
+  return (
+    <div
+      className={cn("relative isolate w-fit max-w-full overflow-hidden rounded-xl px-3 py-1.5 ring-1", className)}
+      style={{
+        background: `linear-gradient(100deg, color-mix(in oklab, ${a} 22%, transparent), color-mix(in oklab, ${b ?? a} 10%, transparent) 70%)`,
+        ["--tw-ring-color" as string]: `color-mix(in oklab, ${a} 35%, transparent)`,
+      }}
+    >
+      <span
+        className="pointer-events-none absolute inset-0 -z-10 opacity-45"
+        style={{ maskImage: "linear-gradient(90deg, black, transparent 85%)", WebkitMaskImage: "linear-gradient(90deg, black, transparent 85%)" }}
+        aria-hidden
+      >
+        <Sprite asset={plate.render.asset} mode="loop" tile scale={1} />
+      </span>
+      {children}
     </div>
   );
 }
