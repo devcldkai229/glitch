@@ -50,7 +50,7 @@ export async function AuthShell({
         <aside className="hidden flex-col justify-between border-r border-glitch-border/50 p-10 lg:flex lg:p-14">
           <Link
             href="/"
-            className="font-display text-2xl font-semibold tracking-tight text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
+            className="font-brand text-2xl font-semibold tracking-tight text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
           >
             GLITCH
           </Link>
@@ -72,7 +72,7 @@ export async function AuthShell({
           <div className="mb-10 flex items-center justify-between lg:hidden">
             <Link
               href="/"
-              className="font-display text-xl font-semibold text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
+              className="font-brand text-xl font-semibold text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
             >
               GLITCH
             </Link>

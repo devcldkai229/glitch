@@ -51,6 +51,8 @@ export type CommunityHeaderDto = {
   ai?: CommunityAiSettingsDto;
   /** settings.topic_keys, primary first. */
   topic_keys?: string[];
+  /** Main language (ISO 639-1 or "mul"), null when not set. */
+  primary_language?: string | null;
   version: number;
   icon_object_key?: string | null;
   banner_object_key?: string | null;
@@ -76,6 +78,8 @@ export type PatchCommunityBodyDto = {
   ai?: CommunityAiSettingsDto;
   /** Replaces settings.topic_keys (catalog keys, at most 3). */
   topic_keys?: string[];
+  /** Main language; "" clears it. */
+  primary_language?: string;
 };
 
 export type CommunityAiSettingsDto = {

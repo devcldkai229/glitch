@@ -22,12 +22,19 @@ const meta: CommunityAdminMeta = {
   joinPolicy: "OPEN",
   rules: ["Be kind"],
   coverImage: "/topics/tech.programming.webp",
+  primaryLanguage: "vi",
   ownerUserId: "wm-owner-sl",
   version: 3,
   lifecycleState: "ACTIVE",
 };
 
 describe("admin-settings", () => {
+  it("language change makes the draft dirty", () => {
+    const draft = { ...draftFromMeta(meta), primaryLanguage: "en" };
+    assert.equal(isSettingsDirty(draft, meta), true);
+    assert.equal(isSettingsDirty(draftFromMeta(meta), meta), false);
+  });
+
   it("draft dirty detection", () => {
     const draft = draftFromMeta(meta);
     assert.equal(isSettingsDirty(draft, meta), false);

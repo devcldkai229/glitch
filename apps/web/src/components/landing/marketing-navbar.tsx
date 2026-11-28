@@ -48,7 +48,7 @@ export function MarketingNavbar() {
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-8">
         <Link
           href="/#hero"
-          className="font-display text-lg font-semibold tracking-tight text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
+          className="font-brand text-lg font-semibold tracking-tight text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
         >
           GLITCH
         </Link>

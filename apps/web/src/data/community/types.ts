@@ -192,6 +192,8 @@ export type CommunityAdminMeta = {
   rules: string[];
   coverImage: string;
   iconImage?: string;
+  /** Main language code ("" = not set); drives Discover language shelves. */
+  primaryLanguage: string;
   ownerUserId: string;
   version: number;
   lifecycleState: CommunityLifecycleState;
@@ -274,6 +276,7 @@ export type CommunitySettingsDraft = {
   rules: string[];
   coverImage: string;
   iconImage?: string;
+  primaryLanguage: string;
   /** Snapshot version when draft was opened */
   baseVersion: number;
 };

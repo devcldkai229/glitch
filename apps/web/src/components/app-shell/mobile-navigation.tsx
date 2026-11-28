@@ -96,7 +96,7 @@ export function MobileNavigation() {
       <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
         <SheetContent side="left" className="w-[280px] p-0">
           <SheetHeader className="border-b border-glitch-border">
-            <SheetTitle className="font-display">GLITCH</SheetTitle>
+            <SheetTitle className="font-brand">GLITCH</SheetTitle>
             <SheetDescription>{t("nav.yourCommunities")}</SheetDescription>
           </SheetHeader>
           <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">

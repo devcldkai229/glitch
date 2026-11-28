@@ -8,9 +8,10 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-manrope);
-  --font-display: var(--font-syne);
+  --font-display: var(--font-be-vietnam);
+  --font-brand: var(--font-syne);
   --font-mono: var(--font-geist-mono);
-  --font-heading: var(--font-syne);
+  --font-heading: var(--font-be-vietnam);
   --animate-spotlight: spotlight 2s ease 0.75s 1 forwards;
   --color-glitch-bg: var(--glitch-bg);
   --color-glitch-surface: var(--glitch-surface);
@@ -64,6 +65,16 @@
 
 :root {
   /* Dark is the default theme (next-themes adds .dark; .light overrides below). */
+  /* Topic categories (Home & Discover, GL-ADR-033): decorative identity only;
+     text always uses the --glitch-* inks next to them. */
+  --cat-technology: #5aa9ff;
+  --cat-gaming: #a78bfa;
+  --cat-design: #f5a524;
+  --cat-entertainment: #f472b6;
+  --cat-learning: #34d399;
+  --cat-lifestyle: #22d3ee;
+  --cat-building: #fb7185;
+  --cat-none: var(--glitch-accent);
   --glitch-bg: #0b0d10;
   --glitch-surface: #14181f;
   --glitch-surface-2: #1a1f28;
@@ -283,4 +294,26 @@
   html {
     scroll-behavior: auto;
   }
+}
+
+/* Home & Discover shelves: horizontal scroll without a visible bar. */
+.shelf-scroll {
+  scrollbar-width: none;
+}
+.shelf-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes live-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+.live-dot {
+  animation: live-pulse 1.8s ease-in-out infinite;
+}
+[data-motion="minimal"] .live-dot {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-dot { animation: none; }
 }

@@ -192,6 +192,7 @@ export function communityHeaderToAdminMeta(
     rules: opts?.rules ?? h.rules ?? [],
     coverImage: opts?.coverImage ?? "",
     iconImage: opts?.iconImage,
+    primaryLanguage: h.primary_language ?? "",
     ownerUserId: h.owner_user_id,
     version: h.version,
     lifecycleState: lifecycleFromState(h.state),
@@ -215,6 +216,7 @@ export function patchCommunityBodyFromDraft(
     visibility: draft.visibility,
     join_policy: draft.joinPolicy,
     rules: draft.rules,
+    primary_language: draft.primaryLanguage,
   };
 }
 
