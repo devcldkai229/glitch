@@ -250,6 +250,9 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_GRPC_ADDR", "COMMUNITY_GRPC_ADDR")) { $v.Remove($k) }
       $v["PORT"] = "8091"; $v["HTTP_BIND"] = "127.0.0.1"
       $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"; $v["MESSAGING_INTERNAL_API_KEY"] = $keys.MESSAGING_INTERNAL_API_KEY
+      # Designer Studio asset library (GL-ADR-035): LocalStack S3, shared assets bucket.
+      $v["S3_ENDPOINT"] = "http://127.0.0.1:4566"; $v["S3_REGION"] = "ap-southeast-1"; $v["S3_BUCKET"] = "glitch-local-assets"
+      $v["S3_ACCESS_KEY_ID"] = "test"; $v["S3_SECRET_ACCESS_KEY"] = "test"
     }
     "realtime" {
       $v["WS_PUBLIC_URL"] = "ws://127.0.0.1:8084/ws"; $v["WS_ALLOWED_ORIGINS"] = "localhost:3000"

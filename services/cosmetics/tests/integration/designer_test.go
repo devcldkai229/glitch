@@ -1,0 +1,152 @@
+package integration_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/outbound/postgres"
+	app "github.com/devcldkai229/glitch/services/cosmetics/internal/application/cosmetics"
+	domain "github.com/devcldkai229/glitch/services/cosmetics/internal/domain/cosmetics"
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/ports"
+)
+
+func TestDesignerStudioFlow(t *testing.T) {
+	pool := migrated(t)
+	ctx := context.Background()
+	store := &postgres.Store{Pool: pool}
+	d := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO cosmetics.designers (user_id, granted_by) VALUES ($1, 'test')`, d); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.IsDesigner(ctx, d); err != nil || !ok {
+		t.Fatalf("designer: %v %v", ok, err)
+	}
+	if ok, _ := store.IsDesigner(ctx, uuid.New()); ok {
+		t.Fatal("stranger is a designer")
+	}
+
+	// Asset import is idempotent on content hash.
+	sheet, _ := json.Marshal(domain.Sheet{W: 16, H: 16, Loop: true, Frames: [][3]int{{0, 0, 80}}})
+	in := ports.Asset{OwnerID: d, Name: "Spark", Family: "fire", PNGSHA256: []byte{1}, ContentHash: []byte{1, 2}, ObjectKey: "cosmetics/assets/01.png",
+		Bytes: 10, Width: 16, Height: 16, FrameW: 16, FrameH: 16, FrameCount: 1, Loop: true, Sheet: sheet, License: "CC0"}
+	a, created, err := store.CreateAsset(ctx, in)
+	if err != nil || !created {
+		t.Fatalf("asset: %v %v", created, err)
+	}
+	again, created, err := store.CreateAsset(ctx, in)
+	if err != nil || created || again.ID != a.ID {
+		t.Fatalf("re-import: %v %v", created, err)
+	}
+	if list, err := store.Assets(ctx, ports.AssetQuery{Search: "spa", Limit: 10}); err != nil || len(list) != 1 {
+		t.Fatalf("library search: %d %v", len(list), err)
+	}
+
+	col, err := store.SaveCollection(ctx, d, ports.CollectionInput{Theme: "ember", NameEN: "Ember", NameVI: "Than hồng", Colors: []string{"#ff6600"}})
+	if err != nil || col.Status != "DRAFT" || !domain.IsDesignerSlug(col.Slug) {
+		t.Fatalf("collection: %+v %v", col, err)
+	}
+	off := [2]float64{0, 0.2}
+	frame, err := store.SaveItem(ctx, d, ports.ItemInput{Slot: "avatar.frame", Collection: col.Slug, Rarity: "EPIC", NameEN: "Ember ring", NameVI: "Vòng than",
+		Render: domain.RenderSpec{Asset: "asset/" + a.ID.String(), Anchor: "center", Offset: &off}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plate, err := store.SaveItem(ctx, d, ports.ItemInput{Slot: "nameplate.base", Collection: col.Slug, Rarity: "RARE", NameEN: "Ember plate", NameVI: "Bảng than",
+		Render: domain.RenderSpec{Asset: "pvfx/fire/campfire"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An unknown uploaded asset is refused.
+	if _, err := store.SaveItem(ctx, d, ports.ItemInput{Slot: "avatar.aura", Rarity: "RARE", NameEN: "x", NameVI: "x",
+		Render: domain.RenderSpec{Asset: "asset/" + uuid.New().String()}}); !errors.Is(err, ports.ErrInvalid) {
+		t.Fatalf("unknown asset: %v", err)
+	}
+	// Drafts stay hidden from the public asset check and catalog.
+	if pub, _ := store.AssetPublished(ctx, a.ID); pub {
+		t.Fatal("draft asset published")
+	}
+
+	// Publish needs a pack; a one-slot pack is refused by the pack rules.
+	if _, err := store.Publish(ctx, d, col.Slug, col.Version); !errors.Is(err, ports.ErrInvalid) {
+		t.Fatalf("publish without packs: %v", err)
+	}
+	if _, err := store.SaveSet(ctx, d, ports.SetInput{Collection: col.Slug, NameEN: "Solo", NameVI: "Solo", Slots: map[string]string{"avatar.frame": frame.Slug}}); !errors.Is(err, domain.ErrInvalidDesign) {
+		t.Fatalf("one-slot pack: %v", err)
+	}
+	pack, err := store.SaveSet(ctx, d, ports.SetInput{Collection: col.Slug, NameEN: "Ember pack", NameVI: "Gói than",
+		Slots: map[string]string{"avatar.frame": frame.Slug, "nameplate.base": plate.Slug}, Price: &domain.Price{AmountMinor: 499, Currency: "USD"}})
+	if err != nil || pack.Price == nil || pack.Price.AmountMinor != 499 {
+		t.Fatalf("pack: %+v %v", pack, err)
+	}
+	// Stale version → conflict.
+	if _, err := store.Publish(ctx, d, col.Slug, col.Version+5); !errors.Is(err, ports.ErrConflict) {
+		t.Fatalf("stale publish: %v", err)
+	}
+	res, err := store.Publish(ctx, d, col.Slug, col.Version)
+	if err != nil || res.Items != 2 || res.Sets != 1 {
+		t.Fatalf("publish: %+v %v", res, err)
+	}
+	if pub, _ := store.AssetPublished(ctx, a.ID); !pub {
+		t.Fatal("asset of a published item must be visible")
+	}
+
+	cat, err := store.Catalog(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed *ports.CatalogSet
+	for i := range cat.Sets {
+		if cat.Sets[i].Slug == pack.Slug {
+			listed = &cat.Sets[i]
+		}
+	}
+	if listed == nil || !listed.Price.Priced() || listed.Origin != "DESIGNER" || len(listed.Slots) != 2 {
+		t.Fatalf("catalog pack: %+v", listed)
+	}
+
+	// Priced pack cannot be claimed; the service refuses before any grant.
+	buyer := &app.Service{Store: store, Users: users{uuid.New()}}
+	if _, err := buyer.Claim(ctx, "i", "s", nil, pack.Slug); !errors.Is(err, app.ErrNotForSale) {
+		t.Fatalf("claim priced pack: %v", err)
+	}
+
+	// Editing a published item's art creates a new revision.
+	ws, _ := store.Workspace(ctx)
+	var cur ports.DesignerItem
+	for _, it := range ws.Items {
+		if it.Slug == frame.Slug {
+			cur = it
+		}
+	}
+	edited, err := store.SaveItem(ctx, d, ports.ItemInput{Slug: frame.Slug, Slot: "avatar.frame", Collection: col.Slug, Rarity: "EPIC",
+		NameEN: "Ember ring", NameVI: "Vòng than", Render: domain.RenderSpec{Asset: "pvfx/fire/campfire", Scale: 1.5}, Expected: cur.Version})
+	if err != nil || edited.Revision != 2 || edited.Status != "PUBLISHED" {
+		t.Fatalf("edit published: %+v %v", edited, err)
+	}
+	if _, err := store.SaveItem(ctx, d, ports.ItemInput{Slug: frame.Slug, Slot: "avatar.aura", Rarity: "EPIC", NameEN: "x", NameVI: "x",
+		Render: domain.RenderSpec{Asset: "pvfx/fire/campfire"}, Expected: edited.Version}); !errors.Is(err, ports.ErrInvalid) {
+		t.Fatalf("published item changed slot: %v", err)
+	}
+
+	// Retire: the pack leaves the catalog.
+	ws, _ = store.Workspace(ctx)
+	var colNow ports.DesignerCollection
+	for _, c := range ws.Collections {
+		if c.Slug == col.Slug {
+			colNow = c
+		}
+	}
+	if err := store.Retire(ctx, d, col.Slug, colNow.Version); err != nil {
+		t.Fatal(err)
+	}
+	cat, _ = store.Catalog(ctx)
+	for _, s := range cat.Sets {
+		if s.Slug == pack.Slug {
+			t.Fatal("retired pack still listed")
+		}
+	}
+}

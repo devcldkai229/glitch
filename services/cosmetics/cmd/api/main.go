@@ -21,7 +21,9 @@ import (
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/outbound/internalapi"
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/outbound/redisx"
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/outbound/s3store"
 	app "github.com/devcldkai229/glitch/services/cosmetics/internal/application/cosmetics"
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/application/designer"
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/auth"
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/catalog"
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/config"
@@ -80,13 +82,26 @@ func main() {
 		Effects:   &redisx.Effects{Client: rdb},
 	}
 
+	// Designer Studio (GL-ADR-035): asset bytes in LocalStack S3.
+	studio := &designer.Service{Store: store, Users: svc.Users, CatalogChanged: svc.ResetCatalogCache}
+	if cfg.S3Endpoint != "" {
+		objects, err := s3store.New(s3store.Config{Endpoint: cfg.S3Endpoint, Bucket: cfg.S3Bucket, Region: cfg.S3Region,
+			AccessKeyID: cfg.S3AccessKeyID, SecretAccessKey: cfg.S3SecretAccessKey})
+		if err != nil {
+			log.Fatalf("s3: %v", err)
+		}
+		studio.Objects = objects
+	} else {
+		log.Printf("cosmetics: S3_ENDPOINT unset, Designer Studio uploads are off")
+	}
+
 	verifier := &auth.JWKSVerifier{
 		Issuer: cfg.Issuer, ClientID: cfg.ClientID, JWKSURL: cfg.JWKSURL, TTL: cfg.JWKSCacheTTL,
 		MinRefresh: time.Minute, Client: &http.Client{Timeout: 10 * time.Second},
 	}
 	srv := &http.Server{
 		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port,
-		Handler:           httpapi.NewMux(httpapi.Deps{Verifier: verifier, Service: svc}),
+		Handler:           httpapi.NewMux(httpapi.Deps{Verifier: verifier, Service: svc, Designer: studio}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {

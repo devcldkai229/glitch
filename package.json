@@ -18,6 +18,7 @@
     "services:db-ensure": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/db-ensure.ps1",
     "infra:redis-heal": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/redis-cache-heal.ps1",
     "stickers:restore": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/stickers-restore.ps1",
+    "cosmetics:designer": "node tools/cosmetics-designer.mjs",
     "search:es-init": "cd services/search && uv run --frozen search-cli es-init",
     "search:backfill": "cd services/search && uv run --frozen search-cli backfill --community"
   },

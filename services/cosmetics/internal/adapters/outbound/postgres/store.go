@@ -129,7 +129,7 @@ func (s *Store) SyncCatalog(ctx context.Context, c catalog.Catalog) (int, error)
 func (s *Store) Catalog(ctx context.Context) (ports.CatalogView, error) {
 	var v ports.CatalogView
 	rows, err := s.Pool.Query(ctx, `
-		SELECT slug, theme_key, name_en, name_vi, coalesce(description_en, ''), coalesce(description_vi, ''), colors, sort_order
+		SELECT slug, theme_key, name_en, name_vi, coalesce(description_en, ''), coalesce(description_vi, ''), colors, sort_order, origin
 		FROM cosmetics.collections WHERE status = 'PUBLISHED' ORDER BY sort_order, id`)
 	if err != nil {
 		return v, err
@@ -137,7 +137,7 @@ func (s *Store) Catalog(ctx context.Context) (ports.CatalogView, error) {
 	for rows.Next() {
 		var c ports.CatalogCollection
 		var colors []byte
-		if err := rows.Scan(&c.Slug, &c.Theme, &c.NameEN, &c.NameVI, &c.DescriptionEN, &c.DescriptionVI, &colors, &c.SortOrder); err != nil {
+		if err := rows.Scan(&c.Slug, &c.Theme, &c.NameEN, &c.NameVI, &c.DescriptionEN, &c.DescriptionVI, &colors, &c.SortOrder, &c.Origin); err != nil {
 			rows.Close()
 			return v, err
 		}
@@ -151,7 +151,7 @@ func (s *Store) Catalog(ctx context.Context) (ports.CatalogView, error) {
 	rows, err = s.Pool.Query(ctx, `
 		SELECT i.id, i.slug, i.kind, coalesce(c.slug, ''), i.rarity, i.name_en, i.name_vi, i.status, i.current_revision, r.render_spec,
 		       coalesce((SELECT array_agg(slot_key ORDER BY slot_key) FROM cosmetics.item_slots s WHERE s.item_id = i.id), '{}'),
-		       i.sort_order
+		       i.sort_order, i.origin
 		FROM cosmetics.items i
 		JOIN cosmetics.item_revisions r ON r.item_id = i.id AND r.revision = i.current_revision
 		LEFT JOIN cosmetics.collections c ON c.id = i.collection_id
@@ -163,7 +163,7 @@ func (s *Store) Catalog(ctx context.Context) (ports.CatalogView, error) {
 	for rows.Next() {
 		var it ports.CatalogItem
 		if err := rows.Scan(&it.ID, &it.Slug, &it.Kind, &it.Collection, &it.Rarity, &it.NameEN, &it.NameVI, &it.Status,
-			&it.Revision, &it.Render, &it.Slots, &it.SortOrder); err != nil {
+			&it.Revision, &it.Render, &it.Slots, &it.SortOrder, &it.Origin); err != nil {
 			rows.Close()
 			return v, err
 		}
@@ -173,33 +173,14 @@ func (s *Store) Catalog(ctx context.Context) (ports.CatalogView, error) {
 	if err := rows.Err(); err != nil {
 		return v, err
 	}
-	rows, err = s.Pool.Query(ctx, `
-		SELECT d.slug, coalesce(c.slug, ''), d.name_en, d.name_vi, ds.slot_key, i.slug
-		FROM cosmetics.decorated_sets d
-		LEFT JOIN cosmetics.collections c ON c.id = d.collection_id
-		JOIN cosmetics.decorated_set_slots ds ON ds.set_id = d.id
-		JOIN cosmetics.items i ON i.id = ds.item_id
-		WHERE d.status = 'PUBLISHED'
-		ORDER BY d.sort_order, d.id, ds.slot_key`)
+	sets, err := s.sets(ctx, s.Pool, `d.status = 'PUBLISHED'`, nil)
 	if err != nil {
 		return v, err
 	}
-	defer rows.Close()
-	idx := map[string]int{}
-	for rows.Next() {
-		var slug, col, en, vi, slot, item string
-		if err := rows.Scan(&slug, &col, &en, &vi, &slot, &item); err != nil {
-			return v, err
-		}
-		i, ok := idx[slug]
-		if !ok {
-			i = len(v.Sets)
-			idx[slug] = i
-			v.Sets = append(v.Sets, ports.CatalogSet{Slug: slug, Collection: col, NameEN: en, NameVI: vi, Slots: map[string]string{}})
-		}
-		v.Sets[i].Slots[slot] = item
+	for _, x := range sets {
+		v.Sets = append(v.Sets, x.CatalogSet)
 	}
-	return v, rows.Err()
+	return v, nil
 }
 
 // Inventory lists the items a user owns, newest first.

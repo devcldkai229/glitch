@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/catalog"
@@ -19,6 +20,9 @@ var (
 	ErrInactive = errors.New("ports: inactive user")
 	// ErrConflict: optimistic version mismatch.
 	ErrConflict = errors.New("ports: version conflict")
+	// ErrInvalid: stored rows reject a designer change (unknown slug, wrong
+	// state, asset no longer in the library).
+	ErrInvalid = errors.New("ports: invalid change")
 )
 
 // UserResolver maps a verified (issuer, subject) to an ACTIVE Identity user.
@@ -40,6 +44,7 @@ type CatalogItem struct {
 	Render     json.RawMessage
 	Slots      []string
 	SortOrder  int
+	Origin     string
 }
 
 // CatalogCollection is a themed group of items.
@@ -52,6 +57,7 @@ type CatalogCollection struct {
 	DescriptionVI string
 	Colors        []string
 	SortOrder     int
+	Origin        string
 }
 
 // CatalogSet is a GLITCH Decorated preset.
@@ -61,6 +67,9 @@ type CatalogSet struct {
 	NameEN     string
 	NameVI     string
 	Slots      map[string]string // slot → item slug
+	Origin     string
+	// Price is the pack's list price (nil or 0: free). Commerce is not live yet.
+	Price *domain.Price
 }
 
 // CatalogView is the readable catalog.
@@ -156,4 +165,138 @@ type Effects interface {
 	Claim(ctx context.Context, key string, ttl time.Duration) (bool, error)
 	// Publish sends the trigger on the Realtime stream (rt:comm:{id} or rt:ch:{id}).
 	Publish(ctx context.Context, stream string, t Trigger) error
+}
+
+// ---- Designer Studio (GL-ADR-035) ----
+
+// Asset is one uploaded sprite sheet (bytes in object storage).
+type Asset struct {
+	ID          uuid.UUID
+	OwnerID     uuid.UUID
+	Name        string
+	Family      string
+	PNGSHA256   []byte
+	ContentHash []byte
+	ObjectKey   string
+	Bytes       int64
+	Width       int
+	Height      int
+	FrameW      int
+	FrameH      int
+	FrameCount  int
+	Loop        bool
+	Sheet       json.RawMessage
+	SourcePath  string
+	License     string
+	Attribution string
+	State       string
+	CreatedAt   time.Time
+}
+
+// AssetQuery pages the asset library newest first (keyset on created_at, id).
+type AssetQuery struct {
+	Search    string
+	Family    string
+	AfterTime *time.Time
+	AfterID   uuid.UUID
+	Limit     int
+}
+
+// DesignerItem is a designer-authored item with its current revision.
+type DesignerItem struct {
+	CatalogItem
+	Origin    string
+	Version   int64
+	UpdatedAt time.Time
+}
+
+// DesignerCollection is a designer theme with its status.
+type DesignerCollection struct {
+	CatalogCollection
+	Status  string
+	Version int64
+}
+
+// DesignerSet is a pack (decorated set) with its list price.
+type DesignerSet struct {
+	CatalogSet
+	DescriptionEN string
+	DescriptionVI string
+	Status        string
+	Version       int64
+}
+
+// Workspace is everything the Designer Studio edits.
+type Workspace struct {
+	Collections []DesignerCollection
+	Items       []DesignerItem
+	Sets        []DesignerSet
+}
+
+// ItemInput creates or edits a designer item.
+type ItemInput struct {
+	Slug       string // "" creates
+	Slot       string
+	Collection string // optional collection slug
+	Rarity     string
+	NameEN     string
+	NameVI     string
+	Render     domain.RenderSpec
+	Expected   int64 // optimistic version on edit
+}
+
+// CollectionInput creates or edits a designer collection.
+type CollectionInput struct {
+	Slug          string
+	Theme         string
+	NameEN        string
+	NameVI        string
+	DescriptionEN string
+	DescriptionVI string
+	Colors        []string
+	Expected      int64
+}
+
+// SetInput creates or edits a pack.
+type SetInput struct {
+	Slug          string
+	Collection    string
+	NameEN        string
+	NameVI        string
+	DescriptionEN string
+	DescriptionVI string
+	Slots         map[string]string
+	Price         *domain.Price
+	Expected      int64
+}
+
+// PublishResult counts what a publish made visible.
+type PublishResult struct {
+	Items int
+	Sets  int
+}
+
+// DesignerStore is the designer side of the cosmetics schema.
+type DesignerStore interface {
+	IsDesigner(ctx context.Context, userID uuid.UUID) (bool, error)
+	// CreateAsset inserts the asset or returns the existing one with the same content hash.
+	CreateAsset(ctx context.Context, a Asset) (Asset, bool, error)
+	Assets(ctx context.Context, q AssetQuery) ([]Asset, error)
+	Asset(ctx context.Context, id uuid.UUID) (Asset, error)
+	// AssetPublished reports whether a published or retired item revision uses the asset.
+	AssetPublished(ctx context.Context, id uuid.UUID) (bool, error)
+	Workspace(ctx context.Context) (Workspace, error)
+	SaveItem(ctx context.Context, actor uuid.UUID, in ItemInput) (DesignerItem, error)
+	SaveCollection(ctx context.Context, actor uuid.UUID, in CollectionInput) (DesignerCollection, error)
+	SaveSet(ctx context.Context, actor uuid.UUID, in SetInput) (DesignerSet, error)
+	// Publish makes a collection, its packs and their items visible in one transaction.
+	Publish(ctx context.Context, actor uuid.UUID, collection string, expected int64) (PublishResult, error)
+	// Retire stops offering a collection and its packs; owners keep their items.
+	Retire(ctx context.Context, actor uuid.UUID, collection string, expected int64) error
+}
+
+// ObjectStore keeps asset bytes (LocalStack S3).
+type ObjectStore interface {
+	Put(ctx context.Context, key, contentType string, body []byte) error
+	Get(ctx context.Context, key string) (io.ReadCloser, int64, error)
 }

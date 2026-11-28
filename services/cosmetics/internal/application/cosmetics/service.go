@@ -24,6 +24,9 @@ var (
 	ErrConflict     = errors.New("cosmetics: version conflict")
 	ErrInactive     = errors.New("cosmetics: inactive account")
 	ErrUnavailable  = errors.New("cosmetics: unavailable")
+	// ErrNotForSale: a priced pack, or an item sold only inside a pack, cannot
+	// be claimed as a gift (Commerce is not live yet).
+	ErrNotForSale = errors.New("cosmetics: not for sale yet")
 )
 
 // MissingItemsError lists the set items the user does not own yet.
@@ -46,6 +49,9 @@ const (
 	// FirstMessageMaxAge: a trigger request for an older message is refused.
 	FirstMessageMaxAge = 2 * time.Minute
 	TriggerTTL         = 8 * time.Second
+	// CatalogTTL bounds how stale another instance's cached catalog can be
+	// after a Designer Studio publish (this instance drops its cache at once).
+	CatalogTTL = 60 * time.Second
 )
 
 // Service wires the ports.
@@ -57,8 +63,9 @@ type Service struct {
 	Effects   ports.Effects
 	Now       func() time.Time
 
-	mu      sync.Mutex
-	catalog *ports.CatalogView
+	mu       sync.Mutex
+	catalog  *ports.CatalogView
+	cachedAt time.Time
 }
 
 func (s *Service) now() time.Time {
@@ -79,12 +86,14 @@ func (s *Service) actor(ctx context.Context, issuer, subject string) (uuid.UUID,
 	return id, nil
 }
 
-// Catalog returns the catalog, cached in process (it changes only at sync).
+// Catalog returns the catalog, cached in process for CatalogTTL (it changes
+// at sync and on a Designer Studio publish or retire).
 func (s *Service) Catalog(ctx context.Context) (ports.CatalogView, error) {
 	s.mu.Lock()
 	c := s.catalog
+	fresh := c != nil && s.now().Sub(s.cachedAt) < CatalogTTL
 	s.mu.Unlock()
-	if c != nil {
+	if fresh {
 		return *c, nil
 	}
 	v, err := s.Store.Catalog(ctx)
@@ -93,6 +102,7 @@ func (s *Service) Catalog(ctx context.Context) (ports.CatalogView, error) {
 	}
 	s.mu.Lock()
 	s.catalog = &v
+	s.cachedAt = s.now()
 	s.mu.Unlock()
 	return v, nil
 }
@@ -120,15 +130,30 @@ func (s *Service) Claim(ctx context.Context, issuer, subject string, items []str
 	if err != nil {
 		return nil, err
 	}
-	if set != "" {
-		cat, err := s.Catalog(ctx)
-		if err != nil {
-			return nil, err
+	cat, err := s.Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Designer items are offered inside packs only: no single-item gift.
+	designer := map[string]bool{}
+	for _, it := range cat.Items {
+		if it.Origin == "DESIGNER" {
+			designer[it.Slug] = true
 		}
+	}
+	for _, slug := range items {
+		if designer[slug] {
+			return nil, ErrNotForSale
+		}
+	}
+	if set != "" {
 		found := false
 		for _, st := range cat.Sets {
 			if st.Slug == set {
 				found = true
+				if st.Price.Priced() {
+					return nil, ErrNotForSale
+				}
 				for _, slug := range st.Slots {
 					items = append(items, slug)
 				}

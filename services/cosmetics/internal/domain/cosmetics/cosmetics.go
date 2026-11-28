@@ -54,18 +54,37 @@ var Rarities = []string{"COMMON", "RARE", "EPIC", "LEGENDARY"}
 const RenderSchemaVersion = 1
 
 var (
-	assetKey = regexp.MustCompile(`^pvfx/[a-z]+/[a-z0-9-]+(@[a-z]+)?$`)
+	// Bundled PVFX sheets (pvfx/<family>/<effect>[@variant]) or a Designer
+	// Studio upload (asset/<uuid>), resolved by the client.
+	assetKey = regexp.MustCompile(`^(pvfx/[a-z]+/[a-z0-9-]+(@[a-z]+)?|asset/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
 	hexColor = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 )
 
 // RenderSpec is what a client needs to draw an item. Only whitelisted data:
 // an asset key (resolved by the client to a bundled sprite sheet), up to two
 // theme colours and bounded numbers. Never URLs, CSS, scripts or shaders.
+//
+// Anchor and Offset (Designer Studio) place the sprite on its surface: the
+// anchor picks a reference point of the host box, the offset moves it by a
+// fraction of the box size (-0.5..0.5 on each axis). Both are optional.
 type RenderSpec struct {
-	Asset   string   `json:"asset"`
-	Colors  []string `json:"colors,omitempty"`
-	Scale   float64  `json:"scale,omitempty"`
-	Opacity float64  `json:"opacity,omitempty"`
+	Asset   string      `json:"asset"`
+	Colors  []string    `json:"colors,omitempty"`
+	Scale   float64     `json:"scale,omitempty"`
+	Opacity float64     `json:"opacity,omitempty"`
+	Anchor  string      `json:"anchor,omitempty"`
+	Offset  *[2]float64 `json:"offset,omitempty"`
+}
+
+// Anchors a render spec may name.
+var Anchors = map[string]bool{"center": true, "top": true, "bottom": true, "left": true, "right": true}
+
+// UploadedAssetID returns the asset id of an asset/<uuid> key ("" for bundled sheets).
+func (s RenderSpec) UploadedAssetID() string {
+	if len(s.Asset) > 6 && s.Asset[:6] == "asset/" {
+		return s.Asset[6:]
+	}
+	return ""
 }
 
 // ErrInvalidSpec: a render spec outside the whitelist.
@@ -89,6 +108,16 @@ func (s RenderSpec) Validate() error {
 	}
 	if s.Opacity < 0 || s.Opacity > 1 {
 		return fmt.Errorf("%w: opacity", ErrInvalidSpec)
+	}
+	if s.Anchor != "" && !Anchors[s.Anchor] {
+		return fmt.Errorf("%w: anchor %q", ErrInvalidSpec, s.Anchor)
+	}
+	if s.Offset != nil {
+		for _, v := range s.Offset {
+			if v < -0.5 || v > 0.5 || v != v {
+				return fmt.Errorf("%w: offset", ErrInvalidSpec)
+			}
+		}
 	}
 	return nil
 }

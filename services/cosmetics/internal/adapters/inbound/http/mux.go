@@ -11,6 +11,7 @@ import (
 	"time"
 
 	app "github.com/devcldkai229/glitch/services/cosmetics/internal/application/cosmetics"
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/application/designer"
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/auth"
 	domain "github.com/devcldkai229/glitch/services/cosmetics/internal/domain/cosmetics"
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/ports"
@@ -21,6 +22,7 @@ import (
 type Deps struct {
 	Verifier auth.Verifier
 	Service  *app.Service
+	Designer *designer.Service
 }
 
 // NewMux builds the router.
@@ -39,6 +41,9 @@ func NewMux(d Deps) *http.ServeMux {
 	mux.Handle("POST /v1/loadouts/batch", authMW(http.HandlerFunc(batchLoadouts(d))))
 	mux.Handle("POST /v1/effects/entrance", authMW(http.HandlerFunc(entrance(d))))
 	mux.Handle("POST /v1/effects/first-message", authMW(http.HandlerFunc(firstMessage(d))))
+	if d.Designer != nil {
+		registerDesigner(mux, d, authMW)
+	}
 	return mux
 }
 
@@ -57,6 +62,8 @@ func writeAppError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &missing):
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "NOT_OWNED", "message": "you do not own every item yet", "items": missing.Items})
+	case errors.Is(err, app.ErrNotForSale):
+		writeError(w, http.StatusConflict, "NOT_FOR_SALE", "this pack is not on sale yet")
 	case errors.Is(err, app.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request")
 	case errors.Is(err, app.ErrNotFound):
@@ -111,7 +118,7 @@ func catalog(d Deps) http.HandlerFunc {
 		cols := make([]map[string]any, 0, len(v.Collections))
 		for _, c := range v.Collections {
 			cols = append(cols, map[string]any{
-				"slug": c.Slug, "theme": c.Theme, "colors": c.Colors,
+				"slug": c.Slug, "theme": c.Theme, "colors": c.Colors, "origin": c.Origin,
 				"name":        map[string]string{"en": c.NameEN, "vi": c.NameVI},
 				"description": map[string]string{"en": c.DescriptionEN, "vi": c.DescriptionVI},
 			})
@@ -121,16 +128,23 @@ func catalog(d Deps) http.HandlerFunc {
 			items = append(items, map[string]any{
 				"slug": it.Slug, "kind": it.Kind, "collection": it.Collection, "rarity": it.Rarity,
 				"name": map[string]string{"en": it.NameEN, "vi": it.NameVI}, "status": it.Status,
-				"revision": it.Revision, "render": it.Render, "slots": it.Slots,
-				// Launch phase: every published item is a free gift (no Commerce yet).
-				"acquire": map[string]string{"type": "LAUNCH_GIFT"},
+				"revision": it.Revision, "render": it.Render, "slots": it.Slots, "origin": it.Origin,
+				// Launch phase: catalog items are free gifts; Designer Studio items
+				// come inside packs only (no Commerce yet).
+				"acquire": map[string]string{"type": acquireType(it.Origin)},
 			})
 		}
 		sets := make([]map[string]any, 0, len(v.Sets))
 		for _, s := range v.Sets {
+			acquire := "LAUNCH_GIFT"
+			if s.Price.Priced() {
+				acquire = "PRICE" // listed price; buying opens with Commerce
+			}
 			sets = append(sets, map[string]any{
-				"slug": s.Slug, "collection": s.Collection, "slots": s.Slots,
-				"name": map[string]string{"en": s.NameEN, "vi": s.NameVI},
+				"slug": s.Slug, "collection": s.Collection, "slots": s.Slots, "origin": s.Origin,
+				"name":    map[string]string{"en": s.NameEN, "vi": s.NameVI},
+				"price":   priceJSON(s.Price),
+				"acquire": map[string]string{"type": acquire},
 			})
 		}
 		body, _ := json.Marshal(map[string]any{"collections": cols, "items": items, "sets": sets, "slots": domain.Slots()})
@@ -355,4 +369,11 @@ func firstMessage(d Deps) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusOK, triggerJSON(res))
 	}
+}
+
+func acquireType(origin string) string {
+	if origin == "DESIGNER" {
+		return "PACK_ONLY"
+	}
+	return "LAUNCH_GIFT"
 }
