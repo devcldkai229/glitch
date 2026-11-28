@@ -17,9 +17,18 @@
     internal key, live data sources and the cache cluster.
   Prints only key NAMES it changed, never values. Idempotent.
 
+.PARAMETER PostgresPort
+  Moves the compose Postgres host port (writes POSTGRES_PORT in
+  deploy/docker's env file). Recreate the container afterwards with
+  "docker compose up -d postgres" (same volume, data kept), then run
+  this script again so every DATABASE_URL follows the new port.
+
 .EXAMPLE
   pnpm services:env
+.EXAMPLE
+  pnpm services:env -PostgresPort 5434
 #>
+param([string]$PostgresPort = "")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -169,6 +178,12 @@ try {
   $mapped = (docker port glitch-postgres 5432/tcp 2>$null | Select-Object -First 1)
   if ($mapped -match ':(\d+)$') { $pgPort = $Matches[1] }
 } catch { }
+if ($PostgresPort) {
+  if ($PostgresPort -notmatch '^\d{4,5}$') { throw "PostgresPort must be a port number." }
+  # An explicit port wins (the container may be stopped because its old port is taken).
+  $pgPort = $PostgresPort
+  Set-DotEnv $dockerEnvPath @{ POSTGRES_PORT = $PostgresPort } "deploy/docker"
+}
 Write-Host "Updating local env files (values are never printed):"
 $idVals = @{
   IDENTITY_INTERNAL_API_KEY = $keys.IDENTITY_INTERNAL_API_KEY; GRPC_PORT = "9081"
@@ -179,6 +194,15 @@ $idVals = @{
 foreach ($k in $sns.Keys) { $idVals[$k] = $sns[$k] }
 $idSqs = Get-SqsEnv "identity"
 foreach ($k in $idSqs.Keys) { $idVals[$k] = $idSqs[$k] }
+# Identity's DB URLs are owner-maintained (they carry the role password):
+# only their host port follows the compose Postgres, nothing else changes.
+foreach ($k in @("DATABASE_URL", "MIGRATION_DATABASE_URL")) {
+  $u = $idEnv[$k]
+  if ($u -and -not (Test-Placeholder $u)) {
+    $moved = $u -replace '@(127\.0\.0\.1|localhost):\d+/', ('@$1:' + $pgPort + '/')
+    if ($moved -ne $u) { $idVals[$k] = $moved }
+  }
+}
 Set-DotEnv $identityEnvPath $idVals "identity"
 
 Set-DotEnv $dockerEnvPath @{ ELASTIC_PASSWORD = $esPw; LIVEKIT_API_SECRET = $keys.LIVEKIT_API_SECRET } "deploy/docker"

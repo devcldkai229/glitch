@@ -3,7 +3,7 @@
 -- write statement leaves no rows behind. Still: ANALYZE executes the query.
 --
 -- Usage (local Compose, port from deploy/docker/.env.example):
---   psql "postgres://<svc>_app:<local-password>@localhost:5433/glitch" -f explain.sql
+--   psql "postgres://<svc>_app:<local-password>@localhost:5434/glitch" -f explain.sql
 -- Replace every <...> before running.
 
 BEGIN;
