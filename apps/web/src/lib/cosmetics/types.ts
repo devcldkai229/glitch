@@ -1,6 +1,44 @@
 /** Cosmetics wire types (GL-ADR-034), as Cosmetics returns them through /api/gw/cosmetics. */
 
+/** A→B motion of a scene layer (fractions of the host box). */
+export type Motion = {
+  from: [number, number];
+  to: [number, number];
+  duration_ms: number;
+  easing?: "linear" | "ease-in" | "ease-out" | "ease-in-out";
+  repeat?: "loop" | "pingpong" | "once";
+  delay_ms?: number;
+};
+
+export type SceneLayerType = "sprite" | "glow" | "vignette" | "gradient" | "rays" | "sparkles" | "beam" | "ring";
+export type Blend = "normal" | "screen" | "lighten" | "multiply" | "overlay" | "soft-light" | "color-dodge";
+export type LayerAnim = "none" | "pulse" | "spin" | "float" | "flicker" | "sweep" | "twinkle";
+
+/** One whitelisted scene layer (GL-ADR-037); x/y are the layer centre as a fraction of the host box. */
+export type SceneLayer = {
+  type: SceneLayerType;
+  asset?: string;
+  x: number;
+  y: number;
+  w?: number;
+  h?: number;
+  scale?: number;
+  rotate?: number;
+  opacity?: number;
+  colors?: string[];
+  blend?: Blend;
+  anim?: LayerAnim;
+  speed?: number;
+  count?: number;
+  angle?: number;
+  softness?: number;
+  z?: "front" | "back";
+  flip?: boolean;
+  motion?: Motion;
+};
+
 export type RenderSpec = {
+  /** Main sprite ("" when the item is a scene only). */
   asset: string;
   colors?: string[];
   scale?: number;
@@ -11,6 +49,8 @@ export type RenderSpec = {
   /** Premium entrance (GL-ADR-036, LEGENDARY entrance items only). */
   shake?: "soft" | "strong";
   cinematic?: boolean;
+  /** Extra layers on the same surface (GL-ADR-037). */
+  scene?: SceneLayer[];
 };
 
 export type SlotKey =

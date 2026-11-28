@@ -317,3 +317,38 @@
 @media (prefers-reduced-motion: reduce) {
   .live-dot { animation: none; }
 }
+
+/* Cosmetic scene layers (GL-ADR-037): whitelisted light and shape motion. */
+@keyframes glitch-fx-pulse {
+  0%, 100% { transform: translate(-50%, -50%) rotate(var(--fx-rot, 0deg)) scale(1); opacity: var(--fx-op, 1); }
+  50% { transform: translate(-50%, -50%) rotate(var(--fx-rot, 0deg)) scale(1.12); opacity: calc(var(--fx-op, 1) * 0.65); }
+}
+@keyframes glitch-fx-spin {
+  from { transform: translate(-50%, -50%) rotate(var(--fx-rot, 0deg)); }
+  to { transform: translate(-50%, -50%) rotate(calc(var(--fx-rot, 0deg) + 360deg)); }
+}
+@keyframes glitch-fx-float {
+  0%, 100% { transform: translate(-50%, -50%) rotate(var(--fx-rot, 0deg)); }
+  50% { transform: translate(-50%, calc(-50% - 6px)) rotate(var(--fx-rot, 0deg)); }
+}
+@keyframes glitch-fx-flicker {
+  0%, 100% { opacity: var(--fx-op, 1); }
+  42% { opacity: calc(var(--fx-op, 1) * 0.55); }
+  48% { opacity: calc(var(--fx-op, 1) * 0.9); }
+  70% { opacity: calc(var(--fx-op, 1) * 0.7); }
+}
+@keyframes glitch-fx-sweep {
+  0% { transform: translate(-150%, -50%) rotate(var(--fx-rot, 0deg)); opacity: 0; }
+  20% { opacity: var(--fx-op, 1); }
+  80% { opacity: var(--fx-op, 1); }
+  100% { transform: translate(150%, -50%) rotate(var(--fx-rot, 0deg)); opacity: 0; }
+}
+@keyframes glitch-fx-twinkle {
+  0%, 100% { opacity: 0.15; transform: translate(-50%, -50%) scale(0.6); }
+  50% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-fx-anim] {
+    animation: none !important;
+  }
+}

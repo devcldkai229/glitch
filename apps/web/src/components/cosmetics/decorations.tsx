@@ -2,6 +2,7 @@
 
 import { useState, type CSSProperties, type ReactNode } from "react";
 
+import { SceneLayers } from "@/components/cosmetics/scene";
 import { Sprite, useSheet, type SpriteMode } from "@/components/cosmetics/sprite";
 import { useLoadout } from "@/hooks/cosmetics/use-cosmetics";
 import { anchorTranslate, pixelScale, placement } from "@/lib/cosmetics/sprite-math";
@@ -12,8 +13,8 @@ export type Animate = "always" | "hover" | "never";
 
 /** One sprite centred on its parent box, sized to about `target` CSS px. */
 function Centered({ spec, target, mode, z, lift = 0 }: { spec: RenderSpec; target: number; mode: SpriteMode; z: number; lift?: number }) {
-  const sheet = useSheet(spec.asset);
-  if (!sheet) return null;
+  const sheet = useSheet(spec.asset || undefined);
+  if (!sheet || !spec.asset) return null;
   const scale = pixelScale(sheet, target * (spec.scale ?? 1));
   // Designer placement (GL-ADR-035): anchor + offset as a fraction of the avatar box.
   const at = placement(spec.anchor, spec.offset);
@@ -66,9 +67,12 @@ export function DecoratedAvatar({
       onMouseEnter={animate === "hover" ? () => setHover(true) : undefined}
       onMouseLeave={animate === "hover" ? () => setHover(false) : undefined}
     >
+      {/* Scene layers (GL-ADR-037) may sit behind the avatar or spill around it. */}
+      <SceneLayers layers={[...(frame?.render.scene ?? []), ...(aura?.render.scene ?? [])]} z="back" />
       <span className="relative z-[1] inline-flex">{children}</span>
       {frame ? <Centered spec={frame.render} target={size * 1.7} mode={mode} z={2} /> : null}
       {aura ? <Centered spec={aura.render} target={size * 1.35} mode={mode} z={3} lift={size * 0.12} /> : null}
+      <SceneLayers layers={[...(frame?.render.scene ?? []), ...(aura?.render.scene ?? [])]} z="front" />
     </span>
   );
 }
@@ -108,15 +112,19 @@ export function Nameplate({
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
     >
-      <span className="pointer-events-none absolute inset-0 -z-10" style={{ background: gradient(plate.render.colors, 0.28) }} aria-hidden />
-      <span
-        className="pointer-events-none absolute inset-0 -z-10 opacity-60"
-        style={{ maskImage: "linear-gradient(90deg, black 30%, transparent)", WebkitMaskImage: "linear-gradient(90deg, black 30%, transparent)" }}
-        aria-hidden
-      >
-        <Sprite asset={plate.render.asset} mode={mode} tile scale={1} />
-      </span>
-      {children}
+      <span className="pointer-events-none absolute inset-0 -z-10" style={{ background: gradient(plate.render.colors, 0.42) }} aria-hidden />
+      {plate.render.asset ? (
+        <span
+          className="pointer-events-none absolute inset-0 -z-10 opacity-60"
+          style={{ maskImage: "linear-gradient(90deg, black 30%, transparent)", WebkitMaskImage: "linear-gradient(90deg, black 30%, transparent)" }}
+          aria-hidden
+        >
+          <Sprite asset={plate.render.asset} mode={mode} tile scale={1} />
+        </span>
+      ) : null}
+      <SceneLayers layers={plate.render.scene} z="back" className="pointer-events-none absolute inset-0 -z-10" />
+      <span className="relative">{children}</span>
+      <SceneLayers layers={plate.render.scene} z="front" />
     </div>
   );
 }
@@ -142,19 +150,24 @@ export function ProfileDecor({
   const l = loadout === undefined ? fetched : loadout;
   const frame = slot(l, "profile.frame");
   const effect = slot(l, "profile.effect");
-  const effectSheet = useSheet(effect?.render.asset);
-  const frameSheet = useSheet(frame?.render.asset);
+  const effectSheet = useSheet(effect?.render.asset || undefined);
+  const frameSheet = useSheet(frame?.render.asset || undefined);
   const [effectDone, setEffectDone] = useState(false);
   const colors = frame?.render.colors ?? effect?.render.colors;
   const border: CSSProperties | undefined = frame
     ? { background: `linear-gradient(140deg, ${colors?.[0] ?? "#818cf8"}, ${colors?.[1] ?? colors?.[0] ?? "#22d3ee"})` }
     : undefined;
   const tile = Boolean(effectSheet && effectSheet.loop && effectSheet.w >= 120);
+  const effectScene = play ? effect?.render.scene : undefined;
   return (
     <div className={cn("relative isolate", frame && "rounded-[14px] p-[2px]", className)} style={border}>
+      {/* Frame scene (GL-ADR-037): around and outside the card, behind or over it. */}
+      <SceneLayers layers={frame?.render.scene} z="back" />
       <div className="relative overflow-hidden rounded-xl bg-glitch-surface">
-        {children}
-        {effect && effectSheet && play && !effectDone ? (
+        <SceneLayers layers={effectScene} z="back" />
+        {effectScene?.some((x) => (x.z ?? "front") === "back") ? <div className="relative z-[1]">{children}</div> : children}
+        <SceneLayers layers={effectScene} z="front" />
+        {effect && effect.render.asset && effectSheet && play && !effectDone ? (
           <span className="pointer-events-none absolute inset-0 z-10 mix-blend-screen" aria-hidden>
             {tile ? (
               <Sprite asset={effect.render.asset} tile scale={2} opacity={0.8} />
@@ -179,7 +192,8 @@ export function ProfileDecor({
           </span>
         ) : null}
       </div>
-      {frame && frameSheet ? (
+      <SceneLayers layers={frame?.render.scene} z="front" className="pointer-events-none absolute inset-0 z-30" />
+      {frame && frame.render.asset && frameSheet ? (
         <>
           <span className="pointer-events-none absolute -top-3 -left-3 z-20" aria-hidden>
             <Sprite asset={frame.render.asset} scale={pixelScale(frameSheet, 44)} />
@@ -219,14 +233,17 @@ export function MessagePlate({
         ["--tw-ring-color" as string]: `color-mix(in oklab, ${a} 35%, transparent)`,
       }}
     >
-      <span
-        className="pointer-events-none absolute inset-0 -z-10 opacity-45"
-        style={{ maskImage: "linear-gradient(90deg, black, transparent 85%)", WebkitMaskImage: "linear-gradient(90deg, black, transparent 85%)" }}
-        aria-hidden
-      >
-        <Sprite asset={plate.render.asset} mode="loop" tile scale={1} />
-      </span>
-      {children}
+      {plate.render.asset ? (
+        <span
+          className="pointer-events-none absolute inset-0 -z-10 opacity-45"
+          style={{ maskImage: "linear-gradient(90deg, black, transparent 85%)", WebkitMaskImage: "linear-gradient(90deg, black, transparent 85%)" }}
+          aria-hidden
+        >
+          <Sprite asset={plate.render.asset} mode="loop" tile scale={1} />
+        </span>
+      ) : null}
+      <SceneLayers layers={plate.render.scene} z="back" className="pointer-events-none absolute inset-0 -z-10" />
+      <span className="relative">{children}</span>
     </div>
   );
 }

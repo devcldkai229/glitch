@@ -34,7 +34,7 @@ test("static frame and integer pixel scale", () => {
 test("placement anchors and clamps offsets", () => {
   assert.deepEqual(placement(undefined, undefined), { left: 50, top: 50 });
   assert.deepEqual(placement("bottom", [0.25, -0.1]), { left: 75, top: 90 });
-  assert.deepEqual(placement("left", [2, Number.NaN]), { left: 50, top: 50 });
+  assert.deepEqual(placement("left", [2, Number.NaN]), { left: 150, top: 50 });
 });
 
 test("pivotTranslate lands the impact point on the placement point", () => {

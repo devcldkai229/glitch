@@ -75,12 +75,13 @@ export type Anchor = "center" | "top" | "bottom" | "left" | "right";
 /**
  * Where a sprite sits in its host box, as CSS percentages of the box: the
  * anchor's reference point moved by the offset (fractions of the box, each
- * clamped to -0.5..0.5). Used with translate(-50%, -50%) on the sprite.
+ * clamped to -1.5..1.5). Used with translate(-50%, -50%) on the sprite.
  */
 export function placement(anchor: Anchor | undefined, offset: [number, number] | undefined): { left: number; top: number } {
   const base: Record<Anchor, [number, number]> = { center: [50, 50], top: [50, 0], bottom: [50, 100], left: [0, 50], right: [100, 50] };
   const [bx, by] = base[anchor ?? "center"] ?? base.center;
-  const clamp = (v: number) => Math.max(-0.5, Math.min(0.5, Number.isFinite(v) ? v : 0));
+  // Offsets reach ±150% of the box so an effect can sit well outside it (GL-ADR-037).
+  const clamp = (v: number) => Math.max(-1.5, Math.min(1.5, Number.isFinite(v) ? v : 0));
   const [dx, dy] = offset ?? [0, 0];
   return { left: bx + clamp(dx) * 100, top: by + clamp(dy) * 100 };
 }

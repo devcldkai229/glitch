@@ -53,6 +53,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-034 | **Accepted** (2026-11-28) | Trang trí hồ sơ: deployable mới **Cosmetics** (Go, :8091, schema `cosmetics`) sở hữu catalog (revision bất biến), grant/inventory, loadout GLOBAL có version, Decorated set áp dụng nguyên khối, projection loadout công khai, và hai trigger hiệu ứng (xuất hiện trong community, tin nhắn đầu tiên trong kênh) qua Redis claim + Realtime. Artwork: sprite sheet PVFX Foundry CC0, nhập có kiểm checksum | Commerce/thanh toán chưa làm: giai đoạn ra mắt mọi vật phẩm là quà miễn phí (`LAUNCH_GIFT`); trigger không chặn gửi tin hay presence |
 | GL-ADR-035 | **Accepted** (2026-11-28) | Designer Studio trong **Cosmetics** (không thêm deployable): role `designer` do Cosmetics sở hữu (`cosmetics.designers`, cấp bằng `pnpm cosmetics:designer`), thư viện asset (sprite sheet trên LocalStack S3 bucket `glitch-local-assets`, metadata + manifest khung trong Postgres), hiệu ứng/bộ sưu tập/gói do designer tạo với vị trí tuỳ chỉnh (`anchor` + `offset`) và giá niêm yết trên gói; phát hành nguyên khối | Mua bán chưa mở: gói có giá hiện “Sắp mở bán”, không claim được; asset trên LocalStack mất khi restart LocalStack (chủ dự án chọn S3) |
 | GL-ADR-036 | **Accepted** (2026-11-28) | Hiệu ứng xuất hiện cao cấp và xuất hiện khi vào kênh thoại: render spec thêm `shake` (soft/strong) và `cinematic`, chỉ cho hiệu ứng xuất hiện LEGENDARY; `POST /v1/effects/voice-join` phát hiệu ứng xuất hiện khi Media xác nhận người dùng đang ở phòng thoại đó (route nội bộ mới `GET /internal/v1/voice/users/{id}`); mọi gói phải có hiệu ứng xuất hiện | Rung tắt được theo người xem và không bao giờ rung khi giảm chuyển động; không nháy sáng |
+| GL-ADR-037 | **Accepted** (2026-11-28) | Scene layers cho Designer Studio: render spec thêm `scene` (≤16 lớp whitelist: sprite, glow, vignette, gradient, rays, sparkles, beam, ring; vị trí −1..2, kích thước, xoay, độ đậm, blend, hoạt cảnh, chuyển động A→B); item có thể chỉ gồm cảnh; độ lệch sprite chính ±1,5; lớp của khung hồ sơ vẽ được ngoài thẻ; studio kéo-thả có tay nắm A/B, xoá/hoàn tác | Chỉ dữ liệu whitelist (không URL/CSS/script); avatar, bảng tên, thẻ, khung thẻ nhận cảnh; xuất hiện và tin nhắn đầu tiên vẫn một sprite |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -641,6 +642,54 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
     - Designer 23/23, cosmetics 12/12.
 - **Rollback:** bỏ `MEDIA_INTERNAL_URL/KEY` ở Cosmetics (voice-join tắt). Bỏ `shake`/`cinematic` khỏi catalog thì sync tạo revision thường.
 - **Revisit trigger:** hiệu ứng theo webhook LiveKit, policy hiệu ứng theo community, giới hạn số màn xuất hiện mỗi phút trong phòng đông người.
+
+## 3.19 GL-ADR-037 — Scene layers: studio thiết kế profile nhiều lớp (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-28.
+- **Context:** Owner yêu cầu:
+  - xoá hiệu ứng thêm nhầm;
+  - bỏ khoá vị trí (bảng tên, tin nhắn đầu tiên không kéo xa được);
+  - thêm hình và ánh sáng (đánh sáng, góc tối, hiệu ứng ánh sáng);
+  - chuyển động từ điểm A sang B;
+  - hiệu ứng ngoài khung profile và màu bảng tên đẹp như Discord (ví dụ Gói Nhật Thực, Gói Cerberus).
+- **Decision:**
+  - **Render spec (thêm trường, schema version 1):** `scene: SceneLayer[]` (tối đa 16 lớp).
+    - Mỗi lớp có `type` (sprite | glow | vignette | gradient | rays | sparkles | beam | ring), `x`/`y` là tâm lớp theo tỉ lệ khung chứa, trong khoảng −1..2 (đặt được ra ngoài khung).
+    - Thuộc tính có biên: `w`/`h` 0..3, `scale` 0..6, `rotate`/`angle` ±360, `opacity`/`softness` 0..1, `speed` 0..5, `count` ≤ 80, ≤ 3 màu hex.
+    - Enum: `blend` (normal, screen, lighten, multiply, overlay, soft-light, color-dodge), `anim` (none, pulse, spin, float, flicker, sweep, twinkle), `z` (front | back), `flip`.
+    - `motion` {from, to, duration_ms 200..20000, delay_ms ≤ 10000, easing, repeat loop | pingpong | once}.
+    - Chỉ lớp sprite mang asset, và asset phải nằm trong whitelist key. Không URL, CSS hay script.
+  - Một spec vẽ sprite chính, cảnh, hoặc cả hai. `asset` rỗng được phép nếu có cảnh.
+  - Độ lệch sprite chính nới từ ±0,5 lên **±1,5**.
+  - **Store:** kiểm READY cho mọi asset trong cảnh (khi lưu và khi phát hành). Quyền xem asset đã phát hành gồm cả asset chỉ nằm trong cảnh (`render_spec -> 'scene' @> [{"asset": …}]`).
+  - **Bộ vẽ web (`components/cosmetics/scene.tsx`):** dùng CSS/SVG và sprite canvas, đơn vị `cqw`/`cqh` theo khung chứa. Keyframes `glitch-fx-*` tắt khi bật `prefers-reduced-motion`. Chuyển động A→B dùng Web Animations. Mọi thứ đứng yên khi motion budget ở mức tối thiểu.
+  - **Vị trí của cảnh:**
+
+    | Bề mặt | Phạm vi | Ghi chú |
+    |---|---|---|
+    | Avatar (khung, hào quang) | Quanh avatar | Không cắt, nên tràn được ra ngoài |
+    | Bảng tên | Trong dải | Gradient đậm hơn khi có màu |
+    | Hiệu ứng hồ sơ | Trong thẻ | Lớp `back` nằm sau nội dung |
+    | Khung hồ sơ | Quanh và **ngoài** thẻ | Không cắt |
+
+    Xuất hiện và tin nhắn đầu tiên giữ một sprite.
+  - **Studio (tab Thiết kế bộ):**
+    - Cột trái có ba tab: Hoạt hoạ, Ánh sáng & hình (7 preset kéo-thả), Màu bảng tên (12 bảng phối gradient, kèm vệt sáng tuỳ chọn).
+    - Thả vào avatar (lần 3 trở đi thành lớp thêm), bảng tên (luôn là lớp tự do), thẻ (sprite chính, rồi lớp thêm), mép hoặc **ngoài thẻ** (lớp của khung hồ sơ), tin nhắn hoặc banner (sprite chính).
+    - Chọn lớp bằng cách bấm gần nó. Kéo tay nắm A, hoặc B khi có chuyển động; đường A→B vẽ nét đứt.
+    - Danh sách lớp lồng nhau. Đưa lên/xuống, nhân bản, gỡ lớp (nút hoặc phím Delete/Backspace), hoàn tác/làm lại (Ctrl+Z / Ctrl+Y, 50 bước), Esc bỏ chọn.
+- **Alternatives considered:**
+  - Thêm slot mới (ví dụ `profile.banner`): đụng CHECK của bảng, loadout và Shop. Cảnh trên các slot sẵn có cho cùng sức biểu đạt.
+  - Cho CSS hoặc SVG tự do: rủi ro XSS, CSS injection, tracking pixel. Primitive whitelist đủ đẹp và an toàn.
+  - Vẽ cảnh bằng WebGL: nặng, khó giữ ngân sách chuyển động.
+- **Consequences:**
+  - Item cũ không đổi (không có `scene`).
+  - Bề mặt chứa cảnh có thể nặng hơn: giới hạn 16 lớp mỗi item, tối đa 80 hạt lấp lánh; cảnh tạm dừng theo motion budget.
+  - Hiệu ứng ngoài thẻ có thể bị cắt nếu chỗ hiển thị có `overflow: hidden`.
+- **Validation:**
+  - Go unit: lớp hợp lệ; loại lạ, asset ở lớp không phải sprite, URL, vị trí ngoài −1..2, blend chèn CSS, màu sai, quá 80 hạt, thời lượng chuyển động sai đều bị từ chối; quá 16 lớp bị từ chối; spec rỗng bị từ chối; độ lệch ±1,5 được chấp nhận.
+  - Integration: bảng tên chỉ có cảnh; asset chỉ dùng trong cảnh hiện được sau khi phát hành.
+  - E2E studio 11/11: lớp thêm trên avatar; lớp tự do trên bảng tên kéo quá mép (x = 1,02); quầng sáng trong thẻ và tia sáng ngoài thẻ (x = −0,08); bảng màu; chuyển động A→B kéo bằng tay nắm; Delete rồi Ctrl+Z; tin nhắn đầu tiên lệch tới 1,5; lưu một gói 7 thành phần, 269.000 VND.
+  - Hồi quy: trình thiết kế bộ 10/10, Designer 23/23, hiệu ứng cao cấp 16/16, cosmetics 12/12.
 
 ## 4. Cách thêm/sửa ADR
 
