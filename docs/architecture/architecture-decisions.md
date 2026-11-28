@@ -50,6 +50,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-031 | **Accepted** (2026-11-27) | Bạn bè do **Identity** sở hữu (`identity.friendships`, một dòng cho mỗi cặp không thứ tự); tin nhắn riêng **1-1** do **Messaging** sở hữu (`messaging.direct_conversations`, id = `channel_id` của tin; `messages.community_id` NULL). Người lạ nhắn được (trừ khi bị chặn hoặc `allow_dm=false`); không có nhóm chat riêng; DM không vào Search/AI | Messaging tự cấp quyền DM (không hỏi Community); consumer Search/AI phải bỏ qua tin có `community_id` NULL |
 | GL-ADR-032 | **Accepted** (2026-11-27) | Kênh **Đàm thoại** (`channel_type=VOICE`) trong community, voice Phase 1: deployable mới **Media Control** (Go, :8087, schema `media`) giữ lease có fence, phiên phòng, roster; **LiveKit self-hosted** làm SFU; Traefik ForwardAuth trước `/rtc`; roster qua `rt:ch:{channel}` (`voice.state`) | Community thêm bit 25–30 và `channels.user_limit`; Realtime không đổi; camera/share màn hình để Phase 2 (bit `STREAM` đã có) |
 | GL-ADR-033 | **Accepted** (2026-11-28) | Home & Discover "Living Social Universe": **module Discovery trong Community** (không thêm deployable). Hoạt động công khai đếm qua queue SQS riêng vào bucket theo giờ + HyperLogLog ẩn danh theo ngày; scorer 10 phút tính trending/rising/gem; Messaging `POST /v1/feed/channels`, Media occupancy/live; BFF `/api/bff/{home,discover}` ghép từng phần, chịu lỗi từng phần | `communities.primary_language`; Discover chỉ hiện tiêu đề thread của kênh khách xem được (không NSFW); không bao giờ quét tin khi mở trang |
+| GL-ADR-034 | **Accepted** (2026-11-28) | Trang trí hồ sơ: deployable mới **Cosmetics** (Go, :8091, schema `cosmetics`) sở hữu catalog (revision bất biến), grant/inventory, loadout GLOBAL có version, Decorated set áp dụng nguyên khối, projection loadout công khai, và hai trigger hiệu ứng (xuất hiện trong community, tin nhắn đầu tiên trong kênh) qua Redis claim + Realtime. Artwork: sprite sheet PVFX Foundry CC0, nhập có kiểm checksum | Commerce/thanh toán chưa làm: giai đoạn ra mắt mọi vật phẩm là quà miễn phí (`LAUNCH_GIFT`); trigger không chặn gửi tin hay presence |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -461,6 +462,49 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - Ảnh trước/sau ở 1440/1024/390: `docs/screenshots/home-discover/{before,after}/`.
 - **Rollback / migration:** đặt `DISCOVERY_DISABLED=1` cho worker để dừng ingest và scorer; các bảng discovery độc lập, BFF tự ẩn mục khi endpoint lỗi.
 - **Revisit trigger:** cần gợi ý người, dùng hành vi duyệt trang để xếp hạng, hoặc lưu lượng đủ lớn để tách Discovery thành service riêng.
+
+## 3.16 GL-ADR-034 — Cosmetics: trang trí hồ sơ và hiệu ứng xuất hiện (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-28 (owner yêu cầu: "tạo service mới… decorate profile như Discord, tự chọn hướng, tự triển khai"). Thiết kế đích: `docs/GLITCH_Store_Cosmetics_Master_Design.md`.
+- **Context:** Owner muốn người dùng thể hiện cá tính ngay trong chat, member list và profile: khung avatar, bảng tên, hiệu ứng hồ sơ, hiệu ứng xuất hiện và tin nhắn đầu tiên, cùng các bộ phối sẵn. Owner cung cấp gói PVFX Foundry 1.2 (253 hiệu ứng pixel art, CC0 cho `effects/**/sprite-sheet.png` và manifest).
+- **Decision:**
+  - **Deployable mới `services/cosmetics`** (Go, :8091 vì :8088 là dashboard Traefik, schema `cosmetics`, role `cosmetics_migrate`/`cosmetics_app`). Không FK/JOIN sang schema khác; `user_id` là id Identity theo hợp đồng.
+  - **Dữ liệu (00001):**
+    - Catalog: `collections`, `items`, `item_revisions` (bất biến), `item_slots`, `decorated_sets`, `decorated_set_slots`.
+    - Quyền sở hữu: `grants` (`grant_key` duy nhất, nguồn `LAUNCH_GIFT|ADMIN|ORDER`), `inventory` suy ra trong cùng transaction.
+    - Trang bị: `loadouts` (một GLOBAL mỗi user, `version`), `equipped_slots` ghim `(item_id, item_revision)`.
+    - `audit`.
+  - **Slot:** `avatar.frame`, `avatar.aura`, `nameplate.base`, `profile.frame`, `profile.effect`, `community.entrance`, `message.first`. Mỗi slot một item, đúng kind; item REVOKED không bao giờ hiển thị.
+  - **Catalog ra mắt:** 9 bộ sưu tập × 7 slot = 63 vật phẩm + 9 Decorated set, nhúng trong `internal/catalog/catalog.json` và sync khi khởi động (advisory lock; render spec đổi thì tạo revision mới, slot đang dùng giữ revision cũ).
+  - **Render spec** chỉ là whitelist: asset key `pvfx/<family>/<effect>[@variant]`, tối đa 2 màu hex, scale/opacity có biên. Không URL, CSS hay script. Server kiểm, web kiểm lại.
+  - **Asset:** `tools/cosmetics-import.mjs` đọc catalog, kiểm SHA-256 với `CHECKSUMS.sha256` của gói, chặn path thoát khỏi gói, chỉ chép `lit/grid/sprite-sheet.png` và tạo `sheet.json` gọn vào `apps/web/public/cosmetics/pvfx` (62 sheet, 2,5 MB, kèm LICENSE/NOTICE). Không chép `recipe.json` hay tooling.
+  - **API** (`/v1`, qua gateway BFF `/api/gw/cosmetics`): `GET catalog` (ETag), `GET me/inventory`, `POST me/claims` (item hoặc set, idempotent), `GET|PUT me/loadout` (`expected_version`, 409 khi lệch), `POST me/loadout/apply-set` (đủ quyền mới áp, không thì 409 `NOT_OWNED` kèm danh sách), `POST loadouts/batch` (≤100 user, projection công khai), `POST effects/entrance`, `POST effects/first-message`.
+  - **Hiệu ứng realtime:**
+    - Xuất hiện: client gọi khi mở workspace. Server kiểm thành viên ACTIVE (Community internal community-check), item đang trang bị, Redis `SET NX fx:enter:{user}:{community}` 5 phút, rồi `PUBLISH rt:comm:{community}` sự kiện `cosmetic.trigger`. Realtime chỉ giao cho socket đã được ủy quyền theo dõi community đó.
+    - Tin nhắn đầu tiên: client gọi sau khi gửi xong. Server đọc tin qua Messaging internal #27 (đúng tác giả, đúng kênh, chưa xoá, ≤ 2 phút), kênh phải là kênh community ACTIVE (DM không bao giờ), claim `fx:first:{user}:{channel}` 1 giờ + cooldown `fx:firstcd:{user}:{community}` 30s, rồi `PUBLISH rt:ch:{channel}`. Cơ hội bị từ chối là mất luôn, không phát bù.
+    - Redis lỗi thì không phát (fail closed). Trigger có `expires_at` 8s; client bỏ sự kiện cũ, trùng hoặc khi tab ẩn.
+  - **Thương mại:** chưa có Commerce. Giai đoạn ra mắt mọi vật phẩm là quà miễn phí, ghi rõ trên UI. Không giá giả, không tiền ảo, không loot box.
+  - **Web:**
+    - `/app/shop`: bộ sưu tập nổi bật, lọc theo loại, xem trước trên avatar của chính mình, nhận và dùng cả bộ.
+    - `/app/profile/decorate` (Studio): tự phối theo slot có draft, áp bộ GLITCH, xem trước profile/member list/chat, phát thử hiệu ứng, tuỳ chọn người xem.
+    - Decoration hiển thị ở avatar trong chat, member list (bảng tên) và popover hồ sơ (khung + hiệu ứng).
+    - Sprite vẽ bằng canvas, scale nguyên cho pixel art, một vòng rAF dùng chung, tạm dừng ngoài viewport; đứng yên khi giảm chuyển động, đang gọi hoặc tab ẩn. Chat và member list chỉ chuyển động khi rê chuột.
+- **Alternatives considered:**
+  - Thêm vào Identity: trộn quyền sở hữu vật phẩm với hồ sơ, Identity nằm trên đường xác thực nóng.
+  - Làm luôn Commerce + Asset pipeline + Effects worker như thiết kế đích: quá lớn cho một lượt; Effects nằm trong Cosmetics cho tới khi tải đủ lớn.
+  - Lưu asset trên S3/LocalStack: mỗi lần restart LocalStack mất file. Sprite CC0 nhỏ, ổn định nên đóng gói tĩnh; DB chỉ lưu asset key.
+  - Phát hiệu ứng từ consumer SQS `message.created`: SQS Standard có thể đảo thứ tự và cần queue mới (phải restart LocalStack). Cách gọi sau khi gửi, server kiểm lại tin đã commit, cho cùng bảo đảm mà không chạm hot path của Messaging.
+- **Consequences:**
+  - Thêm một deployable, một schema, một route Traefik, một cổng (8091).
+  - "Online epoch" được xấp xỉ bằng cửa sổ 1 giờ cho mỗi kênh. Presence epoch thật là việc sau.
+  - Tuỳ chọn người xem ("hiện trang trí của người khác", "phát hiệu ứng") lưu trên trình duyệt, chưa lưu ở Identity.
+  - Community chưa có policy bật/tắt hiệu ứng. Cooldown cứng phía server là giới hạn hiện tại.
+- **Validation:**
+  - Go unit: catalog nhúng hợp lệ và từ chối tài liệu sai; whitelist render spec; plan loadout toàn bộ hoặc không gì; luật entrance (thành viên, cooldown, không item) và first-message (tin người khác, tin cũ, tin đã xoá, DM, kênh lưu trữ, chỉ một lần).
+  - Integration (testcontainers): sync idempotent + revision mới; trang bị khi chưa sở hữu bị từ chối; set thiếu không đổi gì; claim set idempotent; version cũ → conflict; projection batch; 3 lượt sửa song song chỉ một thắng.
+  - Web unit: `lib/cosmetics/sprite-math.test.ts`.
+  - E2E hai tài khoản: script đã viết nhưng chưa chạy được, vì dev server Next cũ bị treo (xem báo cáo).
+- **Rollback:** dừng process `cosmetics`; web tự ẩn decoration khi API lỗi (loadout trả lỗi thì coi như không trang trí). Bảng độc lập, không ảnh hưởng service khác.
+- **Revisit trigger:** bán vật phẩm có giá (Commerce + thanh toán), override theo community, presence epoch thật, policy hiệu ứng theo community, Admin Cosmetic Studio.
 
 ## 4. Cách thêm/sửa ADR
 
