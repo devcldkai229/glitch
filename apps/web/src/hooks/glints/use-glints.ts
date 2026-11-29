@@ -3,7 +3,22 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 
 import { bffFetch, BffError } from "@/lib/bff/client";
-import type { CommentPage, Format, Glint, GlintComment, GlintDetail, GlintPage, Origin, Audience, UploadInfo } from "@/lib/glints/types";
+import type {
+  Audience,
+  CollectionDetail,
+  CollectionKind,
+  CollectionList,
+  CollectionVisibility,
+  CommentPage,
+  Format,
+  Glint,
+  GlintComment,
+  GlintDetail,
+  GlintPage,
+  Origin,
+  RelayKind,
+  UploadInfo,
+} from "@/lib/glints/types";
 
 const READ = "/api/bff/glints";
 const GW = "/api/gw/publishing/v1";
@@ -199,6 +214,12 @@ export type CreateGlintBody = {
   media: { asset_id: string; alt_text?: string | null }[];
   poll_options: string[];
   publish: boolean;
+  parent_glint_id?: string;
+  relay_kind?: RelayKind;
+  allow_relay?: boolean;
+  allow_remix?: boolean;
+  expires_at?: string;
+  cta?: { type: "VOICE_CHANNEL"; target_id: string };
 };
 
 export function useCreateGlint() {
@@ -221,4 +242,65 @@ export function usePublishGlint() {
 /** Polls an upload until it is READY / FAILED / REJECTED. */
 export async function getUpload(assetId: string, signal?: AbortSignal) {
   return bffFetch<UploadInfo>(`${GW}/uploads/${assetId}`, { signal });
+}
+
+// ---------------------------------------------------------------------------
+// Collections (Collab, Trail)
+
+export const collectionKeys = {
+  all: ["glint-collections"] as const,
+  one: (id: string) => ["glint-collections", "one", id] as const,
+  mine: ["glint-collections", "mine"] as const,
+  user: (id: string) => ["glint-collections", "user", id] as const,
+};
+
+export function useCollection(id: string | null) {
+  return useQuery({
+    queryKey: collectionKeys.one(id ?? "none"),
+    enabled: Boolean(id),
+    queryFn: ({ signal }) => bffFetch<CollectionDetail>(`${READ}/collections/${id}`, { signal }),
+    staleTime: 15_000,
+    retry: (n, err) => !(err instanceof BffError && err.status === 404) && n < 2,
+  });
+}
+
+export function useMyCollections(enabled = true) {
+  return useQuery({
+    queryKey: collectionKeys.mine,
+    enabled,
+    queryFn: ({ signal }) => bffFetch<CollectionList>(`${READ}/me/collections`, { signal }),
+    staleTime: 15_000,
+  });
+}
+
+export function useUserCollections(userId: string | null) {
+  return useQuery({
+    queryKey: collectionKeys.user(userId ?? "none"),
+    enabled: Boolean(userId),
+    queryFn: ({ signal }) => bffFetch<CollectionList>(`${READ}/users/${userId}/collections`, { signal }),
+    staleTime: 30_000,
+  });
+}
+
+/** One collection write; every success refreshes the collection caches. */
+export function useCollectionAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (a: { method: "POST" | "PATCH" | "DELETE"; path: string; body?: unknown; version?: number }) =>
+      bffFetch<unknown>(`${GW}/collections${a.path}`, {
+        method: a.method,
+        body: a.body,
+        headers: a.version !== undefined ? { "If-Match": String(a.version) } : undefined,
+      }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: collectionKeys.all }),
+  });
+}
+
+export function useCreateCollection() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { kind: CollectionKind; title: string; description: string; visibility: CollectionVisibility }) =>
+      bffFetch<CollectionDetail>(`${GW}/collections`, { method: "POST", body }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: collectionKeys.all }),
+  });
 }

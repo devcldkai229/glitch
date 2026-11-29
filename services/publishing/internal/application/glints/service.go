@@ -44,6 +44,7 @@ const (
 	needHistory = "READ_HISTORY"
 	needPublish = "PUBLISH_GLINTS"
 	needManage  = "MANAGE_GLINTS"
+	needConnect = "CONNECT_VOICE"
 	// mediaURLTTL bounds how long a signed media URL works after the ACL check.
 	mediaURLTTL = 15 * time.Minute
 )
@@ -53,6 +54,8 @@ type Service struct {
 	Store       ports.Store
 	Users       ports.Users
 	Communities ports.Communities
+	// Collections stores Collabs and Trails (M4).
+	Collections ports.Collections
 	// Discovery is optional: without it (or when it fails) Flow is newest-first.
 	Discovery ports.Discovery
 	Objects   ports.Objects
@@ -212,6 +215,44 @@ func (s *Service) visible(ctx context.Context, viewer uuid.UUID, gs []glint.Glin
 		}
 		out[g.ID] = ok
 	}
+	return s.remixGate(ctx, viewer, gs, out)
+}
+
+// remixGate: a REMIX shows its parent's media, so it stays visible only while
+// the viewer may see the parent and the parent's author still allows remixes
+// (design §3.3: revoke or deletion hides the child). The author keeps seeing
+// their own remix. Recursion is bounded by MaxRelayDepth.
+func (s *Service) remixGate(ctx context.Context, viewer uuid.UUID, gs []glint.Glint, out map[uuid.UUID]bool) (map[uuid.UUID]bool, error) {
+	var parents []uuid.UUID
+	seen := map[uuid.UUID]bool{}
+	for _, g := range gs {
+		if out[g.ID] && g.AuthorID != viewer && g.ParentID != nil && g.RelayKind != nil && *g.RelayKind == glint.RelayKindRemix && !seen[*g.ParentID] {
+			seen[*g.ParentID] = true
+			parents = append(parents, *g.ParentID)
+		}
+	}
+	if len(parents) == 0 {
+		return out, nil
+	}
+	pgs, err := s.Store.GetGlints(ctx, parents)
+	if err != nil {
+		return nil, fail(err)
+	}
+	pv, err := s.visible(ctx, viewer, pgs)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[uuid.UUID]glint.Glint, len(pgs))
+	for _, p := range pgs {
+		byID[p.ID] = p
+	}
+	for _, g := range gs {
+		if !out[g.ID] || g.AuthorID == viewer || g.ParentID == nil || g.RelayKind == nil || *g.RelayKind != glint.RelayKindRemix {
+			continue
+		}
+		p, ok := byID[*g.ParentID]
+		out[g.ID] = ok && pv[p.ID] && p.AllowRemix
+	}
 	return out, nil
 }
 
@@ -266,6 +307,10 @@ type View struct {
 	Media      []MediaView
 	Placement  *ports.Placement
 	CanManage  bool
+	// Parent is the Glint this one relays, when the viewer may see it.
+	// ParentUnavailable: there is a parent the viewer may not see (no metadata).
+	Parent            *View
+	ParentUnavailable bool
 }
 
 // MediaView carries signed, short-lived URLs of READY renditions.
@@ -276,6 +321,47 @@ type MediaView struct {
 }
 
 func (s *Service) views(ctx context.Context, viewer uuid.UUID, gs []glint.Glint) ([]View, error) {
+	vs, err := s.viewsOf(ctx, viewer, gs)
+	if err != nil || len(vs) == 0 {
+		return vs, err
+	}
+	var parents []uuid.UUID
+	seen := map[uuid.UUID]bool{}
+	for _, g := range gs {
+		if g.ParentID != nil && !seen[*g.ParentID] {
+			seen[*g.ParentID] = true
+			parents = append(parents, *g.ParentID)
+		}
+	}
+	if len(parents) == 0 {
+		return vs, nil
+	}
+	pgs, err := s.load(ctx, viewer, parents)
+	if err != nil {
+		return nil, err
+	}
+	pvs, err := s.viewsOf(ctx, viewer, pgs)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[uuid.UUID]*View, len(pvs))
+	for i := range pvs {
+		byID[pvs[i].Glint.ID] = &pvs[i]
+	}
+	for i := range vs {
+		if pid := vs[i].Glint.ParentID; pid != nil {
+			if p, ok := byID[*pid]; ok {
+				vs[i].Parent = p
+			} else {
+				vs[i].ParentUnavailable = true
+			}
+		}
+	}
+	return vs, nil
+}
+
+// viewsOf builds views without parents (a parent never embeds its own parent).
+func (s *Service) viewsOf(ctx context.Context, viewer uuid.UUID, gs []glint.Glint) ([]View, error) {
 	if len(gs) == 0 {
 		return []View{}, nil
 	}
@@ -345,6 +431,14 @@ type CreateInput struct {
 	Topics        []string
 	Media         []ports.NewMedia
 	Poll          []string
+	// Relay (M4): answer ParentID; RelayKind RELAY (default) or REMIX.
+	ParentID   *uuid.UUID
+	RelayKind  string
+	AllowRelay bool
+	AllowRemix bool
+	// Drop-In (M4): VOICE_CHANNEL of the Glint's own community.
+	CTAType   string
+	CTATarget *uuid.UUID
 }
 
 // Create validates, checks the publish permission at the destination and
@@ -460,6 +554,14 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (View, error) {
 	default:
 		return View{}, fmt.Errorf("%w: %v", ErrInvalid, glint.ErrOrigin)
 	}
+	ng.AllowRelay = in.AllowRelay
+	ng.AllowRemix = in.AllowRelay && in.AllowRemix
+	if err := s.relayLink(ctx, me, in, &ng); err != nil {
+		return View{}, err
+	}
+	if err := s.dropIn(ctx, me, in, &ng); err != nil {
+		return View{}, err
+	}
 	g, err := s.Store.CreateGlint(ctx, ng)
 	if err != nil {
 		return View{}, fail(err)
@@ -469,6 +571,69 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (View, error) {
 		return View{}, err
 	}
 	return vs[0], nil
+}
+
+// relayLink validates a Relay / Remix: the parent must be published and
+// visible to the author, allow relays (and remixes for a REMIX) unless it is
+// the author's own, and stay within MaxRelayDepth. The link is immutable, so
+// a cycle cannot form.
+func (s *Service) relayLink(ctx context.Context, me uuid.UUID, in CreateInput, ng *ports.NewGlint) error {
+	if in.ParentID == nil {
+		if in.RelayKind != "" {
+			return fmt.Errorf("%w: relay kind without parent", ErrInvalid)
+		}
+		return nil
+	}
+	kind := in.RelayKind
+	if kind == "" {
+		kind = glint.RelayKindRelay
+	}
+	if !glint.ValidRelayKind(kind) {
+		return fmt.Errorf("%w: relay kind", ErrInvalid)
+	}
+	parent, err := s.one(ctx, me, *in.ParentID)
+	if err != nil {
+		return err
+	}
+	if parent.State != glint.StatePublished {
+		return ErrNotFound
+	}
+	own := parent.AuthorID == me
+	if !own && (!parent.AllowRelay || (kind == glint.RelayKindRemix && !parent.AllowRemix)) {
+		return ErrForbidden
+	}
+	if parent.RelayDepth+1 > glint.MaxRelayDepth {
+		return fmt.Errorf("%w: relay chain too deep", ErrInvalid)
+	}
+	root := parent.ID
+	if parent.RootID != nil {
+		root = *parent.RootID
+	}
+	ng.ParentID, ng.RootID, ng.RelayKind, ng.RelayDepth = &parent.ID, &root, &kind, parent.RelayDepth+1
+	return nil
+}
+
+// dropIn validates a call to action: a voice room of the Glint's own
+// community the author may join. Personal Glints never point into a
+// community, and Live arrives with Broadcast Control (M5).
+func (s *Service) dropIn(ctx context.Context, me uuid.UUID, in CreateInput, ng *ports.NewGlint) error {
+	if in.CTAType == "" && in.CTATarget == nil {
+		return nil
+	}
+	if in.CTAType != glint.CTAVoice || in.CTATarget == nil || ng.CommunityID == nil {
+		return fmt.Errorf("%w: call to action", ErrInvalid)
+	}
+	got, err := s.Communities.Channels(ctx, me, []uuid.UUID{*in.CTATarget}, []string{needRead, needConnect})
+	if err != nil {
+		return ErrUnavailable
+	}
+	d := got[*in.CTATarget]
+	if !d.Allowed || d.CommunityID != *ng.CommunityID {
+		return ErrForbidden
+	}
+	t := glint.CTAVoice
+	ng.CTAType, ng.CTATarget = &t, in.CTATarget
+	return nil
 }
 
 // mayPublishAgain re-checks the destination permission at publish time.

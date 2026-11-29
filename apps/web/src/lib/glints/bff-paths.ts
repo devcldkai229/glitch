@@ -6,7 +6,9 @@
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
-const READS: Array<{ re: RegExp; kind: "page" | "detail" | "comments" }> = [
+export type GlintReadKind = "page" | "detail" | "comments" | "collection" | "collections";
+
+const READS: Array<{ re: RegExp; kind: GlintReadKind }> = [
   { re: new RegExp(`^flow$`), kind: "page" },
   { re: new RegExp(`^me/(glints|bookmarks)$`), kind: "page" },
   { re: new RegExp(`^users/${UUID}/glints$`), kind: "page" },
@@ -15,10 +17,13 @@ const READS: Array<{ re: RegExp; kind: "page" | "detail" | "comments" }> = [
   { re: new RegExp(`^channels/${UUID}/glints$`), kind: "page" },
   { re: new RegExp(`^glints/${UUID}$`), kind: "detail" },
   { re: new RegExp(`^glints/${UUID}/comments$`), kind: "comments" },
+  { re: new RegExp(`^glints/${UUID}/relays$`), kind: "page" },
+  { re: new RegExp(`^collections/${UUID}$`), kind: "collection" },
+  { re: new RegExp(`^(users/${UUID}|me)/collections$`), kind: "collections" },
 ];
 
 /** Classifies a joined path ("users/<id>/glints"), or null when not allowed. */
-export function matchGlintRead(path: string): "page" | "detail" | "comments" | null {
+export function matchGlintRead(path: string): GlintReadKind | null {
   const p = path.toLowerCase();
   for (const r of READS) if (r.re.test(p)) return r.kind;
   return null;

@@ -1,6 +1,7 @@
 // Publishing outbox relay (GL-ADR-038 M3b): publishes glint.* events to the
 // LocalStack domain-events topic and announces engagement changes of
-// discoverable Glints once a minute (glint.engagement → Discovery trending).
+// discoverable Glints once a minute (glint.engagement → Discovery trending);
+// the same tick expires due Signals.
 package main
 
 import (
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/devcldkai229/glitch/services/publishing/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/publishing/internal/relay"
 )
 
@@ -49,6 +51,7 @@ func main() {
 		log.Fatalf("sns: %v", err)
 	}
 	r := &relay.Relay{Pool: pool, Publisher: pub, Limit: 100}
+	store := &postgres.Store{Pool: pool}
 
 	poll := time.NewTicker(500 * time.Millisecond)
 	defer poll.Stop()
@@ -65,6 +68,12 @@ func main() {
 		case <-poll.C:
 			r.Drain(ctx)
 		case <-engagement.C:
+			// Signals (design §3.1): due ones become EXPIRED and leave every surface.
+			if n, err := store.ExpireSignals(ctx, time.Now().UTC(), 500); err != nil {
+				log.Printf("relay: expire signals: %v", err)
+			} else if n > 0 {
+				log.Printf("relay: %d signals expired", n)
+			}
 			n, err := relay.EmitEngagement(ctx, pool, time.Now().UTC())
 			if err != nil {
 				log.Printf("relay: engagement: %v", err)

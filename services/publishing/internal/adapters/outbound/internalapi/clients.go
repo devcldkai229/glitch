@@ -107,10 +107,11 @@ func (c *ttlCache[V]) put(k string, v V) {
 
 // Identity implements ports.Users.
 type Identity struct {
-	c       client
-	group   singleflight.Group
-	users   ttlCache[resolved]
-	friends ttlCache[bool]
+	c         client
+	group     singleflight.Group
+	users     ttlCache[resolved]
+	friends   ttlCache[bool]
+	followees ttlCache[[]uuid.UUID]
 }
 
 type resolved struct {
@@ -120,7 +121,43 @@ type resolved struct {
 
 // NewIdentity builds the Identity client.
 func NewIdentity(base, key string) *Identity {
-	return &Identity{c: newClient(base, key), users: ttlCache[resolved]{ttl: 60 * time.Second}, friends: ttlCache[bool]{ttl: 5 * time.Second}}
+	return &Identity{c: newClient(base, key), users: ttlCache[resolved]{ttl: 60 * time.Second}, friends: ttlCache[bool]{ttl: 5 * time.Second},
+		followees: ttlCache[[]uuid.UUID]{ttl: 30 * time.Second}}
+}
+
+// FollowingIDs pages GET /internal/users/{id}/following up to
+// ports.MaxFollowees (cached 30 s per viewer). Visibility is still decided
+// per Glint, so a stale entry never reveals anything.
+func (i *Identity) FollowingIDs(ctx context.Context, viewer uuid.UUID) ([]uuid.UUID, error) {
+	if v, ok := i.followees.get(viewer.String()); ok {
+		return v, nil
+	}
+	out := []uuid.UUID{}
+	cursor := ""
+	for len(out) < ports.MaxFollowees {
+		q := url.Values{"limit": {"50"}}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		var resp struct {
+			UserIDs    []string `json:"user_ids"`
+			NextCursor string   `json:"next_cursor"`
+		}
+		if _, err := i.c.do(ctx, http.MethodGet, "/internal/users/"+viewer.String()+"/following?"+q.Encode(), nil, &resp); err != nil {
+			return nil, err
+		}
+		for _, s := range resp.UserIDs {
+			if id, err := uuid.Parse(s); err == nil && len(out) < ports.MaxFollowees {
+				out = append(out, id)
+			}
+		}
+		if resp.NextCursor == "" || len(resp.UserIDs) == 0 {
+			break
+		}
+		cursor = resp.NextCursor
+	}
+	i.followees.put(viewer.String(), out)
+	return out, nil
 }
 
 // Resolve maps (issuer, subject) to an ACTIVE user id (cached 60 s).

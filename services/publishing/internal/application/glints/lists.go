@@ -331,6 +331,75 @@ func (s *Service) Flow(ctx context.Context, in ListInput) (Page, error) {
 	return Page{Items: all, Pinned: []View{}, NextCursor: next}, nil
 }
 
+// Relays lists the published answers to a Glint the viewer may see. The
+// parent itself must be visible (404 otherwise), so a private Glint's relay
+// thread never reveals that it exists.
+func (s *Service) Relays(ctx context.Context, in ListInput, parent uuid.UUID) (Page, error) {
+	me, err := s.actor(ctx, in.Principal)
+	if err != nil {
+		return Page{}, err
+	}
+	q, err := in.query()
+	if err != nil {
+		return Page{}, err
+	}
+	if _, err := s.one(ctx, me, parent); err != nil {
+		return Page{}, err
+	}
+	ids, err := s.Store.ListRelays(ctx, parent, q)
+	if err != nil {
+		return Page{}, fail(err)
+	}
+	p, err := s.page(ctx, me, ids, q.Limit)
+	p.Pinned = []View{}
+	return p, err
+}
+
+// Following is the Flow of people the viewer follows: their PERSONAL Glints,
+// newest first, each re-checked (FOLLOWERS audience works, blocks win).
+// Bounded refill like Flow.
+func (s *Service) Following(ctx context.Context, in ListInput) (Page, error) {
+	me, err := s.actor(ctx, in.Principal)
+	if err != nil {
+		return Page{}, err
+	}
+	q, err := in.query()
+	if err != nil {
+		return Page{}, err
+	}
+	authors, err := s.Users.FollowingIDs(ctx, me)
+	if err != nil {
+		return Page{}, ErrUnavailable
+	}
+	if len(authors) == 0 {
+		return Page{Items: []View{}, Pinned: []View{}}, nil
+	}
+	var all []View
+	var next string
+	for round := 0; round < 3; round++ {
+		ids, err := s.Store.ListByAuthors(ctx, authors, q)
+		if err != nil {
+			return Page{}, fail(err)
+		}
+		p, err := s.page(ctx, me, ids, q.Limit)
+		if err != nil {
+			return Page{}, err
+		}
+		all = append(all, p.Items...)
+		next = p.NextCursor
+		if len(all) >= q.Limit/2 || next == "" {
+			break
+		}
+		if q.Before, err = decodeCursor(next); err != nil {
+			return Page{}, err
+		}
+	}
+	if all == nil {
+		all = []View{}
+	}
+	return Page{Items: all, Pinned: []View{}, NextCursor: next}, nil
+}
+
 // Trending is the ranked Flow: Discovery orders eligible ids, this service
 // re-checks each against the viewer (ACL, blocks, hides). One bounded page,
 // no cursor. Discovery down or empty → newest-first Flow, so the surface never

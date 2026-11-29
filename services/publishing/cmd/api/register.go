@@ -18,8 +18,10 @@ import (
 // register wires the Glint routes (GL-ADR-038).
 func register(_ context.Context, cfg config.Config, pool *pgxpool.Pool) func(mux *http.ServeMux, authMW, internalMW func(http.Handler) http.Handler) {
 	communities := internalapi.NewCommunity(cfg.CommunityBaseURL, cfg.CommunityInternalKey)
+	store := &postgres.Store{Pool: pool}
 	svc := &app.Service{
-		Store:       &postgres.Store{Pool: pool},
+		Store:       store,
+		Collections: store,
 		Users:       internalapi.NewIdentity(cfg.IdentityBaseURL, cfg.IdentityInternalKey),
 		Communities: communities,
 		Discovery:   communities,

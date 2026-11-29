@@ -78,7 +78,56 @@ export type Glint = {
   my_vote: number | null;
   placement: Placement | null;
   can_manage: boolean;
+  /** Relay (M4): the Glint this one answers, embedded only when the viewer may see it. */
+  parent_glint_id: string | null;
+  root_glint_id: string | null;
+  relay_kind: RelayKind | null;
+  relay_depth: number;
+  allow_relay: boolean;
+  allow_remix: boolean;
+  parent: Glint | null;
+  /** There is a parent the viewer may not see: show no metadata about it. */
+  parent_unavailable: boolean;
+  /** Drop-In call to action toward a voice room of the Glint's community. */
+  cta: { type: "VOICE_CHANNEL" | "BROADCAST"; target_id: string } | null;
 };
+
+export type RelayKind = "RELAY" | "REMIX";
+
+export type CollectionKind = "COLLAB" | "TRAIL";
+export type CollectionVisibility = "PUBLIC" | "FOLLOWERS" | "ONLY_ME";
+
+export type Collection = {
+  id: string;
+  owner_user_id: string;
+  kind: CollectionKind;
+  title: string;
+  description: string;
+  visibility: CollectionVisibility;
+  created_at: string;
+  updated_at: string;
+  version: number;
+};
+
+export type CollectionItem = {
+  glint: Glint;
+  position: number;
+  state: "PENDING" | "APPROVED";
+  added_by: string;
+  milestone: string | null;
+};
+
+export type CollectionDetail = Collection &
+  GlintRefs & {
+    role: "OWNER" | "CONTRIBUTOR" | "INVITED" | "";
+    items: CollectionItem[];
+    contributors: { user_id: string; state: "INVITED" | "ACTIVE" | "LEFT" | "DECLINED"; created_at: string }[];
+  };
+
+export type CollectionList = Pick<GlintRefs, "profiles"> & { items?: Collection[]; owned?: Collection[]; joined?: Collection[]; invites?: Collection[] };
+
+/** Signals last 24 h (the server accepts 1..72 h). */
+export const SIGNAL_HOURS = 24;
 
 /** Names the BFF attaches so cards can label author and provenance. */
 export type GlintRefs = {

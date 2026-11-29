@@ -282,7 +282,29 @@ type Glint struct {
 	Topics          []string
 	Media           []Media
 	Poll            []PollOption
+	// Relay (M4): immutable link to the Glint this one answers.
+	ParentID   *uuid.UUID
+	RootID     *uuid.UUID
+	RelayKind  *string
+	RelayDepth int
+	AllowRelay bool
+	AllowRemix bool
+	// Drop-In call to action (M4): a voice room of the Glint's community.
+	CTAType   *string
+	CTATarget *uuid.UUID
 }
+
+// Relay kinds and limits (design §3.3).
+const (
+	RelayKindRelay = "RELAY" // an answer: own media only, links the parent
+	RelayKindRemix = "REMIX" // may show the parent's media; needs allow_remix
+	MaxRelayDepth  = 5
+	CTAVoice       = "VOICE_CHANNEL"
+	CTABroadcast   = "BROADCAST"
+)
+
+// ValidRelayKind reports a known relay kind.
+func ValidRelayKind(k string) bool { return k == RelayKindRelay || k == RelayKindRemix }
 
 // Media is one attached asset as stored on the Glint.
 type Media struct {

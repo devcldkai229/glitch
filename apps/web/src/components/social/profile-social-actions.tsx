@@ -3,6 +3,7 @@
 import { Check, Clock, Loader2, MessageCircle, UserCheck, UserPlus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { FollowButton } from "@/components/social/follow-button";
 import { dmDeniedText, useFriendActions, useFriendRelation, useOpenDM } from "@/hooks/social/use-social";
 import { useT } from "@/i18n/provider";
 
@@ -66,6 +67,7 @@ export function ProfileSocialActions({ userId, onNavigate }: { userId: string; o
         ) : null}
       </div>
       {deniedText && r?.dm !== "OK" ? <p className="text-[11px] text-glitch-muted">{deniedText}</p> : null}
+      <FollowButton userId={userId} />
     </div>
   );
 }

@@ -15,16 +15,22 @@ import { glintQuery, matchGlintRead } from "@/lib/glints/bff-paths";
 
 type RouteCtx = { params: Promise<{ path: string[] }> };
 
-type GlintLite = { author_user_id: string; community_id: string | null; channel_id: string | null };
+type GlintLite = { author_user_id: string; community_id: string | null; channel_id: string | null; parent?: GlintLite | null };
+
+/** Glints plus the parents they embed (a parent never embeds its own parent). */
+function withParents(gs: GlintLite[]): GlintLite[] {
+  return gs.flatMap((g) => (g.parent ? [g, g.parent] : [g]));
+}
 
 const NAME_TIMEOUT = 3_000;
 const MAX_LOOKUPS = 20;
 
-async function names(token: string, glints: GlintLite[]) {
+async function names(token: string, input: GlintLite[], extraUsers: string[] = []) {
+  const glints = withParents(input);
   const communities = [...new Set(glints.map((g) => g.community_id).filter((v): v is string => Boolean(v)))].slice(0, MAX_LOOKUPS);
   const channels = [...new Set(glints.map((g) => g.channel_id).filter((v): v is string => Boolean(v)))].slice(0, MAX_LOOKUPS);
   const [profiles, cs, chs] = await Promise.all([
-    resolveBatchProfiles(glints.map((g) => g.author_user_id), { timeoutMs: NAME_TIMEOUT }),
+    resolveBatchProfiles([...glints.map((g) => g.author_user_id), ...extraUsers], { timeoutMs: NAME_TIMEOUT }),
     Promise.all(
       communities.map((id) =>
         upstreamJson<{ id: string; name: string; slug: string }>("community", `/v1/communities/${id}`, { token, timeoutMs: NAME_TIMEOUT })
@@ -66,6 +72,17 @@ export async function GET(req: Request, ctx: RouteCtx): Promise<Response> {
     const items = (body.items as Array<{ author_user_id: string }> | undefined) ?? [];
     const profiles = await resolveBatchProfiles(items.map((c) => c.author_user_id), { timeoutMs: NAME_TIMEOUT });
     return privateJson({ ...body, profiles });
+  }
+  if (kind === "collections") {
+    const lists = ["items", "owned", "joined", "invites"].flatMap((k) => (body[k] as Array<{ owner_user_id: string }> | undefined) ?? []);
+    const profiles = await resolveBatchProfiles(lists.map((c) => c.owner_user_id), { timeoutMs: NAME_TIMEOUT });
+    return privateJson({ ...body, profiles });
+  }
+  if (kind === "collection") {
+    const items = (body.items as Array<{ glint: GlintLite }> | undefined) ?? [];
+    const people = (body.contributors as Array<{ user_id: string }> | undefined) ?? [];
+    const refs = await names(auth.token, items.map((i) => i.glint), [String(body.owner_user_id), ...people.map((p) => p.user_id)]);
+    return privateJson({ ...body, ...refs });
   }
   if (kind === "detail") {
     const refs = await names(auth.token, [body as unknown as GlintLite]);

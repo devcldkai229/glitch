@@ -13,12 +13,19 @@ import { Textarea } from "@/components/ui/textarea";
 import { getUpload, useCreateGlint } from "@/hooks/glints/use-glints";
 import { useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
-import { audiencesFor, mediaFits, type Audience, type Format, type Origin, type UploadState } from "@/lib/glints/types";
+import { audiencesFor, mediaFits, SIGNAL_HOURS, type Audience, type Format, type Origin, type RelayKind, type UploadState } from "@/lib/glints/types";
+import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { checkUpload, uploadGlintMedia } from "@/lib/glints/upload";
 import { cn } from "@/lib/utils";
 
 /** Where the composer posts. The server re-checks the permission and resolves the channel's community. */
-export type ComposerPreset = { origin: Origin; communityId?: string; channelId?: string };
+export type ComposerPreset = {
+  origin: Origin;
+  communityId?: string;
+  channelId?: string;
+  /** Relay / Remix of a Glint the author can see (server re-checks allow_relay / allow_remix). */
+  parent?: { id: string; kind: RelayKind; authorName: string };
+};
 
 const FORMATS: Array<{ f: Format; icon: typeof FileText }> = [
   { f: "TEXT", icon: FileText },
@@ -64,6 +71,13 @@ export function GlintComposer({ open, onOpenChange, preset }: { open: boolean; o
   const [topics, setTopics] = useState("");
   const [poll, setPoll] = useState<string[]>(["", ""]);
   const [items, setItems] = useState<Item[]>([]);
+  const [allowRelay, setAllowRelay] = useState(false);
+  const [allowRemix, setAllowRemix] = useState(false);
+  const [signal, setSignal] = useState(false);
+  const [room, setRoom] = useState("");
+  // Drop-In: voice rooms of the destination community the workspace already knows.
+  const bundle = useCommunityWorkspaceStore((s) => (preset.communityId ? s.bundles[preset.communityId] : undefined));
+  const rooms = preset.origin === "PERSONAL" ? [] : (bundle?.channels ?? []).filter((c) => c.channelType === "VOICE" && c.state === "ACTIVE");
   const fileRef = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
 
@@ -96,6 +110,8 @@ export function GlintComposer({ open, onOpenChange, preset }: { open: boolean; o
     setCaption("");
     setTopics("");
     setPoll(["", ""]);
+    setSignal(false);
+    setRoom("");
     items.forEach((i) => i.preview && URL.revokeObjectURL(i.preview));
     setItems([]);
   };
@@ -150,6 +166,12 @@ export function GlintComposer({ open, onOpenChange, preset }: { open: boolean; o
         media: items.filter((i) => i.assetId).map((i) => ({ asset_id: i.assetId!, alt_text: i.alt.trim() || null })),
         poll_options: format === "POLL" ? poll.map((o) => o.trim()).filter(Boolean) : [],
         publish,
+        parent_glint_id: preset.parent?.id,
+        relay_kind: preset.parent?.kind,
+        allow_relay: allowRelay,
+        allow_remix: allowRelay && allowRemix,
+        expires_at: signal ? new Date(Date.now() + SIGNAL_HOURS * 3_600_000).toISOString() : undefined,
+        cta: room ? { type: "VOICE_CHANNEL", target_id: room } : undefined,
       },
       {
         onSuccess: (g) => {
@@ -169,7 +191,11 @@ export function GlintComposer({ open, onOpenChange, preset }: { open: boolean; o
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[92svh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>{t("glints.composer.title")}</DialogTitle>
+          <DialogTitle>
+            {preset.parent
+              ? t(preset.parent.kind === "REMIX" ? "glints.relay.composerRemix" : "glints.relay.composerRelay", { name: preset.parent.authorName })
+              : t("glints.composer.title")}
+          </DialogTitle>
           <DialogDescription>
             {t("glints.composer.destination")}:{" "}
             {preset.origin === "PERSONAL"
@@ -361,7 +387,41 @@ export function GlintComposer({ open, onOpenChange, preset }: { open: boolean; o
             {t("glints.composer.allowComments")}
             <Switch checked={allowComments} onCheckedChange={setAllowComments} />
           </label>
+          <label className="flex items-center justify-between gap-3 text-sm text-glitch-text">
+            <span>
+              {t("glints.relay.allowRelay")}
+              <span className="block text-xs text-glitch-muted">{t("glints.relay.allowRelayHint")}</span>
+            </span>
+            <Switch checked={allowRelay} onCheckedChange={setAllowRelay} />
+          </label>
+          {allowRelay ? (
+            <label className="flex items-center justify-between gap-3 text-sm text-glitch-text">
+              <span>
+                {t("glints.relay.allowRemix")}
+                <span className="block text-xs text-glitch-muted">{t("glints.relay.allowRemixHint")}</span>
+              </span>
+              <Switch checked={allowRemix} onCheckedChange={setAllowRemix} />
+            </label>
+          ) : null}
+          <label className="flex items-center justify-between gap-3 text-sm text-glitch-text">
+            {t("glints.signal.toggle")}
+            <Switch checked={signal} onCheckedChange={setSignal} />
+          </label>
         </div>
+        {rooms.length ? (
+          <div className="space-y-1.5">
+            <Label htmlFor="glint-room">{t("glints.cta.pick")}</Label>
+            <select id="glint-room" className={SELECT} value={room} onChange={(e) => setRoom(e.target.value)}>
+              <option value="">{t("glints.cta.none")}</option>
+              {rooms.map((r) => (
+                <option key={r.id} value={r.id}>
+                  #{r.name}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-glitch-muted">{t("glints.cta.hint")}</p>
+          </div>
+        ) : null}
 
         <DialogFooter>
           <Button type="button" variant="outline" disabled={!valid || create.isPending} onClick={() => submit(false)}>
@@ -377,12 +437,22 @@ export function GlintComposer({ open, onOpenChange, preset }: { open: boolean; o
   );
 }
 
-export function ComposerButton({ preset, label, size = "sm" }: { preset: ComposerPreset; label?: string; size?: "sm" | "default" }) {
+export function ComposerButton({
+  preset,
+  label,
+  size = "sm",
+  variant,
+}: {
+  preset: ComposerPreset;
+  label?: string;
+  size?: "sm" | "default";
+  variant?: "default" | "outline" | "ghost";
+}) {
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button size={size} onClick={() => setOpen(true)}>
+      <Button size={size} variant={variant} onClick={() => setOpen(true)}>
         <Plus aria-hidden /> {label ?? t("glints.create")}
       </Button>
       {open ? <GlintComposer open={open} onOpenChange={setOpen} preset={preset} /> : null}

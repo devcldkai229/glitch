@@ -1,6 +1,11 @@
 "use client";
 
+import Link from "next/link";
+import { Layers } from "lucide-react";
+
+import { UserCollections } from "@/components/glints/collections";
 import { GlintFeed } from "@/components/glints/glint-feed";
+import { buttonVariants } from "@/components/ui/button";
 import { useProfileCard } from "@/components/profile/user-profile-card";
 import { useShellUser } from "@/hooks/use-shell-user";
 import { useT } from "@/i18n/provider";
@@ -10,11 +15,16 @@ export function OwnGlints() {
   const t = useT();
   const me = useShellUser();
   return (
+    <div className="space-y-4">
+      <Link href="/app/glints/collections" className={buttonVariants({ variant: "outline", size: "sm" })}>
+        <Layers aria-hidden /> {t("glints.collections.title")}
+      </Link>
     <GlintFeed
       surface={me ? "me/glints" : null}
       empty={{ title: t("glints.empty.own"), body: t("glints.empty.ownBody") }}
       composer={{ origin: "PERSONAL" }}
     />
+    </div>
   );
 }
 
@@ -39,6 +49,7 @@ export function UserGlints({ handle }: { handle: string }) {
         empty={own ? { title: t("glints.empty.own"), body: t("glints.empty.ownBody") } : { title: t("glints.empty.profile"), body: t("glints.empty.profileBody") }}
         composer={own ? { origin: "PERSONAL" } : undefined}
       />
+      <UserCollections userId={id} />
     </section>
   );
 }

@@ -5,6 +5,7 @@ import { Sparkles } from "lucide-react";
 
 import { CommentsSheet } from "@/components/glints/comments-sheet";
 import { GlintCard } from "@/components/glints/glint-card";
+import { GlintFeed } from "@/components/glints/glint-feed";
 import { CardsSkeleton, EmptyState, ErrorState } from "@/components/common/states";
 import { useGlint } from "@/hooks/glints/use-glints";
 import { useT } from "@/i18n/provider";
@@ -27,7 +28,17 @@ export function GlintDetail({ id }: { id: string }) {
           <ErrorState onRetry={() => void q.refetch()} />
         )
       ) : q.data ? (
-        <GlintCard g={q.data.glint} refs={q.data} onComments={setComments} />
+        <div className="space-y-6">
+          <GlintCard g={q.data.glint} refs={q.data} onComments={setComments} />
+          {q.data.glint.state === "PUBLISHED" ? (
+            <section aria-labelledby="glint-relays" className="space-y-3">
+              <h2 id="glint-relays" className="font-display text-lg font-semibold text-glitch-text">
+                {t("glints.relay.relays")}
+              </h2>
+              <GlintFeed surface={`glints/${id}/relays`} limit={10} empty={{ title: t("glints.relay.relaysEmpty"), body: t("glints.relay.relaysEmptyBody") }} />
+            </section>
+          ) : null}
+        </div>
       ) : null}
       <CommentsSheet glint={comments} onClose={() => setComments(null)} />
     </div>

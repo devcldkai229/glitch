@@ -6,6 +6,7 @@ import { ChevronDown, ChevronUp, MessageCircle, Sparkles, Volume2, VolumeX } fro
 import { CommentsSheet } from "@/components/glints/comments-sheet";
 import { GlintBody, GlintHeader, ReactionBar } from "@/components/glints/glint-card";
 import { ComposerButton } from "@/components/glints/glint-composer";
+import { RelayButton } from "@/components/glints/glint-extras";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -14,7 +15,7 @@ import { useT } from "@/i18n/provider";
 import type { Glint, GlintRefs } from "@/lib/glints/types";
 import { cn } from "@/lib/utils";
 
-const MODES: FlowMode[] = ["trending", "latest"];
+const MODES: FlowMode[] = ["trending", "following", "latest"];
 
 /**
  * Glint Flow (GL-ADR-038, design §4): one Glint per screen, vertical snap
@@ -131,7 +132,7 @@ export function GlintFlow() {
       ) : q.isError ? (
         <ErrorState onRetry={() => void q.refetch()} />
       ) : items.length === 0 ? (
-        <EmptyState icon={Sparkles} title={t("glints.flow.empty")} description={t("glints.flow.emptyBody")} action={<ComposerButton preset={{ origin: "PERSONAL" }} label={t("glints.empty.action")} />} />
+        <EmptyState icon={Sparkles} title={t("glints.flow.empty")} description={mode === "following" ? t("glints.flow.emptyFollowing") : t("glints.flow.emptyBody")} action={<ComposerButton preset={{ origin: "PERSONAL" }} label={t("glints.empty.action")} />} />
       ) : (
         <div className="relative min-h-0 flex-1">
           <div ref={scroller} className="h-full snap-y snap-mandatory overflow-y-auto overscroll-contain [scrollbar-width:none]" aria-label={t("glints.flow.title")}>
@@ -146,7 +147,7 @@ export function GlintFlow() {
                 <div className="flex w-full max-w-3xl items-end gap-3">
                   <article className="min-w-0 flex-1 space-y-3 rounded-2xl border border-glitch-border bg-glitch-surface p-4">
                     <GlintHeader g={g} refs={refs} />
-                    <GlintBody g={g} active={i === index} mutedVideo={muted} tall />
+                    <GlintBody g={g} refs={refs} active={i === index} mutedVideo={muted} tall />
                   </article>
                   <div className="flex shrink-0 flex-col items-center gap-2 pb-2">
                     <ReactionBar g={g} compact />
@@ -154,6 +155,7 @@ export function GlintFlow() {
                       <MessageCircle aria-hidden />
                     </Button>
                     <span className="text-xs tabular-nums text-glitch-muted">{g.comment_count}</span>
+                    <RelayButton g={g} refs={refs} compact />
                   </div>
                 </div>
               </section>

@@ -15,6 +15,11 @@ test("Glint reads: only the listed surfaces, never writes or internal routes", (
   assert.equal(matchGlintRead(`glints/${ID}/../../internal`), null);
   assert.equal(matchGlintRead("users/not-a-uuid/glints"), null);
   assert.equal(matchGlintRead("uploads"), null);
+  assert.equal(matchGlintRead(`glints/${ID}/relays`), "page");
+  assert.equal(matchGlintRead(`collections/${ID}`), "collection");
+  assert.equal(matchGlintRead(`users/${ID}/collections`), "collections");
+  assert.equal(matchGlintRead("me/collections"), "collections");
+  assert.equal(matchGlintRead(`collections/${ID}/items`), null);
 });
 
 test("Glint query: bounded limit, safe cursor, unknown keys dropped", () => {

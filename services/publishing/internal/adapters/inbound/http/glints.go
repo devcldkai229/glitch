@@ -28,6 +28,7 @@ func RegisterGlints(svc *app.Service) func(mux *http.ServeMux, authMW, internalM
 				fn(w, r, app.Principal{Issuer: p.Issuer, Subject: p.Subject})
 			})))
 		}
+		registerCollections(h, svc)
 		h("GET /v1/meta", func(w http.ResponseWriter, _ *http.Request, _ app.Principal) {
 			writeJSON(w, http.StatusOK, map[string]any{"reaction_keys": glint.ReactionKeys(), "max_caption": glint.MaxCaption,
 				"max_gallery": glint.MaxGallery, "max_video_seconds": glint.MaxVideoSeconds, "max_topics": glint.MaxTopics})
@@ -89,15 +90,27 @@ func RegisterGlints(svc *app.Service) func(mux *http.ServeMux, authMW, internalM
 					AssetID uuid.UUID `json:"asset_id"`
 					AltText *string   `json:"alt_text"`
 				} `json:"media"`
-				Poll    []string `json:"poll_options"`
-				Publish bool     `json:"publish"`
+				Poll       []string   `json:"poll_options"`
+				Publish    bool       `json:"publish"`
+				ParentID   *uuid.UUID `json:"parent_glint_id"`
+				RelayKind  string     `json:"relay_kind"`
+				AllowRelay bool       `json:"allow_relay"`
+				AllowRemix bool       `json:"allow_remix"`
+				CTA        *struct {
+					Type     string     `json:"type"`
+					TargetID *uuid.UUID `json:"target_id"`
+				} `json:"cta"`
 			}
 			if !decode(w, r, &body) {
 				return
 			}
 			in := app.CreateInput{Principal: p, Origin: body.Origin, CommunityID: body.CommunityID, ChannelID: body.ChannelID,
 				Format: body.Format, Title: body.Title, Caption: body.Caption, Audience: body.Audience, Discoverable: body.Discoverable,
-				AllowComments: body.AllowComments, ExpiresAt: body.ExpiresAt, Topics: body.Topics, Poll: body.Poll}
+				AllowComments: body.AllowComments, ExpiresAt: body.ExpiresAt, Topics: body.Topics, Poll: body.Poll,
+				ParentID: body.ParentID, RelayKind: body.RelayKind, AllowRelay: body.AllowRelay, AllowRemix: body.AllowRemix}
+			if body.CTA != nil {
+				in.CTAType, in.CTATarget = body.CTA.Type, body.CTA.TargetID
+			}
 			for _, m := range body.Media {
 				in.Media = append(in.Media, ports.NewMedia{AssetID: m.AssetID, AltText: m.AltText})
 			}
@@ -138,12 +151,15 @@ func RegisterGlints(svc *app.Service) func(mux *http.ServeMux, authMW, internalM
 				Topics        []string `json:"topics"`
 				Discoverable  *bool    `json:"discoverable"`
 				AllowComments *bool    `json:"allow_comments"`
+				AllowRelay    *bool    `json:"allow_relay"`
+				AllowRemix    *bool    `json:"allow_remix"`
 			}
 			if !decode(w, r, &body) {
 				return
 			}
 			v, err := svc.Patch(r.Context(), app.PatchInput{Principal: p, ID: id, Version: ver, Patch: ports.GlintPatch{
-				Title: body.Title, Caption: body.Caption, Topics: body.Topics, Discoverable: body.Discoverable, AllowComments: body.AllowComments}})
+				Title: body.Title, Caption: body.Caption, Topics: body.Topics, Discoverable: body.Discoverable, AllowComments: body.AllowComments,
+				AllowRelay: body.AllowRelay, AllowRemix: body.AllowRemix}})
 			if err != nil {
 				writeAppError(w, err)
 				return
@@ -199,6 +215,8 @@ func RegisterGlints(svc *app.Service) func(mux *http.ServeMux, authMW, internalM
 				return svc.Flow(r.Context(), in)
 			case "trending":
 				return svc.Trending(r.Context(), in)
+			case "following":
+				return svc.Following(r.Context(), in)
 			}
 			return app.Page{}, app.ErrInvalid
 		})
@@ -208,6 +226,13 @@ func RegisterGlints(svc *app.Service) func(mux *http.ServeMux, authMW, internalM
 				states = strings.Split(strings.ToUpper(s), ",")
 			}
 			return svc.Studio(r.Context(), in, states)
+		})
+		list("GET /v1/glints/{id}/relays", func(r *http.Request, in app.ListInput) (app.Page, error) {
+			id, err := uuid.Parse(r.PathValue("id"))
+			if err != nil {
+				return app.Page{}, app.ErrInvalid
+			}
+			return svc.Relays(r.Context(), in, id)
 		})
 		list("GET /v1/me/bookmarks", func(r *http.Request, in app.ListInput) (app.Page, error) { return svc.Bookmarks(r.Context(), in) })
 		list("GET /v1/users/{id}/glints", func(r *http.Request, in app.ListInput) (app.Page, error) {
@@ -478,7 +503,7 @@ func writeAppError(w http.ResponseWriter, err error) {
 	case errors.Is(err, app.ErrConflict):
 		writeError(w, http.StatusConflict, "version_conflict", "the Glint changed; reload and retry")
 	case errors.Is(err, app.ErrLimit):
-		writeError(w, http.StatusConflict, "limit_reached", "this surface already has 10 pinned Glints")
+		writeError(w, http.StatusConflict, "limit_reached", "a limit was reached (10 pins, 50 collection items or 20 contributors)")
 	case errors.Is(err, app.ErrNotReady):
 		writeError(w, http.StatusConflict, "media_failed", "a media file failed processing; replace it")
 	case errors.Is(err, app.ErrUnavailable):
@@ -527,8 +552,26 @@ func viewJSON(v app.View) map[string]any {
 		"reaction_count": g.ReactionCount, "comment_count": g.CommentCount, "created_at": rfc(&g.CreatedAt), "updated_at": rfc(&g.UpdatedAt),
 		"version": g.Version, "topics": g.Topics, "media": media, "poll": poll,
 		"my_reactions": v.MyReacts, "bookmarked": v.Bookmarked, "my_vote": v.MyVote, "placement": placementJSON(v.Placement),
-		"can_manage": v.CanManage,
+		"can_manage":      v.CanManage,
+		"parent_glint_id": g.ParentID, "root_glint_id": g.RootID, "relay_kind": g.RelayKind, "relay_depth": g.RelayDepth,
+		"allow_relay": g.AllowRelay, "allow_remix": g.AllowRemix, "cta": ctaJSON(g),
+		"parent": parentJSON(v), "parent_unavailable": v.ParentUnavailable,
 	}
+}
+
+func ctaJSON(g glint.Glint) any {
+	if g.CTAType == nil || g.CTATarget == nil {
+		return nil
+	}
+	return map[string]any{"type": *g.CTAType, "target_id": *g.CTATarget}
+}
+
+// parentJSON embeds the relayed Glint only when the viewer may see it.
+func parentJSON(v app.View) any {
+	if v.Parent == nil {
+		return nil
+	}
+	return viewJSON(*v.Parent)
 }
 
 func pageJSON(p app.Page) map[string]any {

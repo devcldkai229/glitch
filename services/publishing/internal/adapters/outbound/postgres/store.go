@@ -64,18 +64,21 @@ func glintEvent(g glint.Glint) map[string]any {
 		"glint_id": g.ID, "author_user_id": g.AuthorID, "origin_type": g.Origin, "community_id": g.CommunityID,
 		"channel_id": g.ChannelID, "format": g.Format, "audience": g.Audience, "discoverable": g.Discoverable,
 		"state": g.State, "topics": g.Topics, "published_at": g.PublishedAt, "version": g.Version,
+		"parent_glint_id": g.ParentID, "root_glint_id": g.RootID, "relay_kind": g.RelayKind, "expires_at": g.ExpiresAt,
 	}
 }
 
 const glintCols = `g.id, g.author_user_id, g.origin_type, g.community_id, g.channel_id, g.format, g.title, g.caption,
 	g.audience, g.discoverable, g.allow_comments, g.state, g.moderation_state, g.published_at, g.expires_at,
-	g.reaction_count, g.comment_count, g.created_at, g.updated_at, g.version`
+	g.reaction_count, g.comment_count, g.created_at, g.updated_at, g.version,
+	g.parent_glint_id, g.root_glint_id, g.relay_kind, g.relay_depth, g.allow_relay, g.allow_remix, g.cta_type, g.cta_target_id`
 
 func scanGlint(row pgx.Row) (glint.Glint, error) {
 	var g glint.Glint
 	err := row.Scan(&g.ID, &g.AuthorID, &g.Origin, &g.CommunityID, &g.ChannelID, &g.Format, &g.Title, &g.Caption,
 		&g.Audience, &g.Discoverable, &g.AllowComments, &g.State, &g.ModerationState, &g.PublishedAt, &g.ExpiresAt,
-		&g.ReactionCount, &g.CommentCount, &g.CreatedAt, &g.UpdatedAt, &g.Version)
+		&g.ReactionCount, &g.CommentCount, &g.CreatedAt, &g.UpdatedAt, &g.Version,
+		&g.ParentID, &g.RootID, &g.RelayKind, &g.RelayDepth, &g.AllowRelay, &g.AllowRemix, &g.CTAType, &g.CTATarget)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return g, ports.ErrNotFound
 	}
@@ -86,10 +89,12 @@ func scanGlint(row pgx.Row) (glint.Glint, error) {
 func (s *Store) CreateGlint(ctx context.Context, n ports.NewGlint) (glint.Glint, error) {
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO publishing.glints (id, author_user_id, origin_type, community_id, channel_id,
-			format, title, caption, audience, discoverable, allow_comments, state, expires_at, created_at, updated_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'DRAFT',$12,$13,$13)`,
+			format, title, caption, audience, discoverable, allow_comments, state, expires_at, created_at, updated_at,
+			parent_glint_id, root_glint_id, relay_kind, relay_depth, allow_relay, allow_remix, cta_type, cta_target_id)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'DRAFT',$12,$13,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
 			n.ID, n.AuthorID, n.Origin, n.CommunityID, n.ChannelID, n.Format, n.Title, n.Caption, n.Audience,
-			n.Discoverable, n.AllowComments, n.ExpiresAt, n.Now); err != nil {
+			n.Discoverable, n.AllowComments, n.ExpiresAt, n.Now,
+			n.ParentID, n.RootID, n.RelayKind, n.RelayDepth, n.AllowRelay, n.AllowRemix, n.CTAType, n.CTATarget); err != nil {
 			return fmt.Errorf("insert glint: %w", err)
 		}
 		for i, m := range n.Media {
@@ -250,8 +255,11 @@ func (s *Store) PatchGlint(ctx context.Context, id uuid.UUID, version int64, p p
 			caption = COALESCE($5::text, caption),
 			discoverable = COALESCE($6::boolean, discoverable),
 			allow_comments = COALESCE($7::boolean, allow_comments),
+			allow_relay = COALESCE($9::boolean, allow_relay),
+			allow_remix = COALESCE($10::boolean, allow_remix),
 			updated_at = $8, version = version + 1
-			WHERE id = $1 AND version = $2`, id, version, p.ClearTitle, p.Title, p.Caption, p.Discoverable, p.AllowComments, now)
+			WHERE id = $1 AND version = $2`, id, version, p.ClearTitle, p.Title, p.Caption, p.Discoverable, p.AllowComments, now,
+			p.AllowRelay, p.AllowRemix)
 		if err != nil {
 			return err
 		}
@@ -451,6 +459,64 @@ func (s *Store) ListDiscoverable(ctx context.Context, q ports.ListQuery) ([]uuid
 	return s.ids(ctx, `SELECT g.id FROM publishing.glints g
 		WHERE g.state = 'PUBLISHED' AND g.discoverable`+ks+`
 		ORDER BY g.published_at DESC, g.id DESC LIMIT $1`, args...)
+}
+
+// ListRelays: idx_glints_parent_published.
+func (s *Store) ListRelays(ctx context.Context, parent uuid.UUID, q ports.ListQuery) ([]uuid.UUID, error) {
+	ks, args := keyset(q, []any{parent, q.Limit}, "g.published_at")
+	return s.ids(ctx, `SELECT g.id FROM publishing.glints g
+		WHERE g.parent_glint_id = $1 AND g.state = 'PUBLISHED'`+ks+`
+		ORDER BY g.published_at DESC, g.id DESC LIMIT $2`, args...)
+}
+
+// ListByAuthors: idx_glints_personal_published, one range per author merged by the planner.
+func (s *Store) ListByAuthors(ctx context.Context, authors []uuid.UUID, q ports.ListQuery) ([]uuid.UUID, error) {
+	if len(authors) == 0 {
+		return nil, nil
+	}
+	ks, args := keyset(q, []any{authors, q.Limit}, "g.published_at")
+	return s.ids(ctx, `SELECT g.id FROM publishing.glints g
+		WHERE g.author_user_id = ANY($1) AND g.origin_type = 'PERSONAL' AND g.state = 'PUBLISHED'`+ks+`
+		ORDER BY g.published_at DESC, g.id DESC LIMIT $2`, args...)
+}
+
+// ExpireSignals: idx_glints_expiring. Each expired Signal loses its
+// placements and announces glint.updated (Discovery drops it).
+func (s *Store) ExpireSignals(ctx context.Context, now time.Time, limit int) (int, error) {
+	n := 0
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `UPDATE publishing.glints g SET state = 'EXPIRED', updated_at = $1, version = version + 1
+			WHERE g.id IN (SELECT id FROM publishing.glints WHERE state = 'PUBLISHED' AND expires_at IS NOT NULL
+			               AND expires_at <= $1 ORDER BY expires_at, id LIMIT $2 FOR UPDATE SKIP LOCKED)
+			RETURNING `+glintCols, now, limit)
+		if err != nil {
+			return err
+		}
+		var gone []glint.Glint
+		for rows.Next() {
+			g, err := scanGlint(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			gone = append(gone, g)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, g := range gone {
+			if err := invalidatePlacements(ctx, tx, g.ID, g.AuthorID, now); err != nil {
+				return err
+			}
+			if err := outbox(ctx, tx, "glints", g.ID, &g.Version, EventGlintUpdated, glintEvent(g), now); err != nil {
+				return err
+			}
+		}
+		n = len(gone)
+		return nil
+	})
+	return n, err
 }
 
 // ListAuthorStudio: idx_glints_author_updated.
