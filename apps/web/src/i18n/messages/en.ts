@@ -2566,6 +2566,8 @@ export const en = {
       mute: "Mute",
       unmute: "Unmute",
       position: "Glint {n} of {total}",
+      order: "Order",
+      mode: { trending: "Trending", latest: "Latest", following: "Following" },
     },
     composer: {
       title: "New Glint",

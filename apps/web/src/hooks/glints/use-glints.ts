@@ -13,20 +13,24 @@ export type GlintSurface = string;
 
 export const glintKeys = {
   all: ["glints"] as const,
-  list: (surface: GlintSurface) => ["glints", "list", surface] as const,
+  list: (surface: GlintSurface, mode?: FlowMode) => ["glints", "list", surface, mode ?? "latest"] as const,
   detail: (id: string) => ["glints", "detail", id] as const,
   comments: (id: string, parent?: string | null) => ["glints", "comments", id, parent ?? "top"] as const,
 };
 
-export function useGlintList(surface: GlintSurface | null, opts: { limit?: number; enabled?: boolean } = {}) {
+/** Flow ordering: newest first, ranked by Discovery, or people you follow. */
+export type FlowMode = "latest" | "trending" | "following";
+
+export function useGlintList(surface: GlintSurface | null, opts: { limit?: number; enabled?: boolean; mode?: FlowMode } = {}) {
   const limit = opts.limit ?? 12;
   return useInfiniteQuery({
-    queryKey: glintKeys.list(surface ?? "none"),
+    queryKey: glintKeys.list(surface ?? "none", opts.mode),
     enabled: Boolean(surface) && opts.enabled !== false,
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) => {
       const q = new URLSearchParams({ limit: String(limit) });
       if (pageParam) q.set("cursor", pageParam);
+      if (opts.mode && opts.mode !== "latest") q.set("mode", opts.mode);
       return bffFetch<GlintPage>(`${READ}/${surface}?${q}`, { signal });
     },
     getNextPageParam: (last) => last.next_cursor || undefined,

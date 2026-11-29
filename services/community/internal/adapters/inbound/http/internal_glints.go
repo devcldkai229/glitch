@@ -3,6 +3,8 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/devcldkai229/glitch/services/community/internal/application/internalauthz"
 	"github.com/google/uuid"
@@ -101,5 +103,40 @@ func handleInternalPublicCommunities(repo PublicCommunityReader) http.HandlerFun
 			strs[i] = id.String()
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"community_ids": strs})
+	}
+}
+
+// TrendingGlintReader ranks eligible Glint ids (discovery read model).
+type TrendingGlintReader interface {
+	TrendingGlints(ctx context.Context, limit int, now time.Time) ([]uuid.UUID, error)
+}
+
+// GET /internal/v1/discovery/trending-glints?limit=1..100 → {glint_ids}.
+// Ids only: Publishing re-checks each one against the viewer.
+func handleInternalTrendingGlints(repo TrendingGlintReader) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if repo == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		limit := 50
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 || n > 100 {
+				writeError(w, http.StatusBadRequest, "invalid_input", "limit must be 1..100")
+				return
+			}
+			limit = n
+		}
+		ids, err := repo.TrendingGlints(r.Context(), limit, time.Now().UTC())
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		strs := make([]string, len(ids))
+		for i, id := range ids {
+			strs[i] = id.String()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"glint_ids": strs})
 	}
 }

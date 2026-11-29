@@ -193,7 +193,15 @@ func RegisterGlints(svc *app.Service) func(mux *http.ServeMux, authMW, internalM
 				writeJSON(w, http.StatusOK, pageJSON(pg))
 			})
 		}
-		list("GET /v1/flow", func(r *http.Request, in app.ListInput) (app.Page, error) { return svc.Flow(r.Context(), in) })
+		list("GET /v1/flow", func(r *http.Request, in app.ListInput) (app.Page, error) {
+			switch r.URL.Query().Get("mode") {
+			case "", "latest":
+				return svc.Flow(r.Context(), in)
+			case "trending":
+				return svc.Trending(r.Context(), in)
+			}
+			return app.Page{}, app.ErrInvalid
+		})
 		list("GET /v1/me/glints", func(r *http.Request, in app.ListInput) (app.Page, error) {
 			var states []string
 			if s := r.URL.Query().Get("state"); s != "" {

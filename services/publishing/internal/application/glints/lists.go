@@ -331,6 +331,41 @@ func (s *Service) Flow(ctx context.Context, in ListInput) (Page, error) {
 	return Page{Items: all, Pinned: []View{}, NextCursor: next}, nil
 }
 
+// Trending is the ranked Flow: Discovery orders eligible ids, this service
+// re-checks each against the viewer (ACL, blocks, hides). One bounded page,
+// no cursor. Discovery down or empty → newest-first Flow, so the surface never
+// goes blank because the ranker is unavailable.
+func (s *Service) Trending(ctx context.Context, in ListInput) (Page, error) {
+	if s.Discovery == nil || in.Cursor != "" {
+		return s.Flow(ctx, in)
+	}
+	me, err := s.actor(ctx, in.Principal)
+	if err != nil {
+		return Page{}, err
+	}
+	q, err := in.query()
+	if err != nil {
+		return Page{}, err
+	}
+	ids, err := s.Discovery.TrendingGlints(ctx, min(2*q.Limit, 100))
+	if err != nil || len(ids) == 0 {
+		return s.Flow(ctx, in)
+	}
+	gs, err := s.load(ctx, me, ids)
+	if err != nil {
+		return Page{}, err
+	}
+	gs = s.dropHidden(ctx, me, gs)
+	if len(gs) > q.Limit {
+		gs = gs[:q.Limit]
+	}
+	vs, err := s.views(ctx, me, gs)
+	if err != nil {
+		return Page{}, err
+	}
+	return Page{Items: vs, Pinned: []View{}}, nil
+}
+
 // Studio lists the caller's own Glints (drafts, processing, published).
 func (s *Service) Studio(ctx context.Context, in ListInput, states []string) (Page, error) {
 	me, err := s.actor(ctx, in.Principal)

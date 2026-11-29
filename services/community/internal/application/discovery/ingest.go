@@ -121,6 +121,22 @@ func (c *Consumer) HandleMessage(ctx context.Context, body []byte) error {
 			return nil
 		}
 		return c.Repo.DeleteThreadsByAuthor(ctx, p.AuthorID)
+	case "glint.published", "glint.updated", "glint.removed":
+		return c.glintFact(ctx, env)
+	case "glint.engagement":
+		var p struct {
+			GlintID    uuid.UUID `json:"glint_id"`
+			Reactions  int64     `json:"reactions"`
+			Comments   int64     `json:"comments"`
+			ObservedAt time.Time `json:"observed_at"`
+		}
+		if json.Unmarshal(env.Payload, &p) != nil || p.GlintID == uuid.Nil {
+			return nil
+		}
+		if p.ObservedAt.IsZero() {
+			p.ObservedAt = at
+		}
+		return c.Repo.SetGlintCounts(ctx, p.GlintID, p.Reactions, p.Comments, p.ObservedAt)
 	case "member.joined", "member.left":
 		var p memberPayload
 		if json.Unmarshal(env.Payload, &p) != nil || p.CommunityID == uuid.Nil {
@@ -137,6 +153,44 @@ func (c *Consumer) HandleMessage(ctx context.Context, body []byte) error {
 		return err
 	}
 	return nil
+}
+
+type glintPayload struct {
+	GlintID      uuid.UUID  `json:"glint_id"`
+	CommunityID  *uuid.UUID `json:"community_id"`
+	Audience     string     `json:"audience"`
+	Discoverable bool       `json:"discoverable"`
+	State        string     `json:"state"`
+	PublishedAt  *time.Time `json:"published_at"`
+	Version      int64      `json:"version"`
+}
+
+// glintFact folds a Publishing lifecycle event into discovery_glints. Only a
+// PUBLISHED, PUBLIC, discoverable Glint (of a PUBLIC community, when it has
+// one) is eligible; anything else is stored as a tombstone at that version.
+func (c *Consumer) glintFact(ctx context.Context, env envelope) error {
+	var p glintPayload
+	if json.Unmarshal(env.Payload, &p) != nil || p.GlintID == uuid.Nil || p.Version <= 0 {
+		return nil
+	}
+	eligible := env.EventType != "glint.removed" && p.State == "PUBLISHED" && p.Audience == "PUBLIC" && p.Discoverable && p.PublishedAt != nil
+	if eligible && p.CommunityID != nil {
+		_, public, err := c.Guest.Channels(ctx, *p.CommunityID)
+		if err != nil {
+			return err
+		}
+		eligible = public
+	}
+	published := env.OccurredAt
+	if p.PublishedAt != nil {
+		published = *p.PublishedAt
+	}
+	if published.IsZero() {
+		published = c.now()
+	}
+	return c.Repo.UpsertGlint(ctx, postgres.GlintFact{
+		GlintID: p.GlintID, CommunityID: p.CommunityID, Version: p.Version, Eligible: eligible, PublishedAt: published,
+	})
 }
 
 func (c *Consumer) now() time.Time {

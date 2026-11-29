@@ -45,7 +45,7 @@ function Tile({ g, refs }: { g: Glint; refs: GlintRefs }) {
 /** Home / Discover shelf: the first Flow page as tiles, linking into the Flow. Hidden when empty. */
 export function GlintShelf({ id }: { id: string }) {
   const t = useT();
-  const q = useGlintList("flow", { limit: 10 });
+  const q = useGlintList("flow", { limit: 10, mode: "trending" });
   const page = q.data?.pages[0];
   if (q.isPending) return <SectionSkeleton tall />;
   if (q.isError)

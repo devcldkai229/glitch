@@ -35,6 +35,8 @@ export function glintQuery(search: URLSearchParams): string {
   if (state && /^[a-z_,]{1,80}$/i.test(state)) out.set("state", state);
   const parent = search.get("parent");
   if (parent && new RegExp(`^${UUID}$`, "i").test(parent)) out.set("parent", parent);
+  const mode = search.get("mode");
+  if (mode === "latest" || mode === "trending" || mode === "following") out.set("mode", mode);
   const s = out.toString();
   return s ? `?${s}` : "";
 }

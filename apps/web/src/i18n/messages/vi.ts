@@ -2564,6 +2564,8 @@ export const vi: Messages = {
       mute: "Tắt tiếng",
       unmute: "Bật tiếng",
       position: "Glint {n} trên {total}",
+      order: "Thứ tự",
+      mode: { trending: "Nổi bật", latest: "Mới nhất", following: "Đang theo dõi" },
     },
     composer: {
       title: "Glint mới",

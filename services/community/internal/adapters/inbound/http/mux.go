@@ -84,6 +84,7 @@ type Deps struct {
 	// Publishing reads (GL-ADR-038).
 	InternalReadable            *internalauthz.ReadableHandler
 	PublicCommunities           PublicCommunityReader
+	TrendingGlints              TrendingGlintReader
 	InternalRoleMembers         *internalauthz.RoleMembersHandler
 	InternalChannel             *internalchannel.Handler
 	InternalMemberships         *internalmemberships.Handler
@@ -162,6 +163,7 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("POST /internal/v1/authz/check-users", internalMW(http.HandlerFunc(handleInternalAuthzCheckUsers(deps.InternalAuthzUsers))))
 	mux.Handle("POST /internal/v1/channels/readable", internalMW(http.HandlerFunc(handleInternalReadable(deps.InternalReadable))))
 	mux.Handle("POST /internal/v1/communities/public", internalMW(http.HandlerFunc(handleInternalPublicCommunities(deps.PublicCommunities))))
+	mux.Handle("GET /internal/v1/discovery/trending-glints", internalMW(http.HandlerFunc(handleInternalTrendingGlints(deps.TrendingGlints))))
 	mux.Handle("POST /internal/v1/authz/community-check", internalMW(http.HandlerFunc(handleInternalAuthzCommunityCheck(deps.InternalAuthzCommunity))))
 	mux.Handle("GET /internal/v1/communities/{cid}/roles/{rid}/members", internalMW(http.HandlerFunc(handleInternalRoleMembers(deps.InternalRoleMembers))))
 

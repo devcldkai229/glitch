@@ -269,6 +269,7 @@ func (r *DiscoveryRepo) Purge(ctx context.Context, now time.Time) error {
 	b.Queue(`DELETE FROM community.discovery_topic_hourly WHERE bucket_hour < $1`, now.Add(-35*24*time.Hour))
 	b.Queue(`DELETE FROM community.discovery_authors_daily WHERE day < $1`, now.Add(-15*24*time.Hour))
 	b.Queue(`DELETE FROM community.discovery_threads WHERE last_activity_at < $1`, now.Add(-30*24*time.Hour))
+	b.Queue(`DELETE FROM community.discovery_glints WHERE published_at < $1`, now.Add(-30*24*time.Hour))
 	b.Queue(`DELETE FROM community.consumer_inbox WHERE consumer_name = $1 AND first_received_at < $2`, ActivityConsumer, now.Add(-7*24*time.Hour))
 	return r.pool.SendBatch(ctx, b).Close()
 }

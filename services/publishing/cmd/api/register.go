@@ -17,10 +17,12 @@ import (
 
 // register wires the Glint routes (GL-ADR-038).
 func register(_ context.Context, cfg config.Config, pool *pgxpool.Pool) func(mux *http.ServeMux, authMW, internalMW func(http.Handler) http.Handler) {
+	communities := internalapi.NewCommunity(cfg.CommunityBaseURL, cfg.CommunityInternalKey)
 	svc := &app.Service{
 		Store:       &postgres.Store{Pool: pool},
 		Users:       internalapi.NewIdentity(cfg.IdentityBaseURL, cfg.IdentityInternalKey),
-		Communities: internalapi.NewCommunity(cfg.CommunityBaseURL, cfg.CommunityInternalKey),
+		Communities: communities,
+		Discovery:   communities,
 	}
 	if cfg.S3Endpoint != "" {
 		objects, err := s3store.New(s3store.Config{Endpoint: cfg.S3Endpoint, Region: cfg.S3Region,

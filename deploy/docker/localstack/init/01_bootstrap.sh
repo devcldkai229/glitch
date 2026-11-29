@@ -39,7 +39,8 @@ declare -A FILTERS=(
   [glitch-local-community]='{"event_type":["identity.user.deletion_started","entitlement.changed"]}'
   [glitch-local-subscription]='{"event_type":["identity.user.deletion_started"]}'
   # Home & Discover read models (GL-ADR-033): activity of public communities.
-  [glitch-local-community-discovery]='{"event_type":["message.created","message.deleted","message.author_purged","thread.created","thread.updated","member.joined","member.left"]}'
+  # + trending Glints (GL-ADR-038 M3b): Publishing lifecycle and engagement.
+  [glitch-local-community-discovery]='{"event_type":["message.created","message.deleted","message.author_purged","thread.created","thread.updated","member.joined","member.left","glint.published","glint.updated","glint.removed","glint.engagement"]}'
 )
 
 for q in "${QUEUES[@]}"; do

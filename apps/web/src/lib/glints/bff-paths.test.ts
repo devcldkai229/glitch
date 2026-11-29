@@ -21,4 +21,6 @@ test("Glint query: bounded limit, safe cursor, unknown keys dropped", () => {
   assert.equal(glintQuery(new URLSearchParams("limit=20&cursor=abc_-1&x=1")), "?limit=20&cursor=abc_-1");
   assert.equal(glintQuery(new URLSearchParams("limit=999&cursor=a%20b")), "");
   assert.equal(glintQuery(new URLSearchParams(`parent=${ID}&state=draft,published`)), `?state=draft%2Cpublished&parent=${ID}`);
+  assert.equal(glintQuery(new URLSearchParams("mode=trending&limit=10")), "?limit=10&mode=trending");
+  assert.equal(glintQuery(new URLSearchParams("mode=../internal")), "");
 });

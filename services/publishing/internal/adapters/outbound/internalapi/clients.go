@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -247,13 +248,14 @@ type Community struct {
 	member   ttlCache[bool]
 	channels ttlCache[ports.ChannelDecision]
 	public   ttlCache[bool]
+	trending ttlCache[[]uuid.UUID]
 }
 
 // NewCommunity builds the Community client.
 func NewCommunity(base, key string) *Community {
 	return &Community{c: newClient(base, key),
 		member: ttlCache[bool]{ttl: 5 * time.Second}, channels: ttlCache[ports.ChannelDecision]{ttl: 5 * time.Second},
-		public: ttlCache[bool]{ttl: 30 * time.Second}}
+		public: ttlCache[bool]{ttl: 30 * time.Second}, trending: ttlCache[[]uuid.UUID]{ttl: 30 * time.Second}}
 }
 
 func needKey(need []string) string { return strings.Join(need, ",") }
@@ -339,6 +341,29 @@ func (c *Community) Readable(ctx context.Context, user, community uuid.UUID, cat
 			out = append(out, id)
 		}
 	}
+	return out, nil
+}
+
+// TrendingGlints asks GET /internal/v1/discovery/trending-glints (cached 30 s:
+// the ranking changes slowly and every viewer shares it).
+func (c *Community) TrendingGlints(ctx context.Context, limit int) ([]uuid.UUID, error) {
+	k := strconv.Itoa(limit)
+	if v, ok := c.trending.get(k); ok {
+		return v, nil
+	}
+	var resp struct {
+		GlintIDs []string `json:"glint_ids"`
+	}
+	if _, err := c.c.do(ctx, http.MethodGet, "/internal/v1/discovery/trending-glints?limit="+k, nil, &resp); err != nil {
+		return nil, err
+	}
+	out := make([]uuid.UUID, 0, len(resp.GlintIDs))
+	for _, s := range resp.GlintIDs {
+		if id, err := uuid.Parse(s); err == nil {
+			out = append(out, id)
+		}
+	}
+	c.trending.put(k, out)
 	return out, nil
 }
 

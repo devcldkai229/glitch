@@ -185,8 +185,9 @@ func main() {
 	defer grpcSrv.GracefulStop()
 
 	// Home & Discover (GL-ADR-033): reads over the discovery read models.
+	discoveryRepo := postgres.NewDiscoveryRepo(db)
 	discoveryQuery := &discovery.Query{
-		Repo: postgres.NewDiscoveryRepo(db), Community: readRepo, Users: users,
+		Repo: discoveryRepo, Community: readRepo, Users: users,
 		Guest: &discovery.GuestCatalog{Repo: repo, TTL: time.Minute},
 	}
 	var assets httpapi.AssetReader
@@ -204,6 +205,7 @@ func main() {
 		InternalAuthzCommunity:      authzCommunity,
 		InternalReadable:            &internalauthz.ReadableHandler{Repo: readRepo, Directory: repo},
 		PublicCommunities:           repo,
+		TrendingGlints:              discoveryRepo,
 		InternalRoleMembers:         &internalauthz.RoleMembersHandler{Repo: repo},
 		InternalChannel:             &internalchannel.Handler{Repo: repo},
 		InternalMemberships:         &internalmemberships.Handler{Repo: repo},

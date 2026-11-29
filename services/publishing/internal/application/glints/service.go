@@ -53,8 +53,10 @@ type Service struct {
 	Store       ports.Store
 	Users       ports.Users
 	Communities ports.Communities
-	Objects     ports.Objects
-	Now         func() time.Time
+	// Discovery is optional: without it (or when it fails) Flow is newest-first.
+	Discovery ports.Discovery
+	Objects   ports.Objects
+	Now       func() time.Time
 }
 
 func (s *Service) now() time.Time {

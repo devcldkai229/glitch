@@ -44,6 +44,11 @@ JPEG; video `720p` + `360p` H.264/AAC faststart + poster; audio `aac`. Jobs leas
 `/v1/channels/{id}/glints` (+ `pinned`), `/v1/communities/{id}/categories/{cat}/glints` (channels of the category
 the viewer can read, merged by keyset). `?limit=1..50&cursor=`. Page: `{items, pinned, next_cursor?}`.
 
+`GET /v1/flow?mode=latest|trending` (default `latest`). `trending`: Community Discovery ranks eligible ids
+(`GET /internal/v1/discovery/trending-glints`, cached 30 s); Publishing re-checks every id against the viewer
+(audience, blocks, hides, state) and returns one page without a cursor. Discovery down or empty → `latest`.
+Any other `mode` → 400.
+
 A Glint: `{id, author_user_id, origin_type, community_id, channel_id, format, title, caption, audience, discoverable,
 allow_comments, state, published_at, expires_at, reaction_count, comment_count, version, topics, media[{position,
 asset_id, kind, state, alt_text, width, height, duration_ms, urls{profile: signed URL (15 min)}, poster_url}], poll[{position,
@@ -69,8 +74,13 @@ At most 10 active placements per surface (serialized on `placement_surfaces`).
 ## Events (outbox → SNS, `event_type`)
 
 `glint.published`, `glint.updated`, `glint.removed`, `glint.placement_changed`, `glint.asset_ready`,
-`glint.asset_failed`. Payload: ids, origin, audience, discoverable, state, topics, version — never the caption
-or media URLs. No SNS relay for Publishing yet (outbox rows accumulate; relay + Discovery ingest deferred: the topic subscription needs an owner-run LocalStack change).
+`glint.asset_failed`, `glint.engagement`. Payload: ids, origin, audience, discoverable, state, topics, version — never
+the caption or media URLs. `glint.engagement` `{glint_id, reactions, comments, observed_at}`: emitted by the relay at
+most once a minute per discoverable PUBLIC Glint of the last 7 days whose totals changed (`publishing.engagement_marks`).
+
+Relay: `services/publishing/cmd/outbox-relay` (FOR UPDATE SKIP LOCKED, backoff 1 s·2^n ≤ 256 s, LocalStack-only SNS
+guard). Consumer: Community Discovery (`glitch-local-community-discovery` filter includes `glint.published|updated|
+removed|engagement`) → `community.discovery_glints` (versioned; a removal is a tombstone a replay cannot undo).
 
 ## Dependencies (internal key)
 

@@ -9,9 +9,12 @@ import { ComposerButton } from "@/components/glints/glint-composer";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useGlintList, useReact } from "@/hooks/glints/use-glints";
+import { useGlintList, useReact, type FlowMode } from "@/hooks/glints/use-glints";
 import { useT } from "@/i18n/provider";
 import type { Glint, GlintRefs } from "@/lib/glints/types";
+import { cn } from "@/lib/utils";
+
+const MODES: FlowMode[] = ["trending", "latest"];
 
 /**
  * Glint Flow (GL-ADR-038, design §4): one Glint per screen, vertical snap
@@ -20,7 +23,8 @@ import type { Glint, GlintRefs } from "@/lib/glints/types";
  */
 export function GlintFlow() {
   const t = useT();
-  const q = useGlintList("flow", { limit: 10 });
+  const [mode, setMode] = useState<FlowMode>("trending");
+  const q = useGlintList("flow", { limit: 10, mode });
   const react = useReact();
   const [muted, setMuted] = useState(true);
   const [index, setIndex] = useState(0);
@@ -91,6 +95,27 @@ export function GlintFlow() {
           <p className="hidden text-xs text-glitch-muted sm:block">{t("glints.flow.keys")}</p>
         </div>
         <div className="flex items-center gap-2">
+          <div role="radiogroup" aria-label={t("glints.flow.order")} className="flex rounded-lg border border-glitch-border p-0.5">
+            {MODES.map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={mode === m}
+                onClick={() => {
+                  setMode(m);
+                  setIndex(0);
+                  scroller.current?.scrollTo({ top: 0 });
+                }}
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-xs outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent",
+                  mode === m ? "bg-glitch-accent/15 text-glitch-text" : "text-glitch-muted hover:text-glitch-text",
+                )}
+              >
+                {t(`glints.flow.mode.${m}`)}
+              </button>
+            ))}
+          </div>
           <Button variant="outline" size="icon-sm" aria-pressed={!muted} aria-label={muted ? t("glints.flow.unmute") : t("glints.flow.mute")} onClick={() => setMuted((m) => !m)}>
             {muted ? <VolumeX aria-hidden /> : <Volume2 aria-hidden />}
           </Button>

@@ -212,6 +212,12 @@ type Communities interface {
 	Public(ctx context.Context, communities []uuid.UUID) (map[uuid.UUID]bool, error)
 }
 
+// Discovery ranks Glints (Community discovery read model). Ids only: the
+// caller re-checks every one against the viewer.
+type Discovery interface {
+	TrendingGlints(ctx context.Context, limit int) ([]uuid.UUID, error)
+}
+
 // Objects is LocalStack S3 (quarantine + assets buckets).
 type Objects interface {
 	PresignUpload(ctx context.Context, key, contentType string, size int64) (string, error)
