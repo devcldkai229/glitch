@@ -12,6 +12,7 @@ import { DropInPanel, RadarPanel } from "@/components/discovery/intents";
 import { DegradedNote, Section, SectionHeader, SectionSkeleton, Shelf } from "@/components/discovery/primitives";
 import { PulseViz } from "@/components/discovery/pulse";
 import { ErrorState } from "@/components/common/states";
+import { GlintShelf } from "@/components/glints/glint-shelf";
 import { InviteCodeForm } from "@/components/community/invite-code-form";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -212,6 +213,8 @@ export function DiscoverHub() {
                 <DropInPanel rooms={d.live} />
               </Section>
             ) : null}
+
+            <GlintShelf id="disc-glints" />
 
             {d.pulse ? (
               <Section id="disc-pulse">

@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { ChevronDown, Home, Info, Layers, Settings2, UserPlus, Users } from "lucide-react";
+import { ChevronDown, Home, Info, Layers, Newspaper, Settings2, UserPlus, Users } from "lucide-react";
 
 import { LifecycleBadges } from "@/components/community/admin/lifecycle-badges";
 import { ChannelSwitcher } from "@/components/community/workspace/channel-switcher";
@@ -90,6 +90,10 @@ export function CommunityNavHeader({ community }: { community: CommunityWorld })
             <DropdownMenuItem onClick={() => router.push(`${base}/overview`)}>
               <Home />
               {t("workspace.navHome")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => router.push(`${base}/glints`)}>
+              <Newspaper />
+              {t("glints.tabs.news")}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => router.push(`${base}/members`)}>
               <Users />

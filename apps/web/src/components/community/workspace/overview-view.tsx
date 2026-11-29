@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { Hash, Megaphone, Sparkles, Users } from "lucide-react";
+import { Hash, Megaphone, Newspaper, Sparkles, Users } from "lucide-react";
 
 import { LifecycleBadges } from "@/components/community/admin/lifecycle-badges";
 import { StatusBadge } from "@/components/community/status-badge";
@@ -131,6 +131,16 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
             </span>
           </Link>
         ) : null}
+        <Link
+          href={`/app/communities/${community.slug}/glints`}
+          className="flex items-start gap-3 rounded-xl border border-glitch-border/80 p-4 transition-colors hover:bg-glitch-surface/50"
+        >
+          <Newspaper className="mt-0.5 size-5 text-glitch-accent" aria-hidden />
+          <span>
+            <span className="block font-medium text-glitch-text">{t("glints.tabs.news")}</span>
+            <span className="text-xs text-glitch-muted">{t("glints.overviewHint")}</span>
+          </span>
+        </Link>
       </section>
 
       <section className="mb-8">

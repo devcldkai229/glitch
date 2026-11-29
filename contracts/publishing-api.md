@@ -4,7 +4,7 @@ Service: `services/publishing` (:8092, schema `publishing`). Browser access only
 `/api/gw/publishing/v1/*` (session access token attached server-side). Every route needs a verified Cognito
 access token; `/internal/*` is never routed from the edge (Traefik internal-block + BFF prefix allowlist).
 
-Status: **IMPLEMENTED (M2 backend, 2026-11-29)**. Web UI = M3.
+Status: **IMPLEMENTED (M2 backend + M3 web, 2026-11-29)**. Web reads go through the BFF aggregate `/api/bff/glints/<path>` (same paths as below, GET only, plus profile/community/channel names); writes go through `/api/gw/publishing/v1/*`.
 
 ## Read rule (decided by Publishing on every response)
 
@@ -70,7 +70,7 @@ At most 10 active placements per surface (serialized on `placement_surfaces`).
 
 `glint.published`, `glint.updated`, `glint.removed`, `glint.placement_changed`, `glint.asset_ready`,
 `glint.asset_failed`. Payload: ids, origin, audience, discoverable, state, topics, version — never the caption
-or media URLs. No SNS relay for Publishing yet (outbox rows accumulate; relay + Discovery ingest = M3).
+or media URLs. No SNS relay for Publishing yet (outbox rows accumulate; relay + Discovery ingest deferred: the topic subscription needs an owner-run LocalStack change).
 
 ## Dependencies (internal key)
 

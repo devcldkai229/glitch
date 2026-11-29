@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Loader2, Radio } from "lucide-react";
 
 import { ChannelHeader } from "@/components/community/workspace/channel-header";
@@ -15,6 +16,7 @@ import { AccessRevokedState } from "@/components/realtime/access-revoked-state";
 import { ReconnectBanner } from "@/components/realtime/reconnect-banner";
 import { SyncProgressNotice } from "@/components/realtime/sync-progress-notice";
 import { Button } from "@/components/ui/button";
+import { GlintFeed } from "@/components/glints/glint-feed";
 import { VoiceStage } from "@/components/voice/voice-stage";
 import { memberById, messagesForChannel } from "@/lib/community/workspace-selectors";
 import { useReadStates } from "@/hooks/messaging/use-read-states";
@@ -48,6 +50,17 @@ export function ChannelViewport({
   const loadAroundMessage = useCommunityWorkspaceStore((s) => s.loadAroundMessage);
   const aroundRequested = useRef<string | null>(null);
   const [voiceChatOpen, setVoiceChatOpen] = useState(false);
+  // Chat | Glints (GL-ADR-038): the Glints tab lives in the URL (?tab=glints).
+  const search = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const tab = search.get("tab") === "glints" ? "glints" : "chat";
+  const setTab = (next: "chat" | "glints") => {
+    const q = new URLSearchParams(search.toString());
+    if (next === "glints") q.set("tab", "glints");
+    else q.delete("tab");
+    router.replace(q.size ? `${pathname}?${q}` : pathname, { scroll: false });
+  };
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
   const bundleFromStore = useCommunityWorkspaceStore(
     (s) => s.bundles[community.id],
@@ -168,6 +181,8 @@ export function ChannelViewport({
       bundle.messages.find((m) => m.id === openThreadId)
     : undefined;
   const accessRevoked = connectionState === "ACCESS_REVOKED";
+  const glintsTab = !isLive && !isVoice && !accessRevoked;
+  const showGlints = glintsTab && tab === "glints";
 
   const chatView = accessRevoked ? (
             <AccessRevokedState channelName={channel.name} />
@@ -219,7 +234,38 @@ export function ChannelViewport({
         />
         <SyncProgressNotice state={connectionState} />
 
-        {isLive ? (
+        {glintsTab ? (
+          <div role="tablist" aria-label={t("glints.tabs.label")} className="flex gap-1 border-b border-glitch-border/70 px-4">
+            {(["chat", "glints"] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                aria-selected={tab === k}
+                onClick={() => setTab(k)}
+                className={
+                  "-mb-px border-b-2 px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent " +
+                  (tab === k ? "border-glitch-accent text-glitch-text" : "border-transparent text-glitch-muted hover:text-glitch-text")
+                }
+              >
+                {k === "chat" ? t("glints.tabs.chat") : t("glints.tabs.glints")}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {showGlints ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto w-full max-w-2xl px-4 py-5">
+              <GlintFeed
+                surface={`channels/${channel.id}/glints`}
+                empty={{ title: t("glints.empty.channel"), body: t("glints.empty.channelBody") }}
+                composer={can("PUBLISH_GLINTS") ? { origin: "CHANNEL", channelId: channel.id, communityId: community.id } : undefined}
+                manage={can("MANAGE_GLINTS") ? { surface: { kind: "channel", id: channel.id }, canRemove: true } : undefined}
+              />
+            </div>
+          </div>
+        ) : isLive ? (
           <div className="flex flex-1 flex-col items-center justify-center px-4 py-16 text-center">
             <Radio className="mb-4 size-12 text-glitch-accent/80" aria-hidden />
             <h2 className="font-display text-2xl font-semibold text-glitch-text">

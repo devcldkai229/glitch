@@ -7,6 +7,7 @@ import {
   Plus,
   Sparkles,
   Brush,
+  Clapperboard,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -192,6 +193,9 @@ export function NavigationRail() {
           active={isDiscover}
         >
           <Compass className="size-5 shrink-0" aria-hidden />
+        </RailButton>
+        <RailButton label={t("nav.glints")} href="/app/glints" active={pathname.startsWith("/app/glints")}>
+          <Clapperboard className="size-5 shrink-0" aria-hidden />
         </RailButton>
         <RailButton label={t("nav.shop")} href="/app/shop" active={isShop}>
           <Sparkles className="size-5 shrink-0" aria-hidden />

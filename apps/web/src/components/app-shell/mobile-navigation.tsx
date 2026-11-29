@@ -1,6 +1,6 @@
 "use client";
 
-import { Compass, Home, MessageSquare, Plus, Sparkles } from "lucide-react";
+import { Clapperboard, Compass, Home, MessageSquare, Plus, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -34,6 +34,7 @@ export function MobileNavigation() {
   const isHome = pathname === "/app";
   const isMessages = pathname.startsWith("/app/messages");
   const isDiscover = pathname === "/app/discover" || pathname.startsWith("/app/discover/");
+  const isGlints = pathname.startsWith("/app/glints");
   const isShop = pathname.startsWith("/app/shop") || pathname.startsWith("/app/profile/decorate");
 
   return (
@@ -63,6 +64,17 @@ export function MobileNavigation() {
         >
           <Compass className="size-5" aria-hidden />
           {t("nav.discover")}
+        </Link>
+        <Link
+          href="/app/glints"
+          className={cn(
+            "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px]",
+            isGlints ? "text-glitch-accent" : "text-glitch-muted",
+          )}
+          aria-current={isGlints ? "page" : undefined}
+        >
+          <Clapperboard className="size-5" aria-hidden />
+          {t("nav.glints")}
         </Link>
         <Link
           href="/app/shop"

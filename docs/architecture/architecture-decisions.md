@@ -759,7 +759,12 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - Gửi quà: khoá tài khoản theo thứ tự cố định, kiểm số dư, ghi entries + `gift_sends` + outbox trong một transaction, rồi mới ACK; cùng key + cùng request trả lại biên lai cũ, khác request → conflict; không gọi mạng trong transaction.
   - Hoàn tiền bằng bút toán bù (`reversal_of`, tối đa một lần). Host tắt được quà; người xem ẩn được hiệu ứng.
   - Không quà ngẫu nhiên trả phí, không tự tặng, không xếp hạng theo chi tiêu mặc định.
-- **Consequences:** tiền thật, payout, thuế, tuổi, AML cần review pháp lý riêng trước khi bật (ngoài phạm vi). Overlay đi qua live lane, dedup theo `gift_send_id`.
+  - **Hiệu ứng quà là file hiệu ứng của Cosmetics** (owner chốt 2026-11-29). Cosmetics sở hữu file và cách render: sprite sheet hoặc PVFX trong thư viện `cosmetics.assets` (S3, manifest khung hình, license, hash) cùng `render_spec` có phiên bản. Cosmetics thêm một item kind `GIFT_EFFECT`, tạo bằng Designer Studio hoặc import PVFX như các cosmetic khác.
+    - `gift_definitions` của Commerce chỉ ghim `(effect_item_id, effect_revision)`. Nó không chứa URL, file hay script.
+    - Overlay lấy render spec công khai của đúng revision đó từ Cosmetics rồi dùng chung renderer với cosmetic.
+    - M6 thêm migration bù: thay `asset_key`/`animation_profile` bằng cặp ghim này. Migration theo hướng tiến, không sửa migration đã chạy.
+    - Một item `GIFT_EFFECT` không bao giờ được bán hoặc trang bị như cosmetic. Giá và quyền gửi do Commerce quyết.
+- **Consequences:** tiền thật, payout, thuế, tuổi, AML cần review pháp lý riêng trước khi bật (ngoài phạm vi). Overlay đi qua live lane, dedup theo `gift_send_id`. Retire hoặc revoke một hiệu ứng ở Cosmetics sẽ ẩn overlay. Biên lai và sổ cái vẫn giữ nguyên.
 - **Validation:** integration `TestLedgerInvariants` (giao dịch lệch bị từ chối khi COMMIT, entry không sửa/xoá được, số dư user âm bị chặn, trùng key/nghiệp vụ bị chặn, một reversal, không tự tặng, tổng = đơn giá × số lượng). M6 thêm test gửi đồng thời vượt số dư và retry trùng.
 
 ## 4. Cách thêm/sửa ADR

@@ -10,6 +10,7 @@ import { CommunityMark } from "@/components/discovery/artwork";
 import { CommunityTile, FeatureCard } from "@/components/discovery/community-cards";
 import { DegradedNote, Section, SectionHeader, SectionSkeleton, Shelf } from "@/components/discovery/primitives";
 import { ErrorState } from "@/components/common/states";
+import { GlintShelf } from "@/components/glints/glint-shelf";
 import { buttonVariants } from "@/components/ui/button";
 import { useShell } from "@/hooks/bff/use-shell";
 import { useMotionBudget } from "@/hooks/use-motion-budget";
@@ -153,6 +154,8 @@ export function HomeView() {
                 </Shelf>
               </Section>
             ) : null}
+
+            <GlintShelf id="home-glints" />
 
             {d.continue || d.people ? (
               <div className="grid gap-12 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">

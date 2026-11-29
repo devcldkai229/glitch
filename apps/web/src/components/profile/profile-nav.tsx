@@ -11,6 +11,7 @@ const PRIMARY = [
   { href: "/app/profile", label: "profile.nav.overview", exact: true },
   { href: "/app/profile/edit", label: "profile.nav.edit", exact: false },
   { href: "/app/profile/interests", label: "profile.nav.interests", exact: false },
+  { href: "/app/profile/glints", label: "profile.nav.glints", exact: false },
   {
     href: "/app/profile/settings",
     label: "profile.nav.settings",
