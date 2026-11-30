@@ -47,9 +47,12 @@ type Config struct {
 	HLSBase      string // http://hls.localhost (what players load)
 	EdgeURL      string // http://127.0.0.1 (Traefik; the ready probe goes through it)
 	RedisLiveURL string // redis://127.0.0.1:6380/0 (live lane bus)
-	LiveWSURL    string // ws://127.0.0.1:8095/live/ws (what viewers dial)
+	LiveWSURL    string // ws://live.localhost/live/ws (what viewers dial; Traefik -> lane replicas)
 	// WebRTCMaxViewers: low-latency viewer cap (LIVE_WEBRTC_MAX_VIEWERS, default 100, 0 = off).
 	WebRTCMaxViewers int
+	// MaxConcurrent caps broadcasts on air at once (LIVE_MAX_CONCURRENT,
+	// default 4 locally: each one is an Egress composite; 0 = no cap).
+	MaxConcurrent int
 }
 
 func env(k string) string { return strings.TrimSpace(os.Getenv(k)) }
@@ -86,8 +89,17 @@ func Load() (Config, error) {
 		}
 		c.WebRTCMaxViewers = n
 	}
+	c.MaxConcurrent = 4
+	if raw := env("LIVE_MAX_CONCURRENT"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 || n > 10000 {
+			return Config{}, fmt.Errorf("config: LIVE_MAX_CONCURRENT must be 0..10000")
+		}
+		c.MaxConcurrent = n
+	}
 	if c.LiveWSURL == "" {
-		c.LiveWSURL = "ws://127.0.0.1:8095/live/ws"
+		// Through Traefik (live.localhost): the edge spreads viewers over the lane replicas.
+		c.LiveWSURL = "ws://live.localhost/live/ws"
 	}
 	if c.RedisLiveURL == "" {
 		c.RedisLiveURL = "redis://127.0.0.1:6380/0"

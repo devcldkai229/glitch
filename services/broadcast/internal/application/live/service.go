@@ -26,6 +26,7 @@ var (
 	ErrForbidden   = errors.New("live: forbidden")
 	ErrConflict    = errors.New("live: conflict")
 	ErrHostBusy    = errors.New("live: host already live")
+	ErrCapacity    = errors.New("live: broadcast capacity reached")
 	ErrNotReady    = errors.New("live: join the stage before going live")
 	ErrUnavailable = errors.New("live: dependency unavailable")
 	ErrInactive    = errors.New("live: account not active")
@@ -57,7 +58,10 @@ type Service struct {
 	// WebRTCMaxViewers caps low-latency viewers (subscribe-only in the stage
 	// SFU room). 0 turns the WebRTC path off: everyone gets LL-HLS.
 	WebRTCMaxViewers int
-	Now              func() time.Time
+	// MaxConcurrent caps broadcasts on air at once (0 = no cap): starting one
+	// more answers ErrCapacity instead of starving the encoders.
+	MaxConcurrent int
+	Now           func() time.Time
 }
 
 func (s *Service) now() time.Time {
@@ -94,6 +98,8 @@ func fail(err error) error {
 		return ErrConflict
 	case errors.Is(err, ports.ErrHostBusy):
 		return ErrHostBusy
+	case errors.Is(err, ports.ErrCapacity):
+		return ErrCapacity
 	case errors.Is(err, ports.ErrUnavailable):
 		return ErrUnavailable
 	}
@@ -461,12 +467,12 @@ func (s *Service) Start(ctx context.Context, p Principal, id uuid.UUID, version 
 	}
 	key := live.NewStreamKey()
 	secret, hash := live.NewPublishSecret()
-	b, err = s.Store.StartGeneration(ctx, id, version, key, hash, room, s.now())
+	b, err = s.Store.StartGeneration(ctx, id, version, key, hash, room, s.MaxConcurrent, s.now())
 	if err != nil {
 		return View{}, fail(err)
 	}
 	url := fmt.Sprintf("%s/live/%s?user=enc%d&pass=%s", strings.TrimRight(s.RTMPBase, "/"), key, b.Generation, secret)
-	egressID, err := s.Egress.StartComposite(ctx, room, url, "speaker")
+	egressID, err := s.Egress.StartComposite(ctx, room, url, "speaker", b.Orientation == "PORTRAIT")
 	if err != nil {
 		log.Printf("live: egress start %s: %v", id, err)
 		_, _, _ = s.Store.Finish(ctx, id, live.StateFailed, "EGRESS_UNAVAILABLE", s.now())
@@ -663,7 +669,9 @@ func (s *Service) Playback(ctx context.Context, p Principal, id uuid.UUID) (Play
 	if err != nil {
 		return Playback{}, err
 	}
-	pb := Playback{URL: strings.TrimRight(s.HLSBase, "/") + "/live/" + b.StreamKey + "/index.m3u8", Grant: g,
+	// The multivariant master (source + renditions, ABR); the grant rides on
+	// every request the player makes.
+	pb := Playback{URL: strings.TrimRight(s.HLSBase, "/") + "/live/" + b.StreamKey + "/master.m3u8", Grant: g,
 		ExpiresAt: now.Add(live.GrantTTL)}
 	pb.WebRTC = s.lowLatency(ctx, b, me)
 	return pb, nil
@@ -732,7 +740,7 @@ func (s *Service) LiveTicket(ctx context.Context, p Principal, id uuid.UUID) (Ti
 
 // OriginRequest is MediaMTX's auth callback body.
 type OriginRequest struct {
-	User, Password, Action, Path, Protocol, Query string
+	User, Password, Action, Path, Protocol, Query, IP string
 }
 
 // AuthorizeOrigin answers MediaMTX for every publish and read: a publish
@@ -740,23 +748,31 @@ type OriginRequest struct {
 // carry an unexpired playback grant for this path and generation. Anything
 // else, or a broadcast that is not running, is refused (fail closed).
 func (s *Service) AuthorizeOrigin(ctx context.Context, r OriginRequest) bool {
-	key, ok := strings.CutPrefix(strings.Trim(r.Path, "/"), "live/")
-	if !ok || key == "" || strings.Contains(key, "/") {
+	key, rendition, ok := splitPath(r.Path)
+	if !ok {
 		return false
 	}
 	b, err := s.Store.GetByStreamKey(ctx, key)
 	if err != nil {
 		return false
 	}
+	running := b.State == live.StateStarting || live.Watchable(b.State)
 	switch r.Action {
 	case "publish":
-		if b.State != live.StateStarting && !live.Watchable(b.State) {
+		if !running {
 			return false
+		}
+		if rendition != "" {
+			// Renditions come only from the origin's own encoder (loopback).
+			return internalIP(r.IP)
 		}
 		return r.User == fmt.Sprintf("enc%d", b.Generation) && live.SecretMatches(r.Password, b.PublishSecretHash)
 	case "read", "playback":
-		if !live.Watchable(b.State) && b.State != live.StateStarting {
+		if !running {
 			return false
+		}
+		if rendition == "" && internalIP(r.IP) && r.Protocol == "rtmp" {
+			return true // the origin's encoder reads the source to make the renditions
 		}
 		grant := queryValue(r.Query, "grant")
 		if grant == "" {

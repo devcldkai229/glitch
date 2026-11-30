@@ -86,7 +86,7 @@ func (m *memStore) GetByStreamKey(_ context.Context, key string) (live.Broadcast
 	}
 	return live.Broadcast{}, ports.ErrNotFound
 }
-func (m *memStore) StartGeneration(_ context.Context, id uuid.UUID, version int64, key string, hash []byte, room string, now time.Time) (live.Broadcast, error) {
+func (m *memStore) StartGeneration(_ context.Context, id uuid.UUID, version int64, key string, hash []byte, room string, _ int, now time.Time) (live.Broadcast, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	b := m.b[id]
@@ -286,7 +286,7 @@ type egress struct {
 	fail    bool
 }
 
-func (e *egress) StartComposite(_ context.Context, room, url, _ string) (string, error) {
+func (e *egress) StartComposite(_ context.Context, room, url, _ string, _ bool) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.fail {
@@ -305,9 +305,18 @@ func (e *egress) Status(context.Context, string) (ports.EgressStatus, error) {
 	return ports.EgressStatus{Active: !e.ended, Ended: e.ended}, nil
 }
 
-type origin struct{ playable bool }
+type origin struct {
+	playable  bool
+	playlists map[string]string // path -> body (master builder)
+}
 
 func (o *origin) Playable(context.Context, string, string) (bool, error) { return o.playable, nil }
+func (o *origin) Playlist(_ context.Context, path, _ string) (string, int, error) {
+	if b, ok := o.playlists[path]; ok {
+		return b, 200, nil
+	}
+	return "", 404, nil
+}
 
 type world struct {
 	svc                         *app.Service
@@ -449,7 +458,7 @@ func TestStartWatchEnd(t *testing.T) {
 	}
 	w.users.following[[2]uuid.UUID{w.viewer, w.host}] = true
 	pb, err := w.svc.Playback(ctx, as("viewer"), id)
-	if err != nil || !strings.HasSuffix(pb.URL, "/index.m3u8") || pb.Grant == "" {
+	if err != nil || !strings.HasSuffix(pb.URL, "/master.m3u8") || pb.Grant == "" {
 		t.Fatalf("follower playback: %v", err)
 	}
 	if pb.WebRTC != nil {
@@ -543,6 +552,43 @@ func TestOriginAuthorization(t *testing.T) {
 	}
 	if !w.svc.AuthorizeOrigin(ctx, app.OriginRequest{Action: "read", Path: path, Query: "grant=" + pb.Grant}) {
 		t.Fatal("a fresh grant reads")
+	}
+	// ABR renditions: the same grant reads them; only the origin's own encoder
+	// (loopback) publishes them or reads the source over RTMP.
+	if !strings.HasSuffix(pb.URL, "/live/"+key+"/master.m3u8") {
+		t.Fatalf("players load the multivariant master: %s", pb.URL)
+	}
+	if !w.svc.AuthorizeOrigin(ctx, app.OriginRequest{Action: "read", Path: path + "/360p", Query: "grant=" + pb.Grant}) {
+		t.Fatal("a grant reads the renditions")
+	}
+	if !w.svc.AuthorizeOrigin(ctx, app.OriginRequest{Action: "publish", Path: path + "/540p", IP: "127.0.0.1"}) ||
+		!w.svc.AuthorizeOrigin(ctx, app.OriginRequest{Action: "read", Path: path, IP: "127.0.0.1", Protocol: "rtmp"}) {
+		t.Fatal("the origin's encoder publishes renditions and reads the source")
+	}
+	for _, r := range []app.OriginRequest{
+		{Action: "publish", Path: path + "/540p", IP: "172.23.0.9"},
+		{Action: "publish", Path: path + "/1080p", IP: "127.0.0.1"},
+		{Action: "read", Path: path, IP: "172.23.0.9", Protocol: "rtmp"},
+		{Action: "read", Path: path, IP: "127.0.0.1", Protocol: "hls"},
+		{Action: "read", Path: path + "/360p/x", Query: "grant=" + pb.Grant},
+	} {
+		if w.svc.AuthorizeOrigin(ctx, r) {
+			t.Fatalf("must deny %+v", r)
+		}
+	}
+	w.origin.playlists = map[string]string{
+		"/live/" + key + "/index.m3u8": "#EXTM3U\n#EXT-X-VERSION:9\n#EXT-X-INDEPENDENT-SEGMENTS\n" +
+			`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="audio2",AUTOSELECT=YES,DEFAULT=YES,URI="audio2_stream.m3u8?grant=x"` + "\n" +
+			`#EXT-X-STREAM-INF:BANDWIDTH=3200000,CODECS="avc1.4d4028,mp4a.40.2",RESOLUTION=720x1280,AUDIO="audio"` + "\nvideo1_stream.m3u8?grant=x\n",
+		"/live/" + key + "/360p/index.m3u8": "#EXTM3U\n#EXT-X-VERSION:9\n" +
+			`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="audio2",AUTOSELECT=YES,DEFAULT=YES,URI="audio2_stream.m3u8"` + "\n" +
+			`#EXT-X-STREAM-INF:BANDWIDTH=800000,CODECS="avc1.4d401e,mp4a.40.2",RESOLUTION=360x640,AUDIO="audio"` + "\nvideo1_stream.m3u8\n",
+	}
+	master, ok := w.svc.MasterPlaylist(ctx, key)
+	if !ok || strings.Contains(master, "grant") || !strings.Contains(master, `URI="360p/audio2_stream.m3u8"`) ||
+		!strings.Contains(master, "\n360p/video1_stream.m3u8\n") || !strings.Contains(master, `AUDIO="audio_360p"`) ||
+		!strings.Contains(master, `GROUP-ID="audio_src"`) || strings.Count(master, "#EXT-X-STREAM-INF") != 2 {
+		t.Fatalf("master: %s", master)
 	}
 	// A grant for another path, a forged one, an expired one, or a ticket: denied.
 	forged, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"typ": "play", "bid": v.Broadcast.ID.String(), "gen": 1,

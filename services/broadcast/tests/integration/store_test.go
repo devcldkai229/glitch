@@ -38,15 +38,28 @@ func TestStoreLifecycle(t *testing.T) {
 	a, b := mk(), mk()
 	_, hash := live.NewPublishSecret()
 	key := live.NewStreamKey()
-	sa, err := s.StartGeneration(ctx, a.ID, a.Version, key, hash, "room-a", now)
+	sa, err := s.StartGeneration(ctx, a.ID, a.Version, key, hash, "room-a", 0, now)
 	if err != nil || sa.State != live.StateStarting || sa.Generation != 1 || sa.StreamKey != key {
 		t.Fatalf("start: %v %+v", err, sa)
 	}
-	if _, err := s.StartGeneration(ctx, a.ID, a.Version, key, hash, "room-a", now); !errors.Is(err, ports.ErrConflict) {
+	if _, err := s.StartGeneration(ctx, a.ID, a.Version, key, hash, "room-a", 0, now); !errors.Is(err, ports.ErrConflict) {
 		t.Fatalf("stale version: %v", err)
 	}
-	if _, err := s.StartGeneration(ctx, b.ID, b.Version, live.NewStreamKey(), hash, "room-b", now); !errors.Is(err, ports.ErrHostBusy) {
+	if _, err := s.StartGeneration(ctx, b.ID, b.Version, live.NewStreamKey(), hash, "room-b", 0, now); !errors.Is(err, ports.ErrHostBusy) {
 		t.Fatalf("second active broadcast of the host: %v", err)
+	}
+	// Platform cap: one broadcast on air and a cap of 1 refuses another host's start.
+	other := live.Broadcast{ID: id(), HostID: fan, Origin: live.OriginPersonal, Title: "Other", Orientation: "PORTRAIT",
+		Audience: live.AudiencePublic, GiftsEnabled: true, ChatMode: "OPEN", StreamKey: live.NewStreamKey(), CreatedAt: now}
+	if err := s.Create(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	og, _ := s.Get(ctx, other.ID)
+	if _, err := s.StartGeneration(ctx, og.ID, og.Version, live.NewStreamKey(), hash, "room-o", 1, now); !errors.Is(err, ports.ErrCapacity) {
+		t.Fatalf("over the concurrency cap: %v", err)
+	}
+	if got, _ := s.Get(ctx, og.ID); got.State != live.StateDraft {
+		t.Fatalf("a refused start leaves the draft: %s", got.State)
 	}
 	if got, err := s.GetByStreamKey(ctx, key); err != nil || got.ID != a.ID {
 		t.Fatalf("by stream key: %v", err)
@@ -88,7 +101,7 @@ func TestStoreLifecycle(t *testing.T) {
 		t.Fatalf("outbox: %d started, %d ended", started, ended)
 	}
 	// The host's slot is free again.
-	if _, err := s.StartGeneration(ctx, b.ID, b.Version, live.NewStreamKey(), hash, "room-b", now); err != nil {
+	if _, err := s.StartGeneration(ctx, b.ID, b.Version, live.NewStreamKey(), hash, "room-b", 0, now); err != nil {
 		t.Fatalf("slot freed after the end: %v", err)
 	}
 

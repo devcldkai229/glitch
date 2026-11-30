@@ -260,6 +260,7 @@ func RegisterLive(svc *app.Service) func(mux *http.ServeMux, authMW, internalMW 
 				Path     string `json:"path"`
 				Protocol string `json:"protocol"`
 				Query    string `json:"query"`
+				IP       string `json:"ip"`
 			}
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&b); err != nil {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -270,7 +271,7 @@ func RegisterLive(svc *app.Service) func(mux *http.ServeMux, authMW, internalMW 
 				pass = b.Token
 			}
 			if svc.AuthorizeOrigin(r.Context(), app.OriginRequest{User: b.User, Password: pass, Action: b.Action, Path: b.Path,
-				Protocol: b.Protocol, Query: b.Query}) {
+				Protocol: b.Protocol, Query: b.Query, IP: b.IP}) {
 				w.WriteHeader(http.StatusOK)
 				return
 			}
@@ -297,6 +298,29 @@ func RegisterLive(svc *app.Service) func(mux *http.ServeMux, authMW, internalMW 
 				return
 			}
 			w.WriteHeader(http.StatusUnauthorized)
+		})
+		// The multivariant master for the edge (/live/<key>/master.m3u8): the
+		// viewer is authorized like any read, the body carries no grant.
+		mux.HandleFunc("GET /internal/v1/edge/master", func(w http.ResponseWriter, r *http.Request) {
+			u, err := url.ParseRequestURI(r.Header.Get("X-Original-URI"))
+			if err != nil {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			parts := strings.SplitN(strings.TrimPrefix(u.Path, "/"), "/", 3)
+			if len(parts) != 3 || parts[0] != "live" || parts[2] != "master.m3u8" ||
+				!svc.AuthorizeOrigin(r.Context(), app.OriginRequest{Action: "read", Path: "live/" + parts[1], Protocol: "hls", Query: u.RawQuery}) {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			body, ok := svc.MasterPlaylist(r.Context(), parts[1])
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			w.Header().Set("Cache-Control", "max-age=2")
+			_, _ = w.Write([]byte(body))
 		})
 		// Commerce asks before a gift (internal key).
 		mux.Handle("GET /internal/v1/broadcasts/{id}/gift-policy", internalMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -364,6 +388,9 @@ func writeLiveError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusForbidden, "forbidden", "you cannot do this here")
 	case errors.Is(err, app.ErrHostBusy):
 		writeError(w, http.StatusConflict, "host_busy", "you already have a broadcast running")
+	case errors.Is(err, app.ErrCapacity):
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusServiceUnavailable, "capacity", "too many live broadcasts right now; try again in a minute")
 	case errors.Is(err, app.ErrNotReady):
 		writeError(w, http.StatusConflict, "stage_empty", "join the stage before going live")
 	case errors.Is(err, app.ErrConflict):

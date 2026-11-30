@@ -31,6 +31,13 @@ http:
         average: 2000
         burst: 1000
 
+    # A replica that just died: retry once on another (network errors only,
+    # before any response). Broadcast writes are version- or grant-guarded.
+    glitch-retry-replica:
+      retry:
+        attempts: 2
+        initialInterval: 50ms
+
     # Browser (Next.js :3000) → api.localhost CORS for Identity auth + onboarding.
     glitch-cors:
       headers:
@@ -162,6 +169,7 @@ http:
           - glitch-rate-limit-edge
           - glitch-rate-limit-user
           - glitch-auth
+          - glitch-retry-replica
           - strip-broadcast
     strip-commerce:
       stripPrefix:

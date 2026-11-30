@@ -1,7 +1,7 @@
 """Delete every load-test broadcast (title starts with LOADTEST) and the rows
-it left in Broadcast, Commerce (gift sends and their ledger transactions, with
-wallet balances recomputed from the remaining ledger) and Notification.
-Local glitch-postgres only. Usage: python tools/load/cleanup.py
+it left in Broadcast and Notification. Flares gift sends stay: the ledger is
+append-only by design (see the SQL below).
+Local glitch-postgres only. Usage: python tools/load/cleanup.py ["E2E live "]  (default prefix LOADTEST)
 """
 from __future__ import annotations
 
@@ -11,21 +11,12 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 from common import TITLE_PREFIX, psql  # noqa: E402
 
-SQL = f"""
+SQL = """
 BEGIN;
-CREATE TEMP TABLE lt AS SELECT id FROM broadcast.broadcasts WHERE title LIKE '{TITLE_PREFIX}%';
--- Commerce: the test gifts and their (balanced) ledger transactions.
-CREATE TEMP TABLE ltx AS
-  SELECT ledger_transaction_id AS id FROM commerce.gift_sends WHERE broadcast_id IN (SELECT id FROM lt)
-  UNION SELECT refund_transaction_id FROM commerce.gift_sends WHERE broadcast_id IN (SELECT id FROM lt) AND refund_transaction_id IS NOT NULL;
-CREATE TEMP TABLE lacct AS SELECT DISTINCT account_id AS id FROM commerce.ledger_entries WHERE transaction_id IN (SELECT id FROM ltx);
-DELETE FROM commerce.outbox_events WHERE aggregate_id IN (SELECT id FROM commerce.gift_sends WHERE broadcast_id IN (SELECT id FROM lt));
-DELETE FROM commerce.gift_sends WHERE broadcast_id IN (SELECT id FROM lt);
-DELETE FROM commerce.ledger_entries WHERE transaction_id IN (SELECT id FROM ltx);
-DELETE FROM commerce.ledger_transactions WHERE id IN (SELECT id FROM ltx);
-DELETE FROM commerce.broadcast_gift_policies WHERE broadcast_id IN (SELECT id FROM lt);
-UPDATE commerce.wallet_accounts w SET balance_cache = coalesce((SELECT sum(delta_units) FROM commerce.ledger_entries e WHERE e.account_id = w.id), 0)
-  WHERE w.id IN (SELECT id FROM lacct) AND w.owner_type = 'USER'; -- platform accounts keep no cache by design
+CREATE TEMP TABLE lt AS SELECT id FROM broadcast.broadcasts WHERE title LIKE '{prefix}%';
+-- Commerce keeps the test gifts: the Flares ledger is append-only (a trigger
+-- refuses deletes; corrections are compensating transactions). Simulated
+-- credits only; the sends keep the test broadcast id.
 -- Notification: "went live" rows pointing at the test broadcasts.
 DELETE FROM notification.notification_deliveries WHERE notification_id IN
   (SELECT id FROM notification.notifications WHERE object_id IN (SELECT id FROM lt));
@@ -43,8 +34,11 @@ COMMIT;
 """
 
 
-def main() -> None:
-    out = psql(SQL)
+def main(prefix: str = TITLE_PREFIX) -> None:
+    # Titles come from our own tools: letters, digits and spaces only.
+    if not prefix or not all(c.isalnum() or c in " -_" for c in prefix):
+        raise SystemExit("cleanup: bad prefix")
+    out = psql(SQL.replace("{prefix}", prefix))
     if out.returncode != 0:
         print(out.stderr)
         raise SystemExit(1)
@@ -52,4 +46,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1] if len(sys.argv) > 1 else TITLE_PREFIX)

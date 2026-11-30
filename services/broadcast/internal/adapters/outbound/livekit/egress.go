@@ -110,11 +110,23 @@ var LiveEncoding = map[string]any{
 	"audio_codec": "AAC", "audio_bitrate": 128, "key_frame_interval": 1.0,
 }
 
+// encoding is LiveEncoding, turned for a vertical broadcast (9:16).
+func encoding(portrait bool) map[string]any {
+	out := make(map[string]any, len(LiveEncoding))
+	for k, v := range LiveEncoding {
+		out[k] = v
+	}
+	if portrait {
+		out["width"], out["height"] = LiveEncoding["height"], LiveEncoding["width"]
+	}
+	return out
+}
+
 // StartComposite composites the stage room and pushes RTMP to rtmpURL.
-func (e *Egress) StartComposite(ctx context.Context, room, rtmpURL, layout string) (string, error) {
+func (e *Egress) StartComposite(ctx context.Context, room, rtmpURL, layout string, portrait bool) (string, error) {
 	var info egressInfo
 	err := e.call(ctx, "StartRoomCompositeEgress", map[string]any{
-		"room_name": room, "layout": layout, "advanced": LiveEncoding,
+		"room_name": room, "layout": layout, "advanced": encoding(portrait),
 		"stream_outputs": []map[string]any{{"protocol": "RTMP", "urls": []string{rtmpURL}}},
 	}, &info)
 	if err != nil {

@@ -35,6 +35,23 @@ hlsSegmentMaxSize: 50M
 hlsAlwaysRemux: false
 
 paths:
+  # A broadcast's source (from Egress). When it is ready, the origin's ffmpeg
+  # encodes 540p and 360p (short side; a vertical source stays vertical),
+  # one key frame per second like the source so segments line up for ABR,
+  # and publishes them next to it over loopback (Broadcast Control lets only
+  # loopback publish a rendition or read the source over RTMP).
   "~^live/[A-Za-z0-9_-]{16,64}$":
+    source: publisher
+    overridePublisher: true
+    runOnReady: >-
+      ffmpeg -hide_banner -loglevel error -i rtmp://127.0.0.1:1935/$MTX_PATH
+      -filter_complex "[0:v]split=2[a][b];[a]scale=w='if(gt(iw,ih),-2,540)':h='if(gt(iw,ih),540,-2)'[v540];[b]scale=w='if(gt(iw,ih),-2,360)':h='if(gt(iw,ih),360,-2)'[v360]"
+      -map "[v540]" -map 0:a? -c:v libx264 -preset veryfast -tune zerolatency -profile:v main -b:v 1400k -maxrate 1500k -bufsize 1500k
+      -g 30 -keyint_min 30 -sc_threshold 0 -c:a copy -f flv rtmp://127.0.0.1:1935/$MTX_PATH/540p
+      -map "[v360]" -map 0:a? -c:v libx264 -preset veryfast -tune zerolatency -profile:v main -b:v 700k -maxrate 750k -bufsize 750k
+      -g 30 -keyint_min 30 -sc_threshold 0 -c:a copy -f flv rtmp://127.0.0.1:1935/$MTX_PATH/360p
+    runOnReadyRestart: yes
+  # Renditions of a broadcast (published by the origin's ffmpeg above).
+  "~^live/[A-Za-z0-9_-]{16,64}/(540p|360p)$":
     source: publisher
     overridePublisher: true

@@ -124,6 +124,19 @@ func main() {
 	}
 }
 
+// localhostClient resolves *.localhost to 127.0.0.1 (as browsers do), so a
+// ticket's ws://live.localhost/... goes through the local Traefik edge.
+var localhostClient = &http.Client{Transport: &http.Transport{
+	DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err == nil && strings.HasSuffix(host, ".localhost") {
+			addr = net.JoinHostPort("127.0.0.1", port)
+		}
+		return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, addr)
+	},
+	MaxIdleConnsPerHost: 1024,
+}}
+
 func mustRead(path string, v any) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -167,7 +180,7 @@ func viewer(ctx context.Context, c *http.Client, edge, lane string, t token, r r
 		wsURL = lane
 	}
 	began := time.Now()
-	conn, _, err := websocket.Dial(ctx, wsURL+"?ticket="+url.QueryEscape(tk), nil)
+	conn, _, err := websocket.Dial(ctx, wsURL+"?ticket="+url.QueryEscape(tk), &websocket.DialOptions{HTTPClient: localhostClient})
 	if err != nil {
 		st.errors.Add(1)
 		return

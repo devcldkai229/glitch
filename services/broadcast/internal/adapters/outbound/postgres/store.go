@@ -117,10 +117,24 @@ func (s *Store) GetByStreamKey(ctx context.Context, key string) (live.Broadcast,
 
 // StartGeneration: DRAFT → STARTING (optimistic version); the partial unique
 // index refuses a second active broadcast of the same host.
-func (s *Store) StartGeneration(ctx context.Context, id uuid.UUID, version int64, streamKey string, secretHash []byte, room string, now time.Time) (live.Broadcast, error) {
+func (s *Store) StartGeneration(ctx context.Context, id uuid.UUID, version int64, streamKey string, secretHash []byte, room string, maxActive int, now time.Time) (live.Broadcast, error) {
 	var b live.Broadcast
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var err error
+		if maxActive > 0 {
+			// Starts are serialized for the count (encoders are the scarce
+			// resource); the lock lives until this transaction ends.
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('broadcast.start'))`); err != nil {
+				return err
+			}
+			var active int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM broadcast.broadcasts WHERE state IN ('STARTING', 'LIVE', 'RECONNECTING')`).Scan(&active); err != nil {
+				return err
+			}
+			if active >= maxActive {
+				return ports.ErrCapacity
+			}
+		}
 		b, err = scan(tx.QueryRow(ctx, `UPDATE broadcast.broadcasts b SET state = 'STARTING', generation = generation + 1,
 			stream_key = $3, publish_secret_hash = $4, stage_room = $5, started_at = $6, failure_code = NULL,
 			updated_at = $6, version = version + 1

@@ -16,7 +16,9 @@ var (
 	ErrNotFound = errors.New("ports: not found")
 	ErrConflict = errors.New("ports: conflict")
 	// ErrHostBusy: the host already has an active broadcast (uq_broadcasts_host_active).
-	ErrHostBusy    = errors.New("ports: host already live")
+	ErrHostBusy = errors.New("ports: host already live")
+	// ErrCapacity: the platform already runs its maximum of concurrent broadcasts.
+	ErrCapacity    = errors.New("ports: broadcast capacity reached")
 	ErrInactive    = errors.New("ports: account not active")
 	ErrUnavailable = errors.New("ports: authority unavailable")
 )
@@ -39,7 +41,8 @@ type Store interface {
 	GetByStreamKey(ctx context.Context, key string) (live.Broadcast, error)
 	// StartGeneration: DRAFT → STARTING with generation+1, a fresh stream key
 	// and secret hash, the stage room, and the output row (REQUESTED).
-	StartGeneration(ctx context.Context, id uuid.UUID, version int64, streamKey string, secretHash []byte, room string, now time.Time) (live.Broadcast, error)
+	// maxActive > 0 caps concurrent STARTING/LIVE/RECONNECTING broadcasts (ErrCapacity).
+	StartGeneration(ctx context.Context, id uuid.UUID, version int64, streamKey string, secretHash []byte, room string, maxActive int, now time.Time) (live.Broadcast, error)
 	// SetEgress records the Egress id of the generation's output.
 	SetEgress(ctx context.Context, id uuid.UUID, generation int, egressID, state string, now time.Time) error
 	// EgressOf returns the output's Egress id ("" when none).
@@ -117,7 +120,8 @@ type EgressStatus struct {
 
 // Egress is LiveKit Egress (RoomComposite → RTMP).
 type Egress interface {
-	StartComposite(ctx context.Context, room, rtmpURL, layout string) (string, error)
+	// portrait composites a 720x1280 frame (vertical broadcasts) instead of 1280x720.
+	StartComposite(ctx context.Context, room, rtmpURL, layout string, portrait bool) (string, error)
 	Stop(ctx context.Context, egressID string) error
 	Status(ctx context.Context, egressID string) (EgressStatus, error)
 }
@@ -126,6 +130,8 @@ type Egress interface {
 type Origin interface {
 	// Playable reports whether the manifest of live/<key> serves media.
 	Playable(ctx context.Context, streamKey, grant string) (bool, error)
+	// Playlist reads one playlist through the edge (path like /live/<key>/540p/index.m3u8).
+	Playlist(ctx context.Context, path, grant string) (string, int, error)
 }
 
 // LiveBus publishes control frames to the live lane (rt:live:{broadcast}).

@@ -265,6 +265,11 @@ http:
     # (deploy/hls-edge) to the origin. Edge and origin both ask Broadcast
     # Control to authorize reads (playback grant), so the
     # router itself needs no ForwardAuth.
+    live-lane:
+      rule: Host(`live.localhost`)
+      entryPoints: [web]
+      service: live-lane
+      priority: 10
     hls:
       rule: Host(`hls.localhost`)
       entryPoints: [web]
@@ -338,10 +343,28 @@ http:
       loadBalancer:
         servers:
           - url: http://host.docker.internal:8092
+    # Horizontal scale (docs/perf/glint-live-baseline.md): a second replica on
+    # :8193 joins when started; the health check drops whichever is down.
     broadcast:
       loadBalancer:
         servers:
           - url: http://host.docker.internal:8093
+          - url: http://host.docker.internal:8193
+        healthCheck:
+          path: /health/live
+          interval: 2s
+          timeout: 1s
+    # Live lane replicas (GL-ADR-041): any node serves any room (redis-live
+    # carries the room across nodes); tickets point browsers at live.localhost.
+    live-lane:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8095
+          - url: http://host.docker.internal:8195
+        healthCheck:
+          path: /health/live
+          interval: 2s
+          timeout: 1s
     commerce:
       loadBalancer:
         servers:

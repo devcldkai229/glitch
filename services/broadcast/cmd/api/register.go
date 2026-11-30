@@ -45,6 +45,7 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 		HLSBase:          cfg.HLSBase,
 		LiveWSURL:        cfg.LiveWSURL,
 		WebRTCMaxViewers: cfg.WebRTCMaxViewers,
+		MaxConcurrent:    cfg.MaxConcurrent,
 	}
 	go svc.RunWatcher(ctx, 2*time.Second)
 	return httpapi.RegisterLive(svc)

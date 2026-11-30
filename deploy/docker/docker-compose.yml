@@ -307,7 +307,8 @@ services:
   # Traefik hls.localhost (through hls-edge). Profile `live`: docker compose --profile live up -d
   mediamtx:
     profiles: ["live"]
-    image: bluenviron/mediamtx:1.11.3
+    # -ffmpeg: the origin encodes the ABR renditions itself (mediamtx.yml runOnReady).
+    image: bluenviron/mediamtx:1.11.3-ffmpeg
     container_name: glitch-mediamtx
     restart: unless-stopped
     extra_hosts:

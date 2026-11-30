@@ -67,6 +67,11 @@ func (p *Probe) Playable(ctx context.Context, streamKey, grant string) (bool, er
 	return status == http.StatusOK && (strings.Contains(body, "#EXTINF") || strings.Contains(body, "#EXT-X-PART")), nil
 }
 
+// Playlist reads one playlist with a grant (the master builder).
+func (p *Probe) Playlist(ctx context.Context, path, grant string) (string, int, error) {
+	return p.get(ctx, path+"?grant="+url.QueryEscape(grant))
+}
+
 func (p *Probe) get(ctx context.Context, path string) (string, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.EdgeURL+path, nil)
 	if err != nil {
