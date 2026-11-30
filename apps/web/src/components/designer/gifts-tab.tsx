@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { ErrorState } from "@/components/common/states";
 import { useBilingual } from "@/components/cosmetics/shop-view";
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
-import { isSvgaKey } from "@/components/cosmetics/svga-movie";
+import { isAnimationKey } from "@/components/cosmetics/svga-movie";
 import { SvgaGift } from "@/components/live/gift-overlay";
 import { errorMessage } from "@/components/designer/effects-tab";
 import { AssetPicker, AssetTile, Field, Select, StatusPill, prettyKey, useDragOffset } from "@/components/designer/shared";
@@ -148,7 +148,7 @@ function GiftStage({
   const t = useT();
   const host = useRef<HTMLDivElement | null>(null);
   const drag = useDragOffset(host, "center", onOffset);
-  const svga = isSvgaKey(asset);
+  const svga = isAnimationKey(asset);
   const sheet = useSheet(asset && !svga ? asset : undefined);
   const [doneFor, setDoneFor] = useState(-1);
   const [movie, setMovie] = useState<{ width: number; height: number } | null>(null);
@@ -279,7 +279,7 @@ export function GiftsTab({ me }: { me: { name: string } }) {
                   )}
                 >
                   <span className="w-16 shrink-0">
-                    {isSvgaKey(g.render.asset) ? (
+                    {isAnimationKey(g.render.asset) ? (
                       <span className="grid aspect-square place-items-center rounded-lg bg-glitch-bg ring-1 ring-glitch-border">
                         <Clapperboard className="size-6 text-amber-300" aria-hidden />
                       </span>
@@ -366,8 +366,8 @@ export function GiftsTab({ me }: { me: { name: string } }) {
                 {draft.render.asset
                   ? draft.render.asset.startsWith("pvfx/")
                     ? prettyKey(draft.render.asset)
-                    : isSvgaKey(draft.render.asset)
-                      ? (animations.data?.items.find((a) => a.key === draft.render.asset)?.name ?? "SVGA")
+                    : isAnimationKey(draft.render.asset)
+                      ? (animations.data?.items.find((a) => a.key === draft.render.asset)?.name ?? "Animation")
                       : t("designer.effect.uploadedAsset")
                   : t("designer.effect.chooseAsset")}
               </span>
@@ -389,7 +389,7 @@ export function GiftsTab({ me }: { me: { name: string } }) {
                 <input
                   ref={svgaInput}
                   type="file"
-                  accept=".svga"
+                  accept=".svga,.webm,video/webm"
                   className="hidden"
                   data-testid="svga-input"
                   onChange={(e) => {
@@ -397,7 +397,7 @@ export function GiftsTab({ me }: { me: { name: string } }) {
                     e.target.value = "";
                     if (!file) return;
                     upload.mutate(
-                      { file, name: file.name.replace(/\.svga$/i, "").slice(0, 40) || "SVGA", license: svgaLicense, attribution: svgaAttribution },
+                      { file, name: file.name.replace(/\.(svga|webm)$/i, "").slice(0, 40) || "Gift", license: svgaLicense, attribution: svgaAttribution },
                       {
                         onSuccess: (a) => {
                           set({ render: { ...draft.render, asset: a.key } });
@@ -431,7 +431,7 @@ export function GiftsTab({ me }: { me: { name: string } }) {
                         draft.render.asset === a.key ? "bg-amber-400/15 text-amber-200 ring-amber-400/60" : "text-glitch-muted ring-glitch-border hover:text-glitch-text",
                       )}
                     >
-                      <Clapperboard className="size-3" aria-hidden /> {a.name} · {(a.duration_ms / 1000).toFixed(1)}s
+                      <Clapperboard className="size-3" aria-hidden /> {a.name} · {a.format === "VIDEO" ? "WebM" : "SVGA"} · {(a.duration_ms / 1000).toFixed(1)}s
                     </button>
                   ))}
                 </div>
@@ -492,7 +492,7 @@ export function GiftsTab({ me }: { me: { name: string } }) {
             >
               {t("designer.gifts.center")}
             </button>
-            {isSvgaKey(draft.render.asset) ? (
+            {isAnimationKey(draft.render.asset) ? (
               <button
                 type="button"
                 onClick={() => set({ render: { ...draft.render, box: undefined } })}

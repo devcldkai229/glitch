@@ -321,7 +321,7 @@ export type Animation = {
   id: string;
   key: string;
   name: string;
-  format: "SVGA";
+  format: "SVGA" | "VIDEO";
   bytes: number;
   width: number;
   height: number;
@@ -353,7 +353,8 @@ export function useUploadAnimation() {
     mutationFn: async (v: { file: File; name: string; license: string; attribution: string }) => {
       const form = new FormData();
       form.set("meta", JSON.stringify({ name: v.name, license: v.license, attribution: v.attribution }));
-      form.set("svga", v.file, v.file.name);
+      // A transparent WebM goes as `video` (Cosmetics transcodes it); an SVGA as `svga`.
+      form.set(/\.webm$/i.test(v.file.name) || v.file.type === "video/webm" ? "video" : "svga", v.file, v.file.name);
       const res = await fetch("/api/cosmetics/designer/animations", { method: "POST", body: form, credentials: "same-origin" });
       const body = (await res.json().catch(() => ({}))) as Animation & { error?: string; message?: string };
       if (!res.ok) throw new BffError(res.status, body.error ?? "upload_failed", body.message ?? "Upload failed");

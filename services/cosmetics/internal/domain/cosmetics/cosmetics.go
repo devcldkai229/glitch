@@ -141,7 +141,7 @@ func (s RenderSpec) Validate() error {
 	if s.Asset == "" && len(s.Scene) == 0 {
 		return fmt.Errorf("%w: nothing to draw", ErrInvalidSpec)
 	}
-	if s.Asset != "" && !assetKey.MatchString(s.Asset) && !IsSVGAKey(s.Asset) {
+	if s.Asset != "" && !assetKey.MatchString(s.Asset) && !IsAnimationKey(s.Asset) {
 		return fmt.Errorf("%w: asset %q", ErrInvalidSpec, s.Asset)
 	}
 	if len(s.Scene) > MaxSceneLayers {

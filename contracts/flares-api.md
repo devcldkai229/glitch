@@ -126,6 +126,20 @@ Designer preview. The movie is stretched to fill the box.
 The overlay sizes an SVGA as a share of the player height per tier (35 / 55 / 75 / 96 %), at the designer's offset,
 and plays it once.
 
+## Transparent video gift effects (designer role, 2026-11-30)
+
+- `POST /v1/designer/animations` multipart: `meta` + `video` (a WebM, VP8/VP9 **with alpha**, ≤ 15 s, ≤ 4096 px,
+  ≤ 48 MB; sound allowed). Cosmetics probes it (ffprobe) and refuses an opaque or oversized file (400 with the
+  reason), then makes with ffmpeg: a 540x960-class VP9+alpha WebM (constrained quality, ~2.3 Mbit/s), a
+  "stacked" H.264 MP4 (colour above, alpha below, twice the height) and a poster PNG. Format `VIDEO`, render key
+  `video/<id>`, `variants {mp4, poster, duration_ms, enc}` (migration 00007). The same file again returns the
+  same animation; a file stored with older encoder settings is re-encoded in place.
+- `GET /v1/animations/{id}/file/{movie.webm|alpha.mp4|poster.png}`: same visibility as SVGA movies (designers,
+  or anyone once a published gift draws it); Range requests answered with 206 (Safari needs them).
+- Players: Chromium and Firefox play the WebM with its alpha; WebKit (Safari, every iOS browser) draws the
+  stacked MP4 through a WebGL shader. Sound plays only once the viewer turned the live sound on.
+- A video key draws Live gift effects only (regular cosmetics refuse it, like SVGA).
+
 ## Live lane delivery
 
 The outbox relay polls every 250 ms. For each `gift.sent` row it publishes this frame on Redis `redis-live`

@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Eye, EyeOff, Gift as GiftIcon } from "lucide-react";
 
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
-import { isSvgaKey, SvgaMovie } from "@/components/cosmetics/svga-movie";
+import { isAnimationKey, isSvgaKey, SvgaMovie } from "@/components/cosmetics/svga-movie";
 import type { WatchOverlay } from "@/components/live/live-watch";
 import { useCosmeticPrefs } from "@/hooks/cosmetics/use-cosmetics";
 import { useGiftEffects, useGifts } from "@/hooks/live/use-flares";
@@ -102,7 +102,7 @@ export function SvgaGift({
       data-left={pos.left}
       data-top={pos.top}
       data-box={box ? box.join(",") : ""}
-      data-format="svga"
+      data-format={isSvgaKey(asset) ? "svga" : "video"}
     >
       <SvgaMovie
         key={replay}
@@ -122,7 +122,7 @@ export function SvgaGift({
 function GiftSprite({ frame, effect }: { frame: GiftFrame; effect?: GiftEffect }) {
   const [played, setPlayed] = useState(false);
   const sound = useLiveSound();
-  const svga = isSvgaKey(effect?.render.asset);
+  const svga = isAnimationKey(effect?.render.asset);
   // A movie runs its own length (an SVGA entry may last several seconds); a safety net still clears it.
   const gone = useExpired(svga ? 20_000 : BURST_MS);
   const sheet = useSheet(svga ? undefined : effect?.render.asset);

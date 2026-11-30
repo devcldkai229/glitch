@@ -2437,9 +2437,9 @@ export const vi: Messages = {
     gifts: {
       resizeCorner: "Kéo dãn từ góc {corner}",
       resetSize: "Kích thước gốc",
-      svga: "Animation SVGA",
-      svgaHint: "Tải lên movie SVGA 2.x (tối đa 16 MB), ví dụ hiệu ứng vào sân cao toàn khung. Dùng thay cho sprite.",
-      svgaUpload: "Tải lên .svga",
+      svga: "Animation (SVGA hoặc WebM trong suốt)",
+      svgaHint: "Tải lên movie SVGA 2.x (tối đa 16 MB) hoặc video WebM có nền trong suốt (VP8/VP9, tối đa 15 giây, 48 MB; có thể kèm âm thanh). Video được tự chuyển sang 540×960 và bản cho Safari/iPhone. Dùng thay cho sprite.",
+      svgaUpload: "Tải lên .svga / .webm",
       svgaUploaded: "{name} sẵn sàng · {w}×{h} · {s} giây",
       position: "Vị trí trên stream",
       positionHint: "Kéo trên khung xem trước hoặc dùng thanh trượt. 0% là chính giữa.",

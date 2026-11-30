@@ -6,8 +6,8 @@ import { BUCKETS, rateLimit } from "@/lib/bff/rate-limit";
 import { appOriginFrom, checkSameOrigin } from "@/lib/bff/request-guard";
 import { serviceUrl } from "@/lib/bff/services";
 
-/** SVGA (16 MB) + meta + multipart overhead; Cosmetics enforces the exact limits. */
-const MAX_UPLOAD = 16 * 1024 * 1024 + 256 * 1024;
+/** A transparent WebM (48 MB) or an SVGA (16 MB) + meta + multipart overhead; Cosmetics enforces the exact limits. */
+const MAX_UPLOAD = 48 * 1024 * 1024 + 256 * 1024;
 
 function json(status: number, error: string, message: string) {
   return NextResponse.json({ error, message }, { status });
@@ -44,7 +44,8 @@ export async function POST(req: Request) {
       headers: { Authorization: `Bearer ${token}`, "Content-Type": type },
       body,
       cache: "no-store",
-      signal: AbortSignal.timeout(30_000),
+      // A video is transcoded during the call (WebM + stacked MP4 + poster).
+      signal: AbortSignal.timeout(180_000),
     });
   } catch {
     return json(502, "upstream_error", "Cosmetics is unreachable");

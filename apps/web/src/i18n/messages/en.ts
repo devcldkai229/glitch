@@ -2439,9 +2439,9 @@ export const en = {
     gifts: {
       resizeCorner: "Stretch from corner {corner}",
       resetSize: "Original size",
-      svga: "SVGA animation",
-      svgaHint: "Upload an SVGA 2.x movie (up to 16 MB), e.g. a full-height entry. It replaces the sprite.",
-      svgaUpload: "Upload .svga",
+      svga: "Animation (SVGA or transparent WebM)",
+      svgaHint: "Upload an SVGA 2.x movie (up to 16 MB) or a WebM with a transparent background (VP8/VP9, up to 15 s and 48 MB; sound allowed). Videos are converted to 540×960 plus a Safari / iPhone copy. It replaces the sprite.",
+      svgaUpload: "Upload .svga / .webm",
       svgaUploaded: "{name} ready · {w}×{h} · {s} s",
       position: "Position on stream",
       positionHint: "Drag on the preview, or use the sliders. 0% is the centre.",

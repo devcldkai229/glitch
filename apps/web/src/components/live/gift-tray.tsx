@@ -6,7 +6,8 @@ import { toast } from "sonner";
 
 import { ErrorState } from "@/components/common/states";
 import { Sprite } from "@/components/cosmetics/sprite";
-import { isSvgaKey } from "@/components/cosmetics/svga-movie";
+import { isAnimationKey } from "@/components/cosmetics/svga-movie";
+import { isVideoKey, videoFileUrl } from "@/components/cosmetics/video-movie";
 import { useBilingual } from "@/components/live/gift-overlay";
 import { Button } from "@/components/ui/button";
 import { useClaimDaily, useGiftEffects, useGifts, useReceipts, useSendGift, useWallet } from "@/hooks/live/use-flares";
@@ -176,7 +177,10 @@ export function GiftTray({ broadcast }: { broadcast: Broadcast }) {
               )}
             >
               <span className="grid size-12 place-items-center overflow-hidden">
-                {fx && isSvgaKey(fx.render.asset) ? (
+                {fx && isVideoKey(fx.render.asset) ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- same-origin poster of a designer upload
+                  <img src={videoFileUrl(fx.render.asset, "poster.png") ?? ""} alt="" className="max-h-12 max-w-12 object-contain" />
+                ) : fx && isAnimationKey(fx.render.asset) ? (
                   <Clapperboard className="size-6 text-amber-300" aria-hidden />
                 ) : fx ? (
                   <Sprite asset={fx.render.asset} mode="static" scale={1} className="max-h-12 max-w-12" />

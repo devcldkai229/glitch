@@ -17,6 +17,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	httpapi "github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/outbound/ffmpeg"
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/outbound/internalapi"
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/outbound/postgres"
@@ -96,6 +97,12 @@ func main() {
 			log.Fatalf("s3: %v", err)
 		}
 		studio.Objects = objects
+		// Transparent video gifts need ffmpeg / ffprobe (FFMPEG_BIN, FFPROBE_BIN or PATH).
+		if tc := ffmpeg.New(os.Getenv("FFMPEG_BIN"), os.Getenv("FFPROBE_BIN")); tc.Available() {
+			studio.Video = tc
+		} else {
+			log.Printf("cosmetics: ffmpeg/ffprobe not found, video gift uploads are off")
+		}
 	} else {
 		log.Printf("cosmetics: S3_ENDPOINT unset, Designer Studio uploads are off")
 	}

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useReducedMotion } from "motion/react";
 
+import { isVideoKey, VideoMovie } from "@/components/cosmetics/video-movie";
 import { bffFetch } from "@/lib/bff/client";
 import { cn } from "@/lib/utils";
 
@@ -12,6 +13,11 @@ const SVGA_KEY = /^svga\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 /** An uploaded SVGA animation (Live gift effects): "svga/<uuid>". */
 export function isSvgaKey(key: string | undefined): key is string {
   return Boolean(key && SVGA_KEY.test(key));
+}
+
+/** An uploaded Live gift movie: SVGA or transparent video. */
+export function isAnimationKey(key: string | undefined): key is string {
+  return isSvgaKey(key) || isVideoKey(key);
 }
 
 /** Same-origin URL of the movie (Cosmetics decides who may load it). */
@@ -30,7 +36,11 @@ type Meta = { width: number; height: number; audio: { n: number; start_ms: numbe
  * frame only. `stretch` fills the box (designer-sized gifts); otherwise the
  * canvas keeps the movie's aspect ratio.
  */
-export function SvgaMovie({
+export function SvgaMovie(props: Parameters<typeof SvgaCanvas>[0]) {
+  return isVideoKey(props.asset) ? <VideoMovie {...props} /> : <SvgaCanvas {...props} />;
+}
+
+function SvgaCanvas({
   asset,
   mode = "once",
   sound = false,

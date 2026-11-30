@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"image/png"
 	"io"
+	"log"
 	"strings"
 
 	domain "github.com/devcldkai229/glitch/services/cosmetics/internal/domain/cosmetics"
@@ -44,6 +45,8 @@ type Service struct {
 	Store   ports.DesignerStore
 	Users   ports.UserResolver
 	Objects ports.ObjectStore // nil: uploads are off (S3 not configured)
+	// Video turns transparent WebM uploads into gift variants (nil: video gifts are off).
+	Video ports.VideoTranscoder
 	// CatalogChanged is called after a publish or retire (drops the catalog cache).
 	CatalogChanged func()
 }
@@ -227,8 +230,8 @@ func (s *Service) SaveItem(ctx context.Context, issuer, subject string, in ports
 	if _, ok := domain.SlotKind[in.Slot]; !ok {
 		return ports.DesignerItem{}, fmt.Errorf("%w: unknown slot", ErrInvalidInput)
 	}
-	if domain.IsSVGAKey(in.Render.Asset) {
-		return ports.DesignerItem{}, fmt.Errorf("%w: SVGA animations are for Live gifts", ErrInvalidInput)
+	if domain.IsAnimationKey(in.Render.Asset) {
+		return ports.DesignerItem{}, fmt.Errorf("%w: SVGA and video animations are for Live gifts", ErrInvalidInput)
 	}
 	if in.Slug != "" && !domain.IsDesignerSlug(in.Slug) {
 		return ports.DesignerItem{}, ErrNotFound
@@ -418,6 +421,104 @@ func (s *Service) ImportAnimation(ctx context.Context, issuer, subject string, i
 		a, err = s.Store.SetAnimationAudio(ctx, a.ID, audio)
 	}
 	return a, created, mapErr(err)
+}
+
+// ImportVideo checks a transparent WebM (VP8/VP9 with alpha, <= 15 s),
+// makes the variants Live players need (540x960 VP9+alpha WebM, stacked
+// H.264 MP4, poster), stores them content addressed by the original and
+// registers a VIDEO animation (render key "video/<id>"). The same file
+// returns the existing animation (created=false).
+func (s *Service) ImportVideo(ctx context.Context, issuer, subject string, in AnimationInput) (ports.Animation, bool, error) {
+	uid, err := s.designer(ctx, issuer, subject)
+	if err != nil {
+		return ports.Animation{}, false, err
+	}
+	if s.Objects == nil || s.Video == nil {
+		return ports.Animation{}, false, ErrUnavailable
+	}
+	in.Name, in.Attribution = strings.TrimSpace(in.Name), strings.TrimSpace(in.Attribution)
+	if err := domain.ValidateNames(in.Name, in.Name); err != nil {
+		return ports.Animation{}, false, mapErr(err)
+	}
+	if !domain.Licenses[in.License] {
+		return ports.Animation{}, false, fmt.Errorf("%w: license must be one of CC0, CC-BY, OWN, LICENSED", ErrInvalidInput)
+	}
+	if (in.License == "CC-BY" || in.License == "LICENSED") && in.Attribution == "" {
+		return ports.Animation{}, false, fmt.Errorf("%w: attribution is required for %s", ErrInvalidInput, in.License)
+	}
+	if len(in.Data) == 0 || len(in.Data) > domain.MaxVideoUploadBytes {
+		return ports.Animation{}, false, fmt.Errorf("%w: the video must be at most %d MB", ErrInvalidInput, domain.MaxVideoUploadBytes>>20)
+	}
+	sum := sha256.Sum256(in.Data)
+	prev, err := s.Store.AnimationBySHA(ctx, sum[:])
+	if err == nil && (prev.Format != "VIDEO" || prev.Variants["enc"] == domain.VideoEncoder) {
+		return prev, false, nil // same upload as before: nothing to transcode
+	}
+	known := err == nil // stored with older encoder settings: re-encode in place
+	v, err := s.Video.Transcode(ctx, in.Data)
+	if errors.Is(err, domain.ErrInvalidVideo) {
+		return ports.Animation{}, false, fmt.Errorf("%w: %s", ErrInvalidInput, reason(err))
+	}
+	if err != nil {
+		log.Printf("designer: video transcode: %v", err)
+		return ports.Animation{}, false, ErrUnavailable
+	}
+	base := "cosmetics/animations/" + hex.EncodeToString(sum[:])
+	for _, o := range []struct {
+		key, typ string
+		body     []byte
+	}{{base + ".webm", "video/webm", v.WebM}, {base + "-alpha.mp4", "video/mp4", v.MP4}, {base + "-poster.png", "image/png", v.Poster}} {
+		if err := s.Objects.Put(ctx, o.key, o.typ, o.body); err != nil {
+			return ports.Animation{}, false, ErrUnavailable
+		}
+	}
+	variants := map[string]any{"mp4": base + "-alpha.mp4", "poster": base + "-poster.png", "duration_ms": v.DurationMs, "enc": domain.VideoEncoder}
+	if known {
+		a, err := s.Store.SetVideoVariants(ctx, prev.ID, int64(len(v.WebM)), variants)
+		return a, false, mapErr(err)
+	}
+	a, created, err := s.Store.CreateAnimation(ctx, ports.Animation{
+		OwnerID: uid, Name: in.Name, Format: "VIDEO", SHA256: sum[:], ObjectKey: base + ".webm", Bytes: int64(len(v.WebM)),
+		Width: v.Width, Height: v.Height, FPS: max(v.FPS, 1), Frames: v.Frames, HasAudio: v.HasAudio,
+		License: in.License, Attribution: in.Attribution, Variants: variants,
+	})
+	return a, created, mapErr(err)
+}
+
+// VideoFiles names the stored file of a VIDEO animation a player may ask for.
+var VideoFiles = map[string]string{"movie.webm": "video/webm", "alpha.mp4": "video/mp4", "poster.png": "image/png"}
+
+// AnimationVariant streams one stored file of an animation ("movie.webm",
+// "alpha.mp4", "poster.png" of a VIDEO), with the same visibility as the movie.
+func (s *Service) AnimationVariant(ctx context.Context, issuer, subject string, id uuid.UUID, name string) (ports.Animation, io.ReadCloser, int64, error) {
+	if _, ok := VideoFiles[name]; !ok {
+		return ports.Animation{}, nil, 0, ErrNotFound
+	}
+	a, err := s.visibleAnimation(ctx, issuer, subject, id)
+	if err != nil {
+		return ports.Animation{}, nil, 0, err
+	}
+	if a.Format != "VIDEO" {
+		return ports.Animation{}, nil, 0, ErrNotFound
+	}
+	key := a.ObjectKey
+	switch name {
+	case "alpha.mp4":
+		key, _ = a.Variants["mp4"].(string)
+	case "poster.png":
+		key, _ = a.Variants["poster"].(string)
+	}
+	if key == "" || s.Objects == nil {
+		return ports.Animation{}, nil, 0, ErrUnavailable
+	}
+	body, size, err := s.Objects.Get(ctx, key)
+	if errors.Is(err, ports.ErrNotFound) {
+		return ports.Animation{}, nil, 0, ErrNotFound
+	}
+	if err != nil {
+		return ports.Animation{}, nil, 0, ErrUnavailable
+	}
+	return a, body, size, nil
 }
 
 // Animations lists the SVGA library (designers only).

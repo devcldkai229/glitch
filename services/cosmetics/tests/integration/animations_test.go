@@ -71,4 +71,37 @@ func TestSVGAAnimations(t *testing.T) {
 		Render: domain.RenderSpec{Asset: key}}); !errors.Is(err, designer.ErrInvalidInput) {
 		t.Fatalf("regular cosmetics cannot draw an SVGA: %v", err)
 	}
+
+	// A transparent video gift: VIDEO animation with its variants, drawn as video/<id>.
+	vid, created, err := store.CreateAnimation(ctx, ports.Animation{OwnerID: d, Name: "Athena", Format: "VIDEO", SHA256: []byte{7, 7, 7},
+		ObjectKey: "cosmetics/animations/070707.webm", Bytes: 1500000, Width: 540, Height: 960, FPS: 30, Frames: 299, HasAudio: true,
+		License: "OWN", Variants: map[string]any{"mp4": "cosmetics/animations/070707-alpha.mp4", "poster": "cosmetics/animations/070707-poster.png", "duration_ms": 9969}})
+	if err != nil || !created || vid.Format != "VIDEO" || vid.Variants["mp4"] != "cosmetics/animations/070707-alpha.mp4" {
+		t.Fatalf("video: %+v %v", vid, err)
+	}
+	if again, err := store.AnimationBySHA(ctx, []byte{7, 7, 7}); err != nil || again.ID != vid.ID {
+		t.Fatalf("by sha: %v", err)
+	}
+	if _, err := svc.SaveGiftEffect(ctx, "i", "s", ports.GiftEffectInput{Rarity: "LEGENDARY", NameEN: "Athena", NameVI: "Athena",
+		Render: domain.RenderSpec{Asset: "svga/" + vid.ID.String()}, Price: 99, Tier: "EPIC"}); !errors.Is(err, designer.ErrInvalidInput) {
+		t.Fatalf("an svga key cannot name a video: %v", err)
+	}
+	vg, err := svc.SaveGiftEffect(ctx, "i", "s", ports.GiftEffectInput{Rarity: "LEGENDARY", NameEN: "Athena", NameVI: "Athena",
+		Render: domain.RenderSpec{Asset: "video/" + vid.ID.String()}, Price: 99, Tier: "EPIC"})
+	if err != nil {
+		t.Fatalf("video gift: %v", err)
+	}
+	if pub, _ := store.AnimationPublished(ctx, vid.ID); pub {
+		t.Fatal("a draft video gift does not expose the files")
+	}
+	if _, err := svc.PublishGiftEffect(ctx, "i", "s", vg.Slug, vg.Version); err != nil {
+		t.Fatal(err)
+	}
+	if pub, _ := store.AnimationPublished(ctx, vid.ID); !pub {
+		t.Fatal("a published video gift exposes its files to viewers")
+	}
+	if _, err := svc.SaveItem(ctx, "i", "s", ports.ItemInput{Slot: "avatar.aura", Rarity: "RARE", NameEN: "x", NameVI: "y",
+		Render: domain.RenderSpec{Asset: "video/" + vid.ID.String()}}); !errors.Is(err, designer.ErrInvalidInput) {
+		t.Fatalf("regular cosmetics cannot draw a video: %v", err)
+	}
 }

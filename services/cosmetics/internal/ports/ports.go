@@ -328,6 +328,10 @@ type DesignerStore interface {
 	CreateAnimation(ctx context.Context, a Animation) (Animation, bool, error)
 	Animations(ctx context.Context, limit int) ([]Animation, error)
 	Animation(ctx context.Context, id uuid.UUID) (Animation, error)
+	// AnimationBySHA finds the animation made from these upload bytes (ErrNotFound).
+	AnimationBySHA(ctx context.Context, sum []byte) (Animation, error)
+	// SetVideoVariants records re-encoded files of a VIDEO animation.
+	SetVideoVariants(ctx context.Context, id uuid.UUID, bytes int64, variants map[string]any) (Animation, error)
 	AnimationPublished(ctx context.Context, id uuid.UUID) (bool, error)
 	// SetAnimationAudio records the sounds of an animation stored before they were kept.
 	SetAnimationAudio(ctx context.Context, id uuid.UUID, audio []AnimationAudio) (Animation, error)
@@ -358,11 +362,28 @@ type Animation struct {
 	Frames    int
 	HasAudio  bool
 	// Audio lists the movie's sounds, stored as separate MP3 objects.
-	Audio       []AnimationAudio
+	Audio []AnimationAudio
+	// Variants of a VIDEO: object keys of the stacked MP4 and the poster, and
+	// the duration ({"mp4": key, "poster": key, "duration_ms": n}).
+	Variants    map[string]any
 	License     string
 	Attribution string
 	State       string
 	CreatedAt   time.Time
+}
+
+// VideoResult is a transcoded transparent video gift.
+type VideoResult struct {
+	WebM, MP4, Poster  []byte
+	Width, Height, FPS int
+	Frames, DurationMs int
+	HasAudio           bool
+}
+
+// VideoTranscoder checks a designer's transparent WebM and makes the variants
+// players need (domain.ErrInvalidVideo for a file it refuses).
+type VideoTranscoder interface {
+	Transcode(ctx context.Context, src []byte) (VideoResult, error)
 }
 
 // GiftEffectInput creates or edits a designer gift effect and its listing.
