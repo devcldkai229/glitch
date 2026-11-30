@@ -49,6 +49,8 @@ export type RenderSpec = {
   /** Premium entrance (GL-ADR-036, LEGENDARY entrance items only). */
   shake?: "soft" | "strong";
   cinematic?: boolean;
+  /** Entrance order: effect then avatar, avatar then effect, or both at once (default). */
+  reveal?: "together" | "effect_first" | "avatar_first";
   /** Extra layers on the same surface (GL-ADR-037). */
   scene?: SceneLayer[];
 };

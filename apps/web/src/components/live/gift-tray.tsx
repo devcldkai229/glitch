@@ -1,11 +1,12 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Gift as GiftIcon, Loader2, Sparkles } from "lucide-react";
+import { Clapperboard, Gift as GiftIcon, Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
 import { ErrorState } from "@/components/common/states";
 import { Sprite } from "@/components/cosmetics/sprite";
+import { isSvgaKey } from "@/components/cosmetics/svga-movie";
 import { useBilingual } from "@/components/live/gift-overlay";
 import { Button } from "@/components/ui/button";
 import { useClaimDaily, useGiftEffects, useGifts, useReceipts, useSendGift, useWallet } from "@/hooks/live/use-flares";
@@ -175,7 +176,13 @@ export function GiftTray({ broadcast }: { broadcast: Broadcast }) {
               )}
             >
               <span className="grid size-12 place-items-center overflow-hidden">
-                {fx ? <Sprite asset={fx.render.asset} mode="static" scale={1} className="max-h-12 max-w-12" /> : <GiftIcon className="size-5 text-glitch-muted" aria-hidden />}
+                {fx && isSvgaKey(fx.render.asset) ? (
+                  <Clapperboard className="size-6 text-amber-300" aria-hidden />
+                ) : fx ? (
+                  <Sprite asset={fx.render.asset} mode="static" scale={1} className="max-h-12 max-w-12" />
+                ) : (
+                  <GiftIcon className="size-5 text-glitch-muted" aria-hidden />
+                )}
               </span>
               <span className="w-full truncate text-[11px] text-glitch-text">{pick(g.name)}</span>
               <span className="text-[10px] text-glitch-muted">{fmt.number(g.price)}</span>

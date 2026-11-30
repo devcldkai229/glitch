@@ -289,6 +289,29 @@ export function EffectsTab({ ws, me, seedAsset }: { ws: Workspace; me: Me; seedA
           </fieldset>
 
           {draft.slot === "community.entrance" ? (
+            <div role="radiogroup" aria-label={t("designer.effect.reveal")} className="space-y-1.5 rounded-xl bg-glitch-bg/40 p-3 ring-1 ring-glitch-border">
+              <p className="text-xs font-semibold text-glitch-text">{t("designer.effect.reveal")}</p>
+              <p className="text-[11px] text-glitch-muted">{t("designer.effect.revealHint")}</p>
+              <div className="flex flex-wrap gap-1">
+                {(["together", "effect_first", "avatar_first"] as const).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    role="radio"
+                    aria-checked={(draft.render.reveal ?? "together") === v}
+                    onClick={() => setRender({ reveal: v === "together" ? undefined : v })}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 text-xs ring-1",
+                      (draft.render.reveal ?? "together") === v ? "bg-glitch-accent text-glitch-bg ring-glitch-accent" : "text-glitch-muted ring-glitch-border hover:text-glitch-text",
+                    )}
+                  >
+                    {t(`designer.effect.reveal_${v}`)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {draft.slot === "community.entrance" ? (
             <fieldset className="space-y-2 rounded-xl bg-glitch-bg/40 p-3 ring-1 ring-amber-400/30">
               <legend className="px-1 text-xs font-semibold text-amber-200">{t("designer.effect.premium")}</legend>
               <p className="text-[11px] text-glitch-muted">{t("designer.effect.premiumHint")}</p>

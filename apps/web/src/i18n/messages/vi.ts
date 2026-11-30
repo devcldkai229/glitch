@@ -2411,6 +2411,10 @@ export const vi: Messages = {
     },
     tabs: { compose: "Thiết kế bộ", library: "Thư viện asset", effects: "Hiệu ứng lẻ", collections: "Bộ sưu tập & gói", gifts: "Quà Live" },
     gifts: {
+      svga: "Animation SVGA",
+      svgaHint: "Tải lên movie SVGA 2.x (tối đa 16 MB), ví dụ hiệu ứng vào sân cao toàn khung. Dùng thay cho sprite.",
+      svgaUpload: "Tải lên .svga",
+      svgaUploaded: "{name} sẵn sàng · {w}×{h} · {s} giây",
       position: "Vị trí trên stream",
       positionHint: "Kéo trên khung xem trước hoặc dùng thanh trượt. 0% là chính giữa.",
       x: "Trái – phải",
@@ -2497,6 +2501,11 @@ export const vi: Messages = {
     },
     license: { CC0: "CC0 (miền công cộng)", "CC-BY": "CC BY (cần ghi công)", OWN: "Tác phẩm gốc của GLITCH", LICENSED: "Có giấy phép (cần ghi công)" },
     effect: {
+      reveal: "Thứ tự xuất hiện",
+      revealHint: "Người khác thấy gì trước khi người này vào.",
+      reveal_together: "Cùng lúc",
+      reveal_effect_first: "Hiệu ứng trước, avatar sau",
+      reveal_avatar_first: "Avatar trước, hiệu ứng sau",
       premium: "Hiệu ứng xuất hiện cao cấp",
       premiumHint: "Rung màn hình và màn xuất hiện toàn màn hình chỉ dành cho hiệu ứng xuất hiện Huyền thoại. Người xem có thể tắt rung; chế độ giảm chuyển động không bao giờ rung.",
       shake: "Rung",

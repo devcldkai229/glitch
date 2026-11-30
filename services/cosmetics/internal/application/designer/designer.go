@@ -227,6 +227,9 @@ func (s *Service) SaveItem(ctx context.Context, issuer, subject string, in ports
 	if _, ok := domain.SlotKind[in.Slot]; !ok {
 		return ports.DesignerItem{}, fmt.Errorf("%w: unknown slot", ErrInvalidInput)
 	}
+	if domain.IsSVGAKey(in.Render.Asset) {
+		return ports.DesignerItem{}, fmt.Errorf("%w: SVGA animations are for Live gifts", ErrInvalidInput)
+	}
 	if in.Slug != "" && !domain.IsDesignerSlug(in.Slug) {
 		return ports.DesignerItem{}, ErrNotFound
 	}
@@ -331,4 +334,95 @@ func (s *Service) changed() {
 	if s.CatalogChanged != nil {
 		s.CatalogChanged()
 	}
+}
+
+// ---- SVGA animations (Live gift effects) ----
+
+// AnimationInput is one uploaded .svga file.
+type AnimationInput struct {
+	Name, License, Attribution string
+	Data                       []byte
+}
+
+// ImportAnimation checks an SVGA 2.x file (structure, size, PNG frames),
+// stores it content addressed and registers it. The same bytes return the
+// existing animation (created=false).
+func (s *Service) ImportAnimation(ctx context.Context, issuer, subject string, in AnimationInput) (ports.Animation, bool, error) {
+	uid, err := s.designer(ctx, issuer, subject)
+	if err != nil {
+		return ports.Animation{}, false, err
+	}
+	if s.Objects == nil {
+		return ports.Animation{}, false, ErrUnavailable
+	}
+	in.Name, in.Attribution = strings.TrimSpace(in.Name), strings.TrimSpace(in.Attribution)
+	if err := domain.ValidateNames(in.Name, in.Name); err != nil {
+		return ports.Animation{}, false, mapErr(err)
+	}
+	if !domain.Licenses[in.License] {
+		return ports.Animation{}, false, fmt.Errorf("%w: license must be one of CC0, CC-BY, OWN, LICENSED", ErrInvalidInput)
+	}
+	if (in.License == "CC-BY" || in.License == "LICENSED") && in.Attribution == "" {
+		return ports.Animation{}, false, fmt.Errorf("%w: attribution is required for %s", ErrInvalidInput, in.License)
+	}
+	// Store the web-playable copy (embedded audio dropped: the player draws frames only).
+	data, info, err := domain.SanitizeSVGA(in.Data)
+	if err != nil {
+		return ports.Animation{}, false, fmt.Errorf("%w: %s", ErrInvalidInput, reason(err))
+	}
+	in.Data = data
+	sum := sha256.Sum256(in.Data)
+	key := "cosmetics/animations/" + hex.EncodeToString(sum[:]) + ".svga"
+	// Bytes first (content addressed, an orphan is harmless), then the row.
+	if err := s.Objects.Put(ctx, key, "application/octet-stream", in.Data); err != nil {
+		return ports.Animation{}, false, ErrUnavailable
+	}
+	a, created, err := s.Store.CreateAnimation(ctx, ports.Animation{
+		OwnerID: uid, Name: in.Name, Format: "SVGA", SHA256: sum[:], ObjectKey: key, Bytes: int64(len(in.Data)),
+		Width: info.Width, Height: info.Height, FPS: info.FPS, Frames: info.Frames, HasAudio: info.Audios > 0,
+		License: in.License, Attribution: in.Attribution,
+	})
+	return a, created, mapErr(err)
+}
+
+// Animations lists the SVGA library (designers only).
+func (s *Service) Animations(ctx context.Context, issuer, subject string) ([]ports.Animation, error) {
+	if _, err := s.designer(ctx, issuer, subject); err != nil {
+		return nil, err
+	}
+	as, err := s.Store.Animations(ctx, 200)
+	return as, mapErr(err)
+}
+
+// AnimationFile streams an SVGA: designers always; anyone else once a
+// published item draws it (a sent gift, the gift tray).
+func (s *Service) AnimationFile(ctx context.Context, issuer, subject string, id uuid.UUID) (ports.Animation, io.ReadCloser, int64, error) {
+	_, isDesigner, err := s.Actor(ctx, issuer, subject)
+	if err != nil {
+		return ports.Animation{}, nil, 0, err
+	}
+	a, err := s.Store.Animation(ctx, id)
+	if err != nil {
+		return ports.Animation{}, nil, 0, mapErr(err)
+	}
+	if !isDesigner {
+		pub, err := s.Store.AnimationPublished(ctx, id)
+		if err != nil {
+			return ports.Animation{}, nil, 0, ErrUnavailable
+		}
+		if !pub {
+			return ports.Animation{}, nil, 0, ErrNotFound
+		}
+	}
+	if s.Objects == nil {
+		return ports.Animation{}, nil, 0, ErrUnavailable
+	}
+	body, size, err := s.Objects.Get(ctx, a.ObjectKey)
+	if errors.Is(err, ports.ErrNotFound) {
+		return ports.Animation{}, nil, 0, ErrNotFound
+	}
+	if err != nil {
+		return ports.Animation{}, nil, 0, ErrUnavailable
+	}
+	return a, body, size, nil
 }

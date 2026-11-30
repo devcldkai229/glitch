@@ -12,10 +12,11 @@ import { cosmeticsKeys, useCosmeticPrefs } from "@/hooks/cosmetics/use-cosmetics
 import { useT } from "@/i18n/provider";
 import { bffFetch } from "@/lib/bff/client";
 import { memberById } from "@/lib/community/workspace-selectors";
-import { pivotTranslate, pixelScale, placement } from "@/lib/cosmetics/sprite-math";
+import { pivotTranslate, pixelScale, placement, revealDelays, totalMs } from "@/lib/cosmetics/sprite-math";
 import { rememberMyLoadout, useFxStore } from "@/lib/cosmetics/triggers";
 import type { Loadout, Trigger } from "@/lib/cosmetics/types";
 import { useShell } from "@/hooks/bff/use-shell";
+import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useVoiceStore } from "@/stores/voice-store";
 
@@ -132,6 +133,19 @@ function Entrance({
   const sheet = useSheet(t.render.asset);
   useShakeOnce(t.render, allowShake, 150);
   const [gone, setGone] = useState(false);
+  // Designer-chosen order (GL-ADR-036): effect first, avatar first, or together.
+  const [fxOn, setFxOn] = useState(t.render.reveal !== "avatar_first");
+  const [personOn, setPersonOn] = useState(t.render.reveal !== "effect_first");
+  const effectMs = sheet ? totalMs(sheet) : 1000;
+  useEffect(() => {
+    const d = revealDelays(t.render.reveal, effectMs);
+    const a = window.setTimeout(() => setFxOn(true), d.effect);
+    const b = window.setTimeout(() => setPersonOn(true), d.avatar);
+    return () => {
+      window.clearTimeout(a);
+      window.clearTimeout(b);
+    };
+  }, [t.render.reveal, effectMs]);
   useEffect(() => {
     const id = window.setTimeout(() => setGone(true), 4200);
     return () => window.clearTimeout(id);
@@ -150,7 +164,7 @@ function Entrance({
         style={{ background: `linear-gradient(120deg, color-mix(in oklab, ${colors[0]} 35%, #0b0d10), color-mix(in oklab, ${colors[1] ?? colors[0]} 25%, #0b0d10))` }}
       >
         <span className="relative grid size-11 place-items-center">
-          {sheet ? (
+          {sheet && fxOn ? (
             <span
               className="absolute z-10"
               style={{
@@ -162,9 +176,11 @@ function Entrance({
               <Sprite asset={t.render.asset} mode="once" scale={pixelScale(sheet, 112 * (t.render.scale ?? 1))} />
             </span>
           ) : null}
-          <UserAvatar name={name} dicebearSeed={seed} size="md" />
+          <span className={cn("transition-all duration-500", personOn ? "scale-100 opacity-100" : "scale-75 opacity-0")} data-testid="entrance-avatar">
+            <UserAvatar name={name} dicebearSeed={seed} size="md" />
+          </span>
         </span>
-        <span className="text-sm text-white">
+        <span className={cn("text-sm text-white transition-opacity duration-500", personOn ? "opacity-100" : "opacity-0")}>
           <span className="font-semibold">{name}</span> {line}
         </span>
       </div>

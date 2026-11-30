@@ -1,0 +1,66 @@
+package integration_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/application/designer"
+	domain "github.com/devcldkai229/glitch/services/cosmetics/internal/domain/cosmetics"
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/ports"
+)
+
+// TestSVGAAnimations: an SVGA registers once per content; a gift effect may
+// draw it only when it is in the library; nobody but designers can load it
+// until a published gift uses it; regular cosmetics cannot use SVGA.
+func TestSVGAAnimations(t *testing.T) {
+	pool := migrated(t)
+	ctx := context.Background()
+	store := &postgres.Store{Pool: pool}
+	d := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO cosmetics.designers (user_id, granted_by) VALUES ($1, 'test')`, d); err != nil {
+		t.Fatal(err)
+	}
+	svc := &designer.Service{Store: store, Users: users{d}}
+
+	in := ports.Animation{OwnerID: d, Name: "White pegasus", Format: "SVGA", SHA256: []byte{1, 2, 3}, ObjectKey: "cosmetics/animations/010203.svga",
+		Bytes: 5966144, Width: 750, Height: 1624, FPS: 10, Frames: 80, HasAudio: true, License: "OWN"}
+	a, created, err := store.CreateAnimation(ctx, in)
+	if err != nil || !created || a.Width != 750 {
+		t.Fatalf("create: %+v %v %v", a, created, err)
+	}
+	again, created, err := store.CreateAnimation(ctx, in)
+	if err != nil || created || again.ID != a.ID {
+		t.Fatalf("same bytes, same animation: %v %v", created, err)
+	}
+	if list, err := svc.Animations(ctx, "i", "s"); err != nil || len(list) != 1 {
+		t.Fatalf("library: %d %v", len(list), err)
+	}
+
+	key := "svga/" + a.ID.String()
+	if _, err := svc.SaveGiftEffect(ctx, "i", "s", ports.GiftEffectInput{Rarity: "LEGENDARY", NameEN: "Pegasus", NameVI: "Thiên mã",
+		Render: domain.RenderSpec{Asset: "svga/" + uuid.NewString()}, Price: 500, Tier: "EPIC"}); !errors.Is(err, designer.ErrInvalidInput) {
+		t.Fatalf("unknown animation refused: %v", err)
+	}
+	g, err := svc.SaveGiftEffect(ctx, "i", "s", ports.GiftEffectInput{Rarity: "LEGENDARY", NameEN: "Pegasus", NameVI: "Thiên mã",
+		Render: domain.RenderSpec{Asset: key}, Price: 500, Tier: "EPIC"})
+	if err != nil {
+		t.Fatalf("svga gift: %v", err)
+	}
+	if pub, _ := store.AnimationPublished(ctx, a.ID); pub {
+		t.Fatal("a draft does not expose the file")
+	}
+	if _, err := svc.PublishGiftEffect(ctx, "i", "s", g.Slug, g.Version); err != nil {
+		t.Fatal(err)
+	}
+	if pub, _ := store.AnimationPublished(ctx, a.ID); !pub {
+		t.Fatal("a published gift exposes its animation to viewers")
+	}
+	if _, err := svc.SaveItem(ctx, "i", "s", ports.ItemInput{Slot: "avatar.aura", Rarity: "RARE", NameEN: "x", NameVI: "y",
+		Render: domain.RenderSpec{Asset: key}}); !errors.Is(err, designer.ErrInvalidInput) {
+		t.Fatalf("regular cosmetics cannot draw an SVGA: %v", err)
+	}
+}

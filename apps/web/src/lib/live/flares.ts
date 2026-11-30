@@ -55,6 +55,9 @@ export const refKey = (r: GiftRef) => `${r.item_id}:${r.revision}`;
 
 export const GIFT_QUANTITIES = [1, 5, 10] as const;
 
+/** SVGA gifts: share of the player height per tier (full-height entries for EPIC). */
+export const TIER_HEIGHT: Record<GiftTier, number> = { SMALL: 35, MEDIUM: 55, LARGE: 75, EPIC: 96 };
+
 /** Sprite size per tier: bigger gifts take more of the player. */
 export const TIER_TARGET: Record<GiftTier, number> = { SMALL: 160, MEDIUM: 220, LARGE: 300, EPIC: 380 };
 

@@ -36,6 +36,7 @@ func registerDesigner(mux *http.ServeMux, d Deps, authMW func(http.Handler) http
 	h("GET /v1/assets/{id}/sheet.json", assetSheet)
 	h("GET /v1/assets/{id}/sheet.png", assetPNG)
 	registerDesignerGifts(mux, d, authMW)
+	registerAnimations(mux, d, authMW)
 }
 
 func writeDesignerError(w http.ResponseWriter, err error) {

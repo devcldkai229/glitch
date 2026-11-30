@@ -66,7 +66,11 @@ func (s *Store) SaveGiftEffect(ctx context.Context, actor uuid.UUID, in ports.Gi
 	slug := in.Slug
 	var out ports.DesignerGiftEffect
 	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if err := checkAsset(ctx, tx, in.Render); err != nil {
+		if domain.IsSVGAKey(in.Render.Asset) {
+			if err := checkAnimation(ctx, tx, in.Render.Asset); err != nil {
+				return err
+			}
+		} else if err := checkAsset(ctx, tx, in.Render); err != nil {
 			return err
 		}
 		if slug == "" {

@@ -212,6 +212,44 @@ export function ProfileDecor({
  * ambient sprite as the member list, behind the name and the text. Authors
  * without a nameplate get the plain message.
  */
+/** The equipped nameplate of a user (undefined when none). */
+export function useNameplate(userId?: string | null): Equipped | undefined {
+  return slot(useLoadout(userId), "nameplate.base");
+}
+
+/**
+ * Chat nameplate: a banner that frames the author's avatar and name (never
+ * the message body, which stays plain below it). Theme colours paint the
+ * banner; the nameplate's animation lives on the right edge and fades
+ * towards the name so the text stays readable.
+ */
+export function NameplateBanner({ plate, className, children }: { plate: Equipped; className?: string; children: ReactNode }) {
+  const [a, b] = plate.render.colors?.length ? plate.render.colors : ["#818cf8", "#22d3ee"];
+  return (
+    <div
+      className={cn("relative isolate flex w-full max-w-xl items-center gap-3 overflow-hidden rounded-2xl py-2 pr-3 pl-2 ring-1", className)}
+      style={{
+        background: `linear-gradient(100deg, color-mix(in oklab, ${a} 55%, #0b0d10), color-mix(in oklab, ${b ?? a} 42%, #0b0d10))`,
+        ["--tw-ring-color" as string]: `color-mix(in oklab, ${a} 45%, transparent)`,
+      }}
+      data-testid="nameplate-banner"
+    >
+      {plate.render.asset ? (
+        <span
+          className="pointer-events-none absolute inset-y-0 right-0 -z-10 w-3/4 opacity-85"
+          style={{ maskImage: "linear-gradient(270deg, black 35%, transparent)", WebkitMaskImage: "linear-gradient(270deg, black 35%, transparent)" }}
+          aria-hidden
+        >
+          <Sprite asset={plate.render.asset} mode="loop" tile scale={1} />
+        </span>
+      ) : null}
+      <SceneLayers layers={plate.render.scene} z="back" className="pointer-events-none absolute inset-0 -z-10" />
+      {children}
+      <SceneLayers layers={plate.render.scene} z="front" />
+    </div>
+  );
+}
+
 export function MessagePlate({
   userId,
   className,

@@ -1,19 +1,23 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Gift, ImagePlus, Loader2, Plus, RotateCcw, Save, Send, Archive } from "lucide-react";
+import { Archive, Clapperboard, FileUp, Gift, ImagePlus, Loader2, Plus, RotateCcw, Save, Send } from "lucide-react";
 import { toast } from "sonner";
 
 import { ErrorState } from "@/components/common/states";
 import { useBilingual } from "@/components/cosmetics/shop-view";
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
+import { isSvgaKey } from "@/components/cosmetics/svga-movie";
+import { SvgaGift } from "@/components/live/gift-overlay";
 import { errorMessage } from "@/components/designer/effects-tab";
 import { AssetPicker, AssetTile, Field, Select, StatusPill, prettyKey, useDragOffset } from "@/components/designer/shared";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  useAnimations,
   useDesignerGiftEffects,
+  useUploadAnimation,
   useGiftEffectStatus,
   useSaveGiftEffect,
   type DesignerGiftEffect,
@@ -21,6 +25,7 @@ import {
   type GiftTier,
 } from "@/hooks/cosmetics/use-designer";
 import { useFormat, useT } from "@/i18n/provider";
+import { BffError } from "@/lib/bff/client";
 import { pixelScale, placement } from "@/lib/cosmetics/sprite-math";
 import { cn } from "@/lib/utils";
 
@@ -61,7 +66,8 @@ function GiftStage({
   const t = useT();
   const host = useRef<HTMLDivElement | null>(null);
   const drag = useDragOffset(host, "center", onOffset);
-  const sheet = useSheet(asset || undefined);
+  const svga = isSvgaKey(asset);
+  const sheet = useSheet(asset && !svga ? asset : undefined);
   const [doneFor, setDoneFor] = useState(-1);
   const pos = placement("center", offset);
   return (
@@ -70,6 +76,7 @@ function GiftStage({
       className="relative aspect-video overflow-hidden rounded-2xl bg-[radial-gradient(120%_90%_at_20%_0%,color-mix(in_oklab,var(--glitch-accent)_25%,transparent),transparent_60%),#05060a] ring-1 ring-glitch-border"
       data-testid="gift-stage"
     >
+      {svga && doneFor !== replay ? <SvgaGift asset={asset} tier={tier} offset={offset} replay={replay} onDone={() => setDoneFor(replay)} /> : null}
       {asset && sheet && doneFor !== replay ? (
         <span className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${pos.left}%`, top: `${pos.top}%` }} aria-hidden>
           <Sprite key={replay} asset={asset} mode="once" scale={pixelScale(sheet, TIER_TARGET[tier])} onDone={() => setDoneFor(replay)} />
@@ -125,6 +132,11 @@ export function GiftsTab({ me }: { me: { name: string } }) {
   const [draft, setDraft] = useState<GiftEffectDraft>(() => emptyDraft());
   const [picker, setPicker] = useState(false);
   const [replay, setReplay] = useState(1);
+  const animations = useAnimations();
+  const upload = useUploadAnimation();
+  const svgaInput = useRef<HTMLInputElement | null>(null);
+  const [svgaLicense, setSvgaLicense] = useState("OWN");
+  const [svgaAttribution, setSvgaAttribution] = useState("");
 
   const set = (patch: Partial<GiftEffectDraft>) => setDraft((d) => ({ ...d, ...patch }));
   const editing = draft.slug ? list.data?.items.find((g) => g.slug === draft.slug) : undefined;
@@ -180,7 +192,13 @@ export function GiftsTab({ me }: { me: { name: string } }) {
                   )}
                 >
                   <span className="w-16 shrink-0">
-                    <AssetTile assetKey={g.render.asset} label="" />
+                    {isSvgaKey(g.render.asset) ? (
+                      <span className="grid aspect-square place-items-center rounded-lg bg-glitch-bg ring-1 ring-glitch-border">
+                        <Clapperboard className="size-6 text-amber-300" aria-hidden />
+                      </span>
+                    ) : (
+                      <AssetTile assetKey={g.render.asset} label="" />
+                    )}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold text-glitch-text">{name(g.name)}</span>
@@ -256,9 +274,80 @@ export function GiftsTab({ me }: { me: { name: string } }) {
             <button type="button" onClick={() => setPicker(true)} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "w-full justify-start gap-2 truncate")}>
               <ImagePlus className="size-4 shrink-0" aria-hidden />
               <span className="truncate">
-                {draft.render.asset ? (draft.render.asset.startsWith("pvfx/") ? prettyKey(draft.render.asset) : t("designer.effect.uploadedAsset")) : t("designer.effect.chooseAsset")}
+                {draft.render.asset
+                  ? draft.render.asset.startsWith("pvfx/")
+                    ? prettyKey(draft.render.asset)
+                    : isSvgaKey(draft.render.asset)
+                      ? (animations.data?.items.find((a) => a.key === draft.render.asset)?.name ?? "SVGA")
+                      : t("designer.effect.uploadedAsset")
+                  : t("designer.effect.chooseAsset")}
               </span>
             </button>
+          </Field>
+          <Field label={t("designer.gifts.svga")} hint={t("designer.gifts.svgaHint")}>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Select value={svgaLicense} onChange={(e) => setSvgaLicense(e.target.value)} aria-label={t("designer.import.license")} className="h-8 w-auto text-xs">
+                  {["OWN", "LICENSED", "CC-BY", "CC0"].map((l) => (
+                    <option key={l} value={l}>
+                      {l}
+                    </option>
+                  ))}
+                </Select>
+                {svgaLicense === "LICENSED" || svgaLicense === "CC-BY" ? (
+                  <Input value={svgaAttribution} maxLength={200} onChange={(e) => setSvgaAttribution(e.target.value)} placeholder={t("designer.import.attributionPh")} className="h-8 flex-1 text-xs" />
+                ) : null}
+                <input
+                  ref={svgaInput}
+                  type="file"
+                  accept=".svga"
+                  className="hidden"
+                  data-testid="svga-input"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!file) return;
+                    upload.mutate(
+                      { file, name: file.name.replace(/\.svga$/i, "").slice(0, 40) || "SVGA", license: svgaLicense, attribution: svgaAttribution },
+                      {
+                        onSuccess: (a) => {
+                          set({ render: { ...draft.render, asset: a.key } });
+                          setReplay((n) => n + 1);
+                          toast.success(t("designer.gifts.svgaUploaded", { name: a.name, w: a.width, h: a.height, s: (a.duration_ms / 1000).toFixed(1) }));
+                        },
+                        onError: (err) => toast.error(err instanceof BffError && err.message ? err.message : t("designer.errors.generic")),
+                      },
+                    );
+                  }}
+                />
+                <button type="button" disabled={upload.isPending} onClick={() => svgaInput.current?.click()} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-1.5")}>
+                  {upload.isPending ? <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden /> : <FileUp className="size-4" aria-hidden />}
+                  {t("designer.gifts.svgaUpload")}
+                </button>
+              </div>
+              {animations.data?.items.length ? (
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t("designer.gifts.svga")}>
+                  {animations.data.items.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={draft.render.asset === a.key}
+                      onClick={() => {
+                        set({ render: { ...draft.render, asset: a.key } });
+                        setReplay((n) => n + 1);
+                      }}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] ring-1",
+                        draft.render.asset === a.key ? "bg-amber-400/15 text-amber-200 ring-amber-400/60" : "text-glitch-muted ring-glitch-border hover:text-glitch-text",
+                      )}
+                    >
+                      <Clapperboard className="size-3" aria-hidden /> {a.name} · {(a.duration_ms / 1000).toFixed(1)}s
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
           </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label={t("designer.nameEn")} htmlFor="gift-name-en">

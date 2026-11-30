@@ -90,6 +90,32 @@ Commerce syncs every minute and:
 
 Old receipts still render their pinned revision.
 
+## SVGA gift effects (designer role)
+
+A gift effect may draw an **SVGA 2.x** movie instead of a sprite: `render.asset = "svga/<uuid>"`. Only gift effects
+may use one.
+
+| Method | Path (Cosmetics; uploads via `/api/cosmetics/designer/animations`) | Notes |
+|---|---|---|
+| POST | `/v1/designer/animations` | Multipart: `meta {name, license, attribution}` plus the `svga` file (≤ 16 MB). Returns `{id, key, width, height, fps, frames, duration_ms, has_audio}`. The same bytes return the existing row |
+| GET | `/v1/designer/animations` | The designer's SVGA library |
+| GET | `/v1/animations/{id}/movie.svga` | The movie bytes (web: `/api/cosmetics/animations/{id}`). Designers can always read them; anyone else only once a published item draws the movie. Immutable, ETag |
+
+Checks on upload:
+
+- zlib inflate is capped at 64 MB.
+- The protobuf is walked with bounds checks.
+- Version must be 2.x.
+- Canvas 1..4096 px, 1..60 fps, 1..3600 frames.
+- Embedded images must be PNG.
+- SVGA 1.x (zip) is refused.
+
+Embedded audio (MP3 entries and the audio list) is **dropped** before the file is stored. The web player (`svga`
+2.1.1, MIT) draws frames only and would fail to decode the MP3 bytes as images.
+
+The overlay sizes an SVGA as a share of the player height per tier (35 / 55 / 75 / 96 %), at the designer's offset,
+and plays it once.
+
 ## Live lane delivery
 
 The outbox relay polls every 250 ms. For each `gift.sent` row it publishes this frame on Redis `redis-live`

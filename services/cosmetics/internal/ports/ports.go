@@ -321,6 +321,31 @@ type DesignerStore interface {
 	DesignerGiftEffects(ctx context.Context) ([]DesignerGiftEffect, error)
 	SaveGiftEffect(ctx context.Context, actor uuid.UUID, in GiftEffectInput) (DesignerGiftEffect, error)
 	SetGiftEffectStatus(ctx context.Context, actor uuid.UUID, slug, status string, expected int64) (DesignerGiftEffect, error)
+	// SVGA animations (Live gift effects).
+	CreateAnimation(ctx context.Context, a Animation) (Animation, bool, error)
+	Animations(ctx context.Context, limit int) ([]Animation, error)
+	Animation(ctx context.Context, id uuid.UUID) (Animation, error)
+	AnimationPublished(ctx context.Context, id uuid.UUID) (bool, error)
+}
+
+// Animation is an uploaded SVGA movie (render key "svga/<id>").
+type Animation struct {
+	ID          uuid.UUID
+	OwnerID     uuid.UUID
+	Name        string
+	Format      string
+	SHA256      []byte
+	ObjectKey   string
+	Bytes       int64
+	Width       int
+	Height      int
+	FPS         int
+	Frames      int
+	HasAudio    bool
+	License     string
+	Attribution string
+	State       string
+	CreatedAt   time.Time
 }
 
 // GiftEffectInput creates or edits a designer gift effect and its listing.

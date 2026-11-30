@@ -2413,6 +2413,10 @@ export const en = {
     },
     tabs: { compose: "Pack composer", library: "Asset library", effects: "Single effects", collections: "Collections & packs", gifts: "Live gifts" },
     gifts: {
+      svga: "SVGA animation",
+      svgaHint: "Upload an SVGA 2.x movie (up to 16 MB), e.g. a full-height entry. It replaces the sprite.",
+      svgaUpload: "Upload .svga",
+      svgaUploaded: "{name} ready · {w}×{h} · {s} s",
       position: "Position on stream",
       positionHint: "Drag on the preview, or use the sliders. 0% is the centre.",
       x: "Left – right",
@@ -2499,6 +2503,11 @@ export const en = {
     },
     license: { CC0: "CC0 (public domain)", "CC-BY": "CC BY (credit required)", OWN: "Original work by GLITCH", LICENSED: "Licensed (credit required)" },
     effect: {
+      reveal: "Entrance order",
+      revealHint: "What viewers see first when this person arrives.",
+      reveal_together: "Together",
+      reveal_effect_first: "Effect, then avatar",
+      reveal_avatar_first: "Avatar, then effect",
       premium: "Premium entrance",
       premiumHint: "Screen shake and the full-screen intro are for legendary entrance effects. Viewers can turn shaking off; reduced motion never shakes.",
       shake: "Shake",

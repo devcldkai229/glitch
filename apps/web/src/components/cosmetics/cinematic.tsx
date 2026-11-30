@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 
 import { UserAvatar } from "@/components/common/user-avatar";
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
-import { pivotTranslate, pixelScale } from "@/lib/cosmetics/sprite-math";
+import { pivotTranslate, pixelScale, revealDelays, totalMs } from "@/lib/cosmetics/sprite-math";
 import type { RenderSpec } from "@/lib/cosmetics/types";
 
 /**
@@ -69,6 +69,13 @@ export function Cinematic({
   const reduced = useReducedMotion();
   const sheet = useSheet(render.asset);
   const [a, b] = render.colors?.length ? render.colors : ["#818cf8", "#22d3ee"];
+  const order = revealDelays(render.reveal, sheet ? totalMs(sheet) : 1000);
+  const [fxOn, setFxOn] = useState(order.effect === 0);
+  useEffect(() => {
+    if (order.effect === 0) return;
+    const id = window.setTimeout(() => setFxOn(true), order.effect);
+    return () => window.clearTimeout(id);
+  }, [order.effect]);
   useShakeOnce(render, allowShake, 260);
   useEffect(() => {
     const id = window.setTimeout(onDone, CINEMATIC_MS);
@@ -106,17 +113,25 @@ export function Cinematic({
       <div className="relative flex flex-col items-center gap-5">
         <motion.div
           className="relative grid size-48 place-items-center"
-          initial={reduced ? false : { scale: 0.6, opacity: 0 }}
+          initial={reduced ? false : { scale: 0.85, opacity: 1 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={{ type: "spring", stiffness: 160, damping: 14, delay: 0.15 }}
         >
-          <span
-            aria-hidden
-            className="absolute inset-0 rounded-full blur-3xl"
-            style={{ background: `radial-gradient(circle, color-mix(in oklab, ${a} 60%, transparent), transparent 70%)` }}
-          />
-          <UserAvatar name={name} dicebearSeed={avatarSeed} size="xl" className="rounded-full ring-4 ring-white/20" />
-          {sheet ? (
+          <motion.span
+            className="relative grid place-items-center"
+            initial={reduced ? false : { scale: 0.6, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ type: "spring", stiffness: 160, damping: 14, delay: 0.15 + order.avatar / 1000 }}
+            data-testid="cinematic-avatar"
+          >
+            <span
+              aria-hidden
+              className="absolute -inset-6 rounded-full blur-3xl"
+              style={{ background: `radial-gradient(circle, color-mix(in oklab, ${a} 60%, transparent), transparent 70%)` }}
+            />
+            <UserAvatar name={name} dicebearSeed={avatarSeed} size="xl" className="rounded-full ring-4 ring-white/20" />
+          </motion.span>
+          {sheet && fxOn ? (
             <span className="absolute top-1/2 left-1/2" style={{ transform: pivotTranslate(sheet, pixelScale(sheet, 320 * (render.scale ?? 1))) }} aria-hidden>
               <Sprite asset={render.asset} mode={reduced ? "static" : "once"} scale={pixelScale(sheet, 320 * (render.scale ?? 1))} />
             </span>
@@ -127,7 +142,7 @@ export function Cinematic({
           style={{ background: `linear-gradient(120deg, color-mix(in oklab, ${a} 40%, #0b0d10), color-mix(in oklab, ${b ?? a} 30%, #0b0d10))` }}
           initial={reduced ? false : { y: 24, opacity: 0, filter: "blur(6px)" }}
           animate={{ y: 0, opacity: 1, filter: "blur(0px)" }}
-          transition={{ duration: 0.55, delay: 0.55, ease: "easeOut" }}
+          transition={{ duration: 0.55, delay: 0.55 + order.avatar / 1000, ease: "easeOut" }}
         >
           <p className="font-display text-2xl font-bold tracking-tight text-white drop-shadow sm:text-3xl">{name}</p>
           <p className="mt-0.5 text-sm text-white/80">{line}</p>

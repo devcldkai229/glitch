@@ -4,7 +4,7 @@ import { CornerUpRight, MessagesSquare } from "lucide-react";
 import { useSession } from "next-auth/react";
 
 import { UserAvatar } from "@/components/common/user-avatar";
-import { DecoratedAvatar, MessagePlate } from "@/components/cosmetics/decorations";
+import { DecoratedAvatar, NameplateBanner, useNameplate } from "@/components/cosmetics/decorations";
 import { StatusBadge } from "@/components/community/status-badge";
 import { MessageAttachments } from "@/components/community/workspace/message-attachments";
 import { MemberProfilePopover } from "@/components/community/workspace/member-profile-popover";
@@ -57,6 +57,9 @@ export function MessageGroup({
   const meId = session?.userId;
   const mentionsMe = Boolean(meId && message.mentions?.includes(meId));
   const head = showHeader || announcement || Boolean(message.replyTo);
+  // A nameplate frames the group's avatar + name as a banner; the body stays plain below.
+  const equipped = useNameplate(deleted ? null : message.authorId);
+  const plate = head && !deleted ? equipped : undefined;
   const mentionContext: MentionContext = {
     nameOf: (id) => memberById(bundle, id)?.displayName,
     meId,
@@ -98,8 +101,46 @@ export function MessageGroup({
         />
       ) : null}
 
+      {plate ? (
+        <NameplateBanner plate={plate} className="col-span-2 mb-1">
+          <MemberProfilePopover member={author} online={online}>
+            <DecoratedAvatar userId={message.authorId} size={40}>
+              <UserAvatar
+                name={authorName}
+                dicebearSeed={author?.avatarSeed}
+                size="md"
+                status={online === undefined ? undefined : online ? "online" : "offline"}
+              />
+            </DecoratedAvatar>
+          </MemberProfilePopover>
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 leading-5">
+            <MemberProfilePopover member={author} online={online}>
+              <span
+                className={cn(
+                  "cursor-pointer text-lg font-bold text-white underline-offset-2 drop-shadow-sm hover:underline",
+                  announcement && "font-display text-base",
+                )}
+              >
+                {authorName}
+              </span>
+            </MemberProfilePopover>
+            {author?.roleLabel ? (
+              <span className="rounded bg-black/25 px-1 text-[10px] font-semibold tracking-wide text-white/90 uppercase">
+                {author.roleLabel}
+              </span>
+            ) : null}
+            <time className="text-[11px] tabular-nums text-white/70" dateTime={message.createdAt} title={fullTime}>
+              {time}
+            </time>
+            {message.pinned ? <StatusBadge tone="accent">{t("workspace.pinned")}</StatusBadge> : null}
+            {message.sendState === "PENDING" ? <StatusBadge>{t("workspace.pending")}</StatusBadge> : null}
+            {message.sendState === "FAILED" ? <StatusBadge tone="danger">{t("workspace.failed")}</StatusBadge> : null}
+          </div>
+        </NameplateBanner>
+      ) : null}
+
       <div>
-        {head ? (
+        {head && !plate ? (
           <MemberProfilePopover member={author} online={online}>
             <DecoratedAvatar userId={message.authorId} size={40} className="mt-0.5">
               <UserAvatar
@@ -110,7 +151,7 @@ export function MessageGroup({
               />
             </DecoratedAvatar>
           </MemberProfilePopover>
-        ) : (
+        ) : head ? null : (
           <time
             className="block pt-[3px] text-right text-[10px] leading-5 tabular-nums text-glitch-muted opacity-0 group-hover:opacity-100 max-sm:hidden"
             dateTime={message.createdAt}
@@ -122,8 +163,7 @@ export function MessageGroup({
       </div>
 
       <div className="min-w-0">
-        <MessagePlate userId={deleted ? null : message.authorId} className={head ? "-ml-1" : "-ml-1 mt-0.5"}>
-        {head ? (
+        {head && !plate ? (
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 leading-5">
             <MemberProfilePopover member={author} online={online}>
               <span
@@ -173,7 +213,6 @@ export function MessageGroup({
             />
           </>
         )}
-        </MessagePlate>
 
         {deleted ? null : (
           <>

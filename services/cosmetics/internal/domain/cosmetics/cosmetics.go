@@ -80,9 +80,16 @@ type RenderSpec struct {
 	// intro. Only LEGENDARY community-entrance items may carry them.
 	Shake     string `json:"shake,omitempty"`
 	Cinematic bool   `json:"cinematic,omitempty"`
+	// Reveal orders an entrance: "effect_first" plays the effect, then the
+	// avatar and name arrive; "avatar_first" shows them, then the effect
+	// plays; "" / "together" starts both at once.
+	Reveal string `json:"reveal,omitempty"`
 	// Scene (GL-ADR-037): extra layers composed on the same surface.
 	Scene []SceneLayer `json:"scene,omitempty"`
 }
+
+// Reveals an entrance may request.
+var Reveals = map[string]bool{"together": true, "effect_first": true, "avatar_first": true}
 
 // Shakes a premium entrance may request (viewers can turn shaking off).
 var Shakes = map[string]bool{"soft": true, "strong": true}
@@ -117,7 +124,7 @@ func (s RenderSpec) Validate() error {
 	if s.Asset == "" && len(s.Scene) == 0 {
 		return fmt.Errorf("%w: nothing to draw", ErrInvalidSpec)
 	}
-	if s.Asset != "" && !assetKey.MatchString(s.Asset) {
+	if s.Asset != "" && !assetKey.MatchString(s.Asset) && !IsSVGAKey(s.Asset) {
 		return fmt.Errorf("%w: asset %q", ErrInvalidSpec, s.Asset)
 	}
 	if len(s.Scene) > MaxSceneLayers {
@@ -141,6 +148,9 @@ func (s RenderSpec) Validate() error {
 	}
 	if s.Opacity < 0 || s.Opacity > 1 {
 		return fmt.Errorf("%w: opacity", ErrInvalidSpec)
+	}
+	if s.Reveal != "" && !Reveals[s.Reveal] {
+		return fmt.Errorf("%w: reveal %q", ErrInvalidSpec, s.Reveal)
 	}
 	if s.Shake != "" && !Shakes[s.Shake] {
 		return fmt.Errorf("%w: shake %q", ErrInvalidSpec, s.Shake)

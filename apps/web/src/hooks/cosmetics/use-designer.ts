@@ -307,3 +307,51 @@ export function useGiftEffectStatus() {
     bffFetch<DesignerGiftEffect>(`${GW}/gift-effects/${encodeURIComponent(slug)}/${action}`, { method: "POST", body: { expected_version } }),
   );
 }
+
+// ---- SVGA animations (Live gift effects) ----
+
+export type Animation = {
+  id: string;
+  key: string;
+  name: string;
+  format: "SVGA";
+  bytes: number;
+  width: number;
+  height: number;
+  fps: number;
+  frames: number;
+  duration_ms: number;
+  has_audio: boolean;
+  license: string;
+  attribution: string;
+  created_at: string;
+  created?: boolean;
+};
+
+const animationsKey = ["designer", "animations"] as const;
+
+export function useAnimations(enabled = true) {
+  return useQuery({
+    queryKey: animationsKey,
+    enabled,
+    queryFn: ({ signal }) => bffFetch<{ items: Animation[] }>(`${GW}/animations`, { signal }),
+    staleTime: 30_000,
+  });
+}
+
+/** Upload one .svga (<= 16 MB) through the binary route; Cosmetics checks the file. */
+export function useUploadAnimation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { file: File; name: string; license: string; attribution: string }) => {
+      const form = new FormData();
+      form.set("meta", JSON.stringify({ name: v.name, license: v.license, attribution: v.attribution }));
+      form.set("svga", v.file, v.file.name);
+      const res = await fetch("/api/cosmetics/designer/animations", { method: "POST", body: form, credentials: "same-origin" });
+      const body = (await res.json().catch(() => ({}))) as Animation & { error?: string; message?: string };
+      if (!res.ok) throw new BffError(res.status, body.error ?? "upload_failed", body.message ?? "Upload failed");
+      return body;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: animationsKey }),
+  });
+}

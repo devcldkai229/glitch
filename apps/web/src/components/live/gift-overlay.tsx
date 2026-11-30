@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Eye, EyeOff, Gift as GiftIcon } from "lucide-react";
 
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
+import { isSvgaKey, SvgaMovie } from "@/components/cosmetics/svga-movie";
 import type { WatchOverlay } from "@/components/live/live-watch";
 import { useCosmeticPrefs } from "@/hooks/cosmetics/use-cosmetics";
 import { useGiftEffects, useGifts } from "@/hooks/live/use-flares";
@@ -13,7 +14,7 @@ import { bffFetch } from "@/lib/bff/client";
 import type { ProfileRef } from "@/lib/community/mappers";
 import { pixelScale, placement } from "@/lib/cosmetics/sprite-math";
 import type { Bilingual } from "@/lib/cosmetics/types";
-import { isGiftFrame, refKey, TIER_TARGET, type GiftEffect, type GiftFrame } from "@/lib/live/flares";
+import { isGiftFrame, refKey, TIER_HEIGHT, TIER_TARGET, type GiftEffect, type GiftFrame, type GiftTier } from "@/lib/live/flares";
 import { cn } from "@/lib/utils";
 
 // Viewer preference: hide gift effects (banners stay). Per device.
@@ -64,12 +65,48 @@ function useExpired(ms: number) {
   return gone;
 }
 
+/**
+ * An SVGA gift (e.g. a full-height entry) where its designer placed it,
+ * sized as a share of the player height for its tier, played once.
+ */
+export function SvgaGift({
+  asset,
+  tier,
+  offset,
+  replay = 0,
+  onDone,
+}: {
+  asset: string;
+  tier: GiftTier;
+  offset?: [number, number];
+  replay?: number;
+  onDone?: () => void;
+}) {
+  const pos = placement(undefined, offset);
+  return (
+    <span
+      className="pointer-events-none absolute flex -translate-x-1/2 -translate-y-1/2 justify-center"
+      style={{ left: `${pos.left}%`, top: `${pos.top}%`, height: `${TIER_HEIGHT[tier] ?? 60}%`, aspectRatio: "auto" }}
+      data-testid="gift-effect"
+      data-left={pos.left}
+      data-top={pos.top}
+      data-format="svga"
+    >
+      <SvgaMovie key={replay} asset={asset} mode="once" className="h-full w-auto max-w-none" onDone={onDone} />
+    </span>
+  );
+}
+
 /** One gift's effect where its designer placed it on the player (anchor + offset), played once. */
 function GiftSprite({ frame, effect }: { frame: GiftFrame; effect?: GiftEffect }) {
   const [played, setPlayed] = useState(false);
-  const gone = useExpired(BURST_MS);
-  const sheet = useSheet(effect?.render.asset);
-  if (gone || played || !effect || !sheet) return null;
+  const svga = isSvgaKey(effect?.render.asset);
+  // A movie runs its own length (an SVGA entry may last several seconds); a safety net still clears it.
+  const gone = useExpired(svga ? 20_000 : BURST_MS);
+  const sheet = useSheet(svga ? undefined : effect?.render.asset);
+  if (gone || played || !effect) return null;
+  if (svga) return <SvgaGift asset={effect.render.asset} tier={frame.tier} offset={effect.render.offset} onDone={() => setPlayed(true)} />;
+  if (!sheet) return null;
   const pos = placement(effect.render.anchor, effect.render.offset);
   return (
     <span
