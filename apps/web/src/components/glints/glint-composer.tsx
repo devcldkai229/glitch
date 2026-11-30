@@ -442,19 +442,35 @@ export function ComposerButton({
   label,
   size = "sm",
   variant,
+  iconOnly = false,
 }: {
   preset: ComposerPreset;
   label?: string;
   size?: "sm" | "default";
   variant?: "default" | "outline" | "ghost";
+  /** A small round "+" (the label becomes its accessible name and tooltip). */
+  iconOnly?: boolean;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button size={size} variant={variant} onClick={() => setOpen(true)}>
-        <Plus aria-hidden /> {label ?? t("glints.create")}
-      </Button>
+      {iconOnly ? (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label={label ?? t("glints.create")}
+          title={label ?? t("glints.create")}
+          className="grid size-8 place-items-center rounded-full text-glitch-muted outline-none ring-1 ring-glitch-border/70 transition hover:bg-glitch-surface-2 hover:text-glitch-text focus-visible:ring-2 focus-visible:ring-glitch-accent"
+          data-testid="composer-plus"
+        >
+          <Plus className="size-4" aria-hidden />
+        </button>
+      ) : (
+        <Button size={size} variant={variant} onClick={() => setOpen(true)}>
+          <Plus aria-hidden /> {label ?? t("glints.create")}
+        </Button>
+      )}
       {open ? <GlintComposer open={open} onOpenChange={setOpen} preset={preset} /> : null}
     </>
   );

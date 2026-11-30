@@ -14,8 +14,6 @@ import {
   MessageCircle,
   Radio,
   Sparkles,
-  Volume2,
-  VolumeX,
 } from "lucide-react";
 
 import {
@@ -31,7 +29,7 @@ import { ComposerButton } from "@/components/glints/glint-composer";
 import { RelayButton } from "@/components/glints/glint-extras";
 import { LiveFlow } from "@/components/glints/live-flow";
 import { EmptyState, ErrorState } from "@/components/common/states";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   useGlintList,
@@ -154,71 +152,46 @@ export function GlintFlow() {
   }, [index, items, go, react, commentsOpen, wide, tab]);
 
   return (
-    <div className="flex h-[calc(100svh-4rem)] min-h-0 flex-col lg:h-svh lg:flex-row">
-      {/* Narrow screens: a bar on top. Wide screens: a column on the left, so the video keeps the full height. */}
-      <header className="flex items-center justify-between gap-3 border-b border-glitch-border/70 px-4 py-3 lg:w-48 lg:shrink-0 lg:flex-col lg:items-stretch lg:justify-start lg:gap-4 lg:border-r lg:border-b-0 lg:py-5">
-        <div className="min-w-0">
-          <h1 className="font-display text-lg font-semibold text-glitch-text">
-            {t("glints.flow.title")}
-          </h1>
+    <div className="flex h-[calc(100svh-4rem)] min-h-0 flex-col lg:h-svh">
+      {/* A quiet centred bar: faded words, the current one bold; "+" and go-live sit at the edge. */}
+      <header className="relative flex h-12 shrink-0 items-center justify-center px-14">
+        <h1 className="sr-only">{t("glints.flow.title")}</h1>
+        <div role="radiogroup" aria-label={t("glints.flow.order")} className="flex items-center gap-5 sm:gap-7" data-testid="flow-tabs">
+          {TABS.map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={tab === m}
+              onClick={() => {
+                setTab(m);
+                setIndex(0);
+                scroller.current?.scrollTo({ top: 0 });
+              }}
+              className={cn(
+                "relative inline-flex items-center gap-1.5 py-2 text-[15px] tracking-tight outline-none transition-colors focus-visible:rounded-md focus-visible:ring-2 focus-visible:ring-glitch-accent",
+                tab === m
+                  ? "font-semibold text-glitch-text after:absolute after:inset-x-1/4 after:-bottom-0.5 after:h-0.5 after:rounded-full after:bg-glitch-text"
+                  : "font-medium text-glitch-muted/60 hover:text-glitch-muted",
+              )}
+            >
+              {m === "live" ? <span className={cn("live-dot size-1.5 rounded-full", tab === m ? "bg-glitch-danger" : "bg-glitch-danger/60")} aria-hidden /> : null}
+              {t(`glints.flow.mode.${m}`)}
+            </button>
+          ))}
         </div>
-        <div className="flex items-center gap-2 lg:flex-col lg:items-stretch">
-          <div
-            role="radiogroup"
-            aria-label={t("glints.flow.order")}
-            className="flex rounded-lg border border-glitch-border p-0.5 lg:flex-col lg:gap-0.5"
-          >
-            {TABS.map((m) => (
-              <button
-                key={m}
-                type="button"
-                role="radio"
-                aria-checked={tab === m}
-                onClick={() => {
-                  setTab(m);
-                  setIndex(0);
-                  scroller.current?.scrollTo({ top: 0 });
-                }}
-                className={cn(
-                  "rounded-md px-2.5 py-1 text-xs outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent",
-                  "inline-flex items-center gap-1 lg:gap-2 lg:px-3 lg:py-2 lg:text-sm",
-                  tab === m
-                    ? "bg-glitch-accent/15 text-glitch-text"
-                    : "text-glitch-muted hover:text-glitch-text",
-                )}
-              >
-                {m === "live" ? (
-                  <Radio className="size-3 text-glitch-danger" aria-hidden />
-                ) : null}
-                {t(`glints.flow.mode.${m}`)}
-              </button>
-            ))}
-          </div>
+        <div className="absolute right-3 flex items-center gap-1">
           {tab === "live" ? (
             <Link
               href="/app/live/studio"
-              className={cn(
-                buttonVariants({ size: "sm", variant: "outline" }),
-                "lg:justify-start",
-              )}
+              aria-label={t("live.goLive")}
+              title={t("live.goLive")}
+              className="grid size-8 place-items-center rounded-full text-glitch-muted outline-none transition hover:bg-glitch-surface-2 hover:text-glitch-text focus-visible:ring-2 focus-visible:ring-glitch-accent"
             >
-              <Radio aria-hidden /> {t("live.goLive")}
+              <Radio className="size-4" aria-hidden />
             </Link>
           ) : null}
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="icon-sm"
-              aria-pressed={!muted}
-              aria-label={
-                muted ? t("glints.flow.unmute") : t("glints.flow.mute")
-              }
-              onClick={() => setMuted((m) => !m)}
-            >
-              {muted ? <VolumeX aria-hidden /> : <Volume2 aria-hidden />}
-            </Button>
-            <ComposerButton preset={{ origin: "PERSONAL" }} />
-          </div>
+          <ComposerButton preset={{ origin: "PERSONAL" }} iconOnly />
         </div>
       </header>
 

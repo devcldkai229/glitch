@@ -9,6 +9,7 @@ import { useBilingual } from "@/components/cosmetics/shop-view";
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
 import { isAnimationKey } from "@/components/cosmetics/svga-movie";
 import { SvgaGift } from "@/components/live/gift-overlay";
+import { BannerDesigner } from "@/components/designer/banner-designer";
 import { errorMessage } from "@/components/designer/effects-tab";
 import { AssetPicker, AssetTile, Field, Select, StatusPill, prettyKey, useDragOffset } from "@/components/designer/shared";
 import { buttonVariants } from "@/components/ui/button";
@@ -505,7 +506,15 @@ export function GiftsTab({ me }: { me: { name: string } }) {
             ) : null}
           </Field>
           <Field label={t("designer.effect.rarity")} htmlFor="gift-rarity">
-            <Select id="gift-rarity" value={draft.rarity} onChange={(e) => set({ rarity: e.target.value as GiftEffectDraft["rarity"] })}>
+            <Select
+              id="gift-rarity"
+              value={draft.rarity}
+              onChange={(e) => {
+                const rarity = e.target.value as GiftEffectDraft["rarity"];
+                // Only a LEGENDARY gift is announced with a banner.
+                set({ rarity, render: rarity === "LEGENDARY" ? draft.render : { ...draft.render, banner: undefined } });
+              }}
+            >
               {RARITIES.map((r) => (
                 <option key={r} value={r}>
                   {t(`cosmetics.rarity.${r}`)}
@@ -514,6 +523,22 @@ export function GiftsTab({ me }: { me: { name: string } }) {
             </Select>
           </Field>
         </div>
+        {draft.rarity === "LEGENDARY" ? (
+          <section className="space-y-2 rounded-2xl bg-glitch-surface p-4 ring-1 ring-glitch-border lg:col-span-2" aria-label={t("designer.banner.title")}>
+            <h3 className="font-display text-base font-semibold text-glitch-text">{t("designer.banner.title")}</h3>
+            <BannerDesigner
+              value={draft.render.banner}
+              onChange={(banner) => set({ render: { ...draft.render, banner } })}
+              animations={animations.data?.items ?? []}
+              sample={
+                <>
+                  <span className="legendary-name">{me.name}</span> <span className="text-white/90">{t("live.legendary.sent")}</span>{" "}
+                  <span className="legendary-gift">{name(draft.name) || t("designer.gifts.untitled")}</span>
+                </>
+              }
+            />
+          </section>
+        ) : null}
       </section>
       <AssetPicker open={picker} onOpenChange={setPicker} value={draft.render.asset} onPick={(key) => set({ render: { ...draft.render, asset: key } })} />
     </div>

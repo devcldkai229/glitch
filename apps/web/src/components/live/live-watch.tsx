@@ -10,6 +10,7 @@ import { UserAvatar } from "@/components/common/user-avatar";
 import { LegendaryBanner } from "@/components/live/legendary-banner";
 import { LiveChat, type LaneFrame } from "@/components/live/live-chat";
 import { LivePlayer } from "@/components/live/live-player";
+import { FollowPill, SuggestedLives } from "@/components/live/live-side";
 import { buttonVariants } from "@/components/ui/button";
 import { useBroadcast, useShareBroadcast } from "@/hooks/live/use-live";
 import { useFormat, useT } from "@/i18n/provider";
@@ -58,7 +59,19 @@ function ShareButton({ b, className }: { b: B; className?: string }) {
  * The gift tray opens from the gift button on the player; full screen keeps
  * the realtime chat on the right.
  */
-export function LiveWatch({ id, overlay: Overlay, tray }: { id: string; overlay?: WatchOverlay; tray?: (b: B) => React.ReactNode }) {
+export function LiveWatch({
+  id,
+  overlay: Overlay,
+  tray,
+  side = false,
+}: {
+  id: string;
+  overlay?: WatchOverlay;
+  /** The gift tray; `close` hides it (after a gift is sent). */
+  tray?: (b: B, close: () => void) => React.ReactNode;
+  /** Show the "Suggested LIVE" column on wide screens (the watch page; not inside Glint Flow). */
+  side?: boolean;
+}) {
   const t = useT();
   const fmt = useFormat();
   const q = useBroadcast(id);
@@ -98,16 +111,33 @@ export function LiveWatch({ id, overlay: Overlay, tray }: { id: string; overlay?
       ref={stage}
       className={cn(
         "grid justify-center gap-4 lg:grid-cols-[auto_22rem]",
+        side && !full && "xl:grid-cols-[15rem_auto_22rem]",
         full && "h-dvh w-screen grid-cols-[minmax(0,1fr)_minmax(16rem,22rem)] justify-normal gap-0 bg-black lg:grid-cols-[minmax(0,1fr)_22rem]",
       )}
       data-testid="live-stage"
       data-fullscreen={full ? "true" : "false"}
     >
+      {side && !full ? <SuggestedLives current={b.id} className="hidden xl:block" /> : null}
       <div className={cn("min-w-0 space-y-3", full && "relative flex min-h-0 items-center justify-center space-y-0")}>
         {isLive ? (
           <div className={cn("relative overflow-hidden", full ? "mx-auto aspect-[9/16] h-full max-w-full" : cn(LIVE_STAGE, "rounded-2xl"))} data-testid="live-frame">
             <LivePlayer broadcastId={b.id} />
             {Overlay ? <Overlay broadcastId={b.id} frames={frames} giftsEnabled={b.gifts_enabled} /> : null}
+            {/* The host, as on a phone live: avatar, name and a quick Follow. */}
+            <div className="absolute top-3 left-3 z-20 flex max-w-[70%] items-center gap-2 rounded-full bg-black/45 py-1 pr-1.5 pl-1 backdrop-blur-sm" data-testid="live-host-chip">
+              <UserAvatar name={host?.displayName ?? "?"} dicebearSeed={host?.avatarSeed ?? null} size="sm" />
+              <span className="min-w-0">
+                {host ? (
+                  <Link href={`/app/u/${host.handle}`} className="block truncate text-sm font-semibold text-white hover:underline">
+                    {host.displayName}
+                  </Link>
+                ) : null}
+                {b.share_count > 0 ? (
+                  <span className="block truncate text-[10px] text-white/70">{t("live.share.count", { count: b.share_count, n: fmt.number(b.share_count) })}</span>
+                ) : null}
+              </span>
+              {b.role !== "HOST" ? <FollowPill userId={b.host_user_id} /> : null}
+            </div>
             <LegendaryBanner frames={frames} current={b.id} />
             <div className="absolute right-3 bottom-3 z-20 flex items-center gap-2">
               <ShareButton b={b} className={CONTROL} />
@@ -137,16 +167,16 @@ export function LiveWatch({ id, overlay: Overlay, tray }: { id: string; overlay?
               </button>
             </div>
             {canGift && trayOpen && tray ? (
-              <div id="live-gift-panel" className="absolute right-3 bottom-14 z-30 [&_header]:pr-9 max-h-[calc(100%-5rem)] w-[min(calc(100%-1.5rem),34rem)] overflow-y-auto rounded-2xl shadow-2xl">
+              <div id="live-gift-panel" className="absolute inset-x-2 bottom-2 z-30 max-h-[calc(100%-4rem)] overflow-y-auto rounded-2xl motion-safe:animate-[legendary-in_200ms_ease-out]">
                 <button
                   type="button"
                   onClick={() => setTrayOpen(false)}
                   aria-label={t("live.flares.close")}
-                  className="absolute top-3 right-3 z-10 grid size-7 place-items-center rounded-full text-glitch-muted outline-none hover:bg-glitch-surface-2 hover:text-glitch-text focus-visible:ring-2 focus-visible:ring-glitch-accent"
+                  className="absolute top-2.5 right-2.5 z-10 grid size-7 place-items-center rounded-full text-white/70 outline-none hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-rose-300"
                 >
                   <X className="size-4" aria-hidden />
                 </button>
-                {tray(b)}
+                {tray(b, () => setTrayOpen(false))}
               </div>
             ) : null}
           </div>

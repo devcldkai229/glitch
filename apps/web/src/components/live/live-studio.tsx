@@ -51,7 +51,8 @@ function CreateForm() {
             audience,
             discoverable: audience === "PUBLIC" && discoverable,
             orientation,
-            gifts_enabled: gifts,
+            // Gifts are for vertical lives only (Broadcast Control enforces it too).
+            gifts_enabled: orientation === "PORTRAIT" && gifts,
           },
           {
             onSuccess: (b) => router.replace(`/app/live/studio?id=${b.id}`),
@@ -89,10 +90,16 @@ function CreateForm() {
           <Switch checked={discoverable} onCheckedChange={setDiscoverable} />
         </label>
       ) : null}
-      <label className="flex items-center justify-between gap-3 text-sm text-glitch-text">
-        {t("live.form.gifts")}
-        <Switch checked={gifts} onCheckedChange={setGifts} />
-      </label>
+      {orientation === "PORTRAIT" ? (
+        <label className="flex items-center justify-between gap-3 text-sm text-glitch-text">
+          {t("live.form.gifts")}
+          <Switch checked={gifts} onCheckedChange={setGifts} />
+        </label>
+      ) : (
+        <p className="text-xs text-glitch-muted" data-testid="gifts-portrait-only">
+          {t("live.form.giftsPortraitOnly")}
+        </p>
+      )}
       <Button type="submit" disabled={!title.trim() || create.isPending}>
         {create.isPending ? <Loader2 className="motion-safe:animate-spin" aria-hidden /> : <Radio aria-hidden />}
         {t("live.form.create")}
@@ -208,7 +215,7 @@ function Studio({ id }: { id: string }) {
             </Button>
           ) : null}
         </div>
-        {host && !["ENDED", "FAILED", "CANCELLED"].includes(b.state) ? (
+        {host && b.orientation === "PORTRAIT" && !["ENDED", "FAILED", "CANCELLED"].includes(b.state) ? (
           <label className="flex w-fit items-center gap-3 text-sm text-glitch-text">
             {t("live.flares.allowGifts")}
             <Switch

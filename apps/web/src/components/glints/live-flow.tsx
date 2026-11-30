@@ -69,7 +69,7 @@ export function LiveFlow() {
           >
             {i === index ? (
               <div className="w-full max-w-6xl">
-                <LiveWatch id={b.id} overlay={GiftOverlay} tray={(x) => <GiftTray broadcast={x} />} />
+                <LiveWatch id={b.id} overlay={GiftOverlay} tray={(x, close) => <GiftTray broadcast={x} onSent={close} />} />
               </div>
             ) : (
               <div className="w-full max-w-sm">

@@ -37,7 +37,12 @@ type Meta = { width: number; height: number; audio: { n: number; start_ms: numbe
  * canvas keeps the movie's aspect ratio.
  */
 export function SvgaMovie(props: Parameters<typeof SvgaCanvas>[0]) {
-  return isVideoKey(props.asset) ? <VideoMovie {...props} /> : <SvgaCanvas {...props} />;
+  if (isVideoKey(props.asset)) {
+    const { still, ...video } = props;
+    void still; // a video thumbnail is its poster (GiftThumb)
+    return <VideoMovie {...video} />;
+  }
+  return <SvgaCanvas {...props} />;
 }
 
 function SvgaCanvas({
@@ -45,6 +50,7 @@ function SvgaCanvas({
   mode = "once",
   sound = false,
   stretch = false,
+  still = false,
   className,
   onDone,
   onReady,
@@ -53,6 +59,8 @@ function SvgaCanvas({
   mode?: "once" | "loop";
   sound?: boolean;
   stretch?: boolean;
+  /** A thumbnail: one frame from the middle of the movie, no sound, no motion. */
+  still?: boolean;
   className?: string;
   onDone?: () => void;
   onReady?: (size: { width: number; height: number }) => void;
@@ -119,7 +127,10 @@ function SvgaCanvas({
         await player.mount(video);
         if (!alive) return;
         player.onEnd = () => done.current?.();
-        if (reduced) {
+        if (still) {
+          const mid = Math.max(0, Math.floor(((video as { frames?: number }).frames ?? 2) / 2));
+          player.setConfig({ startFrame: mid, endFrame: mid + 1, loop: 1 });
+        } else if (reduced) {
           player.setConfig({ startFrame: 0, endFrame: 1, loop: 1 });
           window.setTimeout(() => done.current?.(), 1500);
         } else if (!staticFile) {
@@ -141,7 +152,7 @@ function SvgaCanvas({
       player?.destroy();
       parser?.destroy();
     };
-  }, [asset, mode, reduced]);
+  }, [asset, mode, reduced, still]);
 
   if (failed) return null;
   return <canvas ref={canvas} className={cn(stretch && "size-full", className)} data-testid="svga-movie" data-sound={sound ? "on" : "off"} aria-hidden />;

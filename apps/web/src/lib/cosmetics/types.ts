@@ -59,7 +59,19 @@ export type RenderSpec = {
   box?: [number, number];
   /** Extra layers on the same surface (GL-ADR-037). */
   scene?: SceneLayer[];
+  /** LEGENDARY Live gifts: the platform-wide announcement banner (Designer Studio). */
+  banner?: GiftBanner;
 };
+
+/** [x, y, w, h]: top-left corner and size, fractions of the area (0..1). */
+export type Rect = [number, number, number, number];
+
+/**
+ * Banner of a LEGENDARY gift's announcement: `box` places it on the player,
+ * `text` places the running line inside it; `asset` is an uploaded SVGA /
+ * WebM ("" = the default artwork); `font` scales the line (0.5..2).
+ */
+export type GiftBanner = { asset?: string; box: Rect; text: Rect; font?: number };
 
 export type SlotKey =
   | "avatar.frame"
