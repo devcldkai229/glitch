@@ -94,6 +94,38 @@ type RenderSpec struct {
 	Box *[2]float64 `json:"box,omitempty"`
 	// Scene (GL-ADR-037): extra layers composed on the same surface.
 	Scene []SceneLayer `json:"scene,omitempty"`
+	// Banner (LEGENDARY Live gifts): the platform-wide announcement's
+	// artwork and layout, designed in Designer Studio.
+	Banner *Banner `json:"banner,omitempty"`
+}
+
+// Banner lays out a LEGENDARY gift's announcement on every live. Box places
+// the banner on the player and Text places the running line in the banner:
+// [x, y, w, h], top-left corner and size as fractions (0..1).
+type Banner struct {
+	// Asset is an uploaded SVGA / WebM animation ("" = the default artwork).
+	Asset string     `json:"asset,omitempty"`
+	Box   [4]float64 `json:"box"`
+	Text  [4]float64 `json:"text"`
+	// Font scales the running line (0.5..2, 0 = 1).
+	Font float64 `json:"font,omitempty"`
+}
+
+// Validate checks a banner layout.
+func (b Banner) Validate() error {
+	if b.Asset != "" && !IsAnimationKey(b.Asset) {
+		return fmt.Errorf("%w: banner asset must be an uploaded animation", ErrInvalidSpec)
+	}
+	for _, r := range [...][4]float64{b.Box, b.Text} {
+		x, y, w, h := r[0], r[1], r[2], r[3]
+		if !within(x, 0, 1) || !within(y, 0, 1) || !within(w, 0.05, 1) || !within(h, 0.03, 1) || x+w > 1.001 || y+h > 1.001 {
+			return fmt.Errorf("%w: banner box and text must sit inside their area", ErrInvalidSpec)
+		}
+	}
+	if b.Font != 0 && !within(b.Font, 0.5, 2) {
+		return fmt.Errorf("%w: banner font must be 0.5..2", ErrInvalidSpec)
+	}
+	return nil
 }
 
 // Box bounds (fractions of the player).
@@ -184,6 +216,11 @@ func (s RenderSpec) Validate() error {
 	}
 	if s.Shake != "" && !Shakes[s.Shake] {
 		return fmt.Errorf("%w: shake %q", ErrInvalidSpec, s.Shake)
+	}
+	if s.Banner != nil {
+		if err := s.Banner.Validate(); err != nil {
+			return err
+		}
 	}
 	if s.Anchor != "" && !Anchors[s.Anchor] {
 		return fmt.Errorf("%w: anchor %q", ErrInvalidSpec, s.Anchor)

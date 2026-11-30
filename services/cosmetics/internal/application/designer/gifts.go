@@ -38,10 +38,14 @@ func (s *Service) SaveGiftEffect(ctx context.Context, issuer, subject string, in
 	}
 	in.NameEN, in.NameVI = strings.TrimSpace(in.NameEN), strings.TrimSpace(in.NameVI)
 	if in.Price < MinGiftPrice || in.Price > MaxGiftPrice {
-		return ports.DesignerGiftEffect{}, fmt.Errorf("%w: price must be %d..%d Flares", ErrInvalidInput, MinGiftPrice, MaxGiftPrice)
+		return ports.DesignerGiftEffect{}, fmt.Errorf("%w: price must be %d..%d Coins", ErrInvalidInput, MinGiftPrice, MaxGiftPrice)
 	}
 	if !giftTiers[in.Tier] {
 		return ports.DesignerGiftEffect{}, fmt.Errorf("%w: unknown tier", ErrInvalidInput)
+	}
+	// Only a LEGENDARY gift is announced on every live, so only it has a banner.
+	if in.Render.Banner != nil && in.Rarity != "LEGENDARY" {
+		return ports.DesignerGiftEffect{}, fmt.Errorf("%w: a banner is for LEGENDARY gifts", ErrInvalidInput)
 	}
 	// Gift effects never shake the screen or take it over (slot "" is not an entrance).
 	for _, err := range []error{domain.ValidateNames(in.NameEN, in.NameVI), domain.ValidateRarity(in.Rarity), in.Render.Validate(),

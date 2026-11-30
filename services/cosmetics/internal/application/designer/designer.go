@@ -233,6 +233,9 @@ func (s *Service) SaveItem(ctx context.Context, issuer, subject string, in ports
 	if domain.IsAnimationKey(in.Render.Asset) {
 		return ports.DesignerItem{}, fmt.Errorf("%w: SVGA and video animations are for Live gifts", ErrInvalidInput)
 	}
+	if in.Render.Banner != nil {
+		return ports.DesignerItem{}, fmt.Errorf("%w: a banner belongs to a LEGENDARY Live gift", ErrInvalidInput)
+	}
 	if in.Slug != "" && !domain.IsDesignerSlug(in.Slug) {
 		return ports.DesignerItem{}, ErrNotFound
 	}

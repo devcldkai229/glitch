@@ -73,6 +73,11 @@ func (s *Store) SaveGiftEffect(ctx context.Context, actor uuid.UUID, in ports.Gi
 		} else if err := checkAsset(ctx, tx, in.Render); err != nil {
 			return err
 		}
+		if b := in.Render.Banner; b != nil && b.Asset != "" {
+			if err := checkAnimation(ctx, tx, b.Asset); err != nil {
+				return err
+			}
+		}
 		if slug == "" {
 			slug = mintSlug()
 			id := newID()

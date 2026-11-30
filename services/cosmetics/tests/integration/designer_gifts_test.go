@@ -41,6 +41,11 @@ func TestDesignerGiftEffects(t *testing.T) {
 		"cinematic":   {Rarity: "LEGENDARY", NameEN: "A", NameVI: "B", Render: domain.RenderSpec{Asset: in.Render.Asset, Cinematic: true}, Price: 5, Tier: "EPIC"},
 		"no asset":    {Rarity: "EPIC", NameEN: "A", NameVI: "B", Render: domain.RenderSpec{Asset: "asset/" + uuid.NewString()}, Price: 5, Tier: "SMALL"},
 		"catalog key": {Slug: "gift-phoenix", Rarity: "EPIC", NameEN: "A", NameVI: "B", Render: in.Render, Price: 5, Tier: "SMALL"},
+		// Only a LEGENDARY gift has an announcement banner; its artwork must be an existing upload.
+		"banner on EPIC": {Rarity: "EPIC", NameEN: "A", NameVI: "B", Price: 5, Tier: "EPIC", Render: domain.RenderSpec{Asset: in.Render.Asset,
+			Banner: &domain.Banner{Box: [4]float64{0, 0, 1, 0.12}, Text: [4]float64{0.1, 0.2, 0.8, 0.6}}}},
+		"banner unknown art": {Rarity: "LEGENDARY", NameEN: "A", NameVI: "B", Price: 5, Tier: "EPIC", Render: domain.RenderSpec{Asset: in.Render.Asset,
+			Banner: &domain.Banner{Asset: "svga/" + uuid.NewString(), Box: [4]float64{0, 0, 1, 0.12}, Text: [4]float64{0.1, 0.2, 0.8, 0.6}}}},
 	} {
 		if _, err := svc.SaveGiftEffect(ctx, "i", "s", bad); !errors.Is(err, designer.ErrInvalidInput) && !errors.Is(err, designer.ErrNotFound) {
 			t.Errorf("%s: %v", name, err)

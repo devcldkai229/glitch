@@ -87,3 +87,30 @@ func TestVideoTranscode(t *testing.T) {
 		t.Fatalf("an opaque video is refused: %v", err)
 	}
 }
+
+// TestGiftBanner: a LEGENDARY gift's banner sits inside the player and its
+// running line inside the banner; the artwork is an uploaded animation.
+func TestGiftBanner(t *testing.T) {
+	t.Parallel()
+	ok := domain.Banner{Box: [4]float64{0.03, 0.02, 0.94, 0.12}, Text: [4]float64{0.15, 0.3, 0.7, 0.4}, Font: 1.2}
+	if err := (domain.RenderSpec{Asset: "pvfx/fire/phoenix-burst", Banner: &ok}).Validate(); err != nil {
+		t.Fatalf("valid banner: %v", err)
+	}
+	withArt := ok
+	withArt.Asset = "svga/01a22aca-e4b5-7637-94be-4f65c488e5e0"
+	if err := withArt.Validate(); err != nil {
+		t.Fatalf("SVGA artwork: %v", err)
+	}
+	for name, b := range map[string]domain.Banner{
+		"outside right": {Box: [4]float64{0.5, 0, 0.6, 0.1}, Text: ok.Text},
+		"too small":     {Box: [4]float64{0, 0, 0.01, 0.1}, Text: ok.Text},
+		"text outside":  {Box: ok.Box, Text: [4]float64{0.5, 0.5, 0.6, 0.6}},
+		"font":          {Box: ok.Box, Text: ok.Text, Font: 3},
+		"url asset":     {Asset: "https://example.com/x.svga", Box: ok.Box, Text: ok.Text},
+		"sprite asset":  {Asset: "pvfx/fire/phoenix-burst", Box: ok.Box, Text: ok.Text},
+	} {
+		if err := b.Validate(); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+}
