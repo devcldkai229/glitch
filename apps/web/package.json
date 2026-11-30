@@ -21,6 +21,7 @@
     "cn": "^0.5.0",
     "dotted-map": "^3.1.0",
     "framer-motion": "^14.3.0",
+    "hls.js": "1.6.19",
     "ioredis": "6.0.0",
     "livekit-client": "2.15.5",
     "lucide-react": "^1.59.0",

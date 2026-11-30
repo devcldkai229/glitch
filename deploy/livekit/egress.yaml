@@ -4,7 +4,7 @@
 # come from the LIVEKIT_API_KEY / LIVEKIT_API_SECRET env (compose, from
 # deploy/docker/.env); never put a secret in this file.
 log_level: info
-ws_url: ws://livekit:7880
+ws_url: ws://127.0.0.1:7880 # same netns as the SFU (compose network_mode)
 redis:
   address: redis-live:6379
   db: 1

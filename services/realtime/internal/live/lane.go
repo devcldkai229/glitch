@@ -1,0 +1,380 @@
+// Package live is the Realtime live lane (GL-ADR-041): one WebSocket per
+// viewer of a GLITCH Live broadcast, admitted by a Broadcast Control ticket,
+// fanned out over its own Redis (redis-live, rt:live:{broadcast}). Chat is
+// rate limited (slow mode from the ticket and live updates), reactions are
+// folded into 250 ms buckets per node, viewers are counted per node with a
+// TTL (no roster). Financial frames (gift receipts) are never sampled.
+package live
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/coder/websocket"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
+)
+
+// Limits of the lane.
+const (
+	MaxChat        = 300
+	ChatEvery      = time.Second // baseline: one message per second per viewer
+	ReactBucket    = 250 * time.Millisecond
+	ViewerTTL      = 15 * time.Second
+	ViewerEvery    = 5 * time.Second
+	SendQueue      = 256
+	MaxReactKinds  = 8
+	maxFrameBytes  = 4 << 10
+	writeTimeout   = 5 * time.Second
+	allowedReacts  = "like,fire,laugh,wow,clap,heart"
+	ticketTyp      = "ticket"
+	channelPrefix  = "rt:live:"
+	viewersPrefix  = ":viewers:"
+	closeEnded     = websocket.StatusCode(4000)
+	closeBadTicket = websocket.StatusCode(4001)
+)
+
+// Ticket is a verified Broadcast Control ticket.
+type Ticket struct {
+	Broadcast uuid.UUID
+	User      uuid.UUID
+	CanChat   bool
+	Slow      int
+}
+
+type claims struct {
+	Typ       string `json:"typ"`
+	Broadcast string `json:"bid"`
+	User      string `json:"uid"`
+	CanChat   bool   `json:"chat"`
+	Slow      int    `json:"slow"`
+	jwt.RegisteredClaims
+}
+
+// Verify checks an HS256 ticket signed with the shared LIVE_GRANT_SECRET.
+func Verify(secret []byte, tok string, now time.Time) (Ticket, error) {
+	var c claims
+	if len(secret) < 32 {
+		return Ticket{}, errors.New("live: no secret")
+	}
+	_, err := jwt.ParseWithClaims(tok, &c, func(*jwt.Token) (any, error) { return secret, nil },
+		jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired(), jwt.WithTimeFunc(func() time.Time { return now }))
+	if err != nil || c.Typ != ticketTyp {
+		return Ticket{}, errors.New("live: bad ticket")
+	}
+	b, err1 := uuid.Parse(c.Broadcast)
+	u, err2 := uuid.Parse(c.User)
+	if err1 != nil || err2 != nil {
+		return Ticket{}, errors.New("live: bad ticket ids")
+	}
+	return Ticket{Broadcast: b, User: u, CanChat: c.CanChat, Slow: c.Slow}, nil
+}
+
+// Lane is one node's live lane.
+type Lane struct {
+	Redis  *redis.Client
+	Node   string
+	Secret []byte
+
+	mu    sync.Mutex
+	rooms map[uuid.UUID]*room
+}
+
+// New builds a lane.
+func New(rdb *redis.Client, node string, secret []byte) *Lane {
+	return &Lane{Redis: rdb, Node: node, Secret: secret, rooms: map[uuid.UUID]*room{}}
+}
+
+type viewer struct {
+	user     uuid.UUID
+	canChat  bool
+	slow     time.Duration
+	lastChat time.Time
+	send     chan []byte
+	done     chan struct{}
+	once     sync.Once
+}
+
+func (v *viewer) kill() { v.once.Do(func() { close(v.done) }) }
+
+// push queues a frame; a full queue means a slow consumer, which is dropped.
+func (v *viewer) push(frame []byte) {
+	select {
+	case v.send <- frame:
+	default:
+		v.kill()
+	}
+}
+
+type room struct {
+	id      uuid.UUID
+	lane    *Lane
+	mu      sync.Mutex
+	viewers map[*viewer]struct{}
+	reacts  map[string]int
+	banned  map[uuid.UUID]time.Time
+	slow    time.Duration
+	cancel  context.CancelFunc
+}
+
+func channel(id uuid.UUID) string { return channelPrefix + id.String() }
+
+// join attaches a viewer, opening the room (Redis subscription + timers) on first use.
+func (l *Lane) join(id uuid.UUID, v *viewer) *room {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.rooms[id]
+	if r == nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		r = &room{id: id, lane: l, viewers: map[*viewer]struct{}{}, reacts: map[string]int{}, banned: map[uuid.UUID]time.Time{},
+			slow: v.slow, cancel: cancel}
+		l.rooms[id] = r
+		go r.run(ctx)
+	}
+	r.mu.Lock()
+	r.viewers[v] = struct{}{}
+	r.mu.Unlock()
+	return r
+}
+
+func (l *Lane) leave(r *room, v *viewer) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r.mu.Lock()
+	delete(r.viewers, v)
+	empty := len(r.viewers) == 0
+	r.mu.Unlock()
+	if empty {
+		r.cancel()
+		delete(l.rooms, r.id)
+		_ = l.Redis.Del(context.Background(), channel(r.id)+viewersPrefix+l.Node).Err()
+	}
+}
+
+func (r *room) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.viewers)
+}
+
+// fanout delivers a frame to every local viewer; a full queue drops that
+// viewer (slow consumer), never the room.
+func (r *room) fanout(frame []byte) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for v := range r.viewers {
+		select {
+		case v.send <- frame:
+		default:
+			v.kill()
+		}
+	}
+}
+
+// run: Redis subscription → local fanout; reaction buckets; viewer counter.
+func (r *room) run(ctx context.Context) {
+	sub := r.lane.Redis.Subscribe(ctx, channel(r.id))
+	defer func() { _ = sub.Close() }()
+	msgs := sub.Channel()
+	react := time.NewTicker(ReactBucket)
+	defer react.Stop()
+	views := time.NewTicker(ViewerEvery)
+	defer views.Stop()
+	r.heartbeat(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case m, ok := <-msgs:
+			if !ok {
+				return
+			}
+			r.control([]byte(m.Payload))
+			r.fanout([]byte(m.Payload))
+		case <-react.C:
+			r.mu.Lock()
+			if len(r.reacts) == 0 {
+				r.mu.Unlock()
+				continue
+			}
+			counts := r.reacts
+			r.reacts = map[string]int{}
+			r.mu.Unlock()
+			raw, _ := json.Marshal(map[string]any{"type": "reactions", "counts": counts})
+			_ = r.lane.Redis.Publish(ctx, channel(r.id), raw).Err()
+		case <-views.C:
+			r.heartbeat(ctx)
+		}
+	}
+}
+
+// heartbeat stores this node's viewer count (TTL) and announces the total.
+func (r *room) heartbeat(ctx context.Context) {
+	key := channel(r.id) + viewersPrefix + r.lane.Node
+	_ = r.lane.Redis.Set(ctx, key, r.count(), ViewerTTL).Err()
+	total := 0
+	iter := r.lane.Redis.Scan(ctx, 0, channel(r.id)+viewersPrefix+"*", 100).Iterator()
+	for iter.Next(ctx) {
+		if s, err := r.lane.Redis.Get(ctx, iter.Val()).Result(); err == nil {
+			n, _ := strconv.Atoi(s)
+			total += n
+		}
+	}
+	raw, _ := json.Marshal(map[string]any{"type": "viewers", "n": total})
+	r.fanout(raw)
+}
+
+// control applies moderation / settings frames from Broadcast Control locally.
+func (r *room) control(raw []byte) {
+	var f struct {
+		Type    string    `json:"type"`
+		Action  string    `json:"action"`
+		UserID  uuid.UUID `json:"user_id"`
+		Until   time.Time `json:"until"`
+		Seconds int       `json:"seconds"`
+	}
+	if json.Unmarshal(raw, &f) != nil {
+		return
+	}
+	switch {
+	case f.Type == "ended":
+		r.mu.Lock()
+		for v := range r.viewers {
+			select {
+			case v.send <- raw:
+			default:
+			}
+			go func(v *viewer) { time.Sleep(200 * time.Millisecond); v.kill() }(v)
+		}
+		r.mu.Unlock()
+	case f.Type == "moderation" && f.Action == "BAN_CHAT":
+		r.mu.Lock()
+		r.banned[f.UserID] = time.Now().Add(100 * 365 * 24 * time.Hour)
+		r.mu.Unlock()
+	case f.Type == "moderation" && f.Action == "TIMEOUT_CHAT":
+		r.mu.Lock()
+		r.banned[f.UserID] = f.Until
+		r.mu.Unlock()
+	case f.Type == "moderation" && f.Action == "UNBAN_CHAT":
+		r.mu.Lock()
+		delete(r.banned, f.UserID)
+		r.mu.Unlock()
+	case f.Type == "moderation" && f.Action == "SLOW_MODE":
+		r.mu.Lock()
+		r.slow = time.Duration(f.Seconds) * time.Second
+		r.mu.Unlock()
+	}
+}
+
+func errFrame(code string) []byte {
+	raw, _ := json.Marshal(map[string]any{"type": "error", "code": code})
+	return raw
+}
+
+// handle applies one client frame.
+func (r *room) handle(ctx context.Context, v *viewer, raw []byte) {
+	var in struct {
+		Type  string `json:"type"`
+		Text  string `json:"text"`
+		Key   string `json:"key"`
+		Nonce string `json:"nonce"`
+	}
+	if json.Unmarshal(raw, &in) != nil {
+		return
+	}
+	switch in.Type {
+	case "chat":
+		text := strings.TrimSpace(in.Text)
+		if text == "" || utf8.RuneCountInString(text) > MaxChat {
+			v.push(errFrame("invalid_message"))
+			return
+		}
+		now := time.Now()
+		r.mu.Lock()
+		until, banned := r.banned[v.user]
+		slow := r.slow
+		r.mu.Unlock()
+		if !v.canChat || (banned && until.After(now)) {
+			v.push(errFrame("chat_not_allowed"))
+			return
+		}
+		every := ChatEvery
+		if slow > every {
+			every = slow
+		}
+		if now.Sub(v.lastChat) < every {
+			v.push(errFrame("rate_limited"))
+			return
+		}
+		v.lastChat = now
+		out, _ := json.Marshal(map[string]any{"type": "chat", "id": uuid.Must(uuid.NewV7()), "user_id": v.user,
+			"text": text, "nonce": in.Nonce, "at": now.UTC().Format(time.RFC3339Nano)})
+		if err := r.lane.Redis.Publish(ctx, channel(r.id), out).Err(); err != nil {
+			v.push(errFrame("unavailable"))
+		}
+	case "react":
+		if !strings.Contains(","+allowedReacts+",", ","+in.Key+",") {
+			return
+		}
+		r.mu.Lock()
+		if len(r.reacts) < MaxReactKinds || r.reacts[in.Key] > 0 {
+			r.reacts[in.Key]++
+		}
+		r.mu.Unlock()
+	}
+}
+
+// Serve runs one viewer's connection until it closes or the broadcast ends.
+func (l *Lane) Serve(ctx context.Context, conn *websocket.Conn, t Ticket) {
+	conn.SetReadLimit(maxFrameBytes)
+	v := &viewer{user: t.User, canChat: t.CanChat, slow: time.Duration(t.Slow) * time.Second,
+		send: make(chan []byte, SendQueue), done: make(chan struct{})}
+	r := l.join(t.Broadcast, v)
+	defer l.leave(r, v)
+
+	hello, _ := json.Marshal(map[string]any{"type": "hello", "can_chat": t.CanChat, "slow": t.Slow, "viewers": r.count()})
+	v.push(hello)
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		defer v.kill()
+		for {
+			typ, raw, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			if typ == websocket.MessageText {
+				r.handle(ctx, v, raw)
+			}
+		}
+	}()
+	for {
+		select {
+		case <-v.done:
+			_ = conn.Close(closeEnded, "")
+			return
+		case <-ctx.Done():
+			return
+		case frame := <-v.send:
+			wctx, wcancel := context.WithTimeout(ctx, writeTimeout)
+			err := conn.Write(wctx, websocket.MessageText, frame)
+			wcancel()
+			if err != nil {
+				log.Printf("live: write: %v", err)
+				return
+			}
+		}
+	}
+}
+
+// BadTicket is the close code for a refused ticket.
+const BadTicket = closeBadTicket

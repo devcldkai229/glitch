@@ -737,6 +737,7 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 - **Alternatives considered:** OvenMediaEngine (nặng hơn cho local, license edition cần rà); AWS MediaLive/MediaPackage (tốn tiền, không local-first); đưa khán giả vào phòng LiveKit (không scale).
 - **Consequences:** Egress tốn CPU (mỗi composite ≈ 2 core); trên Docker Desktop đi qua mạng `glitch`. Không có CDN local nên số đo chỉ cho môi trường local. Replay mặc định tắt.
 - **Validation:** integration: CHECK scope/audience, một broadcast hoạt động mỗi host, stream key unique, output unique theo generation. M5 thêm test máy trạng thái, fence và E2E host → HLS.
+- **Ghi chú triển khai (M5, 2026-11-30):** LiveKit local chỉ quảng bá ICE `127.0.0.1` (`--node-ip`), nên container Egress chạy `network_mode: service:livekit` (cùng netns, `ws_url ws://127.0.0.1:7880`) và LiveKit bật TURN nhúng (UDP 3478, relay 30000–30020). Reconciler của Media bỏ qua ghế stage (id là broadcast, không phải channel) và participant `EG_*` của Egress. Playback grant/ticket là JWT HS256 dùng chung `LIVE_GRANT_SECRET` giữa Broadcast và live lane.
 
 ## 3.23 GL-ADR-041 — Live lane của Realtime (Accepted)
 - **Status:** Accepted · **Date:** 2026-11-29.
@@ -747,6 +748,7 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - Reaction và hiệu ứng quà gộp theo bucket 250 ms (lấy mẫu hạt hiệu ứng, số đếm vẫn đúng gần đúng); sự kiện tài chính (biên lai quà) không bao giờ bị lấy mẫu hay bỏ.
   - Số người xem gần đúng: heartbeat từng node có TTL, gộp định kỳ; không có dòng Postgres cho mỗi heartbeat, không có roster người xem.
 - **Consequences:** thêm một tiến trình; scale ngang độc lập với chat. Triển khai ở M5.
+- **Ghi chú triển khai (M5, 2026-11-30):** thay vì cờ `--mode=live`, live lane là command riêng `services/realtime/cmd/live` trong cùng module (dùng chung code, binary riêng, `tools/services.ps1` chạy như worker của realtime); ticket do Broadcast Control ký, lane chỉ verify; moderation (cấm/timeout/slow mode) và `ended` đến qua Redis `redis-live` (Broadcast publish), lane không gọi ngược Broadcast trên đường nóng.
 - **Validation:** k6 WS live chat (M7), test gộp bucket và rate limit.
 
 ## 3.24 GL-ADR-042 — Commerce: Flares simulator (Accepted)

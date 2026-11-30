@@ -141,6 +141,9 @@ $keys = @{
   PUBLISHING_INTERNAL_API_KEY     = Get-Or-NewKey "PUBLISHING_INTERNAL_API_KEY" @($existing["publishing"])
   BROADCAST_INTERNAL_API_KEY      = Get-Or-NewKey "BROADCAST_INTERNAL_API_KEY" @($existing["broadcast"], $existing["commerce"])
   COMMERCE_INTERNAL_API_KEY       = Get-Or-NewKey "COMMERCE_INTERNAL_API_KEY" @($existing["commerce"])
+  # GLITCH Live (GL-ADR-040/041): signs playback grants and live-lane tickets;
+  # shared by Broadcast Control (issues) and the Realtime live lane (verifies).
+  LIVE_GRANT_SECRET               = Get-Or-NewKey "LIVE_GRANT_SECRET" @($existing["broadcast"], $existing["realtime"])
 }
 
 # Elasticsearch password: shared by Compose (deploy/docker/.env) and Search.
@@ -305,6 +308,7 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["BROADCAST_INTERNAL_API_KEY"] = $keys.BROADCAST_INTERNAL_API_KEY
       $v["MEDIA_INTERNAL_URL"] = "http://127.0.0.1:8087"; $v["MEDIA_INTERNAL_API_KEY"] = $keys.MEDIA_INTERNAL_API_KEY
       $v["LIVEKIT_API_URL"] = "http://127.0.0.1:7880"; $v["LIVEKIT_API_KEY"] = "glitch-local"; $v["LIVEKIT_API_SECRET"] = $keys.LIVEKIT_API_SECRET
+      $v["LIVE_GRANT_SECRET"] = $keys.LIVE_GRANT_SECRET; $v["REDIS_LIVE_URL"] = "redis://127.0.0.1:6380/0"
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
     }
     "commerce" {
@@ -317,6 +321,8 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
     }
     "realtime" {
       $v["WS_PUBLIC_URL"] = "ws://127.0.0.1:8084/ws"; $v["WS_ALLOWED_ORIGINS"] = "localhost:3000"
+      # Live lane (GL-ADR-041, cmd/live on :8095): verifies Broadcast's tickets, own Redis.
+      $v["LIVE_GRANT_SECRET"] = $keys.LIVE_GRANT_SECRET; $v["REDIS_LIVE_URL"] = "redis://127.0.0.1:6380/0"; $v["LIVE_PORT"] = "8095"
       foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP")) { $v.Remove($k) }
     }
   }

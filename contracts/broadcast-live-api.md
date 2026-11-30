@@ -1,0 +1,76 @@
+# Broadcast Control + Live lane API (GL-ADR-040 / 041)
+
+Services: `services/broadcast` (:8093, schema `broadcast`) and the Realtime live lane `services/realtime/cmd/live`
+(:8095, Redis `redis-live` db 0). Browser access to Broadcast Control only through the BFF gateway
+`/api/gw/broadcast/v1/*`; web reads through the BFF aggregate `/api/bff/live/<path>` (GET only, adds host profiles and
+community names). `/internal/*` is never routed from the edge.
+
+Status: **IMPLEMENTED (M5, 2026-11-30)**.
+
+## State machine
+
+```
+DRAFT ──start──▶ STARTING ──manifest playable──▶ LIVE ◀──▶ RECONNECTING
+  │                 │ timeout 90 s / egress error        │         │ grace expired
+  └─end─▶ CANCELLED └──────────▶ FAILED (failure_code)   └──end──▶ ENDING ──▶ ENDED
+```
+
+- One active broadcast per host (partial unique). `generation` increases on every encoder start; a stale generation
+  can neither publish nor flip state (fence).
+- `start` requires the host to be seated on the stage (Media `BROADCAST_STAGE`, ≤ 8 seats) and `If-Match: <version>`.
+- Broadcast Control only moves STARTING → LIVE after `GET {origin}/live/{key}/index.m3u8` through the edge returns a
+  playable manifest; stage health alone never counts. The watcher ticks every 2 s.
+- `end` / terminal states stop the Egress, close the stage (Media) and publish an `ended` frame on the live lane.
+
+## Read rule
+
+| Origin | Audience | Who may watch |
+|---|---|---|
+| PERSONAL | PUBLIC / FOLLOWERS | anyone / accepted followers (Identity) |
+| COMMUNITY | PUBLIC / MEMBERS | anyone when the community is PUBLIC / active members (Community) |
+| CHANNEL | CHANNEL | VIEW_CHANNEL on that channel now |
+
+Draft, failed and cancelled broadcasts are visible only to the host. Invisible → **404**; authority error → **503**.
+
+## Public routes (verified Cognito access token)
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/v1/broadcasts` | `{origin_type, community_id?, channel_id?, title, audience, discoverable, orientation LANDSCAPE\|PORTRAIT, gifts_enabled?}` → 201 DRAFT. COMMUNITY/CHANNEL need `START_LIVE` (bit 23) |
+| GET | `/v1/broadcasts/live?limit=` | LIVE/RECONNECTING the viewer may watch; discoverable only |
+| GET | `/v1/communities/{id}/broadcasts/live` | same, scoped to a community |
+| GET | `/v1/me/broadcasts` | the host's own, any state |
+| GET | `/v1/broadcasts/{id}` | `{…, state, version, viewers, role HOST\|COHOST\|VIEWER, failure_code?}` |
+| POST | `/v1/broadcasts/{id}/stage` | `{display_name}` → `{token, url, identity}` (LiveKit, publish grants). Host and accepted cohosts only; others 404 |
+| POST | `/v1/broadcasts/{id}/start` | `If-Match` required (428 without); 409 `stage_empty` / `conflict` / `host_busy` |
+| POST | `/v1/broadcasts/{id}/end` | host; idempotent |
+| POST | `/v1/broadcasts/{id}/playback` | → `{url, grant, expires_at}`; grant is a short-lived HS256 JWT (`typ=play`, broadcast + viewer + exp) appended as `?grant=` |
+| POST | `/v1/broadcasts/{id}/ticket` | → `{ticket, expires_at, can_chat, ws_url}` (`typ=ticket`) for the live lane |
+| POST | `/v1/broadcasts/{id}/cohosts` | `{user_id}` host invites (stage cap 8) |
+| POST | `/v1/broadcasts/{id}/cohost-invitation` | `{accept}` invitee answers |
+| POST | `/v1/broadcasts/{id}/moderation` | `{action BAN_CHAT\|UNBAN_CHAT\|TIMEOUT_CHAT\|SLOW_MODE\|DISABLE_GIFTS\|ENABLE_GIFTS, user_id?, seconds?, duration_seconds?}` → 204; audited, published to the lane |
+
+Errors: `400 invalid_input`, `403 forbidden|inactive`, `404 not_found`, `409 host_busy|stage_empty|conflict`,
+`428 precondition_required`, `503 unavailable`.
+
+## Internal routes
+
+| Method | Path | Caller | Notes |
+|---|---|---|---|
+| POST | `/internal/v1/origin/auth` | MediaMTX `authHTTPAddress` | publish: path = stream key of a STARTING/LIVE broadcast and password = publish secret of the current generation (SHA-256 at rest). read: `grant` query must verify for that path. Anything else → 401 (fail closed) |
+| GET | `/internal/v1/broadcasts/{id}/gift-policy?sender_id=` | Commerce (internal key) | `{live, gifts_enabled, may_watch, generation, host_user_id}` |
+| POST | Media `/internal/v1/stage/{id}/join` · `GET /internal/v1/stage/{id}` · `POST /internal/v1/stage/{id}/close` | Broadcast → Media | stage seats, room + seat count, close every seat |
+
+## Live lane WebSocket (`ws_url`, `?ticket=`)
+
+Client → server: `{"type":"chat","text":"…","client_id":"…"}` (≤ 500 chars, 1 msg/s per user plus slow mode),
+`{"type":"react","emoji":"…"}`.
+
+Server → client: `hello {can_chat, slow, viewers}`, `chat {id, user_id, text, at}`, `reactions {counts}` (250 ms
+buckets), `viewers {n}` (per-node heartbeat, 15 s TTL, approximate), `error {code: rate_limited|slow_mode|banned|…}`,
+`ended` (then the socket closes). Gift frames (M6) are never sampled.
+
+## Video path (local)
+
+Host browser → LiveKit stage room → Egress RoomComposite (`network_mode: service:livekit`, embedded TURN 3478) →
+RTMP `mediamtx:1935/live/{key}` → LL-HLS → Traefik `hls.localhost/live/{key}/index.m3u8?grant=`.

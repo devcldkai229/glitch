@@ -168,6 +168,16 @@ func (c *Client) Participant(room, identity, name string, canSpeak bool, ttl tim
 		SetVideoGrant(grant).SetValidFor(ttl).ToJWT()
 }
 
+// Stage mints a Live stage token (GL-ADR-040): the host or a cohost may
+// publish microphone, camera and screen share; data stays off.
+func (c *Client) Stage(room, identity, name string, ttl time.Duration) (string, error) {
+	f, t := false, true
+	grant := &auth.VideoGrant{RoomJoin: true, Room: room, CanSubscribe: &t, CanPublish: &t, CanPublishData: &f,
+		CanUpdateOwnMetadata: &f, CanPublishSources: []string{"microphone", "camera", "screen_share", "screen_share_audio"}}
+	return auth.NewAccessToken(c.key, c.secret).SetIdentity(identity).SetName(name).
+		SetVideoGrant(grant).SetValidFor(ttl).ToJWT()
+}
+
 // Verify checks a participant token (signature with our secret, expiry) and
 // returns its identity and room.
 func (c *Client) Verify(token string) (string, string, error) {

@@ -352,3 +352,9 @@
     animation: none !important;
   }
 }
+
+/* GLITCH Live: reactions float up from the chat (reduced motion: no animation, see motion-safe). */
+@keyframes live-float {
+  from { transform: translateY(0) scale(1); opacity: 1; }
+  to { transform: translateY(-150px) scale(1.4); opacity: 0; }
+}

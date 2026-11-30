@@ -179,6 +179,9 @@ type tokens struct{}
 func (tokens) Participant(room, identity, _ string, _ bool, _ time.Duration) (string, error) {
 	return room + "|" + identity, nil
 }
+func (tokens) Stage(room, identity, _ string, _ time.Duration) (string, error) {
+	return room + "|" + identity, nil
+}
 func (tokens) Verify(tok string) (string, string, error) {
 	for i := len(tok) - 1; i >= 0; i-- {
 		if tok[i] == '|' {

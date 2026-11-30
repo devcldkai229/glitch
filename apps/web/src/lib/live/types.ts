@@ -1,0 +1,57 @@
+/** Broadcast Control wire types (GL-ADR-040), as /api/bff/live and /api/gw/broadcast return them. */
+
+import type { ProfileRef } from "@/lib/community/mappers";
+
+export type LiveState = "DRAFT" | "STARTING" | "LIVE" | "RECONNECTING" | "ENDING" | "ENDED" | "FAILED" | "CANCELLED";
+export type LiveOrigin = "PERSONAL" | "COMMUNITY" | "CHANNEL";
+export type LiveAudience = "PUBLIC" | "FOLLOWERS" | "FRIENDS" | "MEMBERS" | "CHANNEL";
+
+export type Broadcast = {
+  id: string;
+  host_user_id: string;
+  origin_type: LiveOrigin;
+  community_id: string | null;
+  channel_id: string | null;
+  title: string;
+  orientation: "LANDSCAPE" | "PORTRAIT";
+  audience: LiveAudience;
+  discoverable: boolean;
+  gifts_enabled: boolean;
+  chat_mode: string;
+  slow_mode_seconds: number;
+  state: LiveState;
+  generation: number;
+  started_at: string | null;
+  live_at: string | null;
+  ended_at: string | null;
+  end_reason: string | null;
+  peak_viewers: number;
+  created_at: string;
+  version: number;
+  role: "HOST" | "COHOST" | "INVITED" | "";
+  viewers: number;
+  roles?: { user_id: string; role: string; state: string }[];
+  failure_code?: string | null;
+};
+
+export type LiveRefs = {
+  profiles: Record<string, ProfileRef>;
+  communities: Record<string, { name: string; slug: string }>;
+};
+
+export type BroadcastList = LiveRefs & { items: Broadcast[] };
+export type BroadcastDetail = LiveRefs & { broadcast: Broadcast };
+
+export type StageSeat = { token: string; url: string; identity: string };
+export type PlaybackGrant = { url: string; grant: string; expires_at: string };
+export type LiveTicket = { ticket: string; expires_at: string; can_chat: boolean; ws_url: string };
+
+export function audiencesForLive(origin: LiveOrigin): LiveAudience[] {
+  if (origin === "COMMUNITY") return ["MEMBERS", "PUBLIC"];
+  if (origin === "CHANNEL") return ["CHANNEL"];
+  return ["PUBLIC", "FOLLOWERS", "FRIENDS"];
+}
+
+export const watchable = (s: LiveState) => s === "LIVE" || s === "RECONNECTING";
+export const LIVE_REACTIONS = ["heart", "fire", "clap", "laugh", "wow"] as const;
+export const LIVE_REACTION_EMOJI: Record<(typeof LIVE_REACTIONS)[number], string> = { heart: "❤️", fire: "🔥", clap: "👏", laugh: "😂", wow: "😮" };

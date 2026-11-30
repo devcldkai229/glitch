@@ -13,6 +13,7 @@ import { DegradedNote, Section, SectionHeader, SectionSkeleton, Shelf } from "@/
 import { PulseViz } from "@/components/discovery/pulse";
 import { ErrorState } from "@/components/common/states";
 import { GlintShelf } from "@/components/glints/glint-shelf";
+import { LiveShelf } from "@/components/live/live-now";
 import { InviteCodeForm } from "@/components/community/invite-code-form";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -214,6 +215,7 @@ export function DiscoverHub() {
               </Section>
             ) : null}
 
+            <LiveShelf id="disc-live-now" />
             <GlintShelf id="disc-glints" />
 
             {d.pulse ? (

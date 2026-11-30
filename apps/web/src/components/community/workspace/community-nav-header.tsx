@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { ChevronDown, Home, Info, Layers, Newspaper, Settings2, UserPlus, Users } from "lucide-react";
+import { ChevronDown, Home, Info, Layers, Newspaper, Radio, Settings2, UserPlus, Users } from "lucide-react";
 
 import { LifecycleBadges } from "@/components/community/admin/lifecycle-badges";
 import { ChannelSwitcher } from "@/components/community/workspace/channel-switcher";
@@ -95,6 +95,12 @@ export function CommunityNavHeader({ community }: { community: CommunityWorld })
               <Newspaper />
               {t("glints.tabs.news")}
             </DropdownMenuItem>
+            {can("START_LIVE") ? (
+              <DropdownMenuItem onClick={() => router.push(`/app/live/studio?community=${community.id}`)}>
+                <Radio />
+                {t("live.goLive")}
+              </DropdownMenuItem>
+            ) : null}
             <DropdownMenuItem onClick={() => router.push(`${base}/members`)}>
               <Users />
               {t("workspace.navMembers")}

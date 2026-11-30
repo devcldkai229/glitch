@@ -11,6 +11,7 @@ import { CommunityTile, FeatureCard } from "@/components/discovery/community-car
 import { DegradedNote, Section, SectionHeader, SectionSkeleton, Shelf } from "@/components/discovery/primitives";
 import { ErrorState } from "@/components/common/states";
 import { GlintShelf } from "@/components/glints/glint-shelf";
+import { LiveShelf } from "@/components/live/live-now";
 import { buttonVariants } from "@/components/ui/button";
 import { useShell } from "@/hooks/bff/use-shell";
 import { useMotionBudget } from "@/hooks/use-motion-budget";
@@ -155,6 +156,7 @@ export function HomeView() {
               </Section>
             ) : null}
 
+            <LiveShelf id="home-live-now" />
             <GlintShelf id="home-glints" />
 
             {d.continue || d.people ? (

@@ -17,6 +17,16 @@ rtc:
   use_external_ip: false
   # node_ip comes from --node-ip (LIVEKIT_NODE_IP): 127.0.0.1 for one machine,
   # the host LAN IP to test from another device.
+# Embedded TURN (UDP, no TLS) for the Live composite (GL-ADR-040): LiveKit
+# Egress's headless Chrome hides its host candidates behind mDNS and never
+# pairs with the SFU's 127.0.0.1 candidate, so it relays through this TURN
+# at 127.0.0.1:3478 inside the SFU's network namespace (Egress shares it).
+# Not published on the host; browsers on the host still connect directly.
+turn:
+  enabled: true
+  udp_port: 3478
+  relay_range_start: 30000
+  relay_range_end: 30020
 room:
   auto_create: true
   empty_timeout: 300

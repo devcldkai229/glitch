@@ -56,6 +56,10 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("GET /internal/rtc/admit", admit(d))
 	mux.HandleFunc("POST /internal/livekit/webhook", webhook(d))
 	mux.Handle("GET /internal/v1/voice/users/{id}", RequireInternalKey(d.InternalKey)(http.HandlerFunc(voiceOfUser(d))))
+	// Live stage (GL-ADR-040): Broadcast Control seats the host / cohosts and closes the stage.
+	mux.Handle("POST /internal/v1/stage/{id}/join", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageJoin(d))))
+	mux.Handle("GET /internal/v1/stage/{id}", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageRoom(d))))
+	mux.Handle("POST /internal/v1/stage/{id}/close", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageClose(d))))
 	return mux
 }
 
@@ -469,5 +473,67 @@ func voiceOfUser(d Deps) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"connected": true, "channel_id": p.ChannelID.String(), "state": p.State})
+	}
+}
+
+// POST /internal/v1/stage/{id}/join {user_id, display_name, idempotency_key}
+// → {token, url, room, identity}. Broadcast Control decided the role.
+func stageJoin(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "id must be a UUID")
+			return
+		}
+		var body struct {
+			UserID         uuid.UUID `json:"user_id"`
+			DisplayName    string    `json:"display_name"`
+			IdempotencyKey uuid.UUID `json:"idempotency_key"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+			return
+		}
+		res, err := d.Voice.JoinStage(r.Context(), body.UserID, id, body.IdempotencyKey, body.DisplayName)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{"token": res.Token, "url": res.URL, "room": res.Session.RoomName,
+			"identity": res.Participant.Identity})
+	}
+}
+
+// GET /internal/v1/stage/{id} → {room, seated}: the open stage room, if any.
+func stageRoom(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "id must be a UUID")
+			return
+		}
+		room, n, err := d.Voice.StageRoom(r.Context(), id)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"room": room, "seated": n})
+	}
+}
+
+// POST /internal/v1/stage/{id}/close → 204: every seat ends, the room is dropped.
+func stageClose(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "id must be a UUID")
+			return
+		}
+		if err := d.Voice.CloseStage(r.Context(), id); err != nil {
+			writeAppError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}
 }

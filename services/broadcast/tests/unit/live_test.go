@@ -1,0 +1,542 @@
+package unit_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+
+	app "github.com/devcldkai229/glitch/services/broadcast/internal/application/live"
+	"github.com/devcldkai229/glitch/services/broadcast/internal/domain/live"
+	"github.com/devcldkai229/glitch/services/broadcast/internal/ports"
+)
+
+// ---- fakes -----------------------------------------------------------------
+
+type memStore struct {
+	ports.Store
+	mu     sync.Mutex
+	b      map[uuid.UUID]live.Broadcast
+	roles  map[uuid.UUID][]ports.Role
+	egress map[string]string
+	bans   map[[2]uuid.UUID]bool
+	events []string
+}
+
+func newStore() *memStore {
+	return &memStore{b: map[uuid.UUID]live.Broadcast{}, roles: map[uuid.UUID][]ports.Role{}, egress: map[string]string{},
+		bans: map[[2]uuid.UUID]bool{}}
+}
+func (m *memStore) Create(_ context.Context, b live.Broadcast) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.b[b.ID] = b
+	m.roles[b.ID] = []ports.Role{{UserID: b.HostID, Role: "HOST", State: "ACTIVE"}}
+	return nil
+}
+func (m *memStore) Get(_ context.Context, id uuid.UUID) (live.Broadcast, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.b[id]
+	if !ok {
+		return b, ports.ErrNotFound
+	}
+	return b, nil
+}
+func (m *memStore) GetByStreamKey(_ context.Context, key string) (live.Broadcast, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, b := range m.b {
+		if b.StreamKey == key {
+			return b, nil
+		}
+	}
+	return live.Broadcast{}, ports.ErrNotFound
+}
+func (m *memStore) StartGeneration(_ context.Context, id uuid.UUID, version int64, key string, hash []byte, room string, now time.Time) (live.Broadcast, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b := m.b[id]
+	if b.Version != version || b.State != live.StateDraft {
+		return b, ports.ErrConflict
+	}
+	for _, o := range m.b {
+		if o.HostID == b.HostID && live.Active(o.State) {
+			return b, ports.ErrHostBusy
+		}
+	}
+	b.State, b.Generation, b.StreamKey, b.PublishSecretHash, b.StageRoom, b.StartedAt = live.StateStarting, b.Generation+1, key, hash, &room, &now
+	b.Version++
+	m.b[id] = b
+	return b, nil
+}
+func (m *memStore) SetEgress(_ context.Context, id uuid.UUID, gen int, eid, _ string, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.egress[fmt.Sprint(id, gen)] = eid
+	return nil
+}
+func (m *memStore) EgressOf(_ context.Context, id uuid.UUID, gen int) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.egress[fmt.Sprint(id, gen)], nil
+}
+func (m *memStore) MarkLive(_ context.Context, id uuid.UUID, gen int, now time.Time) (live.Broadcast, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b := m.b[id]
+	if b.Generation != gen || (b.State != live.StateStarting && b.State != live.StateReconnecting) {
+		return b, false, nil
+	}
+	b.State, b.LiveAt = live.StateLive, &now
+	m.b[id] = b
+	m.events = append(m.events, "started")
+	return b, true, nil
+}
+func (m *memStore) Finish(_ context.Context, id uuid.UUID, to, reason string, now time.Time) (live.Broadcast, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b := m.b[id]
+	if live.Terminal(b.State) {
+		return b, false, nil
+	}
+	b.State, b.EndReason, b.EndedAt = to, &reason, &now
+	m.b[id] = b
+	m.events = append(m.events, "ended:"+reason)
+	return b, true, nil
+}
+func (m *memStore) Running(context.Context, int) ([]live.Broadcast, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []live.Broadcast
+	for _, b := range m.b {
+		if b.State == live.StateStarting || live.Watchable(b.State) {
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}
+func (m *memStore) Roles(_ context.Context, id uuid.UUID) ([]ports.Role, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]ports.Role(nil), m.roles[id]...), nil
+}
+func (m *memStore) SetRole(_ context.Context, id, user uuid.UUID, role, state string, by uuid.UUID, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, r := range m.roles[id] {
+		if r.UserID == user && r.Role == role {
+			m.roles[id][i].State = state
+			return nil
+		}
+	}
+	m.roles[id] = append(m.roles[id], ports.Role{UserID: user, Role: role, State: state, GrantedBy: by})
+	return nil
+}
+func (m *memStore) ChatBanned(_ context.Context, id, user uuid.UUID, _ time.Time) (bool, error) {
+	return m.bans[[2]uuid.UUID{id, user}], nil
+}
+func (m *memStore) BumpPeak(context.Context, uuid.UUID, int) error { return nil }
+
+type users struct {
+	ids       map[string]uuid.UUID
+	blocked   map[[2]uuid.UUID]bool
+	following map[[2]uuid.UUID]bool
+}
+
+func (u *users) Resolve(_ context.Context, _, sub string) (uuid.UUID, error) {
+	if id, ok := u.ids[sub]; ok {
+		return id, nil
+	}
+	return uuid.Nil, ports.ErrInactive
+}
+func (u *users) Blocked(_ context.Context, a uuid.UUID, us []uuid.UUID) (map[uuid.UUID]bool, error) {
+	out := map[uuid.UUID]bool{}
+	for _, x := range us {
+		out[x] = u.blocked[[2]uuid.UUID{a, x}] || u.blocked[[2]uuid.UUID{x, a}]
+	}
+	return out, nil
+}
+func (u *users) Following(_ context.Context, v uuid.UUID, as []uuid.UUID) (map[uuid.UUID]bool, error) {
+	out := map[uuid.UUID]bool{}
+	for _, a := range as {
+		out[a] = u.following[[2]uuid.UUID{v, a}]
+	}
+	return out, nil
+}
+func (u *users) Friends(context.Context, uuid.UUID, uuid.UUID) (bool, error) { return false, nil }
+
+type communities struct {
+	start   map[uuid.UUID]bool // user may START_LIVE (any channel / community)
+	channel map[uuid.UUID]uuid.UUID
+}
+
+func (c *communities) Channels(_ context.Context, user uuid.UUID, chs []uuid.UUID, need []string) (map[uuid.UUID]ports.ChannelDecision, error) {
+	out := map[uuid.UUID]ports.ChannelDecision{}
+	for _, ch := range chs {
+		ok := true
+		for _, n := range need {
+			if n == "START_LIVE" && !c.start[user] {
+				ok = false
+			}
+		}
+		out[ch] = ports.ChannelDecision{Allowed: ok, CommunityID: c.channel[ch]}
+	}
+	return out, nil
+}
+func (c *communities) Community(_ context.Context, user, _ uuid.UUID, need []string) (bool, error) {
+	if len(need) == 0 {
+		return c.start[user], nil
+	}
+	return c.start[user], nil
+}
+func (c *communities) Public(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
+	out := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
+}
+
+type stage struct {
+	mu     sync.Mutex
+	seated map[uuid.UUID]int
+	closed []uuid.UUID
+}
+
+func (s *stage) Join(_ context.Context, b, _ uuid.UUID, _ string, _ uuid.UUID) (ports.StageSeat, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seated[b]++
+	return ports.StageSeat{Token: "t", URL: "ws://rtc", Room: "room-" + b.String()}, nil
+}
+func (s *stage) Room(_ context.Context, b uuid.UUID) (string, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seated[b] == 0 {
+		return "", 0, nil
+	}
+	return "room-" + b.String(), s.seated[b], nil
+}
+func (s *stage) Close(_ context.Context, b uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = append(s.closed, b)
+	s.seated[b] = 0
+	return nil
+}
+
+type egress struct {
+	mu      sync.Mutex
+	started []string
+	stopped []string
+	ended   bool
+	fail    bool
+}
+
+func (e *egress) StartComposite(_ context.Context, room, url, _ string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.fail {
+		return "", ports.ErrUnavailable
+	}
+	e.started = append(e.started, url)
+	return "EG_1", nil
+}
+func (e *egress) Stop(_ context.Context, id string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.stopped = append(e.stopped, id)
+	return nil
+}
+func (e *egress) Status(context.Context, string) (ports.EgressStatus, error) {
+	return ports.EgressStatus{Active: !e.ended, Ended: e.ended}, nil
+}
+
+type origin struct{ playable bool }
+
+func (o *origin) Playable(context.Context, string, string) (bool, error) { return o.playable, nil }
+
+type world struct {
+	svc                         *app.Service
+	store                       *memStore
+	users                       *users
+	comm                        *communities
+	stage                       *stage
+	egress                      *egress
+	origin                      *origin
+	host, viewer, cid, ch, room uuid.UUID
+	clock                       time.Time
+}
+
+var secret = []byte("0123456789abcdef0123456789abcdef!")
+
+func newWorld() *world {
+	id := func() uuid.UUID { return uuid.Must(uuid.NewV7()) }
+	w := &world{store: newStore(), host: id(), viewer: id(), cid: id(), ch: id(), clock: time.Now().UTC()}
+	w.users = &users{ids: map[string]uuid.UUID{"host": w.host, "viewer": w.viewer}, blocked: map[[2]uuid.UUID]bool{}, following: map[[2]uuid.UUID]bool{}}
+	w.comm = &communities{start: map[uuid.UUID]bool{w.host: true}, channel: map[uuid.UUID]uuid.UUID{w.ch: w.cid}}
+	w.stage = &stage{seated: map[uuid.UUID]int{}}
+	w.egress = &egress{}
+	w.origin = &origin{}
+	w.svc = &app.Service{Store: w.store, Users: w.users, Communities: w.comm, Stage: w.stage, Egress: w.egress, Origin: w.origin,
+		GrantSecret: secret, RTMPBase: "rtmp://mediamtx:1935", HLSBase: "http://hls.localhost", Now: func() time.Time { return w.clock }}
+	return w
+}
+
+func as(sub string) app.Principal { return app.Principal{Issuer: "i", Subject: sub} }
+
+func (w *world) personal(t *testing.T, audience string) app.View {
+	t.Helper()
+	v, err := w.svc.Create(context.Background(), app.CreateInput{Principal: as("host"), Origin: live.OriginPersonal, Title: "Demo", Audience: audience})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// ---- tests -----------------------------------------------------------------
+
+func TestLifecycleRules(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		from, to string
+		ok       bool
+	}{
+		{live.StateDraft, live.StateStarting, true}, {live.StateDraft, live.StateLive, false},
+		{live.StateStarting, live.StateLive, true}, {live.StateLive, live.StateReconnecting, true},
+		{live.StateReconnecting, live.StateLive, true}, {live.StateLive, live.StateEnding, true},
+		{live.StateEnded, live.StateLive, false}, {live.StateFailed, live.StateStarting, false},
+	}
+	for _, c := range cases {
+		if live.CanTransition(c.from, c.to) != c.ok {
+			t.Fatalf("%s → %s", c.from, c.to)
+		}
+	}
+	secret, hash := live.NewPublishSecret()
+	if !live.SecretMatches(secret, hash) || live.SecretMatches(secret+"x", hash) || live.SecretMatches("", hash) {
+		t.Fatal("publish secret check")
+	}
+	if k := live.NewStreamKey(); len(k) < 16 || strings.ContainsAny(k, "/+=") {
+		t.Fatalf("stream key %q must fit the origin path regex", k)
+	}
+}
+
+func TestCreateNeedsStartLive(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	ctx := context.Background()
+	if _, err := w.svc.Create(ctx, app.CreateInput{Principal: as("viewer"), Origin: live.OriginChannel, ChannelID: &w.ch, Title: "x",
+		Audience: live.AudienceChannel}); !errors.Is(err, app.ErrForbidden) {
+		t.Fatalf("no START_LIVE: %v", err)
+	}
+	v, err := w.svc.Create(ctx, app.CreateInput{Principal: as("host"), Origin: live.OriginChannel, ChannelID: &w.ch, Title: "x",
+		Audience: live.AudienceChannel})
+	if err != nil || *v.Broadcast.CommunityID != w.cid {
+		t.Fatalf("server resolves the channel's community: %v", err)
+	}
+	other := uuid.Must(uuid.NewV7())
+	if _, err := w.svc.Create(ctx, app.CreateInput{Principal: as("host"), Origin: live.OriginChannel, ChannelID: &w.ch, CommunityID: &other,
+		Title: "x", Audience: live.AudienceChannel}); !errors.Is(err, app.ErrInvalid) {
+		t.Fatalf("client ancestry must match: %v", err)
+	}
+	if _, err := w.svc.Create(ctx, app.CreateInput{Principal: as("host"), Origin: live.OriginPersonal, Title: "x", Audience: live.AudienceMembers}); !errors.Is(err, app.ErrInvalid) {
+		t.Fatalf("personal broadcast cannot be MEMBERS: %v", err)
+	}
+	if _, err := w.svc.Create(ctx, app.CreateInput{Principal: as("host"), Origin: live.OriginPersonal, Title: " ", Audience: live.AudiencePublic}); !errors.Is(err, app.ErrInvalid) {
+		t.Fatalf("empty title: %v", err)
+	}
+}
+
+func TestStartWatchEnd(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	ctx := context.Background()
+	v := w.personal(t, live.AudienceFollowers)
+	id := v.Broadcast.ID
+
+	// Nobody but the host sees a draft; Start needs the host on the stage.
+	if _, err := w.svc.Get(ctx, as("viewer"), id); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("draft hidden: %v", err)
+	}
+	if _, err := w.svc.Start(ctx, as("host"), id, v.Broadcast.Version); !errors.Is(err, app.ErrNotReady) {
+		t.Fatalf("empty stage: %v", err)
+	}
+	if _, err := w.svc.JoinStage(ctx, as("viewer"), id, "v"); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("a viewer cannot take a stage seat: %v", err)
+	}
+	if _, err := w.svc.JoinStage(ctx, as("host"), id, "h"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.Start(ctx, as("viewer"), id, v.Broadcast.Version); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("only the host starts: %v", err)
+	}
+	started, err := w.svc.Start(ctx, as("host"), id, v.Broadcast.Version)
+	if err != nil || started.Broadcast.State != live.StateStarting || started.Broadcast.Generation != 1 {
+		t.Fatalf("start: %v %+v", err, started.Broadcast.State)
+	}
+	if !strings.HasPrefix(w.egress.started[0], "rtmp://mediamtx:1935/live/"+started.Broadcast.StreamKey+"?user=enc1&pass=") {
+		t.Fatalf("egress pushes to the generation's path: %s", w.egress.started[0])
+	}
+	// Not LIVE until the manifest is playable.
+	w.svc.Tick(ctx)
+	if b, _ := w.store.Get(ctx, id); b.State != live.StateStarting {
+		t.Fatal("stays STARTING while the origin has nothing")
+	}
+	if _, err := w.svc.Playback(ctx, as("host"), id); !errors.Is(err, app.ErrConflict) {
+		t.Fatalf("no playback before LIVE: %v", err)
+	}
+	w.origin.playable = true
+	w.svc.Tick(ctx)
+	if b, _ := w.store.Get(ctx, id); b.State != live.StateLive {
+		t.Fatal("LIVE once playable")
+	}
+	// FOLLOWERS: a stranger may not watch; a follower may; a block wins.
+	if _, err := w.svc.Playback(ctx, as("viewer"), id); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("stranger: %v", err)
+	}
+	w.users.following[[2]uuid.UUID{w.viewer, w.host}] = true
+	pb, err := w.svc.Playback(ctx, as("viewer"), id)
+	if err != nil || !strings.HasSuffix(pb.URL, "/index.m3u8") || pb.Grant == "" {
+		t.Fatalf("follower playback: %v", err)
+	}
+	w.users.blocked[[2]uuid.UUID{w.host, w.viewer}] = true
+	if _, err := w.svc.LiveTicket(ctx, as("viewer"), id); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("blocked viewer: %v", err)
+	}
+	delete(w.users.blocked, [2]uuid.UUID{w.host, w.viewer})
+
+	// The encoder dies → ENDED, composite stopped, stage closed.
+	w.egress.ended = true
+	w.svc.Tick(ctx)
+	b, _ := w.store.Get(ctx, id)
+	if b.State != live.StateEnded || *b.EndReason != "ENCODER_STOPPED" || len(w.egress.stopped) != 1 || len(w.stage.closed) != 1 {
+		t.Fatalf("encoder stop: %s %v %v", b.State, w.egress.stopped, w.stage.closed)
+	}
+	if _, err := w.svc.End(ctx, as("host"), id); err != nil {
+		t.Fatalf("ending an ended broadcast is a no-op: %v", err)
+	}
+	if got := strings.Join(w.store.events, ","); got != "started,ended:ENCODER_STOPPED" {
+		t.Fatalf("events once each: %s", got)
+	}
+}
+
+func TestStartTimeoutFails(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	ctx := context.Background()
+	v := w.personal(t, live.AudiencePublic)
+	_, _ = w.svc.JoinStage(ctx, as("host"), v.Broadcast.ID, "h")
+	if _, err := w.svc.Start(ctx, as("host"), v.Broadcast.ID, v.Broadcast.Version); err != nil {
+		t.Fatal(err)
+	}
+	w.clock = w.clock.Add(live.StartTimeout + time.Second)
+	w.svc.Tick(ctx)
+	if b, _ := w.store.Get(ctx, v.Broadcast.ID); b.State != live.StateFailed || *b.EndReason != "NO_PLAYABLE_MANIFEST" {
+		t.Fatalf("timeout: %s", b.State)
+	}
+	// Egress down at start → FAILED at once, not stuck in STARTING.
+	w2 := newWorld()
+	w2.egress.fail = true
+	v2 := w2.personal(t, live.AudiencePublic)
+	_, _ = w2.svc.JoinStage(ctx, as("host"), v2.Broadcast.ID, "h")
+	if _, err := w2.svc.Start(ctx, as("host"), v2.Broadcast.ID, v2.Broadcast.Version); !errors.Is(err, app.ErrUnavailable) {
+		t.Fatalf("egress down: %v", err)
+	}
+	if b, _ := w2.store.Get(ctx, v2.Broadcast.ID); b.State != live.StateFailed {
+		t.Fatalf("egress down → FAILED: %s", b.State)
+	}
+}
+
+func TestOriginAuthorization(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	ctx := context.Background()
+	v := w.personal(t, live.AudiencePublic)
+	_, _ = w.svc.JoinStage(ctx, as("host"), v.Broadcast.ID, "h")
+	st, _ := w.svc.Start(ctx, as("host"), v.Broadcast.ID, v.Broadcast.Version)
+	key := st.Broadcast.StreamKey
+	url := w.egress.started[0]
+	pass := url[strings.Index(url, "pass=")+5:]
+	path := "live/" + key
+
+	if !w.svc.AuthorizeOrigin(ctx, app.OriginRequest{Action: "publish", Path: path, User: "enc1", Password: pass}) {
+		t.Fatal("the current encoder may publish")
+	}
+	for _, r := range []app.OriginRequest{
+		{Action: "publish", Path: path, User: "enc1", Password: pass + "x"},
+		{Action: "publish", Path: path, User: "enc0", Password: pass},
+		{Action: "publish", Path: "live/other", User: "enc1", Password: pass},
+		{Action: "read", Path: path},
+		{Action: "api", Path: path},
+	} {
+		if w.svc.AuthorizeOrigin(ctx, r) {
+			t.Fatalf("must deny %+v", r)
+		}
+	}
+	w.origin.playable = true
+	w.svc.Tick(ctx)
+	pb, err := w.svc.Playback(ctx, as("viewer"), v.Broadcast.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !w.svc.AuthorizeOrigin(ctx, app.OriginRequest{Action: "read", Path: path, Query: "grant=" + pb.Grant}) {
+		t.Fatal("a fresh grant reads")
+	}
+	// A grant for another path, a forged one, an expired one, or a ticket: denied.
+	forged, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"typ": "play", "bid": v.Broadcast.ID.String(), "gen": 1,
+		"key": key, "exp": w.clock.Add(time.Minute).Unix()}).SignedString([]byte("another-secret-another-secret-123"))
+	tk, _ := w.svc.LiveTicket(ctx, as("viewer"), v.Broadcast.ID)
+	for _, q := range []string{"grant=" + forged, "grant=" + tk.Token, "grant=garbage", ""} {
+		if w.svc.AuthorizeOrigin(ctx, app.OriginRequest{Action: "read", Path: path, Query: q}) {
+			t.Fatalf("must deny read with %q", q[:min(len(q), 20)])
+		}
+	}
+	w.clock = w.clock.Add(live.GrantTTL + time.Second)
+	if w.svc.AuthorizeOrigin(ctx, app.OriginRequest{Action: "read", Path: path, Query: "grant=" + pb.Grant}) {
+		t.Fatal("an expired grant is denied")
+	}
+	// After the end nothing is authorized on that path.
+	_, _ = w.svc.End(ctx, as("host"), v.Broadcast.ID)
+	if w.svc.AuthorizeOrigin(ctx, app.OriginRequest{Action: "publish", Path: path, User: "enc1", Password: pass}) {
+		t.Fatal("an ended broadcast takes no publish")
+	}
+}
+
+func TestCohostsAndTickets(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	ctx := context.Background()
+	v := w.personal(t, live.AudiencePublic)
+	id := v.Broadcast.ID
+	if err := w.svc.InviteCohost(ctx, as("viewer"), id, w.host); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("only the host invites: %v", err)
+	}
+	if err := w.svc.InviteCohost(ctx, as("host"), id, w.viewer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.JoinStage(ctx, as("viewer"), id, "v"); !errors.Is(err, app.ErrForbidden) {
+		t.Fatalf("invited is not yet on stage: %v", err)
+	}
+	if err := w.svc.RespondCohost(ctx, as("viewer"), id, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.JoinStage(ctx, as("viewer"), id, "v"); err != nil {
+		t.Fatalf("accepted cohost takes a seat: %v", err)
+	}
+	_, _ = w.svc.JoinStage(ctx, as("host"), id, "h")
+	_, _ = w.svc.Start(ctx, as("host"), id, v.Broadcast.Version)
+	w.origin.playable = true
+	w.svc.Tick(ctx)
+	w.store.bans[[2]uuid.UUID{id, w.viewer}] = true
+	tk, err := w.svc.LiveTicket(ctx, as("viewer"), id)
+	if err != nil || tk.CanChat {
+		t.Fatalf("a banned viewer's ticket has no chat: %v", err)
+	}
+}

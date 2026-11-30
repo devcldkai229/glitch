@@ -38,7 +38,7 @@ const participantCols = `p.id, p.session_id, s.context_id, s.provider_room_name,
 	p.provider_identity, p.state, p.can_speak, p.self_mute, p.self_deaf, p.server_mute, p.server_deaf,
 	EXISTS (SELECT 1 FROM media.media_publish_slots ps WHERE ps.participant_id = p.id AND ps.source = 'CAMERA'),
 	EXISTS (SELECT 1 FROM media.media_publish_slots ps WHERE ps.participant_id = p.id AND ps.source = 'SCREEN'),
-	COALESCE(s.active_since, s.opened_at), p.joined_at, p.created_at`
+	COALESCE(s.active_since, s.opened_at), p.joined_at, p.created_at, s.context_type`
 
 const participantFrom = ` FROM media.media_participants p JOIN media.media_sessions s ON s.id = p.session_id`
 
@@ -46,7 +46,7 @@ func scanParticipant(row pgx.Row) (ports.Participant, error) {
 	var p ports.Participant
 	err := row.Scan(&p.ID, &p.SessionID, &p.ChannelID, &p.RoomName, &p.UserID, &p.Fence, &p.Identity, &p.State,
 		&p.CanSpeak, &p.SelfMute, &p.SelfDeaf, &p.ServerMute, &p.ServerDeaf, &p.Camera, &p.Screen, &p.RoomActiveSince,
-		&p.JoinedAt, &p.CreatedAt)
+		&p.JoinedAt, &p.CreatedAt, &p.ContextType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.Participant{}, ports.ErrNotFound
 	}
@@ -123,6 +123,14 @@ func endParticipant(ctx context.Context, tx pgx.Tx, id uuid.UUID, state, reason 
 // session → seat check under the session lock → insert the participant.
 func (st *Store) Join(ctx context.Context, in ports.JoinInput) (ports.JoinResult, error) {
 	var out ports.JoinResult
+	ctxType := in.ContextType
+	if ctxType == "" {
+		ctxType = voice.ContextCommunityVoice
+	}
+	var community *uuid.UUID
+	if in.CommunityID != uuid.Nil {
+		community = &in.CommunityID
+	}
 	err := st.tx(ctx, func(tx pgx.Tx) error {
 		// Idempotent replay (double click, retried request).
 		prev, err := scanParticipant(tx.QueryRow(ctx, `SELECT `+participantCols+participantFrom+`
@@ -154,11 +162,11 @@ func (st *Store) Join(ctx context.Context, in ports.JoinInput) (ports.JoinResult
 		}
 
 		sess, err := scanSession(tx.QueryRow(ctx, `SELECT `+sessionCols+` FROM media.media_sessions
-			WHERE context_type = $1 AND context_id = $2 AND state = 'OPEN' FOR UPDATE`, voice.ContextCommunityVoice, in.ChannelID))
+			WHERE context_type = $1 AND context_id = $2 AND state = 'OPEN' FOR UPDATE`, ctxType, in.ChannelID))
 		if errors.Is(err, ports.ErrNotFound) {
 			var gen int
 			if err := tx.QueryRow(ctx, `SELECT COALESCE(max(generation), 0) + 1 FROM media.media_sessions
-				WHERE context_type = $1 AND context_id = $2`, voice.ContextCommunityVoice, in.ChannelID).Scan(&gen); err != nil {
+				WHERE context_type = $1 AND context_id = $2`, ctxType, in.ChannelID).Scan(&gen); err != nil {
 				return err
 			}
 			sess, err = scanSession(tx.QueryRow(ctx, `
@@ -169,14 +177,14 @@ func (st *Store) Join(ctx context.Context, in ports.JoinInput) (ports.JoinResult
 				-- next generation): both mean "it exists now", so re-read it locked.
 				ON CONFLICT DO NOTHING
 				RETURNING `+sessionCols,
-				uuid.Must(uuid.NewV7()), voice.ContextCommunityVoice, in.ChannelID, in.CommunityID, gen,
+				uuid.Must(uuid.NewV7()), ctxType, in.ChannelID, community, gen,
 				voice.RoomName(in.ChannelID, gen), in.UserLimit, in.Now))
 			if err == nil {
 				out.NewSession = true
 			} else if errors.Is(err, ports.ErrNotFound) {
 				// A concurrent join opened it first: take its lock.
 				sess, err = scanSession(tx.QueryRow(ctx, `SELECT `+sessionCols+` FROM media.media_sessions
-					WHERE context_type = $1 AND context_id = $2 AND state = 'OPEN' FOR UPDATE`, voice.ContextCommunityVoice, in.ChannelID))
+					WHERE context_type = $1 AND context_id = $2 AND state = 'OPEN' FOR UPDATE`, ctxType, in.ChannelID))
 			}
 		}
 		if err != nil {
@@ -402,6 +410,26 @@ func (st *Store) OpenSession(ctx context.Context, channelID uuid.UUID) (*ports.S
 
 // Rosters lists active participants of the open rooms of these channels
 // (uq_media_sessions_open + idx_media_participants_session_active).
+// StageParticipants lists the active seats of a broadcast's open stage.
+func (st *Store) StageParticipants(ctx context.Context, broadcastID uuid.UUID) ([]ports.Participant, error) {
+	rows, err := st.Pool.Query(ctx, `SELECT `+participantCols+participantFrom+`
+		WHERE s.context_type = $1 AND s.context_id = $2 AND s.state = 'OPEN'
+		  AND p.state IN ('CONNECTING', 'CONNECTED') ORDER BY p.created_at`, voice.ContextBroadcastStage, broadcastID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ports.Participant
+	for rows.Next() {
+		p, err := scanParticipant(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 func (st *Store) Rosters(ctx context.Context, channelIDs []uuid.UUID) (map[uuid.UUID][]ports.Participant, error) {
 	out := make(map[uuid.UUID][]ports.Participant, len(channelIDs))
 	if len(channelIDs) == 0 {
@@ -660,7 +688,7 @@ func (st *Store) OldSlots(ctx context.Context, olderThan time.Time, limit int) (
 		p := &r.Participant
 		if err := rows.Scan(&p.ID, &p.SessionID, &p.ChannelID, &p.RoomName, &p.UserID, &p.Fence, &p.Identity, &p.State,
 			&p.CanSpeak, &p.SelfMute, &p.SelfDeaf, &p.ServerMute, &p.ServerDeaf, &p.Camera, &p.Screen, &p.RoomActiveSince,
-			&p.JoinedAt, &p.CreatedAt, &r.Source, &r.CreatedAt); err != nil {
+			&p.JoinedAt, &p.CreatedAt, &p.ContextType, &r.Source, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

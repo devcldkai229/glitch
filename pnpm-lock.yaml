@@ -47,6 +47,9 @@ importers:
       framer-motion:
         specifier: ^14.3.0
         version: 14.4.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      hls.js:
+        specifier: 1.6.19
+        version: 1.6.19
       ioredis:
         specifier: 6.0.0
         version: 6.0.0
@@ -2137,6 +2140,9 @@ packages:
 
   hermes-parser@0.25.1:
     resolution: {integrity: sha512-6pEjquH3rqaI6cYAXYPcz9MS4rY6R4ngRgrgfDshRptUZIc3lw0MCIJIGDj9++mfySOuPTHB4nrSW99BCvOPIA==}
+
+  hls.js@1.6.19:
+    resolution: {integrity: sha512-A//aZeaAgM5rgUCbTURD4gkfyw5Uag2/4Jky7CfDOukL/DN+P5DjbgK2BYteyP3/KnCkPfkGVkbLxQG2T0AbUQ==}
 
   hono@4.13.13:
     resolution: {integrity: sha512-CQ46U0ZkAGmbT/4UxdzzGJpacP2IeKgY4a5/tOI9AABbpOMfK739wfDXmv1usCk+3RkKj1hQy4/fjhiwa2xlrA==}
@@ -5799,6 +5805,8 @@ snapshots:
   hermes-parser@0.25.1:
     dependencies:
       hermes-estree: 0.25.1
+
+  hls.js@1.6.19: {}
 
   hono@4.13.13: {}
 

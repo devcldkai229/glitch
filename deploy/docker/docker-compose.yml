@@ -315,11 +315,16 @@ services:
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?run pnpm services:env first}
     volumes:
       - ../livekit/egress.yaml:/etc/egress.yaml:ro
+    # Shares the SFU's network namespace: LiveKit advertises 127.0.0.1 ICE
+    # candidates (--node-ip) for the host browser, which a separate container
+    # could never reach (Egress aborted with "Start signal not received").
+    # Through LiveKit's netns it still reaches redis-live and mediamtx on `glitch`.
+    network_mode: "service:livekit"
     depends_on:
       redis-live:
         condition: service_healthy
-    networks:
-      - glitch
+      livekit:
+        condition: service_started
 
   # LiveKit SFU (GL-ADR-032): carries voice media. Browsers reach signaling only
   # through Traefik (rtc.localhost, ForwardAuth → Media Control). 7880 is

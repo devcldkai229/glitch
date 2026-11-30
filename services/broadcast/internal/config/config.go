@@ -38,6 +38,16 @@ type Config struct {
 	MediaInternalKey     string
 	BroadcastBaseURL     string
 	BroadcastInternalKey string
+
+	// Live video path (GL-ADR-040).
+	LiveKitURL, LiveKitKey, LiveKitSecret string
+	// GrantSecret signs playback grants and live-lane tickets (LIVE_GRANT_SECRET, ≥ 32 bytes).
+	GrantSecret  string
+	RTMPBase     string // rtmp://mediamtx:1935 (Egress pushes inside the Docker network)
+	HLSBase      string // http://hls.localhost (what players load)
+	EdgeURL      string // http://127.0.0.1 (Traefik; the ready probe goes through it)
+	RedisLiveURL string // redis://127.0.0.1:6380/0 (live lane bus)
+	LiveWSURL    string // ws://127.0.0.1:8095/live/ws (what viewers dial)
 }
 
 func env(k string) string { return strings.TrimSpace(os.Getenv(k)) }
@@ -52,6 +62,25 @@ func Load() (Config, error) {
 		CommunityBaseURL: env("COMMUNITY_INTERNAL_URL"), CommunityInternalKey: env("COMMUNITY_INTERNAL_API_KEY"),
 		MediaBaseURL: env("MEDIA_INTERNAL_URL"), MediaInternalKey: env("MEDIA_INTERNAL_API_KEY"),
 		BroadcastBaseURL: env("BROADCAST_INTERNAL_URL"), BroadcastInternalKey: env("BROADCAST_INTERNAL_API_KEY"),
+		LiveKitURL: env("LIVEKIT_API_URL"), LiveKitKey: env("LIVEKIT_API_KEY"), LiveKitSecret: env("LIVEKIT_API_SECRET"),
+		GrantSecret: env("LIVE_GRANT_SECRET"), RTMPBase: env("LIVE_RTMP_BASE"), HLSBase: env("LIVE_HLS_BASE"),
+		EdgeURL: env("LIVE_EDGE_URL"), RedisLiveURL: env("REDIS_LIVE_URL"),
+	}
+	if c.RTMPBase == "" {
+		c.RTMPBase = "rtmp://mediamtx:1935"
+	}
+	if c.HLSBase == "" {
+		c.HLSBase = "http://hls.localhost"
+	}
+	if c.EdgeURL == "" {
+		c.EdgeURL = "http://127.0.0.1"
+	}
+	c.LiveWSURL = env("LIVE_WS_URL")
+	if c.LiveWSURL == "" {
+		c.LiveWSURL = "ws://127.0.0.1:8095/live/ws"
+	}
+	if c.RedisLiveURL == "" {
+		c.RedisLiveURL = "redis://127.0.0.1:6380/0"
 	}
 	if c.Port == "" {
 		c.Port = DefaultPort

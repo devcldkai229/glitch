@@ -3,6 +3,7 @@ package voice
 import (
 	"context"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/media/internal/domain/voice"
@@ -35,6 +36,9 @@ func (s *Service) HandleWebhook(ctx context.Context, ev WebhookEvent) error {
 	now := s.now()
 	switch ev.Event {
 	case "participant_joined":
+		if IsRecorder(ev.Identity) {
+			return nil // LiveKit Egress compositing a Live stage (GL-ADR-040), joined server-side
+		}
 		p, err := s.Store.MarkConnected(ctx, ev.Room, ev.Identity, ev.SID, now)
 		if err != nil {
 			return err
@@ -61,6 +65,9 @@ func (s *Service) HandleWebhook(ctx context.Context, ev WebhookEvent) error {
 		if err != nil || p == nil {
 			return err
 		}
+		if p.ContextType == voice.ContextBroadcastStage {
+			return nil // stage tokens carry camera / screen; there are no voice slots to enforce
+		}
 		has := (ev.TrackSource == voice.SourceCamera && p.Camera) || (ev.TrackSource == voice.SourceScreen && p.Screen)
 		if !has {
 			// Published without a slot (a stale grant): re-apply the real grants.
@@ -85,6 +92,17 @@ func (s *Service) HandleWebhook(ctx context.Context, ev WebhookEvent) error {
 		s.revokeVideo(ctx, *p)
 	}
 	return nil
+}
+
+// IsRecorder reports LiveKit Egress's own participant (identity = egress id,
+// "EG_…"). It joins with a token LiveKit mints for itself, straight on the
+// SFU, never through the RTC edge; user identities are always "u:<id>:f:<n>"
+// (voice.Identity), so the two cannot collide.
+func IsRecorder(identity string) bool {
+	if _, _, err := voice.ParseIdentity(identity); err == nil {
+		return false
+	}
+	return strings.HasPrefix(identity, "EG_")
 }
 
 // Reconciler timings (design Rev3 §5.3 / §13).
@@ -131,6 +149,9 @@ func (s *Service) Reconcile(ctx context.Context) {
 		log.Printf("media: reconcile sample: %v", err)
 	}
 	for _, p := range connected {
+		if p.ContextType == voice.ContextBroadcastStage {
+			continue // the stage's id is a broadcast, not a channel: Broadcast Control decides and closes it
+		}
 		d, err := s.Authz.Check(ctx, p.UserID, p.ChannelID, []string{PermView, PermConnect})
 		if err != nil || d.Allowed {
 			continue // Community down: keep healthy calls (fail closed applies to new joins)

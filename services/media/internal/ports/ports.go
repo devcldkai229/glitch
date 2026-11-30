@@ -94,6 +94,8 @@ type Participant struct {
 	RoomActiveSince time.Time
 	JoinedAt        *time.Time
 	CreatedAt       time.Time
+	// ContextType: COMMUNITY_VOICE or BROADCAST_STAGE (Broadcast Control owns stage roles).
+	ContextType string
 }
 
 // SlotRef is one publish slot with its participant (reconciler).
@@ -105,6 +107,9 @@ type SlotRef struct {
 
 // JoinInput is one admission request.
 type JoinInput struct {
+	// ContextType is COMMUNITY_VOICE (default) or BROADCAST_STAGE; ChannelID
+	// is then the context id (the channel, or the broadcast).
+	ContextType    string
 	UserID         uuid.UUID
 	ChannelID      uuid.UUID
 	CommunityID    uuid.UUID
@@ -141,6 +146,8 @@ type Store interface {
 	AdmissionValid(ctx context.Context, userID uuid.UUID, fence int64, room string) (bool, error)
 	OpenSession(ctx context.Context, channelID uuid.UUID) (*Session, error)
 	Rosters(ctx context.Context, channelIDs []uuid.UUID) (map[uuid.UUID][]Participant, error)
+	// StageParticipants lists the active seats of a broadcast's open stage.
+	StageParticipants(ctx context.Context, broadcastID uuid.UUID) ([]Participant, error)
 	// Reconciler.
 	StaleConnecting(ctx context.Context, olderThan time.Time, limit int) ([]Participant, error)
 	ConnectedSample(ctx context.Context, limit int) ([]Participant, error)
@@ -191,6 +198,8 @@ type Rooms interface {
 // Tokens signs participant tokens and verifies them at the RTC edge.
 type Tokens interface {
 	Participant(room, identity, name string, canSpeak bool, ttl time.Duration) (string, error)
+	// Stage mints a Live stage token: microphone, camera and screen share.
+	Stage(room, identity, name string, ttl time.Duration) (string, error)
 	// Verify checks signature and expiry and returns identity + room.
 	Verify(token string) (identity, room string, err error)
 }
