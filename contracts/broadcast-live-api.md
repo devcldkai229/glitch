@@ -49,18 +49,24 @@ Draft, failed and cancelled broadcasts are visible only to the host. Invisible �
 | POST | `/v1/broadcasts/{id}/shares` | `{channel COPY_LINK\|NATIVE}` → `{share_count}`. Invite a friend: counted per (sharer, channel) with a repeat counter (`broadcast_shares`, migration 00003); only a watchable broadcast the caller may watch (else 404 / 409) |
 | POST | `/v1/broadcasts/{id}/cohosts` | `{user_id}` host invites (stage cap 8) |
 | POST | `/v1/broadcasts/{id}/cohost-invitation` | `{accept}` invitee answers |
-| POST | `/v1/broadcasts/{id}/moderation` | `{action BAN_CHAT\|UNBAN_CHAT\|TIMEOUT_CHAT\|SLOW_MODE\|DISABLE_GIFTS\|ENABLE_GIFTS, user_id?, seconds?, duration_seconds?}` → 204; audited, published to the lane |
+| POST | `/v1/broadcasts/{id}/moderation` | `{action BAN_CHAT\|UNBAN_CHAT\|TIMEOUT_CHAT\|BAN_WATCH\|UNBAN_WATCH\|SLOW_MODE\|DISABLE_GIFTS\|ENABLE_GIFTS, user_id?, seconds?, duration_seconds?}` → 204; audited, published to the lane. `BAN_WATCH` removes a viewer at once: no new grant / ticket / WebRTC seat, HLS reads with an old grant refused (ban list cached ≤ 3 s per instance, edge auth ≤ 5 s), WebRTC connections dropped (Media kick), lane sockets closed with a `removed` frame |
 
 Errors: `400 invalid_input`, `403 forbidden|inactive`, `404 not_found`, `409 host_busy|stage_empty|conflict`,
-`428 precondition_required`, `503 unavailable`.
+`428 precondition_required`, `503 unavailable`, `503 capacity` (start: `LIVE_MAX_CONCURRENT` broadcasts already on air, `Retry-After: 60`).
+
+`playback.url` is the ABR master `…/live/{key}/master.m3u8` (source + 540p + 360p renditions); the player adds
+`?grant=` to every playlist and segment request. `ticket.ws_url` defaults to `ws://live.localhost/live/ws`
+(Traefik spreads viewers over the live-lane replicas).
 
 ## Internal routes
 
 | Method | Path | Caller | Notes |
 |---|---|---|---|
-| POST | `/internal/v1/origin/auth` | MediaMTX `authHTTPAddress` | publish: path = stream key of a STARTING/LIVE broadcast and password = publish secret of the current generation (SHA-256 at rest). read: `grant` query must verify for that path. Anything else → 401 (fail closed) |
+| POST | `/internal/v1/origin/auth` | MediaMTX `authHTTPAddress` | publish: path = stream key of a STARTING/LIVE broadcast and password = publish secret of the current generation (SHA-256 at rest); a rendition path `live/{key}/540p\|360p` only from loopback (the origin's own ffmpeg). read: `grant` query must verify for that path or its renditions; RTMP read of the source from loopback (ffmpeg). Anything else → 401 (fail closed) |
+| GET | `/internal/v1/edge/auth` | HLS edge `auth_request` (`X-Original-URI`) | 204 when the viewer's grant reads that stream, else 401 |
+| GET | `/internal/v1/edge/master` | HLS edge (`X-Original-URI` …/master.m3u8) | the multivariant master (no grant in the body; the edge caches it 2 s) |
 | GET | `/internal/v1/broadcasts/{id}/gift-policy?sender_id=` | Commerce (internal key) | `{live, gifts_enabled, may_watch, generation, host_user_id}` |
-| POST | Media `/internal/v1/stage/{id}/join` · `GET /internal/v1/stage/{id}` · `POST /internal/v1/stage/{id}/watch` · `POST /internal/v1/stage/{id}/close` | Broadcast → Media | stage seats, room + seat count, viewer token (`{user_id}` → `{url, token, room}`, 404 when no stage), close every seat |
+| POST | Media `/internal/v1/stage/{id}/join` · `GET /internal/v1/stage/{id}` · `POST /internal/v1/stage/{id}/watch` · `POST /internal/v1/stage/{id}/kick` · `POST /internal/v1/stage/{id}/close` | Broadcast → Media | stage seats, room + seat count, viewer token (`{user_id}` → `{url, token, room}`, 404 when no stage), drop a viewer's connections and refuse its open tokens, close every seat |
 
 ## Live lane WebSocket (`ws_url`, `?ticket=`)
 
@@ -69,12 +75,15 @@ Client → server: `{"type":"chat","text":"…","client_id":"…"}` (≤ 500 cha
 
 Server → client: `hello {can_chat, slow, viewers}`, `chat {id, user_id, text, at}`, `reactions {counts}` (250 ms
 buckets), `viewers {n}` (per-node heartbeat, 15 s TTL, approximate), `error {code: rate_limited|slow_mode|banned|…}`,
-`ended` (then the socket closes). Gift frames (M6) are never sampled.
+`ended` (then the socket closes), `removed` (this viewer was removed; then the socket closes). Gift frames (M6) are
+never sampled. A room with 200+ viewers on a node sends `{"type":"batch","frames":[…]}` every 100 ms instead
+of one message per frame; clients unpack it.
 
 ## Video path (local)
 
 Host browser → LiveKit stage room → Egress RoomComposite (`network_mode: service:livekit`, embedded TURN 3478) →
-RTMP `mediamtx:1935/live/{key}` → LL-HLS → Traefik `hls.localhost/live/{key}/index.m3u8?grant=`.
+RTMP `mediamtx:1935/live/{key}` (720x1280 for PORTRAIT) → origin ffmpeg renditions `live/{key}/540p|360p` →
+LL-HLS → HLS edge cache (`deploy/hls-edge`) → Traefik `hls.localhost/live/{key}/master.m3u8?grant=`.
 
 ## Events and friend notifications
 
