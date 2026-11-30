@@ -149,6 +149,8 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (View, error) {
 	if in.GiftsEnabled != nil {
 		b.GiftsEnabled = *in.GiftsEnabled
 	}
+	// Gifts are for vertical lives only.
+	b.GiftsEnabled = b.GiftsEnabled && live.GiftsAllowed(b.Orientation)
 	switch in.Origin {
 	case live.OriginPersonal:
 		if in.CommunityID != nil || in.ChannelID != nil {
@@ -941,6 +943,9 @@ func (s *Service) Moderate(ctx context.Context, in ModerateInput) error {
 		}
 		frame["seconds"] = in.Seconds
 	case "DISABLE_GIFTS", "ENABLE_GIFTS":
+		if in.Action == "ENABLE_GIFTS" && !live.GiftsAllowed(b.Orientation) {
+			return fmt.Errorf("%w: gifts are for vertical lives only", ErrInvalid)
+		}
 		if _, err := s.Store.SetGifts(ctx, in.ID, me, in.Action == "ENABLE_GIFTS", now); err != nil {
 			return fail(err)
 		}
@@ -970,7 +975,7 @@ func (s *Service) GiftPolicyFor(ctx context.Context, id, sender uuid.UUID) (Gift
 	if err != nil {
 		return GiftPolicy{}, fail(err)
 	}
-	return GiftPolicy{Live: live.Watchable(b.State), GiftsEnabled: b.GiftsEnabled, MayWatch: ok, HostID: b.HostID, Generation: b.Generation}, nil
+	return GiftPolicy{Live: live.Watchable(b.State), GiftsEnabled: b.GiftsOn(), MayWatch: ok, HostID: b.HostID, Generation: b.Generation}, nil
 }
 
 // Share channels a client may report.

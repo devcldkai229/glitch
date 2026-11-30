@@ -76,6 +76,17 @@ func (m *memStore) Get(_ context.Context, id uuid.UUID) (live.Broadcast, error) 
 	}
 	return b, nil
 }
+func (m *memStore) SetGifts(_ context.Context, id, _ uuid.UUID, on bool, _ time.Time) (live.Broadcast, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.b[id]
+	if !ok {
+		return b, ports.ErrNotFound
+	}
+	b.GiftsEnabled = on
+	m.b[id] = b
+	return b, nil
+}
 func (m *memStore) GetByStreamKey(_ context.Context, key string) (live.Broadcast, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -693,5 +704,48 @@ func TestRemoveViewer(t *testing.T) {
 	}
 	if !w.svc.AuthorizeOrigin(ctx, read) {
 		t.Fatal("the old grant reads again after the unban")
+	}
+}
+
+// TestGiftsVerticalOnly: only a vertical (PORTRAIT) live takes gifts; a
+// landscape live starts with gifts off, cannot switch them on, and Commerce
+// is told no.
+func TestGiftsVerticalOnly(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	ctx := context.Background()
+	on := true
+	land, err := w.svc.Create(ctx, app.CreateInput{Principal: as("host"), Origin: live.OriginPersonal, Title: "ngang",
+		Audience: live.AudiencePublic, Orientation: "LANDSCAPE", GiftsEnabled: &on})
+	if err != nil || land.Broadcast.GiftsOn() {
+		t.Fatalf("landscape live must start without gifts: %+v %v", land.Broadcast.GiftsEnabled, err)
+	}
+	if err := w.svc.Moderate(ctx, app.ModerateInput{Principal: as("host"), ID: land.Broadcast.ID, Action: "ENABLE_GIFTS"}); !errors.Is(err, app.ErrInvalid) {
+		t.Fatalf("gifts on a landscape live: %v", err)
+	}
+	pol, err := w.svc.GiftPolicyFor(ctx, land.Broadcast.ID, w.viewer)
+	if err != nil || pol.GiftsEnabled {
+		t.Fatalf("Commerce must be told no: %+v %v", pol, err)
+	}
+	// An older landscape row with the flag set is still refused.
+	b, _ := w.store.Get(ctx, land.Broadcast.ID)
+	b.GiftsEnabled = true
+	if b.GiftsOn() {
+		t.Fatal("orientation decides, not the stored flag")
+	}
+	if _, err := w.svc.End(ctx, as("host"), land.Broadcast.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	vert, err := w.svc.Create(ctx, app.CreateInput{Principal: as("host"), Origin: live.OriginPersonal, Title: "doc",
+		Audience: live.AudiencePublic, Orientation: "PORTRAIT"})
+	if err != nil || !vert.Broadcast.GiftsOn() {
+		t.Fatalf("vertical live takes gifts: %v", err)
+	}
+	if err := w.svc.Moderate(ctx, app.ModerateInput{Principal: as("host"), ID: vert.Broadcast.ID, Action: "DISABLE_GIFTS"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.svc.Moderate(ctx, app.ModerateInput{Principal: as("host"), ID: vert.Broadcast.ID, Action: "ENABLE_GIFTS"}); err != nil {
+		t.Fatalf("the host turns gifts back on: %v", err)
 	}
 }

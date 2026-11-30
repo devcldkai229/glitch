@@ -93,6 +93,13 @@ type Broadcast struct {
 	Version           int64
 }
 
+// GiftsAllowed: only a vertical (PORTRAIT) live takes gifts; a landscape
+// live never shows the gift tray and Commerce refuses gifts to it.
+func GiftsAllowed(orientation string) bool { return orientation == "PORTRAIT" }
+
+// GiftsOn is whether viewers can send gifts now (host switch and orientation).
+func (b Broadcast) GiftsOn() bool { return b.GiftsEnabled && GiftsAllowed(b.Orientation) }
+
 // Active reports a broadcast that holds the host's single active slot.
 func Active(state string) bool {
 	return state == StateStarting || state == StateLive || state == StateReconnecting || state == StateEnding

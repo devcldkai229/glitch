@@ -356,7 +356,7 @@ func viewJSON(v app.View) map[string]any {
 	out := map[string]any{
 		"id": b.ID, "host_user_id": b.HostID, "origin_type": b.Origin, "community_id": b.CommunityID, "channel_id": b.ChannelID,
 		"title": b.Title, "orientation": b.Orientation, "audience": b.Audience, "discoverable": b.Discoverable,
-		"gifts_enabled": b.GiftsEnabled, "chat_mode": b.ChatMode, "slow_mode_seconds": b.SlowModeSeconds, "state": b.State,
+		"gifts_enabled": b.GiftsOn(), "chat_mode": b.ChatMode, "slow_mode_seconds": b.SlowModeSeconds, "state": b.State,
 		"generation": b.Generation, "started_at": rfc(b.StartedAt), "live_at": rfc(b.LiveAt), "ended_at": rfc(b.EndedAt),
 		"end_reason": b.EndReason, "peak_viewers": b.PeakViewers, "share_count": b.ShareCount, "created_at": rfc(&b.CreatedAt), "version": b.Version,
 		"role": v.Role, "viewers": v.Viewers,
