@@ -2333,6 +2333,8 @@ export const vi: Messages = {
     easing: { linear: "Đều", "ease-in": "Chậm rồi nhanh", "ease-out": "Nhanh rồi chậm", "ease-in-out": "Mượt" },
     repeat: { loop: "Lặp lại", pingpong: "Qua lại", once: "Một lần" },
     composer: {
+      gizmoScale: "Kéo góc để phóng to / thu nhỏ",
+      gizmoRotate: "Kéo để xoay (giữ Shift để bắt góc 15°)",
       railAssets: "Hoạt hoạ",
       railShapes: "Ánh sáng & hình",
       railPalettes: "Màu bảng tên",

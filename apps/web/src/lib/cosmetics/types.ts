@@ -43,6 +43,8 @@ export type RenderSpec = {
   colors?: string[];
   scale?: number;
   opacity?: number;
+  /** Turn of the main animation, degrees (Designer Studio). */
+  rotate?: number;
   /** Designer Studio placement (GL-ADR-035). */
   anchor?: "center" | "top" | "bottom" | "left" | "right";
   offset?: [number, number];

@@ -3,7 +3,7 @@
 import { UserAvatar } from "@/components/common/user-avatar";
 import { DecoratedAvatar, Nameplate, ProfileDecor, type Animate } from "@/components/cosmetics/decorations";
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
-import { anchorTranslate, pivotTranslate, pixelScale, placement } from "@/lib/cosmetics/sprite-math";
+import { anchorTranslate, pivotTranslate, pixelScale, placement, rotateCss } from "@/lib/cosmetics/sprite-math";
 import type { CatalogItem, Loadout, RenderSpec, SlotKey } from "@/lib/cosmetics/types";
 
 export type Me = { id: string; name: string; seed: string | null };
@@ -27,7 +27,7 @@ function Burst({ spec, playing, target, pivot = false }: { spec: RenderSpec; pla
     <span
       className="pointer-events-none absolute z-20"
       // Entrances land their impact point on the avatar, as they play for real.
-      style={{ left: `${at.left}%`, top: `${at.top}%`, transform: pivot ? pivotTranslate(sheet, scale) : anchorTranslate(spec.anchor) }}
+      style={{ left: `${at.left}%`, top: `${at.top}%`, transform: (pivot ? pivotTranslate(sheet, scale) : anchorTranslate(spec.anchor)) + rotateCss(spec.rotate) }}
       aria-hidden
     >
       <Sprite asset={spec.asset} mode={playing ? "loop" : "static"} scale={scale} opacity={spec.opacity} />

@@ -12,7 +12,7 @@ import { cosmeticsKeys, useCosmeticPrefs } from "@/hooks/cosmetics/use-cosmetics
 import { useT } from "@/i18n/provider";
 import { bffFetch } from "@/lib/bff/client";
 import { memberById } from "@/lib/community/workspace-selectors";
-import { pivotTranslate, pixelScale, placement, revealDelays, totalMs } from "@/lib/cosmetics/sprite-math";
+import { pivotTranslate, pixelScale, placement, revealDelays, rotateCss, totalMs } from "@/lib/cosmetics/sprite-math";
 import { rememberMyLoadout, useFxStore } from "@/lib/cosmetics/triggers";
 import type { Loadout, Trigger } from "@/lib/cosmetics/types";
 import { useShell } from "@/hooks/bff/use-shell";
@@ -106,7 +106,7 @@ function TileBurst({ t }: { t: Trigger }) {
       style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
       aria-hidden
     >
-      <span className="absolute" style={{ left: `${at.left}%`, top: `${at.top}%`, transform: pivotTranslate(sheet, scale) }}>
+      <span className="absolute" style={{ left: `${at.left}%`, top: `${at.top}%`, transform: pivotTranslate(sheet, scale) + rotateCss(t.render.rotate) }}>
         <Sprite asset={t.render.asset} mode="once" scale={scale} />
       </span>
     </span>,
@@ -170,7 +170,7 @@ function Entrance({
               style={{
                 left: `${placement(t.render.anchor, t.render.offset).left}%`,
                 top: `${placement(t.render.anchor, t.render.offset).top}%`,
-                transform: pivotTranslate(sheet, pixelScale(sheet, 112 * (t.render.scale ?? 1))),
+                transform: pivotTranslate(sheet, pixelScale(sheet, 112 * (t.render.scale ?? 1))) + rotateCss(t.render.rotate),
               }}
             >
               <Sprite asset={t.render.asset} mode="once" scale={pixelScale(sheet, 112 * (t.render.scale ?? 1))} />

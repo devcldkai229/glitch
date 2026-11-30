@@ -70,9 +70,11 @@ var (
 // anchor picks a reference point of the host box, the offset moves it by a
 // fraction of the box size (-0.5..0.5 on each axis). Both are optional.
 type RenderSpec struct {
-	Asset   string      `json:"asset"`
-	Colors  []string    `json:"colors,omitempty"`
-	Scale   float64     `json:"scale,omitempty"`
+	Asset  string   `json:"asset"`
+	Colors []string `json:"colors,omitempty"`
+	Scale  float64  `json:"scale,omitempty"`
+	// Rotate turns the main animation (degrees, -360..360; Designer Studio).
+	Rotate  float64     `json:"rotate,omitempty"`
 	Opacity float64     `json:"opacity,omitempty"`
 	Anchor  string      `json:"anchor,omitempty"`
 	Offset  *[2]float64 `json:"offset,omitempty"`
@@ -173,6 +175,9 @@ func (s RenderSpec) Validate() error {
 	}
 	if s.Reveal != "" && !Reveals[s.Reveal] {
 		return fmt.Errorf("%w: reveal %q", ErrInvalidSpec, s.Reveal)
+	}
+	if !within(s.Rotate, -360, 360) {
+		return fmt.Errorf("%w: rotate must be -360..360", ErrInvalidSpec)
 	}
 	if s.RevealMs < 0 || s.RevealMs > MaxRevealMs {
 		return fmt.Errorf("%w: reveal_ms must be 0..%d", ErrInvalidSpec, MaxRevealMs)

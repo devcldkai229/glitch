@@ -5,7 +5,7 @@ import { useState, type CSSProperties, type ReactNode } from "react";
 import { SceneLayers } from "@/components/cosmetics/scene";
 import { Sprite, useSheet, type SpriteMode } from "@/components/cosmetics/sprite";
 import { useLoadout } from "@/hooks/cosmetics/use-cosmetics";
-import { anchorTranslate, pixelScale, placement } from "@/lib/cosmetics/sprite-math";
+import { anchorTranslate, pixelScale, placement, rotateCss } from "@/lib/cosmetics/sprite-math";
 import type { Equipped, Loadout, RenderSpec } from "@/lib/cosmetics/types";
 import { cn } from "@/lib/utils";
 
@@ -21,7 +21,8 @@ function Centered({ spec, target, mode, z, lift = 0 }: { spec: RenderSpec; targe
   return (
     <span
       className="pointer-events-none absolute"
-      style={{ zIndex: z, left: `${at.left}%`, top: `${at.top}%`, transform: `${anchorTranslate(spec.anchor)} translateY(-${lift}px)` }}
+      style={{ zIndex: z, left: `${at.left}%`, top: `${at.top}%`, transform: `${anchorTranslate(spec.anchor)} translateY(-${lift}px)${rotateCss(spec.rotate)}` }}
+      data-fx-asset={spec.asset}
       aria-hidden
     >
       <Sprite asset={spec.asset} mode={mode} scale={scale} opacity={spec.opacity} />
@@ -177,8 +178,9 @@ export function ProfileDecor({
                 style={(() => {
                   const anchor = effect.render.anchor ?? "bottom";
                   const at = placement(anchor, effect.render.offset);
-                  return { left: `${at.left}%`, top: `${at.top}%`, transform: anchorTranslate(anchor) };
+                  return { left: `${at.left}%`, top: `${at.top}%`, transform: anchorTranslate(anchor) + rotateCss(effect.render.rotate) };
                 })()}
+                data-fx-asset={effect.render.asset}
               >
                 <Sprite
                   asset={effect.render.asset}

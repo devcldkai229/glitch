@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { useCatalog } from "@/hooks/cosmetics/use-cosmetics";
 import { useLibrary } from "@/hooks/cosmetics/use-designer";
 import { useT } from "@/i18n/provider";
-import { anchorTranslate, pivotTranslate, pixelScale, placement, type Anchor } from "@/lib/cosmetics/sprite-math";
+import { anchorTranslate, pivotTranslate, pixelScale, placement, rotateCss, type Anchor } from "@/lib/cosmetics/sprite-math";
 import type { Loadout, RenderSpec, SlotKey } from "@/lib/cosmetics/types";
 import { cn } from "@/lib/utils";
 
@@ -305,7 +305,7 @@ export function PlacementStage({
             style={{
               left: `${at.left}%`,
               top: `${at.top}%`,
-              transform: slot === "community.entrance" ? pivotTranslate(sheet, pixelScale(sheet, 190 * (spec.scale ?? 1))) : anchorTranslate(spec.anchor),
+              transform: (slot === "community.entrance" ? pivotTranslate(sheet, pixelScale(sheet, 190 * (spec.scale ?? 1))) : anchorTranslate(spec.anchor)) + rotateCss(spec.rotate),
             }}
             aria-hidden
           >

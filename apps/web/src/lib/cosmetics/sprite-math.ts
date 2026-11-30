@@ -122,6 +122,11 @@ export function anchorTranslate(anchor: Anchor | undefined): string {
  * the placement point: a lightning bolt strikes the avatar, a sprout grows
  * from it. Entrance surfaces use this instead of centring the frame.
  */
+/** CSS appended to a sprite's transform for a designer rotation ("" when none). */
+export function rotateCss(deg: number | undefined): string {
+  return deg ? ` rotate(${deg}deg)` : "";
+}
+
 export function pivotTranslate(sheet: Pick<Sheet, "pivot" | "w" | "h">, scale: number): string {
   const [px, py] = sheet.pivot ?? [sheet.w / 2, sheet.h / 2];
   return `translate(${-(px * scale)}px, ${-(py * scale)}px)`;

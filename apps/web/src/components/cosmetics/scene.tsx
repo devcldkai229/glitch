@@ -37,7 +37,7 @@ function SpriteLayer({ l, still }: { l: SceneLayer; still: boolean }) {
   return <Sprite asset={l.asset} mode={still ? "static" : "loop"} scale={pixelScale(sheet, 120 * (l.scale || 1))} />;
 }
 
-function Visual({ l, still }: { l: SceneLayer; still: boolean }) {
+function Visual({ l, still, idx }: { l: SceneLayer; still: boolean; idx?: number }) {
   const op = l.opacity ?? 1;
   const rot = l.rotate ?? 0;
   const base: CSSProperties = {
@@ -55,7 +55,7 @@ function Visual({ l, still }: { l: SceneLayer; still: boolean }) {
   switch (l.type) {
     case "sprite":
       return (
-        <span style={base} data-fx-anim>
+        <span style={base} data-fx-anim data-fx-scene={idx}>
           <SpriteLayer l={l} still={still} />
         </span>
       );
@@ -239,7 +239,7 @@ export function SceneLayers({ layers, z = "front", className }: { layers?: Scene
     >
       {list.map((l, i) => (
         <Placed key={i} l={l} still={still}>
-          <Visual l={l} still={still} />
+          <Visual l={l} still={still} idx={layers!.indexOf(l)} />
         </Placed>
       ))}
     </span>

@@ -2335,6 +2335,8 @@ export const en = {
     easing: { linear: "Linear", "ease-in": "Ease in", "ease-out": "Ease out", "ease-in-out": "Smooth" },
     repeat: { loop: "Loop", pingpong: "Back and forth", once: "Once" },
     composer: {
+      gizmoScale: "Drag a corner to resize",
+      gizmoRotate: "Drag to rotate (Shift snaps to 15°)",
       railAssets: "Animations",
       railShapes: "Light & shapes",
       railPalettes: "Nameplate colours",

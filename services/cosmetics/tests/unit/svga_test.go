@@ -124,6 +124,15 @@ func TestParseSVGA(t *testing.T) {
 	if err := (domain.RenderSpec{Asset: "pvfx/ui/star-burst-pickup", Reveal: "effect_first"}).Validate(); err != nil {
 		t.Errorf("reveal effect_first: %v", err)
 	}
+	// The main animation turns within one full circle either way.
+	for _, deg := range []float64{-361, 361} {
+		if err := (domain.RenderSpec{Asset: "pvfx/ui/star-burst-pickup", Rotate: deg}).Validate(); err == nil {
+			t.Errorf("rotate %v must be refused", deg)
+		}
+	}
+	if err := (domain.RenderSpec{Asset: "pvfx/ui/star-burst-pickup", Rotate: -42.5}).Validate(); err != nil {
+		t.Errorf("rotate: %v", err)
+	}
 	// The designer's gap between the two parts stays within the intro.
 	for _, ms := range []int{-1, domain.MaxRevealMs + 1} {
 		if err := (domain.RenderSpec{Asset: "pvfx/ui/star-burst-pickup", Reveal: "effect_first", RevealMs: ms}).Validate(); err == nil {

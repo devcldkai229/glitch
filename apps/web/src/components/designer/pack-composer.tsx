@@ -13,6 +13,7 @@ import {
   Play,
   Plus,
   Redo2,
+  RotateCw,
   Save,
   Search,
   Shapes,
@@ -37,7 +38,7 @@ import { useCatalog } from "@/hooks/cosmetics/use-cosmetics";
 import { useLibrary, useSaveCollection, useSaveItem, useSavePack, type Workspace } from "@/hooks/cosmetics/use-designer";
 import { useFormat, useT } from "@/i18n/provider";
 import { slugify } from "@/lib/cosmetics/import-parse";
-import { pivotTranslate, pixelScale, placement, type Anchor } from "@/lib/cosmetics/sprite-math";
+import { pivotTranslate, pixelScale, placement, rotateCss, type Anchor } from "@/lib/cosmetics/sprite-math";
 import { previewTrigger } from "@/lib/cosmetics/triggers";
 import {
   SLOT_ORDER,
@@ -268,6 +269,47 @@ function PaletteList({ onApply }: { onApply: (colors: [string, string], shine: b
 
 /* ---- stage pieces ------------------------------------------------------------- */
 
+type Box = { cx: number; cy: number; w: number; h: number; rotate: number };
+
+const angleDeg = (x: number, y: number) => (Math.atan2(y, x) * 180) / Math.PI;
+
+/**
+ * Transform box of the selected animation: drag a corner to resize (the
+ * centre stays put), drag the round handle above it to rotate (Shift snaps
+ * to 15 degrees).
+ */
+function Gizmo({ box, label }: { box: Box; label: { scale: string; rotate: string } }) {
+  const corner = "pointer-events-auto absolute size-3.5 rounded-sm bg-white ring-2 ring-glitch-accent";
+  const w = Math.max(box.w, 24);
+  const h = Math.max(box.h, 24);
+  return (
+    <span
+      className="pointer-events-none absolute z-40 outline-1 outline-glitch-accent outline-dashed"
+      style={{ left: box.cx, top: box.cy, width: w, height: h, transform: `translate(-50%, -50%) rotate(${box.rotate}deg)` }}
+      data-testid="gizmo"
+    >
+      {(
+        [
+          ["nw", "-top-1.5 -left-1.5 cursor-nwse-resize"],
+          ["ne", "-top-1.5 -right-1.5 cursor-nesw-resize"],
+          ["sw", "-bottom-1.5 -left-1.5 cursor-nesw-resize"],
+          ["se", "-right-1.5 -bottom-1.5 cursor-nwse-resize"],
+        ] as const
+      ).map(([k, pos]) => (
+        <span key={k} data-gizmo="scale" data-corner={k} title={label.scale} className={cn(corner, pos)} />
+      ))}
+      <span className="absolute -top-7 left-1/2 h-7 w-px -translate-x-1/2 bg-glitch-accent" aria-hidden />
+      <span
+        data-gizmo="rotate"
+        title={label.rotate}
+        className="pointer-events-auto absolute -top-10 left-1/2 grid size-5 -translate-x-1/2 cursor-grab place-items-center rounded-full bg-glitch-accent text-glitch-bg ring-2 ring-white active:cursor-grabbing"
+      >
+        <RotateCw className="size-3" aria-hidden />
+      </span>
+    </span>
+  );
+}
+
 /** Handles of the selected scene layer: A (position / motion start), B (motion end) and the path. */
 function Handles({ layer }: { layer?: SceneLayer }) {
   if (!layer || layer.type === "gradient" || layer.type === "vignette") return null;
@@ -307,7 +349,12 @@ function EntrancePreview({ layer, me, hostRef }: { layer?: LayerState; me: Me; h
       <span ref={hostRef} className="relative grid size-11 place-items-center">
         <UserAvatar name={me.name} dicebearSeed={me.seed} size="md" />
         {layer?.render.asset && sheet ? (
-          <span className="pointer-events-none absolute z-10" style={{ left: `${at.left}%`, top: `${at.top}%`, transform: pivotTranslate(sheet, scale) }} aria-hidden>
+          <span
+            className="pointer-events-none absolute z-10"
+            style={{ left: `${at.left}%`, top: `${at.top}%`, transform: pivotTranslate(sheet, scale) + rotateCss(layer.render.rotate) }}
+            data-fx-asset={layer.render.asset}
+            aria-hidden
+          >
             <Sprite asset={layer.render.asset} mode="loop" scale={scale} opacity={layer.render.opacity} />
           </span>
         ) : null}
@@ -337,7 +384,12 @@ function MessagePreview({ layer, look, me, hostRef }: { layer?: LayerState; look
         <p className="text-sm text-white/85">{t("designer.composer.sampleMessage")}</p>
       </div>
       {layer?.render.asset && sheet ? (
-        <span className="pointer-events-none absolute z-20" style={{ left: 72 + dx * size, top: `calc(50% + ${dy * size}px)`, transform: "translate(-50%, -50%)" }} aria-hidden>
+        <span
+          className="pointer-events-none absolute z-20"
+          style={{ left: 72 + dx * size, top: `calc(50% + ${dy * size}px)`, transform: "translate(-50%, -50%)" + rotateCss(layer.render.rotate) }}
+          data-fx-asset={layer.render.asset}
+          aria-hidden
+        >
           <Sprite asset={layer.render.asset} mode="loop" scale={scale} opacity={layer.render.opacity} />
         </span>
       ) : null}
@@ -413,7 +465,17 @@ export function PackComposer({ ws, me }: { ws: Workspace; me: Me }) {
   const messageRef = useRef<HTMLDivElement | null>(null);
   const entranceRef = useRef<HTMLSpanElement | null>(null);
   const entranceZoneRef = useRef<HTMLDivElement | null>(null);
-  const drag = useRef<{ kind: "main" | "a" | "b"; slot: SlotKey; index?: number } | null>(null);
+  const drag = useRef<{
+    kind: "main" | "a" | "b" | "scale" | "rotate";
+    slot: SlotKey;
+    index?: number;
+    /** Scale / rotate: the layer centre (viewport px), the start distance or angle and value. */
+    cx?: number;
+    cy?: number;
+    from?: number;
+    value?: number;
+  } | null>(null);
+  const [box, setBox] = useState<Box | null>(null);
 
   const col = ws.collections.find((c) => c.slug === collection);
   const colors = col?.colors?.length ? col.colors : ["#fbbf24", "#f97316"];
@@ -731,13 +793,32 @@ export function PackComposer({ ws, me }: { ws: Workspace; me: Me }) {
     return best;
   };
 
-  const startDrag = (e: ReactPointerEvent, d: { kind: "main" | "a" | "b"; slot: SlotKey; index?: number }) => {
+  const startDrag = (e: ReactPointerEvent, d: NonNullable<typeof drag.current>) => {
     drag.current = d;
     checkpoint(); // one undo step for the whole drag
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
 
   const onPointerDown = (e: ReactPointerEvent) => {
+    const g = (e.target as HTMLElement).closest<HTMLElement>("[data-gizmo]");
+    const stage = stageRef.current?.getBoundingClientRect();
+    if (g && sel && box && stage) {
+      const cx = stage.left + box.cx;
+      const cy = stage.top + box.cy;
+      const cur = sel.layer === "main" ? layers[sel.slot]?.render : layers[sel.slot]?.render.scene?.[sel.layer];
+      if (!cur) return;
+      const rotate = g.dataset.gizmo === "rotate";
+      startDrag(e, {
+        kind: rotate ? "rotate" : "scale",
+        slot: sel.slot,
+        index: sel.layer === "main" ? undefined : sel.layer,
+        cx,
+        cy,
+        from: rotate ? angleDeg(e.clientX - cx, e.clientY - cy) : Math.max(4, Math.hypot(e.clientX - cx, e.clientY - cy)),
+        value: rotate ? (cur.rotate ?? 0) : (cur.scale ?? 1),
+      });
+      return;
+    }
     const handle = (e.target as HTMLElement).closest<HTMLElement>("[data-handle]");
     if (handle && sel && sel.layer !== "main") {
       startDrag(e, { kind: handle.dataset.handle === "b" ? "b" : "a", slot: sel.slot, index: sel.layer });
@@ -775,6 +856,22 @@ export function PackComposer({ ws, me }: { ws: Workspace; me: Me }) {
   const onPointerMove = (e: ReactPointerEvent) => {
     const d = drag.current;
     if (!d) return;
+    if ((d.kind === "scale" || d.kind === "rotate") && d.cx !== undefined && d.cy !== undefined && d.from !== undefined && d.value !== undefined) {
+      const main = d.index === undefined;
+      let patch: { scale?: number; rotate?: number };
+      if (d.kind === "scale") {
+        const [lo, hi] = main ? [0.25, 4] : [0.2, 6];
+        patch = { scale: Math.round(Math.min(hi, Math.max(lo, (d.value * Math.hypot(e.clientX - d.cx, e.clientY - d.cy)) / d.from)) * 100) / 100 };
+      } else {
+        let deg = d.value + angleDeg(e.clientX - d.cx, e.clientY - d.cy) - d.from;
+        deg = ((((deg + 180) % 360) + 360) % 360) - 180;
+        if (e.shiftKey) deg = Math.round(deg / 15) * 15;
+        patch = { rotate: Math.round(deg) };
+      }
+      if (main) patchMain(d.slot, {}, patch, false);
+      else patchScene(d.slot, d.index!, patch, false);
+      return;
+    }
     if (d.kind === "main") {
       const l = layers[d.slot];
       const off = l ? mainOffset(d.slot, e.clientX, e.clientY, l.render) : undefined;
@@ -792,6 +889,52 @@ export function PackComposer({ ws, me }: { ws: Workspace; me: Me }) {
   const onPointerUp = () => {
     drag.current = null;
   };
+
+  // The selected animation's box on the stage, for the scale / rotate handles.
+  useEffect(() => {
+    if (!sel) return;
+    const measure = () => {
+      const stage = stageRef.current;
+      const host = hostEl(sel.slot);
+      const l = layers[sel.slot];
+      if (!stage || !host || !l) return setBox(null);
+      let el: HTMLElement | null = null;
+      let rotate = 0;
+      if (sel.layer === "main") {
+        if (!l.render.asset) return setBox(null);
+        el = host.querySelector<HTMLElement>(`[data-fx-asset="${CSS.escape(l.render.asset)}"]`);
+        rotate = l.render.rotate ?? 0;
+      } else {
+        const sc = l.render.scene?.[sel.layer];
+        if (!sc || sc.type !== "sprite") return setBox(null);
+        // Several surfaces share a host (profile frame and effect): take the copy nearest the layer's point.
+        const hr = host.getBoundingClientRect();
+        const want = [hr.left + sc.x * hr.width, hr.top + sc.y * hr.height];
+        let best = Infinity;
+        host.querySelectorAll<HTMLElement>(`[data-fx-scene="${sel.layer}"]`).forEach((c) => {
+          const r = c.getBoundingClientRect();
+          const dd = Math.hypot(r.left + r.width / 2 - want[0]!, r.top + r.height / 2 - want[1]!);
+          if (dd < best) {
+            best = dd;
+            el = c;
+          }
+        });
+        rotate = sc.rotate ?? 0;
+      }
+      const found = el as HTMLElement | null;
+      if (!found || !found.offsetWidth) return setBox(null);
+      const sr = stage.getBoundingClientRect();
+      const r = found.getBoundingClientRect();
+      const next = { cx: r.left + r.width / 2 - sr.left, cy: r.top + r.height / 2 - sr.top, w: found.offsetWidth, h: found.offsetHeight, rotate };
+      setBox((b) => (b && Math.abs(b.cx - next.cx) < 0.5 && Math.abs(b.cy - next.cy) < 0.5 && b.w === next.w && b.h === next.h && b.rotate === next.rotate ? b : next));
+    };
+    const first = window.requestAnimationFrame(measure);
+    const id = window.setInterval(measure, 120);
+    return () => {
+      window.cancelAnimationFrame(first);
+      window.clearInterval(id);
+    };
+  }, [sel, layers]);
 
   // Keyboard: Delete removes the selection, Ctrl+Z / Ctrl+Y undo / redo, Esc deselects (not while typing).
   useEffect(() => {
@@ -862,6 +1005,7 @@ export function PackComposer({ ws, me }: { ws: Workspace; me: Me }) {
       ...l.render,
       offset: l.render.offset && (l.render.offset[0] || l.render.offset[1]) ? l.render.offset : undefined,
       scale: l.render.scale === 1 ? undefined : l.render.scale,
+      rotate: l.render.rotate ? l.render.rotate : undefined,
       opacity: l.render.opacity === 1 ? undefined : l.render.opacity,
       shake: premium ? l.render.shake : undefined,
       cinematic: premium ? l.render.cinematic : undefined,
@@ -1016,6 +1160,7 @@ export function PackComposer({ ws, me }: { ws: Workspace; me: Me }) {
         {r.asset ? (
           <>
             <Slider label={t("designer.effect.scale")} min={0.25} max={4} step={0.05} value={r.scale ?? 1} shown={`${(r.scale ?? 1).toFixed(2)}×`} onChange={(v) => patchMain(s, {}, { scale: v }, false)} />
+            <Slider label={t("designer.composer.rotate")} min={-180} max={180} step={1} value={r.rotate ?? 0} shown={`${r.rotate ?? 0}°`} onChange={(v) => patchMain(s, {}, { rotate: v }, false)} />
             <Slider label={t("designer.effect.opacity")} min={0.1} max={1} step={0.05} value={r.opacity ?? 1} shown={`${Math.round((r.opacity ?? 1) * 100)}%`} onChange={(v) => patchMain(s, {}, { opacity: v }, false)} />
           </>
         ) : (
@@ -1295,6 +1440,7 @@ export function PackComposer({ ws, me }: { ws: Workspace; me: Me }) {
             background: `radial-gradient(70% 60% at 50% 40%, color-mix(in oklab, ${colors[0]} 28%, transparent), transparent 70%), radial-gradient(60% 50% at 90% 90%, color-mix(in oklab, ${colors[1] ?? colors[0]} 18%, transparent), transparent 70%), #0b0c10`,
           }}
         >
+          {sel && box && !armed ? <Gizmo box={box} label={{ scale: t("designer.composer.gizmoScale"), rotate: t("designer.composer.gizmoRotate") }} /> : null}
           {hoverZone ? (
             <span className="pointer-events-none absolute top-3 left-1/2 z-50 -translate-x-1/2 rounded-full bg-glitch-bg/90 px-3 py-1 text-xs font-semibold text-glitch-text ring-1 ring-glitch-accent">
               {t("designer.composer.dropOn", { zone: zoneLabel(hoverZone) })}
