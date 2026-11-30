@@ -1,21 +1,37 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, MessageCircle, Sparkles, Volume2, VolumeX } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ChevronDown, ChevronUp, MessageCircle, Radio, Sparkles, Volume2, VolumeX } from "lucide-react";
 
-import { CommentsSheet } from "@/components/glints/comments-sheet";
+import { CommentsPanel, CommentsSheet } from "@/components/glints/comments-sheet";
 import { GlintBody, GlintHeader, ReactionBar } from "@/components/glints/glint-card";
 import { ComposerButton } from "@/components/glints/glint-composer";
 import { RelayButton } from "@/components/glints/glint-extras";
+import { LiveFlow } from "@/components/glints/live-flow";
 import { EmptyState, ErrorState } from "@/components/common/states";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useGlintList, useReact, type FlowMode } from "@/hooks/glints/use-glints";
 import { useT } from "@/i18n/provider";
-import type { Glint, GlintRefs } from "@/lib/glints/types";
+import type { GlintRefs } from "@/lib/glints/types";
 import { cn } from "@/lib/utils";
 
-const MODES: FlowMode[] = ["trending", "following", "latest"];
+type Tab = Exclude<FlowMode, "latest"> | "live";
+const TABS: Tab[] = ["trending", "following", "live"];
+
+/** Wide screens dock the comments beside the Flow; narrow ones use a sheet. */
+function useWide() {
+  return useSyncExternalStore(
+    (cb) => {
+      const m = window.matchMedia("(min-width: 1024px)");
+      m.addEventListener("change", cb);
+      return () => m.removeEventListener("change", cb);
+    },
+    () => window.matchMedia("(min-width: 1024px)").matches,
+    () => true,
+  );
+}
 
 /**
  * Glint Flow (GL-ADR-038, design §4): one Glint per screen, vertical snap
@@ -24,12 +40,15 @@ const MODES: FlowMode[] = ["trending", "following", "latest"];
  */
 export function GlintFlow() {
   const t = useT();
-  const [mode, setMode] = useState<FlowMode>("trending");
-  const q = useGlintList("flow", { limit: 10, mode });
+  const [tab, setTab] = useState<Tab>("trending");
+  const mode: FlowMode = tab === "live" ? "trending" : tab;
+  const q = useGlintList("flow", { limit: 10, mode, enabled: tab !== "live" });
+  const wide = useWide();
   const react = useReact();
   const [muted, setMuted] = useState(true);
   const [index, setIndex] = useState(0);
-  const [comments, setComments] = useState<Glint | null>(null);
+  // Comments follow the Glint on screen while the panel is open.
+  const [commentsOpen, setCommentsOpen] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const pages = q.data?.pages ?? [];
   const items = pages.flatMap((p) => p.items);
@@ -70,7 +89,7 @@ export function GlintFlow() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement).tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement).isContentEditable || comments) return;
+      if (tab === "live" || tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement).isContentEditable || (commentsOpen && !wide)) return;
       if (e.key === "j" || e.key === "ArrowDown") {
         e.preventDefault();
         go(Math.min(index + 1, items.length - 1));
@@ -86,37 +105,43 @@ export function GlintFlow() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [index, items, go, react, comments]);
+  }, [index, items, go, react, commentsOpen, wide, tab]);
 
   return (
     <div className="flex h-[calc(100svh-4rem)] min-h-0 flex-col lg:h-svh">
       <header className="flex items-center justify-between gap-3 border-b border-glitch-border/70 px-4 py-3">
         <div className="min-w-0">
           <h1 className="font-display text-lg font-semibold text-glitch-text">{t("glints.flow.title")}</h1>
-          <p className="hidden text-xs text-glitch-muted sm:block">{t("glints.flow.keys")}</p>
         </div>
         <div className="flex items-center gap-2">
           <div role="radiogroup" aria-label={t("glints.flow.order")} className="flex rounded-lg border border-glitch-border p-0.5">
-            {MODES.map((m) => (
+            {TABS.map((m) => (
               <button
                 key={m}
                 type="button"
                 role="radio"
-                aria-checked={mode === m}
+                aria-checked={tab === m}
                 onClick={() => {
-                  setMode(m);
+                  setTab(m);
                   setIndex(0);
                   scroller.current?.scrollTo({ top: 0 });
                 }}
                 className={cn(
                   "rounded-md px-2.5 py-1 text-xs outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent",
-                  mode === m ? "bg-glitch-accent/15 text-glitch-text" : "text-glitch-muted hover:text-glitch-text",
+                  "inline-flex items-center gap-1",
+                  tab === m ? "bg-glitch-accent/15 text-glitch-text" : "text-glitch-muted hover:text-glitch-text",
                 )}
               >
+                {m === "live" ? <Radio className="size-3 text-glitch-danger" aria-hidden /> : null}
                 {t(`glints.flow.mode.${m}`)}
               </button>
             ))}
           </div>
+          {tab === "live" ? (
+            <Link href="/app/live/studio" className={buttonVariants({ size: "sm", variant: "outline" })}>
+              <Radio aria-hidden /> {t("live.goLive")}
+            </Link>
+          ) : null}
           <Button variant="outline" size="icon-sm" aria-pressed={!muted} aria-label={muted ? t("glints.flow.unmute") : t("glints.flow.mute")} onClick={() => setMuted((m) => !m)}>
             {muted ? <VolumeX aria-hidden /> : <Volume2 aria-hidden />}
           </Button>
@@ -124,7 +149,9 @@ export function GlintFlow() {
         </div>
       </header>
 
-      {q.isLoading ? (
+      {tab === "live" ? (
+        <LiveFlow />
+      ) : q.isLoading ? (
         <div className="mx-auto w-full max-w-xl space-y-3 p-4">
           <Skeleton className="h-10 w-1/2" />
           <Skeleton className="h-[60svh] w-full rounded-2xl" />
@@ -134,7 +161,8 @@ export function GlintFlow() {
       ) : items.length === 0 ? (
         <EmptyState icon={Sparkles} title={t("glints.flow.empty")} description={mode === "following" ? t("glints.flow.emptyFollowing") : t("glints.flow.emptyBody")} action={<ComposerButton preset={{ origin: "PERSONAL" }} label={t("glints.empty.action")} />} />
       ) : (
-        <div className="relative min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1">
+        <div className="relative min-h-0 min-w-0 flex-1">
           <div ref={scroller} className="h-full snap-y snap-mandatory overflow-y-auto overscroll-contain [scrollbar-width:none]" aria-label={t("glints.flow.title")}>
             {items.map((g, i) => (
               <section
@@ -151,7 +179,7 @@ export function GlintFlow() {
                   </article>
                   <div className="flex shrink-0 flex-col items-center gap-2 pb-2">
                     <ReactionBar g={g} compact />
-                    <Button variant="ghost" size="icon" aria-label={t("glints.card.comments", { count: g.comment_count })} onClick={() => setComments(g)}>
+                    <Button variant="ghost" size="icon" aria-label={t("glints.card.comments", { count: g.comment_count })} aria-pressed={commentsOpen && i === index} onClick={() => setCommentsOpen((o) => !(o && i === index))}>
                       <MessageCircle aria-hidden />
                     </Button>
                     <span className="text-xs tabular-nums text-glitch-muted">{g.comment_count}</span>
@@ -170,8 +198,10 @@ export function GlintFlow() {
             </Button>
           </div>
         </div>
+        {commentsOpen && wide ? <CommentsPanel glint={items[index] ?? null} onClose={() => setCommentsOpen(false)} className="w-96 shrink-0" /> : null}
+        </div>
       )}
-      <CommentsSheet glint={comments} onClose={() => setComments(null)} />
+      <CommentsSheet glint={commentsOpen && !wide && tab !== "live" ? (items[index] ?? null) : null} onClose={() => setCommentsOpen(false)} />
     </div>
   );
 }

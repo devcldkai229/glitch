@@ -13,6 +13,7 @@ import { useAddComment, useComments, useDeleteComment } from "@/hooks/glints/use
 import { useFormat, useT } from "@/i18n/provider";
 import type { Glint, GlintComment } from "@/lib/glints/types";
 import type { ProfileRef } from "@/lib/community/mappers";
+import { cn } from "@/lib/utils";
 
 function CommentRow({
   c,
@@ -95,7 +96,8 @@ function Replies({ glint, parent }: { glint: Glint; parent: GlintComment }) {
   );
 }
 
-export function CommentsSheet({ glint, onClose }: { glint: Glint | null; onClose: () => void }) {
+/** Comments of one Glint: the list and the composer (sheet or side panel). */
+function CommentsBody({ glint }: { glint: Glint | null }) {
   const t = useT();
   const [body, setBody] = useState("");
   const [replyTo, setReplyTo] = useState<GlintComment | null>(null);
@@ -119,12 +121,7 @@ export function CommentsSheet({ glint, onClose }: { glint: Glint | null; onClose
   };
   const replyName = replyTo ? (profiles[replyTo.author_user_id]?.displayName ?? t("glints.card.unknownAuthor")) : "";
   return (
-    <Sheet open={Boolean(glint)} onOpenChange={(o) => !o && onClose()}>
-      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
-        <SheetHeader className="border-b border-glitch-border/70 p-4">
-          <SheetTitle>{t("glints.comments.title")}</SheetTitle>
-          <SheetDescription className="sr-only">{glint?.caption.slice(0, 80) ?? ""}</SheetDescription>
-        </SheetHeader>
+    <>
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           {q.isLoading ? (
             <ListSkeleton rows={4} />
@@ -187,7 +184,40 @@ export function CommentsSheet({ glint, onClose }: { glint: Glint | null; onClose
             </form>
           )}
         </div>
+    </>
+  );
+}
+
+export function CommentsSheet({ glint, onClose }: { glint: Glint | null; onClose: () => void }) {
+  const t = useT();
+  return (
+    <Sheet open={Boolean(glint)} onOpenChange={(o) => !o && onClose()}>
+      <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
+        <SheetHeader className="border-b border-glitch-border/70 p-4">
+          <SheetTitle>{t("glints.comments.title")}</SheetTitle>
+          <SheetDescription className="sr-only">{glint?.caption.slice(0, 80) ?? ""}</SheetDescription>
+        </SheetHeader>
+        <CommentsBody glint={glint} />
       </SheetContent>
     </Sheet>
+  );
+}
+
+/** Comments docked beside the Flow (the video moves left to make room). */
+export function CommentsPanel({ glint, onClose, className }: { glint: Glint | null; onClose: () => void; className?: string }) {
+  const t = useT();
+  return (
+    <aside aria-labelledby="flow-comments" className={cn("flex min-h-0 flex-col border-l border-glitch-border/70 bg-glitch-surface", className)} data-testid="comments-panel">
+      <div className="flex items-center justify-between gap-2 border-b border-glitch-border/70 px-4 py-3">
+        <h2 id="flow-comments" className="font-semibold text-glitch-text">
+          {t("glints.comments.title")}
+          {glint ? <span className="ml-1.5 text-sm font-normal text-glitch-muted tabular-nums">{glint.comment_count}</span> : null}
+        </h2>
+        <Button variant="ghost" size="icon-sm" aria-label={t("glints.comments.close")} onClick={onClose}>
+          <X aria-hidden />
+        </Button>
+      </div>
+      <CommentsBody key={glint?.id ?? "none"} glint={glint} />
+    </aside>
   );
 }

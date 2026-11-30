@@ -11,7 +11,7 @@ import { useLiveList } from "@/hooks/live/use-live";
 import { useFormat, useT } from "@/i18n/provider";
 import type { Broadcast, LiveRefs } from "@/lib/live/types";
 
-function LiveTile({ b, refs }: { b: Broadcast; refs: LiveRefs }) {
+export function LiveTile({ b, refs }: { b: Broadcast; refs: LiveRefs }) {
   const t = useT();
   const fmt = useFormat();
   const host = refs.profiles[b.host_user_id];
