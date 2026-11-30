@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState, type CSSProperties } from "react";
-import { Check, Gift, Loader2, Palette, Sparkles } from "lucide-react";
+import { Check, Gift, Loader2, Palette, Shuffle, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
 import { UserAvatar } from "@/components/common/user-avatar";
@@ -13,6 +13,7 @@ import { ItemPreview, type Me } from "@/components/cosmetics/item-preview";
 import { PackCard, PackDialog, packItems, type Pack } from "@/components/cosmetics/shop-packs";
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
 import { buttonVariants } from "@/components/ui/button";
+import { Select } from "@/components/designer/shared";
 import { useShell } from "@/hooks/bff/use-shell";
 import { useApplySet, useCatalog, useClaim, useInventory, useMyLoadout, useSetLoadout } from "@/hooks/cosmetics/use-cosmetics";
 import { useMotionBudget } from "@/hooks/use-motion-budget";
@@ -20,7 +21,6 @@ import { useLocale, useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
 import { pixelScale } from "@/lib/cosmetics/sprite-math";
 import type { Bilingual, CatalogCollection, CatalogItem, Loadout, SlotKey } from "@/lib/cosmetics/types";
-import { SLOT_ORDER } from "@/lib/cosmetics/types";
 import { cn } from "@/lib/utils";
 
 export function useBilingual() {
@@ -144,6 +144,34 @@ function HeroBurst({ asset }: { asset: string }) {
   );
 }
 
+const SORTS = ["foryou", "newest", "priceAsc", "priceDesc"] as const;
+type SortKey = (typeof SORTS)[number] | "shuffle";
+
+const price = (p: Pack) => (p.set.acquire?.type === "PRICE" && p.set.price ? p.set.price.amount_minor : 0);
+
+/**
+ * Pack order. "For you" puts packs with something the viewer does not own
+ * yet first; "newest" is the reverse catalog order (designer packs are added
+ * last); "shuffle" is a fresh random order per click.
+ */
+function sortPacks(all: Pack[], sort: SortKey, owned: Set<string>, seed: number): Pack[] {
+  const list = [...all];
+  if (sort === "newest") return list.reverse();
+  if (sort === "priceAsc") return list.sort((a, b) => price(a) - price(b));
+  if (sort === "priceDesc") return list.sort((a, b) => price(b) - price(a));
+  if (sort === "shuffle") {
+    let x = (seed * 2654435761) % 4294967296 || 1;
+    const rnd = () => ((x = (x * 1664525 + 1013904223) % 4294967296) / 4294967296);
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [list[i], list[j]] = [list[j]!, list[i]!];
+    }
+    return list;
+  }
+  const missing = (p: Pack) => (p.items.some((i) => !owned.has(i.slug)) ? 0 : 1);
+  return list.sort((a, b) => missing(a) - missing(b));
+}
+
 function errorText(t: ReturnType<typeof useT>, err: unknown): string {
   if (err instanceof BffError && err.code === "VERSION_CONFLICT") return t("cosmetics.errors.conflict");
   if (err instanceof BffError && err.code === "NOT_OWNED") return t("cosmetics.errors.notOwned");
@@ -167,15 +195,16 @@ export function ShopView() {
   const claim = useClaim();
   const setLoadout = useSetLoadout();
   const applySet = useApplySet();
-  const [slot, setSlot] = useState<SlotKey | "all">("all");
+  const [sort, setSort] = useState<SortKey>("foryou");
+  const [shuffle, setShuffle] = useState(0);
   const [previewing, setPreviewing] = useState<CatalogItem | null>(null);
   const owned = inventory.data ?? new Set<string>();
   const loadout: Loadout | undefined = mine.data;
   const busy = claim.isPending || setLoadout.isPending || applySet.isPending;
 
   const [openPack, setOpenPack] = useState<string | null>(null);
-  // The shop sells packs: one card per pack (filtered by the slot chips);
-  // items that belong to no pack are listed on their own below.
+  // The shop sells packs: one card per pack, in the chosen order; items that
+  // belong to no pack are listed on their own below.
   const { packs, singles } = useMemo(() => {
     const c = catalog.data;
     if (!c) return { packs: [] as Pack[], singles: [] as CatalogItem[] };
@@ -184,10 +213,10 @@ export function ShopView() {
       .filter((p) => p.items.length > 0);
     const inPack = new Set(all.flatMap((p) => p.items.map((i) => i.slug)));
     return {
-      packs: all.filter((p) => slot === "all" || p.items.some((i) => i.slots.includes(slot))),
-      singles: c.items.filter((i) => !inPack.has(i.slug) && i.kind !== "GIFT_EFFECT" && (slot === "all" || i.slots.includes(slot))),
+      packs: sortPacks(all, sort, inventory.data ?? new Set<string>(), shuffle),
+      singles: c.items.filter((i) => !inPack.has(i.slug) && i.kind !== "GIFT_EFFECT"),
     };
-  }, [catalog.data, slot]);
+  }, [catalog.data, sort, inventory.data, shuffle]);
   const featuredCol = catalog.data?.collections[0];
   const featured = featuredCol ? { col: featuredCol, set: catalog.data?.sets.find((s) => s.collection === featuredCol.slug) } : undefined;
   const current = packs.find((p) => p.set.slug === openPack) ?? null;
@@ -309,31 +338,39 @@ export function ShopView() {
               </section>
             ) : null}
 
-            <div role="radiogroup" aria-label={t("cosmetics.filterSlot")} className="shelf-scroll -mx-4 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0">
-              {(["all", ...SLOT_ORDER] as const).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  role="radio"
-                  aria-checked={slot === s}
-                  onClick={() => setSlot(s)}
-                  className={cn(
-                    "shrink-0 rounded-full px-3.5 py-1.5 text-sm font-medium ring-1 transition focus-visible:ring-2 focus-visible:ring-glitch-accent focus-visible:outline-none",
-                    slot === s ? "bg-glitch-accent text-glitch-bg ring-glitch-accent" : "bg-glitch-surface text-glitch-text ring-glitch-border hover:ring-glitch-accent/50",
-                  )}
-                >
-                  {s === "all" ? t("cosmetics.allItems") : t(`cosmetics.slot.${s}`)}
-                </button>
-              ))}
-            </div>
-
             <section aria-labelledby="shop-packs" className="space-y-4">
-              <div>
-                <h2 id="shop-packs" className="font-display text-2xl font-semibold text-glitch-text">{t("cosmetics.shop.packsTitle")}</h2>
-                <p className="text-sm text-glitch-muted">{t("cosmetics.shop.packsHint")}</p>
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 id="shop-packs" className="font-display text-2xl font-semibold text-glitch-text">{t("cosmetics.shop.packsTitle")}</h2>
+                  <p className="text-sm text-glitch-muted">{t("cosmetics.shop.packsHint")}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label htmlFor="shop-sort" className="text-sm text-glitch-muted">
+                    {t("cosmetics.shop.sortBy")}
+                  </label>
+                  <Select id="shop-sort" value={sort === "shuffle" ? "" : sort} onChange={(e) => setSort(e.target.value as SortKey)} className="h-9 w-52" data-testid="shop-sort">
+                    {sort === "shuffle" ? <option value="">{t("cosmetics.shop.sort.shuffle")}</option> : null}
+                    {SORTS.map((k) => (
+                      <option key={k} value={k}>
+                        {t(`cosmetics.shop.sort.${k}`)}
+                      </option>
+                    ))}
+                  </Select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSort("shuffle");
+                      setShuffle((n) => n + 1);
+                    }}
+                    className={cn(buttonVariants({ variant: "outline" }), "h-9 gap-1.5")}
+                    data-testid="shop-shuffle"
+                  >
+                    <Shuffle className="size-4" aria-hidden /> {t("cosmetics.shop.shuffle")}
+                  </button>
+                </div>
               </div>
               {packs.length ? (
-                <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                   {packs.map((p) => (
                     <PackCard key={p.set.slug} pack={p} me={me} label={name} onOpen={() => setOpenPack(p.set.slug)} />
                   ))}
