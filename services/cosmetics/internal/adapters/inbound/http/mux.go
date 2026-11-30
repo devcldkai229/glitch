@@ -23,6 +23,8 @@ type Deps struct {
 	Verifier auth.Verifier
 	Service  *app.Service
 	Designer *designer.Service
+	// InternalKey gates /internal/* (empty: 503).
+	InternalKey string
 }
 
 // NewMux builds the router.
@@ -45,6 +47,9 @@ func NewMux(d Deps) *http.ServeMux {
 	if d.Designer != nil {
 		registerDesigner(mux, d, authMW)
 	}
+	// Live gift effects (GL-ADR-042).
+	mux.Handle("GET /v1/gift-effects", authMW(http.HandlerFunc(giftEffectRevisions(d))))
+	mux.Handle("GET /internal/v1/gift-effects", RequireInternalKey(d.InternalKey)(http.HandlerFunc(giftEffects(d))))
 	return mux
 }
 

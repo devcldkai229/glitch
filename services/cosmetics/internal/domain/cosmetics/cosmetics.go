@@ -18,6 +18,8 @@ const (
 	KindProfileFrame      = "PROFILE_FRAME"
 	KindCommunityEntrance = "COMMUNITY_ENTRANCE"
 	KindFirstMessage      = "FIRST_MESSAGE_EFFECT"
+	// KindGiftEffect draws a Live gift (GL-ADR-042). Never equipped: no slot.
+	KindGiftEffect = "GIFT_EFFECT"
 )
 
 // Equip slots. Each slot holds at most one item.

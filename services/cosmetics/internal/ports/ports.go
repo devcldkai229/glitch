@@ -114,6 +114,25 @@ type Store interface {
 	// (rows locked) with plan, then writes all changes or none.
 	ApplyLoadout(ctx context.Context, userID uuid.UUID, expectedVersion int64, changes []domain.Change, action string,
 		plan func(items map[string]domain.Item, owned map[string]bool) ([]domain.Change, error)) (Loadout, error)
+	GiftEffects(ctx context.Context) ([]GiftEffect, error)
+	GiftEffectRevisions(ctx context.Context, refs []GiftEffectRef) ([]GiftEffect, error)
+}
+
+// GiftEffectRef pins one revision of a gift effect (GL-ADR-042).
+type GiftEffectRef struct {
+	ItemID   uuid.UUID
+	Revision int
+}
+
+// GiftEffect is a Live gift visual at one revision.
+type GiftEffect struct {
+	ItemID   uuid.UUID
+	Slug     string
+	Revision int
+	Rarity   string
+	NameEN   string
+	NameVI   string
+	Render   json.RawMessage
 }
 
 // ChannelInfo is Community's view of a channel (internal read).

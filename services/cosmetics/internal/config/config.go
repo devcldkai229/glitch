@@ -32,6 +32,8 @@ type Config struct {
 	// Media internal read for the voice-join entrance (GL-ADR-036). Empty: off.
 	MediaBaseURL     string
 	MediaInternalKey string
+	// InternalKey gates /internal/* (Commerce reads gift effects, GL-ADR-042).
+	InternalKey string
 
 	// SyncCatalog upserts the embedded launch catalog at start-up (default on).
 	SyncCatalog bool
@@ -56,6 +58,7 @@ func Load() (Config, error) {
 		CommunityBaseURL: env("COMMUNITY_INTERNAL_URL"), CommunityInternalKey: env("COMMUNITY_INTERNAL_API_KEY"),
 		MessagingBaseURL: env("MESSAGING_INTERNAL_URL"), MessagingInternalKey: env("MESSAGING_INTERNAL_API_KEY"),
 		MediaBaseURL: env("MEDIA_INTERNAL_URL"), MediaInternalKey: env("MEDIA_INTERNAL_API_KEY"),
+		InternalKey: env("COSMETICS_INTERNAL_API_KEY"),
 		SyncCatalog: env("COSMETICS_SYNC_CATALOG") != "0",
 		S3Endpoint:  env("S3_ENDPOINT"), S3Bucket: env("S3_BUCKET"), S3Region: env("S3_REGION"),
 		S3AccessKeyID: env("S3_ACCESS_KEY_ID"), S3SecretAccessKey: env("S3_SECRET_ACCESS_KEY"),

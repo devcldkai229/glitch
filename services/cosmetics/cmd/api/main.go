@@ -106,7 +106,7 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port,
-		Handler:           httpapi.NewMux(httpapi.Deps{Verifier: verifier, Service: svc, Designer: studio}),
+		Handler:           httpapi.NewMux(httpapi.Deps{Verifier: verifier, Service: svc, Designer: studio, InternalKey: cfg.InternalKey}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {

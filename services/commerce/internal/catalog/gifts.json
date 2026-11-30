@@ -1,0 +1,13 @@
+{
+ "schema": 1,
+ "gifts": [
+  {"sku": "spark-heart", "name": {"en": "Spark Heart", "vi": "Tim lấp lánh"}, "price": 5, "tier": "SMALL", "effect": "gift-spark-heart"},
+  {"sku": "star-pop", "name": {"en": "Star Pop", "vi": "Sao bừng"}, "price": 10, "tier": "SMALL", "effect": "gift-star-pop"},
+  {"sku": "charm-hearts", "name": {"en": "Charm Hearts", "vi": "Mưa tim"}, "price": 25, "tier": "MEDIUM", "effect": "gift-charm-hearts"},
+  {"sku": "bloom", "name": {"en": "Bloom", "vi": "Nở hoa"}, "price": 25, "tier": "MEDIUM", "effect": "gift-bloom"},
+  {"sku": "firework", "name": {"en": "Firework", "vi": "Pháo hoa"}, "price": 50, "tier": "MEDIUM", "effect": "gift-firework"},
+  {"sku": "frost-nova", "name": {"en": "Frost Nova", "vi": "Bão tuyết"}, "price": 100, "tier": "LARGE", "effect": "gift-frost-nova"},
+  {"sku": "thunder", "name": {"en": "Thunder Strike", "vi": "Sét đánh"}, "price": 150, "tier": "LARGE", "effect": "gift-thunder"},
+  {"sku": "phoenix", "name": {"en": "Phoenix Rise", "vi": "Phượng hoàng"}, "price": 500, "tier": "EPIC", "effect": "gift-phoenix"}
+ ]
+}

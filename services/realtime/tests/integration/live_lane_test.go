@@ -173,6 +173,22 @@ func TestLiveLane(t *testing.T) {
 		t.Fatal("a ban frame stops chat at once")
 	}
 
+	// Gift frames (Commerce relay, at-least-once): delivered unsampled, once.
+	gid := uuid.Must(uuid.NewV7())
+	gift, _ := json.Marshal(map[string]any{"type": "gift", "gift_send_id": gid, "sku": "firework", "quantity": 3})
+	rdb.Publish(context.Background(), "rt:live:"+bid.String(), gift)
+	rdb.Publish(context.Background(), "rt:live:"+bid.String(), gift)
+	isGift := func(f map[string]any) bool { return f["gift_send_id"] == gid.String() }
+	if f := b.waitFor("gift", isGift, 2*time.Second); f == nil || f["quantity"].(float64) != 3 {
+		t.Fatal("gift frame delivered to every viewer")
+	}
+	if a.waitFor("gift", isGift, 2*time.Second) == nil {
+		t.Fatal("gift frame delivered on the other node")
+	}
+	if b.waitFor("gift", isGift, 700*time.Millisecond) != nil {
+		t.Fatal("a re-published gift is delivered once")
+	}
+
 	ended, _ := json.Marshal(map[string]any{"type": "ended", "reason": "HOST_ENDED"})
 	rdb.Publish(context.Background(), "rt:live:"+bid.String(), ended)
 	if a.waitFor("ended", nil, 2*time.Second) == nil {

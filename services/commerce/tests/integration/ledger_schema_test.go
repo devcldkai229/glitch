@@ -92,15 +92,15 @@ func TestLedgerInvariants(t *testing.T) {
 
 	// Gift sends: no self-gift, total = price × quantity.
 	gift := uuid.Must(uuid.NewV7())
-	if _, err := pool.Exec(ctx, `INSERT INTO commerce.gift_definitions (id, sku, name, price_units, asset_key, animation_profile, tier, state)
-		VALUES ($1, 'spark', 'Spark', 10, 'pvfx/spark', 'burst', 'SMALL', 'ACTIVE')`, gift); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO commerce.gift_definitions (id, sku, name, name_vi, price_units, effect_item_id, effect_revision, tier, state)
+		VALUES ($1, 'spark', 'Spark', 'Tia lửa', 10, $2, 1, 'SMALL', 'ACTIVE')`, gift, uuid.Must(uuid.NewV7())); err != nil {
 		t.Fatal(err)
 	}
 	send := func(sender, recipient uuid.UUID, qty int, total int64) error {
 		_, err := pool.Exec(ctx, `INSERT INTO commerce.gift_sends (id, sender_id, recipient_id, broadcast_id, generation, gift_id,
-			price_revision, quantity, unit_price, total_units, ledger_transaction_id)
-			VALUES ($1, $2, $3, $4, 1, $5, 1, $6, 10, $7, $8)`,
-			uuid.Must(uuid.NewV7()), sender, recipient, uuid.Must(uuid.NewV7()), gift, qty, total, txID)
+			price_revision, quantity, unit_price, total_units, ledger_transaction_id, effect_item_id, effect_revision)
+			VALUES ($1, $2, $3, $4, 1, $5, 1, $6, 10, $7, $8, $9, 1)`,
+			uuid.Must(uuid.NewV7()), sender, recipient, uuid.Must(uuid.NewV7()), gift, qty, total, txID, uuid.Must(uuid.NewV7()))
 		return err
 	}
 	expectErr(send(user, user, 1, 10), "chk_gift_sends_self")

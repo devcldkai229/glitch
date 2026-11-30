@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useShell } from "@/hooks/bff/use-shell";
-import { joinStage, useBroadcast, useCreateBroadcast, useEndBroadcast, useStartBroadcast } from "@/hooks/live/use-live";
+import { joinStage, useBroadcast, useCreateBroadcast, useEndBroadcast, useLiveAction, useStartBroadcast } from "@/hooks/live/use-live";
 import { useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
 import { audiencesForLive, watchable, type LiveAudience, type LiveOrigin } from "@/lib/live/types";
@@ -105,6 +105,7 @@ function Studio({ id }: { id: string }) {
   const q = useBroadcast(id);
   const start = useStartBroadcast();
   const end = useEndBroadcast();
+  const action = useLiveAction();
   const preview = useRef<HTMLVideoElement>(null);
   const room = useRef<Room | null>(null);
   const [joinedStage, setSeated] = useState(false);
@@ -202,6 +203,21 @@ function Studio({ id }: { id: string }) {
             </Button>
           ) : null}
         </div>
+        {host && !["ENDED", "FAILED", "CANCELLED"].includes(b.state) ? (
+          <label className="flex w-fit items-center gap-3 text-sm text-glitch-text">
+            {t("live.flares.allowGifts")}
+            <Switch
+              checked={b.gifts_enabled}
+              disabled={action.isPending}
+              onCheckedChange={(on) =>
+                action.mutate(
+                  { id: b.id, path: "moderation", body: { action: on ? "ENABLE_GIFTS" : "DISABLE_GIFTS" } },
+                  { onError: () => toast.error(t("live.flares.failed")) },
+                )
+              }
+            />
+          </label>
+        ) : null}
         {b.state === "STARTING" ? (
           <p className="flex items-center gap-2 text-sm text-glitch-muted" aria-live="polite">
             <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden /> {t("live.starting")}

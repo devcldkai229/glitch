@@ -123,6 +123,32 @@ type room struct {
 	banned  map[uuid.UUID]time.Time
 	slow    time.Duration
 	cancel  context.CancelFunc
+	// gifts remembers recent gift_send_ids: the Commerce relay is
+	// at-least-once, a viewer must see each gift once.
+	gifts    map[uuid.UUID]struct{}
+	giftRing []uuid.UUID
+}
+
+// giftMemory bounds the per-room duplicate filter.
+const giftMemory = 512
+
+// seenGift records id and reports whether it was already delivered.
+func (r *room) seenGift(id uuid.UUID) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.gifts[id]; ok {
+		return true
+	}
+	if r.gifts == nil {
+		r.gifts = make(map[uuid.UUID]struct{}, giftMemory)
+	}
+	if len(r.giftRing) >= giftMemory {
+		delete(r.gifts, r.giftRing[0])
+		r.giftRing = r.giftRing[1:]
+	}
+	r.gifts[id] = struct{}{}
+	r.giftRing = append(r.giftRing, id)
+	return false
 }
 
 func channel(id uuid.UUID) string { return channelPrefix + id.String() }
@@ -197,8 +223,9 @@ func (r *room) run(ctx context.Context) {
 			if !ok {
 				return
 			}
-			r.control([]byte(m.Payload))
-			r.fanout([]byte(m.Payload))
+			if r.control([]byte(m.Payload)) {
+				r.fanout([]byte(m.Payload))
+			}
 		case <-react.C:
 			r.mu.Lock()
 			if len(r.reacts) == 0 {
@@ -232,19 +259,24 @@ func (r *room) heartbeat(ctx context.Context) {
 	r.fanout(raw)
 }
 
-// control applies moderation / settings frames from Broadcast Control locally.
-func (r *room) control(raw []byte) {
+// control applies moderation / settings frames from Broadcast Control locally
+// and reports whether the frame should reach the viewers.
+func (r *room) control(raw []byte) bool {
 	var f struct {
 		Type    string    `json:"type"`
 		Action  string    `json:"action"`
 		UserID  uuid.UUID `json:"user_id"`
 		Until   time.Time `json:"until"`
 		Seconds int       `json:"seconds"`
+		// Gift frames from Commerce (GL-ADR-042): never sampled or bucketed.
+		GiftSendID uuid.UUID `json:"gift_send_id"`
 	}
 	if json.Unmarshal(raw, &f) != nil {
-		return
+		return false
 	}
 	switch {
+	case f.Type == "gift":
+		return f.GiftSendID != uuid.Nil && !r.seenGift(f.GiftSendID)
 	case f.Type == "ended":
 		r.mu.Lock()
 		for v := range r.viewers {
@@ -272,6 +304,7 @@ func (r *room) control(raw []byte) {
 		r.slow = time.Duration(f.Seconds) * time.Second
 		r.mu.Unlock()
 	}
+	return true
 }
 
 func errFrame(code string) []byte {

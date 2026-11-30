@@ -5,14 +5,17 @@ import { Send, Users } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useBilingual } from "@/components/live/gift-overlay";
+import { useGifts } from "@/hooks/live/use-flares";
 import { liveTicket } from "@/hooks/live/use-live";
 import { useFormat, useT } from "@/i18n/provider";
 import { bffFetch } from "@/lib/bff/client";
 import type { ProfileRef } from "@/lib/community/mappers";
+import { isGiftFrame } from "@/lib/live/flares";
 import { LIVE_REACTION_EMOJI, LIVE_REACTIONS } from "@/lib/live/types";
 import { cn } from "@/lib/utils";
 
-type ChatLine = { id: string; user_id: string; text: string; at: string };
+type ChatLine = { id: string; user_id: string; text: string; at: string; gift?: { sku: string; quantity: number } };
 type Burst = { id: number; emoji: string; left: number };
 
 /** Extra frames (gift overlays, M6) other components may listen to. */
@@ -36,6 +39,8 @@ export function LiveChat({ broadcastId, onFrame, onEnded }: { broadcastId: strin
   const [notice, setNotice] = useState("");
   const [text, setText] = useState("");
   const [bursts, setBursts] = useState<Burst[]>([]);
+  const pick = useBilingual();
+  const giftNames = Object.fromEntries((useGifts().data?.items ?? []).map((g) => [g.sku, g.name]));
   const ws = useRef<WebSocket | null>(null);
   const frameCb = useRef(onFrame);
   const endedCb = useRef(onEnded);
@@ -103,6 +108,13 @@ export function LiveChat({ broadcastId, onFrame, onEnded }: { broadcastId: strin
             case "moderation":
               if (f.action === "SLOW_MODE") setSlow(Number(f.seconds) || 0);
               break;
+            case "gift":
+              if (isGiftFrame(f)) {
+                const line: ChatLine = { id: f.gift_send_id, user_id: f.sender_id, text: "", at: f.at, gift: { sku: f.sku, quantity: f.quantity } };
+                setLines((ls) => [...ls.slice(-199), line]);
+                resolveNames([f.sender_id]);
+              }
+              break;
             case "error":
               setNotice(f.code === "rate_limited" ? t("live.chat.rateLimited") : f.code === "chat_not_allowed" ? t("live.chat.notAllowed") : "");
               break;
@@ -168,7 +180,13 @@ export function LiveChat({ broadcastId, onFrame, onEnded }: { broadcastId: strin
         {lines.map((l) => (
           <li key={l.id} className="break-words">
             <span className="font-semibold text-glitch-accent">{names[l.user_id]?.displayName ?? "…"}</span>{" "}
-            <span className="text-glitch-text">{l.text}</span>
+            {l.gift ? (
+              <span className="text-amber-300" data-testid="chat-gift">
+                🎁 {t("live.flares.chatLine", { qty: l.gift.quantity, gift: pick(giftNames[l.gift.sku]) || l.gift.sku })}
+              </span>
+            ) : (
+              <span className="text-glitch-text">{l.text}</span>
+            )}
           </li>
         ))}
       </ol>

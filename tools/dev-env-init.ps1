@@ -141,6 +141,7 @@ $keys = @{
   PUBLISHING_INTERNAL_API_KEY     = Get-Or-NewKey "PUBLISHING_INTERNAL_API_KEY" @($existing["publishing"])
   BROADCAST_INTERNAL_API_KEY      = Get-Or-NewKey "BROADCAST_INTERNAL_API_KEY" @($existing["broadcast"], $existing["commerce"])
   COMMERCE_INTERNAL_API_KEY       = Get-Or-NewKey "COMMERCE_INTERNAL_API_KEY" @($existing["commerce"])
+  COSMETICS_INTERNAL_API_KEY      = Get-Or-NewKey "COSMETICS_INTERNAL_API_KEY" @($existing["cosmetics"], $existing["commerce"])
   # GLITCH Live (GL-ADR-040/041): signs playback grants and live-lane tickets;
   # shared by Broadcast Control (issues) and the Realtime live lane (verifies).
   LIVE_GRANT_SECRET               = Get-Or-NewKey "LIVE_GRANT_SECRET" @($existing["broadcast"], $existing["realtime"])
@@ -289,6 +290,8 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["S3_ACCESS_KEY_ID"] = "test"; $v["S3_SECRET_ACCESS_KEY"] = "test"
       # Voice-join entrance (GL-ADR-036): Media internal read.
       $v["MEDIA_INTERNAL_URL"] = "http://127.0.0.1:8087"; $v["MEDIA_INTERNAL_API_KEY"] = $keys.MEDIA_INTERNAL_API_KEY
+      # Live gift effects (GL-ADR-042): Commerce reads them over /internal.
+      $v["COSMETICS_INTERNAL_API_KEY"] = $keys.COSMETICS_INTERNAL_API_KEY
     }
     "publishing" {
       # Publishing (GL-ADR-038): Glints; LocalStack S3 quarantine + assets buckets, SNS events.
@@ -317,6 +320,9 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["PORT"] = "8094"; $v["HTTP_BIND"] = "127.0.0.1"
       $v["COMMERCE_INTERNAL_API_KEY"] = $keys.COMMERCE_INTERNAL_API_KEY
       $v["BROADCAST_INTERNAL_URL"] = "http://127.0.0.1:8093"; $v["BROADCAST_INTERNAL_API_KEY"] = $keys.BROADCAST_INTERNAL_API_KEY
+      # Gift effects are Cosmetics GIFT_EFFECT items (pinned by revision); gift frames go to the live lane Redis.
+      $v["COSMETICS_INTERNAL_URL"] = "http://127.0.0.1:8091"; $v["COSMETICS_INTERNAL_API_KEY"] = $keys.COSMETICS_INTERNAL_API_KEY
+      $v["REDIS_LIVE_URL"] = "redis://127.0.0.1:6380/0"
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
     }
     "realtime" {

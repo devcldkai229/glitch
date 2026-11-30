@@ -21,6 +21,7 @@ import (
 	app "github.com/devcldkai229/glitch/services/cosmetics/internal/application/cosmetics"
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/catalog"
 	domain "github.com/devcldkai229/glitch/services/cosmetics/internal/domain/cosmetics"
+	"github.com/devcldkai229/glitch/services/cosmetics/internal/ports"
 	"github.com/devcldkai229/glitch/services/cosmetics/migrations"
 )
 
@@ -82,7 +83,7 @@ func TestCatalogLoadoutAndSets(t *testing.T) {
 		t.Fatal(err)
 	}
 	n, err := store.SyncCatalog(ctx, cat)
-	if err != nil || n != 63 {
+	if err != nil || n != 63+8 { // 63 catalog items + 8 Live gift effects
 		t.Fatalf("first sync: %d %v", n, err)
 	}
 	// Idempotent: no new revisions without a change.
@@ -186,5 +187,72 @@ func TestConcurrentEditsOneWins(t *testing.T) {
 	wg.Wait()
 	if ok != 1 || conflicts != 2 {
 		t.Fatalf("ok=%d conflicts=%d", ok, conflicts)
+	}
+}
+
+// TestGiftEffects (GL-ADR-042): gift effects sync as GIFT_EFFECT items with
+// no slot, stay out of the shop and launch claims, and a pinned revision
+// keeps reading the same render spec after a new revision is published.
+func TestGiftEffects(t *testing.T) {
+	pool := migrated(t)
+	ctx := context.Background()
+	store := &postgres.Store{Pool: pool}
+	cat, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SyncCatalog(ctx, cat); err != nil {
+		t.Fatal(err)
+	}
+	gs, err := store.GiftEffects(ctx)
+	if err != nil || len(gs) != len(cat.GiftEffects) || gs[0].Slug != cat.GiftEffects[0].Slug || gs[0].Revision != 1 {
+		t.Fatalf("gift effects: %d %v", len(gs), err)
+	}
+	var slots int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM cosmetics.item_slots s JOIN cosmetics.items i ON i.id = s.item_id
+		WHERE i.kind = 'GIFT_EFFECT'`).Scan(&slots)
+	if slots != 0 {
+		t.Fatal("gift effects are never equipable")
+	}
+	view, err := store.Catalog(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range view.Items {
+		if it.Kind == "GIFT_EFFECT" {
+			t.Fatal("gift effects stay out of the shop catalog")
+		}
+	}
+	got, err := store.GrantLaunchGifts(ctx, uuid.New(), []string{gs[0].Slug})
+	if !errors.Is(err, ports.ErrNotFound) || len(got) != 0 {
+		t.Fatalf("gift effects cannot be claimed: %v %v", got, err)
+	}
+
+	// New render spec → revision 2; the pinned revision 1 still reads.
+	first := string(gs[0].Render)
+	cat.GiftEffects[0].Render.Scale = 1.25
+	if n, err := store.SyncCatalog(ctx, cat); err != nil || n != 1 {
+		t.Fatalf("revision sync: %d %v", n, err)
+	}
+	gs2, _ := store.GiftEffects(ctx)
+	if gs2[0].Revision != 2 {
+		t.Fatalf("current revision: %d", gs2[0].Revision)
+	}
+	pinned, err := store.GiftEffectRevisions(ctx, []ports.GiftEffectRef{{ItemID: gs[0].ItemID, Revision: 1},
+		{ItemID: gs[0].ItemID, Revision: 2}, {ItemID: uuid.New(), Revision: 1}})
+	if err != nil || len(pinned) != 2 {
+		t.Fatalf("pinned reads: %d %v", len(pinned), err)
+	}
+	for _, p := range pinned {
+		if p.Revision == 1 && string(p.Render) != first {
+			t.Fatal("a pinned revision never changes")
+		}
+	}
+	// Revoked: never drawn again.
+	if _, err := pool.Exec(ctx, `UPDATE cosmetics.items SET status = 'REVOKED' WHERE id = $1`, gs[0].ItemID); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := store.GiftEffectRevisions(ctx, []ports.GiftEffectRef{{ItemID: gs[0].ItemID, Revision: 1}}); len(p) != 0 {
+		t.Fatal("a revoked gift effect is not drawn")
 	}
 }

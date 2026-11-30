@@ -455,3 +455,21 @@ func dedupeIDs(xs []uuid.UUID) []uuid.UUID {
 	}
 	return out
 }
+
+// GiftEffects lists published Live gift effects at their current revision.
+func (s *Service) GiftEffects(ctx context.Context) ([]ports.GiftEffect, error) {
+	gs, err := s.Store.GiftEffects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	return gs, nil
+}
+
+// GiftEffectRevisions reads pinned gift-effect revisions (revoked ones are left out).
+func (s *Service) GiftEffectRevisions(ctx context.Context, refs []ports.GiftEffectRef) ([]ports.GiftEffect, error) {
+	gs, err := s.Store.GiftEffectRevisions(ctx, refs)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	return gs, nil
+}

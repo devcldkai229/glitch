@@ -1408,5 +1408,127 @@
     "message.first": "hex-mark"
    }
   }
+ ],
+ "gift_effects": [
+  {
+   "slug": "gift-spark-heart",
+   "rarity": "COMMON",
+   "name": {
+    "en": "Spark Heart",
+    "vi": "Tim lấp lánh"
+   },
+   "render": {
+    "asset": "pvfx/ui/heart-pickup",
+    "colors": [
+     "#fb7185",
+     "#f472b6"
+    ]
+   }
+  },
+  {
+   "slug": "gift-star-pop",
+   "rarity": "COMMON",
+   "name": {
+    "en": "Star Pop",
+    "vi": "Sao bừng"
+   },
+   "render": {
+    "asset": "pvfx/ui/star-burst-pickup",
+    "colors": [
+     "#facc15",
+     "#fde68a"
+    ]
+   }
+  },
+  {
+   "slug": "gift-charm-hearts",
+   "rarity": "RARE",
+   "name": {
+    "en": "Charm Hearts",
+    "vi": "Mưa tim"
+   },
+   "render": {
+    "asset": "pvfx/status/charm-hearts",
+    "colors": [
+     "#f472b6",
+     "#fb7185"
+    ]
+   }
+  },
+  {
+   "slug": "gift-bloom",
+   "rarity": "RARE",
+   "name": {
+    "en": "Bloom",
+    "vi": "Nở hoa"
+   },
+   "render": {
+    "asset": "pvfx/nature/bloom-heal",
+    "colors": [
+     "#34d399",
+     "#a3e635"
+    ]
+   }
+  },
+  {
+   "slug": "gift-firework",
+   "rarity": "RARE",
+   "name": {
+    "en": "Firework",
+    "vi": "Pháo hoa"
+   },
+   "render": {
+    "asset": "pvfx/explosions/firework-burst",
+    "colors": [
+     "#818cf8",
+     "#f472b6"
+    ]
+   }
+  },
+  {
+   "slug": "gift-frost-nova",
+   "rarity": "EPIC",
+   "name": {
+    "en": "Frost Nova",
+    "vi": "Bão tuyết"
+   },
+   "render": {
+    "asset": "pvfx/ice/frost-nova",
+    "colors": [
+     "#67e8f9",
+     "#e0f2fe"
+    ]
+   }
+  },
+  {
+   "slug": "gift-thunder",
+   "rarity": "EPIC",
+   "name": {
+    "en": "Thunder Strike",
+    "vi": "Sét đánh"
+   },
+   "render": {
+    "asset": "pvfx/lightning/lightning-strike",
+    "colors": [
+     "#a78bfa",
+     "#facc15"
+    ]
+   }
+  },
+  {
+   "slug": "gift-phoenix",
+   "rarity": "LEGENDARY",
+   "name": {
+    "en": "Phoenix Rise",
+    "vi": "Phượng hoàng"
+   },
+   "render": {
+    "asset": "pvfx/fire/phoenix-burst",
+    "colors": [
+     "#f97316",
+     "#facc15"
+    ]
+   }
+  }
  ]
 }

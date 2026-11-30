@@ -50,11 +50,21 @@ type Set struct {
 	Slots      map[string]string `json:"slots"`
 }
 
+// GiftEffect is a Live gift visual (GL-ADR-042): an item of kind
+// GIFT_EFFECT with no slot and no collection. Commerce pins (item, revision).
+type GiftEffect struct {
+	Slug   string            `json:"slug"`
+	Rarity string            `json:"rarity"`
+	Name   Text              `json:"name"`
+	Render domain.RenderSpec `json:"render"`
+}
+
 // Catalog is the whole launch catalog.
 type Catalog struct {
 	Schema      int          `json:"schema"`
 	Collections []Collection `json:"collections"`
 	Sets        []Set        `json:"sets"`
+	GiftEffects []GiftEffect `json:"gift_effects"`
 }
 
 // Load parses and validates the embedded catalog.
@@ -94,6 +104,22 @@ func Parse(b []byte) (Catalog, error) {
 			}
 			items[it.Slug] = it
 		}
+	}
+	for _, g := range c.GiftEffects {
+		if g.Slug == "" || items[g.Slug].Slug != "" {
+			return Catalog{}, fmt.Errorf("catalog: bad or duplicate gift effect %q", g.Slug)
+		}
+		if !validRarity(g.Rarity) {
+			return Catalog{}, fmt.Errorf("catalog: gift effect %q: rarity %q", g.Slug, g.Rarity)
+		}
+		if err := g.Render.Validate(); err != nil {
+			return Catalog{}, fmt.Errorf("catalog: gift effect %q: %w", g.Slug, err)
+		}
+		// Gift effects never shake the screen or take it over.
+		if err := domain.ValidatePremium("", g.Rarity, g.Render); err != nil {
+			return Catalog{}, fmt.Errorf("catalog: gift effect %q: %w", g.Slug, err)
+		}
+		items[g.Slug] = Item{Slug: g.Slug, Kind: domain.KindGiftEffect}
 	}
 	for _, s := range c.Sets {
 		if !cols[s.Collection] {

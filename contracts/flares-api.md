@@ -1,0 +1,79 @@
+# Flares API (GL-ADR-042): Commerce gift simulator
+
+Service: `services/commerce` (:8094, schema `commerce`) plus the worker `cmd/outbox-relay`. Browser access goes
+only through the BFF gateway `/api/gw/commerce/v1/*` (GET and POST only). `/internal/*` is never routed from the edge.
+
+Status: **IMPLEMENTED (M6, 2026-11-30)**.
+
+**Simulated credits only.** Unit `FLARE_CREDIT`, an integer. There is no purchase, payout, withdrawal or conversion
+to money.
+
+## Ledger rules
+
+The SQL enforces these rules (migration 00001):
+
+- Double entry: every transaction's entries sum to 0, checked at COMMIT.
+- Entries are immutable. A refund is a compensating transaction (`reversal_of`) and is allowed once.
+- A USER balance never goes below 0 (CHECK on `balance_cache`, moved in the same transaction as the entries).
+- `UNIQUE (actor_id, idempotency_key)`: a retry can never charge twice.
+- A send row-locks only the sender's account. The PLATFORM accounts (grant source, gift sink) are never locked.
+  Their balance is the sum of their entries.
+- Broadcast Control is asked before the transaction, never inside it.
+
+## Public routes (verified Cognito access token)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/v1/wallet` | `{balance, unit, simulated: true, claimed_today, daily_grant, cap, next_grant_at}` |
+| POST | `/v1/wallet/daily-grant` | Free top-up, once per UTC day: `min(100, 1000 − balance)`. Returns `{granted, balance, already_claimed}` |
+| GET | `/v1/gifts` | ACTIVE gifts `{id, sku, name{en,vi}, price, tier, effect{item_id, revision}}` |
+| POST | `/v1/broadcasts/{id}/gifts` | Header `Idempotency-Key` (8–128 visible chars) is required; without it → 428. Body `{gift_id, quantity 1..99}`. Returns 201 with the receipt and `balance`. A replay with the same key and request returns 200 `Idempotent-Replayed: true` with the first receipt (even after the broadcast ended). The same key with a different request → 409 `idempotency_conflict` |
+| GET | `/v1/me/gift-receipts?cursor=&limit=` | The caller's own sends, newest first (keyset `created_at_id`) |
+
+Send errors:
+
+| Status | Code | Meaning |
+|---|---|---|
+| 400 | `invalid_input` | Bad quantity or key, or the sender is the host |
+| 403 | `inactive` | |
+| 404 | `not_found` | Unknown gift, or a broadcast the sender may not watch (drafts included) |
+| 409 | `insufficient_credits` | |
+| 409 | `not_live` | |
+| 409 | `gifts_disabled` | The host turned Flares off: Broadcast moderation `DISABLE_GIFTS` |
+| 503 | `unavailable` | Fail closed when Broadcast or Identity cannot answer |
+
+## Internal routes (`X-Glitch-Internal-Key`)
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/internal/v1/gift-sends/{id}/refund` | `{operator_id}`. Compensating entries sink → sender, once (concurrent calls are serialized). The send becomes `REFUNDED` |
+| GET | `/internal/v1/reconciliation` | `{accounts, mismatches[], imbalance}`. The relay worker also logs this every 5 min |
+
+## Catalog and effects
+
+- Gifts are defined in `internal/catalog/gifts.json` (sku, names, price, tier, Cosmetics effect slug).
+- Every 10 min, starting at start-up, Commerce reads Cosmetics `GET /internal/v1/gift-effects` and pins
+  `(effect_item_id, effect_revision)` into `gift_definitions`.
+- A price change bumps `price_revision`.
+- A gift whose effect is not published is skipped.
+- Each send copies the pin, so a receipt replays exactly what was sent.
+- Clients draw an effect with Cosmetics `GET /v1/gift-effects?refs=<item>:<rev>,…` (at most 50). Revisions are
+  immutable and cacheable. Revoked effects are left out.
+
+## Live lane delivery
+
+The outbox relay polls every 250 ms. For each `gift.sent` row it publishes this frame on Redis `redis-live`
+channel `rt:live:{broadcast}`:
+
+```json
+{"type":"gift","gift_send_id":"…","sender_id":"…","sku":"firework","tier":"MEDIUM","quantity":3,
+ "effect":{"item_id":"…","revision":1},"at":"…"}
+```
+
+- Frames carry no prices and no balances.
+- The lane never samples gift frames, and drops duplicates by `gift_send_id` (512 per room).
+- Web overlay (`components/live/gift-overlay.tsx`):
+  - plays the pinned sprite once and shows a "who sent what" banner;
+  - shows a chat line for the gift;
+  - viewers can hide effects (stored per device);
+  - follows reduced motion and the cosmetics "play effects" preference.

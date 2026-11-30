@@ -100,6 +100,57 @@ func (s *Store) SyncCatalog(ctx context.Context, c catalog.Catalog) (int, error)
 				itemIDs[it.Slug] = id
 			}
 		}
+		// Live gift effects (GL-ADR-042): no collection, no slot. A changed
+		// render spec is a new revision; Commerce re-pins on its next sync and
+		// earlier receipts keep replaying the revision they were sent with.
+		for i, g := range c.GiftEffects {
+			spec, err := json.Marshal(g.Render)
+			if err != nil {
+				return err
+			}
+			var id uuid.UUID
+			var rev int
+			var same bool
+			var kind string
+			err = tx.QueryRow(ctx, `
+				SELECT i.id, i.current_revision, r.render_spec = $2::jsonb, i.kind
+				FROM cosmetics.items i JOIN cosmetics.item_revisions r ON r.item_id = i.id AND r.revision = i.current_revision
+				WHERE i.slug = $1`, g.Slug, spec).Scan(&id, &rev, &same, &kind)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				id = newID()
+				if _, err := tx.Exec(ctx, `
+					INSERT INTO cosmetics.items (id, slug, kind, rarity, name_en, name_vi, current_revision, sort_order)
+					VALUES ($1, $2, $3, $4, $5, $6, 1, $7)`, id, g.Slug, domain.KindGiftEffect, g.Rarity, g.Name.EN, g.Name.VI, i); err != nil {
+					return fmt.Errorf("gift effect %s: %w", g.Slug, err)
+				}
+				if _, err := tx.Exec(ctx, `INSERT INTO cosmetics.item_revisions (item_id, revision, render_schema_version, render_spec) VALUES ($1, 1, $2, $3)`,
+					id, domain.RenderSchemaVersion, spec); err != nil {
+					return err
+				}
+				changed++
+			case err != nil:
+				return err
+			case kind != domain.KindGiftEffect:
+				return fmt.Errorf("gift effect %s: slug already used by a %s item", g.Slug, kind)
+			default:
+				if !same {
+					rev++
+					if _, err := tx.Exec(ctx, `INSERT INTO cosmetics.item_revisions (item_id, revision, render_schema_version, render_spec) VALUES ($1, $2, $3, $4)`,
+						id, rev, domain.RenderSchemaVersion, spec); err != nil {
+						return err
+					}
+					changed++
+				}
+				if _, err := tx.Exec(ctx, `
+					UPDATE cosmetics.items SET rarity = $2, name_en = $3, name_vi = $4, current_revision = $5, sort_order = $6,
+					       updated_at = now(), version = version + 1
+					WHERE id = $1 AND (rarity, name_en, name_vi, current_revision, sort_order) IS DISTINCT FROM ($2, $3, $4, $5, $6)`,
+					id, g.Rarity, g.Name.EN, g.Name.VI, rev, i); err != nil {
+					return err
+				}
+			}
+		}
 		for i, set := range c.Sets {
 			var id uuid.UUID
 			if err := tx.QueryRow(ctx, `
@@ -155,7 +206,7 @@ func (s *Store) Catalog(ctx context.Context) (ports.CatalogView, error) {
 		FROM cosmetics.items i
 		JOIN cosmetics.item_revisions r ON r.item_id = i.id AND r.revision = i.current_revision
 		LEFT JOIN cosmetics.collections c ON c.id = i.collection_id
-		WHERE i.status IN ('PUBLISHED', 'RETIRED')
+		WHERE i.status IN ('PUBLISHED', 'RETIRED') AND i.kind <> 'GIFT_EFFECT'
 		ORDER BY c.sort_order NULLS LAST, i.sort_order, i.id`)
 	if err != nil {
 		return v, err
@@ -202,7 +253,7 @@ func (s *Store) Inventory(ctx context.Context, userID uuid.UUID) ([]ports.Owned,
 func (s *Store) GrantLaunchGifts(ctx context.Context, userID uuid.UUID, slugs []string) ([]string, error) {
 	var granted []string
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id, slug FROM cosmetics.items WHERE slug = ANY($1) AND status = 'PUBLISHED' ORDER BY slug`, slugs)
+		rows, err := tx.Query(ctx, `SELECT id, slug FROM cosmetics.items WHERE slug = ANY($1) AND status = 'PUBLISHED' AND kind <> 'GIFT_EFFECT' ORDER BY slug`, slugs)
 		if err != nil {
 			return err
 		}
@@ -385,4 +436,54 @@ func (s *Store) ApplyLoadout(ctx context.Context, userID uuid.UUID, expected int
 		return ports.Loadout{}, err
 	}
 	return s.Loadout(ctx, userID)
+}
+
+// GiftEffects lists the published gift effects at their current revision
+// (Commerce's catalog sync).
+func (s *Store) GiftEffects(ctx context.Context) ([]ports.GiftEffect, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT i.id, i.slug, i.current_revision, i.rarity, i.name_en, i.name_vi, r.render_spec
+		FROM cosmetics.items i JOIN cosmetics.item_revisions r ON r.item_id = i.id AND r.revision = i.current_revision
+		WHERE i.kind = 'GIFT_EFFECT' AND i.status = 'PUBLISHED'
+		ORDER BY i.sort_order, i.id`)
+	if err != nil {
+		return nil, err
+	}
+	return scanGiftEffects(rows)
+}
+
+// GiftEffectRevisions reads pinned (item, revision) pairs. REVOKED items and
+// unknown pairs are left out (the client draws nothing for them).
+func (s *Store) GiftEffectRevisions(ctx context.Context, refs []ports.GiftEffectRef) ([]ports.GiftEffect, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	ids := make([]uuid.UUID, len(refs))
+	revs := make([]int32, len(refs))
+	for i, r := range refs {
+		ids[i], revs[i] = r.ItemID, int32(r.Revision)
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT i.id, i.slug, r.revision, i.rarity, i.name_en, i.name_vi, r.render_spec
+		FROM unnest($1::uuid[], $2::int[]) AS q(item_id, revision)
+		JOIN cosmetics.item_revisions r ON r.item_id = q.item_id AND r.revision = q.revision
+		JOIN cosmetics.items i ON i.id = r.item_id
+		WHERE i.kind = 'GIFT_EFFECT' AND i.status <> 'REVOKED'`, ids, revs)
+	if err != nil {
+		return nil, err
+	}
+	return scanGiftEffects(rows)
+}
+
+func scanGiftEffects(rows pgx.Rows) ([]ports.GiftEffect, error) {
+	defer rows.Close()
+	var out []ports.GiftEffect
+	for rows.Next() {
+		var g ports.GiftEffect
+		if err := rows.Scan(&g.ItemID, &g.Slug, &g.Revision, &g.Rarity, &g.NameEN, &g.NameVI, &g.Render); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
 }

@@ -12,13 +12,21 @@ import { buttonVariants } from "@/components/ui/button";
 import { useBroadcast } from "@/hooks/live/use-live";
 import { useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
-import { watchable } from "@/lib/live/types";
+import { watchable, type BroadcastDetail } from "@/lib/live/types";
 
 /** Extra layers above the player (gift overlay, M6) receive live-lane frames. */
 export type WatchOverlay = (props: { broadcastId: string; frames: LaneFrame[]; giftsEnabled: boolean }) => React.ReactNode;
 
 /** /app/live/{id}: player + live chat. Broadcast Control decides who may watch. */
-export function LiveWatch({ id, overlay: Overlay, footer }: { id: string; overlay?: WatchOverlay; footer?: React.ReactNode }) {
+export function LiveWatch({
+  id,
+  overlay: Overlay,
+  footer,
+}: {
+  id: string;
+  overlay?: WatchOverlay;
+  footer?: (b: BroadcastDetail["broadcast"]) => React.ReactNode;
+}) {
   const t = useT();
   const q = useBroadcast(id);
   const [ended, setEnded] = useState(false);
@@ -70,7 +78,7 @@ export function LiveWatch({ id, overlay: Overlay, footer }: { id: string; overla
             </Link>
           ) : null}
         </div>
-        {footer}
+        {isLive && footer ? footer(b) : null}
       </div>
       {isLive ? (
         <LiveChat

@@ -38,6 +38,10 @@ type Config struct {
 	MediaInternalKey     string
 	BroadcastBaseURL     string
 	BroadcastInternalKey string
+	CosmeticsBaseURL     string
+	CosmeticsInternalKey string
+	// RedisLiveURL: the live lane Redis the outbox relay publishes gift frames to.
+	RedisLiveURL string
 }
 
 func env(k string) string { return strings.TrimSpace(os.Getenv(k)) }
@@ -52,6 +56,8 @@ func Load() (Config, error) {
 		CommunityBaseURL: env("COMMUNITY_INTERNAL_URL"), CommunityInternalKey: env("COMMUNITY_INTERNAL_API_KEY"),
 		MediaBaseURL: env("MEDIA_INTERNAL_URL"), MediaInternalKey: env("MEDIA_INTERNAL_API_KEY"),
 		BroadcastBaseURL: env("BROADCAST_INTERNAL_URL"), BroadcastInternalKey: env("BROADCAST_INTERNAL_API_KEY"),
+		CosmeticsBaseURL: env("COSMETICS_INTERNAL_URL"), CosmeticsInternalKey: env("COSMETICS_INTERNAL_API_KEY"),
+		RedisLiveURL: env("REDIS_LIVE_URL"),
 	}
 	if c.Port == "" {
 		c.Port = DefaultPort

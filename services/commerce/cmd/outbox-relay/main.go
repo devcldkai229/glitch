@@ -1,0 +1,88 @@
+// Command outbox-relay delivers Commerce outbox rows (gift.sent → live lane
+// gift frames) and runs the periodic ledger reconciliation (GL-ADR-042).
+package main
+
+import (
+	"context"
+	"log"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/commerce/internal/config"
+	"github.com/devcldkai229/glitch/services/commerce/internal/relay"
+)
+
+type redisPublisher struct{ c *redis.Client }
+
+func (p redisPublisher) Publish(ctx context.Context, channel string, frame []byte) error {
+	return p.c.Publish(ctx, channel, frame).Err()
+}
+
+func main() {
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if cfg.RedisLiveURL == "" {
+		log.Fatal("config: REDIS_LIVE_URL is required for the gift relay")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	pcfg, err := pgxpool.ParseConfig(cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("db: %v", err)
+	}
+	pcfg.MaxConns = 4
+	pool, err := pgxpool.NewWithConfig(ctx, pcfg)
+	if err != nil {
+		log.Fatalf("db: %v", err)
+	}
+	defer pool.Close()
+	opt, err := redis.ParseURL(cfg.RedisLiveURL)
+	if err != nil {
+		log.Fatalf("redis: %v", err)
+	}
+	rdb := redis.NewClient(opt)
+	defer rdb.Close()
+
+	r := &relay.Relay{Pool: pool, Publisher: redisPublisher{rdb}}
+	store := &postgres.Store{Pool: pool}
+	// Gift overlays should feel instant: poll the (partial-indexed) due rows often.
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	reconcile := time.NewTicker(5 * time.Minute)
+	defer reconcile.Stop()
+	cleanup := time.NewTicker(time.Hour)
+	defer cleanup.Stop()
+	log.Printf("commerce outbox-relay started")
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			r.Drain(ctx)
+		case <-reconcile.C:
+			rep, err := store.Reconcile(ctx)
+			switch {
+			case err != nil:
+				log.Printf("reconcile: %v", err)
+			case len(rep.Mismatches) > 0 || rep.Imbalance != 0:
+				log.Printf("reconcile: MISMATCH accounts=%d mismatched=%d imbalance=%d", rep.Accounts, len(rep.Mismatches), rep.Imbalance)
+			default:
+				log.Printf("reconcile: ok accounts=%d", rep.Accounts)
+			}
+		case <-cleanup.C:
+			if n, err := r.Cleanup(ctx); err != nil {
+				log.Printf("cleanup: %v", err)
+			} else if n > 0 {
+				log.Printf("cleanup: %d delivered row(s) removed", n)
+			}
+		}
+	}
+}

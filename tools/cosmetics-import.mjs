@@ -36,6 +36,8 @@ for (const line of readFileSync(join(pack, "CHECKSUMS.sha256"), "utf8").split(/\
 const KEY = /^pvfx\/([a-z]+)\/([a-z0-9-]+)(?:@([a-z]+))?$/;
 const keys = new Set();
 for (const c of catalog.collections) for (const it of c.items) keys.add(it.render.asset);
+// Live gift effects (GL-ADR-042) draw from the same verified pack.
+for (const g of catalog.gift_effects ?? []) keys.add(g.render.asset);
 
 function verified(rel) {
   const abs = resolve(pack, rel);
