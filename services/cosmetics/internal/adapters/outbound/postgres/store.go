@@ -171,9 +171,45 @@ func (s *Store) SyncCatalog(ctx context.Context, c catalog.Catalog) (int, error)
 				}
 			}
 		}
-		return nil
+		return retireMissing(ctx, tx, c)
 	})
 	return changed, err
+}
+
+// retireMissing leaves the catalog in step with catalog.json: catalog rows
+// no longer listed are RETIRED (owners keep and can still wear their items;
+// the shop stops selling them) and listed ones are PUBLISHED again.
+// Designer rows and Live gift effects are not touched.
+func retireMissing(ctx context.Context, tx pgx.Tx, c catalog.Catalog) error {
+	var cols, items, sets []string
+	for _, col := range c.Collections {
+		cols = append(cols, col.Slug)
+		for _, it := range col.Items {
+			items = append(items, it.Slug)
+		}
+	}
+	for _, s := range c.Sets {
+		sets = append(sets, s.Slug)
+	}
+	for _, q := range []struct {
+		sql   string
+		slugs []string
+	}{
+		{`UPDATE cosmetics.collections SET status = CASE WHEN slug = ANY($1) THEN 'PUBLISHED' ELSE 'RETIRED' END, updated_at = now()
+		  WHERE origin = 'CATALOG' AND status IN ('PUBLISHED', 'RETIRED')
+		    AND status IS DISTINCT FROM CASE WHEN slug = ANY($1) THEN 'PUBLISHED' ELSE 'RETIRED' END`, cols},
+		{`UPDATE cosmetics.items SET status = CASE WHEN slug = ANY($1) THEN 'PUBLISHED' ELSE 'RETIRED' END, updated_at = now(), version = version + 1
+		  WHERE origin = 'CATALOG' AND kind <> 'GIFT_EFFECT' AND status IN ('PUBLISHED', 'RETIRED')
+		    AND status IS DISTINCT FROM CASE WHEN slug = ANY($1) THEN 'PUBLISHED' ELSE 'RETIRED' END`, items},
+		{`UPDATE cosmetics.decorated_sets SET status = CASE WHEN slug = ANY($1) THEN 'PUBLISHED' ELSE 'RETIRED' END, updated_at = now(), version = version + 1
+		  WHERE origin = 'CATALOG' AND status IN ('PUBLISHED', 'RETIRED')
+		    AND status IS DISTINCT FROM CASE WHEN slug = ANY($1) THEN 'PUBLISHED' ELSE 'RETIRED' END`, sets},
+	} {
+		if _, err := tx.Exec(ctx, q.sql, q.slugs); err != nil {
+			return fmt.Errorf("retire: %w", err)
+		}
+	}
+	return nil
 }
 
 // Catalog reads every published or retired item with its current revision.

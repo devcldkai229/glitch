@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,12 +25,27 @@ func TestEmbeddedCatalogIsValid(t *testing.T) {
 	for _, col := range c.Collections {
 		items += len(col.Items)
 	}
-	if len(c.Collections) < 9 || items < 63 || len(c.Sets) != len(c.Collections) {
+	if len(c.Collections) < 12 || items < 84 || len(c.Sets) != len(c.Collections) {
 		t.Fatalf("catalog too small: %d collections, %d items, %d sets", len(c.Collections), items, len(c.Sets))
 	}
 	for _, s := range c.Sets {
 		if len(s.Slots) != len(domain.SlotKind) {
 			t.Fatalf("set %s fills %d slots", s.Slug, len(s.Slots))
+		}
+	}
+	// Shields and domes do not compose with the packs; every entrance plays
+	// its effect before the avatar and name appear.
+	banned := map[string]bool{"pvfx/arcane/mana-shield": true, "pvfx/scifi/energy-shield": true, "pvfx/holy/shield-bubble": true, "pvfx/water/bubble-shield": true}
+	for _, col := range c.Collections {
+		for _, it := range col.Items {
+			for _, k := range it.Render.AssetKeys() {
+				if banned[strings.SplitN(k, "@", 2)[0]] {
+					t.Errorf("%s uses %s", it.Slug, k)
+				}
+			}
+			if it.Slot == domain.SlotEntrance && it.Render.Reveal != "effect_first" {
+				t.Errorf("entrance %s reveals %q", it.Slug, it.Render.Reveal)
+			}
 		}
 	}
 }

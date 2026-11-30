@@ -83,7 +83,7 @@ func TestCatalogLoadoutAndSets(t *testing.T) {
 		t.Fatal(err)
 	}
 	n, err := store.SyncCatalog(ctx, cat)
-	if err != nil || n != 63+8 { // 63 catalog items + 8 Live gift effects
+	if err != nil || n != 84+8 { // 84 catalog items + 8 Live gift effects
 		t.Fatalf("first sync: %d %v", n, err)
 	}
 	// Idempotent: no new revisions without a change.
@@ -95,16 +95,16 @@ func TestCatalogLoadoutAndSets(t *testing.T) {
 	svc := &app.Service{Store: store, Users: users{alice}}
 
 	// Equip before owning: refused with the missing item.
-	_, err = svc.SetLoadout(ctx, "i", "s", 0, []domain.Change{{Slot: "avatar.aura", Item: "golden-halo"}})
+	_, err = svc.SetLoadout(ctx, "i", "s", 0, []domain.Change{{Slot: "avatar.aura", Item: "starlit-glint"}})
 	var missing *app.MissingItemsError
-	if !errors.As(err, &missing) || missing.Items[0] != "golden-halo" {
+	if !errors.As(err, &missing) || missing.Items[0] != "starlit-glint" {
 		t.Fatalf("equip unowned: %v", err)
 	}
 	// Apply a set the user does not fully own: nothing changes.
-	if _, err := svc.Claim(ctx, "i", "s", []string{"golden-halo"}, ""); err != nil {
+	if _, err := svc.Claim(ctx, "i", "s", []string{"starlit-glint"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ApplySet(ctx, "i", "s", 0, "celestial-set"); !errors.As(err, &missing) || len(missing.Items) != 6 {
+	if _, err := svc.ApplySet(ctx, "i", "s", 0, "celestial-choir-set"); !errors.As(err, &missing) || len(missing.Items) != 6 {
 		t.Fatalf("partial set: %v", err)
 	}
 	l, _ := svc.Loadout(ctx, "i", "s")
@@ -113,11 +113,11 @@ func TestCatalogLoadoutAndSets(t *testing.T) {
 	}
 
 	// Claim the whole set (idempotent: the halo is not granted twice), then apply it.
-	granted, err := svc.Claim(ctx, "i", "s", nil, "celestial-set")
+	granted, err := svc.Claim(ctx, "i", "s", nil, "celestial-choir-set")
 	if err != nil || len(granted) != 6 {
 		t.Fatalf("claim set: %v %v", granted, err)
 	}
-	l, err = svc.ApplySet(ctx, "i", "s", 0, "celestial-set")
+	l, err = svc.ApplySet(ctx, "i", "s", 0, "celestial-choir-set")
 	if err != nil || len(l.Slots) != 7 || l.Version != 1 {
 		t.Fatalf("apply set: %+v %v", l, err)
 	}
@@ -161,13 +161,13 @@ func TestConcurrentEditsOneWins(t *testing.T) {
 	}
 	uid := uuid.New()
 	svc := &app.Service{Store: store, Users: users{uid}}
-	if _, err := svc.Claim(ctx, "i", "s", []string{"golden-halo", "firefly-waltz", "heart-orbit"}, ""); err != nil {
+	if _, err := svc.Claim(ctx, "i", "s", []string{"starlit-glint", "firefly-dance", "lovestruck"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	ok, conflicts := 0, 0
-	for _, item := range []string{"golden-halo", "firefly-waltz", "heart-orbit"} {
+	for _, item := range []string{"starlit-glint", "firefly-dance", "lovestruck"} {
 		wg.Add(1)
 		go func(item string) {
 			defer wg.Done()
@@ -254,5 +254,64 @@ func TestGiftEffects(t *testing.T) {
 	}
 	if p, _ := store.GiftEffectRevisions(ctx, []ports.GiftEffectRef{{ItemID: gs[0].ItemID, Revision: 1}}); len(p) != 0 {
 		t.Fatal("a revoked gift effect is not drawn")
+	}
+}
+
+// TestSyncRetiresDroppedPacks: a pack removed from catalog.json leaves the
+// shop (collection, items and set RETIRED) while owners keep wearing it;
+// listing it again publishes it again. Designer packs are untouched.
+func TestSyncRetiresDroppedPacks(t *testing.T) {
+	pool := migrated(t)
+	ctx := context.Background()
+	store := &postgres.Store{Pool: pool}
+	cat, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SyncCatalog(ctx, cat); err != nil {
+		t.Fatal(err)
+	}
+	dropped := cat.Collections[0]
+	short := cat
+	short.Collections = cat.Collections[1:]
+	short.Sets = cat.Sets[1:]
+	if _, err := store.SyncCatalog(ctx, short); err != nil {
+		t.Fatal(err)
+	}
+	status := func(sql, slug string) string {
+		var s string
+		if err := pool.QueryRow(ctx, sql, slug).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if s := status(`SELECT status FROM cosmetics.collections WHERE slug = $1`, dropped.Slug); s != "RETIRED" {
+		t.Fatalf("collection: %s", s)
+	}
+	if s := status(`SELECT status FROM cosmetics.items WHERE slug = $1`, dropped.Items[0].Slug); s != "RETIRED" {
+		t.Fatalf("item: %s", s)
+	}
+	if s := status(`SELECT status FROM cosmetics.decorated_sets WHERE slug = $1`, cat.Sets[0].Slug); s != "RETIRED" {
+		t.Fatalf("set: %s", s)
+	}
+	view, err := store.Catalog(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range view.Sets {
+		if s.Slug == cat.Sets[0].Slug {
+			t.Fatal("a retired pack is still sold")
+		}
+	}
+	// Gift effects stay published.
+	if s := status(`SELECT status FROM cosmetics.items WHERE slug = $1`, cat.GiftEffects[0].Slug); s != "PUBLISHED" {
+		t.Fatalf("gift effect: %s", s)
+	}
+	// Listed again: published again.
+	if _, err := store.SyncCatalog(ctx, cat); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(`SELECT status FROM cosmetics.decorated_sets WHERE slug = $1`, cat.Sets[0].Slug); s != "PUBLISHED" {
+		t.Fatalf("set again: %s", s)
 	}
 }
