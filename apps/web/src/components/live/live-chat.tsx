@@ -94,13 +94,7 @@ export function LiveChat({
           setOnline(true);
           backoff = 1_000;
         };
-        sock.onmessage = (ev) => {
-          let f: LaneFrame;
-          try {
-            f = JSON.parse(String(ev.data)) as LaneFrame;
-          } catch {
-            return;
-          }
+        const handle = (f: LaneFrame) => {
           switch (f.type) {
             case "hello":
               setCanChat(Boolean(f.can_chat));
@@ -148,6 +142,17 @@ export function LiveChat({
               break;
           }
           frameCb.current?.(f);
+        };
+        sock.onmessage = (ev) => {
+          let f: LaneFrame;
+          try {
+            f = JSON.parse(String(ev.data)) as LaneFrame;
+          } catch {
+            return;
+          }
+          // A busy room coalesces frames: {"type":"batch","frames":[…]}.
+          if (f.type === "batch" && Array.isArray(f.frames)) (f.frames as LaneFrame[]).forEach(handle);
+          else handle(f);
         };
         sock.onclose = () => {
           setOnline(false);

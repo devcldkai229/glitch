@@ -51,8 +51,9 @@ func liveNode(t *testing.T, rdb *redis.Client, name string) *httptest.Server {
 }
 
 type liveClient struct {
-	t    *testing.T
-	conn *websocket.Conn
+	t       *testing.T
+	conn    *websocket.Conn
+	pending []map[string]any // frames unpacked from a batch, not read yet
 }
 
 func dialLive(t *testing.T, srv *httptest.Server, ticket string) (*liveClient, int) {
@@ -84,12 +85,25 @@ func (c *liveClient) waitFor(typ string, pred func(map[string]any) bool, within 
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
 	for {
-		_, raw, err := c.conn.Read(ctx)
-		if err != nil {
-			return nil
-		}
 		var f map[string]any
-		_ = json.Unmarshal(raw, &f)
+		if len(c.pending) > 0 {
+			f, c.pending = c.pending[0], c.pending[1:]
+		} else {
+			_, raw, err := c.conn.Read(ctx)
+			if err != nil {
+				return nil
+			}
+			_ = json.Unmarshal(raw, &f)
+			// A busy room coalesces frames: {"type":"batch","frames":[…]}.
+			if f["type"] == "batch" {
+				var b struct {
+					Frames []map[string]any `json:"frames"`
+				}
+				_ = json.Unmarshal(raw, &b)
+				c.pending = append(c.pending, b.Frames...)
+				continue
+			}
+		}
 		if f["type"] == typ && (pred == nil || pred(f)) {
 			return f
 		}

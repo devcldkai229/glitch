@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/http/pprof"
 	"os"
 	"os/signal"
 	"strings"
@@ -72,6 +73,13 @@ func main() {
 			log.Fatalf("live: %v", err)
 		}
 	}()
+	// Opt-in CPU / heap profiles for load tests, loopback only (LIVE_PPROF_ADDR=127.0.0.1:6095).
+	if addr := env("LIVE_PPROF_ADDR", ""); strings.HasPrefix(addr, "127.0.0.1:") {
+		pm := http.NewServeMux()
+		pm.HandleFunc("/debug/pprof/", pprof.Index)
+		pm.HandleFunc("/debug/pprof/profile", pprof.Profile)
+		go func() { log.Printf("live: pprof on %s", addr); _ = http.ListenAndServe(addr, pm) }()
+	}
 	<-ctx.Done()
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

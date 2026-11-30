@@ -25,15 +25,22 @@ import (
 
 // Limits of the lane.
 const (
-	MaxChat        = 300
-	ChatEvery      = time.Second // baseline: one message per second per viewer
-	ReactBucket    = 250 * time.Millisecond
-	ViewerTTL      = 15 * time.Second
-	ViewerEvery    = 5 * time.Second
-	SendQueue      = 256
-	MaxReactKinds  = 8
-	maxFrameBytes  = 4 << 10
-	writeTimeout   = 5 * time.Second
+	MaxChat       = 300
+	ChatEvery     = time.Second // baseline: one message per second per viewer
+	ReactBucket   = 250 * time.Millisecond
+	ViewerTTL     = 15 * time.Second
+	ViewerEvery   = 5 * time.Second
+	SendQueue     = 256
+	MaxReactKinds = 8
+	maxFrameBytes = 4 << 10
+	writeTimeout  = 5 * time.Second
+	// A busy room (BusyRoom viewers or more) collects its frames for
+	// BatchLinger and sends them as one shared "batch" message: one socket
+	// write per viewer per flush instead of one per frame (the write syscall
+	// is what a big room spends its CPU on).
+	BusyRoom       = 200
+	BatchLinger    = 100 * time.Millisecond
+	MaxBatch       = 64
 	allowedReacts  = "like,fire,laugh,wow,clap,heart"
 	ticketTyp      = "ticket"
 	channelPrefix  = "rt:live:"
@@ -127,6 +134,9 @@ type room struct {
 	// at-least-once, a viewer must see each gift once.
 	gifts    map[uuid.UUID]struct{}
 	giftRing []uuid.UUID
+	// pending holds a busy room's frames until the next flush: one shared
+	// batch per BatchLinger for every viewer instead of one write per frame.
+	pending [][]byte
 }
 
 // giftMemory bounds the per-room duplicate filter.
@@ -192,10 +202,41 @@ func (r *room) count() int {
 }
 
 // fanout delivers a frame to every local viewer; a full queue drops that
-// viewer (slow consumer), never the room.
+// viewer (slow consumer), never the room. A busy room queues the frame for
+// the next shared batch (flush).
 func (r *room) fanout(frame []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if len(r.viewers) >= BusyRoom {
+		r.pending = append(r.pending, frame)
+		if len(r.pending) >= MaxBatch {
+			r.flushLocked()
+		}
+		return
+	}
+	r.sendLocked(frame)
+}
+
+// flush sends the pending frames as one message shared by every viewer.
+func (r *room) flush() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.flushLocked()
+}
+
+func (r *room) flushLocked() {
+	switch len(r.pending) {
+	case 0:
+		return
+	case 1:
+		r.sendLocked(r.pending[0])
+	default:
+		r.sendLocked(joinBatch(r.pending))
+	}
+	r.pending = nil
+}
+
+func (r *room) sendLocked(frame []byte) {
 	for v := range r.viewers {
 		select {
 		case v.send <- frame:
@@ -214,6 +255,8 @@ func (r *room) run(ctx context.Context) {
 	defer react.Stop()
 	views := time.NewTicker(ViewerEvery)
 	defer views.Stop()
+	batch := time.NewTicker(BatchLinger)
+	defer batch.Stop()
 	r.heartbeat(ctx)
 	for {
 		select {
@@ -239,6 +282,8 @@ func (r *room) run(ctx context.Context) {
 			_ = r.lane.Redis.Publish(ctx, channel(r.id), raw).Err()
 		case <-views.C:
 			r.heartbeat(ctx)
+		case <-batch.C:
+			r.flush()
 		}
 	}
 }
@@ -416,8 +461,12 @@ func (l *Lane) Serve(ctx context.Context, conn *websocket.Conn, t Ticket) {
 		case <-ctx.Done():
 			return
 		case frame := <-v.send:
+			out := frame
+			if batch := gather(v, frame); len(batch) > 1 {
+				out = joinBatch(batch)
+			}
 			wctx, wcancel := context.WithTimeout(ctx, writeTimeout)
-			err := conn.Write(wctx, websocket.MessageText, frame)
+			err := conn.Write(wctx, websocket.MessageText, out)
 			wcancel()
 			if err != nil {
 				log.Printf("live: write: %v", err)
@@ -425,6 +474,39 @@ func (l *Lane) Serve(ctx context.Context, conn *websocket.Conn, t Ticket) {
 			}
 		}
 	}
+}
+
+// gather adds the frames already queued for v (a slow reader catching up)
+// to first, at most MaxBatch: one socket write for all of them.
+func gather(v *viewer, first []byte) [][]byte {
+	batch := [][]byte{first}
+	for len(batch) < MaxBatch {
+		select {
+		case f := <-v.send:
+			batch = append(batch, f)
+		default:
+			return batch
+		}
+	}
+	return batch
+}
+
+// joinBatch wraps already-encoded frames as {"type":"batch","frames":[…]}
+// without decoding them again.
+func joinBatch(frames [][]byte) []byte {
+	n := 32
+	for _, f := range frames {
+		n += len(f) + 1
+	}
+	out := make([]byte, 0, n)
+	out = append(out, `{"type":"batch","frames":[`...)
+	for i, f := range frames {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		out = append(out, f...)
+	}
+	return append(out, "]}"...)
 }
 
 // BadTicket is the close code for a refused ticket.

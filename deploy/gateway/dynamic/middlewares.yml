@@ -17,6 +17,20 @@ http:
         average: 100
         burst: 50
 
+    # Signed-in routes are limited per user (the bearer token), not per IP:
+    # many viewers of one live share a carrier-NAT address. The edge limit
+    # still caps one address flooding with made-up tokens.
+    glitch-rate-limit-user:
+      rateLimit:
+        average: 100
+        burst: 200
+        sourceCriterion:
+          requestHeaderName: Authorization
+    glitch-rate-limit-edge:
+      rateLimit:
+        average: 2000
+        burst: 1000
+
     # Browser (Next.js :3000) → api.localhost CORS for Identity auth + onboarding.
     glitch-cors:
       headers:
@@ -88,7 +102,8 @@ http:
         middlewares:
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-media
     strip-cosmetics:
@@ -106,7 +121,8 @@ http:
         middlewares:
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-cosmetics
     strip-publishing:
@@ -124,7 +140,8 @@ http:
         middlewares:
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-publishing
     strip-broadcast:
@@ -142,7 +159,8 @@ http:
         middlewares:
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-broadcast
     strip-commerce:
@@ -160,7 +178,8 @@ http:
         middlewares:
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-commerce
     strip-messaging:
@@ -242,7 +261,8 @@ http:
           - glitch-cors
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-identity
     community-protected:
@@ -250,7 +270,8 @@ http:
         middlewares:
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-community
     # No glitch-compress: /v1/ask is an SSE stream and must not be buffered.
@@ -258,7 +279,8 @@ http:
       chain:
         middlewares:
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-search
     messaging-protected:
@@ -266,7 +288,8 @@ http:
         middlewares:
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-messaging
     # WS upgrade (event-backbone §4, D-B4): no glitch-auth (browsers cannot send a
@@ -283,7 +306,8 @@ http:
         middlewares:
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-realtime
     notification-protected:
@@ -291,7 +315,8 @@ http:
         middlewares:
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-notification
     subscription-protected:
@@ -299,6 +324,7 @@ http:
         middlewares:
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-subscription
