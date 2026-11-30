@@ -4,6 +4,9 @@ import { useEffect, useRef, useState } from "react";
 
 import { useReducedMotion } from "motion/react";
 
+import { bffFetch } from "@/lib/bff/client";
+import { cn } from "@/lib/utils";
+
 const SVGA_KEY = /^svga\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
 /** An uploaded SVGA animation (Live gift effects): "svga/<uuid>". */
@@ -17,21 +20,29 @@ export function svgaUrl(key: string): string | null {
   return m ? `/api/cosmetics/animations/${m[1]}` : null;
 }
 
+type Meta = { width: number; height: number; audio: { n: number; start_ms: number; offset_ms: number }[] };
+
 /**
  * Plays an SVGA 2.x movie on a canvas with the `svga` player (decoding off
  * the main thread). `once` plays one pass then calls onDone; `loop` repeats.
- * Reduced motion shows the first frame only. The canvas keeps the movie's
- * aspect ratio inside the box the caller gives it.
+ * Sounds (stored apart by Cosmetics: the frame player has no audio) play on
+ * the movie's timeline while `sound` is on. Reduced motion shows the first
+ * frame only. `stretch` fills the box (designer-sized gifts); otherwise the
+ * canvas keeps the movie's aspect ratio.
  */
 export function SvgaMovie({
   asset,
   mode = "once",
+  sound = false,
+  stretch = false,
   className,
   onDone,
   onReady,
 }: {
   asset: string;
   mode?: "once" | "loop";
+  sound?: boolean;
+  stretch?: boolean;
   className?: string;
   onDone?: () => void;
   onReady?: (size: { width: number; height: number }) => void;
@@ -40,11 +51,19 @@ export function SvgaMovie({
   const reduced = useReducedMotion();
   const done = useRef(onDone);
   const ready = useRef(onReady);
+  const soundOn = useRef(sound);
+  const audios = useRef<HTMLAudioElement[]>([]);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     done.current = onDone;
     ready.current = onReady;
   });
+
+  // Muting mid-movie silences what is playing; unmuting only affects new sounds.
+  useEffect(() => {
+    soundOn.current = sound;
+    if (!sound) audios.current.forEach((a) => a.pause());
+  }, [sound]);
 
   useEffect(() => {
     const el = canvas.current;
@@ -53,6 +72,27 @@ export function SvgaMovie({
     let alive = true;
     let player: import("svga").Player | null = null;
     let parser: import("svga").Parser | null = null;
+    const timers: number[] = [];
+    const playing = audios.current;
+    const playSounds = async () => {
+      try {
+        const meta = await bffFetch<Meta>(`/api/gw/cosmetics/v1/animations/${url.split("/").pop()}`);
+        for (const s of meta.audio) {
+          timers.push(
+            window.setTimeout(() => {
+              if (!alive || !soundOn.current) return;
+              const a = new Audio(`${url}/audio/${s.n}`);
+              a.currentTime = s.offset_ms / 1000;
+              a.volume = 0.85;
+              playing.push(a);
+              void a.play().catch(() => {});
+            }, s.start_ms),
+          );
+        }
+      } catch {
+        /* a movie without its sounds is still a gift */
+      }
+    };
     void (async () => {
       try {
         const { Parser, Player } = await import("svga");
@@ -70,6 +110,8 @@ export function SvgaMovie({
         if (reduced) {
           player.setConfig({ startFrame: 0, endFrame: 1, loop: 1 });
           window.setTimeout(() => done.current?.(), 1500);
+        } else {
+          void playSounds();
         }
         player.start();
       } catch {
@@ -81,11 +123,14 @@ export function SvgaMovie({
     })();
     return () => {
       alive = false;
+      timers.forEach((t) => window.clearTimeout(t));
+      playing.forEach((a) => a.pause());
+      playing.length = 0;
       player?.destroy();
       parser?.destroy();
     };
   }, [asset, mode, reduced]);
 
   if (failed) return null;
-  return <canvas ref={canvas} className={className} data-testid="svga-movie" aria-hidden />;
+  return <canvas ref={canvas} className={cn(stretch && "size-full", className)} data-testid="svga-movie" data-sound={sound ? "on" : "off"} aria-hidden />;
 }

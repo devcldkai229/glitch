@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2, VolumeX } from "lucide-react";
 
 import { playbackGrant } from "@/hooks/live/use-live";
+import { setLiveSound } from "@/lib/live/sound";
 import { useT } from "@/i18n/provider";
 import { cn } from "@/lib/utils";
 
@@ -30,6 +31,8 @@ export function LivePlayer({ broadcastId, portrait = false, fill = false }: { br
   // Unmute: WebRTC audio elements follow, and the browser may need startAudio().
   useEffect(() => {
     mutedRef.current = muted;
+    // Gift sounds follow the player: unmuting is the user gesture that lets them play.
+    setLiveSound(!muted);
     audio.current?.querySelectorAll("audio").forEach((a) => (a.muted = muted));
     if (!muted) void room.current?.startAudio().catch(() => {});
   }, [muted]);

@@ -33,6 +33,8 @@ const RARITIES = ["COMMON", "RARE", "EPIC", "LEGENDARY"] as const;
 const TIERS: GiftTier[] = ["SMALL", "MEDIUM", "LARGE", "EPIC"];
 /** Same sizes the live overlay uses per tier. */
 const TIER_TARGET: Record<GiftTier, number> = { SMALL: 160, MEDIUM: 220, LARGE: 300, EPIC: 380 };
+/** SVGA default height per tier (share of the player), as on the live overlay. */
+const TIER_HEIGHT: Record<GiftTier, number> = { SMALL: 35, MEDIUM: 55, LARGE: 75, EPIC: 96 };
 const MAX_PRICE = 100000;
 
 function emptyDraft(asset?: string): GiftEffectDraft {
@@ -48,6 +50,81 @@ function toDraft(g: DesignerGiftEffect): GiftEffectDraft {
  * to place the gift (render.offset from the centre, as a fraction of the
  * player); the effect replays where it will appear for viewers.
  */
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const r2 = (v: number) => Math.round(v * 1000) / 1000;
+type Corner = "nw" | "ne" | "sw" | "se";
+
+/**
+ * Four corner handles around an SVGA gift on the preview player: dragging a
+ * corner keeps the opposite one fixed and stretches the box freely (width and
+ * height independently); the box and its centre are saved with the gift.
+ */
+function ResizeFrame({
+  host,
+  box,
+  offset,
+  onBox,
+}: {
+  host: React.RefObject<HTMLDivElement | null>;
+  box: [number, number];
+  offset: [number, number];
+  onBox: (box: [number, number], offset: [number, number]) => void;
+}) {
+  const t = useT();
+  const anchor = useRef<[number, number] | null>(null);
+  const cx = 0.5 + offset[0];
+  const cy = 0.5 + offset[1];
+  const handle = (c: Corner) => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      e.stopPropagation();
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      // The opposite corner stays put while this one moves.
+      anchor.current = [c.includes("w") ? cx + box[0] / 2 : cx - box[0] / 2, c.includes("n") ? cy + box[1] / 2 : cy - box[1] / 2];
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const el = host.current;
+      const a = anchor.current;
+      if (!el || !a) return;
+      const r = el.getBoundingClientRect();
+      const px = clamp((e.clientX - r.left) / r.width, -0.25, 1.25);
+      const py = clamp((e.clientY - r.top) / r.height, -0.25, 1.25);
+      const w = clamp(Math.abs(px - a[0]), 0.05, 1.5);
+      const h = clamp(Math.abs(py - a[1]), 0.05, 1.5);
+      const ncx = clamp((px + a[0]) / 2, 0, 1);
+      const ncy = clamp((py + a[1]) / 2, 0, 1);
+      onBox([r2(w), r2(h)], [r2(clamp(ncx - 0.5, -0.5, 0.5)), r2(clamp(ncy - 0.5, -0.5, 0.5))]);
+    },
+    onPointerUp: () => {
+      anchor.current = null;
+    },
+  });
+  const corners: [Corner, string][] = [
+    ["nw", "-top-2 -left-2 cursor-nwse-resize"],
+    ["ne", "-top-2 -right-2 cursor-nesw-resize"],
+    ["sw", "-bottom-2 -left-2 cursor-nesw-resize"],
+    ["se", "-right-2 -bottom-2 cursor-nwse-resize"],
+  ];
+  return (
+    <span
+      className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 rounded-sm border-2 border-dashed border-amber-300/90"
+      style={{ left: `${cx * 100}%`, top: `${cy * 100}%`, width: `${box[0] * 100}%`, height: `${box[1] * 100}%` }}
+      data-testid="svga-frame"
+    >
+      {corners.map(([c, pos]) => (
+        <span
+          key={c}
+          {...handle(c)}
+          role="slider"
+          aria-label={t("designer.gifts.resizeCorner", { corner: c.toUpperCase() })}
+          aria-valuenow={Math.round(box[0] * 100)}
+          data-corner={c}
+          className={cn("pointer-events-auto absolute size-4 touch-none rounded-sm border-2 border-white bg-amber-400 shadow", pos)}
+        />
+      ))}
+    </span>
+  );
+}
+
 function GiftStage({
   asset,
   tier,
@@ -55,6 +132,8 @@ function GiftStage({
   banner,
   offset,
   onOffset,
+  box,
+  onBox,
 }: {
   asset: string;
   tier: GiftTier;
@@ -62,6 +141,8 @@ function GiftStage({
   banner: string;
   offset: [number, number];
   onOffset: (o: [number, number]) => void;
+  box?: [number, number];
+  onBox: (box: [number, number], offset: [number, number]) => void;
 }) {
   const t = useT();
   const host = useRef<HTMLDivElement | null>(null);
@@ -69,14 +150,19 @@ function GiftStage({
   const svga = isSvgaKey(asset);
   const sheet = useSheet(asset && !svga ? asset : undefined);
   const [doneFor, setDoneFor] = useState(-1);
+  const [movie, setMovie] = useState<{ width: number; height: number } | null>(null);
   const pos = placement("center", offset);
+  // Before the designer sizes it: the tier height at the movie's aspect on a 16:9 player.
+  const h = (TIER_HEIGHT[tier] ?? 60) / 100;
+  const effectiveBox: [number, number] = box ?? [movie ? r2((h * (movie.width / movie.height) * 9) / 16) : h * 0.26, h];
   return (
     <div
       ref={host}
       className="relative aspect-video overflow-hidden rounded-2xl bg-[radial-gradient(120%_90%_at_20%_0%,color-mix(in_oklab,var(--glitch-accent)_25%,transparent),transparent_60%),#05060a] ring-1 ring-glitch-border"
       data-testid="gift-stage"
     >
-      {svga && doneFor !== replay ? <SvgaGift asset={asset} tier={tier} offset={offset} replay={replay} onDone={() => setDoneFor(replay)} /> : null}
+      {svga ? <SvgaGift asset={asset} tier={tier} offset={offset} box={box} sound loop replay={replay} onReady={setMovie} /> : null}
+      {svga ? <ResizeFrame host={host} box={effectiveBox} offset={offset} onBox={onBox} /> : null}
       {asset && sheet && doneFor !== replay ? (
         <span className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${pos.left}%`, top: `${pos.top}%` }} aria-hidden>
           <Sprite key={replay} asset={asset} mode="once" scale={pixelScale(sheet, TIER_TARGET[tier])} onDone={() => setDoneFor(replay)} />
@@ -224,6 +310,8 @@ export function GiftsTab({ me }: { me: { name: string } }) {
               tier={draft.tier}
               offset={draft.render.offset ?? [0, 0]}
               onOffset={(o) => set({ render: { ...draft.render, anchor: undefined, offset: o[0] || o[1] ? o : undefined } })}
+              box={draft.render.box}
+              onBox={(box, o) => set({ render: { ...draft.render, anchor: undefined, box, offset: o[0] || o[1] ? o : undefined } })}
               replay={replay}
               banner={t("live.flares.sentBy", { name: me.name, qty: 1, gift: name(draft.name) || t("designer.gifts.untitled") })}
             />
@@ -403,6 +491,17 @@ export function GiftsTab({ me }: { me: { name: string } }) {
             >
               {t("designer.gifts.center")}
             </button>
+            {isSvgaKey(draft.render.asset) ? (
+              <button
+                type="button"
+                onClick={() => set({ render: { ...draft.render, box: undefined } })}
+                className={cn(buttonVariants({ size: "sm", variant: "ghost" }), "mt-1 h-7 px-2 text-xs")}
+                data-testid="svga-reset-size"
+              >
+                {t("designer.gifts.resetSize")}
+                {draft.render.box ? ` · ${Math.round(draft.render.box[0] * 100)}% × ${Math.round(draft.render.box[1] * 100)}%` : ""}
+              </button>
+            ) : null}
           </Field>
           <Field label={t("designer.effect.rarity")} htmlFor="gift-rarity">
             <Select id="gift-rarity" value={draft.rarity} onChange={(e) => set({ rarity: e.target.value as GiftEffectDraft["rarity"] })}>

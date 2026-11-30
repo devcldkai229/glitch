@@ -11,6 +11,7 @@ import { useCosmeticPrefs } from "@/hooks/cosmetics/use-cosmetics";
 import { useGiftEffects, useGifts } from "@/hooks/live/use-flares";
 import { useLocale, useT } from "@/i18n/provider";
 import { bffFetch } from "@/lib/bff/client";
+import { useLiveSound } from "@/lib/live/sound";
 import type { ProfileRef } from "@/lib/community/mappers";
 import { pixelScale, placement } from "@/lib/cosmetics/sprite-math";
 import type { Bilingual } from "@/lib/cosmetics/types";
@@ -73,26 +74,46 @@ export function SvgaGift({
   asset,
   tier,
   offset,
+  box,
+  sound = false,
+  loop = false,
   replay = 0,
   onDone,
+  onReady,
 }: {
   asset: string;
   tier: GiftTier;
   offset?: [number, number];
+  /** Designer-sized box [w, h] as fractions of the player (stretched); default: tier height, movie aspect. */
+  box?: [number, number];
+  sound?: boolean;
+  loop?: boolean;
   replay?: number;
   onDone?: () => void;
+  onReady?: (size: { width: number; height: number }) => void;
 }) {
   const pos = placement(undefined, offset);
+  const size = box ? { width: `${box[0] * 100}%`, height: `${box[1] * 100}%` } : { height: `${TIER_HEIGHT[tier] ?? 60}%` };
   return (
     <span
       className="pointer-events-none absolute flex -translate-x-1/2 -translate-y-1/2 justify-center"
-      style={{ left: `${pos.left}%`, top: `${pos.top}%`, height: `${TIER_HEIGHT[tier] ?? 60}%`, aspectRatio: "auto" }}
+      style={{ left: `${pos.left}%`, top: `${pos.top}%`, ...size }}
       data-testid="gift-effect"
       data-left={pos.left}
       data-top={pos.top}
+      data-box={box ? box.join(",") : ""}
       data-format="svga"
     >
-      <SvgaMovie key={replay} asset={asset} mode="once" className="h-full w-auto max-w-none" onDone={onDone} />
+      <SvgaMovie
+        key={replay}
+        asset={asset}
+        mode={loop ? "loop" : "once"}
+        sound={sound}
+        stretch={Boolean(box)}
+        className={box ? undefined : "h-full w-auto max-w-none"}
+        onDone={onDone}
+        onReady={onReady}
+      />
     </span>
   );
 }
@@ -100,12 +121,24 @@ export function SvgaGift({
 /** One gift's effect where its designer placed it on the player (anchor + offset), played once. */
 function GiftSprite({ frame, effect }: { frame: GiftFrame; effect?: GiftEffect }) {
   const [played, setPlayed] = useState(false);
+  const sound = useLiveSound();
   const svga = isSvgaKey(effect?.render.asset);
   // A movie runs its own length (an SVGA entry may last several seconds); a safety net still clears it.
   const gone = useExpired(svga ? 20_000 : BURST_MS);
   const sheet = useSheet(svga ? undefined : effect?.render.asset);
   if (gone || played || !effect) return null;
-  if (svga) return <SvgaGift asset={effect.render.asset} tier={frame.tier} offset={effect.render.offset} onDone={() => setPlayed(true)} />;
+  if (svga) {
+    return (
+      <SvgaGift
+        asset={effect.render.asset}
+        tier={frame.tier}
+        offset={effect.render.offset}
+        box={effect.render.box}
+        sound={sound}
+        onDone={() => setPlayed(true)}
+      />
+    );
+  }
   if (!sheet) return null;
   const pos = placement(effect.render.anchor, effect.render.offset);
   return (

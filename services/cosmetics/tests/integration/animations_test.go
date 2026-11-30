@@ -27,10 +27,18 @@ func TestSVGAAnimations(t *testing.T) {
 	svc := &designer.Service{Store: store, Users: users{d}}
 
 	in := ports.Animation{OwnerID: d, Name: "White pegasus", Format: "SVGA", SHA256: []byte{1, 2, 3}, ObjectKey: "cosmetics/animations/010203.svga",
-		Bytes: 5966144, Width: 750, Height: 1624, FPS: 10, Frames: 80, HasAudio: true, License: "OWN"}
+		Bytes: 5966144, Width: 750, Height: 1624, FPS: 10, Frames: 80, License: "OWN"}
 	a, created, err := store.CreateAnimation(ctx, in)
-	if err != nil || !created || a.Width != 750 {
+	if err != nil || !created || a.Width != 750 || len(a.Audio) != 0 {
 		t.Fatalf("create: %+v %v %v", a, created, err)
+	}
+	// Sounds stored later (a re-upload) are recorded with their timing.
+	withSound, err := store.SetAnimationAudio(ctx, a.ID, []ports.AnimationAudio{
+		{N: 0, StartMs: 0, OffsetMs: 0, Bytes: 87977, ObjectKey: "cosmetics/animations/010203-a0.mp3"},
+		{N: 1, StartMs: 5100, OffsetMs: 0, Bytes: 55795, ObjectKey: "cosmetics/animations/010203-a1.mp3"},
+	})
+	if err != nil || !withSound.HasAudio || len(withSound.Audio) != 2 || withSound.Audio[1].StartMs != 5100 {
+		t.Fatalf("audio: %+v %v", withSound.Audio, err)
 	}
 	again, created, err := store.CreateAnimation(ctx, in)
 	if err != nil || created || again.ID != a.ID {

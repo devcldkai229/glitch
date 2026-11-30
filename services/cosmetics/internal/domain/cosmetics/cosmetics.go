@@ -84,9 +84,18 @@ type RenderSpec struct {
 	// avatar and name arrive; "avatar_first" shows them, then the effect
 	// plays; "" / "together" starts both at once.
 	Reveal string `json:"reveal,omitempty"`
+	// Box sizes an SVGA gift on the player: [width, height] as fractions of
+	// the player (each 0.05..1.5), stretched freely; offset places its centre.
+	Box *[2]float64 `json:"box,omitempty"`
 	// Scene (GL-ADR-037): extra layers composed on the same surface.
 	Scene []SceneLayer `json:"scene,omitempty"`
 }
+
+// Box bounds (fractions of the player).
+const (
+	MinBox = 0.05
+	MaxBox = 1.5
+)
 
 // Reveals an entrance may request.
 var Reveals = map[string]bool{"together": true, "effect_first": true, "avatar_first": true}
@@ -148,6 +157,13 @@ func (s RenderSpec) Validate() error {
 	}
 	if s.Opacity < 0 || s.Opacity > 1 {
 		return fmt.Errorf("%w: opacity", ErrInvalidSpec)
+	}
+	if s.Box != nil {
+		for _, v := range s.Box {
+			if !within(v, MinBox, MaxBox) {
+				return fmt.Errorf("%w: box must be %.2f..%.1f of the player", ErrInvalidSpec, MinBox, MaxBox)
+			}
+		}
 	}
 	if s.Reveal != "" && !Reveals[s.Reveal] {
 		return fmt.Errorf("%w: reveal %q", ErrInvalidSpec, s.Reveal)

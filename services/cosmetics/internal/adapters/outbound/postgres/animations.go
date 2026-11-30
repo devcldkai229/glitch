@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -12,14 +13,18 @@ import (
 )
 
 const animationCols = `id, owner_id, name, format, content_sha256, object_key, bytes, width, height, fps, frames, has_audio,
-	license, coalesce(attribution, ''), state, created_at`
+	license, coalesce(attribution, ''), state, created_at, audio`
 
 func scanAnimation(row pgx.Row) (ports.Animation, error) {
 	var a ports.Animation
+	var audio []byte
 	err := row.Scan(&a.ID, &a.OwnerID, &a.Name, &a.Format, &a.SHA256, &a.ObjectKey, &a.Bytes, &a.Width, &a.Height, &a.FPS,
-		&a.Frames, &a.HasAudio, &a.License, &a.Attribution, &a.State, &a.CreatedAt)
+		&a.Frames, &a.HasAudio, &a.License, &a.Attribution, &a.State, &a.CreatedAt, &audio)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, ports.ErrNotFound
+	}
+	if err == nil && len(audio) > 0 {
+		err = json.Unmarshal(audio, &a.Audio)
 	}
 	return a, err
 }
@@ -28,12 +33,12 @@ func scanAnimation(row pgx.Row) (ports.Animation, error) {
 func (s *Store) CreateAnimation(ctx context.Context, a ports.Animation) (ports.Animation, bool, error) {
 	out, err := scanAnimation(s.Pool.QueryRow(ctx, `
 		INSERT INTO cosmetics.animation_assets (id, owner_id, name, format, content_sha256, object_key, bytes, width, height,
-		    fps, frames, has_audio, license, attribution)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, nullif($14, ''))
+		    fps, frames, has_audio, license, attribution, audio)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, nullif($14, ''), $15)
 		ON CONFLICT (content_sha256) DO NOTHING
 		RETURNING `+animationCols,
 		newID(), a.OwnerID, a.Name, a.Format, a.SHA256, a.ObjectKey, a.Bytes, a.Width, a.Height, a.FPS, a.Frames, a.HasAudio,
-		a.License, a.Attribution))
+		a.License, a.Attribution, audioJSON(a.Audio)))
 	if err == nil {
 		return out, true, nil
 	}
@@ -42,6 +47,20 @@ func (s *Store) CreateAnimation(ctx context.Context, a ports.Animation) (ports.A
 	}
 	out, err = scanAnimation(s.Pool.QueryRow(ctx, `SELECT `+animationCols+` FROM cosmetics.animation_assets WHERE content_sha256 = $1`, a.SHA256))
 	return out, false, err
+}
+
+func audioJSON(a []ports.AnimationAudio) []byte {
+	if len(a) == 0 {
+		return []byte("[]")
+	}
+	raw, _ := json.Marshal(a)
+	return raw
+}
+
+// SetAnimationAudio records the sounds of an animation stored without them.
+func (s *Store) SetAnimationAudio(ctx context.Context, id uuid.UUID, audio []ports.AnimationAudio) (ports.Animation, error) {
+	return scanAnimation(s.Pool.QueryRow(ctx, `UPDATE cosmetics.animation_assets SET audio = $2, has_audio = $3, updated_at = now(),
+		version = version + 1 WHERE id = $1 RETURNING `+animationCols, id, audioJSON(audio), len(audio) > 0))
 }
 
 // Animations lists READY animations, newest first.

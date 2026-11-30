@@ -365,23 +365,42 @@ func (s *Service) ImportAnimation(ctx context.Context, issuer, subject string, i
 	if (in.License == "CC-BY" || in.License == "LICENSED") && in.Attribution == "" {
 		return ports.Animation{}, false, fmt.Errorf("%w: attribution is required for %s", ErrInvalidInput, in.License)
 	}
-	// Store the web-playable copy (embedded audio dropped: the player draws frames only).
+	// The frame player has no audio: keep each sound as its own MP3 (timed on
+	// the movie) and store a frame-only copy of the movie.
+	sounds, err := domain.ExtractSVGAAudio(in.Data)
+	if err != nil {
+		return ports.Animation{}, false, fmt.Errorf("%w: %s", ErrInvalidInput, reason(err))
+	}
 	data, info, err := domain.SanitizeSVGA(in.Data)
 	if err != nil {
 		return ports.Animation{}, false, fmt.Errorf("%w: %s", ErrInvalidInput, reason(err))
 	}
 	in.Data = data
 	sum := sha256.Sum256(in.Data)
-	key := "cosmetics/animations/" + hex.EncodeToString(sum[:]) + ".svga"
+	base := "cosmetics/animations/" + hex.EncodeToString(sum[:])
+	objectName := base + ".svga"
 	// Bytes first (content addressed, an orphan is harmless), then the row.
-	if err := s.Objects.Put(ctx, key, "application/octet-stream", in.Data); err != nil {
+	if err := s.Objects.Put(ctx, objectName, "application/octet-stream", in.Data); err != nil {
 		return ports.Animation{}, false, ErrUnavailable
 	}
+	audio := make([]ports.AnimationAudio, 0, len(sounds))
+	for i, snd := range sounds {
+		name := fmt.Sprintf("%s-a%d.mp3", base, i)
+		if err := s.Objects.Put(ctx, name, "audio/mpeg", snd.Data); err != nil {
+			return ports.Animation{}, false, ErrUnavailable
+		}
+		audio = append(audio, ports.AnimationAudio{N: i, StartMs: snd.StartFrame * 1000 / max(info.FPS, 1), OffsetMs: snd.OffsetMs,
+			Bytes: int64(len(snd.Data)), ObjectKey: name})
+	}
 	a, created, err := s.Store.CreateAnimation(ctx, ports.Animation{
-		OwnerID: uid, Name: in.Name, Format: "SVGA", SHA256: sum[:], ObjectKey: key, Bytes: int64(len(in.Data)),
-		Width: info.Width, Height: info.Height, FPS: info.FPS, Frames: info.Frames, HasAudio: info.Audios > 0,
-		License: in.License, Attribution: in.Attribution,
+		OwnerID: uid, Name: in.Name, Format: "SVGA", SHA256: sum[:], ObjectKey: objectName, Bytes: int64(len(in.Data)),
+		Width: info.Width, Height: info.Height, FPS: info.FPS, Frames: info.Frames, HasAudio: len(audio) > 0,
+		License: in.License, Attribution: in.Attribution, Audio: audio,
 	})
+	// Re-uploading a movie stored before sounds were kept fills them in.
+	if err == nil && !created && len(a.Audio) == 0 && len(audio) > 0 {
+		a, err = s.Store.SetAnimationAudio(ctx, a.ID, audio)
+	}
 	return a, created, mapErr(err)
 }
 
@@ -392,6 +411,55 @@ func (s *Service) Animations(ctx context.Context, issuer, subject string) ([]por
 	}
 	as, err := s.Store.Animations(ctx, 200)
 	return as, mapErr(err)
+}
+
+// AnimationMeta returns an animation's public metadata (same visibility as its file).
+func (s *Service) AnimationMeta(ctx context.Context, issuer, subject string, id uuid.UUID) (ports.Animation, error) {
+	a, err := s.visibleAnimation(ctx, issuer, subject, id)
+	return a, err
+}
+
+// AnimationAudio streams sound n of an animation (same visibility as its file).
+func (s *Service) AnimationAudio(ctx context.Context, issuer, subject string, id uuid.UUID, n int) (ports.Animation, io.ReadCloser, int64, error) {
+	a, err := s.visibleAnimation(ctx, issuer, subject, id)
+	if err != nil {
+		return a, nil, 0, err
+	}
+	if n < 0 || n >= len(a.Audio) {
+		return a, nil, 0, ErrNotFound
+	}
+	if s.Objects == nil {
+		return a, nil, 0, ErrUnavailable
+	}
+	body, size, err := s.Objects.Get(ctx, a.Audio[n].ObjectKey)
+	if errors.Is(err, ports.ErrNotFound) {
+		return a, nil, 0, ErrNotFound
+	}
+	if err != nil {
+		return a, nil, 0, ErrUnavailable
+	}
+	return a, body, size, nil
+}
+
+func (s *Service) visibleAnimation(ctx context.Context, issuer, subject string, id uuid.UUID) (ports.Animation, error) {
+	_, isDesigner, err := s.Actor(ctx, issuer, subject)
+	if err != nil {
+		return ports.Animation{}, err
+	}
+	a, err := s.Store.Animation(ctx, id)
+	if err != nil {
+		return ports.Animation{}, mapErr(err)
+	}
+	if !isDesigner {
+		pub, err := s.Store.AnimationPublished(ctx, id)
+		if err != nil {
+			return ports.Animation{}, ErrUnavailable
+		}
+		if !pub {
+			return ports.Animation{}, ErrNotFound
+		}
+	}
+	return a, nil
 }
 
 // AnimationFile streams an SVGA: designers always; anyone else once a

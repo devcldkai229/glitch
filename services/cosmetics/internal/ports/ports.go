@@ -326,22 +326,36 @@ type DesignerStore interface {
 	Animations(ctx context.Context, limit int) ([]Animation, error)
 	Animation(ctx context.Context, id uuid.UUID) (Animation, error)
 	AnimationPublished(ctx context.Context, id uuid.UUID) (bool, error)
+	// SetAnimationAudio records the sounds of an animation stored before they were kept.
+	SetAnimationAudio(ctx context.Context, id uuid.UUID, audio []AnimationAudio) (Animation, error)
+}
+
+// AnimationAudio is one sound of an SVGA: start_ms on the movie timeline,
+// offset_ms inside the MP3.
+type AnimationAudio struct {
+	N         int    `json:"n"`
+	StartMs   int    `json:"start_ms"`
+	OffsetMs  int    `json:"offset_ms"`
+	Bytes     int64  `json:"bytes"`
+	ObjectKey string `json:"object_key"`
 }
 
 // Animation is an uploaded SVGA movie (render key "svga/<id>").
 type Animation struct {
-	ID          uuid.UUID
-	OwnerID     uuid.UUID
-	Name        string
-	Format      string
-	SHA256      []byte
-	ObjectKey   string
-	Bytes       int64
-	Width       int
-	Height      int
-	FPS         int
-	Frames      int
-	HasAudio    bool
+	ID        uuid.UUID
+	OwnerID   uuid.UUID
+	Name      string
+	Format    string
+	SHA256    []byte
+	ObjectKey string
+	Bytes     int64
+	Width     int
+	Height    int
+	FPS       int
+	Frames    int
+	HasAudio  bool
+	// Audio lists the movie's sounds, stored as separate MP3 objects.
+	Audio       []AnimationAudio
 	License     string
 	Attribution string
 	State       string

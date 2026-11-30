@@ -89,6 +89,25 @@ func TestParseSVGA(t *testing.T) {
 	if again, _ := domain.ParseSVGA(clean); again.Audios != 0 || again.Images != 1 {
 		t.Fatalf("clean copy has no audio: %+v", again)
 	}
+	// Sounds are pulled out with their timing (the web plays them next to the frames).
+	sounds, err := domain.ExtractSVGAAudio(withAudio)
+	if err != nil || len(sounds) != 1 || sounds[0].Key != "snd_0" || len(sounds[0].Data) != len(mp3) {
+		t.Fatalf("extract audio: %+v %v", sounds, err)
+	}
+	if none, err := domain.ExtractSVGAAudio(svgaFixture("2.1.0", 100, 100, 10, 10, pngStub)); err != nil || len(none) != 0 {
+		t.Fatalf("no audio: %v %v", none, err)
+	}
+	// A designer box stretches an SVGA within bounds.
+	for _, bad := range [][2]float64{{0.01, 0.5}, {0.5, 2}} {
+		b := bad
+		if err := (domain.RenderSpec{Asset: "svga/01a22aca-e4b5-7637-94be-4f65c488e5e0", Box: &b}).Validate(); err == nil {
+			t.Errorf("box %v must be refused", bad)
+		}
+	}
+	ok := [2]float64{0.4, 0.9}
+	if err := (domain.RenderSpec{Asset: "svga/01a22aca-e4b5-7637-94be-4f65c488e5e0", Box: &ok}).Validate(); err != nil {
+		t.Errorf("box: %v", err)
+	}
 	if !domain.IsSVGAKey("svga/01a22aca-e4b5-7637-94be-4f65c488e5e0") || domain.IsSVGAKey("svga/../etc") {
 		t.Error("svga render keys are svga/<uuid> only")
 	}

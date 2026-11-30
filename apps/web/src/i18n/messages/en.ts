@@ -2413,6 +2413,8 @@ export const en = {
     },
     tabs: { compose: "Pack composer", library: "Asset library", effects: "Single effects", collections: "Collections & packs", gifts: "Live gifts" },
     gifts: {
+      resizeCorner: "Stretch from corner {corner}",
+      resetSize: "Original size",
       svga: "SVGA animation",
       svgaHint: "Upload an SVGA 2.x movie (up to 16 MB), e.g. a full-height entry. It replaces the sprite.",
       svgaUpload: "Upload .svga",

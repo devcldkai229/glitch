@@ -21,14 +21,77 @@ func registerAnimations(mux *http.ServeMux, d Deps, authMW func(http.Handler) ht
 	h("GET /v1/designer/animations", listAnimations)
 	h("POST /v1/designer/animations", importAnimation)
 	h("GET /v1/animations/{id}/movie.svga", animationFile)
+	h("GET /v1/animations/{id}", animationMeta)
+	h("GET /v1/animations/{id}/audio/{n}", animationAudio)
 }
 
 func animationJSON(a ports.Animation, created bool) map[string]any {
 	return map[string]any{
 		"id": a.ID, "key": "svga/" + a.ID.String(), "name": a.Name, "format": a.Format, "bytes": a.Bytes,
 		"width": a.Width, "height": a.Height, "fps": a.FPS, "frames": a.Frames, "duration_ms": a.Frames * 1000 / max(a.FPS, 1),
-		"has_audio": a.HasAudio, "license": a.License, "attribution": a.Attribution,
+		"has_audio": a.HasAudio, "audio": audioView(a.Audio), "license": a.License, "attribution": a.Attribution,
 		"created_at": a.CreatedAt.UTC().Format(time.RFC3339Nano), "created": created,
+	}
+}
+
+func audioView(as []ports.AnimationAudio) []map[string]int {
+	out := make([]map[string]int, len(as))
+	for i, a := range as {
+		out[i] = map[string]int{"n": a.N, "start_ms": a.StartMs, "offset_ms": a.OffsetMs}
+	}
+	return out
+}
+
+// GET /v1/animations/{id} — size, timing and sounds (what a player needs).
+func animationMeta(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "not found")
+			return
+		}
+		a, err := d.Designer.AnimationMeta(r.Context(), p.Issuer, p.Subject, id)
+		if err != nil {
+			writeDesignerError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		writeJSON(w, http.StatusOK, map[string]any{"id": a.ID, "width": a.Width, "height": a.Height, "fps": a.FPS,
+			"frames": a.Frames, "duration_ms": a.Frames * 1000 / max(a.FPS, 1), "audio": audioView(a.Audio)})
+	}
+}
+
+// GET /v1/animations/{id}/audio/{n} — one MP3 sound of the movie.
+func animationAudio(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		id, err := uuid.Parse(r.PathValue("id"))
+		n, err2 := strconv.Atoi(r.PathValue("n"))
+		if err != nil || err2 != nil {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "not found")
+			return
+		}
+		_, body, size, err := d.Designer.AnimationAudio(r.Context(), p.Issuer, p.Subject, id, n)
+		if err != nil {
+			writeDesignerError(w, err)
+			return
+		}
+		defer body.Close()
+		w.Header().Set("Content-Type", "audio/mpeg")
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if size > 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(w, body)
 	}
 }
 

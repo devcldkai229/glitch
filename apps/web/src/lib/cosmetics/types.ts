@@ -51,6 +51,8 @@ export type RenderSpec = {
   cinematic?: boolean;
   /** Entrance order: effect then avatar, avatar then effect, or both at once (default). */
   reveal?: "together" | "effect_first" | "avatar_first";
+  /** SVGA gifts: [width, height] as fractions of the player (stretched freely). */
+  box?: [number, number];
   /** Extra layers on the same surface (GL-ADR-037). */
   scene?: SceneLayer[];
 };

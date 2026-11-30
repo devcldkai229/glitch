@@ -2411,6 +2411,8 @@ export const vi: Messages = {
     },
     tabs: { compose: "Thiết kế bộ", library: "Thư viện asset", effects: "Hiệu ứng lẻ", collections: "Bộ sưu tập & gói", gifts: "Quà Live" },
     gifts: {
+      resizeCorner: "Kéo dãn từ góc {corner}",
+      resetSize: "Kích thước gốc",
       svga: "Animation SVGA",
       svgaHint: "Tải lên movie SVGA 2.x (tối đa 16 MB), ví dụ hiệu ứng vào sân cao toàn khung. Dùng thay cho sprite.",
       svgaUpload: "Tải lên .svga",

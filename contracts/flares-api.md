@@ -110,8 +110,18 @@ Checks on upload:
 - Embedded images must be PNG.
 - SVGA 1.x (zip) is refused.
 
-Embedded audio (MP3 entries and the audio list) is **dropped** before the file is stored. The web player (`svga`
-2.1.1, MIT) draws frames only and would fail to decode the MP3 bytes as images.
+The web player (`svga` 2.1.1, MIT) draws frames only and fails on MP3 bytes in the image map, so on upload:
+
+- the movie is stored as a frame-only copy;
+- each embedded MP3 is stored as its own object (`GET /v1/animations/{id}/audio/{n}`, web
+  `/api/cosmetics/animations/{id}/audio/{n}`), with its timing (`start_ms` on the movie timeline, `offset_ms` in the
+  file) returned by `GET /v1/animations/{id}`, migration 00006.
+
+The overlay plays the sounds on the movie's timeline only while the viewer has the live sound on. The player starts
+muted, and "tap to unmute" is the gesture browsers require.
+
+`render.box` = `[width, height]` as fractions of the player (0.05..1.5), set by dragging the four corners in the
+Designer preview. The movie is stretched to fill the box.
 
 The overlay sizes an SVGA as a share of the player height per tier (35 / 55 / 75 / 96 %), at the designer's offset,
 and plays it once.
