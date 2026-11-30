@@ -8,7 +8,6 @@ import { EDGE, params, pick, rooms, split, tokens } from "./lib.js";
 
 const playlist = new Trend("hls_playlist", true);
 const segment = new Trend("hls_segment", true);
-const bytes = new Counter("hls_bytes");
 const fails = new Counter("hls_fail");
 
 const PLAYERS = Number(__ENV.PLAYERS || 100);
@@ -81,10 +80,11 @@ export default function () {
   const last = lines[lines.length - 1];
   if (last && !state.seen[last]) {
     state.seen[last] = true;
-    const s = http.get(`${EDGE}${abs(last)}`, params(state.host, null, "segment"));
+    // The body is downloaded and dropped (responseType none): a player does
+    // not need it in k6's memory; bytes come from data_received.
+    const s = http.get(`${EDGE}${abs(last)}`, { ...params(state.host, null, "segment"), responseType: "none" });
     segment.add(s.timings.duration);
-    if (s.status === 200) bytes.add(s.body ? s.body.length : 0);
-    else fails.add(1);
+    if (s.status !== 200) fails.add(1);
   }
   sleep(POLL);
 }

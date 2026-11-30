@@ -25,7 +25,7 @@ DELETE FROM commerce.ledger_entries WHERE transaction_id IN (SELECT id FROM ltx)
 DELETE FROM commerce.ledger_transactions WHERE id IN (SELECT id FROM ltx);
 DELETE FROM commerce.broadcast_gift_policies WHERE broadcast_id IN (SELECT id FROM lt);
 UPDATE commerce.wallet_accounts w SET balance_cache = coalesce((SELECT sum(delta_units) FROM commerce.ledger_entries e WHERE e.account_id = w.id), 0)
-  WHERE w.id IN (SELECT id FROM lacct);
+  WHERE w.id IN (SELECT id FROM lacct) AND w.owner_type = 'USER'; -- platform accounts keep no cache by design
 -- Notification: "went live" rows pointing at the test broadcasts.
 DELETE FROM notification.notification_deliveries WHERE notification_id IN
   (SELECT id FROM notification.notifications WHERE object_id IN (SELECT id FROM lt));

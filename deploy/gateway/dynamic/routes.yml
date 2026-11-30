@@ -261,13 +261,14 @@ http:
       service: commerce
       middlewares: [commerce-protected]
       priority: 10
-    # Live playback (GL-ADR-040): LL-HLS from the local origin. MediaMTX asks
-    # Broadcast Control to authorize every read (playback grant), so the
+    # Live playback (GL-ADR-040): LL-HLS through the local HLS edge cache
+    # (deploy/hls-edge) to the origin. Edge and origin both ask Broadcast
+    # Control to authorize reads (playback grant), so the
     # router itself needs no ForwardAuth.
     hls:
       rule: Host(`hls.localhost`)
       entryPoints: [web]
-      service: mediamtx
+      service: hls-edge
       # No compression: segments are already compressed and LL-HLS blocking
       # playlist reloads must not be buffered.
       priority: 10
@@ -324,6 +325,11 @@ http:
       loadBalancer:
         servers:
           - url: http://mediamtx:8888
+    # Viewers reach the origin through the local HLS edge cache (deploy/hls-edge).
+    hls-edge:
+      loadBalancer:
+        servers:
+          - url: http://hls-edge:80
     cosmetics:
       loadBalancer:
         servers:

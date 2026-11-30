@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -270,6 +272,28 @@ func RegisterLive(svc *app.Service) func(mux *http.ServeMux, authMW, internalMW 
 			if svc.AuthorizeOrigin(r.Context(), app.OriginRequest{User: b.User, Password: pass, Action: b.Action, Path: b.Path,
 				Protocol: b.Protocol, Query: b.Query}) {
 				w.WriteHeader(http.StatusOK)
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+		})
+		// HLS edge auth_request (nginx, deploy/hls-edge): the edge forwards the
+		// viewer's URI; a valid playback grant for that stream answers 204. Like
+		// the origin callback it is never routed from the edge (Traefik blocks
+		// /broadcast/internal) and the answer itself is the guard.
+		mux.HandleFunc("GET /internal/v1/edge/auth", func(w http.ResponseWriter, r *http.Request) {
+			u, err := url.ParseRequestURI(r.Header.Get("X-Original-URI"))
+			if err != nil {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			// /live/<key>/<file> -> the stream path live/<key>
+			parts := strings.SplitN(strings.TrimPrefix(u.Path, "/"), "/", 3)
+			if len(parts) < 2 || parts[0] != "live" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			if svc.AuthorizeOrigin(r.Context(), app.OriginRequest{Action: "read", Path: parts[0] + "/" + parts[1], Protocol: "hls", Query: u.RawQuery}) {
+				w.WriteHeader(http.StatusNoContent)
 				return
 			}
 			w.WriteHeader(http.StatusUnauthorized)
