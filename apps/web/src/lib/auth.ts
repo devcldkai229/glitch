@@ -1,13 +1,14 @@
 import type { NextAuthOptions, User } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import CognitoProvider from "next-auth/providers/cognito";
+import { headers } from "next/headers";
 
 import {
   fetchMeSnapshot,
   refreshAccessToken,
 } from "@/lib/cognito-token";
 import { identityUrl } from "@/lib/identity-url";
-import { sessionHash } from "@/lib/session-device";
+import { deviceLabel, newSessionId, sessionHash } from "@/lib/session-device";
 
 declare module "next-auth" {
   interface Session {
@@ -67,6 +68,44 @@ async function checkRevoked(token: { accessToken?: string; sid?: string; session
   } catch {
     return false;
   }
+}
+
+/**
+ * Registers a new app session with Identity (devices list, revoke from
+ * another device, logout marks it ended), as the password sign-in does.
+ * Best effort: signing in still works if Identity is slow.
+ */
+async function registerSession(accessToken: string, sid: string) {
+  let ua: string | null = null;
+  try {
+    ua = (await headers()).get("user-agent");
+  } catch {
+    /* outside a request scope */
+  }
+  try {
+    await fetch(identityUrl("/me/sessions"), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+        "X-Glitch-Session-Hash": sessionHash(sid),
+      },
+      body: JSON.stringify({ device_label: deviceLabel(ua) }),
+      signal: AbortSignal.timeout(5_000),
+    });
+  } catch {
+    /* the device just won't be listed */
+  }
+}
+
+/**
+ * Cognito answers 400 (invalid_grant) or 401 when the refresh token is
+ * revoked or expired: the session is over. Anything else (network, 5xx,
+ * timeout) is transient and the next request tries again.
+ */
+function refreshRejected(err: unknown): boolean {
+  const m = err instanceof Error ? /^cognito_refresh_failed:(\d+)$/.exec(err.message) : null;
+  return m !== null && (m[1] === "400" || m[1] === "401");
 }
 
 const cognitoClientId = process.env.COGNITO_CLIENT_ID ?? "";
@@ -220,11 +259,15 @@ export const authOptions: NextAuthOptions = {
         return token;
       }
 
-      // Hosted UI / OIDC sign-in
+      // Hosted UI / OIDC sign-in (Google through Cognito)
       if (account) {
         token.accessToken = account.access_token;
         token.refreshToken = account.refresh_token;
         token.error = undefined;
+        // One app session per sign-in, like the password sign-in.
+        token.sid = newSessionId();
+        token.sessionCheckedAt = Date.now();
+        if (account.access_token) await registerSession(account.access_token, token.sid);
         if (account.expires_at) {
           token.accessTokenExpires = account.expires_at * 1000;
         } else if (account.expires_in) {
@@ -271,7 +314,12 @@ export const authOptions: NextAuthOptions = {
           token.error = undefined;
           await enrichFromIdentity(token, true);
           return token;
-        } catch {
+        } catch (err) {
+          if (!refreshRejected(err)) {
+            // Transient: keep the refresh token and try again on the next request.
+            token.error = "RefreshRetry";
+            return token;
+          }
           token.accessToken = undefined;
           token.refreshToken = undefined;
           token.accessTokenExpires = undefined;

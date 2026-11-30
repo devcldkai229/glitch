@@ -36,7 +36,6 @@ export const vi: Messages = {
     errorBody: "Kiểm tra kết nối rồi thử lại.",
   },
   auth: {
-    secured: "Bảo mật bởi AWS Cognito. Mật khẩu không bao giờ đi qua máy chủ GLITCH.",
     brand: {
       defaultTitle: "Tìm đúng người. Xây không gian của bạn.",
       defaultSupport: "Cộng đồng của bạn bắt đầu từ chính bạn.",
@@ -59,7 +58,7 @@ export const vi: Messages = {
     login: {
       title: "Chào mừng trở lại",
       subtitle: "Đăng nhập để tiếp tục từ nơi bạn dừng lại.",
-      sso: "Tiếp tục với đăng nhập một lần (SSO)",
+      google: "Đăng nhập với Google",
       continueEmail: "Tiếp tục với email",
       signIn: "Đăng nhập",
       signingIn: "Đang đăng nhập…",

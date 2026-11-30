@@ -38,7 +38,6 @@ export const en = {
     errorBody: "Check your connection and try again.",
   },
   auth: {
-    secured: "Secured by AWS Cognito. Passwords never touch GLITCH servers.",
     brand: {
       defaultTitle: "Find your people. Build your space.",
       defaultSupport: "Your community starts with you.",
@@ -61,7 +60,7 @@ export const en = {
     login: {
       title: "Welcome back",
       subtitle: "Sign in to pick up where you left off.",
-      sso: "Continue with single sign-on",
+      google: "Sign in with Google",
       continueEmail: "Continue with email",
       signIn: "Sign in",
       signingIn: "Signing in…",

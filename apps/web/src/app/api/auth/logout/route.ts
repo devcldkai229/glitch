@@ -9,8 +9,10 @@ import { identityUrl } from "@/lib/identity-url";
 import { sessionHash } from "@/lib/session-device";
 
 /**
- * Clears the GLITCH NextAuth session and best-effort revokes the Cognito refresh token.
- * Login UI agent should call this then navigate — do not redesign Login page here.
+ * Clears the GLITCH NextAuth session, marks this device signed out in
+ * Identity and best-effort revokes the Cognito refresh token. The client
+ * then loads the returned Hosted UI logout URL (clears the Cognito/Google
+ * cookie) or /login with a full page load (drops cached data).
  */
 export async function POST(req: NextRequest) {
   const secret = process.env.NEXTAUTH_SECRET;
@@ -65,9 +67,13 @@ export async function POST(req: NextRequest) {
     cookieNames.push(`__Secure-next-auth.session-token.${i}`);
   }
   for (const name of cookieNames) {
+    // Browsers ignore a __Secure-/__Host- cookie set without Secure, which
+    // would leave the session cookie in place on https.
     res.cookies.set(name, "", {
       httpOnly: true,
+      sameSite: "lax",
       path: "/",
+      secure: name.startsWith("__"),
       maxAge: 0,
     });
   }

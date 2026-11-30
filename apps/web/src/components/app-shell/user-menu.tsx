@@ -55,8 +55,8 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
         window.location.href = cognitoLogoutUrl;
         return;
       }
-      router.replace("/login");
-      router.refresh();
+      // A full load drops every in-memory cache (TanStack Query) of this account.
+      window.location.replace("/login");
     } catch {
       setSigningOut(false);
       showNotice(t("account.signOutFailedTitle"), t("account.signOutFailedBody"));

@@ -62,9 +62,6 @@ export async function AuthShell({
               {brandSupport}
             </p>
           </div>
-          <p className="text-xs text-glitch-muted/70">
-            {t("auth.secured")}
-          </p>
         </aside>
 
         {/* Form column */}
