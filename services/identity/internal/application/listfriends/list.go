@@ -126,3 +126,42 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	}
 	return out, nil
 }
+
+// FriendIDs is the internal read (GET /internal/users/{id}/friends): accepted
+// friends of an ACTIVE user, ids only, keyset pages. Callers are services
+// (Notification fans "went live" out to friends), never browsers.
+func (h *Handler) FriendIDs(ctx context.Context, userID uuid.UUID, cursor string, limit int) ([]uuid.UUID, string, error) {
+	if userID == uuid.Nil {
+		return nil, "", ErrInvalidInput
+	}
+	if limit == 0 {
+		limit = maxLimit
+	}
+	if limit < 1 || limit > maxLimit {
+		return nil, "", ErrInvalidInput
+	}
+	var c *ports.FriendCursor
+	if cursor != "" {
+		raw, err := base64.RawURLEncoding.DecodeString(cursor)
+		var p cursorPayload
+		if err != nil || json.Unmarshal(raw, &p) != nil || p.ID == uuid.Nil || p.UpdatedAt.IsZero() {
+			return nil, "", ErrInvalidInput
+		}
+		c = &ports.FriendCursor{UpdatedAt: p.UpdatedAt, ID: p.ID}
+	}
+	rows, err := h.Friends.List(ctx, userID, ports.FriendsAccepted, c, limit)
+	if err != nil {
+		return nil, "", fmt.Errorf("listfriends: %w", err)
+	}
+	ids := make([]uuid.UUID, len(rows))
+	for i, f := range rows {
+		ids[i] = f.Other(userID)
+	}
+	next := ""
+	if len(rows) == limit {
+		last := rows[len(rows)-1]
+		raw, _ := json.Marshal(cursorPayload{UpdatedAt: last.UpdatedAt, ID: last.ID})
+		next = base64.RawURLEncoding.EncodeToString(raw)
+	}
+	return ids, next, nil
+}

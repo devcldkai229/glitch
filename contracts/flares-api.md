@@ -68,7 +68,7 @@ A designer authors a gift effect and lists it for a price in Flares. Cosmetics h
 | Method | Path (Cosmetics, `/api/gw/cosmetics`) | Notes |
 |---|---|---|
 | GET | `/v1/designer/gift-effects` | The designer's gift effects in any status: `{item_id, slug, status, rarity, name, revision, render, price, tier, version}` |
-| POST | `/v1/designer/gift-effects` | `{rarity, name{en,vi}, render, price 1..100000, tier}` creates a `DRAFT` (slug `dz-…`). Render is whitelisted: a library asset (READY) or a bundled PVFX sheet. No shake, no cinematic |
+| POST | `/v1/designer/gift-effects` | `{rarity, name{en,vi}, render (asset, optional `offset` [x,y] from the player centre, −0.5..0.5), price 1..100000, tier}` creates a `DRAFT` (slug `dz-…`). Render is whitelisted: a library asset (READY) or a bundled PVFX sheet. No shake, no cinematic |
 | PUT | `/v1/designer/gift-effects/{slug}` | Same body plus `expected_version` (stale → 409). See the edit rules below |
 | POST | `/v1/designer/gift-effects/{slug}/publish` | `{expected_version}`. DRAFT or RETIRED → PUBLISHED |
 | POST | `/v1/designer/gift-effects/{slug}/retire` | `{expected_version}`. PUBLISHED → RETIRED |

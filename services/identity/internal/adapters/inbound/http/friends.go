@@ -328,3 +328,35 @@ func handleDMEligibility(d FriendDeps) http.HandlerFunc {
 		writeJSON(w, http.StatusOK, map[string]any{"reason": res.Reason, "friends": res.Friends})
 	}
 }
+
+// GET /internal/users/{id}/friends — accepted friend ids (internal key).
+func handleInternalFriendIDs(d FriendDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if d.List == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "friends are not configured")
+			return
+		}
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "id must be a UUID")
+			return
+		}
+		limit := 0
+		if s := r.URL.Query().Get("limit"); s != "" {
+			if limit, err = strconv.Atoi(s); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_input", "limit must be a number")
+				return
+			}
+		}
+		ids, next, err := d.List.FriendIDs(r.Context(), id, r.URL.Query().Get("cursor"), limit)
+		if err != nil {
+			writeFriendError(w, err)
+			return
+		}
+		body := map[string]any{"user_ids": ids}
+		if next != "" {
+			body["next_cursor"] = next
+		}
+		writeJSON(w, http.StatusOK, body)
+	}
+}

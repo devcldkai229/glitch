@@ -46,6 +46,7 @@ Draft, failed and cancelled broadcasts are visible only to the host. Invisible �
 | POST | `/v1/broadcasts/{id}/end` | host; idempotent |
 | POST | `/v1/broadcasts/{id}/playback` | → `{url, grant, expires_at}`; grant is a short-lived HS256 JWT (`typ=play`, broadcast + viewer + exp) appended as `?grant=` |
 | POST | `/v1/broadcasts/{id}/ticket` | → `{ticket, expires_at, can_chat, ws_url}` (`typ=ticket`) for the live lane |
+| POST | `/v1/broadcasts/{id}/shares` | `{channel COPY_LINK\|NATIVE}` → `{share_count}`. Invite a friend: counted per (sharer, channel) with a repeat counter (`broadcast_shares`, migration 00003); only a watchable broadcast the caller may watch (else 404 / 409) |
 | POST | `/v1/broadcasts/{id}/cohosts` | `{user_id}` host invites (stage cap 8) |
 | POST | `/v1/broadcasts/{id}/cohost-invitation` | `{accept}` invitee answers |
 | POST | `/v1/broadcasts/{id}/moderation` | `{action BAN_CHAT\|UNBAN_CHAT\|TIMEOUT_CHAT\|SLOW_MODE\|DISABLE_GIFTS\|ENABLE_GIFTS, user_id?, seconds?, duration_seconds?}` → 204; audited, published to the lane |
@@ -74,3 +75,29 @@ buckets), `viewers {n}` (per-node heartbeat, 15 s TTL, approximate), `error {cod
 
 Host browser → LiveKit stage room → Egress RoomComposite (`network_mode: service:livekit`, embedded TURN 3478) →
 RTMP `mediamtx:1935/live/{key}` → LL-HLS → Traefik `hls.localhost/live/{key}/index.m3u8?grant=`.
+
+## Events and friend notifications
+
+`cmd/outbox-relay` publishes `broadcast.started` and `broadcast.ended` to the domain-events SNS topic. The payload
+carries ids, the title, the audience and the state.
+
+Notification consumes `broadcast.started` and notifies the host's accepted friends with a `LIVE_STARTED` row
+(migration 00009). It reads the friend list from Identity `GET /internal/users/{id}/friends`, in keyset pages.
+
+Rules:
+
+- **PUBLIC broadcasts only.** A friend who may not watch never learns about the broadcast.
+- Blocked pairs and users with in-app notifications off are skipped.
+- Events older than 15 min are skipped, so a relay catching up never pages anyone.
+- A row expires after 24 h.
+- A redelivered event inserts nothing.
+
+The web bell shows "{who} is live now". Clicking it opens `/app/live/{id}`.
+
+## Watch page (web)
+
+- **Controls on the player:** invite friends (native share sheet, else copy the link), the gift button (opens the
+  Flares tray over the player) and full screen.
+- **Full screen** covers the whole stage (player and live chat), so the realtime chat stays on the right.
+- **Gift position:** each gift effect plays where its designer placed it (`render.offset` from the centre, a fraction
+  of the player).

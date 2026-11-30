@@ -32,6 +32,8 @@ type Role struct {
 
 // Store is the broadcast schema.
 type Store interface {
+	// RecordShare counts one share (per sharer and channel) and returns the total.
+	RecordShare(ctx context.Context, id, user uuid.UUID, channel string, now time.Time) (int64, error)
 	Create(ctx context.Context, b live.Broadcast) error
 	Get(ctx context.Context, id uuid.UUID) (live.Broadcast, error)
 	GetByStreamKey(ctx context.Context, key string) (live.Broadcast, error)

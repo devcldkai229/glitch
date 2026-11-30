@@ -13,12 +13,14 @@ const (
 	TypeDirectMessage  Type = "DIRECT_MESSAGE"
 	TypeFriendRequest  Type = "FRIEND_REQUEST"
 	TypeFriendAccepted Type = "FRIEND_ACCEPTED"
+	// TypeLiveStarted: a friend started a PUBLIC live broadcast (00009).
+	TypeLiveStarted Type = "LIVE_STARTED"
 )
 
 // Valid reports whether t is an allowed Type.
 func (t Type) Valid() bool {
 	switch t {
-	case TypeMention, TypeReply, TypeInvite, TypeSystem, TypeDirectMessage, TypeFriendRequest, TypeFriendAccepted:
+	case TypeMention, TypeReply, TypeInvite, TypeSystem, TypeDirectMessage, TypeFriendRequest, TypeFriendAccepted, TypeLiveStarted:
 		return true
 	default:
 		return false

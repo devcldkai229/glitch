@@ -181,6 +181,24 @@ func RegisterLive(svc *app.Service) func(mux *http.ServeMux, authMW, internalMW 
 			writeJSON(w, http.StatusOK, map[string]any{"ticket": t.Token, "expires_at": t.ExpiresAt.Format(time.RFC3339), "can_chat": t.CanChat,
 				"ws_url": svc.LiveWSURL})
 		})
+		h("POST /v1/broadcasts/{id}/shares", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
+			bid, ok := id(w, r, "id")
+			if !ok {
+				return
+			}
+			var b struct {
+				Channel string `json:"channel"`
+			}
+			if !decode(w, r, &b) {
+				return
+			}
+			n, err := svc.Share(r.Context(), p, bid, b.Channel)
+			if err != nil {
+				writeLiveError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"share_count": n})
+		})
 		h("POST /v1/broadcasts/{id}/cohosts", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
 			bid, ok := id(w, r, "id")
 			if !ok {
@@ -288,7 +306,7 @@ func viewJSON(v app.View) map[string]any {
 		"title": b.Title, "orientation": b.Orientation, "audience": b.Audience, "discoverable": b.Discoverable,
 		"gifts_enabled": b.GiftsEnabled, "chat_mode": b.ChatMode, "slow_mode_seconds": b.SlowModeSeconds, "state": b.State,
 		"generation": b.Generation, "started_at": rfc(b.StartedAt), "live_at": rfc(b.LiveAt), "ended_at": rfc(b.EndedAt),
-		"end_reason": b.EndReason, "peak_viewers": b.PeakViewers, "created_at": rfc(&b.CreatedAt), "version": b.Version,
+		"end_reason": b.EndReason, "peak_viewers": b.PeakViewers, "share_count": b.ShareCount, "created_at": rfc(&b.CreatedAt), "version": b.Version,
 		"role": v.Role, "viewers": v.Viewers,
 	}
 	if v.Role == "HOST" {

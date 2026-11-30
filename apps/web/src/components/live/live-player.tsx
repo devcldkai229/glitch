@@ -12,7 +12,8 @@ import { cn } from "@/lib/utils";
  * Safari). Every playlist / segment request carries the short-lived playback
  * grant; the grant is renewed before it expires. Starts muted (autoplay rules).
  */
-export function LivePlayer({ broadcastId, portrait = false }: { broadcastId: string; portrait?: boolean }) {
+/** `fill`: take the whole parent (full screen) instead of a 16:9 / 9:16 box. */
+export function LivePlayer({ broadcastId, portrait = false, fill = false }: { broadcastId: string; portrait?: boolean; fill?: boolean }) {
   const t = useT();
   const video = useRef<HTMLVideoElement>(null);
   const grant = useRef("");
@@ -99,7 +100,7 @@ export function LivePlayer({ broadcastId, portrait = false }: { broadcastId: str
   }, [broadcastId]);
 
   return (
-    <div className={cn("relative overflow-hidden rounded-2xl bg-black", portrait ? "mx-auto aspect-[9/16] max-h-[78svh]" : "aspect-video w-full")}>
+    <div className={cn("relative overflow-hidden bg-black", fill ? "size-full" : portrait ? "mx-auto aspect-[9/16] max-h-[78svh] rounded-2xl" : "aspect-video w-full rounded-2xl")}>
       <video
         ref={video}
         className="size-full object-contain"

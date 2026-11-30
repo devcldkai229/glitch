@@ -44,6 +44,12 @@ type Blocks interface {
 	Blocked(ctx context.Context, actor uuid.UUID, userIDs []uuid.UUID) (map[uuid.UUID]bool, error)
 }
 
+// Friends lists a user's accepted friends (Identity internal read).
+type Friends interface {
+	// FriendIDs returns one page of accepted friend ids and the next cursor ("" at the end).
+	FriendIDs(ctx context.Context, userID uuid.UUID, cursor string) ([]uuid.UUID, string, error)
+}
+
 // NewNotification is one row to insert.
 type NewNotification struct {
 	ID            uuid.UUID

@@ -140,6 +140,7 @@ export const en = {
   notif: {
     friendRequest: "{who} sent you a friend request",
     friendAccepted: "{who} accepted your friend request",
+    liveStarted: "{who} is live now",
     title: "Notifications",
     alerts: "Alerts",
     unreadCount: "{count} unread",
@@ -2412,6 +2413,12 @@ export const en = {
     },
     tabs: { compose: "Pack composer", library: "Asset library", effects: "Single effects", collections: "Collections & packs", gifts: "Live gifts" },
     gifts: {
+      position: "Position on stream",
+      positionHint: "Drag on the preview, or use the sliders. 0% is the centre.",
+      x: "Left – right",
+      y: "Up – down",
+      center: "Back to centre",
+      dragHint: "Drag to place the gift on the stream",
       list: "Live gifts",
       editor: "Gift effect editor",
       new: "New gift",
@@ -2935,6 +2942,14 @@ export const en = {
       done: "Done",
     },
     by: "{name} is live",
+    share: {
+      button: "Invite friends",
+      text: "Watch \"{title}\" live on GLITCH",
+      copied: "Link copied. Send it to your friends.",
+      failed: "Could not share the link.",
+      count: "{n} shares",
+    },
+    fullscreen: { enter: "Full screen", exit: "Exit full screen", failed: "Full screen is not available here." },
     flares: {
       title: "Flares",
       simulated: "Simulated credits — free, never bought or paid out.",
@@ -2963,6 +2978,8 @@ export const en = {
       hideEffects: "Hide gift effects",
       showEffects: "Show gift effects",
       allowGifts: "Allow Flares",
+      open: "Send a gift",
+      close: "Close gifts",
     },
   },
   nav: {

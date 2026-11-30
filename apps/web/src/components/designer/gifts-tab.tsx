@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Gift, ImagePlus, Loader2, Plus, RotateCcw, Save, Send, Archive } from "lucide-react";
 import { toast } from "sonner";
 
@@ -8,7 +8,7 @@ import { ErrorState } from "@/components/common/states";
 import { useBilingual } from "@/components/cosmetics/shop-view";
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
 import { errorMessage } from "@/components/designer/effects-tab";
-import { AssetPicker, AssetTile, Field, Select, StatusPill, prettyKey } from "@/components/designer/shared";
+import { AssetPicker, AssetTile, Field, Select, StatusPill, prettyKey, useDragOffset } from "@/components/designer/shared";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -21,7 +21,7 @@ import {
   type GiftTier,
 } from "@/hooks/cosmetics/use-designer";
 import { useFormat, useT } from "@/i18n/provider";
-import { pixelScale } from "@/lib/cosmetics/sprite-math";
+import { pixelScale, placement } from "@/lib/cosmetics/sprite-math";
 import { cn } from "@/lib/utils";
 
 const RARITIES = ["COMMON", "RARE", "EPIC", "LEGENDARY"] as const;
@@ -38,24 +38,73 @@ function toDraft(g: DesignerGiftEffect): GiftEffectDraft {
   return { slug: g.slug, rarity: g.rarity, name: g.name, render: g.render, price: g.price, tier: g.tier, expected_version: g.version };
 }
 
-/** A mock live player that plays the effect once, at the overlay's size for the tier. */
-function GiftStage({ asset, tier, replay, banner }: { asset: string; tier: GiftTier; replay: number; banner: string }) {
+/**
+ * A mock live player at the overlay's size for the tier. Drag anywhere on it
+ * to place the gift (render.offset from the centre, as a fraction of the
+ * player); the effect replays where it will appear for viewers.
+ */
+function GiftStage({
+  asset,
+  tier,
+  replay,
+  banner,
+  offset,
+  onOffset,
+}: {
+  asset: string;
+  tier: GiftTier;
+  replay: number;
+  banner: string;
+  offset: [number, number];
+  onOffset: (o: [number, number]) => void;
+}) {
+  const t = useT();
+  const host = useRef<HTMLDivElement | null>(null);
+  const drag = useDragOffset(host, "center", onOffset);
   const sheet = useSheet(asset || undefined);
   const [doneFor, setDoneFor] = useState(-1);
+  const pos = placement("center", offset);
   return (
     <div
+      ref={host}
       className="relative aspect-video overflow-hidden rounded-2xl bg-[radial-gradient(120%_90%_at_20%_0%,color-mix(in_oklab,var(--glitch-accent)_25%,transparent),transparent_60%),#05060a] ring-1 ring-glitch-border"
       data-testid="gift-stage"
     >
       {asset && sheet && doneFor !== replay ? (
-        <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" aria-hidden>
+        <span className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${pos.left}%`, top: `${pos.top}%` }} aria-hidden>
           <Sprite key={replay} asset={asset} mode="once" scale={pixelScale(sheet, TIER_TARGET[tier])} onDone={() => setDoneFor(replay)} />
         </span>
       ) : null}
+      {/* Where the effect lands, also after the animation ended. */}
+      <span
+        className="pointer-events-none absolute size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/80 bg-glitch-accent/40 shadow"
+        style={{ left: `${pos.left}%`, top: `${pos.top}%` }}
+        aria-hidden
+      />
+      <div {...drag} className="absolute inset-0 z-10 cursor-crosshair touch-none" role="application" aria-label={t("designer.gifts.dragHint")} />
       <p className="absolute bottom-3 left-3 max-w-[80%] truncate rounded-full bg-black/60 px-3 py-1 text-xs font-medium text-white ring-1 ring-white/15">
         <Gift className="mr-1 inline size-3.5 align-[-2px]" aria-hidden /> {banner}
       </p>
     </div>
+  );
+}
+
+function PositionSlider({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  return (
+    <>
+      <span>{label}</span>
+      <input
+        type="range"
+        min={-50}
+        max={50}
+        step={1}
+        value={Math.round(value * 100)}
+        aria-label={label}
+        onChange={(e) => onChange(Number(e.target.value) / 100)}
+        className="accent-glitch-accent"
+      />
+      <span className="w-10 text-right tabular-nums">{Math.round(value * 100)}%</span>
+    </>
   );
 }
 
@@ -155,6 +204,8 @@ export function GiftsTab({ me }: { me: { name: string } }) {
             <GiftStage
               asset={draft.render.asset}
               tier={draft.tier}
+              offset={draft.render.offset ?? [0, 0]}
+              onOffset={(o) => set({ render: { ...draft.render, anchor: undefined, offset: o[0] || o[1] ? o : undefined } })}
               replay={replay}
               banner={t("live.flares.sentBy", { name: me.name, qty: 1, gift: name(draft.name) || t("designer.gifts.untitled") })}
             />
@@ -183,6 +234,23 @@ export function GiftsTab({ me }: { me: { name: string } }) {
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-display text-lg font-semibold text-glitch-text">{draft.slug ? t("designer.gifts.edit") : t("designer.gifts.new")}</h3>
             {editing ? <StatusPill status={editing.status} /> : null}
+          </div>
+          {/* Actions first: toasts (bottom-right) never cover them. */}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={submit} disabled={!ready || busy} className={cn(buttonVariants({ size: "sm" }), "gap-1.5")}>
+              {save.isPending ? <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />}
+              {t("designer.gifts.save")}
+            </button>
+            {editing && (editing.status === "DRAFT" || editing.status === "RETIRED") ? (
+              <button type="button" onClick={() => move("publish")} disabled={busy} className={cn(buttonVariants({ size: "sm", variant: "outline" }), "gap-1.5")}>
+                <Send className="size-4" aria-hidden /> {t("designer.gifts.publish")}
+              </button>
+            ) : null}
+            {editing?.status === "PUBLISHED" ? (
+              <button type="button" onClick={() => move("retire")} disabled={busy} className={cn(buttonVariants({ size: "sm", variant: "ghost" }), "gap-1.5")}>
+                <Archive className="size-4" aria-hidden /> {t("designer.gifts.retire")}
+              </button>
+            ) : null}
           </div>
           <Field label={t("designer.effect.asset")}>
             <button type="button" onClick={() => setPicker(true)} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "w-full justify-start gap-2 truncate")}>
@@ -224,6 +292,29 @@ export function GiftsTab({ me }: { me: { name: string } }) {
               </Select>
             </Field>
           </div>
+          <Field label={t("designer.gifts.position")} hint={t("designer.gifts.positionHint")}>
+            <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1.5 text-xs text-glitch-muted">
+              {(["x", "y"] as const).map((axis, i) => (
+                <PositionSlider
+                  key={axis}
+                  label={t(`designer.gifts.${axis}`)}
+                  value={(draft.render.offset ?? [0, 0])[i]}
+                  onChange={(v) => {
+                    const o: [number, number] = [...(draft.render.offset ?? [0, 0])] as [number, number];
+                    o[i] = v;
+                    set({ render: { ...draft.render, anchor: undefined, offset: o[0] || o[1] ? o : undefined } });
+                  }}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => set({ render: { ...draft.render, anchor: undefined, offset: undefined } })}
+              className={cn(buttonVariants({ size: "sm", variant: "ghost" }), "mt-1 h-7 px-2 text-xs")}
+            >
+              {t("designer.gifts.center")}
+            </button>
+          </Field>
           <Field label={t("designer.effect.rarity")} htmlFor="gift-rarity">
             <Select id="gift-rarity" value={draft.rarity} onChange={(e) => set({ rarity: e.target.value as GiftEffectDraft["rarity"] })}>
               {RARITIES.map((r) => (
@@ -233,22 +324,6 @@ export function GiftsTab({ me }: { me: { name: string } }) {
               ))}
             </Select>
           </Field>
-          <div className="flex flex-wrap gap-2 pt-1">
-            <button type="button" onClick={submit} disabled={!ready || busy} className={cn(buttonVariants({ size: "sm" }), "gap-1.5")}>
-              {save.isPending ? <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />}
-              {t("designer.gifts.save")}
-            </button>
-            {editing && (editing.status === "DRAFT" || editing.status === "RETIRED") ? (
-              <button type="button" onClick={() => move("publish")} disabled={busy} className={cn(buttonVariants({ size: "sm", variant: "outline" }), "gap-1.5")}>
-                <Send className="size-4" aria-hidden /> {t("designer.gifts.publish")}
-              </button>
-            ) : null}
-            {editing?.status === "PUBLISHED" ? (
-              <button type="button" onClick={() => move("retire")} disabled={busy} className={cn(buttonVariants({ size: "sm", variant: "ghost" }), "gap-1.5")}>
-                <Archive className="size-4" aria-hidden /> {t("designer.gifts.retire")}
-              </button>
-            ) : null}
-          </div>
         </div>
       </section>
       <AssetPicker open={picker} onOpenChange={setPicker} value={draft.render.asset} onPick={(key) => set({ render: { ...draft.render, asset: key } })} />

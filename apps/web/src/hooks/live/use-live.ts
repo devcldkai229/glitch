@@ -86,6 +86,17 @@ export function liveTicket(id: string, signal?: AbortSignal) {
   return bffFetch<LiveTicket>(`${GW}/broadcasts/${id}/ticket`, { method: "POST", signal });
 }
 
+/** Count a share (invite a friend); the new total lands in the broadcast cache. */
+export function useShareBroadcast() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; channel: "COPY_LINK" | "NATIVE" }) =>
+      bffFetch<{ share_count: number }>(`${GW}/broadcasts/${v.id}/shares`, { method: "POST", body: { channel: v.channel } }),
+    onSuccess: (r, v) =>
+      qc.setQueryData<BroadcastDetail>(liveKeys.one(v.id), (d) => (d ? { ...d, broadcast: { ...d.broadcast, share_count: r.share_count } } : d)),
+  });
+}
+
 export function useLiveAction() {
   const qc = useQueryClient();
   return useMutation({

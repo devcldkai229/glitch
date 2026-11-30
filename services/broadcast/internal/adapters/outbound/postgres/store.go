@@ -30,14 +30,14 @@ type Store struct{ Pool *pgxpool.Pool }
 const cols = `b.id, b.host_user_id, b.origin_type, b.community_id, b.channel_id, b.title, b.topic_key, b.orientation,
 	b.audience, b.discoverable, b.gifts_enabled, b.chat_mode, b.slow_mode_seconds, b.state, b.recording_policy, b.generation,
 	b.stream_key, b.publish_secret_hash, b.stage_room, b.started_at, b.live_at, b.ended_at, b.end_reason, b.failure_code,
-	b.peak_viewers, b.created_at, b.updated_at, b.version`
+	b.peak_viewers, b.share_count, b.created_at, b.updated_at, b.version`
 
 func scan(row pgx.Row) (live.Broadcast, error) {
 	var b live.Broadcast
 	err := row.Scan(&b.ID, &b.HostID, &b.Origin, &b.CommunityID, &b.ChannelID, &b.Title, &b.TopicKey, &b.Orientation,
 		&b.Audience, &b.Discoverable, &b.GiftsEnabled, &b.ChatMode, &b.SlowModeSeconds, &b.State, &b.RecordingPolicy, &b.Generation,
 		&b.StreamKey, &b.PublishSecretHash, &b.StageRoom, &b.StartedAt, &b.LiveAt, &b.EndedAt, &b.EndReason, &b.FailureCode,
-		&b.PeakViewers, &b.CreatedAt, &b.UpdatedAt, &b.Version)
+		&b.PeakViewers, &b.ShareCount, &b.CreatedAt, &b.UpdatedAt, &b.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return b, ports.ErrNotFound
 	}
@@ -75,7 +75,7 @@ func (s *Store) tx(ctx context.Context, fn func(pgx.Tx) error) error {
 
 func outbox(ctx context.Context, tx pgx.Tx, b live.Broadcast, eventType string, now time.Time) error {
 	raw, err := json.Marshal(map[string]any{
-		"broadcast_id": b.ID, "host_user_id": b.HostID, "origin_type": b.Origin, "community_id": b.CommunityID,
+		"broadcast_id": b.ID, "host_user_id": b.HostID, "title": b.Title, "origin_type": b.Origin, "community_id": b.CommunityID,
 		"channel_id": b.ChannelID, "audience": b.Audience, "discoverable": b.Discoverable, "state": b.State,
 		"generation": b.Generation, "live_at": b.LiveAt, "ended_at": b.EndedAt, "end_reason": b.EndReason, "version": b.Version,
 	})
@@ -341,4 +341,20 @@ func (s *Store) ChatBanned(ctx context.Context, id, user uuid.UUID, now time.Tim
 func (s *Store) BumpPeak(ctx context.Context, id uuid.UUID, viewers int) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE broadcast.broadcasts SET peak_viewers = $2 WHERE id = $1 AND peak_viewers < $2`, id, viewers)
 	return err
+}
+
+// RecordShare counts one share of a broadcast (per sharer and channel) and
+// returns the new total. Rate limiting is the caller's job.
+func (s *Store) RecordShare(ctx context.Context, id, user uuid.UUID, channel string, now time.Time) (int64, error) {
+	var total int64
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO broadcast.broadcast_shares (broadcast_id, user_id, channel, first_at, last_at)
+			VALUES ($1, $2, $3, $4, $4)
+			ON CONFLICT (broadcast_id, user_id, channel) DO UPDATE SET times = broadcast.broadcast_shares.times + 1, last_at = $4`,
+			id, user, channel, now); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `UPDATE broadcast.broadcasts SET share_count = share_count + 1 WHERE id = $1 RETURNING share_count`, id).Scan(&total)
+	})
+	return total, err
 }

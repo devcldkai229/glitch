@@ -26,6 +26,8 @@ export type Broadcast = {
   ended_at: string | null;
   end_reason: string | null;
   peak_viewers: number;
+  /** Invite-a-friend shares (copy link / share sheet). */
+  share_count: number;
   created_at: string;
   version: number;
   role: "HOST" | "COHOST" | "INVITED" | "";

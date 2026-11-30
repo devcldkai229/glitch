@@ -101,6 +101,7 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("POST /internal/users/dm-eligibility", internalMW(http.HandlerFunc(handleDMEligibility(deps.Friends))))
 	mux.Handle("POST /internal/users/follows/check", internalMW(http.HandlerFunc(handleFollowsCheck(deps.Follows))))
 	mux.Handle("GET /internal/users/{id}/following", internalMW(http.HandlerFunc(handleFollowingPage(deps.Follows))))
+	mux.Handle("GET /internal/users/{id}/friends", internalMW(http.HandlerFunc(handleInternalFriendIDs(deps.Friends))))
 	mux.Handle("GET /internal/users/{id}/status", internalMW(http.HandlerFunc(handleGetUserStatus(deps.GetUserStatus))))
 
 	authMW := RequireAccessToken(deps.Verifier)

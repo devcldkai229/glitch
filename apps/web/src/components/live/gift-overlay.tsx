@@ -11,7 +11,7 @@ import { useGiftEffects, useGifts } from "@/hooks/live/use-flares";
 import { useLocale, useT } from "@/i18n/provider";
 import { bffFetch } from "@/lib/bff/client";
 import type { ProfileRef } from "@/lib/community/mappers";
-import { pixelScale } from "@/lib/cosmetics/sprite-math";
+import { pixelScale, placement } from "@/lib/cosmetics/sprite-math";
 import type { Bilingual } from "@/lib/cosmetics/types";
 import { isGiftFrame, refKey, TIER_TARGET, type GiftEffect, type GiftFrame } from "@/lib/live/flares";
 import { cn } from "@/lib/utils";
@@ -64,14 +64,21 @@ function useExpired(ms: number) {
   return gone;
 }
 
-/** One gift's effect, centered on the player, played once. */
+/** One gift's effect where its designer placed it on the player (anchor + offset), played once. */
 function GiftSprite({ frame, effect }: { frame: GiftFrame; effect?: GiftEffect }) {
   const [played, setPlayed] = useState(false);
   const gone = useExpired(BURST_MS);
   const sheet = useSheet(effect?.render.asset);
   if (gone || played || !effect || !sheet) return null;
+  const pos = placement(effect.render.anchor, effect.render.offset);
   return (
-    <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" data-testid="gift-effect">
+    <span
+      className="absolute -translate-x-1/2 -translate-y-1/2"
+      style={{ left: `${pos.left}%`, top: `${pos.top}%` }}
+      data-testid="gift-effect"
+      data-left={pos.left}
+      data-top={pos.top}
+    >
       <Sprite asset={effect.render.asset} mode="once" scale={pixelScale(sheet, TIER_TARGET[frame.tier] ?? 200)} onDone={() => setPlayed(true)} />
     </span>
   );

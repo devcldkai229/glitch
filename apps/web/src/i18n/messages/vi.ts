@@ -138,6 +138,7 @@ export const vi: Messages = {
   notif: {
     friendRequest: "{who} đã gửi cho bạn lời mời kết bạn",
     friendAccepted: "{who} đã chấp nhận lời mời kết bạn của bạn",
+    liveStarted: "{who} đang phát trực tiếp",
     title: "Thông báo",
     alerts: "Thông báo",
     unreadCount: "{count} chưa đọc",
@@ -2410,6 +2411,12 @@ export const vi: Messages = {
     },
     tabs: { compose: "Thiết kế bộ", library: "Thư viện asset", effects: "Hiệu ứng lẻ", collections: "Bộ sưu tập & gói", gifts: "Quà Live" },
     gifts: {
+      position: "Vị trí trên stream",
+      positionHint: "Kéo trên khung xem trước hoặc dùng thanh trượt. 0% là chính giữa.",
+      x: "Trái – phải",
+      y: "Trên – dưới",
+      center: "Về giữa",
+      dragHint: "Kéo để đặt vị trí quà trên stream",
       list: "Quà Live",
       editor: "Trình sửa hiệu ứng quà",
       new: "Quà mới",
@@ -2933,6 +2940,14 @@ export const vi: Messages = {
       done: "Đã xong",
     },
     by: "{name} đang live",
+    share: {
+      button: "Mời bạn bè",
+      text: "Xem \"{title}\" đang live trên GLITCH",
+      copied: "Đã sao chép liên kết. Gửi cho bạn bè nhé.",
+      failed: "Không chia sẻ được liên kết.",
+      count: "{n} lượt chia sẻ",
+    },
+    fullscreen: { enter: "Toàn màn hình", exit: "Thoát toàn màn hình", failed: "Không bật được toàn màn hình." },
     flares: {
       title: "Flares",
       simulated: "Credit mô phỏng — miễn phí, không mua và không rút được.",
@@ -2961,6 +2976,8 @@ export const vi: Messages = {
       hideEffects: "Ẩn hiệu ứng quà",
       showEffects: "Hiện hiệu ứng quà",
       allowGifts: "Cho phép Flares",
+      open: "Tặng quà",
+      close: "Đóng khay quà",
     },
   },
   nav: {

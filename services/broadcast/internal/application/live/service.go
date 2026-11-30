@@ -894,3 +894,28 @@ func (s *Service) GiftPolicyFor(ctx context.Context, id, sender uuid.UUID) (Gift
 	}
 	return GiftPolicy{Live: live.Watchable(b.State), GiftsEnabled: b.GiftsEnabled, MayWatch: ok, HostID: b.HostID, Generation: b.Generation}, nil
 }
+
+// Share channels a client may report.
+var shareChannels = map[string]bool{"COPY_LINK": true, "NATIVE": true}
+
+// Share records that the caller shared a broadcast they may watch (invite a
+// friend) and returns the new share total. Drafts and ended broadcasts are
+// not shareable; a stranger gets 404 like every other read.
+func (s *Service) Share(ctx context.Context, p Principal, id uuid.UUID, channel string) (int64, error) {
+	me, err := s.actor(ctx, p)
+	if err != nil {
+		return 0, err
+	}
+	if !shareChannels[channel] {
+		return 0, fmt.Errorf("%w: unknown share channel", ErrInvalid)
+	}
+	b, err := s.load(ctx, me, id)
+	if err != nil {
+		return 0, err
+	}
+	if !live.Watchable(b.State) {
+		return 0, ErrConflict
+	}
+	n, err := s.Store.RecordShare(ctx, id, me, channel, s.now())
+	return n, fail(err)
+}

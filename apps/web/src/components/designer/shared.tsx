@@ -195,7 +195,7 @@ export function draftLoadout(slot: SlotKey, spec: RenderSpec, base?: Loadout["sl
 }
 
 /** Pointer drag that turns a position inside `host` into an anchor offset. */
-function useDragOffset(host: RefObject<HTMLElement | null>, anchor: Anchor | undefined, onChange: (o: [number, number]) => void) {
+export function useDragOffset(host: RefObject<HTMLElement | null>, anchor: Anchor | undefined, onChange: (o: [number, number]) => void) {
   const dragging = useRef(false);
   const update = (e: ReactPointerEvent) => {
     const el = host.current;

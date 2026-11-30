@@ -8,7 +8,7 @@ import { currentLocale, tNow } from "../../i18n/now.ts";
 
 export type NotificationWire = {
   id: string;
-  type: "MENTION" | "REPLY" | "INVITE" | "SYSTEM" | "FRIEND_REQUEST" | "FRIEND_ACCEPTED" | "DIRECT_MESSAGE";
+  type: "MENTION" | "REPLY" | "INVITE" | "SYSTEM" | "FRIEND_REQUEST" | "FRIEND_ACCEPTED" | "DIRECT_MESSAGE" | "LIVE_STARTED";
   community_id: string | null;
   channel_id: string | null;
   actor_user_id: string | null;
@@ -43,6 +43,8 @@ export type LiveNotification = {
   communityId: string | null;
   communityName: string | null;
   channelId: string | null;
+  /** The object the notification is about (a broadcast for LIVE_STARTED). */
+  objectId: string | null;
   /** SYSTEM event code (e.g. "member.join_requested"); null for other types. */
   systemCode: string | null;
   read: boolean;
@@ -84,13 +86,17 @@ export function toLive(
     case "FRIEND_ACCEPTED":
       headline = tNow("notif.friendAccepted", v);
       break;
+    case "LIVE_STARTED":
+      headline = tNow("notif.liveStarted", v);
+      break;
     default: {
       const copy = w.title ? SYSTEM_COPY[w.title] : undefined;
       headline = copy ? copy(community ?? tNow("notif.aCommunity"), who) : tNow("notif.accountUpdate");
     }
   }
   return {
-    id: w.id, type: w.type, headline, preview: w.body_preview, actor, actorId: w.actor_user_id,
+    id: w.id, type: w.type, headline, preview: w.type === "LIVE_STARTED" ? w.title : w.body_preview, actor, actorId: w.actor_user_id,
+    objectId: w.object_id,
     communityId: w.community_id, communityName: community, channelId: w.channel_id,
     systemCode: w.type === "SYSTEM" ? w.title : null,
     read: w.read, createdAt: w.created_at,

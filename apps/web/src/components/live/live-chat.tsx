@@ -27,7 +27,18 @@ export type LaneFrame = Record<string, unknown> & { type: string };
  * socket reconnects with a fresh ticket. The lane decides rate limits,
  * slow mode and bans; this only shows its answers.
  */
-export function LiveChat({ broadcastId, onFrame, onEnded }: { broadcastId: string; onFrame?: (f: LaneFrame) => void; onEnded?: () => void }) {
+export function LiveChat({
+  broadcastId,
+  onFrame,
+  onEnded,
+  className,
+}: {
+  broadcastId: string;
+  onFrame?: (f: LaneFrame) => void;
+  onEnded?: () => void;
+  /** Full-screen watch: the chat column over the black stage. */
+  className?: string;
+}) {
   const t = useT();
   const fmt = useFormat();
   const [lines, setLines] = useState<ChatLine[]>([]);
@@ -161,7 +172,7 @@ export function LiveChat({ broadcastId, onFrame, onEnded }: { broadcastId: strin
   const react = (key: string) => ws.current?.readyState === WebSocket.OPEN && ws.current.send(JSON.stringify({ type: "react", key }));
 
   return (
-    <section aria-label={t("live.chat.title")} className="relative flex min-h-80 flex-col rounded-2xl border border-glitch-border bg-glitch-surface">
+    <section aria-label={t("live.chat.title")} className={cn("relative flex min-h-80 flex-col rounded-2xl border border-glitch-border bg-glitch-surface", className)}>
       <header className="flex items-center justify-between border-b border-glitch-border/70 px-3 py-2">
         <h2 className="text-sm font-semibold text-glitch-text">{t("live.chat.title")}</h2>
         <span className="inline-flex items-center gap-1 text-xs text-glitch-muted" aria-live="polite" data-testid="live-viewers">

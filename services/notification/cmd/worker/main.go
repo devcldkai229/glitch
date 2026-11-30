@@ -92,7 +92,9 @@ func main() {
 			blocks.GRPC = identityv1.NewUsersServiceClient(conn)
 			log.Printf("notification-worker: identity over gRPC at %s", os.Getenv("IDENTITY_GRPC_ADDR"))
 		}
-		h := &fanout.Handler{Store: store, Prefs: pg, Community: community, Blocks: blocks}
+		friends := &identityclient.Friends{BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
+			HTTP: &http.Client{Timeout: 3 * time.Second}}
+		h := &fanout.Handler{Store: store, Prefs: pg, Community: community, Blocks: blocks, Friends: friends}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

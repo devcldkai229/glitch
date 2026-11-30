@@ -749,6 +749,7 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - Số người xem gần đúng: heartbeat từng node có TTL, gộp định kỳ; không có dòng Postgres cho mỗi heartbeat, không có roster người xem.
 - **Consequences:** thêm một tiến trình; scale ngang độc lập với chat. Triển khai ở M5.
 - **Ghi chú triển khai (M5, 2026-11-30):** thay vì cờ `--mode=live`, live lane là command riêng `services/realtime/cmd/live` trong cùng module (dùng chung code, binary riêng, `tools/services.ps1` chạy như worker của realtime); ticket do Broadcast Control ký, lane chỉ verify; moderation (cấm/timeout/slow mode) và `ended` đến qua Redis `redis-live` (Broadcast publish), lane không gọi ngược Broadcast trên đường nóng.
+- **Bổ sung (2026-11-30):** Broadcast có `cmd/outbox-relay` → SNS (`broadcast.started/ended`); Notification báo bạn bè (`LIVE_STARTED`, chỉ broadcast PUBLIC, bỏ qua block/tắt in-app/sự kiện cũ hơn 15 phút) qua Identity `GET /internal/users/{id}/friends`. Lượt chia sẻ đếm theo (người chia sẻ, kênh) trong `broadcast_shares`. Trang xem: nút mời bạn bè, nút quà mở khay trên player, toàn màn hình giữ chat realtime bên phải.
 - **Validation:** k6 WS live chat (M7), test gộp bucket và rate limit.
 
 ## 3.24 GL-ADR-042 — Commerce: Flares simulator (Accepted)

@@ -42,7 +42,9 @@ type Handler struct {
 	Prefs     ports.PreferenceStore
 	Community ports.CommunityAuthz
 	Blocks    ports.Blocks
-	Now       func() time.Time
+	// Friends is needed for broadcast.started (nil: those events are skipped).
+	Friends ports.Friends
+	Now     func() time.Time
 }
 
 // Result says what one event did (logs and tests).
@@ -97,6 +99,8 @@ func (h *Handler) Handle(ctx context.Context, env Envelope) (Result, error) {
 		return h.friend(ctx, env, notification.TypeFriendRequest)
 	case "identity.friend.accepted":
 		return h.friend(ctx, env, notification.TypeFriendAccepted)
+	case "broadcast.started":
+		return h.liveStarted(ctx, env)
 	}
 	return Result{Skipped: true}, nil
 }
