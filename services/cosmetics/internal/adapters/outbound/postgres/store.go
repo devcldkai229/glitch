@@ -442,10 +442,11 @@ func (s *Store) ApplyLoadout(ctx context.Context, userID uuid.UUID, expected int
 // (Commerce's catalog sync).
 func (s *Store) GiftEffects(ctx context.Context) ([]ports.GiftEffect, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT i.id, i.slug, i.current_revision, i.rarity, i.name_en, i.name_vi, r.render_spec
+		SELECT i.id, i.slug, i.current_revision, i.rarity, i.name_en, i.name_vi, r.render_spec, i.origin, l.price_credits, l.tier
 		FROM cosmetics.items i JOIN cosmetics.item_revisions r ON r.item_id = i.id AND r.revision = i.current_revision
+		LEFT JOIN cosmetics.gift_effect_listings l ON l.item_id = i.id
 		WHERE i.kind = 'GIFT_EFFECT' AND i.status = 'PUBLISHED'
-		ORDER BY i.sort_order, i.id`)
+		ORDER BY i.origin, i.sort_order, i.created_at, i.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -464,10 +465,11 @@ func (s *Store) GiftEffectRevisions(ctx context.Context, refs []ports.GiftEffect
 		ids[i], revs[i] = r.ItemID, int32(r.Revision)
 	}
 	rows, err := s.Pool.Query(ctx, `
-		SELECT i.id, i.slug, r.revision, i.rarity, i.name_en, i.name_vi, r.render_spec
+		SELECT i.id, i.slug, r.revision, i.rarity, i.name_en, i.name_vi, r.render_spec, i.origin, l.price_credits, l.tier
 		FROM unnest($1::uuid[], $2::int[]) AS q(item_id, revision)
 		JOIN cosmetics.item_revisions r ON r.item_id = q.item_id AND r.revision = q.revision
 		JOIN cosmetics.items i ON i.id = r.item_id
+		LEFT JOIN cosmetics.gift_effect_listings l ON l.item_id = i.id
 		WHERE i.kind = 'GIFT_EFFECT' AND i.status <> 'REVOKED'`, ids, revs)
 	if err != nil {
 		return nil, err
@@ -480,7 +482,7 @@ func scanGiftEffects(rows pgx.Rows) ([]ports.GiftEffect, error) {
 	var out []ports.GiftEffect
 	for rows.Next() {
 		var g ports.GiftEffect
-		if err := rows.Scan(&g.ItemID, &g.Slug, &g.Revision, &g.Rarity, &g.NameEN, &g.NameVI, &g.Render); err != nil {
+		if err := rows.Scan(&g.ItemID, &g.Slug, &g.Revision, &g.Rarity, &g.NameEN, &g.NameVI, &g.Render, &g.Origin, &g.Price, &g.Tier); err != nil {
 			return nil, err
 		}
 		out = append(out, g)

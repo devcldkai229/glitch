@@ -52,13 +52,43 @@ Send errors:
 ## Catalog and effects
 
 - Gifts are defined in `internal/catalog/gifts.json` (sku, names, price, tier, Cosmetics effect slug).
-- Every 10 min, starting at start-up, Commerce reads Cosmetics `GET /internal/v1/gift-effects` and pins
+- Every minute, starting at start-up, Commerce reads Cosmetics `GET /internal/v1/gift-effects` and pins
   `(effect_item_id, effect_revision)` into `gift_definitions`.
 - A price change bumps `price_revision`.
 - A gift whose effect is not published is skipped.
 - Each send copies the pin, so a receipt replays exactly what was sent.
 - Clients draw an effect with Cosmetics `GET /v1/gift-effects?refs=<item>:<rev>,…` (at most 50). Revisions are
   immutable and cacheable. Revoked effects are left out.
+
+## Designer-made gifts (Cosmetics Designer Studio, designer role)
+
+A designer authors a gift effect and lists it for a price in Flares. Cosmetics holds the listing
+(`cosmetics.gift_effect_listings`, migration 00004). Commerce stays the ledger authority.
+
+| Method | Path (Cosmetics, `/api/gw/cosmetics`) | Notes |
+|---|---|---|
+| GET | `/v1/designer/gift-effects` | The designer's gift effects in any status: `{item_id, slug, status, rarity, name, revision, render, price, tier, version}` |
+| POST | `/v1/designer/gift-effects` | `{rarity, name{en,vi}, render, price 1..100000, tier}` creates a `DRAFT` (slug `dz-…`). Render is whitelisted: a library asset (READY) or a bundled PVFX sheet. No shake, no cinematic |
+| PUT | `/v1/designer/gift-effects/{slug}` | Same body plus `expected_version` (stale → 409). See the edit rules below |
+| POST | `/v1/designer/gift-effects/{slug}/publish` | `{expected_version}`. DRAFT or RETIRED → PUBLISHED |
+| POST | `/v1/designer/gift-effects/{slug}/retire` | `{expected_version}`. PUBLISHED → RETIRED |
+
+Editing a gift effect:
+
+- A draft is edited in place.
+- On a published effect, a render change creates a new immutable revision.
+- A price or tier change updates the listing.
+
+The non-designer → 403 `NOT_DESIGNER` check runs on every call. Every change is audited.
+
+Commerce syncs every minute and:
+
+- reads `GET /internal/v1/gift-effects` (`origin`, `price`, `tier`);
+- adds each PUBLISHED designer effect as gift `sku = slug` at the designer's price;
+- bumps `price_revision` when the price changes (earlier receipts keep their price);
+- retires every gift that is no longer offered (sending it → 404).
+
+Old receipts still render their pinned revision.
 
 ## Live lane delivery
 

@@ -60,6 +60,17 @@ func (s *Store) SyncGifts(ctx context.Context, seeds []ports.GiftSeed) (int, err
 			}
 			changed += int(tag.RowsAffected())
 		}
+		// Whatever is no longer offered stops being sendable.
+		skus := make([]string, len(seeds))
+		for i, g := range seeds {
+			skus[i] = g.SKU
+		}
+		tag, err := tx.Exec(ctx, `UPDATE commerce.gift_definitions SET state = 'RETIRED', updated_at = now(), version = version + 1
+			WHERE state = 'ACTIVE' AND NOT (sku = ANY($1))`, skus)
+		if err != nil {
+			return err
+		}
+		changed += int(tag.RowsAffected())
 		return nil
 	})
 	return changed, err

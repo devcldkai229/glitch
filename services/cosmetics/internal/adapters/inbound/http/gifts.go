@@ -15,7 +15,8 @@ const MaxGiftEffectRefs = 50
 
 func giftJSON(g ports.GiftEffect) map[string]any {
 	return map[string]any{"item_id": g.ItemID, "slug": g.Slug, "revision": g.Revision, "rarity": g.Rarity,
-		"name": map[string]string{"en": g.NameEN, "vi": g.NameVI}, "render": g.Render}
+		"name": map[string]string{"en": g.NameEN, "vi": g.NameVI}, "render": g.Render, "origin": g.Origin,
+		"price": g.Price, "tier": g.Tier}
 }
 
 // GET /v1/gift-effects?refs=<item>:<rev>,… — the pinned render specs an

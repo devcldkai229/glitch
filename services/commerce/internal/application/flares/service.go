@@ -204,7 +204,8 @@ func (s *Service) Reconcile(ctx context.Context) (ports.Reconciliation, error) {
 }
 
 // SyncCatalog pins every catalog gift to its Cosmetics effect's current
-// revision. Gifts whose effect is missing are skipped (and logged).
+// revision and adds the designer-listed gifts. Gifts whose effect is missing,
+// retired or unlisted are retired here (sent gifts keep their receipts).
 func (s *Service) SyncCatalog(ctx context.Context, c catalog.Catalog) (int, error) {
 	effects, err := s.Effects.GiftEffects(ctx)
 	if err != nil {
@@ -223,6 +224,19 @@ func (s *Service) SyncCatalog(ctx context.Context, c catalog.Catalog) (int, erro
 		}
 		seeds = append(seeds, ports.GiftSeed{SKU: g.SKU, NameEN: g.Name.EN, NameVI: g.Name.VI, Price: g.Price, Tier: g.Tier,
 			Sort: i, EffectItemID: e.ItemID, EffectRevision: e.Revision})
+	}
+	// Designer-made effects come with their own listing (price + tier); the
+	// effect slug is the sku. They sort after the launch gifts.
+	for i, e := range effects {
+		if e.Origin != "DESIGNER" || e.Price == nil || e.Tier == nil {
+			continue
+		}
+		if err := catalog.CheckDesignerGift(e.Slug, *e.Price, *e.Tier, e.NameEN, e.NameVI); err != nil {
+			log.Printf("flares: catalog: designer gift %s skipped: %v", e.Slug, err)
+			continue
+		}
+		seeds = append(seeds, ports.GiftSeed{SKU: e.Slug, NameEN: e.NameEN, NameVI: e.NameVI, Price: *e.Price, Tier: *e.Tier,
+			Sort: 1000 + i, EffectItemID: e.ItemID, EffectRevision: e.Revision})
 	}
 	n, err := s.Store.SyncGifts(ctx, seeds)
 	return n, fail(err)

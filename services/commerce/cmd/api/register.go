@@ -29,6 +29,7 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 		Broadcasts: internalapi.NewBroadcast(cfg.BroadcastBaseURL, cfg.BroadcastInternalKey),
 		Effects:    internalapi.NewCosmetics(cfg.CosmeticsBaseURL, cfg.CosmeticsInternalKey),
 	}
-	go svc.RunCatalogSync(ctx, cat, 10*time.Minute)
+	// One minute: a designer's newly published gift is sendable soon after.
+	go svc.RunCatalogSync(ctx, cat, time.Minute)
 	return httpapi.RegisterFlares(svc)
 }

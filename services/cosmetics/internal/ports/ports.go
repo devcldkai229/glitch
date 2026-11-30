@@ -133,6 +133,11 @@ type GiftEffect struct {
 	NameEN   string
 	NameVI   string
 	Render   json.RawMessage
+	// Origin CATALOG (priced by Commerce's own list) or DESIGNER (priced by
+	// its listing: Price and Tier are set).
+	Origin string
+	Price  *int
+	Tier   *string
 }
 
 // ChannelInfo is Community's view of a channel (internal read).
@@ -312,6 +317,38 @@ type DesignerStore interface {
 	Publish(ctx context.Context, actor uuid.UUID, collection string, expected int64) (PublishResult, error)
 	// Retire stops offering a collection and its packs; owners keep their items.
 	Retire(ctx context.Context, actor uuid.UUID, collection string, expected int64) error
+	// Live gift effects authored by designers, each listed for a Flares price.
+	DesignerGiftEffects(ctx context.Context) ([]DesignerGiftEffect, error)
+	SaveGiftEffect(ctx context.Context, actor uuid.UUID, in GiftEffectInput) (DesignerGiftEffect, error)
+	SetGiftEffectStatus(ctx context.Context, actor uuid.UUID, slug, status string, expected int64) (DesignerGiftEffect, error)
+}
+
+// GiftEffectInput creates or edits a designer gift effect and its listing.
+type GiftEffectInput struct {
+	Slug     string // "" creates
+	Rarity   string
+	NameEN   string
+	NameVI   string
+	Render   domain.RenderSpec
+	Price    int    // simulated Flares credits, 1..100000
+	Tier     string // SMALL | MEDIUM | LARGE | EPIC
+	Expected int64  // optimistic version on edit
+}
+
+// DesignerGiftEffect is a designer gift effect with its listing.
+type DesignerGiftEffect struct {
+	ItemID    uuid.UUID
+	Slug      string
+	Status    string
+	Rarity    string
+	NameEN    string
+	NameVI    string
+	Revision  int
+	Render    json.RawMessage
+	Price     int
+	Tier      string
+	Version   int64
+	UpdatedAt time.Time
 }
 
 // ObjectStore keeps asset bytes (LocalStack S3).

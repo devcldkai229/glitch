@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Brush, Layers, Library, Lock, Store, Wand2 } from "lucide-react";
+import { Brush, Gift, Layers, Library, Lock, Store, Wand2 } from "lucide-react";
 
 import { ErrorState } from "@/components/common/states";
 import { useMe } from "@/components/cosmetics/shop-view";
 import { CollectionsTab } from "@/components/designer/collections-tab";
 import { PackComposer } from "@/components/designer/pack-composer";
 import { EffectsTab } from "@/components/designer/effects-tab";
+import { GiftsTab } from "@/components/designer/gifts-tab";
 import { LibraryTab } from "@/components/designer/library-tab";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -16,7 +17,7 @@ import { useDesignerMe, useWorkspace } from "@/hooks/cosmetics/use-designer";
 import { useT } from "@/i18n/provider";
 import { cn } from "@/lib/utils";
 
-type Tab = "compose" | "library" | "effects" | "collections";
+type Tab = "compose" | "library" | "effects" | "collections" | "gifts";
 
 /**
  * Designer Studio (GL-ADR-035): import sprite sheets, build effects with
@@ -62,6 +63,7 @@ export function DesignerStudio() {
     { key: "library", icon: Library, label: t("designer.tabs.library") },
     { key: "effects", icon: Brush, label: t("designer.tabs.effects") },
     { key: "collections", icon: Layers, label: t("designer.tabs.collections") },
+    { key: "gifts", icon: Gift, label: t("designer.tabs.gifts") },
   ];
 
   return (
@@ -95,7 +97,9 @@ export function DesignerStudio() {
           </div>
         </header>
 
-        {tab === "library" ? (
+        {tab === "gifts" ? (
+          <GiftsTab me={me} />
+        ) : tab === "library" ? (
           <LibraryTab
             onMakeEffect={(key) => {
               setSeed(key);

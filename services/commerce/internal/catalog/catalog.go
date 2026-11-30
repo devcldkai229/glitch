@@ -65,3 +65,18 @@ func Parse(b []byte) (Catalog, error) {
 	}
 	return c, nil
 }
+
+// CheckDesignerGift validates a designer listing against the same CHECKs.
+func CheckDesignerGift(slug string, price int64, tier, en, vi string) error {
+	switch {
+	case !sku.MatchString(slug):
+		return fmt.Errorf("catalog: designer sku %q", slug)
+	case price <= 0 || price > 100000:
+		return fmt.Errorf("catalog: %s: price", slug)
+	case !tiers[tier]:
+		return fmt.Errorf("catalog: %s: tier %q", slug, tier)
+	case en == "" || vi == "":
+		return fmt.Errorf("catalog: %s: names are required", slug)
+	}
+	return nil
+}

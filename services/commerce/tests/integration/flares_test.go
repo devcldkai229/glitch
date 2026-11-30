@@ -115,6 +115,30 @@ func TestFlaresLedger(t *testing.T) {
 	}
 	A := app.Principal{Issuer: "i", Subject: "alice"}
 
+	// A designer-listed effect (Cosmetics listing: price + tier) becomes a gift;
+	// once unpublished it is retired and can no longer be sent.
+	price, tier := int64(42), "MEDIUM"
+	svc.Effects = append(fx, ports.GiftEffect{ItemID: uuid.Must(uuid.NewV7()), Slug: "dz-a1b2c3d4e5", Revision: 1,
+		NameEN: "Aurora", NameVI: "Cực quang", Origin: "DESIGNER", Price: &price, Tier: &tier})
+	if n, err := svc.SyncCatalog(ctx, cat); err != nil || n != 1 {
+		t.Fatalf("designer gift sync: %d %v", n, err)
+	}
+	withDesigner, _ := svc.Catalog(ctx, A)
+	dz := withDesigner[len(withDesigner)-1]
+	if len(withDesigner) != len(gifts)+1 || dz.SKU != "dz-a1b2c3d4e5" || dz.Price != 42 || dz.Tier != "MEDIUM" || dz.NameVI != "Cực quang" {
+		t.Fatalf("designer gift listed: %+v", dz)
+	}
+	svc.Effects = fx
+	if n, _ := svc.SyncCatalog(ctx, cat); n != 1 {
+		t.Fatalf("unlisted designer gift retired: %d", n)
+	}
+	if after, _ := svc.Catalog(ctx, A); len(after) != len(gifts) {
+		t.Fatalf("retired gift still offered: %d", len(after))
+	}
+	if _, err := store.Gift(ctx, dz.ID); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("a retired gift cannot be sent: %v", err)
+	}
+
 	// Daily grant: 20 concurrent claims → exactly one grant of 100.
 	var wg sync.WaitGroup
 	var mu sync.Mutex

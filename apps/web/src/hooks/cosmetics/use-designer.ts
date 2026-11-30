@@ -244,3 +244,66 @@ export function useRetire() {
     bffFetch<null>(`${GW}/collections/${encodeURIComponent(slug)}/retire`, { method: "POST", body: { expected_version } }),
   );
 }
+
+// ---- Live gift effects (GL-ADR-042): designer-made, listed in simulated Flares ----
+
+export type GiftTier = "SMALL" | "MEDIUM" | "LARGE" | "EPIC";
+
+export type DesignerGiftEffect = {
+  item_id: string;
+  slug: string;
+  status: DesignStatus;
+  rarity: DesignerItem["rarity"];
+  name: Bilingual;
+  revision: number;
+  render: RenderSpec;
+  /** Flares credits (simulated, 1..100000). */
+  price: number;
+  tier: GiftTier;
+  version: number;
+  updated_at: string;
+};
+
+export type GiftEffectDraft = {
+  slug?: string;
+  rarity: DesignerItem["rarity"];
+  name: Bilingual;
+  render: RenderSpec;
+  price: number;
+  tier: GiftTier;
+  expected_version: number;
+};
+
+const giftEffectsKey = ["designer", "gift-effects"] as const;
+
+export function useDesignerGiftEffects(enabled = true) {
+  return useQuery({
+    queryKey: giftEffectsKey,
+    enabled,
+    queryFn: ({ signal }) => bffFetch<{ items: DesignerGiftEffect[] }>(`${GW}/gift-effects`, { signal }),
+    staleTime: 30_000,
+  });
+}
+
+function useGiftSave<V>(fn: (v: V) => Promise<DesignerGiftEffect>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: giftEffectsKey }),
+  });
+}
+
+export function useSaveGiftEffect() {
+  return useGiftSave(({ slug, ...body }: GiftEffectDraft) =>
+    bffFetch<DesignerGiftEffect>(slug ? `${GW}/gift-effects/${encodeURIComponent(slug)}` : `${GW}/gift-effects`, {
+      method: slug ? "PUT" : "POST",
+      body,
+    }),
+  );
+}
+
+export function useGiftEffectStatus() {
+  return useGiftSave(({ slug, action, expected_version }: { slug: string; action: "publish" | "retire"; expected_version: number }) =>
+    bffFetch<DesignerGiftEffect>(`${GW}/gift-effects/${encodeURIComponent(slug)}/${action}`, { method: "POST", body: { expected_version } }),
+  );
+}

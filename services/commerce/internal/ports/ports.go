@@ -40,10 +40,16 @@ type Broadcasts interface {
 }
 
 // GiftEffect is a Cosmetics GIFT_EFFECT item at its current revision.
+// Designer-made effects carry their own listing (Price, Tier set); launch
+// effects are priced by Commerce's embedded catalog.
 type GiftEffect struct {
-	ItemID   uuid.UUID
-	Slug     string
-	Revision int
+	ItemID         uuid.UUID
+	Slug           string
+	Revision       int
+	NameEN, NameVI string
+	Origin         string
+	Price          *int64
+	Tier           *string
 }
 
 // Effects lists published gift effects (Cosmetics internal read).
@@ -138,6 +144,7 @@ type Reconciliation struct {
 // Store is the ledger. Every money-like change is one transaction that
 // writes entries, caches, the business row and the outbox together.
 type Store interface {
+	// SyncGifts upserts the seeds and retires every ACTIVE gift not among them.
 	SyncGifts(ctx context.Context, seeds []GiftSeed) (changed int, err error)
 	Gifts(ctx context.Context) ([]Gift, error)
 	Gift(ctx context.Context, id uuid.UUID) (Gift, error)
