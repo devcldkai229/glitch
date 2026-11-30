@@ -43,8 +43,14 @@ export function LivePlayer({ broadcastId, portrait = false }: { broadcastId: str
         const Hls = mod.default;
         if (Hls.isSupported()) {
           hls = new Hls({
+            // LL-HLS: target latency comes from the playlist's PART-HOLD-BACK
+            // (~0.6 s with MediaMTX). Setting liveSyncDuration(Count) here
+            // would override it with whole segments.
             lowLatencyMode: true,
-            liveSyncDurationCount: 2,
+            // Catch up smoothly after a stall instead of drifting behind.
+            // (No liveMaxLatency*: hls.js then demands liveSyncDuration*.)
+            maxLiveSyncPlaybackRate: 1.5,
+            backBufferLength: 10,
             xhrSetup: (xhr, url) => xhr.open("GET", withGrant(url), true),
           });
           hls.on(Hls.Events.MANIFEST_PARSED, () => {

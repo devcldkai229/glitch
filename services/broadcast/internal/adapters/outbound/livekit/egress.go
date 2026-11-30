@@ -101,11 +101,20 @@ func (i egressInfo) status() ports.EgressStatus {
 	return out
 }
 
+// LiveEncoding is the composite's encoder setup. The presets key-frame every
+// ~4 s, and MediaMTX can only cut an HLS segment on a key frame: 4 s segments
+// put viewers ~8-10 s behind. One key frame per second gives 1 s segments
+// (LL-HLS parts of ~200 ms in between) at a small bitrate cost.
+var LiveEncoding = map[string]any{
+	"width": 1280, "height": 720, "framerate": 30, "video_codec": "H264_MAIN", "video_bitrate": 3000,
+	"audio_codec": "AAC", "audio_bitrate": 128, "key_frame_interval": 1.0,
+}
+
 // StartComposite composites the stage room and pushes RTMP to rtmpURL.
 func (e *Egress) StartComposite(ctx context.Context, room, rtmpURL, layout string) (string, error) {
 	var info egressInfo
 	err := e.call(ctx, "StartRoomCompositeEgress", map[string]any{
-		"room_name": room, "layout": layout, "preset": "H264_720P_30",
+		"room_name": room, "layout": layout, "advanced": LiveEncoding,
 		"stream_outputs": []map[string]any{{"protocol": "RTMP", "urls": []string{rtmpURL}}},
 	}, &info)
 	if err != nil {
