@@ -317,6 +317,9 @@ type DesignerStore interface {
 	Publish(ctx context.Context, actor uuid.UUID, collection string, expected int64) (PublishResult, error)
 	// Retire stops offering a collection and its packs; owners keep their items.
 	Retire(ctx context.Context, actor uuid.UUID, collection string, expected int64) error
+	// UnpublishSet takes one published or retired pack back to a draft so it can be edited
+	// and published again; owners keep their items.
+	UnpublishSet(ctx context.Context, actor uuid.UUID, set string, expected int64) (DesignerSet, error)
 	// Live gift effects authored by designers, each listed for a Flares price.
 	DesignerGiftEffects(ctx context.Context) ([]DesignerGiftEffect, error)
 	SaveGiftEffect(ctx context.Context, actor uuid.UUID, in GiftEffectInput) (DesignerGiftEffect, error)

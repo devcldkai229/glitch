@@ -12,7 +12,10 @@ import {
   Palette,
   Play,
   Plus,
+  EyeOff,
+  PencilLine,
   Redo2,
+  Rocket,
   RotateCw,
   Save,
   Search,
@@ -35,7 +38,7 @@ import { AssetTile, Field, Select, StatusPill, prettyKey, useBundledAssets } fro
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useCatalog } from "@/hooks/cosmetics/use-cosmetics";
-import { useLibrary, useSaveCollection, useSaveItem, useSavePack, type Workspace } from "@/hooks/cosmetics/use-designer";
+import { useLibrary, usePublish, useSaveCollection, useSaveItem, useSavePack, useUnpublishPack, type Workspace } from "@/hooks/cosmetics/use-designer";
 import { useFormat, useT } from "@/i18n/provider";
 import { slugify } from "@/lib/cosmetics/import-parse";
 import { pivotTranslate, pixelScale, placement, rotateCss, type Anchor } from "@/lib/cosmetics/sprite-math";
@@ -439,6 +442,8 @@ export function PackComposer({ ws, me }: { ws: Workspace; me: Me }) {
   const catalog = useCatalog();
   const saveItem = useSaveItem();
   const saveSet = useSavePack();
+  const publishCol = usePublish();
+  const unpublish = useUnpublishPack();
   const saveCollection = useSaveCollection();
 
   const [layers, setLayersRaw] = useState<Layers>({});
@@ -1052,7 +1057,7 @@ export function PackComposer({ ws, me }: { ws: Workspace; me: Me }) {
       }
       setLayersRaw(saved);
       setSaving(t("designer.composer.savingPack"));
-      const set = await saveSet.mutateAsync({ slug: packSlug, collection: colSlug, name: packName, description: packDesc, slots, price, expected_version: packVersion });
+      const set = await saveSet.mutateAsync({ slug: packSlug, collection: colSlug, name: packName, description: packDesc, slots, price, expected_version: Math.max(packVersion, packInfo?.version ?? 0) });
       setPackSlug(set.slug);
       setPackVersion(set.version);
       toast.success(t("designer.composer.saved"));
@@ -1072,7 +1077,32 @@ export function PackComposer({ ws, me }: { ws: Workspace; me: Me }) {
   };
   const ring = (zs: Zone[]) => cn("rounded-2xl transition", hoverZone && zs.includes(hoverZone) && "outline-2 outline-offset-4 outline-dashed outline-glitch-accent");
   const handlesFor = (slots: SlotKey[]) => (sel && sel.layer !== "main" && slots.includes(sel.slot) ? <Handles layer={selScene} /> : null);
-  const packs = ws.sets.filter((s) => s.status !== "RETIRED");
+  // Every pack, retired ones too: they reopen as drafts to edit and publish again.
+  const packs = ws.sets;
+  const packInfo = packSlug ? ws.sets.find((s) => s.slug === packSlug) : undefined;
+  const packStatus = packInfo?.status;
+  const packCol = packInfo ? ws.collections.find((c) => c.slug === packInfo.collection) : undefined;
+  const lifecycleBusy = publishCol.isPending || unpublish.isPending;
+  const takeOff = () => {
+    if (!packInfo) return;
+    unpublish.mutate(
+      { slug: packInfo.slug, expected_version: Math.max(packVersion, packInfo.version) },
+      {
+        onSuccess: (p) => {
+          setPackVersion(p.version);
+          toast.success(packStatus === "RETIRED" ? t("designer.composer.reopened") : t("designer.composer.unpublished"));
+        },
+        onError: (e) => toast.error(errorMessage(t, e)),
+      },
+    );
+  };
+  const putOn = () => {
+    if (!packCol) return;
+    publishCol.mutate(
+      { slug: packCol.slug, expected_version: packCol.version },
+      { onSuccess: () => toast.success(t("designer.composer.publishedPack")), onError: (e) => toast.error(errorMessage(t, e)) },
+    );
+  };
   const armed = armedAsset || armedShape;
 
   let inspector: ReactNode;
@@ -1402,13 +1432,40 @@ export function PackComposer({ ws, me }: { ws: Workspace; me: Me }) {
             <option value="">{t("designer.composer.open")}</option>
             {packs.map((s) => (
               <option key={s.slug} value={s.slug}>
-                {name(s.name)}
+                {name(s.name)} · {t(`designer.status.${s.status}`)}
               </option>
             ))}
           </Select>
           <button type="button" onClick={startNew} className={cn(buttonVariants({ size: "sm", variant: "outline" }), "gap-1")}>
             <Plus className="size-4" aria-hidden /> {t("designer.composer.new")}
           </button>
+          {packInfo && packStatus ? (
+            <span className="flex items-center gap-2" data-testid="pack-lifecycle">
+              <StatusPill status={packStatus} />
+              {packStatus === "PUBLISHED" ? (
+                <button type="button" disabled={lifecycleBusy} onClick={takeOff} className={cn(buttonVariants({ size: "sm", variant: "outline" }), "gap-1")} data-testid="pack-unpublish">
+                  {unpublish.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <EyeOff className="size-4" aria-hidden />}
+                  {t("designer.composer.unpublish")}
+                </button>
+              ) : packStatus === "RETIRED" ? (
+                <button type="button" disabled={lifecycleBusy} onClick={takeOff} className={cn(buttonVariants({ size: "sm", variant: "outline" }), "gap-1")} data-testid="pack-reopen">
+                  {unpublish.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <PencilLine className="size-4" aria-hidden />}
+                  {t("designer.composer.reopen")}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={lifecycleBusy || !packCol || Boolean(saving)}
+                  onClick={putOn}
+                  className={cn(buttonVariants({ size: "sm" }), "gap-1 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90")}
+                  data-testid="pack-publish"
+                >
+                  {publishCol.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Rocket className="size-4" aria-hidden />}
+                  {t("designer.composer.publish")}
+                </button>
+              )}
+            </span>
+          ) : null}
           <div className="ml-auto flex items-center gap-1">
             <button type="button" onClick={undo} disabled={hist.past.length === 0} aria-label={t("designer.composer.undo")} title={t("designer.composer.undo")} className={cn(buttonVariants({ size: "icon", variant: "outline" }))}>
               <Undo2 className="size-4" aria-hidden />
@@ -1590,7 +1647,9 @@ export function PackComposer({ ws, me }: { ws: Workspace; me: Me }) {
 
         {inspector}
 
-        <button type="button" disabled={!canSave} onClick={() => void save()} className={cn(buttonVariants(), "w-full gap-1.5 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90")}>
+        {packStatus === "RETIRED" ? <p className="text-xs text-amber-200">{t("designer.composer.retiredHint")}</p> : null}
+        {packStatus === "PUBLISHED" ? <p className="text-xs text-glitch-muted">{t("designer.composer.liveEditHint")}</p> : null}
+        <button type="button" disabled={!canSave || packStatus === "RETIRED"} onClick={() => void save()} className={cn(buttonVariants(), "w-full gap-1.5 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90")}>
           {saving ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />}
           {saving ?? (packSlug ? t("designer.composer.saveChanges") : t("designer.composer.save"))}
         </button>

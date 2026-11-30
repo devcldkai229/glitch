@@ -214,7 +214,7 @@ export function ShopView() {
     const inPack = new Set(all.flatMap((p) => p.items.map((i) => i.slug)));
     return {
       packs: sortPacks(all, sort, inventory.data ?? new Set<string>(), shuffle),
-      singles: c.items.filter((i) => !inPack.has(i.slug) && i.kind !== "GIFT_EFFECT"),
+      singles: c.items.filter((i) => !inPack.has(i.slug) && i.kind !== "GIFT_EFFECT" && i.status === "PUBLISHED"),
     };
   }, [catalog.data, sort, inventory.data, shuffle]);
   const featuredCol = catalog.data?.collections[0];

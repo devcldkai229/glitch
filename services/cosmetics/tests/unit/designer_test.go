@@ -97,9 +97,14 @@ func TestPackRules(t *testing.T) {
 		"plate": {Slug: "plate", Kind: domain.KindNameplate, Slots: []string{"nameplate.base"}, Status: "PUBLISHED"},
 		"old":   {Slug: "old", Kind: domain.KindNameplate, Slots: []string{"nameplate.base"}, Status: "RETIRED"},
 		"enter": {Slug: "enter", Kind: domain.KindCommunityEntrance, Slots: []string{"community.entrance"}, Status: "DRAFT"},
+		"mine":  {Slug: "mine", Kind: domain.KindNameplate, Slots: []string{"nameplate.base"}, Status: "RETIRED", Designer: true},
 	}
 	if err := domain.ValidatePack(map[string]string{"avatar.frame": "frame", "nameplate.base": "plate", "community.entrance": "enter"}, items); err != nil {
 		t.Fatal(err)
+	}
+	// A designer item an unpublished pack took off sale may go back into a pack.
+	if err := domain.ValidatePack(map[string]string{"avatar.frame": "frame", "nameplate.base": "mine", "community.entrance": "enter"}, items); err != nil {
+		t.Fatalf("designer item off sale: %v", err)
 	}
 	if domain.ValidatePack(map[string]string{"avatar.frame": "frame", "nameplate.base": "plate"}, items) == nil {
 		t.Fatal("pack without an entrance effect accepted")

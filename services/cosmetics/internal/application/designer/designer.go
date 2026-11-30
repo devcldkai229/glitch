@@ -330,6 +330,22 @@ func (s *Service) Retire(ctx context.Context, issuer, subject, collection string
 	return mapErr(err)
 }
 
+// UnpublishSet takes one pack off the Shop and back to a draft for editing.
+func (s *Service) UnpublishSet(ctx context.Context, issuer, subject, set string, expected int64) (ports.DesignerSet, error) {
+	uid, err := s.designer(ctx, issuer, subject)
+	if err != nil {
+		return ports.DesignerSet{}, err
+	}
+	if !domain.IsDesignerSlug(set) {
+		return ports.DesignerSet{}, ErrNotFound
+	}
+	out, err := s.Store.UnpublishSet(ctx, uid, set, expected)
+	if err == nil {
+		s.changed()
+	}
+	return out, mapErr(err)
+}
+
 func (s *Service) changed() {
 	if s.CatalogChanged != nil {
 		s.CatalogChanged()

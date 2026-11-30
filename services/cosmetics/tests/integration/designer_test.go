@@ -173,4 +173,73 @@ func TestDesignerStudioFlow(t *testing.T) {
 			t.Fatal("retired pack still listed")
 		}
 	}
+
+	// A retired pack reopens as a draft, is edited and published again.
+	packNow := func() ports.DesignerSet {
+		ws, _ := store.Workspace(ctx)
+		for _, s := range ws.Sets {
+			if s.Slug == pack.Slug {
+				return s
+			}
+		}
+		t.Fatal("pack gone")
+		return ports.DesignerSet{}
+	}
+	if _, err := store.UnpublishSet(ctx, d, pack.Slug, packNow().Version+7); !errors.Is(err, ports.ErrConflict) {
+		t.Fatalf("stale version: %v", err)
+	}
+	reopened, err := store.UnpublishSet(ctx, d, pack.Slug, packNow().Version)
+	if err != nil || reopened.Status != "DRAFT" {
+		t.Fatalf("reopen retired: %+v %v", reopened, err)
+	}
+	if _, err := store.UnpublishSet(ctx, d, pack.Slug, reopened.Version); !errors.Is(err, ports.ErrInvalid) {
+		t.Fatalf("a draft cannot be unpublished: %v", err)
+	}
+	if _, err := store.SaveSet(ctx, d, ports.SetInput{Slug: pack.Slug, Collection: col.Slug, NameEN: "Ember pack II", NameVI: "Gói than II",
+		Slots: reopened.Slots, Expected: reopened.Version}); err != nil {
+		t.Fatalf("edit reopened pack: %v", err)
+	}
+	ws, _ = store.Workspace(ctx)
+	for _, c := range ws.Collections {
+		if c.Slug == col.Slug {
+			colNow = c
+		}
+	}
+	if _, err := store.Publish(ctx, d, col.Slug, colNow.Version); err != nil {
+		t.Fatalf("publish again: %v", err)
+	}
+	listedAgain := func() bool {
+		cat, _ := store.Catalog(ctx)
+		for _, s := range cat.Sets {
+			if s.Slug == pack.Slug {
+				return true
+			}
+		}
+		return false
+	}
+	itemStatus := func(slug string) string {
+		var st string
+		_ = pool.QueryRow(ctx, `SELECT status FROM cosmetics.items WHERE slug = $1`, slug).Scan(&st)
+		return st
+	}
+	if !listedAgain() || packNow().Status != "PUBLISHED" || itemStatus(frame.Slug) != "PUBLISHED" {
+		t.Fatalf("republished: listed=%v pack=%s item=%s", listedAgain(), packNow().Status, itemStatus(frame.Slug))
+	}
+
+	// Unpublishing a published pack takes it and its own items off the Shop; owners keep them.
+	if _, err := store.UnpublishSet(ctx, d, pack.Slug, packNow().Version); err != nil {
+		t.Fatal(err)
+	}
+	if listedAgain() || itemStatus(frame.Slug) != "RETIRED" {
+		t.Fatalf("unpublished: listed=%v item=%s", listedAgain(), itemStatus(frame.Slug))
+	}
+	ws, _ = store.Workspace(ctx)
+	for _, c := range ws.Collections {
+		if c.Slug == col.Slug && c.Status != "DRAFT" {
+			t.Fatalf("collection without published packs: %s", c.Status)
+		}
+	}
+	if _, err := store.UnpublishSet(ctx, uuid.New(), "nope-"+pack.Slug, 1); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("unknown pack: %v", err)
+	}
 }

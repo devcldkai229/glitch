@@ -33,6 +33,7 @@ func registerDesigner(mux *http.ServeMux, d Deps, authMW func(http.Handler) http
 	h("POST /v1/designer/collections/{slug}/retire", retire)
 	h("POST /v1/designer/collections/{slug}/sets", saveSet)
 	h("PUT /v1/designer/sets/{slug}", saveSet)
+	h("POST /v1/designer/sets/{slug}/unpublish", unpublishSet)
 	h("GET /v1/assets/{id}/sheet.json", assetSheet)
 	h("GET /v1/assets/{id}/sheet.png", assetPNG)
 	registerDesignerGifts(mux, d, authMW)
@@ -417,6 +418,26 @@ func retire(d Deps) http.HandlerFunc {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// POST /v1/designer/sets/{slug}/unpublish {expected_version} → the pack, back to DRAFT.
+func unpublishSet(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		v, ok := versionBody(w, r)
+		if !ok {
+			return
+		}
+		set, err := d.Designer.UnpublishSet(r.Context(), p.Issuer, p.Subject, r.PathValue("slug"), v)
+		if err != nil {
+			writeDesignerError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, setJSON(set))
 	}
 }
 

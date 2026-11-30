@@ -239,6 +239,13 @@ export function usePublish() {
   );
 }
 
+/** Takes one published (or retired) pack off the Shop, back to a draft to edit. */
+export function useUnpublishPack() {
+  return useSave(({ slug, expected_version }: { slug: string; expected_version: number }) =>
+    bffFetch<DesignerPack>(`${GW}/sets/${encodeURIComponent(slug)}/unpublish`, { method: "POST", body: { expected_version } }),
+  );
+}
+
 export function useRetire() {
   return useSave(({ slug, expected_version }: { slug: string; expected_version: number }) =>
     bffFetch<null>(`${GW}/collections/${encodeURIComponent(slug)}/retire`, { method: "POST", body: { expected_version } }),

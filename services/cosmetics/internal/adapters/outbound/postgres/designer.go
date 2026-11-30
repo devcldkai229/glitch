@@ -433,7 +433,8 @@ func (s *Store) SaveSet(ctx context.Context, actor uuid.UUID, in ports.SetInput)
 			slugs = append(slugs, v)
 		}
 		rows, err := tx.Query(ctx, `
-			SELECT i.id, i.slug, i.kind, i.status, coalesce((SELECT array_agg(slot_key) FROM cosmetics.item_slots s WHERE s.item_id = i.id), '{}')
+			SELECT i.id, i.slug, i.kind, i.status, coalesce((SELECT array_agg(slot_key) FROM cosmetics.item_slots s WHERE s.item_id = i.id), '{}'),
+			       i.origin = 'DESIGNER'
 			FROM cosmetics.items i WHERE i.slug = ANY($1)`, slugs)
 		if err != nil {
 			return err
@@ -443,7 +444,7 @@ func (s *Store) SaveSet(ctx context.Context, actor uuid.UUID, in ports.SetInput)
 		for rows.Next() {
 			var id uuid.UUID
 			var it domain.Item
-			if err := rows.Scan(&id, &it.Slug, &it.Kind, &it.Status, &it.Slots); err != nil {
+			if err := rows.Scan(&id, &it.Slug, &it.Kind, &it.Status, &it.Slots, &it.Designer); err != nil {
 				rows.Close()
 				return err
 			}
@@ -541,7 +542,11 @@ func (s *Store) Publish(ctx context.Context, actor uuid.UUID, collection string,
 		rows, err := tx.Query(ctx, `
 			SELECT i.id, r.render_spec
 			FROM cosmetics.items i JOIN cosmetics.item_revisions r ON r.item_id = i.id AND r.revision = i.current_revision
-			WHERE i.status = 'DRAFT' AND (i.collection_id = $1 OR i.id IN (
+			WHERE (i.status = 'DRAFT' AND (i.collection_id = $1 OR i.id IN (
+			    SELECT ds.item_id FROM cosmetics.decorated_set_slots ds JOIN cosmetics.decorated_sets d ON d.id = ds.set_id
+			    WHERE d.collection_id = $1 AND d.status <> 'RETIRED')))
+			   -- Items an unpublished pack had taken off sale come back with it.
+			   OR (i.status = 'RETIRED' AND i.origin = 'DESIGNER' AND i.id IN (
 			    SELECT ds.item_id FROM cosmetics.decorated_set_slots ds JOIN cosmetics.decorated_sets d ON d.id = ds.set_id
 			    WHERE d.collection_id = $1 AND d.status <> 'RETIRED'))
 			FOR UPDATE OF i`, colID)
@@ -594,6 +599,62 @@ func (s *Store) Publish(ctx context.Context, actor uuid.UUID, collection string,
 		return audit(ctx, tx, actor, "designer.collection.publish", colID, map[string]any{"slug": collection, "items": res.Items, "sets": res.Sets})
 	})
 	return res, err
+}
+
+// UnpublishSet takes a published (or retired) pack off the Shop and back to a
+// draft the designer can edit and publish again. Items no other published
+// pack uses leave the Shop too (RETIRED: owners keep and wear them). A
+// collection left without published packs goes back to a draft.
+func (s *Store) UnpublishSet(ctx context.Context, actor uuid.UUID, set string, expected int64) (ports.DesignerSet, error) {
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var setID, colID uuid.UUID
+		err := tx.QueryRow(ctx, `
+			UPDATE cosmetics.decorated_sets SET status = 'DRAFT', updated_at = now(), version = version + 1
+			WHERE slug = $1 AND origin = 'DESIGNER' AND version = $2 AND status IN ('PUBLISHED', 'RETIRED')
+			RETURNING id, collection_id`, set, expected).Scan(&setID, &colID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			var status string
+			e := tx.QueryRow(ctx, `SELECT status FROM cosmetics.decorated_sets WHERE slug = $1 AND origin = 'DESIGNER'`, set).Scan(&status)
+			switch {
+			case errors.Is(e, pgx.ErrNoRows):
+				return ports.ErrNotFound
+			case e != nil:
+				return e
+			case status == "DRAFT":
+				return fmt.Errorf("%w: the pack is already a draft", ports.ErrInvalid)
+			}
+			return ports.ErrConflict
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE cosmetics.items i SET status = 'RETIRED', updated_at = now(), version = i.version + 1
+			WHERE i.status = 'PUBLISHED' AND i.origin = 'DESIGNER'
+			  AND i.id IN (SELECT item_id FROM cosmetics.decorated_set_slots WHERE set_id = $1)
+			  AND NOT EXISTS (SELECT 1 FROM cosmetics.decorated_set_slots o JOIN cosmetics.decorated_sets d ON d.id = o.set_id
+			                  WHERE o.item_id = i.id AND d.id <> $1 AND d.status = 'PUBLISHED')`, setID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE cosmetics.collections c SET status = 'DRAFT', updated_at = now(), version = c.version + 1
+			WHERE c.id = $1 AND c.status <> 'DRAFT'
+			  AND NOT EXISTS (SELECT 1 FROM cosmetics.decorated_sets d WHERE d.collection_id = c.id AND d.status = 'PUBLISHED')`, colID); err != nil {
+			return err
+		}
+		return audit(ctx, tx, actor, "designer.set.unpublish", setID, map[string]any{"slug": set})
+	})
+	if err != nil {
+		return ports.DesignerSet{}, err
+	}
+	sets, err := s.sets(ctx, s.Pool, `d.slug = $1`, []any{set})
+	if err != nil {
+		return ports.DesignerSet{}, err
+	}
+	if len(sets) == 0 {
+		return ports.DesignerSet{}, ports.ErrNotFound
+	}
+	return sets[0], nil
 }
 
 // Retire stops offering a collection and its packs. Items stay RETIRED-visible

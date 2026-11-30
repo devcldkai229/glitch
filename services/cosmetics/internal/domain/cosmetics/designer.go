@@ -203,7 +203,7 @@ func ValidatePack(slots map[string]string, items map[string]Item) error {
 		if !ok {
 			return invalid("unknown item %q", slug)
 		}
-		if it.Status == "REVOKED" || it.Status == "RETIRED" {
+		if it.Status == "REVOKED" || (it.Status == "RETIRED" && !it.Designer) {
 			return invalid("item %q is not offered", slug)
 		}
 		if !it.Fits(slot) {

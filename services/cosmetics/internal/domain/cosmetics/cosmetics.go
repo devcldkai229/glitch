@@ -204,6 +204,9 @@ type Item struct {
 	Kind   string
 	Slots  []string
 	Status string // PUBLISHED | RETIRED | REVOKED
+	// Designer marks Designer Studio items: one an unpublished pack took off
+	// sale (RETIRED) may go back into a pack and returns when it is published.
+	Designer bool
 }
 
 // Fits reports whether item may go in slot.
