@@ -24,10 +24,10 @@ The SQL enforces these rules (migration 00001):
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/v1/wallet` | `{balance, unit, simulated: true, claimed_today, daily_grant, cap, next_grant_at}` |
+| GET | `/v1/wallet` | `{balance, unit, simulated: true, claimed_today, daily_grant, cap, next_grant_at, vouchers[{gift_sku, uses_left}]}` |
 | POST | `/v1/wallet/daily-grant` | Free top-up, once per UTC day: `min(100, 1000 − balance)`. Returns `{granted, balance, already_claimed}` |
 | GET | `/v1/gifts` | ACTIVE gifts `{id, sku, name{en,vi}, price, tier, effect{item_id, revision}}` |
-| POST | `/v1/broadcasts/{id}/gifts` | Header `Idempotency-Key` (8–128 visible chars) is required; without it → 428. Body `{gift_id, quantity 1..99}`. Returns 201 with the receipt and `balance`. A replay with the same key and request returns 200 `Idempotent-Replayed: true` with the first receipt (even after the broadcast ended). The same key with a different request → 409 `idempotency_conflict` |
+| POST | `/v1/broadcasts/{id}/gifts` | Header `Idempotency-Key` (8–128 visible chars) is required; without it → 428. Body `{gift_id, quantity 1..99, use_voucher?}`. With `use_voucher: true` the quantity must be 1 and the send uses one free-gift voucher for that gift: the platform grant account pays, the sender's balance is untouched (409 `no_voucher` when none is left). Returns 201 with the receipt and `balance`. A replay with the same key and request returns 200 `Idempotent-Replayed: true` with the first receipt (even after the broadcast ended). The same key with a different request → 409 `idempotency_conflict` |
 | GET | `/v1/me/gift-receipts?cursor=&limit=` | The caller's own sends, newest first (keyset `created_at_id`) |
 
 Send errors:
@@ -41,6 +41,40 @@ Send errors:
 | 409 | `not_live` | |
 | 409 | `gifts_disabled` | The host turned Flares off: Broadcast moderation `DISABLE_GIFTS` |
 | 503 | `unavailable` | Fail closed when Broadcast or Identity cannot answer |
+
+## Coin top-ups (GL-ADR-043, 2026-12-01)
+
+The user-facing name of the unit is **Coin** (ledger unit `FLARE_CREDIT`, unchanged). Packages are fixed
+server-side at 380 VND per Coin: `coin-30, coin-70, coin-350, coin-700, coin-1400, coin-3500, coin-7000`.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/v1/topups/offer` | `{packages[{code, coins, amount_vnd, bonus}], first_topup, bonus_percent, welcome_gift{id, sku, name, effect}?, methods[CARD, PAYOS?], currency: "VND"}`. `bonus` and `welcome_gift` are set only before the first paid top-up |
+| POST | `/v1/topups` | Header `Idempotency-Key` required (428). Body `{package, method CARD\|PAYOS, card?{number, cvc, name, expiry "MM/YY"}}`. 201 with the order; same key + request → 200 `Idempotent-Replayed: true` |
+| GET | `/v1/topups/{id}` | The caller's own order (others → 404) |
+| POST | `/v1/topups/{id}/confirm` | PayOS only: Commerce reads the payment status from PayOS (never from the return URL) and settles once. Returns the order |
+
+Order: `{id, package, coins, bonus_coins, amount_vnd, method, state PENDING|PAID|CANCELLED|EXPIRED, first_topup,
+card{brand, last4}?, checkout_url? (PENDING only), welcome_gift_sku?, paid_at?, balance? (PAID), created_at}`.
+
+- **CARD is simulated.** The server checks the number (Luhn), the CVC (3–4 digits), the name and the expiry
+  (`12/26` = valid through the end of December 2026), then settles in the same request. Only the brand and the last
+  four digits are stored; the number and CVC are never stored or logged. No card network is called.
+- **PAYOS** creates the order, then the payment link outside the transaction, then stores the checkout URL. The return
+  page `/app/wallet/topup/return?order=<id>` calls `confirm`. Locally PayOS is the loopback mock
+  (`services/subscription/cmd/payos-mock`); without `PAYOS_BASE_URL` the method is not offered (503 `payos_unavailable`).
+- **Settlement** (one transaction, order row `FOR UPDATE`, then the user account lock): a `TOP_UP` ledger transaction
+  moves the bought Coins from the platform `TOPUP_SOURCE` account; the first paid top-up adds `bonus_percent`
+  (20%) of the package from the grant account and one voucher for the welcome gift (`commerce.topup_offer`,
+  launch value `Khỉ Nhà Giàu`). "First" is decided under the lock, so two concurrent first top-ups get one bonus.
+  Outbox `coin.topped_up`.
+
+| Status | Code | Meaning |
+|---|---|---|
+| 400 | `invalid_input` | Unknown package or method |
+| 422 | `card_invalid` / `card_expired` | |
+| 409 | `idempotency_conflict` | Same key, different request |
+| 503 | `payos_unavailable` | PayOS not configured or not answering |
 
 ## Internal routes (`X-Glitch-Internal-Key`)
 
@@ -157,3 +191,25 @@ channel `rt:live:{broadcast}`:
   - shows a chat line for the gift;
   - viewers can hide effects (stored per device);
   - follows reduced motion and the cosmetics "play effects" preference.
+
+A LEGENDARY gift is also announced on every live through `rt:live:global`:
+
+```json
+{"type":"legendary","gift_send_id":"…","broadcast_id":"…","sender_id":"…","recipient_id":"…","sku":"…",
+ "quantity":1,"gift":{"en":"…","vi":"…"},"effect":{"item_id":"…","revision":1},"at":"…"}
+```
+
+The web banner (`components/live/legendary-banner.tsx`) reads the designed layout from the pinned effect's
+`render.banner` (Cosmetics, below) and falls back to the default layout.
+
+## Legendary banner layout (Cosmetics render spec, 2026-12-01)
+
+A LEGENDARY gift effect may carry `render.banner = {asset, box, text, font}`, set by the designer in Designer Studio
+("Live gifts" → banner, drag and stretch from the four corners):
+
+- `asset`: an uploaded animation key of the designer (`svga/…` or a video key); empty = the default banner art.
+- `box [x, y, w, h]`: where the banner sits on the player, fractions of the player (0..1, inside the frame).
+- `text [x, y, w, h]`: where the running line sits inside the banner, fractions of the banner.
+- `font`: 0.5..2, a multiple of the default size. The line is centred vertically in its area.
+
+Cosmetics refuses a banner on a non-LEGENDARY gift and an asset that is not an uploaded animation.

@@ -36,7 +36,7 @@ Draft, failed and cancelled broadcasts are visible only to the host. Invisible �
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/v1/broadcasts` | `{origin_type, community_id?, channel_id?, title, audience, discoverable, orientation LANDSCAPE\|PORTRAIT, gifts_enabled?}` → 201 DRAFT. COMMUNITY/CHANNEL need `START_LIVE` (bit 23) |
+| POST | `/v1/broadcasts` | `{origin_type, community_id?, channel_id?, title, audience, discoverable, orientation LANDSCAPE\|PORTRAIT, gifts_enabled?}` → 201 DRAFT. Gifts exist on PORTRAIT lives only: a LANDSCAPE live is created with gifts off, `ENABLE_GIFTS` on it → 400, and its gift-policy answers `gifts_enabled: false`. COMMUNITY/CHANNEL need `START_LIVE` (bit 23) |
 | GET | `/v1/broadcasts/live?limit=` | LIVE/RECONNECTING the viewer may watch; discoverable only |
 | GET | `/v1/communities/{id}/broadcasts/live` | same, scoped to a community |
 | GET | `/v1/me/broadcasts` | the host's own, any state |
