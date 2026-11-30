@@ -16,7 +16,8 @@ import { useShell } from "@/hooks/bff/use-shell";
 import { joinStage, useBroadcast, useCreateBroadcast, useEndBroadcast, useLiveAction, useStartBroadcast } from "@/hooks/live/use-live";
 import { useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
-import { audiencesForLive, watchable, type LiveAudience, type LiveOrigin } from "@/lib/live/types";
+import { audiencesForLive, LIVE_STAGE, watchable, type LiveAudience, type LiveOrigin } from "@/lib/live/types";
+import { cn } from "@/lib/utils";
 
 const SELECT =
   "h-9 w-full rounded-lg border border-glitch-border bg-glitch-surface px-2.5 text-sm text-glitch-text outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent";
@@ -32,7 +33,7 @@ function CreateForm() {
   const audiences = audiencesForLive(origin);
   const [title, setTitle] = useState("");
   const [audience, setAudience] = useState<LiveAudience>(audiences[0]);
-  const [orientation, setOrientation] = useState<"LANDSCAPE" | "PORTRAIT">("LANDSCAPE");
+  const [orientation, setOrientation] = useState<"LANDSCAPE" | "PORTRAIT">("PORTRAIT");
   const [discoverable, setDiscoverable] = useState(true);
   const [gifts, setGifts] = useState(true);
   return (
@@ -162,7 +163,7 @@ function Studio({ id }: { id: string }) {
   const b = q.data.broadcast;
   const host = b.role === "HOST";
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+    <div className="grid justify-center gap-4 lg:grid-cols-[auto_22rem]">
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="font-display text-xl font-semibold text-glitch-text">{b.title}</h2>
@@ -174,7 +175,7 @@ function Studio({ id }: { id: string }) {
             {t(`live.state.${b.state}`)}
           </span>
         </div>
-        <div className="relative aspect-video overflow-hidden rounded-2xl bg-black">
+        <div className={cn("relative overflow-hidden rounded-2xl bg-black", LIVE_STAGE)}>
           <video ref={preview} className="size-full object-cover" muted playsInline autoPlay data-testid="live-preview" />
           {!seated ? <p className="absolute inset-0 grid place-items-center text-sm text-white/70">{t("live.preflight.title")}</p> : null}
         </div>

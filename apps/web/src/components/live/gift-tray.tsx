@@ -158,7 +158,7 @@ export function GiftTray({ broadcast }: { broadcast: Broadcast }) {
           }}
         />
       ) : null}
-      <div role="radiogroup" aria-label={t("live.flares.title")} className="grid grid-cols-4 gap-2 sm:grid-cols-8">
+      <div role="radiogroup" aria-label={t("live.flares.title")} className="grid grid-cols-4 gap-2">
         {(gifts.data?.items ?? []).map((g) => {
           const fx = effects.data?.[refKey(g.effect)];
           const on = selected?.id === g.id;

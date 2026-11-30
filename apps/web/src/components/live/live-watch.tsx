@@ -13,7 +13,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { useBroadcast, useShareBroadcast } from "@/hooks/live/use-live";
 import { useFormat, useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
-import { watchable, type BroadcastDetail } from "@/lib/live/types";
+import { LIVE_STAGE, watchable, type BroadcastDetail } from "@/lib/live/types";
 import { cn } from "@/lib/utils";
 
 /** Extra layers above the player (gift overlay, M6) receive live-lane frames. */
@@ -95,16 +95,16 @@ export function LiveWatch({ id, overlay: Overlay, tray }: { id: string; overlay?
     <div
       ref={stage}
       className={cn(
-        "grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]",
-        full && "h-dvh w-screen grid-cols-[minmax(0,1fr)_minmax(16rem,22rem)] gap-0 bg-black lg:grid-cols-[minmax(0,1fr)_22rem]",
+        "grid justify-center gap-4 lg:grid-cols-[auto_22rem]",
+        full && "h-dvh w-screen grid-cols-[minmax(0,1fr)_minmax(16rem,22rem)] justify-normal gap-0 bg-black lg:grid-cols-[minmax(0,1fr)_22rem]",
       )}
       data-testid="live-stage"
       data-fullscreen={full ? "true" : "false"}
     >
       <div className={cn("min-w-0 space-y-3", full && "relative flex min-h-0 items-center justify-center space-y-0")}>
         {isLive ? (
-          <div className={cn("relative", full && "size-full")}>
-            <LivePlayer broadcastId={b.id} portrait={b.orientation === "PORTRAIT"} fill={full} />
+          <div className={cn("relative overflow-hidden", full ? "mx-auto aspect-[9/16] h-full max-w-full" : cn(LIVE_STAGE, "rounded-2xl"))} data-testid="live-frame">
+            <LivePlayer broadcastId={b.id} />
             {Overlay ? <Overlay broadcastId={b.id} frames={frames} giftsEnabled={b.gifts_enabled} /> : null}
             <div className="absolute right-3 bottom-3 z-20 flex items-center gap-2">
               <ShareButton b={b} className={CONTROL} />
@@ -155,7 +155,7 @@ export function LiveWatch({ id, overlay: Overlay, tray }: { id: string; overlay?
           />
         )}
         {!full ? (
-          <div className="flex flex-wrap items-center gap-3">
+          <div className={cn("flex flex-wrap items-center gap-3", LIVE_STAGE, "aspect-auto")}>
             <UserAvatar name={host?.displayName ?? "?"} dicebearSeed={host?.avatarSeed ?? null} size="md" />
             <div className="min-w-0 flex-1">
               <h1 className="truncate font-display text-lg font-semibold text-glitch-text">{b.title}</h1>
@@ -181,7 +181,7 @@ export function LiveWatch({ id, overlay: Overlay, tray }: { id: string; overlay?
       {isLive ? (
         <LiveChat
           broadcastId={b.id}
-          className={full ? "h-dvh min-h-0 rounded-none border-0 border-l border-white/10 bg-black/80" : undefined}
+          className={full ? "h-dvh min-h-0 rounded-none border-0 border-l border-white/10 bg-black/80" : "lg:h-[min(calc(100dvh-8.5rem),861px)] lg:min-h-0"}
           onFrame={Overlay ? (f) => setFrames((fs) => [...fs.slice(-40), f]) : undefined}
           onEnded={() => {
             setEnded(true);

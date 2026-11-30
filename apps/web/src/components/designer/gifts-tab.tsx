@@ -77,6 +77,7 @@ function ResizeFrame({
   const handle = (c: Corner) => ({
     onPointerDown: (e: React.PointerEvent) => {
       e.stopPropagation();
+      e.preventDefault(); // no text selection while stretching
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       // The opposite corner stays put while this one moves.
       anchor.current = [c.includes("w") ? cx + box[0] / 2 : cx - box[0] / 2, c.includes("n") ? cy + box[1] / 2 : cy - box[1] / 2];
@@ -152,13 +153,13 @@ function GiftStage({
   const [doneFor, setDoneFor] = useState(-1);
   const [movie, setMovie] = useState<{ width: number; height: number } | null>(null);
   const pos = placement("center", offset);
-  // Before the designer sizes it: the tier height at the movie's aspect on a 16:9 player.
+  // Before the designer sizes it: the tier height at the movie's aspect on the 9:16 player.
   const h = (TIER_HEIGHT[tier] ?? 60) / 100;
-  const effectiveBox: [number, number] = box ?? [movie ? r2((h * (movie.width / movie.height) * 9) / 16) : h * 0.26, h];
+  const effectiveBox: [number, number] = box ?? [movie ? r2(Math.min(1.5, (h * (movie.width / movie.height) * 16) / 9)) : h * 0.8, h];
   return (
     <div
       ref={host}
-      className="relative aspect-video overflow-hidden rounded-2xl bg-[radial-gradient(120%_90%_at_20%_0%,color-mix(in_oklab,var(--glitch-accent)_25%,transparent),transparent_60%),#05060a] ring-1 ring-glitch-border"
+      className="relative mx-auto aspect-[9/16] w-[min(100%,360px,calc((100dvh-10rem)*9/16))] overflow-hidden rounded-2xl select-none bg-[radial-gradient(120%_90%_at_20%_0%,color-mix(in_oklab,var(--glitch-accent)_25%,transparent),transparent_60%),#05060a] ring-1 ring-glitch-border"
       data-testid="gift-stage"
     >
       {svga ? <SvgaGift asset={asset} tier={tier} offset={offset} box={box} sound loop replay={replay} onReady={setMovie} /> : null}
@@ -319,7 +320,7 @@ export function GiftsTab({ me }: { me: { name: string } }) {
             <button
               type="button"
               onClick={() => setPicker(true)}
-              className="grid aspect-video w-full place-items-center rounded-2xl border-2 border-dashed border-glitch-border text-glitch-muted hover:border-glitch-accent/60 hover:text-glitch-text"
+              className="mx-auto grid aspect-[9/16] w-[min(100%,360px,calc((100dvh-10rem)*9/16))] place-items-center rounded-2xl border-2 border-dashed border-glitch-border text-glitch-muted hover:border-glitch-accent/60 hover:text-glitch-text"
             >
               <span className="flex flex-col items-center gap-2 text-sm">
                 <ImagePlus className="size-8" aria-hidden />

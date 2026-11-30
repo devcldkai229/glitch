@@ -16,14 +16,17 @@ import { cn } from "@/lib/utils";
  * playlist / segment request carries the short-lived playback grant, renewed
  * before it expires. Starts muted (autoplay rules).
  */
-/** `fill`: take the whole parent (full screen) instead of a 16:9 / 9:16 box. */
-export function LivePlayer({ broadcastId, portrait = false, fill = false }: { broadcastId: string; portrait?: boolean; fill?: boolean }) {
+/** The player fills its parent (the vertical stage, or full screen). */
+export function LivePlayer({ broadcastId }: { broadcastId: string }) {
   const t = useT();
   const video = useRef<HTMLVideoElement>(null);
   const grant = useRef("");
   const [status, setStatus] = useState<"loading" | "playing" | "error">("loading");
   const [muted, setMuted] = useState(true);
   const [mode, setMode] = useState<"webrtc" | "hls" | "">("");
+  // Vertical stage: a camera fills it (cropped at the sides, like TikTok);
+  // a shared screen is shown whole.
+  const [screen, setScreen] = useState(false);
   const audio = useRef<HTMLDivElement>(null);
   const room = useRef<import("livekit-client").Room | null>(null);
   const mutedRef = useRef(true);
@@ -63,6 +66,7 @@ export function LivePlayer({ broadcastId, portrait = false, fill = false }: { br
           const pubs = [...r.remoteParticipants.values()].flatMap((p) => [...p.trackPublications.values()]);
           const videos = pubs.filter((p) => p.kind === lk.Track.Kind.Video && p.track);
           const main = videos.find((p) => p.source === lk.Track.Source.ScreenShare) ?? videos[0];
+          setScreen(main?.source === lk.Track.Source.ScreenShare);
           if (main?.track && el.srcObject !== main.track.mediaStream) main.track.attach(el);
           const box = audio.current;
           if (box) {
@@ -187,14 +191,14 @@ export function LivePlayer({ broadcastId, portrait = false, fill = false }: { br
 
   return (
     <div
-      className={cn("relative overflow-hidden bg-black", fill ? "size-full" : portrait ? "mx-auto aspect-[9/16] max-h-[78svh] rounded-2xl" : "aspect-video w-full rounded-2xl")}
+      className="relative size-full overflow-hidden bg-black"
       data-mode={mode}
       data-testid="live-player"
     >
       <div ref={audio} hidden />
       <video
         ref={video}
-        className="size-full object-contain"
+        className={cn("size-full", screen ? "object-contain" : "object-cover")}
         playsInline
         muted={muted}
         autoPlay

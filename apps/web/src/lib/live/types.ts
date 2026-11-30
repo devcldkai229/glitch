@@ -45,6 +45,12 @@ export type BroadcastList = LiveRefs & { items: Broadcast[] };
 export type BroadcastDetail = LiveRefs & { broadcast: Broadcast };
 
 export type StageSeat = { token: string; url: string; identity: string };
+/**
+ * The vertical live stage (9:16, like TikTok) sized for desktop: as tall as
+ * the screen allows below the app bar, never wider than its column or 484 px.
+ */
+export const LIVE_STAGE = "mx-auto aspect-[9/16] w-[min(100%,calc((100dvh-8.5rem)*9/16),484px)]";
+
 export type PlaybackGrant = {
   /** Low-latency WebRTC seat (subscribe-only in the stage SFU room), when offered. */
   webrtc?: { url: string; token: string }; url: string; grant: string; expires_at: string };
