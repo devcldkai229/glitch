@@ -38,7 +38,11 @@ type Service struct {
 	Users      ports.Users
 	Broadcasts ports.Broadcasts
 	Effects    ports.Effects
-	Now        func() time.Time
+	// Payments is PayOS for Coin top-ups (nil: PayOS is not offered).
+	Payments ports.PaymentLinks
+	// TopupReturnURL is the web page PayOS returns the buyer to.
+	TopupReturnURL string
+	Now            func() time.Time
 }
 
 func (s *Service) now() time.Time {
@@ -60,6 +64,8 @@ func fail(err error) error {
 		return ErrConflict
 	case errors.Is(err, ports.ErrInsufficient):
 		return ErrInsufficient
+	case errors.Is(err, ports.ErrNoVoucher):
+		return ErrNoVoucher
 	}
 	return fmt.Errorf("%w: %v", ErrUnavailable, err)
 }
@@ -126,6 +132,8 @@ type SendInput struct {
 	Gift      uuid.UUID
 	Quantity  int
 	Key       string
+	// UseVoucher sends the gift with one of the caller's free sends.
+	UseVoucher bool
 }
 
 // Send charges the sender and records the gift. Retrying with the same key
@@ -142,7 +150,10 @@ func (s *Service) Send(ctx context.Context, in SendInput) (ports.Receipt, bool, 
 	if err := flares.CheckQuantity(in.Quantity); err != nil {
 		return ports.Receipt{}, false, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	hash := flares.SendHash(in.Broadcast, in.Gift, in.Quantity)
+	if in.UseVoucher && in.Quantity != 1 {
+		return ports.Receipt{}, false, fmt.Errorf("%w: %v", ErrInvalid, ErrVoucherQty)
+	}
+	hash := flares.SendHash(in.Broadcast, in.Gift, in.Quantity, in.UseVoucher)
 	// Replay first: a retry after the broadcast ended still gets its receipt.
 	if prev, h, err := s.Store.ReceiptByKey(ctx, me, in.Key); err == nil {
 		if string(h) != string(hash) {
@@ -174,7 +185,7 @@ func (s *Service) Send(ctx context.Context, in SendInput) (ports.Receipt, bool, 
 		return ports.Receipt{}, false, ErrGiftsOff
 	}
 	r, replay, err := s.Store.Send(ctx, ports.SendInput{Sender: me, Recipient: pol.HostID, Broadcast: in.Broadcast,
-		Generation: pol.Generation, Gift: gift, Quantity: in.Quantity, Key: in.Key, Hash: hash, Now: s.now()})
+		Generation: pol.Generation, Gift: gift, Quantity: in.Quantity, Key: in.Key, Hash: hash, Now: s.now(), UseVoucher: in.UseVoucher})
 	return r, replay, fail(err)
 }
 

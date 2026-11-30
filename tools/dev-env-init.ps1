@@ -324,6 +324,13 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["COSMETICS_INTERNAL_URL"] = "http://127.0.0.1:8091"; $v["COSMETICS_INTERNAL_API_KEY"] = $keys.COSMETICS_INTERNAL_API_KEY
       $v["REDIS_LIVE_URL"] = "redis://127.0.0.1:6380/0"
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+      # Coin top-ups (GL-ADR-043): the same local PayOS mock as Subscription (merchant keys shared).
+      $com = $existing["commerce"]
+      if (-not $com.ContainsKey("PAYOS_BASE_URL") -or (Test-Placeholder $com["PAYOS_BASE_URL"]) -or $com["PAYOS_BASE_URL"] -like "http://127.0.0.1:*") {
+        $v["PAYOS_BASE_URL"] = "http://127.0.0.1:8099"; $v["PAYOS_CLIENT_ID"] = "glitch-local-mock"
+        $v["PAYOS_API_KEY"] = $keys.PAYOS_API_KEY; $v["PAYOS_CHECKSUM_KEY"] = $keys.PAYOS_CHECKSUM_KEY
+      }
+      $v["TOPUP_RETURN_URL"] = "http://localhost:3000/app/wallet/topup/return"
     }
     "realtime" {
       $v["WS_PUBLIC_URL"] = "ws://127.0.0.1:8084/ws"; $v["WS_ALLOWED_ORIGINS"] = "localhost:3000"

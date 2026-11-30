@@ -42,6 +42,11 @@ type Config struct {
 	CosmeticsInternalKey string
 	// RedisLiveURL: the live lane Redis the outbox relay publishes gift frames to.
 	RedisLiveURL string
+	// PayOS for Coin top-ups (GL-ADR-043): enabled when all four PAYOS_* are
+	// set (PAYOS_BASE_URL is the local mock in development).
+	PayOSBaseURL, PayOSClientID, PayOSAPIKey, PayOSChecksumKey string
+	// TopupReturnURL is the web page PayOS sends the buyer back to.
+	TopupReturnURL string
 }
 
 func env(k string) string { return strings.TrimSpace(os.Getenv(k)) }
@@ -58,6 +63,12 @@ func Load() (Config, error) {
 		BroadcastBaseURL: env("BROADCAST_INTERNAL_URL"), BroadcastInternalKey: env("BROADCAST_INTERNAL_API_KEY"),
 		CosmeticsBaseURL: env("COSMETICS_INTERNAL_URL"), CosmeticsInternalKey: env("COSMETICS_INTERNAL_API_KEY"),
 		RedisLiveURL: env("REDIS_LIVE_URL"),
+		PayOSBaseURL: env("PAYOS_BASE_URL"), PayOSClientID: env("PAYOS_CLIENT_ID"),
+		PayOSAPIKey: env("PAYOS_API_KEY"), PayOSChecksumKey: env("PAYOS_CHECKSUM_KEY"),
+		TopupReturnURL: env("TOPUP_RETURN_URL"),
+	}
+	if c.TopupReturnURL == "" {
+		c.TopupReturnURL = "http://localhost:3000/app/wallet/topup/return"
 	}
 	if c.Port == "" {
 		c.Port = DefaultPort

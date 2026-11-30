@@ -281,7 +281,25 @@ func (s *Store) Send(ctx context.Context, in ports.SendInput) (ports.Receipt, bo
 		case !errors.Is(err, pgx.ErrNoRows):
 			return err
 		}
-		if bal < total {
+		// A voucher (free send of this gift) is paid by the platform; the
+		// sender's wallet is untouched.
+		var voucher *uuid.UUID
+		if in.UseVoucher {
+			var v uuid.UUID
+			err := tx.QueryRow(ctx, `SELECT id FROM commerce.gift_vouchers WHERE user_id = $1 AND gift_sku = $2 AND uses_left > 0
+				ORDER BY created_at, id LIMIT 1 FOR UPDATE`, in.Sender, in.Gift.SKU).Scan(&v)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ports.ErrNoVoucher
+			}
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE commerce.gift_vouchers SET uses_left = uses_left - 1, updated_at = $2, version = version + 1
+				WHERE id = $1`, v, in.Now); err != nil {
+				return err
+			}
+			voucher = &v
+		} else if bal < total {
 			return ports.ErrInsufficient
 		}
 		txID, sendID := newID(), newID()
@@ -289,18 +307,24 @@ func (s *Store) Send(ctx context.Context, in ports.SendInput) (ports.Receipt, bo
 			request_hash, created_at) VALUES ($1, 'GIFT_SEND', $2, $3, $4, $5, $6)`, txID, sendID, in.Sender, in.Key, in.Hash, in.Now); err != nil {
 			return err
 		}
-		if err := post(ctx, tx, txID, in.Now, leg{acct, -total}, leg{flares.GiftSink, total}); err != nil {
+		payer, after := acct, bal
+		if voucher != nil {
+			payer = flares.GrantSource
+		}
+		if err := post(ctx, tx, txID, in.Now, leg{payer, -total}, leg{flares.GiftSink, total}); err != nil {
 			return err
 		}
-		after, err := moveCache(ctx, tx, acct, -total)
-		if err != nil {
-			return err
+		if voucher == nil {
+			if after, err = moveCache(ctx, tx, acct, -total); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO commerce.gift_sends (id, sender_id, recipient_id, broadcast_id, generation, gift_id,
-			price_revision, quantity, unit_price, total_units, ledger_transaction_id, effect_item_id, effect_revision, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)`,
+			price_revision, quantity, unit_price, total_units, ledger_transaction_id, effect_item_id, effect_revision, created_at, updated_at,
+			voucher_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $15)`,
 			sendID, in.Sender, in.Recipient, in.Broadcast, in.Generation, in.Gift.ID, in.Gift.PriceRevision, in.Quantity, in.Gift.Price,
-			total, txID, in.Gift.EffectItemID, in.Gift.EffectRevision, in.Now); err != nil {
+			total, txID, in.Gift.EffectItemID, in.Gift.EffectRevision, in.Now, voucher); err != nil {
 			return err
 		}
 		r = ports.Receipt{ID: sendID, TransactionID: txID, SenderID: in.Sender, RecipientID: in.Recipient, BroadcastID: in.Broadcast,

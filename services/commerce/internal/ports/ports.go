@@ -20,6 +20,8 @@ var (
 	ErrKeyConflict = errors.New("ports: idempotency key reused for a different request")
 	// ErrInsufficient: the sender's balance does not cover the send.
 	ErrInsufficient = errors.New("ports: insufficient balance")
+	// ErrNoVoucher: the sender has no free send of this gift left.
+	ErrNoVoucher = errors.New("ports: no free send of this gift left")
 )
 
 // Users resolves the verified principal to an ACTIVE Identity user id.
@@ -119,6 +121,8 @@ type SendInput struct {
 	Key                          string
 	Hash                         []byte
 	Now                          time.Time
+	// UseVoucher pays with one of the sender's free sends of this gift.
+	UseVoucher bool
 }
 
 // Grant is the outcome of a daily claim.
@@ -162,4 +166,71 @@ type Store interface {
 	// Refund posts the compensating transaction once (idempotent).
 	Refund(ctx context.Context, sendID, operator uuid.UUID, now time.Time) (Receipt, error)
 	Reconcile(ctx context.Context) (Reconciliation, error)
+
+	// Coin top-ups (GL-ADR-043).
+	TopupOffer(ctx context.Context, user uuid.UUID) (TopupOffer, error)
+	// CreateTopup records a PENDING order once per (user, key); replay=true
+	// returns the existing order (ErrKeyConflict when the request differs).
+	CreateTopup(ctx context.Context, in TopupInput) (o TopupOrder, replay bool, err error)
+	AttachCheckout(ctx context.Context, order uuid.UUID, providerCode int64, url string) error
+	// SettleTopup credits a PENDING order once (PAID orders are returned as they are).
+	SettleTopup(ctx context.Context, order uuid.UUID, now time.Time) (TopupOrder, error)
+	CloseTopup(ctx context.Context, order uuid.UUID, state string) (TopupOrder, error)
+	TopupOrder(ctx context.Context, user, order uuid.UUID) (TopupOrder, error)
+	Vouchers(ctx context.Context, user uuid.UUID) ([]Voucher, error)
+}
+
+// TopupOffer is what the top-up screen shows a user.
+type TopupOffer struct {
+	FirstBonusPercent int
+	// First: the user has no paid top-up yet (the bonus applies).
+	First bool
+	// WelcomeGift is the gift granted once with the first top-up (nil: none).
+	WelcomeGift *Gift
+}
+
+// TopupInput is one validated top-up request.
+type TopupInput struct {
+	User                 uuid.UUID
+	Package              string
+	Coins, AmountVND     int64
+	Method               string
+	Key                  string
+	Hash                 []byte
+	CardBrand, CardLast4 string
+	Now                  time.Time
+}
+
+// TopupOrder is a top-up as its buyer sees it.
+type TopupOrder struct {
+	ID                   uuid.UUID
+	UserID               uuid.UUID
+	Package              string
+	Coins, BonusCoins    int64
+	AmountVND            int64
+	Method, State        string
+	CardBrand, CardLast4 string
+	ProviderOrderCode    *int64
+	CheckoutURL          string
+	FirstTopup           bool
+	// WelcomeGiftSKU is set when this order granted the welcome gift.
+	WelcomeGiftSKU string
+	PaidAt         *time.Time
+	CreatedAt      time.Time
+	// Balance is the buyer's balance after settling (0 on plain reads).
+	Balance int64
+}
+
+// Voucher is a number of free sends of one gift.
+type Voucher struct {
+	GiftSKU  string
+	UsesLeft int
+}
+
+// PaymentLinks is the PayOS payment-link channel.
+type PaymentLinks interface {
+	// CreateLink returns the checkout URL of a new link.
+	CreateLink(ctx context.Context, orderCode, amount int64, description, returnURL, cancelURL string, expires time.Time) (string, error)
+	// LinkStatus returns PAID, PENDING, PROCESSING, CANCELLED or EXPIRED.
+	LinkStatus(ctx context.Context, orderCode int64) (string, error)
 }

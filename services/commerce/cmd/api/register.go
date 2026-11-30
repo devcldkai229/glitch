@@ -10,6 +10,7 @@ import (
 
 	httpapi "github.com/devcldkai229/glitch/services/commerce/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/internalapi"
+	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/payos"
 	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/postgres"
 	app "github.com/devcldkai229/glitch/services/commerce/internal/application/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/catalog"
@@ -28,6 +29,18 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 		Users:      internalapi.NewIdentity(cfg.IdentityBaseURL, cfg.IdentityInternalKey),
 		Broadcasts: internalapi.NewBroadcast(cfg.BroadcastBaseURL, cfg.BroadcastInternalKey),
 		Effects:    internalapi.NewCosmetics(cfg.CosmeticsBaseURL, cfg.CosmeticsInternalKey),
+		// Coin top-ups (GL-ADR-043): PayOS when configured; cards are simulated.
+		TopupReturnURL: cfg.TopupReturnURL,
+	}
+	if cfg.PayOSBaseURL != "" {
+		pc, err := payos.New(payos.Config{BaseURL: cfg.PayOSBaseURL, ClientID: cfg.PayOSClientID, APIKey: cfg.PayOSAPIKey,
+			ChecksumKey: cfg.PayOSChecksumKey})
+		if err != nil {
+			log.Fatal(err)
+		}
+		svc.Payments = pc
+	} else {
+		log.Printf("commerce: PayOS not configured; Coin top-ups accept simulated cards only")
 	}
 	// One minute: a designer's newly published gift is sendable soon after.
 	go svc.RunCatalogSync(ctx, cat, time.Minute)

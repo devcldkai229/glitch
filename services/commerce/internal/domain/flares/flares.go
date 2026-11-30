@@ -82,8 +82,9 @@ func CheckQuantity(q int) error {
 }
 
 // SendHash fingerprints a send request: the same key with a different
-// request is a conflict, never a second charge.
-func SendHash(broadcast, gift uuid.UUID, quantity int) []byte {
+// request is a conflict, never a second charge. A free (voucher) send is a
+// different request from a paid one.
+func SendHash(broadcast, gift uuid.UUID, quantity int, voucher bool) []byte {
 	h := sha256.New()
 	h.Write([]byte("gift.send.v1"))
 	h.Write(broadcast[:])
@@ -91,6 +92,9 @@ func SendHash(broadcast, gift uuid.UUID, quantity int) []byte {
 	var q [4]byte
 	binary.BigEndian.PutUint32(q[:], uint32(quantity))
 	h.Write(q[:])
+	if voucher {
+		h.Write([]byte("voucher"))
+	}
 	return h.Sum(nil)
 }
 

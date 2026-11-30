@@ -86,6 +86,9 @@ func LegendaryFrame(payload []byte) (frame []byte, ok bool, err error) {
 		NameVI      string    `json:"name_vi"`
 		Quantity    int       `json:"quantity"`
 		SentAt      time.Time `json:"sent_at"`
+		// The pinned effect: viewers draw the gift's designed banner from it.
+		EffectItemID   uuid.UUID `json:"effect_item_id"`
+		EffectRevision int       `json:"effect_revision"`
 	}
 	if err := json.Unmarshal(payload, &p); err != nil {
 		return nil, false, err
@@ -95,7 +98,8 @@ func LegendaryFrame(payload []byte) (frame []byte, ok bool, err error) {
 	}
 	frame, err = json.Marshal(map[string]any{"type": "legendary", "gift_send_id": p.GiftSendID, "broadcast_id": p.BroadcastID,
 		"sender_id": p.SenderID, "recipient_id": p.RecipientID, "sku": p.SKU, "quantity": p.Quantity,
-		"gift": map[string]string{"en": p.NameEN, "vi": p.NameVI}, "at": p.SentAt})
+		"gift": map[string]string{"en": p.NameEN, "vi": p.NameVI}, "at": p.SentAt,
+		"effect": map[string]any{"item_id": p.EffectItemID, "revision": p.EffectRevision}})
 	return frame, err == nil, err
 }
 

@@ -12,6 +12,7 @@ import (
 
 	app "github.com/devcldkai229/glitch/services/commerce/internal/application/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/auth"
+	"github.com/devcldkai229/glitch/services/commerce/internal/domain/coins"
 	"github.com/devcldkai229/glitch/services/commerce/internal/ports"
 )
 
@@ -35,9 +36,18 @@ func RegisterFlares(svc *app.Service) func(mux *http.ServeMux, authMW, internalM
 				writeFlaresError(w, err)
 				return
 			}
+			vs, err := svc.Vouchers(r.Context(), p)
+			if err != nil {
+				writeFlaresError(w, err)
+				return
+			}
+			vouchers := make([]map[string]any, len(vs))
+			for i, x := range vs {
+				vouchers[i] = map[string]any{"gift_sku": x.GiftSKU, "uses_left": x.UsesLeft}
+			}
 			writeJSON(w, http.StatusOK, map[string]any{"balance": v.Balance, "unit": "FLARE_CREDIT", "simulated": true,
 				"claimed_today": v.ClaimedToday, "daily_grant": v.DailyGrant, "cap": v.Cap,
-				"next_grant_at": v.NextGrantAt.Format(time.RFC3339)})
+				"next_grant_at": v.NextGrantAt.Format(time.RFC3339), "vouchers": vouchers})
 		})
 		h("POST /v1/wallet/daily-grant", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
 			g, err := svc.ClaimDaily(r.Context(), p)
@@ -67,8 +77,9 @@ func RegisterFlares(svc *app.Service) func(mux *http.ServeMux, authMW, internalM
 				return
 			}
 			var b struct {
-				GiftID   uuid.UUID `json:"gift_id"`
-				Quantity int       `json:"quantity"`
+				GiftID     uuid.UUID `json:"gift_id"`
+				Quantity   int       `json:"quantity"`
+				UseVoucher bool      `json:"use_voucher"`
 			}
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b); err != nil {
 				writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
@@ -79,7 +90,8 @@ func RegisterFlares(svc *app.Service) func(mux *http.ServeMux, authMW, internalM
 				writeError(w, http.StatusPreconditionRequired, "idempotency_key_required", "Idempotency-Key header is required")
 				return
 			}
-			rc, replay, err := svc.Send(r.Context(), app.SendInput{Principal: p, Broadcast: bid, Gift: b.GiftID, Quantity: b.Quantity, Key: key})
+			rc, replay, err := svc.Send(r.Context(), app.SendInput{Principal: p, Broadcast: bid, Gift: b.GiftID, Quantity: b.Quantity, Key: key,
+				UseVoucher: b.UseVoucher})
 			if err != nil {
 				writeFlaresError(w, err)
 				return
@@ -122,6 +134,96 @@ func RegisterFlares(svc *app.Service) func(mux *http.ServeMux, authMW, internalM
 				next = rs[n-1].CreatedAt.Format(time.RFC3339Nano) + "_" + rs[n-1].ID.String()
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
+		})
+
+		// Coin top-ups (GL-ADR-043).
+		h("GET /v1/topups/offer", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
+			v, err := svc.TopupOffer(r.Context(), p)
+			if err != nil {
+				writeFlaresError(w, err)
+				return
+			}
+			pkgs := make([]map[string]any, len(v.Packages))
+			for i, x := range v.Packages {
+				bonus := int64(0)
+				if v.First {
+					bonus = coins.Bonus(x.Coins, v.FirstBonusPercent)
+				}
+				pkgs[i] = map[string]any{"code": x.Code, "coins": x.Coins, "amount_vnd": x.AmountVND, "bonus": bonus}
+			}
+			var gift any
+			if g := v.WelcomeGift; g != nil && v.First {
+				gift = map[string]any{"id": g.ID, "sku": g.SKU, "name": map[string]string{"en": g.NameEN, "vi": g.NameVI},
+					"effect": map[string]any{"item_id": g.EffectItemID, "revision": g.EffectRevision}}
+			}
+			methods := []string{coins.MethodCard}
+			if v.PayOS {
+				methods = append(methods, coins.MethodPayOS)
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"packages": pkgs, "first_topup": v.First, "bonus_percent": v.FirstBonusPercent,
+				"welcome_gift": gift, "methods": methods, "currency": "VND"})
+		})
+		h("POST /v1/topups", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
+			var b struct {
+				Package string `json:"package"`
+				Method  string `json:"method"`
+				Card    *struct {
+					Number string `json:"number"`
+					CVC    string `json:"cvc"`
+					Name   string `json:"name"`
+					Expiry string `json:"expiry"`
+				} `json:"card"`
+			}
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+				return
+			}
+			key := r.Header.Get("Idempotency-Key")
+			if key == "" {
+				writeError(w, http.StatusPreconditionRequired, "idempotency_key_required", "Idempotency-Key header is required")
+				return
+			}
+			in := app.TopupInput{Principal: p, Package: b.Package, Method: b.Method, Key: key}
+			if b.Card != nil {
+				in.Card = coins.CardInput{Number: b.Card.Number, CVC: b.Card.CVC, Name: b.Card.Name, Expiry: b.Card.Expiry}
+			}
+			o, replay, err := svc.Topup(r.Context(), in)
+			if err != nil {
+				writeFlaresError(w, err)
+				return
+			}
+			status := http.StatusCreated
+			if replay {
+				status = http.StatusOK
+				w.Header().Set("Idempotent-Replayed", "true")
+			}
+			writeJSON(w, status, orderJSON(o))
+		})
+		h("GET /v1/topups/{id}", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
+			id, err := uuid.Parse(r.PathValue("id"))
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_input", "id must be a UUID")
+				return
+			}
+			o, err := svc.TopupOrder(r.Context(), p, id)
+			if err != nil {
+				writeFlaresError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, orderJSON(o))
+		})
+		h("POST /v1/topups/{id}/confirm", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
+			id, err := uuid.Parse(r.PathValue("id"))
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_input", "id must be a UUID")
+				return
+			}
+			o, err := svc.Confirm(r.Context(), p, id)
+			if err != nil {
+				writeFlaresError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, orderJSON(o))
 		})
 
 		// Support tooling (internal key): refund once, ledger health.
@@ -178,8 +280,37 @@ func receiptJSON(r ports.Receipt) map[string]any {
 		"created_at": r.CreatedAt.Format(time.RFC3339Nano)}
 }
 
+func orderJSON(o ports.TopupOrder) map[string]any {
+	out := map[string]any{"id": o.ID, "package": o.Package, "coins": o.Coins, "bonus_coins": o.BonusCoins, "amount_vnd": o.AmountVND,
+		"method": o.Method, "state": o.State, "first_topup": o.FirstTopup, "created_at": o.CreatedAt.Format(time.RFC3339Nano)}
+	if o.CardLast4 != "" {
+		out["card"] = map[string]string{"brand": o.CardBrand, "last4": o.CardLast4}
+	}
+	if o.CheckoutURL != "" && o.State == "PENDING" {
+		out["checkout_url"] = o.CheckoutURL
+	}
+	if o.WelcomeGiftSKU != "" {
+		out["welcome_gift_sku"] = o.WelcomeGiftSKU
+	}
+	if o.PaidAt != nil {
+		out["paid_at"] = o.PaidAt.Format(time.RFC3339Nano)
+	}
+	if o.State == "PAID" && o.Balance > 0 {
+		out["balance"] = o.Balance
+	}
+	return out
+}
+
 func writeFlaresError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, app.ErrCard):
+		writeError(w, http.StatusUnprocessableEntity, "card_invalid", "check the card number, security code, name and expiry")
+	case errors.Is(err, app.ErrCardExpired):
+		writeError(w, http.StatusUnprocessableEntity, "card_expired", "the card has expired")
+	case errors.Is(err, app.ErrPayOSOff):
+		writeError(w, http.StatusServiceUnavailable, "payos_unavailable", "PayOS is not available")
+	case errors.Is(err, app.ErrNoVoucher):
+		writeError(w, http.StatusConflict, "no_voucher", "no free send of this gift left")
 	case errors.Is(err, app.ErrInvalid):
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request")
 	case errors.Is(err, app.ErrNotFound):

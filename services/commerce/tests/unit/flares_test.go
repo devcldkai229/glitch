@@ -2,6 +2,7 @@ package unit_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	app "github.com/devcldkai229/glitch/services/commerce/internal/application/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/auth"
 	"github.com/devcldkai229/glitch/services/commerce/internal/catalog"
+	"github.com/devcldkai229/glitch/services/commerce/internal/domain/coins"
 	"github.com/devcldkai229/glitch/services/commerce/internal/domain/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/ports"
 	"github.com/devcldkai229/glitch/services/commerce/internal/relay"
@@ -37,7 +39,7 @@ func TestGrantAmountAndKeys(t *testing.T) {
 		}
 	}
 	b, g := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
-	if string(flares.SendHash(b, g, 1)) == string(flares.SendHash(b, g, 2)) {
+	if string(flares.SendHash(b, g, 1, false)) == string(flares.SendHash(b, g, 2, false)) {
 		t.Error("quantity is part of the request hash")
 	}
 	if flares.CheckQuantity(0) == nil || flares.CheckQuantity(100) == nil || flares.CheckQuantity(99) != nil {
@@ -73,14 +75,16 @@ func TestGiftFrame(t *testing.T) {
 func TestLegendaryFrame(t *testing.T) {
 	t.Parallel()
 	b, s, from, to := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	fx := uuid.Must(uuid.NewV7())
 	payload := func(rarity string) []byte {
 		return []byte(`{"gift_send_id":"` + s.String() + `","broadcast_id":"` + b.String() + `","sender_id":"` + from.String() +
 			`","recipient_id":"` + to.String() + `","sku":"phoenix","rarity":"` + rarity + `","name_en":"Phoenix Rise","name_vi":"Phượng hoàng",` +
-			`"quantity":1,"total_units":500}`)
+			`"quantity":1,"total_units":500,"effect_item_id":"` + fx.String() + `","effect_revision":3}`)
 	}
 	frame, ok, err := relay.LegendaryFrame(payload("LEGENDARY"))
 	if err != nil || !ok || !strings.Contains(string(frame), `"type":"legendary"`) || !strings.Contains(string(frame), b.String()) ||
-		!strings.Contains(string(frame), "Phượng hoàng") || strings.Contains(string(frame), "total") {
+		!strings.Contains(string(frame), "Phượng hoàng") || strings.Contains(string(frame), "total") ||
+		!strings.Contains(string(frame), `"effect":{"item_id":"`+fx.String()+`","revision":3}`) {
 		t.Fatalf("%s %v %v", frame, ok, err)
 	}
 	for _, r := range []string{"EPIC", "RARE", "COMMON", ""} {
@@ -119,6 +123,8 @@ type emptyStore struct{ ports.Store }
 func (emptyStore) Wallet(context.Context, uuid.UUID, string) (ports.Wallet, error) {
 	return ports.Wallet{Balance: 40}, nil
 }
+
+func (emptyStore) Vouchers(context.Context, uuid.UUID) ([]ports.Voucher, error) { return nil, nil }
 
 func (emptyStore) ReceiptByKey(context.Context, uuid.UUID, string) (ports.Receipt, []byte, error) {
 	return ports.Receipt{}, nil, ports.ErrNotFound
@@ -163,5 +169,38 @@ func TestFlaresHTTP(t *testing.T) {
 		if rec.Code != c.want || !strings.Contains(rec.Body.String(), c.contains) {
 			t.Errorf("%s: %d %s, want %d", c.name, rec.Code, rec.Body.String(), c.want)
 		}
+	}
+}
+
+func TestCoinRules(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	ok := coins.CardInput{Number: "5555 5555 5555 4444", CVC: "1234", Name: "Trần Thị B", Expiry: "12/26"}
+	c, err := coins.CheckCard(ok, now)
+	if err != nil || c.Brand != "MASTERCARD" || c.Last4 != "4444" {
+		t.Fatalf("valid card: %+v %v", c, err)
+	}
+	// 12/26 means December 2026: valid through the end of that month.
+	if _, err := coins.CheckCard(ok, time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("last day of the expiry month: %v", err)
+	}
+	if _, err := coins.CheckCard(ok, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)); !errors.Is(err, coins.ErrExpired) {
+		t.Fatalf("after the expiry month: %v", err)
+	}
+	for _, exp := range []string{"13/26", "00/26", "1/26", "12-26", "ab/cd", ""} {
+		bad := ok
+		bad.Expiry = exp
+		if _, err := coins.CheckCard(bad, now); !errors.Is(err, coins.ErrCard) {
+			t.Fatalf("expiry %q: %v", exp, err)
+		}
+	}
+	if coins.Bonus(1400, 20) != 280 || coins.Bonus(30, 20) != 6 || coins.Bonus(70, 0) != 0 {
+		t.Fatal("bonus is 20% of the package, rounded down")
+	}
+	if p, ok := coins.PackageByCode("coin-3500"); !ok || p.AmountVND != 1_330_000 {
+		t.Fatalf("package price: %+v", p)
+	}
+	if string(coins.RequestHash("coin-70", "CARD")) == string(coins.RequestHash("coin-70", "PAYOS")) {
+		t.Fatal("method is part of the request")
 	}
 }
