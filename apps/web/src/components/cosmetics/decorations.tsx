@@ -229,7 +229,7 @@ export function NameplateBanner({ plate, className, children }: { plate: Equippe
   const [a, b] = plate.render.colors?.length ? plate.render.colors : ["#818cf8", "#22d3ee"];
   return (
     <div
-      className={cn("relative isolate flex w-fit max-w-sm min-w-0 items-center gap-2 overflow-hidden rounded-xl py-1 pr-4 pl-1 ring-1", className)}
+      className={cn("relative isolate flex w-[min(100%,26rem)] min-w-0 items-center gap-2 overflow-hidden rounded-xl py-1 pr-4 pl-1 ring-1", className)}
       style={{
         background: `linear-gradient(100deg, color-mix(in oklab, ${a} 55%, #0b0d10), color-mix(in oklab, ${b ?? a} 42%, #0b0d10))`,
         ["--tw-ring-color" as string]: `color-mix(in oklab, ${a} 45%, transparent)`,
@@ -238,16 +238,23 @@ export function NameplateBanner({ plate, className, children }: { plate: Equippe
     >
       {plate.render.asset ? (
         <span
-          className="pointer-events-none absolute inset-y-0 right-0 -z-10 w-3/4 opacity-85"
-          style={{ maskImage: "linear-gradient(270deg, black 35%, transparent)", WebkitMaskImage: "linear-gradient(270deg, black 35%, transparent)" }}
+          className="pointer-events-none absolute inset-y-0 right-0 -z-10 w-[55%] opacity-85"
+          style={{ maskImage: "linear-gradient(270deg, black 45%, transparent)", WebkitMaskImage: "linear-gradient(270deg, black 45%, transparent)" }}
           aria-hidden
         >
           <Sprite asset={plate.render.asset} mode="loop" tile scale={1} />
         </span>
       ) : null}
-      <SceneLayers layers={plate.render.scene} z="back" className="pointer-events-none absolute inset-0 -z-10" />
+      {/* Scene layers stay under the avatar and name and fade out on the left, so the name stays readable. */}
+      <span
+        className="pointer-events-none absolute inset-0 -z-10"
+        style={{ maskImage: "linear-gradient(90deg, transparent 15%, black 55%)", WebkitMaskImage: "linear-gradient(90deg, transparent 15%, black 55%)" }}
+        aria-hidden
+      >
+        <SceneLayers layers={plate.render.scene} z="back" />
+        <SceneLayers layers={plate.render.scene} z="front" />
+      </span>
       {children}
-      <SceneLayers layers={plate.render.scene} z="front" />
     </div>
   );
 }
