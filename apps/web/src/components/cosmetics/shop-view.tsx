@@ -10,12 +10,13 @@ import { ErrorState } from "@/components/common/states";
 import { DecoratedAvatar, Nameplate } from "@/components/cosmetics/decorations";
 import { EffectPreviewDialog } from "@/components/cosmetics/effect-preview";
 import { ItemPreview, type Me } from "@/components/cosmetics/item-preview";
+import { PackCard, PackDialog, packItems, type Pack } from "@/components/cosmetics/shop-packs";
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
 import { buttonVariants } from "@/components/ui/button";
 import { useShell } from "@/hooks/bff/use-shell";
 import { useApplySet, useCatalog, useClaim, useInventory, useMyLoadout, useSetLoadout } from "@/hooks/cosmetics/use-cosmetics";
 import { useMotionBudget } from "@/hooks/use-motion-budget";
-import { useFormat, useLocale, useT } from "@/i18n/provider";
+import { useLocale, useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
 import { pixelScale } from "@/lib/cosmetics/sprite-math";
 import type { Bilingual, CatalogCollection, CatalogItem, Loadout, SlotKey } from "@/lib/cosmetics/types";
@@ -157,7 +158,7 @@ function errorText(t: ReturnType<typeof useT>, err: unknown): string {
 export function ShopView() {
   const t = useT();
   const name = useBilingual();
-  const fmt = useFormat();
+
   const me = useMe();
   const motion = useMotionBudget();
   const catalog = useCatalog();
@@ -172,23 +173,24 @@ export function ShopView() {
   const loadout: Loadout | undefined = mine.data;
   const busy = claim.isPending || setLoadout.isPending || applySet.isPending;
 
-  const cols = useMemo(() => {
+  const [openPack, setOpenPack] = useState<string | null>(null);
+  // The shop sells packs: one card per pack (filtered by the slot chips);
+  // items that belong to no pack are listed on their own below.
+  const { packs, singles } = useMemo(() => {
     const c = catalog.data;
-    if (!c) return [];
-    return c.collections.map((col) => {
-      // A collection shows its own items and every item its packs bundle
-      // (Designer Studio packs may use effects that belong to no collection).
-      const inPacks = new Set(c.sets.filter((s) => s.collection === col.slug).flatMap((s) => Object.values(s.slots) as string[]));
-      return {
-        col,
-        items: c.items.filter((i) => (i.collection === col.slug || inPacks.has(i.slug)) && (slot === "all" || i.slots.includes(slot))),
-        set: c.sets.find((s) => s.collection === col.slug),
-      };
-    });
+    if (!c) return { packs: [] as Pack[], singles: [] as CatalogItem[] };
+    const all = c.sets
+      .map((set) => ({ set, col: c.collections.find((x) => x.slug === set.collection), items: packItems(set, c.items) }))
+      .filter((p) => p.items.length > 0);
+    const inPack = new Set(all.flatMap((p) => p.items.map((i) => i.slug)));
+    return {
+      packs: all.filter((p) => slot === "all" || p.items.some((i) => i.slots.includes(slot))),
+      singles: c.items.filter((i) => !inPack.has(i.slug) && i.kind !== "GIFT_EFFECT" && (slot === "all" || i.slots.includes(slot))),
+    };
   }, [catalog.data, slot]);
-  const featured = cols[0];
-  // Every pack of a collection (designer collections may hold several, some priced).
-  const packs = (collection: string) => catalog.data?.sets.filter((x) => x.collection === collection) ?? [];
+  const featuredCol = catalog.data?.collections[0];
+  const featured = featuredCol ? { col: featuredCol, set: catalog.data?.sets.find((s) => s.collection === featuredCol.slug) } : undefined;
+  const current = packs.find((p) => p.set.slug === openPack) ?? null;
 
   const doClaim = (body: { items?: string[]; set?: string }, label: string) =>
     claim.mutate(body, {
@@ -325,74 +327,61 @@ export function ShopView() {
               ))}
             </div>
 
-            {cols.map(({ col, items }) =>
-              items.length === 0 ? null : (
-                <section key={col.slug} aria-labelledby={`col-${col.slug}`} className="space-y-4">
-                  <div className="flex flex-wrap items-end justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <span
-                        className="h-10 w-1.5 rounded-full"
-                        style={{ background: `linear-gradient(${col.colors[0]}, ${col.colors[1] ?? col.colors[0]})` }}
-                        aria-hidden
-                      />
-                      <div>
-                        <h2 id={`col-${col.slug}`} className="font-display text-xl font-semibold text-glitch-text">
-                          {name(col.name)}
-                        </h2>
-                        <p className="text-sm text-glitch-muted">{name(col.description)}</p>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {packs(col.slug).map((set) => {
-                        const fullyOwned = Object.values(set.slots).every((s) => owned.has(s!));
-                        const priced = set.acquire?.type === "PRICE" && set.price && !fullyOwned;
-                        return priced ? (
-                          <span key={set.slug} className="inline-flex items-center gap-2 rounded-lg bg-glitch-surface px-3 py-1.5 text-sm ring-1 ring-glitch-border">
-                            <span className="font-medium text-glitch-text">{name(set.name)}</span>
-                            <span className="font-semibold text-glitch-accent">{fmt.money(set.price!.amount_minor, set.price!.currency)}</span>
-                            <span className="rounded bg-glitch-surface-2 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-glitch-muted uppercase">
-                              {t("cosmetics.comingSoon")}
-                            </span>
-                          </span>
-                        ) : (
-                          <button
-                            key={set.slug}
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void wearSet(set.slug, name(set.name), !fullyOwned)}
-                            className={cn(buttonVariants({ size: "sm", variant: "outline" }), "gap-1.5")}
-                          >
-                            <Sparkles className="size-3.5" aria-hidden />
-                            {set.origin === "DESIGNER" ? `${name(set.name)} · ` : ""}
-                            {fullyOwned ? t("cosmetics.applySet") : t("cosmetics.claimSet")}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
-                    {items.map((it) => (
-                      <ItemCard
-                        key={it.slug}
-                        item={it}
-                        me={me}
-                        collection={col}
-                        owned={owned.has(it.slug)}
-                        equipped={loadout?.slots?.[it.slots[0]]?.item === it.slug}
-                        busy={busy}
-                        onClaim={() => doClaim({ items: [it.slug] }, name(it.name))}
-                        onEquip={() => equip(it)}
-                        onPreview={() => setPreviewing(it)}
-                      />
-                    ))}
-                  </ul>
-                </section>
-              ),
-            )}
+            <section aria-labelledby="shop-packs" className="space-y-4">
+              <div>
+                <h2 id="shop-packs" className="font-display text-2xl font-semibold text-glitch-text">{t("cosmetics.shop.packsTitle")}</h2>
+                <p className="text-sm text-glitch-muted">{t("cosmetics.shop.packsHint")}</p>
+              </div>
+              {packs.length ? (
+                <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  {packs.map((p) => (
+                    <PackCard key={p.set.slug} pack={p} me={me} label={name} onOpen={() => setOpenPack(p.set.slug)} />
+                  ))}
+                </ul>
+              ) : (
+                <p className="rounded-2xl bg-glitch-surface p-6 text-center text-sm text-glitch-muted ring-1 ring-glitch-border">{t("cosmetics.shop.noPacks")}</p>
+              )}
+            </section>
+
+            {singles.length ? (
+              <section aria-labelledby="shop-singles" className="space-y-4">
+                <h2 id="shop-singles" className="font-display text-xl font-semibold text-glitch-text">{t("cosmetics.shop.singlesTitle")}</h2>
+                <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+                  {singles.map((it) => (
+                    <ItemCard
+                      key={it.slug}
+                      item={it}
+                      me={me}
+                      collection={catalog.data!.collections.find((c) => c.slug === it.collection)}
+                      owned={owned.has(it.slug)}
+                      equipped={loadout?.slots?.[it.slots[0]]?.item === it.slug}
+                      busy={busy}
+                      onClaim={() => doClaim({ items: [it.slug] }, name(it.name))}
+                      onEquip={() => equip(it)}
+                      onPreview={() => setPreviewing(it)}
+                    />
+                  ))}
+                </ul>
+              </section>
+            ) : null}
             <p className="text-xs text-glitch-muted">{t("cosmetics.credits")}</p>
           </>
         )}
       </div>
+      <PackDialog
+        pack={current}
+        me={me}
+        label={name}
+        owned={owned}
+        wearing={(it) => loadout?.slots?.[it.slots[0]]?.item === it.slug}
+        busy={busy}
+        onOpenChange={(o) => {
+          if (!o) setOpenPack(null);
+        }}
+        onWearPack={(p, missing) => void wearSet(p.set.slug, name(p.set.name), missing)}
+        onClaimItem={(it) => doClaim({ items: [it.slug] }, name(it.name))}
+        onEquipItem={equip}
+      />
       <EffectPreviewDialog
         item={previewing}
         me={me}
