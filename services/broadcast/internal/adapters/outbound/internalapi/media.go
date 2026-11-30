@@ -52,6 +52,12 @@ func (m *Media) Close(ctx context.Context, broadcast uuid.UUID) error {
 	return err
 }
 
+// Kick asks POST /internal/v1/stage/{id}/kick.
+func (m *Media) Kick(ctx context.Context, broadcast, user uuid.UUID) error {
+	_, err := m.c.do(ctx, http.MethodPost, "/internal/v1/stage/"+broadcast.String()+"/kick", map[string]any{"user_id": user}, nil)
+	return err
+}
+
 // Watch asks POST /internal/v1/stage/{id}/watch.
 func (m *Media) Watch(ctx context.Context, broadcast, user uuid.UUID) (string, string, error) {
 	var resp struct {

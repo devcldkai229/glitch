@@ -299,6 +299,24 @@ func (r *room) control(raw []byte) bool {
 		r.mu.Lock()
 		delete(r.banned, f.UserID)
 		r.mu.Unlock()
+	case f.Type == "moderation" && f.Action == "BAN_WATCH":
+		// The removed viewer's sockets are told and closed; the others only see the frame.
+		removed, _ := json.Marshal(map[string]any{"type": "removed"})
+		r.mu.Lock()
+		for v := range r.viewers {
+			if v.user != f.UserID {
+				continue
+			}
+			select {
+			case v.send <- removed:
+			default:
+			}
+			go func(v *viewer) { time.Sleep(200 * time.Millisecond); v.kill() }(v)
+		}
+		r.mu.Unlock()
+		return false
+	case f.Type == "moderation" && f.Action == "UNBAN_WATCH":
+		return false
 	case f.Type == "moderation" && f.Action == "SLOW_MODE":
 		r.mu.Lock()
 		r.slow = time.Duration(f.Seconds) * time.Second

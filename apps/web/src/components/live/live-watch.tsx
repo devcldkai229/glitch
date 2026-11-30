@@ -62,6 +62,7 @@ export function LiveWatch({ id, overlay: Overlay, tray }: { id: string; overlay?
   const fmt = useFormat();
   const q = useBroadcast(id);
   const [ended, setEnded] = useState(false);
+  const [removed, setRemoved] = useState(false);
   const [frames, setFrames] = useState<LaneFrame[]>([]);
   const [trayOpen, setTrayOpen] = useState(false);
   const [full, setFull] = useState(false);
@@ -84,7 +85,7 @@ export function LiveWatch({ id, overlay: Overlay, tray }: { id: string; overlay?
   const b = q.data.broadcast;
   const host = q.data.profiles[b.host_user_id];
   const community = b.community_id ? q.data.communities[b.community_id] : undefined;
-  const isLive = watchable(b.state) && !ended;
+  const isLive = watchable(b.state) && !ended && !removed;
   const canGift = Boolean(tray) && b.gifts_enabled && b.role !== "HOST";
   const toggleFull = () => {
     if (document.fullscreenElement) void document.exitFullscreen();
@@ -150,8 +151,8 @@ export function LiveWatch({ id, overlay: Overlay, tray }: { id: string; overlay?
         ) : (
           <EmptyState
             icon={Radio}
-            title={b.state === "STARTING" || b.state === "DRAFT" ? t(`live.state.${b.state}`) : t("live.ended")}
-            description={b.state === "FAILED" ? t("live.failedBody") : t("live.endedBody")}
+            title={removed ? t("live.removed.title") : b.state === "STARTING" || b.state === "DRAFT" ? t(`live.state.${b.state}`) : t("live.ended")}
+            description={removed ? t("live.removed.body") : b.state === "FAILED" ? t("live.failedBody") : t("live.endedBody")}
           />
         )}
         {!full ? (
@@ -183,6 +184,10 @@ export function LiveWatch({ id, overlay: Overlay, tray }: { id: string; overlay?
           broadcastId={b.id}
           className={full ? "h-dvh min-h-0 rounded-none border-0 border-l border-white/10 bg-black/80" : "lg:h-[min(calc(100dvh-8.5rem),861px)] lg:min-h-0"}
           onFrame={Overlay ? (f) => setFrames((fs) => [...fs.slice(-40), f]) : undefined}
+          onRemoved={() => {
+            setRemoved(true);
+            if (document.fullscreenElement) void document.exitFullscreen();
+          }}
           onEnded={() => {
             setEnded(true);
             if (document.fullscreenElement) void document.exitFullscreen();

@@ -227,7 +227,24 @@ function Studio({ id }: { id: string }) {
         {b.state === "FAILED" ? <p className="text-sm text-glitch-danger">{t("live.failedBody")}</p> : null}
         {b.state === "ENDED" ? <p className="text-sm text-glitch-muted">{t("live.ended")}</p> : null}
       </div>
-      {watchable(b.state) ? <LiveChat broadcastId={b.id} /> : null}
+      {watchable(b.state) ? (
+        <LiveChat
+          broadcastId={b.id}
+          hostId={b.host_user_id}
+          moderate={
+            host
+              ? (userId, act) =>
+                  action.mutate(
+                    { id: b.id, path: "moderation", body: { action: act, user_id: userId } },
+                    {
+                      onSuccess: () => toast.success(act === "BAN_WATCH" ? t("live.chat.removed") : t("live.chat.banned")),
+                      onError: () => toast.error(t("live.chat.moderateFailed")),
+                    },
+                  )
+              : undefined
+          }
+        />
+      ) : null}
     </div>
   );
 }

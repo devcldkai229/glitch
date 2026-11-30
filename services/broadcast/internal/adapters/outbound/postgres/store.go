@@ -337,6 +337,31 @@ func (s *Store) ChatBanned(ctx context.Context, id, user uuid.UUID, now time.Tim
 	return false, nil
 }
 
+// WatchBans lists the viewers currently removed from a broadcast: for each
+// target the latest BAN_WATCH / UNBAN_WATCH decides (idx_broadcast_moderation_watch).
+func (s *Store) WatchBans(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT target_user_id FROM (
+		    SELECT DISTINCT ON (target_user_id) target_user_id, action
+		    FROM broadcast.broadcast_moderation_actions
+		    WHERE broadcast_id = $1 AND action IN ('BAN_WATCH', 'UNBAN_WATCH') AND target_user_id IS NOT NULL
+		    ORDER BY target_user_id, created_at DESC, id DESC) last
+		WHERE action = 'BAN_WATCH'`, id)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: watch bans: %w", err)
+	}
+	defer rows.Close()
+	var out []uuid.UUID
+	for rows.Next() {
+		var u uuid.UUID
+		if err := rows.Scan(&u); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 // BumpPeak keeps the highest approximate viewer count.
 func (s *Store) BumpPeak(ctx context.Context, id uuid.UUID, viewers int) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE broadcast.broadcasts SET peak_viewers = $2 WHERE id = $1 AND peak_viewers < $2`, id, viewers)

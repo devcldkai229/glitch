@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -130,6 +131,62 @@ func (s *Service) WatchStage(ctx context.Context, broadcastID, userID uuid.UUID)
 		return WatchResult{}, err
 	}
 	return WatchResult{URL: s.PublicURL, Token: token, Room: room}, nil
+}
+
+// KickViewer drops every WebRTC connection a viewer has in a broadcast's stage
+// room and refuses the viewer tokens it still holds (they live ViewerTTL).
+func (s *Service) KickViewer(ctx context.Context, broadcastID, userID uuid.UUID) error {
+	if broadcastID == uuid.Nil || userID == uuid.Nil {
+		return ErrInvalidInput
+	}
+	s.kicked.add(broadcastID, userID, time.Now().Add(ViewerTTL+time.Minute))
+	room, _, err := s.StageRoom(ctx, broadcastID)
+	if err != nil || room == "" {
+		return err
+	}
+	ids, err := s.Rooms.ListIdentities(ctx, room)
+	if err != nil {
+		return err
+	}
+	for identity := range ids {
+		b, u, err := voice.ParseViewerIdentity(identity)
+		if err != nil || b != broadcastID || u != userID {
+			continue
+		}
+		if err := s.Rooms.RemoveParticipant(ctx, room, identity); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// kickList remembers removed viewers until their tokens expire (per instance;
+// the token TTL bounds what another instance could still admit).
+type kickList struct {
+	mu sync.Mutex
+	m  map[[2]uuid.UUID]time.Time
+}
+
+func (k *kickList) add(b, u uuid.UUID, until time.Time) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.m == nil {
+		k.m = map[[2]uuid.UUID]time.Time{}
+	}
+	now := time.Now()
+	for key, t := range k.m {
+		if now.After(t) {
+			delete(k.m, key)
+		}
+	}
+	k.m[[2]uuid.UUID{b, u}] = until
+}
+
+func (k *kickList) has(b, u uuid.UUID, now time.Time) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	t, ok := k.m[[2]uuid.UUID{b, u}]
+	return ok && now.Before(t)
 }
 
 // IsViewer reports a low-latency Live viewer identity (never a session row).

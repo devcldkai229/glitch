@@ -39,6 +39,7 @@ const (
 // Service wires the ports.
 type Service struct {
 	Store       ports.Store
+	bans        banCache
 	Users       ports.Users
 	Communities ports.Communities
 	Stage       ports.Stage
@@ -205,6 +206,11 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (View, error) {
 func (s *Service) mayWatch(ctx context.Context, me uuid.UUID, b live.Broadcast) (bool, error) {
 	if b.HostID == me {
 		return true, nil
+	}
+	if banned, err := s.watchBanned(ctx, b.ID, me); err != nil {
+		return false, ErrUnavailable
+	} else if banned {
+		return false, nil
 	}
 	if b.State == live.StateDraft || b.State == live.StateCancelled {
 		roles, err := s.Store.Roles(ctx, b.ID)
@@ -757,7 +763,16 @@ func (s *Service) AuthorizeOrigin(ctx context.Context, r OriginRequest) bool {
 			grant = r.Password // players may send it as a password / token instead
 		}
 		c, err := s.parse(grant, "play")
-		return err == nil && c.Broadcast == b.ID.String() && c.Key == key && c.Generation == b.Generation
+		if err != nil || c.Broadcast != b.ID.String() || c.Key != key || c.Generation != b.Generation {
+			return false
+		}
+		// A removed viewer's grant stops working at once (cached per broadcast).
+		viewer, err := uuid.Parse(c.User)
+		if err != nil {
+			return false
+		}
+		banned, err := s.watchBanned(ctx, b.ID, viewer)
+		return err == nil && !banned
 	}
 	return false
 }
@@ -839,7 +854,7 @@ func (s *Service) RespondCohost(ctx context.Context, p Principal, id uuid.UUID, 
 type ModerateInput struct {
 	Principal
 	ID       uuid.UUID
-	Action   string // BAN_CHAT, UNBAN_CHAT, TIMEOUT_CHAT, SLOW_MODE, DISABLE_GIFTS, ENABLE_GIFTS
+	Action   string // BAN_CHAT, UNBAN_CHAT, TIMEOUT_CHAT, BAN_WATCH, UNBAN_WATCH, SLOW_MODE, DISABLE_GIFTS, ENABLE_GIFTS
 	Target   uuid.UUID
 	Seconds  int
 	Duration time.Duration
@@ -882,6 +897,23 @@ func (s *Service) Moderate(ctx context.Context, in ModerateInput) error {
 		}
 		if err := s.Store.Moderate(ctx, in.ID, me, in.Target, in.Action, until, now); err != nil {
 			return fail(err)
+		}
+		frame["user_id"] = in.Target
+	case "BAN_WATCH", "UNBAN_WATCH":
+		// Removing a viewer: no new grant / ticket / seat (mayWatch), HLS reads
+		// refused (AuthorizeOrigin), WebRTC connections dropped now, the lane
+		// closes the viewer's sockets on the frame below.
+		if in.Target == uuid.Nil || in.Target == b.HostID {
+			return ErrInvalid
+		}
+		if err := s.Store.Moderate(ctx, in.ID, me, in.Target, in.Action, nil, now); err != nil {
+			return fail(err)
+		}
+		s.bans.forget(in.ID)
+		if in.Action == "BAN_WATCH" && s.Stage != nil {
+			if err := s.Stage.Kick(ctx, in.ID, in.Target); err != nil {
+				log.Printf("live: kick %s from %s: %v", in.Target, in.ID, err)
+			}
 		}
 		frame["user_id"] = in.Target
 	case "SLOW_MODE":

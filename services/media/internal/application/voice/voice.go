@@ -65,6 +65,8 @@ type Service struct {
 	// MaxCamera / MaxScreen are the per-room video caps (0 = domain default).
 	MaxCamera int
 	MaxScreen int
+
+	kicked kickList
 }
 
 func (s *Service) limitFor(source string) int {
@@ -418,7 +420,10 @@ func (s *Service) Admit(ctx context.Context, token string) bool {
 	if err != nil {
 		return false
 	}
-	if broadcastID, _, err := voice.ParseViewerIdentity(identity); err == nil {
+	if broadcastID, userID, err := voice.ParseViewerIdentity(identity); err == nil {
+		if s.kicked.has(broadcastID, userID, time.Now()) {
+			return false
+		}
 		open, _, err := s.StageRoom(ctx, broadcastID)
 		return err == nil && open != "" && open == room
 	}

@@ -60,6 +60,7 @@ func NewMux(d Deps) http.Handler {
 	mux.Handle("POST /internal/v1/stage/{id}/join", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageJoin(d))))
 	mux.Handle("GET /internal/v1/stage/{id}", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageRoom(d))))
 	mux.Handle("POST /internal/v1/stage/{id}/watch", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageWatch(d))))
+	mux.Handle("POST /internal/v1/stage/{id}/kick", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageKick(d))))
 	mux.Handle("POST /internal/v1/stage/{id}/close", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageClose(d))))
 	return mux
 }
@@ -532,6 +533,30 @@ func stageClose(d Deps) http.HandlerFunc {
 			return
 		}
 		if err := d.Voice.CloseStage(r.Context(), id); err != nil {
+			writeAppError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// POST /internal/v1/stage/{id}/kick {user_id} → 204: the viewer's WebRTC
+// connections are dropped and its open viewer tokens refused.
+func stageKick(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "id must be a UUID")
+			return
+		}
+		var body struct {
+			UserID uuid.UUID `json:"user_id"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+			return
+		}
+		if err := d.Voice.KickViewer(r.Context(), id, body.UserID); err != nil {
 			writeAppError(w, err)
 			return
 		}

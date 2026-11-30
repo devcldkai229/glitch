@@ -99,6 +99,28 @@ func TestBroadcastStage(t *testing.T) {
 		t.Fatalf("no stage, no viewer token: %v", err)
 	}
 
+	// A removed viewer is dropped from the SFU and its open token no longer admits.
+	identity := wr.Token[len(room)+1:]
+	rm.mu.Lock()
+	rm.present[room] = map[string]string{identity: "PA_v", seated[1].Identity: "PA_2"}
+	rm.mu.Unlock()
+	if err := svc.KickViewer(ctx, broadcast, viewer); err != nil {
+		t.Fatal(err)
+	}
+	rm.mu.Lock()
+	kicked := len(rm.removed) > 0 && rm.removed[len(rm.removed)-1] == identity
+	rm.mu.Unlock()
+	if !kicked {
+		t.Fatalf("viewer not removed from the SFU: %v", rm.removed)
+	}
+	if svc.Admit(ctx, wr.Token) {
+		t.Fatal("a kicked viewer's token still admits")
+	}
+	other2 := uuid.Must(uuid.NewV7())
+	if w2, err := svc.WatchStage(ctx, broadcast, other2); err != nil || !svc.Admit(ctx, w2.Token) {
+		t.Fatalf("other viewers unaffected: %v", err)
+	}
+
 	// A user in a voice channel who goes on stage leaves the voice room (one lease).
 	host := us["u19"]
 	if _, err := svc.Join(ctx, "iss", "u19", ch, uuid.Must(uuid.NewV7()), "x"); err != nil {

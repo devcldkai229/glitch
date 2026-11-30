@@ -59,6 +59,8 @@ type Store interface {
 	// SetGifts / SetChat change live settings and write a moderation action row.
 	SetGifts(ctx context.Context, id, actor uuid.UUID, on bool, now time.Time) (live.Broadcast, error)
 	SetSlowMode(ctx context.Context, id, actor uuid.UUID, seconds int, now time.Time) (live.Broadcast, error)
+	// WatchBans lists viewers removed from the broadcast (BAN_WATCH not lifted).
+	WatchBans(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error)
 	// Moderate writes a chat action (BAN_CHAT, UNBAN_CHAT, TIMEOUT_CHAT).
 	Moderate(ctx context.Context, id, actor, target uuid.UUID, action string, until *time.Time, now time.Time) error
 	// ChatBanned reports an active ban / timeout of user.
@@ -101,6 +103,8 @@ type Stage interface {
 	// Watch mints a hidden, subscribe-only WebRTC viewer token for the open
 	// stage room (ErrNotFound: no open stage).
 	Watch(ctx context.Context, broadcast, user uuid.UUID) (url, token string, err error)
+	// Kick drops a viewer's WebRTC connections and refuses its open tokens.
+	Kick(ctx context.Context, broadcast, user uuid.UUID) error
 }
 
 // EgressStatus of a composite.

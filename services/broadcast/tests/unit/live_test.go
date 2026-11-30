@@ -26,12 +26,39 @@ type memStore struct {
 	roles  map[uuid.UUID][]ports.Role
 	egress map[string]string
 	bans   map[[2]uuid.UUID]bool
-	events []string
+	// removed viewers (BAN_WATCH) per broadcast
+	removed map[uuid.UUID]map[uuid.UUID]bool
+	events  []string
 }
 
 func newStore() *memStore {
 	return &memStore{b: map[uuid.UUID]live.Broadcast{}, roles: map[uuid.UUID][]ports.Role{}, egress: map[string]string{},
-		bans: map[[2]uuid.UUID]bool{}}
+		bans: map[[2]uuid.UUID]bool{}, removed: map[uuid.UUID]map[uuid.UUID]bool{}}
+}
+func (m *memStore) Moderate(_ context.Context, id, _, target uuid.UUID, action string, _ *time.Time, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch action {
+	case "BAN_WATCH", "UNBAN_WATCH":
+		if m.removed[id] == nil {
+			m.removed[id] = map[uuid.UUID]bool{}
+		}
+		m.removed[id][target] = action == "BAN_WATCH"
+	case "BAN_CHAT":
+		m.bans[[2]uuid.UUID{id, target}] = true
+	}
+	return nil
+}
+func (m *memStore) WatchBans(_ context.Context, id uuid.UUID) ([]uuid.UUID, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []uuid.UUID
+	for u, on := range m.removed[id] {
+		if on {
+			out = append(out, u)
+		}
+	}
+	return out, nil
 }
 func (m *memStore) Create(_ context.Context, b live.Broadcast) error {
 	m.mu.Lock()
@@ -208,6 +235,14 @@ type stage struct {
 	mu     sync.Mutex
 	seated map[uuid.UUID]int
 	closed []uuid.UUID
+	kicked [][2]uuid.UUID
+}
+
+func (s *stage) Kick(_ context.Context, b, u uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.kicked = append(s.kicked, [2]uuid.UUID{b, u})
+	return nil
 }
 
 func (s *stage) Join(_ context.Context, b, _ uuid.UUID, _ string, _ uuid.UUID) (ports.StageSeat, error) {
@@ -558,5 +593,59 @@ func TestCohostsAndTickets(t *testing.T) {
 	tk, err := w.svc.LiveTicket(ctx, as("viewer"), id)
 	if err != nil || tk.CanChat {
 		t.Fatalf("a banned viewer's ticket has no chat: %v", err)
+	}
+}
+
+// TestRemoveViewer: BAN_WATCH drops the viewer's WebRTC seat now, refuses new
+// grants / tickets and its HLS reads; UNBAN_WATCH lets it back; only the host
+// (or a moderator) acts, never on the host.
+func TestRemoveViewer(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	ctx := context.Background()
+	v := w.personal(t, live.AudiencePublic)
+	id := v.Broadcast.ID
+	_, _ = w.svc.JoinStage(ctx, as("host"), id, "h")
+	_, _ = w.svc.Start(ctx, as("host"), id, v.Broadcast.Version)
+	w.origin.playable = true
+	w.svc.Tick(ctx)
+	pb, err := w.svc.Playback(ctx, as("viewer"), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := w.store.Get(ctx, id)
+	read := app.OriginRequest{Action: "read", Path: "live/" + b.StreamKey, Query: "grant=" + pb.Grant}
+	if !w.svc.AuthorizeOrigin(ctx, read) {
+		t.Fatal("grant reads before the removal")
+	}
+	if err := w.svc.Moderate(ctx, app.ModerateInput{Principal: as("viewer"), ID: id, Action: "BAN_WATCH", Target: w.host}); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("a viewer cannot remove anyone: %v", err)
+	}
+	if err := w.svc.Moderate(ctx, app.ModerateInput{Principal: as("host"), ID: id, Action: "BAN_WATCH", Target: w.host}); !errors.Is(err, app.ErrInvalid) {
+		t.Fatalf("the host cannot remove itself: %v", err)
+	}
+	if err := w.svc.Moderate(ctx, app.ModerateInput{Principal: as("host"), ID: id, Action: "BAN_WATCH", Target: w.viewer}); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.stage.kicked) != 1 || w.stage.kicked[0] != [2]uuid.UUID{id, w.viewer} {
+		t.Fatalf("WebRTC seat dropped: %v", w.stage.kicked)
+	}
+	if w.svc.AuthorizeOrigin(ctx, read) {
+		t.Fatal("a removed viewer's grant still reads HLS")
+	}
+	if _, err := w.svc.Playback(ctx, as("viewer"), id); err == nil {
+		t.Fatal("a removed viewer gets a new grant")
+	}
+	if _, err := w.svc.LiveTicket(ctx, as("viewer"), id); err == nil {
+		t.Fatal("a removed viewer gets a lane ticket")
+	}
+	if err := w.svc.Moderate(ctx, app.ModerateInput{Principal: as("host"), ID: id, Action: "UNBAN_WATCH", Target: w.viewer}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.Playback(ctx, as("viewer"), id); err != nil {
+		t.Fatalf("let back in: %v", err)
+	}
+	if !w.svc.AuthorizeOrigin(ctx, read) {
+		t.Fatal("the old grant reads again after the unban")
 	}
 }

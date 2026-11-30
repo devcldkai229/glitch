@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Send, Users } from "lucide-react";
+import { MessageSquareOff, Send, UserX, Users } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,11 +31,19 @@ export function LiveChat({
   broadcastId,
   onFrame,
   onEnded,
+  onRemoved,
+  moderate,
+  hostId,
   className,
 }: {
   broadcastId: string;
   onFrame?: (f: LaneFrame) => void;
   onEnded?: () => void;
+  /** The host removed this viewer from the broadcast (the lane closes the socket). */
+  onRemoved?: () => void;
+  /** Host tools on each chat line: ban from chat, remove from the broadcast. */
+  moderate?: (userId: string, action: "BAN_CHAT" | "BAN_WATCH") => void;
+  hostId?: string;
   /** Full-screen watch: the chat column over the black stage. */
   className?: string;
 }) {
@@ -55,9 +63,11 @@ export function LiveChat({
   const ws = useRef<WebSocket | null>(null);
   const frameCb = useRef(onFrame);
   const endedCb = useRef(onEnded);
+  const removedCb = useRef(onRemoved);
   useEffect(() => {
     frameCb.current = onFrame;
     endedCb.current = onEnded;
+    removedCb.current = onRemoved;
   });
   const pending = useRef(new Set<string>());
 
@@ -132,6 +142,10 @@ export function LiveChat({
             case "ended":
               endedCb.current?.();
               break;
+            case "removed":
+              closed = true; // no reconnect: Broadcast Control refuses a new ticket
+              removedCb.current?.();
+              break;
           }
           frameCb.current?.(f);
         };
@@ -189,7 +203,30 @@ export function LiveChat({
       <ol className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3 text-sm" aria-live="polite" data-testid="live-chat-lines">
         {lines.length === 0 ? <li className="text-xs text-glitch-muted">{online ? t("live.chat.empty") : t("live.chat.offline")}</li> : null}
         {lines.map((l) => (
-          <li key={l.id} className="break-words">
+          <li key={l.id} className="group/line relative break-words">
+            {moderate && !l.gift && l.user_id !== hostId ? (
+              <span className="absolute top-0 right-0 hidden gap-0.5 rounded-md bg-glitch-surface-2 p-0.5 ring-1 ring-glitch-border group-focus-within/line:flex group-hover/line:flex">
+                <button
+                  type="button"
+                  onClick={() => moderate(l.user_id, "BAN_CHAT")}
+                  aria-label={t("live.chat.banChat", { name: names[l.user_id]?.displayName ?? "…" })}
+                  title={t("live.chat.banChat", { name: names[l.user_id]?.displayName ?? "…" })}
+                  className="grid size-6 place-items-center rounded text-glitch-muted outline-none hover:text-glitch-text focus-visible:ring-2 focus-visible:ring-glitch-accent"
+                >
+                  <MessageSquareOff className="size-3.5" aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => moderate(l.user_id, "BAN_WATCH")}
+                  aria-label={t("live.chat.removeViewer", { name: names[l.user_id]?.displayName ?? "…" })}
+                  title={t("live.chat.removeViewer", { name: names[l.user_id]?.displayName ?? "…" })}
+                  className="grid size-6 place-items-center rounded text-glitch-danger outline-none hover:bg-glitch-danger/10 focus-visible:ring-2 focus-visible:ring-glitch-accent"
+                  data-testid="remove-viewer"
+                >
+                  <UserX className="size-3.5" aria-hidden />
+                </button>
+              </span>
+            ) : null}
             <span className="font-semibold text-glitch-accent">{names[l.user_id]?.displayName ?? "…"}</span>{" "}
             {l.gift ? (
               <span className="text-amber-300" data-testid="chat-gift">

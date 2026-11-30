@@ -2954,7 +2954,13 @@ export const vi: Messages = {
       error: "Luồng phát bị gián đoạn. Đang thử lại…",
       unmute: "Chạm để bật tiếng",
     },
+    removed: { title: "Bạn đã bị mời khỏi buổi live", body: "Chủ phòng đã mời bạn rời khỏi buổi phát này." },
     chat: {
+      banChat: "Cấm {name} chat",
+      removeViewer: "Mời {name} khỏi buổi live",
+      banned: "Đã cấm chat.",
+      removed: "Đã mời khỏi buổi live.",
+      moderateFailed: "Chưa thực hiện được. Thử lại nhé.",
       title: "Chat trực tiếp",
       placeholder: "Nói gì đó",
       send: "Gửi",
