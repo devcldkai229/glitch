@@ -223,7 +223,7 @@ func (s *Service) SyncCatalog(ctx context.Context, c catalog.Catalog) (int, erro
 			continue
 		}
 		seeds = append(seeds, ports.GiftSeed{SKU: g.SKU, NameEN: g.Name.EN, NameVI: g.Name.VI, Price: g.Price, Tier: g.Tier,
-			Sort: i, EffectItemID: e.ItemID, EffectRevision: e.Revision})
+			Rarity: rarityOf(e), Sort: i, EffectItemID: e.ItemID, EffectRevision: e.Revision})
 	}
 	// Designer-made effects come with their own listing (price + tier); the
 	// effect slug is the sku. They sort after the launch gifts.
@@ -236,10 +236,19 @@ func (s *Service) SyncCatalog(ctx context.Context, c catalog.Catalog) (int, erro
 			continue
 		}
 		seeds = append(seeds, ports.GiftSeed{SKU: e.Slug, NameEN: e.NameEN, NameVI: e.NameVI, Price: *e.Price, Tier: *e.Tier,
-			Sort: 1000 + i, EffectItemID: e.ItemID, EffectRevision: e.Revision})
+			Rarity: rarityOf(e), Sort: 1000 + i, EffectItemID: e.ItemID, EffectRevision: e.Revision})
 	}
 	n, err := s.Store.SyncGifts(ctx, seeds)
 	return n, fail(err)
+}
+
+// rarityOf is the effect's rarity, COMMON when Cosmetics did not say.
+func rarityOf(e ports.GiftEffect) string {
+	switch e.Rarity {
+	case "COMMON", "RARE", "EPIC", "LEGENDARY":
+		return e.Rarity
+	}
+	return "COMMON"
 }
 
 // RunCatalogSync syncs at start-up, retrying until Cosmetics answers, then

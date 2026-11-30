@@ -32,6 +32,9 @@ func liveTicket(t *testing.T, bid, uid uuid.UUID, chat bool, slow int, typ strin
 
 func liveNode(t *testing.T, rdb *redis.Client, name string) *httptest.Server {
 	lane := live.New(rdb, name, liveSecret)
+	gctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	go lane.RunGlobal(gctx)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /live/ws", func(w http.ResponseWriter, r *http.Request) {
 		tk, err := live.Verify(liveSecret, r.URL.Query().Get("ticket"), time.Now())
@@ -219,5 +222,35 @@ func TestLiveLane(t *testing.T) {
 	}
 	if !closed {
 		t.Fatal("the socket closes after the broadcast ends")
+	}
+}
+
+// TestLiveGlobal: a frame on rt:live:global (a LEGENDARY gift) reaches the
+// viewers of every room on every node, once even when relayed twice.
+func TestLiveGlobal(t *testing.T) {
+	url := startRedis(t)
+	opt, _ := redis.ParseURL(url)
+	rdb := redis.NewClient(opt)
+	t.Cleanup(func() { _ = rdb.Close() })
+	n1, n2 := liveNode(t, rdb, "g1"), liveNode(t, rdb, "g2")
+	roomA, roomB := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	a, _ := dialLive(t, n1, liveTicket(t, roomA, uuid.Must(uuid.NewV7()), true, 0, "ticket", time.Minute))
+	b, _ := dialLive(t, n2, liveTicket(t, roomB, uuid.Must(uuid.NewV7()), true, 0, "ticket", time.Minute))
+	a.waitFor("hello", nil, 2*time.Second)
+	b.waitFor("hello", nil, 2*time.Second)
+	time.Sleep(300 * time.Millisecond) // both nodes subscribed
+	gid := uuid.Must(uuid.NewV7())
+	frame, _ := json.Marshal(map[string]any{"type": "legendary", "gift_send_id": gid, "broadcast_id": roomA, "gift": map[string]string{"en": "Phoenix"}})
+	rdb.Publish(context.Background(), live.GlobalChannel, frame)
+	isIt := func(f map[string]any) bool { return f["gift_send_id"] == gid.String() }
+	if a.waitFor("legendary", isIt, 3*time.Second) == nil {
+		t.Fatal("the giving room's viewer sees the banner")
+	}
+	if b.waitFor("legendary", isIt, 3*time.Second) == nil {
+		t.Fatal("a viewer of another room on another node sees it too")
+	}
+	rdb.Publish(context.Background(), live.GlobalChannel, frame)
+	if a.waitFor("legendary", isIt, 800*time.Millisecond) != nil {
+		t.Fatal("a re-published gift is announced once")
 	}
 }

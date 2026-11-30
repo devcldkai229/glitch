@@ -49,6 +49,7 @@ func main() {
 	}
 	host, _ := os.Hostname()
 	lane := live.New(rdb, host+"-"+uuid.NewString()[:8], secret)
+	go lane.RunGlobal(ctx) // LEGENDARY gifts on every live
 	origins := strings.Split(env("WS_ALLOWED_ORIGINS", "localhost:3000"), ",")
 
 	mux := http.NewServeMux()

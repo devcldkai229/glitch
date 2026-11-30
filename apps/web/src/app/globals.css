@@ -304,6 +304,31 @@
   display: none;
 }
 
+/* LEGENDARY gift banner (components/live/legendary-banner.tsx): the line runs
+   across the ribbon; names are embossed gold and pink. */
+/* (the running line itself is driven by the Web Animations API) */
+@keyframes legendary-in {
+  from { opacity: 0; transform: translateY(-14px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.legendary-name,
+.legendary-gift {
+  font-weight: 900;
+  -webkit-text-stroke: 0.6px currentColor;
+  paint-order: stroke fill;
+}
+/* Embossed: a bright face, a dark rim one pixel below, then the depth and a glow. */
+.legendary-name {
+  color: #ffe680;
+  -webkit-text-stroke-color: #6b2600;
+  text-shadow: 0 1px 0 #6b2600, 0 2px 0 #3d1500, 0 3px 4px rgba(0, 0, 0, 0.45), 0 0 10px rgba(255, 200, 80, 0.85);
+}
+.legendary-gift {
+  color: #ffffff;
+  -webkit-text-stroke-color: #9b004c;
+  text-shadow: 0 1px 0 #9b004c, 0 2px 0 #55002a, 0 3px 4px rgba(0, 0, 0, 0.45), 0 0 12px rgba(255, 80, 175, 0.95);
+}
+
 @keyframes live-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.8); }

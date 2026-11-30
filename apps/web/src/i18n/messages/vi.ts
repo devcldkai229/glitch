@@ -2954,6 +2954,7 @@ export const vi: Messages = {
       error: "Luồng phát bị gián đoạn. Đang thử lại…",
       unmute: "Chạm để bật tiếng",
     },
+    legendary: { sent: "đã gửi", open: "Mở buổi live nơi {name} đã gửi {gift}" },
     removed: { title: "Bạn đã bị mời khỏi buổi live", body: "Chủ phòng đã mời bạn rời khỏi buổi phát này." },
     chat: {
       banChat: "Cấm {name} chat",

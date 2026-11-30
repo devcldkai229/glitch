@@ -41,9 +41,10 @@ func (s *Store) SyncGifts(ctx context.Context, seeds []ports.GiftSeed) (int, err
 		for _, g := range seeds {
 			tag, err := tx.Exec(ctx, `
 				INSERT INTO commerce.gift_definitions (id, sku, name, name_vi, price_units, tier, sort_order, state,
-				       effect_item_id, effect_revision)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, 'ACTIVE', $8, $9)
+				       effect_item_id, effect_revision, rarity)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, 'ACTIVE', $8, $9, $10)
 				ON CONFLICT (sku) DO UPDATE SET name = EXCLUDED.name, name_vi = EXCLUDED.name_vi, tier = EXCLUDED.tier,
+				    rarity = EXCLUDED.rarity,
 				    sort_order = EXCLUDED.sort_order, state = 'ACTIVE', effect_item_id = EXCLUDED.effect_item_id,
 				    effect_revision = EXCLUDED.effect_revision,
 				    price_revision = commerce.gift_definitions.price_revision
@@ -51,10 +52,10 @@ func (s *Store) SyncGifts(ctx context.Context, seeds []ports.GiftSeed) (int, err
 				    price_units = EXCLUDED.price_units, updated_at = now(), version = commerce.gift_definitions.version + 1
 				WHERE (commerce.gift_definitions.name, commerce.gift_definitions.name_vi, commerce.gift_definitions.tier,
 				       commerce.gift_definitions.sort_order, commerce.gift_definitions.state, commerce.gift_definitions.effect_item_id,
-				       commerce.gift_definitions.effect_revision, commerce.gift_definitions.price_units)
+				       commerce.gift_definitions.effect_revision, commerce.gift_definitions.price_units, commerce.gift_definitions.rarity)
 				      IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.name_vi, EXCLUDED.tier, EXCLUDED.sort_order, 'ACTIVE',
-				       EXCLUDED.effect_item_id, EXCLUDED.effect_revision, EXCLUDED.price_units)`,
-				newID(), g.SKU, g.NameEN, g.NameVI, g.Price, g.Tier, g.Sort, g.EffectItemID, g.EffectRevision)
+				       EXCLUDED.effect_item_id, EXCLUDED.effect_revision, EXCLUDED.price_units, EXCLUDED.rarity)`,
+				newID(), g.SKU, g.NameEN, g.NameVI, g.Price, g.Tier, g.Sort, g.EffectItemID, g.EffectRevision, rarityOr(g.Rarity))
 			if err != nil {
 				return fmt.Errorf("gift %s: %w", g.SKU, err)
 			}
@@ -76,11 +77,18 @@ func (s *Store) SyncGifts(ctx context.Context, seeds []ports.GiftSeed) (int, err
 	return changed, err
 }
 
-const giftCols = `id, sku, name, name_vi, price_units, price_revision, tier, effect_item_id, effect_revision`
+const giftCols = `id, sku, name, name_vi, price_units, price_revision, tier, effect_item_id, effect_revision, rarity`
+
+func rarityOr(r string) string {
+	if r == "" {
+		return "COMMON"
+	}
+	return r
+}
 
 func scanGift(row pgx.Row) (ports.Gift, error) {
 	var g ports.Gift
-	err := row.Scan(&g.ID, &g.SKU, &g.NameEN, &g.NameVI, &g.Price, &g.PriceRevision, &g.Tier, &g.EffectItemID, &g.EffectRevision)
+	err := row.Scan(&g.ID, &g.SKU, &g.NameEN, &g.NameVI, &g.Price, &g.PriceRevision, &g.Tier, &g.EffectItemID, &g.EffectRevision, &g.Rarity)
 	return g, err
 }
 
@@ -302,6 +310,7 @@ func (s *Store) Send(ctx context.Context, in ports.SendInput) (ports.Receipt, bo
 		return outbox(ctx, tx, "gift_send", sendID, "gift.sent", in.Now, map[string]any{
 			"gift_send_id": sendID, "broadcast_id": in.Broadcast, "generation": in.Generation, "sender_id": in.Sender,
 			"recipient_id": in.Recipient, "gift_id": in.Gift.ID, "sku": in.Gift.SKU, "tier": in.Gift.Tier, "quantity": in.Quantity,
+			"rarity": in.Gift.Rarity, "name_en": in.Gift.NameEN, "name_vi": in.Gift.NameVI,
 			"effect_item_id": in.Gift.EffectItemID, "effect_revision": in.Gift.EffectRevision, "sent_at": in.Now})
 	})
 	if errors.Is(err, errReplay) || isUnique(err, "uq_ledger_transactions_idempotency") {

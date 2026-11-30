@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { EmptyState, ErrorState, PageSkeleton } from "@/components/common/states";
 import { UserAvatar } from "@/components/common/user-avatar";
+import { LegendaryBanner } from "@/components/live/legendary-banner";
 import { LiveChat, type LaneFrame } from "@/components/live/live-chat";
 import { LivePlayer } from "@/components/live/live-player";
 import { buttonVariants } from "@/components/ui/button";
@@ -107,6 +108,7 @@ export function LiveWatch({ id, overlay: Overlay, tray }: { id: string; overlay?
           <div className={cn("relative overflow-hidden", full ? "mx-auto aspect-[9/16] h-full max-w-full" : cn(LIVE_STAGE, "rounded-2xl"))} data-testid="live-frame">
             <LivePlayer broadcastId={b.id} />
             {Overlay ? <Overlay broadcastId={b.id} frames={frames} giftsEnabled={b.gifts_enabled} /> : null}
+            <LegendaryBanner frames={frames} current={b.id} />
             <div className="absolute right-3 bottom-3 z-20 flex items-center gap-2">
               <ShareButton b={b} className={CONTROL} />
               {canGift ? (
@@ -183,7 +185,7 @@ export function LiveWatch({ id, overlay: Overlay, tray }: { id: string; overlay?
         <LiveChat
           broadcastId={b.id}
           className={full ? "h-dvh min-h-0 rounded-none border-0 border-l border-white/10 bg-black/80" : "lg:h-[min(calc(100dvh-8.5rem),861px)] lg:min-h-0"}
-          onFrame={Overlay ? (f) => setFrames((fs) => [...fs.slice(-40), f]) : undefined}
+          onFrame={(f) => setFrames((fs) => [...fs.slice(-40), f])}
           onRemoved={() => {
             setRemoved(true);
             if (document.fullscreenElement) void document.exitFullscreen();

@@ -56,7 +56,7 @@ func RegisterFlares(svc *app.Service) func(mux *http.ServeMux, authMW, internalM
 			items := make([]map[string]any, len(gs))
 			for i, g := range gs {
 				items[i] = map[string]any{"id": g.ID, "sku": g.SKU, "name": map[string]string{"en": g.NameEN, "vi": g.NameVI},
-					"price": g.Price, "tier": g.Tier, "effect": map[string]any{"item_id": g.EffectItemID, "revision": g.EffectRevision}}
+					"price": g.Price, "tier": g.Tier, "rarity": g.Rarity, "effect": map[string]any{"item_id": g.EffectItemID, "revision": g.EffectRevision}}
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"items": items})
 		})

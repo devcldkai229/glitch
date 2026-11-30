@@ -67,6 +67,32 @@ func TestGiftFrame(t *testing.T) {
 	}
 }
 
+// TestLegendaryFrame: only a LEGENDARY gift is announced on every live; the
+// frame names the receiving broadcast and the gift in both languages, ids for
+// people, never amounts.
+func TestLegendaryFrame(t *testing.T) {
+	t.Parallel()
+	b, s, from, to := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	payload := func(rarity string) []byte {
+		return []byte(`{"gift_send_id":"` + s.String() + `","broadcast_id":"` + b.String() + `","sender_id":"` + from.String() +
+			`","recipient_id":"` + to.String() + `","sku":"phoenix","rarity":"` + rarity + `","name_en":"Phoenix Rise","name_vi":"Phượng hoàng",` +
+			`"quantity":1,"total_units":500}`)
+	}
+	frame, ok, err := relay.LegendaryFrame(payload("LEGENDARY"))
+	if err != nil || !ok || !strings.Contains(string(frame), `"type":"legendary"`) || !strings.Contains(string(frame), b.String()) ||
+		!strings.Contains(string(frame), "Phượng hoàng") || strings.Contains(string(frame), "total") {
+		t.Fatalf("%s %v %v", frame, ok, err)
+	}
+	for _, r := range []string{"EPIC", "RARE", "COMMON", ""} {
+		if _, ok, _ := relay.LegendaryFrame(payload(r)); ok {
+			t.Fatalf("%q is not announced", r)
+		}
+	}
+	if relay.GlobalChannel != "rt:live:global" {
+		t.Fatal("global channel")
+	}
+}
+
 type fakeVerifier struct{}
 
 func (fakeVerifier) Verify(_ context.Context, bearer string) (auth.Claims, error) {

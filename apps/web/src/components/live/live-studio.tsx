@@ -7,7 +7,8 @@ import type { Room } from "livekit-client";
 import { toast } from "sonner";
 
 import { EmptyState, ErrorState, PageSkeleton } from "@/components/common/states";
-import { LiveChat } from "@/components/live/live-chat";
+import { LegendaryBanner } from "@/components/live/legendary-banner";
+import { LiveChat, type LaneFrame } from "@/components/live/live-chat";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -108,6 +109,7 @@ function Studio({ id }: { id: string }) {
   const end = useEndBroadcast();
   const action = useLiveAction();
   const preview = useRef<HTMLVideoElement>(null);
+  const [frames, setFrames] = useState<LaneFrame[]>([]);
   const room = useRef<Room | null>(null);
   const [joinedStage, setSeated] = useState(false);
   const [joining, setJoining] = useState(false);
@@ -178,6 +180,8 @@ function Studio({ id }: { id: string }) {
         <div className={cn("relative overflow-hidden rounded-2xl bg-black", LIVE_STAGE)}>
           <video ref={preview} className="size-full object-cover" muted playsInline autoPlay data-testid="live-preview" />
           {!seated ? <p className="absolute inset-0 grid place-items-center text-sm text-white/70">{t("live.preflight.title")}</p> : null}
+          {/* The host sees LEGENDARY gifts too; a click opens that live in a new tab (the studio stays on air). */}
+          <LegendaryBanner frames={frames} current={b.id} newTab />
         </div>
         <div className="flex flex-wrap gap-2">
           {!seated && !["ENDED", "FAILED", "CANCELLED"].includes(b.state) ? (
@@ -230,6 +234,7 @@ function Studio({ id }: { id: string }) {
       {watchable(b.state) ? (
         <LiveChat
           broadcastId={b.id}
+          onFrame={(f) => setFrames((fs) => [...fs.slice(-40), f])}
           hostId={b.host_user_id}
           moderate={
             host

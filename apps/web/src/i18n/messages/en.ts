@@ -2956,6 +2956,7 @@ export const en = {
       error: "The stream stopped. Retrying…",
       unmute: "Tap to unmute",
     },
+    legendary: { sent: "sent", open: "Open the live where {name} sent {gift}" },
     removed: { title: "You were removed from this live", body: "The host removed you from this broadcast." },
     chat: {
       title: "Live chat",

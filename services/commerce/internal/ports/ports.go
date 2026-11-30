@@ -48,6 +48,7 @@ type GiftEffect struct {
 	Revision       int
 	NameEN, NameVI string
 	Origin         string
+	Rarity         string // COMMON | RARE | EPIC | LEGENDARY (the effect's)
 	Price          *int64
 	Tier           *string
 }
@@ -63,6 +64,7 @@ type GiftSeed struct {
 	NameEN, NameVI string
 	Price          int64
 	Tier           string
+	Rarity         string
 	Sort           int
 	EffectItemID   uuid.UUID
 	EffectRevision int
@@ -76,6 +78,7 @@ type Gift struct {
 	Price          int64
 	PriceRevision  int
 	Tier           string
+	Rarity         string
 	EffectItemID   uuid.UUID
 	EffectRevision int
 }

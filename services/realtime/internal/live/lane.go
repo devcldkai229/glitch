@@ -95,6 +95,70 @@ type Lane struct {
 	rooms map[uuid.UUID]*room
 }
 
+// GlobalChannel carries platform-wide frames (a LEGENDARY gift announced on
+// every live). Each node subscribes once and hands the frame to all its rooms.
+const GlobalChannel = "rt:live:global"
+
+// Global frames per node: at most 2 per second (burst 10); more are dropped
+// so a gift spree never floods every room.
+const (
+	globalEvery = 500 * time.Millisecond
+	globalBurst = 10
+)
+
+// RunGlobal relays the global channel to every local room until ctx ends.
+func (l *Lane) RunGlobal(ctx context.Context) {
+	sub := l.Redis.Subscribe(ctx, GlobalChannel)
+	defer func() { _ = sub.Close() }()
+	seen := map[uuid.UUID]struct{}{}
+	var ring []uuid.UUID
+	tokens, last := float64(globalBurst), time.Now()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case m, ok := <-sub.Channel():
+			if !ok {
+				return
+			}
+			var f struct {
+				GiftSendID uuid.UUID `json:"gift_send_id"`
+			}
+			raw := []byte(m.Payload)
+			if json.Unmarshal(raw, &f) != nil {
+				continue
+			}
+			if f.GiftSendID != uuid.Nil { // at-least-once relay: each gift once
+				if _, dup := seen[f.GiftSendID]; dup {
+					continue
+				}
+				seen[f.GiftSendID] = struct{}{}
+				ring = append(ring, f.GiftSendID)
+				if len(ring) > giftMemory {
+					delete(seen, ring[0])
+					ring = ring[1:]
+				}
+			}
+			now := time.Now()
+			tokens = min(float64(globalBurst), tokens+now.Sub(last).Seconds()/globalEvery.Seconds())
+			last = now
+			if tokens < 1 {
+				continue
+			}
+			tokens--
+			l.mu.Lock()
+			rooms := make([]*room, 0, len(l.rooms))
+			for _, r := range l.rooms {
+				rooms = append(rooms, r)
+			}
+			l.mu.Unlock()
+			for _, r := range rooms {
+				r.fanout(raw)
+			}
+		}
+	}
+}
+
 // New builds a lane.
 func New(rdb *redis.Client, node string, secret []byte) *Lane {
 	return &Lane{Redis: rdb, Node: node, Secret: secret, rooms: map[uuid.UUID]*room{}}

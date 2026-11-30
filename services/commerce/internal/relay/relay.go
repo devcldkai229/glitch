@@ -25,6 +25,10 @@ type Publisher interface {
 // Channel is the live-lane control channel of a broadcast.
 func Channel(broadcast uuid.UUID) string { return "rt:live:" + broadcast.String() }
 
+// GlobalChannel reaches every viewer of every live: each lane node relays it
+// to all its rooms (platform-wide announcements such as a LEGENDARY gift).
+const GlobalChannel = "rt:live:global"
+
 // Relay claims due outbox rows (FOR UPDATE SKIP LOCKED: replicas never
 // publish the same row at once) and records the outcome.
 type Relay struct {
@@ -48,6 +52,7 @@ func GiftFrame(payload []byte) (channel string, frame []byte, err error) {
 		SenderID       uuid.UUID `json:"sender_id"`
 		SKU            string    `json:"sku"`
 		Tier           string    `json:"tier"`
+		Rarity         string    `json:"rarity"`
 		Quantity       int       `json:"quantity"`
 		EffectItemID   uuid.UUID `json:"effect_item_id"`
 		EffectRevision int       `json:"effect_revision"`
@@ -60,9 +65,38 @@ func GiftFrame(payload []byte) (channel string, frame []byte, err error) {
 		return "", nil, fmt.Errorf("relay: gift.sent without ids")
 	}
 	frame, err = json.Marshal(map[string]any{"type": "gift", "gift_send_id": p.GiftSendID, "sender_id": p.SenderID,
-		"sku": p.SKU, "tier": p.Tier, "quantity": p.Quantity,
+		"sku": p.SKU, "tier": p.Tier, "rarity": p.Rarity, "quantity": p.Quantity,
 		"effect": map[string]any{"item_id": p.EffectItemID, "revision": p.EffectRevision}, "at": p.SentAt})
 	return Channel(p.BroadcastID), frame, err
+}
+
+// LegendaryFrame is the platform-wide announcement of a LEGENDARY gift (ok
+// false for any other rarity): every live shows who sent which gift, and a
+// click opens the receiving broadcast. Names of people are resolved by the
+// viewer (ids only here); the gift name travels in both languages.
+func LegendaryFrame(payload []byte) (frame []byte, ok bool, err error) {
+	var p struct {
+		GiftSendID  uuid.UUID `json:"gift_send_id"`
+		BroadcastID uuid.UUID `json:"broadcast_id"`
+		SenderID    uuid.UUID `json:"sender_id"`
+		RecipientID uuid.UUID `json:"recipient_id"`
+		SKU         string    `json:"sku"`
+		Rarity      string    `json:"rarity"`
+		NameEN      string    `json:"name_en"`
+		NameVI      string    `json:"name_vi"`
+		Quantity    int       `json:"quantity"`
+		SentAt      time.Time `json:"sent_at"`
+	}
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return nil, false, err
+	}
+	if p.Rarity != "LEGENDARY" || p.GiftSendID == uuid.Nil || p.BroadcastID == uuid.Nil {
+		return nil, false, nil
+	}
+	frame, err = json.Marshal(map[string]any{"type": "legendary", "gift_send_id": p.GiftSendID, "broadcast_id": p.BroadcastID,
+		"sender_id": p.SenderID, "recipient_id": p.RecipientID, "sku": p.SKU, "quantity": p.Quantity,
+		"gift": map[string]string{"en": p.NameEN, "vi": p.NameVI}, "at": p.SentAt})
+	return frame, err == nil, err
 }
 
 // ProcessOnce handles one batch and returns how many rows it touched.
@@ -99,6 +133,10 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 			ch, frame, ferr := GiftFrame(e.payload)
 			if ferr == nil {
 				ferr = r.Publisher.Publish(ctx, ch, frame)
+			}
+			// LEGENDARY: also on every live (at-least-once; lanes drop repeats by gift_send_id).
+			if lf, legendary, lerr := LegendaryFrame(e.payload); ferr == nil && lerr == nil && legendary {
+				ferr = r.Publisher.Publish(ctx, GlobalChannel, lf)
 			}
 			if ferr != nil {
 				log.Printf("relay: publish %s %s: %v", e.eventType, e.id, ferr)

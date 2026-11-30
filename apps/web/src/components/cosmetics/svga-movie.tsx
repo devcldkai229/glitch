@@ -77,7 +77,9 @@ function SvgaCanvas({
 
   useEffect(() => {
     const el = canvas.current;
-    const url = svgaUrl(asset);
+    // A same-origin static file ("/live/….svga": UI artwork) or an uploaded movie.
+    const staticFile = asset.startsWith("/") && asset.endsWith(".svga");
+    const url = staticFile ? asset : svgaUrl(asset);
     if (!el || !url) return;
     let alive = true;
     let player: import("svga").Player | null = null;
@@ -120,7 +122,7 @@ function SvgaCanvas({
         if (reduced) {
           player.setConfig({ startFrame: 0, endFrame: 1, loop: 1 });
           window.setTimeout(() => done.current?.(), 1500);
-        } else {
+        } else if (!staticFile) {
           void playSounds();
         }
         player.start();

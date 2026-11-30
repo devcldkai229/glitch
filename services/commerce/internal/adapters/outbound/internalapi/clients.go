@@ -161,6 +161,7 @@ func (c *Cosmetics) GiftEffects(ctx context.Context) ([]ports.GiftEffect, error)
 				VI string `json:"vi"`
 			} `json:"name"`
 			Origin string  `json:"origin"`
+			Rarity string  `json:"rarity"`
 			Price  *int64  `json:"price"`
 			Tier   *string `json:"tier"`
 		} `json:"items"`
@@ -171,7 +172,7 @@ func (c *Cosmetics) GiftEffects(ctx context.Context) ([]ports.GiftEffect, error)
 	gs := make([]ports.GiftEffect, len(out.Items))
 	for i, it := range out.Items {
 		gs[i] = ports.GiftEffect{ItemID: it.ItemID, Slug: it.Slug, Revision: it.Revision, NameEN: it.Name.EN, NameVI: it.Name.VI,
-			Origin: it.Origin, Price: it.Price, Tier: it.Tier}
+			Origin: it.Origin, Rarity: it.Rarity, Price: it.Price, Tier: it.Tier}
 	}
 	return gs, nil
 }
