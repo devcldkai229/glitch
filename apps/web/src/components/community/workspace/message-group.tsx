@@ -104,11 +104,11 @@ export function MessageGroup({
       {plate ? (
         <NameplateBanner plate={plate} className="col-span-2 mb-1">
           <MemberProfilePopover member={author} online={online}>
-            <DecoratedAvatar userId={message.authorId} size={40}>
+            <DecoratedAvatar userId={message.authorId} size={28}>
               <UserAvatar
                 name={authorName}
                 dicebearSeed={author?.avatarSeed}
-                size="md"
+                size="sm"
                 status={online === undefined ? undefined : online ? "online" : "offline"}
               />
             </DecoratedAvatar>
@@ -117,8 +117,8 @@ export function MessageGroup({
             <MemberProfilePopover member={author} online={online}>
               <span
                 className={cn(
-                  "cursor-pointer text-lg font-bold text-white underline-offset-2 drop-shadow-sm hover:underline",
-                  announcement && "font-display text-base",
+                  "cursor-pointer text-sm font-semibold text-white underline-offset-2 drop-shadow-sm hover:underline",
+                  announcement && "font-display",
                 )}
               >
                 {authorName}

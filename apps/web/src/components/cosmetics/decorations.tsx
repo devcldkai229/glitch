@@ -227,7 +227,7 @@ export function NameplateBanner({ plate, className, children }: { plate: Equippe
   const [a, b] = plate.render.colors?.length ? plate.render.colors : ["#818cf8", "#22d3ee"];
   return (
     <div
-      className={cn("relative isolate flex w-full max-w-xl items-center gap-3 overflow-hidden rounded-2xl py-2 pr-3 pl-2 ring-1", className)}
+      className={cn("relative isolate flex w-fit max-w-sm min-w-0 items-center gap-2 overflow-hidden rounded-xl py-1 pr-4 pl-1 ring-1", className)}
       style={{
         background: `linear-gradient(100deg, color-mix(in oklab, ${a} 55%, #0b0d10), color-mix(in oklab, ${b ?? a} 42%, #0b0d10))`,
         ["--tw-ring-color" as string]: `color-mix(in oklab, ${a} 45%, transparent)`,

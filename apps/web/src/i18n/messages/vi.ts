@@ -2507,6 +2507,8 @@ export const vi: Messages = {
       revealHint: "Người khác thấy gì trước khi người này vào.",
       reveal_together: "Cùng lúc",
       reveal_effect_first: "Hiệu ứng trước, avatar sau",
+      revealGap: "Độ trễ",
+      revealAuto: "Tự động",
       reveal_avatar_first: "Avatar trước, hiệu ứng sau",
       premium: "Hiệu ứng xuất hiện cao cấp",
       premiumHint: "Rung màn hình và màn xuất hiện toàn màn hình chỉ dành cho hiệu ứng xuất hiện Huyền thoại. Người xem có thể tắt rung; chế độ giảm chuyển động không bao giờ rung.",

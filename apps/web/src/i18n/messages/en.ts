@@ -2509,6 +2509,8 @@ export const en = {
       revealHint: "What viewers see first when this person arrives.",
       reveal_together: "Together",
       reveal_effect_first: "Effect, then avatar",
+      revealGap: "Gap",
+      revealAuto: "Auto",
       reveal_avatar_first: "Avatar, then effect",
       premium: "Premium entrance",
       premiumHint: "Screen shake and the full-screen intro are for legendary entrance effects. Viewers can turn shaking off; reduced motion never shakes.",

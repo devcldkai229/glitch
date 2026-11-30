@@ -84,6 +84,9 @@ type RenderSpec struct {
 	// avatar and name arrive; "avatar_first" shows them, then the effect
 	// plays; "" / "together" starts both at once.
 	Reveal string `json:"reveal,omitempty"`
+	// RevealMs is the designer's gap between the first and the second part
+	// of an ordered entrance (0 = automatic, from the effect's length).
+	RevealMs int `json:"reveal_ms,omitempty"`
 	// Box sizes an SVGA gift on the player: [width, height] as fractions of
 	// the player (each 0.05..1.5), stretched freely; offset places its centre.
 	Box *[2]float64 `json:"box,omitempty"`
@@ -96,6 +99,9 @@ const (
 	MinBox = 0.05
 	MaxBox = 1.5
 )
+
+// MaxRevealMs bounds the entrance gap so it fits the full-screen intro.
+const MaxRevealMs = 2000
 
 // Reveals an entrance may request.
 var Reveals = map[string]bool{"together": true, "effect_first": true, "avatar_first": true}
@@ -167,6 +173,9 @@ func (s RenderSpec) Validate() error {
 	}
 	if s.Reveal != "" && !Reveals[s.Reveal] {
 		return fmt.Errorf("%w: reveal %q", ErrInvalidSpec, s.Reveal)
+	}
+	if s.RevealMs < 0 || s.RevealMs > MaxRevealMs {
+		return fmt.Errorf("%w: reveal_ms must be 0..%d", ErrInvalidSpec, MaxRevealMs)
 	}
 	if s.Shake != "" && !Shakes[s.Shake] {
 		return fmt.Errorf("%w: shake %q", ErrInvalidSpec, s.Shake)

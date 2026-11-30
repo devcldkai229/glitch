@@ -138,14 +138,14 @@ function Entrance({
   const [personOn, setPersonOn] = useState(t.render.reveal !== "effect_first");
   const effectMs = sheet ? totalMs(sheet) : 1000;
   useEffect(() => {
-    const d = revealDelays(t.render.reveal, effectMs);
+    const d = revealDelays(t.render.reveal, effectMs, t.render.reveal_ms);
     const a = window.setTimeout(() => setFxOn(true), d.effect);
     const b = window.setTimeout(() => setPersonOn(true), d.avatar);
     return () => {
       window.clearTimeout(a);
       window.clearTimeout(b);
     };
-  }, [t.render.reveal, effectMs]);
+  }, [t.render.reveal, t.render.reveal_ms, effectMs]);
   useEffect(() => {
     const id = window.setTimeout(() => setGone(true), 4200);
     return () => window.clearTimeout(id);

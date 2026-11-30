@@ -28,6 +28,7 @@ import type { Me } from "@/components/cosmetics/item-preview";
 import { SceneLayers } from "@/components/cosmetics/scene";
 import { useBilingual } from "@/components/cosmetics/shop-view";
 import { Sprite, useSheet } from "@/components/cosmetics/sprite";
+import { RevealControl } from "@/components/designer/reveal-control";
 import { errorMessage } from "@/components/designer/effects-tab";
 import { AssetTile, Field, Select, StatusPill, prettyKey, useBundledAssets } from "@/components/designer/shared";
 import { buttonVariants } from "@/components/ui/button";
@@ -1021,6 +1022,7 @@ export function PackComposer({ ws, me }: { ws: Workspace; me: Me }) {
           <p className="text-xs text-glitch-muted">{t("designer.composer.sceneOnly")}</p>
         )}
         <ColorRow count={2} colors={r.colors} fallback={colors} label={t("designer.effect.colors")} onChange={(c) => patchMain(s, {}, { colors: c })} />
+        {s === "community.entrance" ? <RevealControl render={r} onChange={(p) => patchMain(s, {}, p)} /> : null}
         {s === "community.entrance" ? (
           <fieldset className="space-y-2 rounded-xl bg-glitch-bg/40 p-3 ring-1 ring-amber-400/30">
             <legend className="px-1 text-xs font-semibold text-amber-200">{t("designer.effect.premium")}</legend>

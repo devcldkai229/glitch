@@ -124,6 +124,15 @@ func TestParseSVGA(t *testing.T) {
 	if err := (domain.RenderSpec{Asset: "pvfx/ui/star-burst-pickup", Reveal: "effect_first"}).Validate(); err != nil {
 		t.Errorf("reveal effect_first: %v", err)
 	}
+	// The designer's gap between the two parts stays within the intro.
+	for _, ms := range []int{-1, domain.MaxRevealMs + 1} {
+		if err := (domain.RenderSpec{Asset: "pvfx/ui/star-burst-pickup", Reveal: "effect_first", RevealMs: ms}).Validate(); err == nil {
+			t.Errorf("reveal_ms %d must be refused", ms)
+		}
+	}
+	if err := (domain.RenderSpec{Asset: "pvfx/ui/star-burst-pickup", Reveal: "avatar_first", RevealMs: 1200}).Validate(); err != nil {
+		t.Errorf("reveal_ms 1200: %v", err)
+	}
 }
 
 // svgaFixtureAudio: one PNG frame plus an MP3 entry and an audio list item.

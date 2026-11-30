@@ -69,7 +69,7 @@ export function Cinematic({
   const reduced = useReducedMotion();
   const sheet = useSheet(render.asset);
   const [a, b] = render.colors?.length ? render.colors : ["#818cf8", "#22d3ee"];
-  const order = revealDelays(render.reveal, sheet ? totalMs(sheet) : 1000);
+  const order = revealDelays(render.reveal, sheet ? totalMs(sheet) : 1000, render.reveal_ms);
   const [fxOn, setFxOn] = useState(order.effect === 0);
   useEffect(() => {
     if (order.effect === 0) return;

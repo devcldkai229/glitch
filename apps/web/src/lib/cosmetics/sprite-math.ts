@@ -75,10 +75,13 @@ export function pixelScale(sheet: Pick<Sheet, "w" | "h">, targetPx: number): num
  * name arrive. "effect_first" lets most of the effect play before the person
  * appears; "avatar_first" lands the person, then the effect.
  */
-export function revealDelays(reveal: string | undefined, effectMs: number): { effect: number; avatar: number } {
-  const lead = Math.min(1500, Math.max(500, Math.round(effectMs * 0.6)));
+export const MAX_REVEAL_MS = 2000;
+
+export function revealDelays(reveal: string | undefined, effectMs: number, gapMs?: number): { effect: number; avatar: number } {
+  const set = gapMs && gapMs > 0 ? Math.min(MAX_REVEAL_MS, Math.round(gapMs)) : 0;
+  const lead = set || Math.min(1500, Math.max(500, Math.round(effectMs * 0.6)));
   if (reveal === "effect_first") return { effect: 0, avatar: lead };
-  if (reveal === "avatar_first") return { effect: 700, avatar: 0 };
+  if (reveal === "avatar_first") return { effect: set || 700, avatar: 0 };
   return { effect: 0, avatar: 0 };
 }
 
