@@ -76,6 +76,29 @@ func TestBroadcastStage(t *testing.T) {
 		t.Fatalf("reconcile revoked stage seats: %d left", n)
 	}
 
+	// Low-latency viewers: a subscribe-only token for the open stage room; the
+	// RTC edge admits it for that room only; the reconciler ignores it.
+	viewer := uuid.Must(uuid.NewV7())
+	wr, err := svc.WatchStage(ctx, broadcast, viewer)
+	if err != nil || wr.Room != room || wr.Token == "" {
+		t.Fatalf("watch: %+v %v", wr, err)
+	}
+	if !svc.Admit(ctx, wr.Token) {
+		t.Fatal("the edge admits a viewer token for the open stage room")
+	}
+	if svc.Admit(ctx, "other-room|"+wr.Token[len(room)+1:]) {
+		t.Fatal("a viewer token is only good for its stage room")
+	}
+	if err := svc.HandleWebhook(ctx, voice.WebhookEvent{Event: "participant_joined", Room: room, Identity: wr.Token[len(room)+1:], SID: "PA_v"}); err != nil {
+		t.Fatalf("viewer webhook ignored: %v", err)
+	}
+	if _, n, _ := svc.StageRoom(ctx, broadcast); n != 8 {
+		t.Fatalf("a viewer never takes a seat: %d", n)
+	}
+	if _, err := svc.WatchStage(ctx, uuid.Must(uuid.NewV7()), viewer); !errors.Is(err, voice.ErrNotFound) {
+		t.Fatalf("no stage, no viewer token: %v", err)
+	}
+
 	// A user in a voice channel who goes on stage leaves the voice room (one lease).
 	host := us["u19"]
 	if _, err := svc.Join(ctx, "iss", "u19", ch, uuid.Must(uuid.NewV7()), "x"); err != nil {
@@ -91,6 +114,9 @@ func TestBroadcastStage(t *testing.T) {
 
 	if err := svc.CloseStage(ctx, broadcast); err != nil {
 		t.Fatal(err)
+	}
+	if svc.Admit(ctx, wr.Token) {
+		t.Fatal("a closed stage admits no viewer")
 	}
 	if _, n, _ := svc.StageRoom(ctx, broadcast); n != 0 {
 		t.Fatalf("closed stage still has %d seats", n)

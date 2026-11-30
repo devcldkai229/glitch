@@ -2,8 +2,11 @@ package voice
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"log"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -47,7 +50,7 @@ func (s *Service) JoinStage(ctx context.Context, userID, broadcastID, idem uuid.
 		s.Publisher.Publish(ctx, event(old))
 	}
 	if res.NewSession {
-		if err := s.Rooms.EnsureRoom(ctx, res.Session.RoomName, voice.MaxStageSize); err != nil {
+		if err := s.Rooms.EnsureRoom(ctx, res.Session.RoomName, voice.StageRoomSize); err != nil {
 			_, _ = s.Store.EndByIdentity(ctx, res.Session.RoomName, res.Participant.Identity, voice.StateExpired, "SFU_UNAVAILABLE", s.now())
 			return StageResult{}, ErrUnavailable
 		}
@@ -95,4 +98,42 @@ func (s *Service) CloseStage(ctx context.Context, broadcastID uuid.UUID) error {
 		}
 	}
 	return nil
+}
+
+// ViewerTTL bounds a viewer join token (LiveKit refreshes it while connected).
+const ViewerTTL = 2 * time.Minute
+
+// WatchResult is a low-latency viewer admission.
+type WatchResult struct {
+	URL, Token, Room string
+}
+
+// WatchStage admits a viewer to a broadcast's open stage room over WebRTC
+// (subscribe only, hidden). Broadcast Control already decided the user may
+// watch and that the low-latency path has room; ErrNotFound when no stage is
+// open (the broadcast is not live): the viewer stays on LL-HLS.
+func (s *Service) WatchStage(ctx context.Context, broadcastID, userID uuid.UUID) (WatchResult, error) {
+	if broadcastID == uuid.Nil || userID == uuid.Nil {
+		return WatchResult{}, ErrInvalidInput
+	}
+	room, _, err := s.StageRoom(ctx, broadcastID)
+	if err != nil {
+		return WatchResult{}, err
+	}
+	if room == "" {
+		return WatchResult{}, ErrNotFound
+	}
+	nonce := make([]byte, 6)
+	_, _ = rand.Read(nonce)
+	token, err := s.Tokens.Viewer(room, voice.ViewerIdentity(broadcastID, userID, hex.EncodeToString(nonce)), ViewerTTL)
+	if err != nil {
+		return WatchResult{}, err
+	}
+	return WatchResult{URL: s.PublicURL, Token: token, Room: room}, nil
+}
+
+// IsViewer reports a low-latency Live viewer identity (never a session row).
+func IsViewer(identity string) bool {
+	_, _, err := voice.ParseViewerIdentity(identity)
+	return err == nil
 }

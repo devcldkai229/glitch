@@ -59,6 +59,7 @@ func NewMux(d Deps) http.Handler {
 	// Live stage (GL-ADR-040): Broadcast Control seats the host / cohosts and closes the stage.
 	mux.Handle("POST /internal/v1/stage/{id}/join", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageJoin(d))))
 	mux.Handle("GET /internal/v1/stage/{id}", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageRoom(d))))
+	mux.Handle("POST /internal/v1/stage/{id}/watch", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageWatch(d))))
 	mux.Handle("POST /internal/v1/stage/{id}/close", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageClose(d))))
 	return mux
 }
@@ -535,5 +536,31 @@ func stageClose(d Deps) http.HandlerFunc {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// POST /internal/v1/stage/{id}/watch {user_id} → {url, token, room}: a hidden,
+// subscribe-only WebRTC viewer token for the open stage (404: not live).
+func stageWatch(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "id must be a UUID")
+			return
+		}
+		var body struct {
+			UserID uuid.UUID `json:"user_id"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+			return
+		}
+		res, err := d.Voice.WatchStage(r.Context(), id, body.UserID)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{"url": res.URL, "token": res.Token, "room": res.Room})
 	}
 }

@@ -178,6 +178,15 @@ func (c *Client) Stage(room, identity, name string, ttl time.Duration) (string, 
 		SetVideoGrant(grant).SetValidFor(ttl).ToJWT()
 }
 
+// Viewer mints a low-latency Live viewer token: hidden (not in the room's
+// participant list, never seen by the stage), subscribe only.
+func (c *Client) Viewer(room, identity string, ttl time.Duration) (string, error) {
+	f, t := false, true
+	grant := &auth.VideoGrant{RoomJoin: true, Room: room, CanSubscribe: &t, CanPublish: &f, CanPublishData: &f,
+		CanUpdateOwnMetadata: &f, Hidden: true}
+	return auth.NewAccessToken(c.key, c.secret).SetIdentity(identity).SetVideoGrant(grant).SetValidFor(ttl).ToJWT()
+}
+
 // Verify checks a participant token (signature with our secret, expiry) and
 // returns its identity and room.
 func (c *Client) Verify(token string) (string, string, error) {

@@ -98,6 +98,9 @@ type Stage interface {
 	// Room returns the open stage room and how many are seated.
 	Room(ctx context.Context, broadcast uuid.UUID) (string, int, error)
 	Close(ctx context.Context, broadcast uuid.UUID) error
+	// Watch mints a hidden, subscribe-only WebRTC viewer token for the open
+	// stage room (ErrNotFound: no open stage).
+	Watch(ctx context.Context, broadcast, user uuid.UUID) (url, token string, err error)
 }
 
 // EgressStatus of a composite.

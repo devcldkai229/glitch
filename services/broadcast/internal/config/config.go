@@ -48,6 +48,8 @@ type Config struct {
 	EdgeURL      string // http://127.0.0.1 (Traefik; the ready probe goes through it)
 	RedisLiveURL string // redis://127.0.0.1:6380/0 (live lane bus)
 	LiveWSURL    string // ws://127.0.0.1:8095/live/ws (what viewers dial)
+	// WebRTCMaxViewers: low-latency viewer cap (LIVE_WEBRTC_MAX_VIEWERS, default 100, 0 = off).
+	WebRTCMaxViewers int
 }
 
 func env(k string) string { return strings.TrimSpace(os.Getenv(k)) }
@@ -76,6 +78,14 @@ func Load() (Config, error) {
 		c.EdgeURL = "http://127.0.0.1"
 	}
 	c.LiveWSURL = env("LIVE_WS_URL")
+	c.WebRTCMaxViewers = 100
+	if raw := env("LIVE_WEBRTC_MAX_VIEWERS"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 || n > 100 {
+			return Config{}, fmt.Errorf("config: LIVE_WEBRTC_MAX_VIEWERS must be 0..100 (the stage room holds 100 viewers)")
+		}
+		c.WebRTCMaxViewers = n
+	}
 	if c.LiveWSURL == "" {
 		c.LiveWSURL = "ws://127.0.0.1:8095/live/ws"
 	}

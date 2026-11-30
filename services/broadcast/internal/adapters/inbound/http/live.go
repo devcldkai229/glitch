@@ -165,7 +165,11 @@ func RegisterLive(svc *app.Service) func(mux *http.ServeMux, authMW, internalMW 
 				return
 			}
 			w.Header().Set("Cache-Control", "no-store")
-			writeJSON(w, http.StatusOK, map[string]any{"url": pb.URL, "grant": pb.Grant, "expires_at": pb.ExpiresAt.Format(time.RFC3339)})
+			body := map[string]any{"url": pb.URL, "grant": pb.Grant, "expires_at": pb.ExpiresAt.Format(time.RFC3339)}
+			if pb.WebRTC != nil {
+				body["webrtc"] = map[string]string{"url": pb.WebRTC.URL, "token": pb.WebRTC.Token}
+			}
+			writeJSON(w, http.StatusOK, body)
 		})
 		h("POST /v1/broadcasts/{id}/ticket", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
 			bid, ok := id(w, r, "id")

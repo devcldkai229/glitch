@@ -33,17 +33,18 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 		log.Fatalf("broadcast: REDIS_LIVE_URL: %v", err)
 	}
 	svc := &app.Service{
-		Store:       &postgres.Store{Pool: pool},
-		Users:       internalapi.NewIdentity(cfg.IdentityBaseURL, cfg.IdentityInternalKey),
-		Communities: internalapi.NewCommunity(cfg.CommunityBaseURL, cfg.CommunityInternalKey),
-		Stage:       internalapi.NewMedia(cfg.MediaBaseURL, cfg.MediaInternalKey),
-		Egress:      egress,
-		Origin:      origin.New(cfg.EdgeURL, ""),
-		Bus:         &livebus.Bus{Client: redis.NewClient(opt)},
-		GrantSecret: []byte(cfg.GrantSecret),
-		RTMPBase:    cfg.RTMPBase,
-		HLSBase:     cfg.HLSBase,
-		LiveWSURL:   cfg.LiveWSURL,
+		Store:            &postgres.Store{Pool: pool},
+		Users:            internalapi.NewIdentity(cfg.IdentityBaseURL, cfg.IdentityInternalKey),
+		Communities:      internalapi.NewCommunity(cfg.CommunityBaseURL, cfg.CommunityInternalKey),
+		Stage:            internalapi.NewMedia(cfg.MediaBaseURL, cfg.MediaInternalKey),
+		Egress:           egress,
+		Origin:           origin.New(cfg.EdgeURL, ""),
+		Bus:              &livebus.Bus{Client: redis.NewClient(opt)},
+		GrantSecret:      []byte(cfg.GrantSecret),
+		RTMPBase:         cfg.RTMPBase,
+		HLSBase:          cfg.HLSBase,
+		LiveWSURL:        cfg.LiveWSURL,
+		WebRTCMaxViewers: cfg.WebRTCMaxViewers,
 	}
 	go svc.RunWatcher(ctx, 2*time.Second)
 	return httpapi.RegisterLive(svc)

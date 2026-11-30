@@ -44,7 +44,7 @@ Draft, failed and cancelled broadcasts are visible only to the host. Invisible �
 | POST | `/v1/broadcasts/{id}/stage` | `{display_name}` → `{token, url, identity}` (LiveKit, publish grants). Host and accepted cohosts only; others 404 |
 | POST | `/v1/broadcasts/{id}/start` | `If-Match` required (428 without); 409 `stage_empty` / `conflict` / `host_busy` |
 | POST | `/v1/broadcasts/{id}/end` | host; idempotent |
-| POST | `/v1/broadcasts/{id}/playback` | → `{url, grant, expires_at}`; grant is a short-lived HS256 JWT (`typ=play`, broadcast + viewer + exp) appended as `?grant=` |
+| POST | `/v1/broadcasts/{id}/playback` | → `{url, grant, expires_at, webrtc?{url, token}}`; grant is a short-lived HS256 JWT (`typ=play`, broadcast + viewer + exp) appended as `?grant=`. `webrtc` (LIVE broadcasts while lane viewers < `LIVE_WEBRTC_MAX_VIEWERS`, default 100) is a hidden, subscribe-only LiveKit token for the stage room — sub-second playback; the client falls back to LL-HLS |
 | POST | `/v1/broadcasts/{id}/ticket` | → `{ticket, expires_at, can_chat, ws_url}` (`typ=ticket`) for the live lane |
 | POST | `/v1/broadcasts/{id}/shares` | `{channel COPY_LINK\|NATIVE}` → `{share_count}`. Invite a friend: counted per (sharer, channel) with a repeat counter (`broadcast_shares`, migration 00003); only a watchable broadcast the caller may watch (else 404 / 409) |
 | POST | `/v1/broadcasts/{id}/cohosts` | `{user_id}` host invites (stage cap 8) |
@@ -60,7 +60,7 @@ Errors: `400 invalid_input`, `403 forbidden|inactive`, `404 not_found`, `409 hos
 |---|---|---|---|
 | POST | `/internal/v1/origin/auth` | MediaMTX `authHTTPAddress` | publish: path = stream key of a STARTING/LIVE broadcast and password = publish secret of the current generation (SHA-256 at rest). read: `grant` query must verify for that path. Anything else → 401 (fail closed) |
 | GET | `/internal/v1/broadcasts/{id}/gift-policy?sender_id=` | Commerce (internal key) | `{live, gifts_enabled, may_watch, generation, host_user_id}` |
-| POST | Media `/internal/v1/stage/{id}/join` · `GET /internal/v1/stage/{id}` · `POST /internal/v1/stage/{id}/close` | Broadcast → Media | stage seats, room + seat count, close every seat |
+| POST | Media `/internal/v1/stage/{id}/join` · `GET /internal/v1/stage/{id}` · `POST /internal/v1/stage/{id}/watch` · `POST /internal/v1/stage/{id}/close` | Broadcast → Media | stage seats, room + seat count, viewer token (`{user_id}` → `{url, token, room}`, 404 when no stage), close every seat |
 
 ## Live lane WebSocket (`ws_url`, `?ticket=`)
 

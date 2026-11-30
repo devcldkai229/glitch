@@ -45,7 +45,9 @@ export type BroadcastList = LiveRefs & { items: Broadcast[] };
 export type BroadcastDetail = LiveRefs & { broadcast: Broadcast };
 
 export type StageSeat = { token: string; url: string; identity: string };
-export type PlaybackGrant = { url: string; grant: string; expires_at: string };
+export type PlaybackGrant = {
+  /** Low-latency WebRTC seat (subscribe-only in the stage SFU room), when offered. */
+  webrtc?: { url: string; token: string }; url: string; grant: string; expires_at: string };
 export type LiveTicket = { ticket: string; expires_at: string; can_chat: boolean; ws_url: string };
 
 export function audiencesForLive(origin: LiveOrigin): LiveAudience[] {

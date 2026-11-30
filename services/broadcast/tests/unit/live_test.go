@@ -224,6 +224,17 @@ func (s *stage) Room(_ context.Context, b uuid.UUID) (string, int, error) {
 	}
 	return "room-" + b.String(), s.seated[b], nil
 }
+
+// Watch hands a viewer token while the stage is open (WebRTC low-latency path).
+func (s *stage) Watch(_ context.Context, b, _ uuid.UUID) (string, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seated[b] == 0 {
+		return "", "", ports.ErrNotFound
+	}
+	return "ws://rtc.localhost", "viewer-token", nil
+}
+
 func (s *stage) Close(_ context.Context, b uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -406,6 +417,15 @@ func TestStartWatchEnd(t *testing.T) {
 	if err != nil || !strings.HasSuffix(pb.URL, "/index.m3u8") || pb.Grant == "" {
 		t.Fatalf("follower playback: %v", err)
 	}
+	if pb.WebRTC != nil {
+		t.Fatal("the low-latency path is off unless configured")
+	}
+	// Low-latency path on: a WebRTC viewer seat rides along with the HLS grant.
+	w.svc.WebRTCMaxViewers = 100
+	if pb, err = w.svc.Playback(ctx, as("viewer"), id); err != nil || pb.WebRTC == nil || pb.WebRTC.Token == "" || pb.Grant == "" {
+		t.Fatalf("webrtc seat: %+v %v", pb.WebRTC, err)
+	}
+	w.svc.WebRTCMaxViewers = 0
 	w.users.blocked[[2]uuid.UUID{w.host, w.viewer}] = true
 	if _, err := w.svc.LiveTicket(ctx, as("viewer"), id); !errors.Is(err, app.ErrNotFound) {
 		t.Fatalf("blocked viewer: %v", err)

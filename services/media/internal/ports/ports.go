@@ -200,6 +200,8 @@ type Tokens interface {
 	Participant(room, identity, name string, canSpeak bool, ttl time.Duration) (string, error)
 	// Stage mints a Live stage token: microphone, camera and screen share.
 	Stage(room, identity, name string, ttl time.Duration) (string, error)
+	// Viewer mints a hidden, subscribe-only Live viewer token (no publish, no data).
+	Viewer(room, identity string, ttl time.Duration) (string, error)
 	// Verify checks signature and expiry and returns identity + room.
 	Verify(token string) (identity, room string, err error)
 }

@@ -418,6 +418,10 @@ func (s *Service) Admit(ctx context.Context, token string) bool {
 	if err != nil {
 		return false
 	}
+	if broadcastID, _, err := voice.ParseViewerIdentity(identity); err == nil {
+		open, _, err := s.StageRoom(ctx, broadcastID)
+		return err == nil && open != "" && open == room
+	}
 	userID, fence, err := voice.ParseIdentity(identity)
 	if err != nil {
 		return false

@@ -51,3 +51,19 @@ func (m *Media) Close(ctx context.Context, broadcast uuid.UUID) error {
 	_, err := m.c.do(ctx, http.MethodPost, "/internal/v1/stage/"+broadcast.String()+"/close", nil, nil)
 	return err
 }
+
+// Watch asks POST /internal/v1/stage/{id}/watch.
+func (m *Media) Watch(ctx context.Context, broadcast, user uuid.UUID) (string, string, error) {
+	var resp struct {
+		URL   string `json:"url"`
+		Token string `json:"token"`
+	}
+	status, err := m.c.do(ctx, http.MethodPost, "/internal/v1/stage/"+broadcast.String()+"/watch", map[string]any{"user_id": user}, &resp)
+	if err != nil {
+		return "", "", err
+	}
+	if status == http.StatusNotFound || resp.Token == "" {
+		return "", "", ports.ErrNotFound
+	}
+	return resp.URL, resp.Token, nil
+}

@@ -36,6 +36,14 @@ const ContextBroadcastStage = "BROADCAST_STAGE"
 // MaxStageSize caps stage publishers (CHECK chk_media_sessions_stage_limit).
 const MaxStageSize = 8
 
+// MaxStageViewers caps low-latency (WebRTC) viewers inside one stage room.
+// Above it, Broadcast Control hands out LL-HLS only (the SFU is not a CDN).
+const MaxStageViewers = 100
+
+// StageRoomSize is the SFU room cap of a stage: seats, viewers, the Egress
+// recorder and a little headroom for reconnects.
+const StageRoomSize = MaxStageSize + MaxStageViewers + 4
+
 // DefaultUserLimit applies when the channel has no user_limit (Community).
 const DefaultUserLimit = 25
 
@@ -99,4 +107,29 @@ func EffectiveLimit(userLimit *int) int {
 		return DefaultUserLimit
 	}
 	return *userLimit
+}
+
+// ViewerIdentity names a subscribe-only Live viewer in a stage room:
+// "vw:<broadcast>:<user>:<nonce>". It never parses as a user identity
+// ("u:…"), so the voice lease / fence rules never apply to it.
+func ViewerIdentity(broadcastID, userID uuid.UUID, nonce string) string {
+	return "vw:" + broadcastID.String() + ":" + userID.String() + ":" + nonce
+}
+
+// ParseViewerIdentity reverses ViewerIdentity.
+func ParseViewerIdentity(s string) (broadcastID, userID uuid.UUID, err error) {
+	rest, ok := strings.CutPrefix(s, "vw:")
+	if !ok {
+		return uuid.Nil, uuid.Nil, ErrBadIdentity
+	}
+	parts := strings.Split(rest, ":")
+	if len(parts) != 3 || parts[2] == "" {
+		return uuid.Nil, uuid.Nil, ErrBadIdentity
+	}
+	b, err1 := uuid.Parse(parts[0])
+	u, err2 := uuid.Parse(parts[1])
+	if err1 != nil || err2 != nil {
+		return uuid.Nil, uuid.Nil, ErrBadIdentity
+	}
+	return b, u, nil
 }

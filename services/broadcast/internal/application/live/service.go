@@ -53,7 +53,10 @@ type Service struct {
 	HLSBase string
 	// LiveWSURL is the live lane WebSocket (ws://127.0.0.1:8095/live/ws).
 	LiveWSURL string
-	Now       func() time.Time
+	// WebRTCMaxViewers caps low-latency viewers (subscribe-only in the stage
+	// SFU room). 0 turns the WebRTC path off: everyone gets LL-HLS.
+	WebRTCMaxViewers int
+	Now              func() time.Time
 }
 
 func (s *Service) now() time.Time {
@@ -628,7 +631,13 @@ type Playback struct {
 	URL       string
 	Grant     string
 	ExpiresAt time.Time
+	// WebRTC is set when the viewer may take the low-latency path (sub-second,
+	// straight from the stage SFU); the client falls back to URL + Grant.
+	WebRTC *WebRTCSeat
 }
+
+// WebRTCSeat is a subscribe-only stage-room admission.
+type WebRTCSeat struct{ URL, Token string }
 
 // Playback grants HLS reads of the current generation to a viewer who may watch.
 func (s *Service) Playback(ctx context.Context, p Principal, id uuid.UUID) (Playback, error) {
@@ -648,8 +657,29 @@ func (s *Service) Playback(ctx context.Context, p Principal, id uuid.UUID) (Play
 	if err != nil {
 		return Playback{}, err
 	}
-	return Playback{URL: strings.TrimRight(s.HLSBase, "/") + "/live/" + b.StreamKey + "/index.m3u8", Grant: g,
-		ExpiresAt: now.Add(live.GrantTTL)}, nil
+	pb := Playback{URL: strings.TrimRight(s.HLSBase, "/") + "/live/" + b.StreamKey + "/index.m3u8", Grant: g,
+		ExpiresAt: now.Add(live.GrantTTL)}
+	pb.WebRTC = s.lowLatency(ctx, b, me)
+	return pb, nil
+}
+
+// lowLatency hands out a WebRTC viewer seat while the audience is small
+// enough for the SFU (approximate lane count < WebRTCMaxViewers). Any
+// failure only means LL-HLS: playback never depends on this path.
+func (s *Service) lowLatency(ctx context.Context, b live.Broadcast, me uuid.UUID) *WebRTCSeat {
+	if s.WebRTCMaxViewers <= 0 || s.Stage == nil || b.State != live.StateLive {
+		return nil
+	}
+	if s.Bus != nil {
+		if n, err := s.Bus.Viewers(ctx, b.ID); err != nil || n >= s.WebRTCMaxViewers {
+			return nil
+		}
+	}
+	url, token, err := s.Stage.Watch(ctx, b.ID, me)
+	if err != nil {
+		return nil
+	}
+	return &WebRTCSeat{URL: url, Token: token}
 }
 
 // Ticket admits a viewer to the live lane for one broadcast: chat follows

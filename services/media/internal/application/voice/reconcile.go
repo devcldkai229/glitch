@@ -34,6 +34,9 @@ func (s *Service) HandleWebhook(ctx context.Context, ev WebhookEvent) error {
 		}
 	}
 	now := s.now()
+	if IsViewer(ev.Identity) {
+		return nil // low-latency Live viewers hold no session row (admitted at the edge)
+	}
 	switch ev.Event {
 	case "participant_joined":
 		if IsRecorder(ev.Identity) {
