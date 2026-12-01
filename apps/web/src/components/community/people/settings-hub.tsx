@@ -31,7 +31,8 @@ type SettingsLink = {
   anyOf: PermissionBit[];
 };
 
-const LINKS: SettingsLink[] = [
+/** Settings sections and the bits that open them (the hub and SettingsSectionGate). */
+export const SETTINGS_SECTIONS: SettingsLink[] = [
   { href: "general", key: "general", icon: Settings, anyOf: ["MANAGE_COMMUNITY"] },
   { href: "appearance", key: "appearance", icon: ImageIcon, anyOf: ["MANAGE_COMMUNITY"] },
   { href: "rules", key: "rules", icon: ScrollText, anyOf: ["MANAGE_COMMUNITY"] },
@@ -80,7 +81,7 @@ export function SettingsHub({ community }: { community: CommunityWorld }) {
             hint={t("communitySettings.links.members.hint")}
           />
         </li>
-        {LINKS.filter((l) => l.anyOf.some((bit) => can(bit))).map((l) => (
+        {SETTINGS_SECTIONS.filter((l) => l.anyOf.some((bit) => can(bit))).map((l) => (
           <li key={l.href}>
             <HubLink
               href={`${base}/${l.href}`}

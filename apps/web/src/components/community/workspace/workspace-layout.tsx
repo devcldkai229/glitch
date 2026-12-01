@@ -43,6 +43,10 @@ export function WorkspaceLayout({
         <div className="w-full p-6">
           <PageSkeleton />
         </div>
+        {/* The page mounts hidden meanwhile: its own queries start in parallel with
+            the workspace's (no waterfall), and Next can validate the segment for
+            instant navigation instead of reporting it as dropped. */}
+        <div hidden>{children}</div>
       </AppShell>
     );
   }

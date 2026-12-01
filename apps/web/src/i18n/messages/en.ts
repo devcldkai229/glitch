@@ -479,6 +479,9 @@ export const en = {
   communitySettings: {
     title: "Community settings",
     subtitle: "Manage {name}: details, people and safety.",
+    noAccessTitle: "You can't open this section",
+    noAccessBody: "It needs a permission your roles in this community don't have. Ask an admin if you need it.",
+    backToSettings: "Back to settings",
     links: {
       members: {
         label: "Members",
@@ -2074,8 +2077,8 @@ export const en = {
     homeTitle: "Home",
     homeLive_one: "{n} room is live in your communities",
     homeLive_other: "{n} rooms are live in your communities",
-    homeUnread_one: "{n} unread message",
-    homeUnread_other: "{n} unread messages",
+    homeUnread_one: "New messages in {n} community",
+    homeUnread_other: "New messages in {n} communities",
     hubTitle: "A living map of GLITCH.",
     hubSubtitle: "Live rooms, busy topics and new spaces, ranked by what people actually do here.",
     loadFailed: "Couldn't load this page",
@@ -3227,6 +3230,17 @@ export const en = {
       checkAgain: "Check again",
       back: "Back to the live",
     },
+  },
+  pageErrors: {
+    notFoundCode: "404",
+    notFoundTitle: "This page drifted out of range",
+    notFoundBody: "The link may be old, or the page was moved or removed.",
+    goHome: "Go to Home",
+    goDiscover: "Explore communities",
+    errorTitle: "Something broke on this page",
+    errorBody: "The rest of GLITCH still works. Try again, or go back Home.",
+    retry: "Try again",
+    reference: "Reference: {id}",
   },
   nav: {
     live: "Live",

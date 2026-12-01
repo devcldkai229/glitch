@@ -80,7 +80,9 @@ export function HomeView() {
   const joined = useMemo(() => new Set((d?.communities ?? []).map((c) => c.id)), [d?.communities]);
   const people = useMemo(() => new Map<string, PersonItem>((d?.people ?? []).map((p) => [p.userId, p])), [d?.people]);
   const liveCount = d?.live?.length ?? 0;
-  const unreadTotal = (d?.communities ?? []).reduce((n, c) => n + c.unread, 0);
+  // Communities with something new: a count people can act on (a raw total
+  // like "8,517 unread" across busy spaces says nothing).
+  const unreadTotal = (d?.communities ?? []).filter((c) => c.unread > 0).length;
   const noCommunities = d && !d.communities && !d.degraded.includes("communities");
 
   return (

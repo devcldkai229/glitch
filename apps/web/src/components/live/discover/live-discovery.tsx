@@ -12,6 +12,7 @@ import { LiveSidebar } from "@/components/live/discover/live-sidebar";
 import { LiveLeaderboard } from "@/components/live/leaderboard";
 import { UserAvatar } from "@/components/common/user-avatar";
 import { buttonVariants } from "@/components/ui/button";
+import { ChipRow } from "@/components/common/chip-row";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useLiveDiscover } from "@/hooks/live/use-live";
 import { useT } from "@/i18n/provider";
@@ -210,7 +211,7 @@ export function LiveDiscovery({ embedded = false }: { embedded?: boolean }) {
           ) : null}
           {/* Categories on the GLITCH taxonomy. */}
           <div className="space-y-3">
-            <div role="tablist" aria-label={t("live.discover.categories")} className="shelf-scroll -mx-1 flex gap-2 overflow-x-auto px-1" data-testid="live-categories">
+            <ChipRow role="tablist" aria-label={t("live.discover.categories")} className="px-1" data-testid="live-categories">
               {LIVE_CATEGORIES.map((c) => (
                 <button
                   key={c.id}
@@ -228,9 +229,9 @@ export function LiveDiscovery({ embedded = false }: { embedded?: boolean }) {
                   {t(`live.discover.cats.${c.id}`)}
                 </button>
               ))}
-            </div>
+            </ChipRow>
             {cat === "gaming" ? (
-              <div className="shelf-scroll -mx-1 flex gap-2 overflow-x-auto px-1" role="group" aria-label={t("live.discover.games")}>
+              <ChipRow className="px-1" role="group" aria-label={t("live.discover.games")}>
                 {[null, ...GAMING_TOPICS].map((g) => (
                   <button
                     key={g ?? "all"}
@@ -242,7 +243,7 @@ export function LiveDiscovery({ embedded = false }: { embedded?: boolean }) {
                     {g ? t(`topics.labels.${g}`) : t("live.discover.allGames")}
                   </button>
                 ))}
-              </div>
+              </ChipRow>
             ) : null}
           </div>
           {body}

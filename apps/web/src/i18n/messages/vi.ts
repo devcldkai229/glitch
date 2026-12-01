@@ -477,6 +477,9 @@ export const vi: Messages = {
   communitySettings: {
     title: "Cài đặt cộng đồng",
     subtitle: "Quản lý {name}: thông tin, thành viên và an toàn.",
+    noAccessTitle: "Bạn không mở được mục này",
+    noAccessBody: "Mục này cần một quyền mà vai trò của bạn trong cộng đồng chưa có. Hãy hỏi quản trị viên nếu bạn cần.",
+    backToSettings: "Về trang cài đặt",
     links: {
       members: {
         label: "Thành viên",
@@ -2072,8 +2075,8 @@ export const vi: Messages = {
     homeTitle: "Trang chủ",
     homeLive_one: "{n} phòng đang hoạt động trong các cộng đồng của bạn",
     homeLive_other: "{n} phòng đang hoạt động trong các cộng đồng của bạn",
-    homeUnread_one: "{n} tin nhắn chưa đọc",
-    homeUnread_other: "{n} tin nhắn chưa đọc",
+    homeUnread_one: "Có tin mới ở {n} cộng đồng",
+    homeUnread_other: "Có tin mới ở {n} cộng đồng",
     hubTitle: "Bản đồ sống của GLITCH.",
     hubSubtitle: "Phòng đang trò chuyện, chủ đề sôi nổi và không gian mới, xếp theo những gì mọi người thật sự đang làm.",
     loadFailed: "Không tải được trang này",
@@ -3225,6 +3228,17 @@ export const vi: Messages = {
       checkAgain: "Kiểm tra lại",
       back: "Quay lại phiên live",
     },
+  },
+  pageErrors: {
+    notFoundCode: "404",
+    notFoundTitle: "Trang này đã trôi khỏi vùng phủ sóng",
+    notFoundBody: "Đường dẫn có thể đã cũ, hoặc trang đã được chuyển hay gỡ bỏ.",
+    goHome: "Về trang chủ",
+    goDiscover: "Khám phá cộng đồng",
+    errorTitle: "Trang này vừa gặp sự cố",
+    errorBody: "Các phần khác của GLITCH vẫn hoạt động. Hãy thử lại, hoặc quay về trang chủ.",
+    retry: "Thử lại",
+    reference: "Mã tham chiếu: {id}",
   },
   nav: {
     live: "Live",

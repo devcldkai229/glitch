@@ -5,7 +5,7 @@
 | Method | Path | Auth |
 |---|---|---|
 | `POST` | `/me/deletion-requests` | Cognito access JWT + `Idempotency-Key` UUID. `409 owns_communities` (with the list) while the user owns an ACTIVE community; `503` if Community (#61) cannot answer (fail closed) |
-| `GET` | `/me/deletion-request` | Cognito access JWT: the open request (banner "deleted on …") or `404` |
+| `GET` | `/me/deletion-request` | Cognito access JWT: the open request (banner "deleted on …") or `200 null` when there is none |
 | `DELETE` | `/me/deletion-request` | Cognito access JWT: cancel during the grace period → `CANCELLED`, profile back to `ACTIVE`; `409 deletion_in_progress` once erasure started |
 | `POST` | `/internal/users/resolve-batch` | `X-Glitch-Internal-Key` |
 | `GET` | `/internal/users/{id}/status` | `X-Glitch-Internal-Key` |

@@ -24,6 +24,9 @@ type Handler struct {
 	Repo  ports.CommunityRepository
 }
 
+// ErrNonePending: the caller owns the community and no transfer is pending.
+var ErrNonePending = errors.New("getpendingownershiptransfer: none pending")
+
 // Handle allows current owner or designated recipient.
 func (h *Handler) Handle(ctx context.Context, in Input) (ports.OwnershipTransferRow, error) {
 	if in.CommunityID == uuid.Nil {
@@ -48,6 +51,11 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.OwnershipTransfer
 	tr, err := h.Repo.GetPendingOwnershipTransfer(ctx, in.CommunityID)
 	if err != nil {
 		if errors.Is(err, postgres.ErrNotFound) {
+			// The owner learns "none pending"; anyone else gets the same 404 as
+			// before, so it never reveals whether a transfer is pending.
+			if header.OwnerUserID == userID {
+				return ports.OwnershipTransferRow{}, ErrNonePending
+			}
 			return ports.OwnershipTransferRow{}, apperrors.ErrNotFound
 		}
 		return ports.OwnershipTransferRow{}, err

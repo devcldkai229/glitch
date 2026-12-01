@@ -113,6 +113,11 @@ func handleGetDeletionRequest(h *getdeletion.Handler) http.HandlerFunc {
 			return
 		}
 		out, err := h.Handle(r.Context(), getdeletion.Input{Issuer: p.Issuer, Subject: p.Subject})
+		if errors.Is(err, getdeletion.ErrNotFound) {
+			// No open request is a normal state, not a missing resource: 200 null.
+			writeJSON(w, http.StatusOK, nil)
+			return
+		}
 		if err != nil {
 			writeAppError(w, err)
 			return

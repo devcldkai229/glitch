@@ -20,6 +20,9 @@ const nextConfig: NextConfig = {
     ];
   },
   partialPrefetching: true,
+  // Every `quality` a next/image uses must be listed (Next 16 default is [75]):
+  // 50 blurred backdrops, 70 topic cards, 75 default, 80 hero art.
+  images: { qualities: [50, 70, 75, 80] },
   turbopack: {
     rules: {
       "*.css": {

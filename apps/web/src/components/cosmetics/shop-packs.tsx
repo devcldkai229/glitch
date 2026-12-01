@@ -86,10 +86,10 @@ export function PackCard({ pack, me, label, onOpen }: { pack: Pack; me: Me; labe
           <ProfileMock look={look} me={me} play={hover} />
         </span>
         <span className="absolute inset-x-0 bottom-0 z-20 bg-linear-to-t from-black/85 via-black/55 to-transparent px-4 pt-10 pb-3.5">
-          <span className="block truncate font-semibold text-white">
-            <span className="text-white/70">{t("cosmetics.shop.packSize", { n: pack.items.length })}</span> {label(pack.set.name)}
-          </span>
-          <span className="mt-0.5 block text-sm font-semibold">
+          <span className="block truncate font-semibold text-white">{label(pack.set.name)}</span>
+          <span className="mt-0.5 flex items-center gap-2 text-sm font-semibold">
+            <span className="font-normal text-white/70">{t("cosmetics.shop.packSize", { n: pack.items.length })}</span>
+            <span className="text-white/40" aria-hidden>·</span>
             {priced ? (
               <span className="text-white">{fmt.money(pack.set.price!.amount_minor, pack.set.price!.currency)}</span>
             ) : (
