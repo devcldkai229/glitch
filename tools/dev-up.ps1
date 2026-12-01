@@ -26,6 +26,9 @@
 param(
   # Also start Elasticsearch (profile `ai`) for Search & Ask.
   [switch]$WithAi,
+  # Also start Jaeger, Prometheus and Grafana (profile `obs`, GL-ADR-049) and
+  # send traces to it (OTEL_EXPORTER_OTLP_ENDPOINT for every service).
+  [switch]$WithObs,
   # Skip the `live` profile (MediaMTX, LiveKit Egress, HLS edge).
   [switch]$NoLive,
   # Assume the containers are already up.
@@ -90,6 +93,7 @@ if (-not $SkipDocker) {
   $profiles = @()
   if (-not $NoLive) { $profiles += @("--profile", "live") }
   if ($WithAi) { $profiles += @("--profile", "ai") }
+  if ($WithObs) { $profiles += @("--profile", "obs") }
   Write-Step "Starting Docker infra ($(if ($profiles) { ($profiles | Where-Object { $_ -ne '--profile' }) -join ', ' } else { 'core' }))"
   Push-Location $compose
   try {
@@ -185,6 +189,10 @@ if (-not $SkipRestore -and (Get-Command uv -ErrorAction SilentlyContinue) -and (
 }
 
 # ---- 5. services
+if ($WithObs) {
+  # Inherited by every service run-all starts (their env files do not set it).
+  $env:OTEL_EXPORTER_OTLP_ENDPOINT = "http://127.0.0.1:4318"
+}
 Write-Step "Building and starting services"
 $runArgs = @()
 if ($Visible) { $runArgs += "-Visible" }
@@ -271,6 +279,9 @@ Write-Host ""
 $secs = [int]$clock.Elapsed.TotalSeconds
 if ($pending.Count -eq 0 -and ($NoWeb -or $webUp)) {
   Write-Host "GLITCH is up in $secs s. Open http://localhost:$WebPort  |  logs: pnpm services:logs  |  stop: pnpm dev:down" -ForegroundColor Green
+  if ($WithObs) {
+    Write-Host "Observability: Grafana http://localhost:3001  |  Jaeger http://localhost:16686  |  Prometheus http://localhost:9090" -ForegroundColor Green
+  }
 } else {
   Write-Host "GLITCH started in $secs s with problems (see above). Logs: tools/run-logs/" -ForegroundColor Yellow
   exit 2

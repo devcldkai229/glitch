@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/devcldkai229/glitch/services/broadcast/internal/platform/obs"
 	"github.com/devcldkai229/glitch/services/broadcast/internal/relay"
 )
 
@@ -26,6 +27,13 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	flush := obs.Setup(ctx, "broadcast", "outbox-relay")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flush(c)
+	}()
+	obs.ServeMetrics(ctx, "127.0.0.1:9293")
 
 	pcfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {

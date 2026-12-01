@@ -368,6 +368,68 @@ services:
     networks:
       - glitch
 
+  # --- Observability (profile: obs, GL-ADR-049) — docker compose --profile obs up -d
+  # Traces: services export OTLP when OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+  # (pnpm dev:up -- -WithObs sets it). Metrics: Prometheus scrapes each
+  # service's loopback /metrics through host.docker.internal. All three are
+  # memory-capped and keep little data: local diagnosis, not long-term storage.
+  jaeger:
+    profiles: ["obs"]
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: glitch-jaeger
+    restart: unless-stopped
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+      MEMORY_MAX_TRACES: "20000"
+    ports:
+      - "127.0.0.1:16686:16686" # UI
+      - "127.0.0.1:4318:4318"   # OTLP/HTTP
+    mem_limit: 512m
+    networks:
+      - glitch
+
+  prometheus:
+    profiles: ["obs"]
+    image: prom/prometheus:v2.55.1
+    container_name: glitch-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+      - --web.enable-lifecycle
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/rules:/etc/prometheus/rules:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    mem_limit: 512m
+    networks:
+      - glitch
+
+  grafana:
+    profiles: ["obs"]
+    image: grafana/grafana:11.3.1
+    container_name: glitch-grafana
+    restart: unless-stopped
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "false"
+      GF_USERS_DEFAULT_THEME: dark
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      - prometheus
+      - jaeger
+    mem_limit: 256m
+    networks:
+      - glitch
+
   # --- Optional API containers (profile: apps) — prefer host `pnpm services:run` instead ---
 
   gateway-auth:

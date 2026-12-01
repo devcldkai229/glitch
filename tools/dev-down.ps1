@@ -52,7 +52,7 @@ if ($Docker) {
   Write-Host "[stop] Docker containers (volumes kept)" -ForegroundColor Yellow
   Push-Location (Join-Path $repo "deploy\docker")
   try {
-    & docker compose --profile live --profile ai stop
+    & docker compose --profile live --profile ai --profile obs stop
   } finally {
     Pop-Location
   }

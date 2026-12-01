@@ -16,6 +16,7 @@ import (
 	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/redisboard"
 	app "github.com/devcldkai229/glitch/services/commerce/internal/application/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/config"
+	"github.com/devcldkai229/glitch/services/commerce/internal/platform/obs"
 	"github.com/devcldkai229/glitch/services/commerce/internal/relay"
 )
 
@@ -35,6 +36,13 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	flush := obs.Setup(ctx, "commerce", "outbox-relay")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flush(c)
+	}()
+	obs.ServeMetrics(ctx, "127.0.0.1:9294")
 
 	pcfg, err := pgxpool.ParseConfig(cfg.DatabaseURL)
 	if err != nil {
@@ -77,14 +85,18 @@ func main() {
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		if n, err := eng.CloseDue(cctx); err != nil {
+			relay.WindowsClosed.WithLabelValues("error").Inc()
 			log.Printf("leaderboards: close: %v", err)
 		} else if n > 0 {
+			relay.WindowsClosed.WithLabelValues("closed").Add(float64(n))
 			log.Printf("leaderboards: closed %d windows", n)
 		}
 	}
 	closeWindows()
 	closer := time.NewTicker(time.Minute)
 	defer closer.Stop()
+	observe := time.NewTicker(15 * time.Second)
+	defer observe.Stop()
 	// Gift overlays should feel instant: poll the (partial-indexed) due rows often.
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
@@ -99,10 +111,17 @@ func main() {
 			return
 		case <-tick.C:
 			r.Drain(ctx)
+		case <-observe.C:
+			if err := r.Observe(ctx); err != nil {
+				log.Printf("relay: observe: %v", err)
+			}
 		case <-closer.C:
 			closeWindows()
 		case <-reconcile.C:
 			rep, err := store.Reconcile(ctx)
+			if err == nil {
+				relay.RecordReconcile(len(rep.Mismatches), rep.Imbalance)
+			}
 			switch {
 			case err != nil:
 				log.Printf("reconcile: %v", err)

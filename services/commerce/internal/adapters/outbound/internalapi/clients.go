@@ -18,43 +18,54 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/devcldkai229/glitch/services/commerce/internal/platform/obs"
 	"github.com/devcldkai229/glitch/services/commerce/internal/ports"
 )
 
 type client struct {
 	base, key string
 	http      *http.Client
+	breaker   *obs.Breaker
 }
 
-func newClient(base, key string) client {
-	return client{base: strings.TrimRight(base, "/"), key: key, http: &http.Client{Timeout: 3 * time.Second}}
+// newClient: 3 s timeout, trace context propagated, one circuit breaker per
+// dependency (GL-ADR-049) so a down service fails fast instead of holding
+// requests for the full timeout.
+func newClient(target, base, key string) client {
+	return client{base: strings.TrimRight(base, "/"), key: key, http: obs.Client(3 * time.Second), breaker: obs.NewBreaker("commerce", target)}
 }
 
 func (c client) get(ctx context.Context, path string, out any) error {
 	if c.base == "" || c.key == "" {
 		return ports.ErrUnavailable
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
-	if err != nil {
+	err := c.breaker.Do(ctx, func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+		if err != nil {
+			return obs.Benign(fmt.Errorf("%w: %v", ports.ErrUnavailable, err))
+		}
+		req.Header.Set("X-Glitch-Internal-Key", c.key)
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode == http.StatusNotFound {
+			return obs.Benign(ports.ErrNotFound)
+		}
+		if resp.StatusCode/100 != 2 {
+			return fmt.Errorf("%w: status %d", ports.ErrUnavailable, resp.StatusCode)
+		}
+		if err := json.Unmarshal(raw, out); err != nil {
+			return fmt.Errorf("%w: decode", ports.ErrUnavailable)
+		}
+		return nil
+	})
+	if errors.Is(err, obs.ErrOpen) {
 		return fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
 	}
-	req.Header.Set("X-Glitch-Internal-Key", c.key)
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode == http.StatusNotFound {
-		return ports.ErrNotFound
-	}
-	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("%w: status %d", ports.ErrUnavailable, resp.StatusCode)
-	}
-	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("%w: decode", ports.ErrUnavailable)
-	}
-	return nil
+	return err
 }
 
 // Identity implements ports.Users (ACTIVE users only, cached 60 s).
@@ -73,7 +84,7 @@ type resolved struct {
 
 // NewIdentity builds the Identity client.
 func NewIdentity(base, key string) *Identity {
-	return &Identity{c: newClient(base, key), cache: map[string]resolved{}}
+	return &Identity{c: newClient("identity", base, key), cache: map[string]resolved{}}
 }
 
 // Resolve maps (issuer, subject) to an ACTIVE user id.
@@ -124,7 +135,9 @@ func (i *Identity) Resolve(ctx context.Context, issuer, subject string) (uuid.UU
 type Broadcast struct{ c client }
 
 // NewBroadcast builds the Broadcast Control client.
-func NewBroadcast(base, key string) *Broadcast { return &Broadcast{c: newClient(base, key)} }
+func NewBroadcast(base, key string) *Broadcast {
+	return &Broadcast{c: newClient("broadcast", base, key)}
+}
 
 // GiftPolicy asks whether sender may gift in broadcast now.
 func (b *Broadcast) GiftPolicy(ctx context.Context, broadcast, sender uuid.UUID) (ports.GiftPolicy, error) {
@@ -147,7 +160,9 @@ func (b *Broadcast) GiftPolicy(ctx context.Context, broadcast, sender uuid.UUID)
 type Cosmetics struct{ c client }
 
 // NewCosmetics builds the Cosmetics client.
-func NewCosmetics(base, key string) *Cosmetics { return &Cosmetics{c: newClient(base, key)} }
+func NewCosmetics(base, key string) *Cosmetics {
+	return &Cosmetics{c: newClient("cosmetics", base, key)}
+}
 
 // GiftEffects lists published gift effects at their current revision.
 func (c *Cosmetics) GiftEffects(ctx context.Context) ([]ports.GiftEffect, error) {

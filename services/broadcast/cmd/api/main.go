@@ -16,6 +16,7 @@ import (
 	httpapi "github.com/devcldkai229/glitch/services/broadcast/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/broadcast/internal/auth"
 	"github.com/devcldkai229/glitch/services/broadcast/internal/config"
+	"github.com/devcldkai229/glitch/services/broadcast/internal/platform/obs"
 )
 
 func main() {
@@ -25,6 +26,15 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// Observability (GL-ADR-049): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT
+	// is set, /metrics on loopback (METRICS_ADDR overrides, e.g. a second replica).
+	flush := obs.Setup(ctx, "broadcast", "api")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flush(c)
+	}()
+	obs.ServeMetrics(ctx, "127.0.0.1:9093")
 
 	pcfg, err := pgxpool.ParseConfig(cfg.DatabaseURL)
 	if err != nil {
@@ -44,10 +54,10 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port,
-		Handler: httpapi.NewMux(httpapi.Deps{
+		Handler: obs.HTTP("broadcast", httpapi.NewMux(httpapi.Deps{
 			Verifier: verifier, DB: pool, InternalKey: cfg.InternalKey,
 			Register: register(ctx, cfg, pool),
-		}),
+		})),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {

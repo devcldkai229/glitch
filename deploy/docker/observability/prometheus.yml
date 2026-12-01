@@ -1,0 +1,25 @@
+# Local Prometheus (GL-ADR-049). Services run on the host and expose /metrics
+# on loopback ports (METRICS_ADDR); Docker Desktop reaches them through
+# host.docker.internal. A target that is not running is simply "down".
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  - job_name: commerce
+    static_configs:
+      - targets: ["host.docker.internal:9094"]
+        labels: { unit: api }
+      - targets: ["host.docker.internal:9294"]
+        labels: { unit: outbox-relay }
+  - job_name: broadcast
+    static_configs:
+      - targets: ["host.docker.internal:9093"]
+        labels: { unit: api }
+      - targets: ["host.docker.internal:9193"]
+        labels: { unit: api-2 }
+      - targets: ["host.docker.internal:9293"]
+        labels: { unit: outbox-relay }

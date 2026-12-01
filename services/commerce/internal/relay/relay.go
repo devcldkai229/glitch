@@ -146,7 +146,9 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	var ok, failed []uuid.UUID
+	kind := map[uuid.UUID]string{}
 	for _, e := range events {
+		kind[e.id] = e.eventType
 		if e.eventType == "live.goal_changed" {
 			// Viewers refetch the live's board (GL-ADR-046); the frame carries no numbers.
 			var g struct {
@@ -182,6 +184,12 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 		}
 		ok = append(ok, e.id)
 	}
+	for _, id := range ok {
+		published.WithLabelValues("commerce", kind[id]).Inc()
+	}
+	for _, id := range failed {
+		publishFailures.WithLabelValues("commerce", kind[id]).Inc()
+	}
 	if len(ok) > 0 {
 		if _, err := tx.Exec(ctx, `UPDATE commerce.outbox_events SET published_at = now(), attempts = attempts + 1,
 			failure_code = NULL WHERE event_id = ANY($1)`, ok); err != nil {
@@ -189,9 +197,13 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 		}
 	}
 	if len(failed) > 0 {
-		if _, err := tx.Exec(ctx, `UPDATE commerce.outbox_events SET attempts = attempts + 1, failure_code = 'publish_failed',
-			next_attempt_at = now() + least(interval '1 minute', interval '250 milliseconds' * power(2, least(attempts, 8)))
-			WHERE event_id = ANY($1)`, failed); err != nil {
+		// Backoff up to a minute; after MaxAttempts the event is a dead letter
+		// (never due again, counted, replayable through the internal API).
+		if _, err := tx.Exec(ctx, `UPDATE commerce.outbox_events SET attempts = attempts + 1,
+			failure_code = CASE WHEN attempts + 1 >= $2 THEN 'dead_letter' ELSE 'publish_failed' END,
+			next_attempt_at = CASE WHEN attempts + 1 >= $2 THEN 'infinity'::timestamptz
+				ELSE now() + least(interval '1 minute', interval '250 milliseconds' * power(2, least(attempts, 8))) END
+			WHERE event_id = ANY($1)`, failed, MaxAttempts); err != nil {
 			return 0, err
 		}
 	}

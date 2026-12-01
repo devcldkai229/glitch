@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"log"
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
@@ -17,6 +21,7 @@ import (
 	app "github.com/devcldkai229/glitch/services/commerce/internal/application/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/catalog"
 	"github.com/devcldkai229/glitch/services/commerce/internal/config"
+	"github.com/devcldkai229/glitch/services/commerce/internal/relay"
 )
 
 // register wires the Flares routes (GL-ADR-042) and starts the catalog sync
@@ -66,5 +71,31 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 	return func(mux *http.ServeMux, authMW, internalMW func(http.Handler) http.Handler) {
 		flares(mux, authMW, internalMW)
 		engagement(mux, authMW, internalMW)
+		// Dead letters of the outbox (GL-ADR-049): list and replay, internal only.
+		mux.Handle("GET /internal/v1/outbox/dead-letters", internalMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			items, err := relay.DeadLetters(r.Context(), pool, 100)
+			if err != nil {
+				http.Error(w, `{"error":"unavailable"}`, http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+		})))
+		mux.Handle("POST /internal/v1/outbox/dead-letters/replay", internalMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				EventIDs []uuid.UUID `json:"event_ids"`
+			}
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+				http.Error(w, `{"error":"invalid_input"}`, http.StatusBadRequest)
+				return
+			}
+			n, err := relay.Replay(r.Context(), pool, body.EventIDs)
+			if err != nil {
+				http.Error(w, `{"error":"unavailable"}`, http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"replayed": n})
+		})))
 	}
 }

@@ -65,6 +65,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-046 | **Accepted** (2026-12-01) | Live engagement in Commerce: one gift goal per live (host only, progress = committed gift Coins since it started), top supporters per live, daily / weekly leaderboards (Vietnam calendar) of creators and supporters, all from `gift_sends`; goal changes reach the lane as a frame | No stored counters yet: aggregate queries on covering indexes + 30 s cache; rollups when volume needs them |
 | GL-ADR-047 | **Accepted** (2026-12-01) | Leaderboards made whole: day / week / month / all time, a Redis sorted-set read model rebuilt from `gift_sends` (Postgres stays the truth), the caller's place and place changes, closed windows' top 3 recorded once with Coin rewards (double-entry `LEADERBOARD_REWARD`), Hall of Fame and titles | Read model capped at 10 000 places; all-time rebuild is a full aggregate (rollup table when volume needs it); the standalone page refreshes every 5 s rather than over a socket |
 | GL-ADR-048 | **Accepted** (2026-12-01) | Live moderation completed: hosts appoint moderators (role MODERATOR in Broadcast, in the lane ticket, applied to open sockets at once); host, co-hosts and moderators delete messages in the lane (deleted ids kept beside the history, never replayed or quoted); a panel API lists active chat bans, timeouts and removals with lift; timeouts reach the muted viewer live | Message deletion is a lane action without a Broadcast audit row (the lane is a delivery boundary, chat is ephemeral 12 h history) |
+| GL-ADR-049 | **Accepted** (2026-12-01) | Observability and resilience baseline: shared `internal/platform/obs` (slog JSON logs with trace ids, OpenTelemetry traces over OTLP, Prometheus RED metrics on a loopback port, traced HTTP clients, circuit breakers), outbox dead letters with replay, SLOs with burn-rate alerts, local Jaeger + Prometheus + Grafana (compose profile `obs`) | Rolled out to Commerce and Broadcast first; other services, BFF trace start, outbox trace propagation and DB spans are next (docs/architecture/slo.md §6) |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -907,3 +908,23 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
   - Bảng Moderation trong studio: chế độ chậm, danh sách moderator, danh sách hạn chế kèm nút "Gỡ".
 
 **Hệ quả.** Việc xoá tin không có dòng audit trong Broadcast. Nếu cần audit, lane sẽ gửi sự kiện tới Broadcast; đây là đề xuất, chưa làm.
+
+
+## 3.31 GL-ADR-049 — Nền observability và resilience (Accepted)
+
+**Bối cảnh.** Trước ADR này không service nào có trace, metric hay log có cấu trúc. Lỗi phụ thuộc làm mỗi request treo tới hết timeout. Sự kiện outbox lỗi được retry mãi.
+
+**Quyết định.**
+- **Package `internal/platform/obs`** (nguồn ở Commerce, các service khác copy và CI kiểm lệch):
+  - `Setup`: slog JSON có `trace_id`; OTLP/HTTP trace khi có `OTEL_EXPORTER_OTLP_ENDPOINT`, lấy mẫu ParentBased.
+  - `HTTP`: server span và metric RED theo route pattern.
+  - `ServeMetrics`: `/metrics` trên loopback, không route qua Traefik.
+  - `Client`: truyền `traceparent`.
+  - `Breaker` (gobreaker): mở sau 5 lỗi liên tiếp, hoặc ≥ 50 % của ≥ 20 lời gọi trong 30 s; mở 10 s; `Benign` cho các câu trả lời hợp lệ.
+- **Outbox Commerce:** sau 10 lần gửi lỗi, sự kiện thành `dead_letter` (`next_attempt_at = infinity`). Có metric `outbox_dead_letters` và `outbox_oldest_pending_seconds`, API nội bộ để liệt kê và phát lại.
+- **SLO và luật:** `docs/architecture/slo.md` và `deploy/docker/observability/rules/slo.yml`. Profile compose `obs` (Jaeger, Prometheus 2 ngày, Grafana; đều giới hạn RAM); `pnpm dev:up -- -WithObs`.
+
+**Hệ quả.**
+- Commerce và Broadcast đã có log, trace và metric. Lỗi Broadcast làm gửi quà fail nhanh thay vì treo.
+- Mỗi service mới phải gắn `obs` theo §5 của `slo.md`.
+- Phần còn lại ghi ở §6: các service khác, BFF, trace qua outbox, span DB.
