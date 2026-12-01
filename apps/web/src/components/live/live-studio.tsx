@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { ONBOARDING_TOPICS } from "@/data/onboarding/topics";
 import { useShell } from "@/hooks/bff/use-shell";
 import { joinStage, useBroadcast, useCreateBroadcast, useEndBroadcast, useLiveAction, useStartBroadcast } from "@/hooks/live/use-live";
 import { useT } from "@/i18n/provider";
@@ -37,6 +38,7 @@ function CreateForm() {
   const [orientation, setOrientation] = useState<"LANDSCAPE" | "PORTRAIT">("PORTRAIT");
   const [discoverable, setDiscoverable] = useState(true);
   const [gifts, setGifts] = useState(true);
+  const [topic, setTopic] = useState("");
   return (
     <form
       className="space-y-4 rounded-2xl border border-glitch-border bg-glitch-surface p-5"
@@ -53,6 +55,7 @@ function CreateForm() {
             orientation,
             // Gifts are for vertical lives only (Broadcast Control enforces it too).
             gifts_enabled: orientation === "PORTRAIT" && gifts,
+            topic_key: topic || undefined,
           },
           {
             onSuccess: (b) => router.replace(`/app/live/studio?id=${b.id}`),
@@ -64,6 +67,18 @@ function CreateForm() {
       <div className="space-y-1.5">
         <Label htmlFor="live-title">{t("live.form.title")}</Label>
         <Input id="live-title" value={title} maxLength={140} placeholder={t("live.form.titlePlaceholder")} onChange={(e) => setTitle(e.target.value)} />
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="live-topic">{t("live.form.topic")}</Label>
+        <select id="live-topic" className={SELECT} value={topic} onChange={(e) => setTopic(e.target.value)} data-testid="live-topic-select">
+          <option value="">{t("live.form.topicNone")}</option>
+          {ONBOARDING_TOPICS.map((x) => (
+            <option key={x.key} value={x.key}>
+              {t(`topics.labels.${x.key}`)}
+            </option>
+          ))}
+        </select>
+        <p className="text-xs text-glitch-muted">{t("live.form.topicHint")}</p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">

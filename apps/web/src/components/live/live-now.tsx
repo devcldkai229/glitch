@@ -4,9 +4,8 @@ import Link from "next/link";
 import { Radio, Users } from "lucide-react";
 
 import { Section, SectionHeader, SectionSkeleton, Shelf } from "@/components/discovery/primitives";
-import { EmptyState, ErrorState } from "@/components/common/states";
+import { ErrorState } from "@/components/common/states";
 import { UserAvatar } from "@/components/common/user-avatar";
-import { buttonVariants } from "@/components/ui/button";
 import { useLiveList } from "@/hooks/live/use-live";
 import { useFormat, useT } from "@/i18n/provider";
 import type { Broadcast, LiveRefs } from "@/lib/live/types";
@@ -60,39 +59,5 @@ export function LiveShelf({ id, scope = "broadcasts/live" }: { id: string; scope
         ))}
       </Shelf>
     </Section>
-  );
-}
-
-/** /app/live: everything live the viewer may watch, and the way into the studio. */
-export function LiveIndex() {
-  const t = useT();
-  const q = useLiveList("broadcasts/live", { limit: 50, refetchMs: 10_000 });
-  return (
-    <div className="mx-auto w-full max-w-6xl space-y-5 px-4 py-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-semibold text-glitch-text">{t("live.title")}</h1>
-          <p className="text-sm text-glitch-muted">{t("live.subtitle")}</p>
-        </div>
-        <Link href="/app/live/studio" className={buttonVariants({ size: "sm" })}>
-          <Radio aria-hidden /> {t("live.goLive")}
-        </Link>
-      </header>
-      {q.isPending ? (
-        <SectionSkeleton />
-      ) : q.isError ? (
-        <ErrorState onRetry={() => void q.refetch()} />
-      ) : q.data.items.length === 0 ? (
-        <EmptyState icon={Radio} title={t("live.empty")} description={t("live.emptyBody")} />
-      ) : (
-        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {q.data.items.map((b) => (
-            <li key={b.id}>
-              <LiveTile b={b} refs={q.data} />
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
   );
 }

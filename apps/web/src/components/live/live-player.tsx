@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, VolumeX } from "lucide-react";
+import { Loader2, Volume2, VolumeX } from "lucide-react";
 
 import { playbackGrant } from "@/hooks/live/use-live";
 import { setLiveSound } from "@/lib/live/sound";
@@ -16,13 +16,20 @@ import { cn } from "@/lib/utils";
  * playlist / segment request carries the short-lived playback grant, renewed
  * before it expires. Starts muted (autoplay rules).
  */
-/** The player fills its parent (the vertical stage, or full screen). */
-export function LivePlayer({ broadcastId }: { broadcastId: string }) {
+/**
+ * The player fills its parent (the stage, or full screen).
+ * - `preview`: a muted card/hero preview: LL-HLS only (never takes a WebRTC
+ *   seat), smallest rendition that fits, no sound, no controls.
+ * - `fit`: "contain" never crops (landscape lives, shared screens); "cover"
+ *   fills a vertical stage with a camera, like a phone live.
+ */
+export function LivePlayer({ broadcastId, preview = false, fit = "cover" }: { broadcastId: string; preview?: boolean; fit?: "cover" | "contain" }) {
   const t = useT();
   const video = useRef<HTMLVideoElement>(null);
   const grant = useRef("");
   const [status, setStatus] = useState<"loading" | "playing" | "error">("loading");
   const [muted, setMuted] = useState(true);
+  const [volume, setVolume] = useState(1);
   const [mode, setMode] = useState<"webrtc" | "hls" | "">("");
   // Vertical stage: a camera fills it (cropped at the sides, like TikTok);
   // a shared screen is shown whole.
@@ -33,12 +40,17 @@ export function LivePlayer({ broadcastId }: { broadcastId: string }) {
 
   // Unmute: WebRTC audio elements follow, and the browser may need startAudio().
   useEffect(() => {
+    if (video.current) video.current.volume = volume;
+    audio.current?.querySelectorAll("audio").forEach((a) => (a.volume = volume));
+  }, [volume]);
+
+  useEffect(() => {
     mutedRef.current = muted;
     // Gift sounds follow the player: unmuting is the user gesture that lets them play.
-    setLiveSound(!muted);
+    if (!preview) setLiveSound(!muted);
     audio.current?.querySelectorAll("audio").forEach((a) => (a.muted = muted));
     if (!muted) void room.current?.startAudio().catch(() => {});
-  }, [muted]);
+  }, [muted, preview]);
 
   useEffect(() => {
     const el = video.current;
@@ -132,6 +144,9 @@ export function LivePlayer({ broadcastId }: { broadcastId: string }) {
         const Hls = mod.default;
         if (Hls.isSupported()) {
           hls = new Hls({
+            // A preview takes the smallest rendition that fits its box.
+            capLevelToPlayerSize: preview,
+            maxBufferLength: preview ? 4 : 30,
             // LL-HLS: target latency comes from the playlist's PART-HOLD-BACK
             // (~0.6 s with MediaMTX). Setting liveSyncDuration(Count) here
             // would override it with whole segments.
@@ -178,7 +193,7 @@ export function LivePlayer({ broadcastId }: { broadcastId: string }) {
         renew = window.setTimeout(() => void refresh(), 15_000);
       }
     };
-    void start();
+    void start(preview);
     return () => {
       ctl.abort();
       window.clearTimeout(renew);
@@ -187,25 +202,25 @@ export function LivePlayer({ broadcastId }: { broadcastId: string }) {
       void room.current?.disconnect();
       room.current = null;
     };
-  }, [broadcastId]);
+  }, [broadcastId, preview]);
 
   return (
     <div
-      className="relative size-full overflow-hidden bg-black"
+      className={cn("relative size-full overflow-hidden", preview ? "bg-transparent" : "bg-black")}
       data-mode={mode}
       data-testid="live-player"
     >
       <div ref={audio} hidden />
       <video
         ref={video}
-        className={cn("size-full", screen ? "object-contain" : "object-cover")}
+        className={cn("size-full", screen || fit === "contain" ? "object-contain" : "object-cover")}
         playsInline
         muted={muted}
         autoPlay
         aria-label={t("live.title")}
         data-testid="live-video"
       />
-      {status !== "playing" ? (
+      {status !== "playing" && !preview ? (
         <div className="absolute inset-0 grid place-items-center text-sm text-white/80" aria-live="polite">
           <span className="inline-flex items-center gap-2">
             <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
@@ -213,14 +228,37 @@ export function LivePlayer({ broadcastId }: { broadcastId: string }) {
           </span>
         </div>
       ) : null}
-      {muted && status === "playing" ? (
+      {preview ? null : muted && status === "playing" ? (
         <button
           type="button"
           onClick={() => setMuted(false)}
-          className="absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-xs text-white outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
+          className="absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-xs text-white outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
+          data-testid="live-unmute"
         >
           <VolumeX className="size-3.5" aria-hidden /> {t("live.player.unmute")}
         </button>
+      ) : status === "playing" ? (
+        // Volume: mute toggle and a slider that opens on hover / focus.
+        <div className="group/vol absolute bottom-3 left-3 z-20 flex items-center gap-1 rounded-full bg-black/60 p-1 pr-1.5 text-white backdrop-blur-sm" data-testid="live-volume">
+          <button
+            type="button"
+            onClick={() => setMuted(true)}
+            aria-label={t("live.player.mute")}
+            title={t("live.player.mute")}
+            className="grid size-7 place-items-center rounded-full outline-none hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-glitch-accent"
+          >
+            <Volume2 className="size-4" aria-hidden />
+          </button>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={Math.round(volume * 100)}
+            onChange={(e) => setVolume(Number(e.target.value) / 100)}
+            aria-label={t("live.player.volume")}
+            className="w-0 opacity-0 accent-white transition-all group-focus-within/vol:w-20 group-focus-within/vol:opacity-100 group-hover/vol:w-20 group-hover/vol:opacity-100"
+          />
+        </div>
       ) : null}
     </div>
   );

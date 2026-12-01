@@ -26,6 +26,12 @@ export type Broadcast = {
   ended_at: string | null;
   end_reason: string | null;
   peak_viewers: number;
+  /** Taxonomy key (gaming, gaming.rpg…), GL-ADR-044. */
+  topic_key?: string | null;
+  /** When the discovery thumbnail was taken (null: none yet). */
+  thumbnail_at?: string | null;
+  /** Cohosts on the stage now (a count; multi-host lives). */
+  cohosts?: number;
   /** Invite-a-friend shares (copy link / share sheet). */
   share_count: number;
   created_at: string;
@@ -43,6 +49,14 @@ export type LiveRefs = {
 
 export type BroadcastList = LiveRefs & { items: Broadcast[] };
 export type BroadcastDetail = LiveRefs & { broadcast: Broadcast };
+
+/** Live Discovery: the live list plus what personalises it (GL-ADR-044). */
+export type LiveDiscover = BroadcastList & { interests: string[]; following: string[] };
+
+/** The discovery thumbnail of a live (null: none yet; cards show the topic art). */
+export function thumbnailUrl(b: Pick<Broadcast, "id" | "thumbnail_at">): string | null {
+  return b.thumbnail_at ? `/api/live/thumbnail/${b.id}?v=${encodeURIComponent(b.thumbnail_at)}` : null;
+}
 
 export type StageSeat = { token: string; url: string; identity: string };
 /**

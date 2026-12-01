@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch, BffError } from "@/lib/bff/client";
-import type { Broadcast, BroadcastDetail, BroadcastList, LiveAudience, LiveOrigin, LiveTicket, PlaybackGrant, StageSeat } from "@/lib/live/types";
+import type { Broadcast, BroadcastDetail, BroadcastList, LiveDiscover, LiveAudience, LiveOrigin, LiveTicket, PlaybackGrant, StageSeat } from "@/lib/live/types";
 
 const READ = "/api/bff/live";
 const GW = "/api/gw/broadcast/v1";
@@ -22,6 +22,16 @@ export function useLiveList(scope: string | null, opts: { limit?: number; refetc
     queryFn: ({ signal }) => bffFetch<BroadcastList>(`${READ}/${scope}?limit=${opts.limit ?? 20}`, { signal }),
     staleTime: 10_000,
     refetchInterval: opts.refetchMs ?? 20_000,
+  });
+}
+
+/** Live Discovery: everything live plus the viewer's interests and follows (GL-ADR-044). */
+export function useLiveDiscover() {
+  return useQuery({
+    queryKey: [...liveKeys.list("discover")],
+    queryFn: ({ signal }) => bffFetch<LiveDiscover>(`${READ}/discover`, { signal }),
+    staleTime: 10_000,
+    refetchInterval: 20_000,
   });
 }
 
@@ -51,6 +61,8 @@ export function useCreateBroadcast() {
       discoverable: boolean;
       orientation: "LANDSCAPE" | "PORTRAIT";
       gifts_enabled: boolean;
+      /** Taxonomy key for Live Discovery (GL-ADR-044). */
+      topic_key?: string;
     }) => bffFetch<Broadcast>(`${GW}/broadcasts`, { method: "POST", body }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: liveKeys.all }),
   });

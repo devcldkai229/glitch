@@ -49,6 +49,7 @@ export async function GET(req: Request, ctx: RouteCtx): Promise<Response> {
       .slice(0, 50);
     return privateJson({ profiles: await resolveBatchProfiles(ids, { timeoutMs: NAME_TIMEOUT }) });
   }
+  if (joined === "discover") return discover(auth.token);
   const route = READS.find((r) => r.re.test(joined));
   if (!route) return privateJson({ error: "not_found", message: "Unknown route" }, 404);
   const limit = Number(new URL(req.url).searchParams.get("limit"));
@@ -65,4 +66,33 @@ export async function GET(req: Request, ctx: RouteCtx): Promise<Response> {
   }
   const items = (body.items as Lite[] | undefined) ?? [];
   return privateJson({ ...body, ...(await refs(auth.token, items)) });
+}
+
+/**
+ * GET /api/bff/live/discover (GL-ADR-044): what is live plus what
+ * personalises Discovery, in parallel. Interests and follows only rank and
+ * group; Broadcast already decided what the viewer may see, so a slow or
+ * failed personal read degrades to an unpersonalised page, never an error.
+ */
+async function discover(token: string): Promise<Response> {
+  const [live, interests, following] = await Promise.all([
+    upstreamJson<{ items: Lite[] }>("broadcast", "/v1/broadcasts/live?limit=50", { token, timeoutMs: 8_000 }).catch((err: unknown) =>
+      err instanceof Error ? err : new Error("live unavailable"),
+    ),
+    upstreamJson<{ topic_keys?: string[] }>("identity", "/me/interests", { token, timeoutMs: NAME_TIMEOUT }).catch(() => null),
+    upstreamJson<{ items?: { user_id: string; state: string }[] }>("identity", "/me/follows?list=following&limit=50", { token, timeoutMs: NAME_TIMEOUT }).catch(
+      () => null,
+    ),
+  ]);
+  if (live instanceof Error) {
+    const e = live instanceof UpstreamError ? live : new UpstreamError(502, "upstream_error", "Live unavailable");
+    return privateJson({ error: e.code, message: e.message }, e.status >= 400 && e.status < 600 ? e.status : 502);
+  }
+  const items = live.items ?? [];
+  return privateJson({
+    items,
+    ...(await refs(token, items)),
+    interests: (interests?.topic_keys ?? []).slice(0, 50),
+    following: (following?.items ?? []).filter((f) => f.state === "ACCEPTED").map((f) => f.user_id),
+  });
 }

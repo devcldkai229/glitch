@@ -36,11 +36,12 @@ Draft, failed and cancelled broadcasts are visible only to the host. Invisible �
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/v1/broadcasts` | `{origin_type, community_id?, channel_id?, title, audience, discoverable, orientation LANDSCAPE\|PORTRAIT, gifts_enabled?}` → 201 DRAFT. Gifts exist on PORTRAIT lives only: a LANDSCAPE live is created with gifts off, `ENABLE_GIFTS` on it → 400, and its gift-policy answers `gifts_enabled: false`. COMMUNITY/CHANNEL need `START_LIVE` (bit 23) |
+| POST | `/v1/broadcasts` | `{origin_type, community_id?, channel_id?, title, audience, discoverable, orientation LANDSCAPE\|PORTRAIT, gifts_enabled?, topic_key?}` → 201 DRAFT. `topic_key` is a topic taxonomy key (`gaming`, `gaming.rpg`, ≤ 48 chars), else 400. Gifts exist on PORTRAIT lives only: a LANDSCAPE live is created with gifts off, `ENABLE_GIFTS` on it → 400, and its gift-policy answers `gifts_enabled: false`. COMMUNITY/CHANNEL need `START_LIVE` (bit 23) |
 | GET | `/v1/broadcasts/live?limit=` | LIVE/RECONNECTING the viewer may watch; discoverable only |
+| GET | `/v1/broadcasts/{id}/thumbnail` | Discovery thumbnail (GL-ADR-044): `image/jpeg` ≤ 200 KiB, `ETag`, `Cache-Control: private, max-age=15`; 404 unless the caller may watch a watchable broadcast that has one |
 | GET | `/v1/communities/{id}/broadcasts/live` | same, scoped to a community |
 | GET | `/v1/me/broadcasts` | the host's own, any state |
-| GET | `/v1/broadcasts/{id}` | `{…, state, version, viewers, role HOST\|COHOST\|VIEWER, failure_code?}` |
+| GET | `/v1/broadcasts/{id}` | `{…, state, version, viewers, topic_key, thumbnail_at, cohosts, role HOST\|COHOST\|VIEWER, failure_code?}` (`cohosts`: active cohost count, for everyone; the role list stays host-only) |
 | POST | `/v1/broadcasts/{id}/stage` | `{display_name}` → `{token, url, identity}` (LiveKit, publish grants). Host and accepted cohosts only; others 404 |
 | POST | `/v1/broadcasts/{id}/start` | `If-Match` required (428 without); 409 `stage_empty` / `conflict` / `host_busy` |
 | POST | `/v1/broadcasts/{id}/end` | host; idempotent |

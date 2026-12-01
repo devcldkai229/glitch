@@ -60,6 +60,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-041 | **Accepted** (2026-11-29) | Live lane: cùng binary Realtime chạy `--mode=live` (:8095) với Redis riêng `redis-live`; chat có rate limit/slow mode, reaction và hiệu ứng quà gộp theo bucket 250 ms, số người xem gần đúng | Tách tài nguyên khỏi chat/voice; không có roster người xem; quà tài chính không bao giờ bị lấy mẫu |
 | GL-ADR-042 | **Accepted** (2026-11-29) | Commerce (Go, :8094, schema `commerce`): Flares là **simulator** credits trên sổ cái kép bất biến (tổng delta = 0 kiểm khi COMMIT, entry không sửa/xoá, số dư user ≥ 0), gửi quà idempotent, hoàn bằng bút toán bù, trần chi tiêu, đối soát | Không tiền thật, không nạp, không rút, không trả creator; tiền thật cần review pháp lý riêng |
 | GL-ADR-043 | **Accepted** (2026-12-01) | Nạp Coin (tên hiển thị của `FLARE_CREDIT`): gói cố định 380 đ/Coin; thẻ tín dụng **giả lập** (Luhn, CVC, tên, MM/YY; cộng ngay, chỉ lưu brand + 4 số cuối) hoặc PayOS (local = mock loopback; Commerce tự hỏi trạng thái, không tin URL trả về); nạp đầu +20% và 1 lượt tặng miễn phí quà chào mừng; quà chỉ có trên live dọc | Sửa một phần GL-ADR-042 ("không nạp"): vẫn không có tiền thật, không rút, không trả creator |
+| GL-ADR-044 | **Accepted** (2026-12-01) | GLITCH Live phase 1: Live Discovery (BFF aggregate `discover`, ranking baseline on the web, categories on the topic taxonomy), live `topic_key`, discovery thumbnails grabbed by the Broadcast watcher (ffmpeg through the grant-checked origin, one row per live), adaptive watch page | No new service; one muted LL-HLS preview per page, never a WebRTC seat; ML ranking later behind the same seam |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -789,6 +790,27 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - Banner huyền thoại do designer thiết kế nằm trong render spec Cosmetics (`banner{asset, box, text, font}`), chỉ cho quà LEGENDARY; frame `legendary` mang `effect` đã ghim để mọi người xem vẽ đúng bố cục.
 - **Consequences:** vẫn không có tiền thật, không rút, không quy đổi, không trả creator. Bật PayOS thật hoặc thẻ thật cần review pháp lý/PCI riêng và ADR mới; khi đó đường thẻ giả lập phải bị gỡ.
 - **Validation:** unit `TestCoinRules`, `TestGiftsVerticalOnly`, `TestGiftBanner`; integration `TestCoinTopups` (thưởng và voucher chỉ ở lần nạp đầu, voucher dùng một lần, replay cùng key, thẻ sai/hết hạn bị từ chối, PayOS chỉ settle sau khi PayOS báo PAID, một lần, chỉ người mua thấy; chưa có test nạp đầu đồng thời); E2E coin 33/33 (thẻ +1400+280 và voucher, gửi miễn phí, PayOS qua mock, banner thiết kế, live ngang không có quà).
+
+## 3.26 GL-ADR-044 — GLITCH Live giai đoạn 1: Live Discovery, thumbnail, trang xem thích nghi (Accepted)
+- **Status:** Accepted · **Date:** 2026-12-01.
+- **Context:** owner yêu cầu redesign toàn diện GLITCH Live (Discovery, Watching, Creator Studio, chat, quà, tương tác). Owner chốt: làm theo giai đoạn, giai đoạn 1 trước; thumbnail là snapshot tự động.
+- **Audit (2026-12-01):**
+  - IMPLEMENTED: vòng đời broadcast, dọc/ngang, camera hoặc chia sẻ màn hình, cohost ≤ 8, chat lane (chat, reaction gộp, đếm người xem, slow mode), moderation (timeout/ban chat, ban xem, tắt quà), share, quà/Coin/banner.
+  - PARTIAL trước giai đoạn này: `topic_key` có cột nhưng API không nhận/trả; Discovery của Community không ingest `broadcast.*`.
+  - PLANNED: pinned message, poll, Q&A, viewer list, top supporters/leaderboard, live goals, gift combo, raid, highlight/Magic Moments (cần recording), chọn chất lượng, lịch live (Upcoming).
+- **Decision:**
+  - Broadcast nhận `topic_key` (khoá taxonomy `category[.topic]`, kiểm định dạng) và trả `topic_key`, `thumbnail_at`, `cohosts` (chỉ là số đếm).
+  - **Thumbnail:** watcher của Broadcast giành quyền chụp (`broadcast.broadcast_thumbnails.claimed_at`, cũ hơn 30 s mới giành lại được, nên nhiều replica không chụp trùng). Ffmpeg lấy 1 khung từ HLS qua đúng grant mà probe dùng, ra JPEG 480 px ≤ 200 KiB, lưu một dòng mỗi live (xoá theo broadcast). `GET /v1/broadcasts/{id}/thumbnail` dùng chung quy tắc với việc xem (ai xem được mới thấy), có ETag. BFF `/api/live/thumbnail/{id}` stream byte. Không có ffmpeg thì tắt thumbnail và thẻ dùng ảnh chủ đề.
+  - **Discovery:** BFF `GET /api/bff/live/discover` gọi song song: danh sách live (Broadcast đã lọc quyền), sở thích và following (Identity). Phần cá nhân hoá lỗi thì vẫn trả trang không cá nhân hoá. Xếp hạng baseline ở web (`lib/live/discovery.ts`: người xem, sở thích, follow, độ mới); `rank` là điểm thay bằng ML sau này.
+  - **Media:** cả trang Discovery chỉ có tối đa 1 preview tắt tiếng, LL-HLS, `capLevelToPlayerSize`, không bao giờ lấy ghế WebRTC. Preview chỉ chạy khi hiện trên màn hình, tab đang mở, không reduced motion, không data saver.
+  - **Trang xem:** sidebar thu gọn được, khung theo đúng tỉ lệ video (dọc 9:16 cover, ngang/màn hình 16:9 contain, không crop), nền ambient, thông tin streamer (avatar + decoration, nameplate, follow, chủ đề, cộng đồng, người xem, thời lượng), theater, PiP, live trước/sau, trạng thái reconnecting/offline. Tab Live của Glints mở Discovery thay vì vào thẳng một live.
+- **Consequences:** ảnh thumbnail nằm trong Postgres vì nhỏ và số live đồng thời bị giới hạn (`LIVE_MAX_CONCURRENT`). Ở quy mô lớn chuyển sang S3 + CDN, giữ nguyên endpoint. Ffmpeg chạy trong process API: tuần tự, mỗi live tối đa 1 lần/30 s, timeout 12 s.
+- **Giai đoạn sau (PLANNED, mỗi giai đoạn có ADR/addendum riêng):**
+  - 2: Live Chat (badge/decoration/nameplate trong chat, thẻ quà có artwork, pinned message, reply/mention, viewer list, auto-scroll thông minh, danh sách ảo hoá).
+  - 3: Gift Experience (danh mục, combo, yêu thích, lịch phát hiệu ứng, âm lượng quà, tắt cinematic).
+  - 4: Engagement (top supporters từ read model Commerce, goals, polls, Q&A, raid, highlight cần recording).
+  - 5: Creator Studio (stream health, thống kê, ảnh bìa).
+- **Validation:** unit `TestDiscoveryThumbnailsAndTopics`, integration `TestThumbnailsStore`, web `discovery.test.ts`, E2E 27/27 trên live thật (dọc + cohost, ngang chia sẻ màn hình, Discovery, xem, Glints, mobile).
 
 ## 4. Cách thêm/sửa ADR
 
