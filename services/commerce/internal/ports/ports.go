@@ -209,6 +209,52 @@ type Engagement interface {
 	Supporters(ctx context.Context, broadcast uuid.UUID, limit int) ([]Supporter, error)
 	// Leaderboard ranks recipients (side RECEIVED) or senders (SENT) in [from, to).
 	Leaderboard(ctx context.Context, side string, from, to time.Time, limit int) ([]Supporter, error)
+	// CloseWindow records the top 3 of a finished window once and pays their
+	// rewards, in one transaction (false: it was already closed).
+	CloseWindow(ctx context.Context, w ClosedWindow, rewards [3]int64, now time.Time) (bool, error)
+	// Hall returns the winners of the latest closed windows (newest first).
+	Hall(ctx context.Context, period, side string, windows int) ([]Winner, error)
+	// Titles returns the recent wins of these people (newest first, ≤ 3 each).
+	Titles(ctx context.Context, users []uuid.UUID) ([]Winner, error)
+}
+
+// ClosedWindow is one period window and side that has ended.
+type ClosedWindow struct {
+	Period string // day | week | month
+	Side   string // RECEIVED | SENT
+	From   time.Time
+	To     time.Time
+}
+
+// Winner is a top-3 place of a closed window and the reward paid for it.
+type Winner struct {
+	Period      string
+	Side        string
+	WindowStart time.Time
+	Rank        int
+	UserID      uuid.UUID
+	Coins       int64
+	Gifts       int64
+	RewardCoins int64
+}
+
+// Board is the leaderboard read model (Redis sorted sets). Postgres stays the
+// source of truth: a board is rebuilt from it when missing or invalidated.
+type Board interface {
+	// Fresh reports whether the board exists and was not invalidated.
+	Fresh(ctx context.Context, key string) (bool, error)
+	// Replace swaps in a whole board atomically and marks it fresh for ttl.
+	Replace(ctx context.Context, key string, rows []Supporter, ttl time.Duration) error
+	// Top returns the first n (rank order) and ok false when the board is missing.
+	Top(ctx context.Context, key string, n int) ([]Supporter, bool, error)
+	// Rank is the 1-based place of user and its row (0 when not on the board).
+	Rank(ctx context.Context, key string, user uuid.UUID) (int64, Supporter, error)
+	// Ranks returns the 1-based place of each user (0 when absent).
+	Ranks(ctx context.Context, key string, users []uuid.UUID) (map[uuid.UUID]int64, error)
+	// Invalidate marks boards stale; their data is served until rebuilt.
+	Invalidate(ctx context.Context, keys ...string) error
+	// Lock lets one process rebuild a board at a time (false: someone else is).
+	Lock(ctx context.Context, key string, ttl time.Duration) (bool, error)
 }
 
 type Store interface {

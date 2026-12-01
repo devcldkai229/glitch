@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -95,13 +96,53 @@ func RegisterEngagement(eng *app.Engagement) func(mux *http.ServeMux, authMW, in
 		h("GET /v1/leaderboards", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
 			q := r.URL.Query()
 			limit, _ := strconv.Atoi(q.Get("limit"))
-			items, from, to, err := eng.Leaderboard(r.Context(), p, q.Get("period"), q.Get("side"), limit)
+			v, err := eng.Leaderboard(r.Context(), p, q.Get("period"), q.Get("side"), limit)
 			if err != nil {
 				writeFlaresError(w, err)
 				return
 			}
+			items := make([]map[string]any, len(v.Items))
+			for i, it := range v.Items {
+				items[i] = map[string]any{"rank": it.Rank, "prev_rank": it.PrevRank, "user_id": it.UserID, "coins": it.Coins, "gifts": it.Gifts}
+			}
+			var me any
+			if v.Me != nil {
+				me = map[string]any{"rank": v.Me.Rank, "coins": v.Me.Coins, "gifts": v.Me.Gifts, "to_next": v.Me.ToNext, "beyond": v.Me.Beyond}
+			}
 			writeJSON(w, http.StatusOK, map[string]any{"period": q.Get("period"), "side": q.Get("side"),
-				"from": from.Format(time.RFC3339), "to": to.Format(time.RFC3339), "items": supportersJSON(items)})
+				"from": v.From.Format(time.RFC3339), "to": v.To.Format(time.RFC3339), "items": items, "me": me})
+		})
+		h("GET /v1/leaderboards/hall", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
+			q := r.URL.Query()
+			n, _ := strconv.Atoi(q.Get("windows"))
+			winners, err := eng.Hall(r.Context(), p, q.Get("period"), q.Get("side"), n)
+			if err != nil {
+				writeFlaresError(w, err)
+				return
+			}
+			// Rewards travel with the hall so the page never hard-codes them.
+			writeJSON(w, http.StatusOK, map[string]any{"period": q.Get("period"), "side": q.Get("side"), "items": winnersJSON(winners),
+				"rewards": map[string][3]int64{"week": app.Rewards["week"], "month": app.Rewards["month"]}})
+		})
+		h("GET /v1/leaderboards/titles", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
+			var users []uuid.UUID
+			for _, raw := range strings.Split(r.URL.Query().Get("user_ids"), ",") {
+				if raw = strings.TrimSpace(raw); raw == "" {
+					continue
+				}
+				id, err := uuid.Parse(raw)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, "invalid_input", "user_ids are uuids")
+					return
+				}
+				users = append(users, id)
+			}
+			winners, err := eng.Titles(r.Context(), p, users)
+			if err != nil {
+				writeFlaresError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"items": winnersJSON(winners)})
 		})
 	}
 }
@@ -123,6 +164,19 @@ func supportersJSON(xs []ports.Supporter) []map[string]any {
 	out := make([]map[string]any, len(xs))
 	for i, x := range xs {
 		out[i] = map[string]any{"rank": i + 1, "user_id": x.UserID, "coins": x.Coins, "gifts": x.Gifts}
+	}
+	return out
+}
+
+func winnersJSON(ws []ports.Winner) []map[string]any {
+	out := make([]map[string]any, len(ws))
+	for i, x := range ws {
+		side := "creators"
+		if x.Side == "SENT" {
+			side = "supporters"
+		}
+		out[i] = map[string]any{"period": x.Period, "side": side, "window_start": x.WindowStart.UTC().Format(time.RFC3339),
+			"rank": x.Rank, "user_id": x.UserID, "coins": x.Coins, "gifts": x.Gifts, "reward_coins": x.RewardCoins}
 	}
 	return out
 }

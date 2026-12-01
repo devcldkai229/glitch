@@ -161,22 +161,25 @@ func TestLiveEngagement(t *testing.T) {
 	}
 
 	// Leaderboards (VN day / week).
-	creators, from, to, err := eng.Leaderboard(ctx, A, "day", "creators", 10)
-	if err != nil || len(creators) != 1 || creators[0].UserID != host || creators[0].Coins != 5*gift.Price+other.Price {
-		t.Fatalf("creators today: %+v %v", creators, err)
+	// No read model here: rankings come straight from Postgres, no "me".
+	cv, err := eng.Leaderboard(ctx, A, "day", "creators", 10)
+	creators, from, to := cv.Items, cv.From, cv.To
+	if err != nil || len(creators) != 1 || creators[0].UserID != host || creators[0].Coins != 5*gift.Price+other.Price || cv.Me != nil {
+		t.Fatalf("creators today: %+v %v", cv, err)
 	}
 	if from != time.Date(2026, 11, 30, 17, 0, 0, 0, time.UTC) || to != from.Add(24*time.Hour) {
 		t.Fatalf("VN day window: %v %v", from, to)
 	}
-	sup, _, _, err := eng.Leaderboard(ctx, A, "week", "supporters", 10)
-	if err != nil || len(sup) != 2 || sup[0].UserID != alice || sup[0].Coins != 3*gift.Price+other.Price || sup[1].UserID != bob {
+	sv, err := eng.Leaderboard(ctx, A, "week", "supporters", 10)
+	sup := sv.Items
+	if err != nil || len(sup) != 2 || sup[0].UserID != alice || sup[0].Coins != 3*gift.Price+other.Price || sup[1].UserID != bob || sup[1].Rank != 2 {
 		t.Fatalf("supporters this week: %+v %v", sup, err)
 	}
 	wf, _, _ := app.Period("week", now)
 	if wf != time.Date(2026, 11, 29, 17, 0, 0, 0, time.UTC) { // Monday 00:00 ICT
 		t.Fatalf("VN week starts Monday: %v", wf)
 	}
-	if _, _, _, err := eng.Leaderboard(ctx, A, "year", "creators", 10); !errors.Is(err, app.ErrInvalid) {
+	if _, err := eng.Leaderboard(ctx, A, "year", "creators", 10); !errors.Is(err, app.ErrInvalid) {
 		t.Fatalf("unknown period: %v", err)
 	}
 

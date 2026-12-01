@@ -35,6 +35,20 @@ type Relay struct {
 	Pool      *pgxpool.Pool
 	Publisher Publisher
 	Limit     int
+	// GiftChanged marks the leaderboards of a gift sent (or refunded) at t
+	// stale (GL-ADR-047). Best effort: a lost call heals within LiveBoardTTL.
+	GiftChanged func(ctx context.Context, t time.Time)
+}
+
+// sentAt reads the original send time of a gift.sent / gift.refunded payload.
+func sentAt(payload []byte) (time.Time, bool) {
+	var p struct {
+		SentAt time.Time `json:"sent_at"`
+	}
+	if json.Unmarshal(payload, &p) != nil || p.SentAt.IsZero() {
+		return time.Time{}, false
+	}
+	return p.SentAt, true
 }
 
 type event struct {
@@ -159,6 +173,11 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 				log.Printf("relay: publish %s %s: %v", e.eventType, e.id, ferr)
 				failed = append(failed, e.id)
 				continue
+			}
+		}
+		if (e.eventType == "gift.sent" || e.eventType == "gift.refunded") && r.GiftChanged != nil {
+			if t, has := sentAt(e.payload); has {
+				r.GiftChanged(ctx, t)
 			}
 		}
 		ok = append(ok, e.id)

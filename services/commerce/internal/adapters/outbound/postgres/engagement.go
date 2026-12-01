@@ -1,13 +1,17 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/devcldkai229/glitch/services/commerce/internal/domain/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/ports"
 )
 
@@ -162,4 +166,130 @@ func collectSupporters(rows pgx.Rows) ([]ports.Supporter, error) {
 		err := r.Scan(&x.UserID, &x.Coins, &x.Gifts)
 		return x, err
 	})
+}
+
+// CloseWindow (GL-ADR-047): in one transaction, claim the closure row (the PK
+// makes a second closer a no-op), rank the window's top 3 from
+// idx_gift_sends_committed_created, pay each its reward from the grant source
+// (double entry, LEADERBOARD_REWARD, one per place via uq_ledger_transactions_business)
+// and record the winners. Wallets are locked in id order, like gift sends,
+// so it never deadlocks with them.
+func (s *Store) CloseWindow(ctx context.Context, w ports.ClosedWindow, rewards [3]int64, now time.Time) (bool, error) {
+	closed := false
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO commerce.leaderboard_closures (period, side, window_start, window_end, winners, closed_at)
+			VALUES ($1, $2, $3, $4, 0, $5) ON CONFLICT DO NOTHING`, w.Period, w.Side, w.From, w.To, now)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		col := "recipient_id"
+		if w.Side == "SENT" {
+			col = "sender_id"
+		}
+		// col is one of two constants, never input.
+		rows, err := tx.Query(ctx, `SELECT `+col+`, sum(total_units), sum(quantity) FROM commerce.gift_sends
+			WHERE state = 'COMMITTED' AND created_at >= $1 AND created_at < $2 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 3`, w.From, w.To)
+		if err != nil {
+			return err
+		}
+		top, err := collectSupporters(rows)
+		if err != nil {
+			return err
+		}
+		accts := map[uuid.UUID]uuid.UUID{}
+		var order []uuid.UUID
+		for i, t := range top {
+			if rewards[i] <= 0 {
+				continue
+			}
+			acct, err := account(ctx, tx, t.UserID)
+			if err != nil {
+				return err
+			}
+			accts[t.UserID] = acct
+			order = append(order, acct)
+		}
+		sortIDs(order)
+		for _, a := range order {
+			if _, err := lockBalance(ctx, tx, a); err != nil {
+				return err
+			}
+		}
+		day := w.From.UTC().Format("20060102")
+		for i, t := range top {
+			winner := newID()
+			var ledgerTx *uuid.UUID
+			if reward := rewards[i]; reward > 0 {
+				id := newID()
+				key := fmt.Sprintf("lb:%s:%s:%s:%d", w.Period, w.Side, day, i+1)
+				if _, err := tx.Exec(ctx, `INSERT INTO commerce.ledger_transactions (id, business_type, business_id, actor_id, idempotency_key,
+					request_hash, created_at) VALUES ($1, 'LEADERBOARD_REWARD', $2, $3, $4, $5, $6)`,
+					id, winner, t.UserID, key, flares.GrantHash(key), now); err != nil {
+					return err
+				}
+				if err := post(ctx, tx, id, now, leg{flares.GrantSource, -reward}, leg{accts[t.UserID], reward}); err != nil {
+					return err
+				}
+				if _, err := moveCache(ctx, tx, accts[t.UserID], reward); err != nil {
+					return err
+				}
+				ledgerTx = &id
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO commerce.leaderboard_winners (id, period, side, window_start, rank, user_id, coins, gifts,
+				reward_coins, ledger_transaction_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+				winner, w.Period, w.Side, w.From, i+1, t.UserID, t.Coins, t.Gifts, rewards[i], ledgerTx, now); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE commerce.leaderboard_closures SET winners = $4 WHERE period = $1 AND side = $2 AND window_start = $3`,
+			w.Period, w.Side, w.From, len(top)); err != nil {
+			return err
+		}
+		closed = true
+		return nil
+	})
+	return closed, err
+}
+
+const winnerCols = `period, side, window_start, rank, user_id, coins, gifts, reward_coins`
+
+func collectWinners(rows pgx.Rows) ([]ports.Winner, error) {
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (ports.Winner, error) {
+		var x ports.Winner
+		err := r.Scan(&x.Period, &x.Side, &x.WindowStart, &x.Rank, &x.UserID, &x.Coins, &x.Gifts, &x.RewardCoins)
+		return x, err
+	})
+}
+
+// Hall: winners of the latest `windows` closed windows (uq_leaderboard_winners_slot
+// and pk_leaderboard_closures, both led by period, side, window_start).
+func (s *Store) Hall(ctx context.Context, period, side string, windows int) ([]ports.Winner, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT `+winnerCols+` FROM commerce.leaderboard_winners
+		WHERE period = $1 AND side = $2 AND window_start >= COALESCE((
+			SELECT window_start FROM commerce.leaderboard_closures WHERE period = $1 AND side = $2
+			ORDER BY window_start DESC OFFSET $3 - 1 LIMIT 1), '-infinity')
+		ORDER BY window_start DESC, rank`, period, side, windows)
+	if err != nil {
+		return nil, err
+	}
+	return collectWinners(rows)
+}
+
+// Titles: each person's three latest wins (idx_leaderboard_winners_user).
+func (s *Store) Titles(ctx context.Context, users []uuid.UUID) ([]ports.Winner, error) {
+	if len(users) == 0 {
+		return nil, nil
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT `+winnerCols+` FROM (
+			SELECT w.*, row_number() OVER (PARTITION BY user_id ORDER BY window_start DESC, rank) AS n
+			FROM commerce.leaderboard_winners w WHERE user_id = ANY($1)) t
+		WHERE n <= 3 ORDER BY user_id, window_start DESC, rank`, users)
+	if err != nil {
+		return nil, err
+	}
+	return collectWinners(rows)
+}
+
+func sortIDs(ids []uuid.UUID) {
+	sort.Slice(ids, func(i, j int) bool { return bytes.Compare(ids[i][:], ids[j][:]) < 0 })
 }

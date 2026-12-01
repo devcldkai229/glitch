@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/bff/client";
 import type { ProfileRef } from "@/lib/community/mappers";
@@ -19,15 +19,22 @@ export type LiveGoal = {
   started_at: string;
   reached: boolean;
 };
-export type Ranked = { rank: number; user_id: string; coins: number; gifts: number };
+export type Ranked = { rank: number; user_id: string; coins: number; gifts: number; prev_rank?: number };
 export type LiveBoard = { goal: LiveGoal | null; supporters: Ranked[] };
-export type LeaderPeriod = "day" | "week";
+export type LeaderPeriod = "day" | "week" | "month" | "all";
+export type HallPeriod = "day" | "week" | "month";
 export type LeaderSide = "creators" | "supporters";
-export type Leaderboard = { period: LeaderPeriod; side: LeaderSide; from: string; to: string; items: Ranked[] };
+/** The caller's place (rank 0: no gift in the window; null: read model down). */
+export type MyRank = { rank: number; coins: number; gifts: number; to_next: number; beyond: boolean };
+export type Leaderboard = { period: LeaderPeriod; side: LeaderSide; from: string; to: string; items: Ranked[]; me: MyRank | null };
+/** A top-3 place of a closed window and the Coins it was rewarded. */
+export type Winner = { period: HallPeriod; side: LeaderSide; window_start: string; rank: number; user_id: string; coins: number; gifts: number; reward_coins: number };
 
 export const engagementKeys = {
   board: (id: string) => ["live", "board", id] as const,
   leaderboard: (period: LeaderPeriod, side: LeaderSide, limit: number) => ["live", "leaderboard", period, side, limit] as const,
+  hall: (period: HallPeriod, side: LeaderSide) => ["live", "leaderboard-hall", period, side] as const,
+  titles: (ids: string) => ["live", "leaderboard-titles", ids] as const,
   profiles: (ids: string) => ["live", "profile-refs", ids] as const,
 };
 
@@ -59,13 +66,46 @@ export function useEndGoal(broadcastId: string) {
   });
 }
 
-/** Daily / weekly gift leaderboard (Vietnam calendar); the server caches 30 s. */
-export function useLeaderboard(period: LeaderPeriod, side: LeaderSide, limit = 20) {
+/**
+ * Gift leaderboard of the current day / week / month (Vietnam calendar) or
+ * all time, served from the Redis read model (GL-ADR-047): a gift shows within
+ * a few seconds, so an open leaderboard page refreshes every `refreshMs`.
+ */
+export function useLeaderboard(period: LeaderPeriod, side: LeaderSide, limit = 20, refreshMs = 60_000) {
   return useQuery({
     queryKey: engagementKeys.leaderboard(period, side, limit),
     queryFn: ({ signal }) => bffFetch<Leaderboard>(`${GW}/leaderboards?period=${period}&side=${side}&limit=${limit}`, { signal }),
-    staleTime: 30_000,
-    refetchInterval: 60_000,
+    staleTime: Math.min(refreshMs, 30_000),
+    refetchInterval: refreshMs,
+    refetchIntervalInBackground: false,
+    placeholderData: (prev) => (prev && prev.period === period && prev.side === side ? prev : undefined),
+  });
+}
+
+/** Hall of Fame: the top 3 of the latest closed windows (newest first). */
+export function useLeaderboardHall(period: HallPeriod, side: LeaderSide, windows = 4) {
+  return useQuery({
+    queryKey: engagementKeys.hall(period, side),
+    queryFn: ({ signal }) => bffFetch<{ items: Winner[]; rewards: Record<"week" | "month", [number, number, number]> }>(`${GW}/leaderboards/hall?period=${period}&side=${side}&windows=${windows}`, { signal }),
+    staleTime: 5 * 60_000,
+  });
+}
+
+/**
+ * Recent wins of up to 50 people (badges beside their names). The gateway caps
+ * a query value at 500 characters, so ids go in parallel batches of 12.
+ */
+export function useLeaderboardTitles(ids: string[]) {
+  const all = [...new Set(ids)].sort().slice(0, 50);
+  const batches: string[] = [];
+  for (let i = 0; i < all.length; i += 12) batches.push(all.slice(i, i + 12).join(","));
+  return useQueries({
+    queries: batches.map((key) => ({
+      queryKey: engagementKeys.titles(key),
+      queryFn: ({ signal }: { signal: AbortSignal }) => bffFetch<{ items: Winner[] }>(`${GW}/leaderboards/titles?user_ids=${key}`, { signal }).then((r) => r.items),
+      staleTime: 10 * 60_000,
+    })),
+    combine: (results) => ({ data: results.flatMap((r) => r.data ?? []) }),
   });
 }
 

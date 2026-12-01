@@ -13,6 +13,8 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/redisboard"
+	app "github.com/devcldkai229/glitch/services/commerce/internal/application/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/config"
 	"github.com/devcldkai229/glitch/services/commerce/internal/relay"
 )
@@ -53,6 +55,36 @@ func main() {
 
 	r := &relay.Relay{Pool: pool, Publisher: redisPublisher{rdb}}
 	store := &postgres.Store{Pool: pool}
+	// Leaderboards (GL-ADR-047): a gift makes its windows' boards stale, and a
+	// minute ticker closes finished windows (top 3 + rewards, idempotent).
+	eng := &app.Engagement{Service: &app.Service{}, Store: store}
+	if cfg.RedisURL != "" {
+		bopt, err := redis.ParseURL(cfg.RedisURL)
+		if err != nil {
+			log.Fatalf("redis: %v", err)
+		}
+		bopt.DialTimeout, bopt.ReadTimeout, bopt.WriteTimeout = 2*time.Second, time.Second, time.Second
+		boards := redis.NewClient(bopt)
+		defer boards.Close()
+		board := redisboard.Board{R: boards}
+		r.GiftChanged = func(ctx context.Context, t time.Time) {
+			if err := board.Invalidate(ctx, app.BoardKeys(t)...); err != nil {
+				log.Printf("relay: invalidate leaderboards: %v", err)
+			}
+		}
+	}
+	closeWindows := func() {
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if n, err := eng.CloseDue(cctx); err != nil {
+			log.Printf("leaderboards: close: %v", err)
+		} else if n > 0 {
+			log.Printf("leaderboards: closed %d windows", n)
+		}
+	}
+	closeWindows()
+	closer := time.NewTicker(time.Minute)
+	defer closer.Stop()
 	// Gift overlays should feel instant: poll the (partial-indexed) due rows often.
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
@@ -67,6 +99,8 @@ func main() {
 			return
 		case <-tick.C:
 			r.Drain(ctx)
+		case <-closer.C:
+			closeWindows()
 		case <-reconcile.C:
 			rep, err := store.Reconcile(ctx)
 			switch {

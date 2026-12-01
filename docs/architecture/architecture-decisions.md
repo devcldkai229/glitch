@@ -63,6 +63,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-044 | **Accepted** (2026-12-01) | GLITCH Live phase 1: Live Discovery (BFF aggregate `discover`, ranking baseline on the web, categories on the topic taxonomy), live `topic_key`, discovery thumbnails grabbed by the Broadcast watcher (ffmpeg through the grant-checked origin, one row per live), adaptive watch page | No new service; one muted LL-HLS preview per page, never a WebRTC seat; ML ranking later behind the same seam |
 | GL-ADR-045 | **Accepted** (2026-12-01) | GLITCH Live phase 2: Live Chat — the lane keeps the recent history (capped Redis list) and one pinned message, quotes replies from its own copy, stamps the author's stage role from the ticket; the stage pins | No viewer roster (GL-ADR-041 stands): "chatting now" is built from chat; no chat persistence beyond 12 h |
 | GL-ADR-046 | **Accepted** (2026-12-01) | Live engagement in Commerce: one gift goal per live (host only, progress = committed gift Coins since it started), top supporters per live, daily / weekly leaderboards (Vietnam calendar) of creators and supporters, all from `gift_sends`; goal changes reach the lane as a frame | No stored counters yet: aggregate queries on covering indexes + 30 s cache; rollups when volume needs them |
+| GL-ADR-047 | **Accepted** (2026-12-01) | Leaderboards made whole: day / week / month / all time, a Redis sorted-set read model rebuilt from `gift_sends` (Postgres stays the truth), the caller's place and place changes, closed windows' top 3 recorded once with Coin rewards (double-entry `LEADERBOARD_REWARD`), Hall of Fame and titles | Read model capped at 10 000 places; all-time rebuild is a full aggregate (rollup table when volume needs it); the standalone page refreshes every 5 s rather than over a socket |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -859,3 +860,28 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
 ```
 
 **Agent instruction:** Nếu nhiệm vụ đòi quyết định thuộc `Open`, đưa 2–3 phương án kèm trade-offs và hỏi user trước khi implement hành vi khó đảo ngược. Không coi quyết định của model là ADR được approve.
+
+
+## 3.29 GL-ADR-047 — Bảng xếp hạng đầy đủ: read model Redis, Bảng vàng, phần thưởng (Accepted)
+
+**Bối cảnh.** GL-ADR-046 chỉ có bảng ngày/tuần, truy vấn trực tiếp Postgres và cache 30 s trong process. Người xem không biết hạng của mình, không có lịch sử, không có phần thưởng.
+
+**Quyết định.**
+- **Kỳ:** ngày, tuần (từ thứ Hai), tháng theo giờ Việt Nam, và mọi thời điểm (từ `Epoch` 2025-01-01).
+- **Read model:** mỗi kỳ và mỗi phía là một Redis ZSET `cm:lb:{SIDE:fromUnix}` (giữ tối đa 10 000 hạng), kèm HASH số quà, cờ đã dựng và cờ còn mới (TTL 60 s cho kỳ đang mở, 7 ngày cho kỳ đã đóng).
+  - Relay của Commerce xoá cờ "còn mới" của các kỳ bị ảnh hưởng khi có `gift.sent` / `gift.refunded`. `gift.refunded` nay mang `sent_at` của lượt tặng gốc.
+  - Lần đọc tiếp theo dựng lại bảng từ Postgres dưới khoá `SET NX PX 3000`, nên tối đa một lần dựng mỗi 3 s cho mỗi bảng trên mọi replica. Người khác vẫn được phục vụ dữ liệu cũ trong lúc đó.
+  - Redis lỗi thì hạ cấp: đọc thẳng Postgres (cache 30 s), không có "hạng của tôi".
+- **API:** `GET /v1/leaderboards` trả thêm `me {rank, coins, gifts, to_next, beyond}` và `prev_rank` từng dòng (hạng ở kỳ trước). Thêm `GET /v1/leaderboards/hall` (top 3 các kỳ đã đóng, kèm mức thưởng) và `GET /v1/leaderboards/titles?user_ids=` (danh hiệu gần nhất, tối đa 50 người).
+- **Đóng kỳ:** `cmd/outbox-relay` chạy `CloseDue` mỗi phút, nhìn lại 3 kỳ mỗi loại. Mỗi kỳ và mỗi phía được đóng trong **một transaction**:
+  - chèn `leaderboard_closures` (PK là chốt idempotent);
+  - lấy top 3 từ `gift_sends`;
+  - trả thưởng bằng bút toán kép từ `GrantSource` (`LEADERBOARD_REWARD`, unique theo `business_id` = id người thắng), khoá ví theo thứ tự id;
+  - ghi `leaderboard_winners`.
+- **Phần thưởng** (`flares.Rewards`, cho cả nhà sáng tạo và người ủng hộ): tuần 300/200/100 Coin, tháng 1000/600/300 Coin, ngày không thưởng. Đây là credits giả lập, không phải tiền thật.
+
+**Hệ quả.**
+- Bảng luôn đúng theo Postgres. Redis mất dữ liệu chỉ tốn một truy vấn dựng lại.
+- Lần chạy đầu tiên đóng bù 3 kỳ gần nhất mỗi loại và trả thưởng cho các kỳ đó.
+- Trang bảng xếp hạng tự làm mới mỗi 5 s, nên quà mới hiện sau khoảng 3–8 s. Đẩy qua socket cần một topic công khai trong hub realtime, ghi trong mục việc tiếp theo.
+- Tổng hợp all-time quét toàn bộ `gift_sends` đã COMMITTED qua index covering. Khi khối lượng lớn sẽ cần bảng rollup.

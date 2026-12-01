@@ -432,7 +432,9 @@ func (s *Store) Refund(ctx context.Context, sendID, operator uuid.UUID, now time
 		}
 		r.State = "REFUNDED"
 		return outbox(ctx, tx, "gift_send", sendID, "gift.refunded", now, map[string]any{
-			"gift_send_id": sendID, "broadcast_id": r.BroadcastID, "sender_id": r.SenderID, "total_units": r.Total, "refunded_at": now})
+			"gift_send_id": sendID, "broadcast_id": r.BroadcastID, "sender_id": r.SenderID, "total_units": r.Total, "refunded_at": now,
+			// The windows the refund changes are those of the original send.
+			"sent_at": r.CreatedAt})
 	})
 	return r, err
 }
