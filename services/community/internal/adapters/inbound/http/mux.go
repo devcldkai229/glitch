@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"context"
 	"github.com/devcldkai229/glitch/services/community/internal/application/discovery"
 	"net/http"
+	"time"
 
 	"github.com/devcldkai229/glitch/services/community/internal/application/acceptownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/archivecategory"
@@ -72,6 +74,8 @@ import (
 
 // Deps wires Community HTTP handlers.
 type Deps struct {
+	// Ready probes the dependencies a request needs (the database); nil → 503.
+	Ready func(ctx context.Context) error
 	// Discovery is Home & Discover (GL-ADR-033); Assets streams community images.
 	Discovery              *discovery.Query
 	Assets                 AssetReader
@@ -153,6 +157,16 @@ type Deps struct {
 func NewMux(deps Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", handleLive)
+	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if deps.Ready == nil || deps.Ready(ctx) != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("not ready"))
+			return
+		}
+		_, _ = w.Write([]byte("ready"))
+	})
 
 	internalMW := RequireInternalKey(deps.InternalKey)
 	mux.Handle("POST /internal/v1/authz/check", internalMW(http.HandlerFunc(handleInternalAuthzCheck(deps.InternalAuthz))))

@@ -19,6 +19,8 @@ const GO_PROJECTS = new Set([
   "broadcast",
   "commerce",
   "gateway-auth",
+  // Shared Go module (GL-ADR-050); services list it in implicitDependencies.
+  "go-platform",
 ]);
 
 // Python projects (uv workspace, GL-ADR-029). A project missing here is

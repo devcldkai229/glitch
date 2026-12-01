@@ -2,8 +2,9 @@
 // (GL-ADR-049): structured JSON logs, OpenTelemetry traces, Prometheus RED
 // metrics and circuit breakers for outbound calls.
 //
-// Source of truth: services/commerce/internal/platform/obs. Other services
-// copy it unchanged (tools/check-cachex-sync.mjs fails CI on drift).
+// Shared Go module (GL-ADR-050): services require
+// github.com/devcldkai229/glitch/libs/go/platform with a replace to
+// ../../libs/go/platform, so there is one copy and one test suite.
 //
 // Environment (all optional):
 //

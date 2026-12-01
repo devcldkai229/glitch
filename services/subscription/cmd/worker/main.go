@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"flag"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"log"
 	"os"
 	"os/signal"
@@ -28,6 +29,15 @@ import (
 const idlePoll = 15 * time.Second
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "subscription", "worker")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
 	role := flag.String("role", "all", "lifecycle | reservations | all")
 	flag.Parse()
 	if *role != "lifecycle" && *role != "reservations" && *role != "all" {

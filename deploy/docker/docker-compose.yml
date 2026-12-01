@@ -435,8 +435,8 @@ services:
   gateway-auth:
     profiles: ["apps"]
     build:
-      context: ../../services/gateway-auth
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/gateway-auth/Dockerfile
     container_name: glitch-gateway-auth
     restart: unless-stopped
     environment:
@@ -463,8 +463,8 @@ services:
   identity:
     profiles: ["apps"]
     build:
-      context: ../../services/identity
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/identity/Dockerfile
     container_name: glitch-identity
     restart: unless-stopped
     environment:
@@ -477,8 +477,8 @@ services:
   community:
     profiles: ["apps"]
     build:
-      context: ../../services/community
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/community/Dockerfile
     container_name: glitch-community
     restart: unless-stopped
     environment:
@@ -491,8 +491,8 @@ services:
   messaging:
     profiles: ["apps"]
     build:
-      context: ../../services/messaging
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/messaging/Dockerfile
     container_name: glitch-messaging
     restart: unless-stopped
     environment:
@@ -505,8 +505,8 @@ services:
   realtime:
     profiles: ["apps"]
     build:
-      context: ../../services/realtime
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/realtime/Dockerfile
     container_name: glitch-realtime
     restart: unless-stopped
     environment:
@@ -523,8 +523,8 @@ services:
   notification:
     profiles: ["apps"]
     build:
-      context: ../../services/notification
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/notification/Dockerfile
     container_name: glitch-notification
     restart: unless-stopped
     environment:
@@ -537,8 +537,8 @@ services:
   subscription:
     profiles: ["apps"]
     build:
-      context: ../../services/subscription
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/subscription/Dockerfile
     container_name: glitch-subscription
     restart: unless-stopped
     environment:

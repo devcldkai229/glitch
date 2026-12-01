@@ -4,7 +4,11 @@
   "projectType": "application",
   "root": "services/realtime",
   "sourceRoot": "services/realtime",
-  "tags": ["type:service", "lang:go", "scope:realtime"],
+  "tags": [
+    "type:service",
+    "lang:go",
+    "scope:realtime"
+  ],
   "targets": {
     "lint": {
       "executor": "nx:run-commands",
@@ -36,11 +40,16 @@
     },
     "build": {
       "executor": "nx:run-commands",
-      "outputs": ["{projectRoot}/bin"],
+      "outputs": [
+        "{projectRoot}/bin"
+      ],
       "options": {
         "cwd": "services/realtime",
         "command": "go build -o bin/api ./cmd/api"
       }
     }
-  }
+  },
+  "implicitDependencies": [
+    "go-platform"
+  ]
 }

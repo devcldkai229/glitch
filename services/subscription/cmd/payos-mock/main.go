@@ -7,8 +7,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"html/template"
 	"log"
 	"net"
@@ -51,6 +53,15 @@ func env(k, def string) string {
 }
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "subscription", "payos-mock")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
 	addr := env("PAYOS_MOCK_ADDR", "127.0.0.1:8099")
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil || (host != "127.0.0.1" && host != "localhost" && host != "::1") {

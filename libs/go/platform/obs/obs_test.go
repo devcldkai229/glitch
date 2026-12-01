@@ -1,4 +1,4 @@
-package unit_test
+package obs_test
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
-	"github.com/devcldkai229/glitch/services/commerce/internal/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // The breaker opens after 5 consecutive failures and then fails fast without
@@ -54,5 +54,28 @@ http_server_requests_total{code="418",method="GET",route="GET /v1/things/{id}",s
 `
 	if err := testutil.GatherAndCompare(obs.Registry, strings.NewReader(want), "http_server_requests_total"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A WebSocket upgrade reaches the handler with the server's own
+// ResponseWriter (it must be able to hijack the connection).
+func TestHTTPMiddlewarePassesWebSocketUpgradeUnwrapped(t *testing.T) {
+	mux := http.NewServeMux()
+	hijackable := false
+	mux.HandleFunc("GET /ws", func(w http.ResponseWriter, _ *http.Request) {
+		_, hijackable = w.(http.Hijacker)
+	})
+	srv := httptest.NewServer(obs.HTTP("obs-ws-test", mux))
+	defer srv.Close()
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/ws", nil)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if !hijackable {
+		t.Fatal("the upgrade handler must get a Hijacker")
 	}
 }

@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"context"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/feed"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sticker"
 	"net/http"
+	"time"
 
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/batchget"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/channelactivity"
@@ -28,6 +30,8 @@ import (
 
 // Deps wires Messaging HTTP handlers.
 type Deps struct {
+	// Ready probes the dependencies a request needs (the database); nil → 503.
+	Ready      func(ctx context.Context) error
 	Verifier   auth.Verifier
 	Send       *sendmessage.Handler
 	List       *listhistory.Handler
@@ -70,6 +74,16 @@ type Deps struct {
 func NewMux(deps Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", handleLive)
+	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if deps.Ready == nil || deps.Ready(ctx) != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("not ready"))
+			return
+		}
+		_, _ = w.Write([]byte("ready"))
+	})
 
 	authMW := RequireAccessToken(deps.Verifier)
 	mux.Handle("POST /v1/channels/{cid}/messages", authMW(http.HandlerFunc(handleSendMessage(deps.Send))))

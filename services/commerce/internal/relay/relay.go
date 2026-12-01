@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	evts "github.com/devcldkai229/glitch/libs/go/platform/events"
+	"go.opentelemetry.io/otel/trace"
 	"log"
 	"time"
 
@@ -55,6 +57,7 @@ type event struct {
 	id        uuid.UUID
 	eventType string
 	payload   []byte
+	trace     *string
 }
 
 // GiftFrame turns a gift.sent payload into the lane frame (no balances, no
@@ -129,7 +132,7 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	rows, err := tx.Query(ctx, `
-		SELECT event_id, event_type, payload FROM commerce.outbox_events
+		SELECT event_id, event_type, payload, trace_parent FROM commerce.outbox_events
 		 WHERE published_at IS NULL AND COALESCE(next_attempt_at, created_at) <= now()
 		 ORDER BY next_attempt_at, created_at
 		 LIMIT $1
@@ -139,7 +142,7 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 	}
 	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (event, error) {
 		var e event
-		err := row.Scan(&e.id, &e.eventType, &e.payload)
+		err := row.Scan(&e.id, &e.eventType, &e.payload, &e.trace)
 		return e, err
 	})
 	if err != nil || len(events) == 0 {
@@ -149,6 +152,9 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 	kind := map[uuid.UUID]string{}
 	for _, e := range events {
 		kind[e.id] = e.eventType
+		// The delivery span continues the trace of the request that wrote it (GL-ADR-051).
+		ectx, span := evts.Start(evts.FromTraceParent(ctx, derefTrace(e.trace)), trace.SpanKindProducer, "publish", e.eventType)
+		ctx := ectx
 		if e.eventType == "live.goal_changed" {
 			// Viewers refetch the live's board (GL-ADR-046); the frame carries no numbers.
 			var g struct {
@@ -158,6 +164,7 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 				if err := r.Publisher.Publish(ctx, Channel(g.BroadcastID), []byte(`{"type":"goal"}`)); err != nil {
 					log.Printf("relay: publish %s %s: %v", e.eventType, e.id, err)
 					failed = append(failed, e.id)
+					span.End()
 					continue
 				}
 			}
@@ -174,6 +181,7 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 			if ferr != nil {
 				log.Printf("relay: publish %s %s: %v", e.eventType, e.id, ferr)
 				failed = append(failed, e.id)
+				span.End()
 				continue
 			}
 		}
@@ -182,6 +190,7 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 				r.GiftChanged(ctx, t)
 			}
 		}
+		span.End()
 		ok = append(ok, e.id)
 	}
 	for _, id := range ok {
@@ -232,4 +241,11 @@ func (r *Relay) Cleanup(ctx context.Context) (int64, error) {
 		SELECT event_id FROM commerce.outbox_events
 		 WHERE published_at IS NOT NULL AND published_at < now() - interval '1 day' LIMIT 1000)`)
 	return tag.RowsAffected(), err
+}
+
+func derefTrace(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

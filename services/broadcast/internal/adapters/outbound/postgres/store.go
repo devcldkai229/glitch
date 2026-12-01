@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/devcldkai229/glitch/libs/go/platform/events"
 	"time"
 
 	"github.com/google/uuid"
@@ -83,8 +84,8 @@ func outbox(ctx context.Context, tx pgx.Tx, b live.Broadcast, eventType string, 
 		return err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO broadcast.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-		event_type, occurred_at, created_at, payload, next_attempt_at) VALUES ($1, 'broadcasts', $2, $3, $4, $5, $5, $6, $5)`,
-		uuid.Must(uuid.NewV7()), b.ID, b.Version, eventType, now, raw)
+		event_type, occurred_at, created_at, payload, next_attempt_at, trace_parent) VALUES ($1, 'broadcasts', $2, $3, $4, $5, $5, $6, $5, NULLIF($7, ''))`,
+		uuid.Must(uuid.NewV7()), b.ID, b.Version, eventType, now, raw, events.TraceParent(ctx))
 	return err
 }
 

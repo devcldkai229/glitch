@@ -12,11 +12,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/redisboard"
 	app "github.com/devcldkai229/glitch/services/commerce/internal/application/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/config"
-	"github.com/devcldkai229/glitch/services/commerce/internal/platform/obs"
 	"github.com/devcldkai229/glitch/services/commerce/internal/relay"
 )
 

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"log"
 	"net/http"
 	"os"
@@ -25,6 +26,16 @@ import (
 )
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set, /metrics on loopback (METRICS_ADDR overrides).
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "realtime", "api")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
+	obs.ServeMetrics(obsCtx, "127.0.0.1:9084")
 	cfg, err := config.Load(config.DefaultPort)
 	if err != nil {
 		log.Fatalf("config: %v", err)
@@ -77,7 +88,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
-		Handler: httpapi.NewMux(httpapi.Deps{
+		Handler: obs.HTTP("realtime", httpapi.NewMux(httpapi.Deps{
 			Verifier: verifier,
 			IssueTicket: &issueticket.Handler{
 				Users: users, Tickets: tickets, TTL: cfg.TicketTTL, WSURL: cfg.WSPublicURL,
@@ -85,7 +96,7 @@ func main() {
 			Tickets: tickets, Hub: h, Authz: authz, Presence: presence, Ephemeral: presence,
 			AllowedOrigins: cfg.AllowedOrigins, MaxFrame: cfg.MaxFrame, MaxSubs: cfg.MaxSubs,
 			Heartbeat: cfg.Heartbeat, IdleTimeout: cfg.IdleTimeout,
-		}),
+		})),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

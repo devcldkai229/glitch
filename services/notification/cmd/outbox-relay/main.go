@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"log"
 	"os"
 	"os/signal"
@@ -19,6 +20,15 @@ import (
 )
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "notification", "outbox-relay")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		log.Fatal("DATABASE_URL is required")

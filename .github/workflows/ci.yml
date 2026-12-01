@@ -56,6 +56,28 @@ jobs:
           GITHUB_BASE_REF: ${{ github.base_ref }}
         run: node tools/ci-affected.mjs
 
+  # Fitness functions and contract drift (GL-ADR-052): cheap, always run.
+  architecture:
+    name: Architecture and contracts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: "22"
+
+      - name: Bounded contexts, layers, data ownership, wiring
+        run: node tools/arch-check.mjs
+
+      - name: OpenAPI / AsyncAPI match the code
+        run: node tools/contracts-check.mjs
+
+      - name: Shared copies in sync
+        run: node tools/check-cachex-sync.mjs
+
   web:
     name: Web (apps/web)
     needs: affected
@@ -131,7 +153,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5.4.0
         with:
-          go-version-file: services/${{ matrix.service }}/go.mod
+          go-version-file: ${{ matrix.service == 'go-platform' && 'libs/go/platform/go.mod' || format('services/{0}/go.mod', matrix.service) }}
           cache: false
 
       - name: Install workspace

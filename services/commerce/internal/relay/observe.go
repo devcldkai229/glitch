@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/devcldkai229/glitch/services/commerce/internal/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // MaxAttempts: an event that failed this many deliveries becomes a dead

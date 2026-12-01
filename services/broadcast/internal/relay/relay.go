@@ -7,6 +7,8 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	evts "github.com/devcldkai229/glitch/libs/go/platform/events"
+	"go.opentelemetry.io/otel/trace"
 	"log"
 	"time"
 
@@ -44,6 +46,8 @@ type Event struct {
 	SchemaVersion    int
 	OccurredAt       time.Time
 	Payload          []byte
+	// TraceParent of the request that wrote the event (GL-ADR-051).
+	TraceParent *string
 }
 
 // BuildEnvelope maps an outbox row to the wire envelope.
@@ -106,7 +110,7 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	rows, err := tx.Query(ctx, `
-		SELECT event_id, aggregate_type, aggregate_id, aggregate_version, event_type, schema_version, occurred_at, payload
+		SELECT event_id, aggregate_type, aggregate_id, aggregate_version, event_type, schema_version, occurred_at, payload, trace_parent
 		  FROM broadcast.outbox_events
 		 WHERE published_at IS NULL AND COALESCE(next_attempt_at, created_at) <= now()
 		 ORDER BY next_attempt_at, created_at
@@ -118,7 +122,7 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Event, error) {
 		var e Event
 		err := row.Scan(&e.EventID, &e.AggregateType, &e.AggregateID, &e.AggregateVersion, &e.EventType,
-			&e.SchemaVersion, &e.OccurredAt, &e.Payload)
+			&e.SchemaVersion, &e.OccurredAt, &e.Payload, &e.TraceParent)
 		return e, err
 	})
 	if err != nil || len(events) == 0 {
@@ -126,7 +130,14 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 	}
 	var ok, failed []uuid.UUID
 	for _, e := range events {
-		if err := r.Publisher.Publish(ctx, BuildEnvelope(e)); err != nil {
+		// The publish span continues the trace of the request that wrote the event.
+		pctx, span := evts.Start(evts.FromTraceParent(ctx, deref(e.TraceParent)), trace.SpanKindProducer, "publish", e.EventType)
+		err := r.Publisher.Publish(pctx, BuildEnvelope(e))
+		if err != nil {
+			span.RecordError(err)
+		}
+		span.End()
+		if err != nil {
 			log.Printf("relay: publish %s %s: %v", e.EventType, e.EventID, err)
 			failed = append(failed, e.EventID)
 			continue
@@ -181,3 +192,10 @@ const engagementLock int64 = 0x676c696e74656e67 // "glinteng"
 
 // MaxEngagementBatch bounds one engagement scan.
 const MaxEngagementBatch = 500
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}

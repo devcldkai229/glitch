@@ -18,7 +18,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
 
-	"github.com/devcldkai229/glitch/services/commerce/internal/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"github.com/devcldkai229/glitch/services/commerce/internal/ports"
 )
 

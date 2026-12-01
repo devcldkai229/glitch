@@ -11,6 +11,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/devcldkai229/glitch/libs/go/platform/events"
+	"go.opentelemetry.io/otel/trace"
 	"log"
 	"net/url"
 	"strings"
@@ -102,6 +104,8 @@ func (c *Consumer) Run(ctx context.Context, handle Handler, perMessage time.Dura
 	for ctx.Err() == nil {
 		out, err := c.api.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
 			QueueUrl: aws.String(c.queueURL), MaxNumberOfMessages: 10, WaitTimeSeconds: c.wait,
+			// CloudEvents ce_* attributes and the W3C trace context (GL-ADR-051).
+			MessageAttributeNames: []string{"All"},
 		})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -120,9 +124,25 @@ func (c *Consumer) Run(ctx context.Context, handle Handler, perMessage time.Dura
 			if m.Body == nil || m.ReceiptHandle == nil {
 				continue
 			}
-			mctx, cancel := context.WithTimeout(ctx, perMessage)
+			attrs := map[string]string{}
+			for k, v := range m.MessageAttributes {
+				if v.StringValue != nil {
+					attrs[k] = *v.StringValue
+				}
+			}
+			kind := attrs["event_type"]
+			if kind == "" {
+				kind = attrs["ce_type"]
+			}
+			// The handling span joins the producer's trace when the message carries one.
+			mctx, span := events.Start(events.Extract(ctx, attrs), trace.SpanKindConsumer, "consume", kind)
+			mctx, cancel := context.WithTimeout(mctx, perMessage)
 			err := handle(mctx, []byte(*m.Body))
 			cancel()
+			if err != nil {
+				span.RecordError(err)
+			}
+			span.End()
 			if err != nil {
 				// Left in the queue: redelivered, then DLQ. Never log the body.
 				log.Printf("sqs: message %s not processed: %v", aws.ToString(m.MessageId), err)

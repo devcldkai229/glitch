@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/feed"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sticker"
 	"log"
@@ -48,6 +49,16 @@ import (
 )
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set, /metrics on loopback (METRICS_ADDR overrides).
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "messaging", "api")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
+	obs.ServeMetrics(obsCtx, "127.0.0.1:9083")
 	cfg, err := config.Load(config.DefaultPort)
 	if err != nil {
 		log.Fatalf("config: %v", err)
@@ -167,6 +178,7 @@ func main() {
 		}
 	}
 	mux := httpapi.NewMux(httpapi.Deps{
+		Ready:      func(ctx context.Context) error { return db.Pool.Ping(ctx) },
 		Verifier:   verifier,
 		Send:       &sendmessage.Handler{Users: users, Authz: authz, Limiter: limiter, Repo: repo, Threads: threads},
 		List:       &listhistory.Handler{Users: users, Authz: authz, Repo: repo, Around: repo},
@@ -201,7 +213,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
-		Handler:           mux,
+		Handler:           obs.HTTP("messaging", mux),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

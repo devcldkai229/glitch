@@ -43,6 +43,19 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
     Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
   }
 
+# Prebuilt units (services/<svc>/bin/*.exe) whose PID record was lost, e.g. a
+# run-all that was interrupted: they would keep their log files locked.
+$binRoot = (Join-Path (Get-GlitchRepoRoot) "services").ToLowerInvariant()
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+  Where-Object {
+    $_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant().StartsWith($binRoot) -and
+    $_.ExecutablePath.ToLowerInvariant().Contains("\bin\")
+  } |
+  ForEach-Object {
+    Write-Host "[stop] orphan $($_.Name) PID $($_.ProcessId)" -ForegroundColor Yellow
+    Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+  }
+
 # Also kill orphaned `go run` wrappers whose command line points at our service trees.
 $markers = @(
   $script:GlitchServices | ForEach-Object {

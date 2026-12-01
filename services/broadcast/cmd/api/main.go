@@ -13,10 +13,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	httpapi "github.com/devcldkai229/glitch/services/broadcast/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/broadcast/internal/auth"
 	"github.com/devcldkai229/glitch/services/broadcast/internal/config"
-	"github.com/devcldkai229/glitch/services/broadcast/internal/platform/obs"
 )
 
 func main() {

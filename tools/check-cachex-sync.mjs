@@ -17,8 +17,6 @@ const groups = [
     only: ["resolver.go"],
     copies: ["messaging", "notification", "realtime", "subscription"],
   },
-  // Observability baseline (GL-ADR-049); source of truth in commerce.
-  { pkg: ["internal", "platform", "obs"], source: "commerce", copies: ["broadcast"] },
 ];
 
 // Copies differ only in their own module path (generated-code imports).

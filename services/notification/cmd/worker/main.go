@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"log"
 	"net/http"
 	"os"
@@ -38,6 +39,15 @@ import (
 const sweepEvery = time.Hour
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "notification", "worker")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
 	role := flag.String("role", "all", "consumer | janitor | all")
 	flag.Parse()
 	if *role != "consumer" && *role != "janitor" && *role != "all" {

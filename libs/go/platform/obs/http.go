@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -52,7 +53,30 @@ func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 // request at debug (errors ≥ 500 at warn). Bodies, tokens and query strings
 // are never logged; the route pattern keeps metric cardinality bounded.
 func HTTP(service string, mux http.Handler) http.Handler {
-	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	traced := otelhttp.NewHandler(serve(service, mux), service, otelhttp.WithFilter(func(r *http.Request) bool {
+		return r.URL.Path != "/health/live" && r.URL.Path != "/health/ready"
+	}))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A WebSocket upgrade needs the server's own ResponseWriter (Hijack):
+		// no wrapper and no span around a connection that lives for hours, but
+		// the upgrade is still counted (code 101).
+		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			start := time.Now()
+			mux.ServeHTTP(w, r)
+			route := r.Pattern
+			if route == "" {
+				route = "unmatched"
+			}
+			httpRequests.WithLabelValues(service, route, r.Method, "101").Inc()
+			httpDuration.WithLabelValues(service, route, r.Method).Observe(time.Since(start).Seconds())
+			return
+		}
+		traced.ServeHTTP(w, r)
+	})
+}
+
+func serve(service string, mux http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &recorder{ResponseWriter: w, code: http.StatusOK}
 		mux.ServeHTTP(rec, r)
@@ -73,9 +97,6 @@ func HTTP(service string, mux http.Handler) http.Handler {
 		slog.Log(r.Context(), lvl, "http", "route", route, "method", r.Method, "status", rec.code,
 			"duration_ms", elapsed.Milliseconds(), "request_id", r.Header.Get("X-Request-Id"))
 	})
-	return otelhttp.NewHandler(inner, service, otelhttp.WithFilter(func(r *http.Request) bool {
-		return r.URL.Path != "/health/live" && r.URL.Path != "/health/ready"
-	}))
 }
 
 // Client is an http.Client whose calls carry the trace context (traceparent)

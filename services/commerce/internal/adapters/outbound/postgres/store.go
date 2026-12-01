@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/devcldkai229/glitch/libs/go/platform/events"
 	"time"
 
 	"github.com/google/uuid"
@@ -364,7 +365,8 @@ func outbox(ctx context.Context, tx pgx.Tx, aggType string, aggID uuid.UUID, eve
 		return err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO commerce.outbox_events (event_id, aggregate_type, aggregate_id, event_type, occurred_at,
-		payload, next_attempt_at) VALUES ($1, $2, $3, $4, $5, $6, now())`, newID(), aggType, aggID, eventType, now, raw)
+		payload, next_attempt_at, trace_parent) VALUES ($1, $2, $3, $4, $5, $6, now(), NULLIF($7, ''))`,
+		newID(), aggType, aggID, eventType, now, raw, events.TraceParent(ctx))
 	return err
 }
 

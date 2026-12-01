@@ -12,7 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/devcldkai229/glitch/services/broadcast/internal/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"github.com/devcldkai229/glitch/services/broadcast/internal/relay"
 )
 

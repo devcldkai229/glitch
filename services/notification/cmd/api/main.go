@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"log"
 	"net/http"
 	"os"
@@ -27,6 +28,16 @@ import (
 )
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set, /metrics on loopback (METRICS_ADDR overrides).
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "notification", "api")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
+	obs.ServeMetrics(obsCtx, "127.0.0.1:9085")
 	cfg, err := config.Load(config.DefaultPort, true)
 	if err != nil {
 		log.Fatalf("config: %v", err)
@@ -71,11 +82,11 @@ func main() {
 
 	srv := &http.Server{
 		Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
-		Handler: httpapi.NewMux(httpapi.Deps{
+		Handler: obs.HTTP("notification", httpapi.NewMux(httpapi.Deps{
 			Verifier: verifier,
 			Inbox:    &inbox.Handler{Users: users, Store: store, Community: community},
 			Prefs:    &prefs.Handler{Users: users, Store: pg},
-		}),
+		})),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second,
 	}

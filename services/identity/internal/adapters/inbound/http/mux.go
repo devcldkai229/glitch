@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
+	"time"
 
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/canceldeletion"
@@ -38,6 +40,8 @@ import (
 
 // Deps wires Identity HTTP handlers.
 type Deps struct {
+	// Ready probes the dependencies a request needs (the database); nil → 503.
+	Ready              func(ctx context.Context) error
 	Verifier           auth.Verifier
 	InternalKey        string
 	GetMe              *getme.Handler
@@ -85,6 +89,16 @@ type Deps struct {
 func NewMux(deps Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", handleLive)
+	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if deps.Ready == nil || deps.Ready(ctx) != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("not ready"))
+			return
+		}
+		_, _ = w.Write([]byte("ready"))
+	})
 
 	mux.HandleFunc("POST /auth/register", handleRegister(deps.Register))
 	mux.HandleFunc("POST /auth/verify-email", handleVerifyEmail(deps.Verify))

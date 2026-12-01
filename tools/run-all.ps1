@@ -86,8 +86,19 @@ foreach ($unit in $units) {
   $portLine = if ($isWorker) { "" } else { "`$env:PORT = '$port'; `$env:HTTP_BIND = '127.0.0.1'" }
 
   # Fresh log files for this launch.
-  "" | Set-Content -LiteralPath $logPath -Encoding utf8
-  "" | Set-Content -LiteralPath $errPath -Encoding utf8
+  # Fresh log files; a file still held by a leftover process gets a new name
+  # instead of aborting the whole run.
+  foreach ($pathVar in @("logPath", "errPath")) {
+    $path = Get-Variable -Name $pathVar -ValueOnly
+    try {
+      "" | Set-Content -LiteralPath $path -Encoding utf8 -ErrorAction Stop
+    } catch {
+      $alt = $path -replace "\.log$", (".{0}.log" -f (Get-Date -Format "HHmmss"))
+      Write-Host "[warn] $path is locked; logging to $alt" -ForegroundColor DarkYellow
+      Set-Variable -Name $pathVar -Value $alt
+      "" | Set-Content -LiteralPath $alt -Encoding utf8
+    }
+  }
 
   if ($Visible) {
     # Live console (no RedirectStandard* — that hides output from the window).

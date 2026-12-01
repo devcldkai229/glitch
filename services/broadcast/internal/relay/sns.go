@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/devcldkai229/glitch/libs/go/platform/events"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -66,6 +68,11 @@ func (p *SNS) Publish(ctx context.Context, env Envelope) error {
 	}
 	attrs := map[string]types.MessageAttributeValue{
 		"event_type": {DataType: aws.String("String"), StringValue: aws.String(env.EventType)},
+	}
+	// CloudEvents binary mode + trace context (GL-ADR-051); the body is unchanged.
+	when, _ := time.Parse(time.RFC3339Nano, env.OccurredAt)
+	for k, v := range events.Attributes(ctx, events.Meta{ID: env.EventID, Source: "/glitch/broadcast", Type: events.Type(env.EventType), Time: when}) {
+		attrs[k] = types.MessageAttributeValue{DataType: aws.String("String"), StringValue: aws.String(v)}
 	}
 	if env.CommunityID != "" {
 		attrs["community_id"] = types.MessageAttributeValue{DataType: aws.String("String"), StringValue: aws.String(env.CommunityID)}
