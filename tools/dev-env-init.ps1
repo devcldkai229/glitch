@@ -115,7 +115,7 @@ if (-not $dbPw) { throw "Identity DATABASE_URL must carry the local Postgres rol
 $dbPwEnc = [System.Uri]::EscapeDataString($dbPw)
 
 $existing = @{}
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment")) {
   $existing[$n] = Read-DotEnv (Join-Path (& $svcDir $n) ".env")
 }
 $all = @($idEnv) + @($existing.Values)
@@ -142,6 +142,8 @@ $keys = @{
   BROADCAST_INTERNAL_API_KEY      = Get-Or-NewKey "BROADCAST_INTERNAL_API_KEY" @($existing["broadcast"], $existing["commerce"])
   COMMERCE_INTERNAL_API_KEY       = Get-Or-NewKey "COMMERCE_INTERNAL_API_KEY" @($existing["commerce"])
   COSMETICS_INTERNAL_API_KEY      = Get-Or-NewKey "COSMETICS_INTERNAL_API_KEY" @($existing["cosmetics"], $existing["commerce"])
+  # Payment Service (GL-ADR-053): owners (Commerce) call it with this key.
+  PAYMENT_INTERNAL_API_KEY        = Get-Or-NewKey "PAYMENT_INTERNAL_API_KEY" @($existing["payment"], $existing["commerce"])
   # GLITCH Live (GL-ADR-040/041): signs playback grants and live-lane tickets;
   # shared by Broadcast Control (issues) and the Realtime live lane (verifies).
   LIVE_GRANT_SECRET               = Get-Or-NewKey "LIVE_GRANT_SECRET" @($existing["broadcast"], $existing["realtime"])
@@ -215,7 +217,7 @@ Set-DotEnv $identityEnvPath $idVals "identity"
 
 Set-DotEnv $dockerEnvPath @{ ELASTIC_PASSWORD = $esPw; LIVEKIT_API_SECRET = $keys.LIVEKIT_API_SECRET } "deploy/docker"
 
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment")) {
   $dir = & $svcDir $n
   $envPath = Join-Path $dir ".env"
   if (-not (Test-Path -LiteralPath $envPath)) {
@@ -331,6 +333,18 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
         $v["PAYOS_API_KEY"] = $keys.PAYOS_API_KEY; $v["PAYOS_CHECKSUM_KEY"] = $keys.PAYOS_CHECKSUM_KEY
       }
       $v["TOPUP_RETURN_URL"] = "http://localhost:3000/app/wallet/topup/return"
+      # Payments go through the Payment Service (GL-ADR-053).
+      $v["PAYMENT_INTERNAL_URL"] = "http://127.0.0.1:8096"; $v["PAYMENT_INTERNAL_API_KEY"] = $keys.PAYMENT_INTERNAL_API_KEY
+    }
+    "payment" {
+      # Payment Service (GL-ADR-053): intents, card simulator, PayOS (local mock), owner callbacks.
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_GRPC_ADDR", "COMMUNITY_GRPC_ADDR", "REDIS_URL")) { $v.Remove($k) }
+      $v["PORT"] = "8096"; $v["HTTP_BIND"] = "127.0.0.1"
+      $v["PAYMENT_INTERNAL_API_KEY"] = $keys.PAYMENT_INTERNAL_API_KEY
+      $v["PAYOS_BASE_URL"] = "http://127.0.0.1:8099"; $v["PAYOS_CLIENT_ID"] = "glitch-local-mock"
+      $v["PAYOS_API_KEY"] = $keys.PAYOS_API_KEY; $v["PAYOS_CHECKSUM_KEY"] = $keys.PAYOS_CHECKSUM_KEY
+      $v["COMMERCE_CALLBACK_URL"] = "http://127.0.0.1:8094/internal/v1/payment-events"
+      $v["COMMERCE_INTERNAL_API_KEY"] = $keys.COMMERCE_INTERNAL_API_KEY
     }
     "realtime" {
       $v["WS_PUBLIC_URL"] = "ws://127.0.0.1:8084/ws"; $v["WS_ALLOWED_ORIGINS"] = "localhost:3000"

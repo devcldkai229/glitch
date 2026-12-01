@@ -18,6 +18,7 @@ const GO_PROJECTS = new Set([
   "publishing",
   "broadcast",
   "commerce",
+  "payment",
   "gateway-auth",
   // Shared Go module (GL-ADR-050); services list it in implicitDependencies.
   "go-platform",

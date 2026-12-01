@@ -1,0 +1,52 @@
+package unit_test
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/devcldkai229/glitch/services/payment/internal/domain/payment"
+)
+
+func TestCardRules(t *testing.T) {
+	now := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	ok := payment.CardInput{Number: "5555 5555 5555 4444", CVC: "123", Name: "Tran Thi B", Expiry: "12/26"}
+	c, err := payment.CheckCard(ok, now)
+	if err != nil || c.Brand != "MASTERCARD" || c.Last4 != "4444" {
+		t.Fatalf("valid card: %+v %v", c, err)
+	}
+	for name, in := range map[string]payment.CardInput{
+		"luhn":   {Number: "4242424242424241", CVC: "123", Name: "A B", Expiry: "12/30"},
+		"cvc":    {Number: "4242424242424242", CVC: "12", Name: "A B", Expiry: "12/30"},
+		"name":   {Number: "4242424242424242", CVC: "123", Name: "A1", Expiry: "12/30"},
+		"format": {Number: "4242424242424242", CVC: "123", Name: "A B", Expiry: "13/30"},
+	} {
+		if _, err := payment.CheckCard(in, now); !errors.Is(err, payment.ErrCard) {
+			t.Fatalf("%s: want ErrCard, got %v", name, err)
+		}
+	}
+	if _, err := payment.CheckCard(payment.CardInput{Number: "4242424242424242", CVC: "123", Name: "A B", Expiry: "11/26"}, now); !errors.Is(err, payment.ErrExpired) {
+		t.Fatalf("expired: %v", err)
+	}
+}
+
+func TestStateMachine(t *testing.T) {
+	for _, c := range []struct {
+		from, to string
+		ok       bool
+	}{
+		{payment.StatePending, payment.StateSucceeded, true},
+		{payment.StatePending, payment.StateExpired, true},
+		{payment.StateSucceeded, payment.StateRefunded, true},
+		{payment.StateSucceeded, payment.StateFailed, false},
+		{payment.StateFailed, payment.StateSucceeded, false},
+		{payment.StateRefunded, payment.StateSucceeded, false},
+	} {
+		if payment.CanMove(c.from, c.to) != c.ok {
+			t.Fatalf("%s → %s", c.from, c.to)
+		}
+	}
+	if !payment.Final(payment.StateRefunded) || payment.Final(payment.StatePending) || payment.EventType(payment.StateSucceeded) != "payment.succeeded" {
+		t.Fatal("final states and event names")
+	}
+}

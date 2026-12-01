@@ -15,6 +15,7 @@ $script:GlitchServices = @(
   @{ Name = "publishing";   Port = 8092; RelPath = "services/publishing"; Workers = @("transcoder", "outbox-relay") }
   @{ Name = "broadcast";    Port = 8093; RelPath = "services/broadcast"; Workers = @("outbox-relay") }
   @{ Name = "commerce";     Port = 8094; RelPath = "services/commerce"; Workers = @("outbox-relay") }
+  @{ Name = "payment";      Port = 8096; RelPath = "services/payment"; Workers = @("outbox-relay") }
   # Python (uv workspace, GL-ADR-029): entry points from services/search/pyproject.toml
   # (search-api, search-indexer, search-chunker). Skipped when uv is missing.
   @{ Name = "search";       Port = 8090; RelPath = "services/search"; Lang = "py"; Workers = @("indexer", "chunker") }

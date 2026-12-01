@@ -53,7 +53,7 @@ func outbox(ctx context.Context, tx pgx.Tx, aggType string, aggID uuid.UUID, ver
 		return err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO publishing.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-		event_type, occurred_at, created_at, payload, next_attempt_at) VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $6)`,
+		event_type, occurred_at, created_at, payload, next_attempt_at) VALUES ($1, $2, $3, $4, $5, $6, $6, $7, now())`, // due on the DB clock
 		uuid.Must(uuid.NewV7()), aggType, aggID, version, eventType, now, raw)
 	return err
 }

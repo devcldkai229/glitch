@@ -17,6 +17,7 @@ CREATE SCHEMA IF NOT EXISTS cosmetics;
 CREATE SCHEMA IF NOT EXISTS publishing;
 CREATE SCHEMA IF NOT EXISTS broadcast;
 CREATE SCHEMA IF NOT EXISTS commerce;
+CREATE SCHEMA IF NOT EXISTS payment;
 
 -- Migration owners (DDL) and runtime app roles (DML) per context
 DO $$
@@ -118,11 +119,19 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'commerce_app') THEN
     EXECUTE format('CREATE ROLE commerce_app LOGIN PASSWORD %L', local_pw);
   END IF;
+
+  -- payment (GL-ADR-053)
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'payment_migrate') THEN
+    EXECUTE format('CREATE ROLE payment_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'payment_app') THEN
+    EXECUTE format('CREATE ROLE payment_app LOGIN PASSWORD %L', local_pw);
+  END IF;
 END
 $$;
 
 -- migrate CLIs may run CREATE SCHEMA IF NOT EXISTS (needs DB CREATE)
-GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate, media_migrate, cosmetics_migrate, publishing_migrate, broadcast_migrate, commerce_migrate;
+GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate, media_migrate, cosmetics_migrate, publishing_migrate, broadcast_migrate, commerce_migrate, payment_migrate;
 
 -- Ownership + grants: migrate owns schema; app has DML only after migrations
 GRANT USAGE, CREATE ON SCHEMA identity TO identity_migrate;
@@ -167,6 +176,9 @@ ALTER SCHEMA broadcast OWNER TO broadcast_migrate;
 GRANT USAGE, CREATE ON SCHEMA commerce TO commerce_migrate;
 GRANT USAGE ON SCHEMA commerce TO commerce_app;
 ALTER SCHEMA commerce OWNER TO commerce_migrate;
+GRANT USAGE, CREATE ON SCHEMA payment TO payment_migrate;
+GRANT USAGE ON SCHEMA payment TO payment_app;
+ALTER SCHEMA payment OWNER TO payment_migrate;
 
 -- Default privileges so future tables created by migrate are usable by app
 ALTER DEFAULT PRIVILEGES FOR ROLE identity_migrate IN SCHEMA identity
@@ -223,3 +235,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE commerce_migrate IN SCHEMA commerce
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO commerce_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE commerce_migrate IN SCHEMA commerce
   GRANT USAGE, SELECT ON SEQUENCES TO commerce_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE payment_migrate IN SCHEMA payment
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO payment_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE payment_migrate IN SCHEMA payment
+  GRANT USAGE, SELECT ON SEQUENCES TO payment_app;
