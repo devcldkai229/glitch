@@ -138,8 +138,9 @@ func (s *Store) StartGeneration(ctx context.Context, id uuid.UUID, version int64
 		}
 		b, err = scan(tx.QueryRow(ctx, `UPDATE broadcast.broadcasts b SET state = 'STARTING', generation = generation + 1,
 			stream_key = $3, publish_secret_hash = $4, stage_room = $5, started_at = $6, failure_code = NULL,
-			updated_at = $6, version = version + 1
-			WHERE b.id = $1 AND b.version = $2 AND b.state = 'DRAFT' RETURNING `+cols, id, version, streamKey, secretHash, room, now))
+			updated_at = $6, version = version + 1, start_trace_parent = NULLIF($7, '')
+			WHERE b.id = $1 AND b.version = $2 AND b.state = 'DRAFT' RETURNING `+cols, id, version, streamKey, secretHash, room, now,
+			events.TraceParent(ctx)))
 		if errors.Is(err, ports.ErrNotFound) {
 			return ports.ErrConflict
 		}
@@ -199,7 +200,17 @@ func (s *Store) MarkLive(ctx context.Context, id uuid.UUID, generation int, now 
 			updated_at = $3 WHERE broadcast_id = $1 AND generation = $2`, id, generation, now); err != nil {
 			return err
 		}
-		return outbox(ctx, tx, b, EventStarted, now)
+		// The watcher runs in the background: when the caller has no trace,
+		// broadcast.started continues the host's start request instead.
+		var startTrace *string
+		if err := tx.QueryRow(ctx, `SELECT start_trace_parent FROM broadcast.broadcasts WHERE id = $1`, id).Scan(&startTrace); err != nil {
+			return err
+		}
+		ectx := ctx
+		if events.TraceParent(ctx) == "" && startTrace != nil {
+			ectx = events.FromTraceParent(ctx, *startTrace)
+		}
+		return outbox(ectx, tx, b, EventStarted, now)
 	})
 	if err == nil && !moved {
 		b, err = s.Get(ctx, id)
