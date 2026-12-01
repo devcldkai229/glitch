@@ -40,7 +40,8 @@
         "value": 0.999
        }
       ]
-     }
+     },
+     "noValue": "no gifts yet"
     },
     "overrides": []
    },
@@ -210,7 +211,8 @@
    },
    "fieldConfig": {
     "defaults": {
-     "unit": "percentunit"
+     "unit": "percentunit",
+     "noValue": "0"
     },
     "overrides": []
    },
@@ -264,7 +266,10 @@
    },
    "fieldConfig": {
     "defaults": {
-     "unit": "none"
+     "unit": "none",
+     "min": 0,
+     "max": 2,
+     "decimals": 0
     },
     "overrides": []
    },
@@ -318,7 +323,8 @@
    },
    "fieldConfig": {
     "defaults": {
-     "unit": "ops"
+     "unit": "ops",
+     "noValue": "no events yet"
     },
     "overrides": []
    },
