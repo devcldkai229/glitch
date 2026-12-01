@@ -24,8 +24,9 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 	if err != nil {
 		log.Fatal(err)
 	}
+	store := &postgres.Store{Pool: pool}
 	svc := &app.Service{
-		Store:      &postgres.Store{Pool: pool},
+		Store:      store,
 		Users:      internalapi.NewIdentity(cfg.IdentityBaseURL, cfg.IdentityInternalKey),
 		Broadcasts: internalapi.NewBroadcast(cfg.BroadcastBaseURL, cfg.BroadcastInternalKey),
 		Effects:    internalapi.NewCosmetics(cfg.CosmeticsBaseURL, cfg.CosmeticsInternalKey),
@@ -44,5 +45,11 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 	}
 	// One minute: a designer's newly published gift is sendable soon after.
 	go svc.RunCatalogSync(ctx, cat, time.Minute)
-	return httpapi.RegisterFlares(svc)
+	flares := httpapi.RegisterFlares(svc)
+	// Live goals, top supporters, leaderboards (GL-ADR-046).
+	engagement := httpapi.RegisterEngagement(&app.Engagement{Service: svc, Store: store})
+	return func(mux *http.ServeMux, authMW, internalMW func(http.Handler) http.Handler) {
+		flares(mux, authMW, internalMW)
+		engagement(mux, authMW, internalMW)
+	}
 }

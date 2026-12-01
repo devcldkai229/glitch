@@ -133,6 +133,19 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 	}
 	var ok, failed []uuid.UUID
 	for _, e := range events {
+		if e.eventType == "live.goal_changed" {
+			// Viewers refetch the live's board (GL-ADR-046); the frame carries no numbers.
+			var g struct {
+				BroadcastID uuid.UUID `json:"broadcast_id"`
+			}
+			if json.Unmarshal(e.payload, &g) == nil && g.BroadcastID != uuid.Nil {
+				if err := r.Publisher.Publish(ctx, Channel(g.BroadcastID), []byte(`{"type":"goal"}`)); err != nil {
+					log.Printf("relay: publish %s %s: %v", e.eventType, e.id, err)
+					failed = append(failed, e.id)
+					continue
+				}
+			}
+		}
 		if e.eventType == "gift.sent" {
 			ch, frame, ferr := GiftFrame(e.payload)
 			if ferr == nil {

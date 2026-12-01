@@ -150,6 +150,39 @@ type Reconciliation struct {
 
 // Store is the ledger. Every money-like change is one transaction that
 // writes entries, caches, the business row and the outbox together.
+// Goal is a live's gift goal (GL-ADR-046).
+type Goal struct {
+	ID          uuid.UUID
+	BroadcastID uuid.UUID
+	HostID      uuid.UUID
+	Title       string
+	Target      int64
+	StartedAt   time.Time
+	// Progress: coins of committed gifts to the broadcast since StartedAt.
+	Progress int64
+}
+
+// Supporter is one sender's total on a broadcast, or a user's total in a leaderboard window.
+type Supporter struct {
+	UserID uuid.UUID
+	Coins  int64
+	Gifts  int64
+}
+
+// Engagement is goals, top supporters and leaderboards (all from gift_sends).
+type Engagement interface {
+	// SetGoal ends the broadcast's active goal (if any) and starts g, with an outbox event.
+	SetGoal(ctx context.Context, g Goal, now time.Time) (Goal, error)
+	// EndGoal ends the active goal; false when there was none.
+	EndGoal(ctx context.Context, broadcast uuid.UUID, now time.Time) (bool, error)
+	// ActiveGoal returns the active goal with its progress (ErrNotFound: none).
+	ActiveGoal(ctx context.Context, broadcast uuid.UUID) (Goal, error)
+	// Supporters ranks a broadcast's senders by coins (committed gifts).
+	Supporters(ctx context.Context, broadcast uuid.UUID, limit int) ([]Supporter, error)
+	// Leaderboard ranks recipients (side RECEIVED) or senders (SENT) in [from, to).
+	Leaderboard(ctx context.Context, side string, from, to time.Time, limit int) ([]Supporter, error)
+}
+
 type Store interface {
 	// SyncGifts upserts the seeds and retires every ACTIVE gift not among them.
 	SyncGifts(ctx context.Context, seeds []GiftSeed) (changed int, err error)
