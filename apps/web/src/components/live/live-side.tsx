@@ -43,7 +43,7 @@ export function SuggestedLives({ current, className }: { current: string; classN
       ) : items.length === 0 ? (
         <p className="px-1 text-xs text-glitch-muted">{t("live.suggestedEmpty")}</p>
       ) : (
-        <ul className="max-h-[calc(100dvh-10rem)] space-y-0.5 overflow-y-auto pr-1">
+        <ul className="scroll-quiet max-h-[calc(100dvh-10rem)] space-y-0.5 overflow-y-auto pr-1">
           {items.map((b) => {
             const host = q.data?.profiles[b.host_user_id];
             const on = b.id === current;

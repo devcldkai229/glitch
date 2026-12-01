@@ -421,3 +421,13 @@
   .uv-drift, .uv-float, .uv-particle, .uv-wave, .uv-shimmer { animation: none !important; }
   .uv-rain { display: none; }
 }
+
+/* Inner scroll areas (chat, comments, side lists): scroll with the wheel or
+   touch, no second visible bar next to the page's own. Keyboard scrolling
+   still works on focusable lists. */
+.scroll-quiet {
+  scrollbar-width: none;
+}
+.scroll-quiet::-webkit-scrollbar {
+  display: none;
+}

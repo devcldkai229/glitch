@@ -213,3 +213,8 @@ A LEGENDARY gift effect may carry `render.banner = {asset, box, text, font}`, se
 - `font`: 0.5..2, a multiple of the default size. The line is centred vertically in its area.
 
 Cosmetics refuses a banner on a non-LEGENDARY gift and an asset that is not an uploaded animation.
+
+Designers can also lay the banner out on a real live (web `components/live/live-banner-editor.tsx`, shown to the
+designer role only): the player of that live is the stage, a sample line runs, and Save writes `render.banner` through
+`PUT /v1/designer/gift-effects/{slug}` (a published gift gets a new revision; Commerce pins it on its next sync, so
+new sends use it while earlier receipts keep theirs).

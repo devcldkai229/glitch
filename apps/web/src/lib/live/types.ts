@@ -51,6 +51,14 @@ export type StageSeat = { token: string; url: string; identity: string };
  */
 export const LIVE_STAGE = "mx-auto aspect-[9/16] w-[min(100%,calc((100dvh-8.5rem)*9/16),484px)]";
 
+/** A landscape live is a big 16:9 screen: as wide as the column, as tall as the viewport allows. */
+export const LIVE_STAGE_WIDE = "mx-auto aspect-video w-[min(100%,calc((100dvh-8.5rem)*16/9))]";
+
+/** The player frame for a live's orientation. */
+export function liveStage(orientation: "LANDSCAPE" | "PORTRAIT"): string {
+  return orientation === "LANDSCAPE" ? LIVE_STAGE_WIDE : LIVE_STAGE;
+}
+
 export type PlaybackGrant = {
   /** Low-latency WebRTC seat (subscribe-only in the stage SFU room), when offered. */
   webrtc?: { url: string; token: string }; url: string; grant: string; expires_at: string };

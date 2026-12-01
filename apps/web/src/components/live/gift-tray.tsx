@@ -173,7 +173,7 @@ export function GiftTray({ broadcast, onSent }: { broadcast: Broadcast; onSent?:
           }}
         />
       ) : null}
-      <div role="radiogroup" aria-label={t("live.flares.giftsTitle")} className="grid max-h-[min(19rem,42dvh)] grid-cols-4 gap-1 overflow-y-auto pr-0.5">
+      <div role="radiogroup" aria-label={t("live.flares.giftsTitle")} className="scroll-quiet grid max-h-[min(19rem,42dvh)] grid-cols-4 gap-1 overflow-y-auto pr-0.5">
         {gifts.isPending
           ? Array.from({ length: 8 }, (_, i) => <span key={i} className="h-24 animate-pulse rounded-xl bg-white/5" />)
           : (gifts.data?.items ?? []).map((g) => {

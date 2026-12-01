@@ -205,7 +205,7 @@ export function LiveChat({
           </span>
         ))}
       </div>
-      <ol className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3 text-sm" aria-live="polite" data-testid="live-chat-lines">
+      <ol className="scroll-quiet min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3 text-sm" aria-live="polite" data-testid="live-chat-lines">
         {lines.length === 0 ? <li className="text-xs text-glitch-muted">{online ? t("live.chat.empty") : t("live.chat.offline")}</li> : null}
         {lines.map((l) => (
           <li key={l.id} className="group/line relative break-words">

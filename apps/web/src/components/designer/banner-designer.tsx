@@ -22,7 +22,7 @@ const MIN_H = 0.03;
  * corner to stretch it (the opposite corner stays put). Values are fractions
  * of the host and stay inside it.
  */
-function RectHandles({
+export function RectHandles({
   host,
   rect,
   onRect,

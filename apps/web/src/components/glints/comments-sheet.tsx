@@ -122,7 +122,7 @@ function CommentsBody({ glint }: { glint: Glint | null }) {
   const replyName = replyTo ? (profiles[replyTo.author_user_id]?.displayName ?? t("glints.card.unknownAuthor")) : "";
   return (
     <>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <div className="scroll-quiet min-h-0 flex-1 overflow-y-auto p-4">
           {q.isLoading ? (
             <ListSkeleton rows={4} />
           ) : q.isError ? (

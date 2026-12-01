@@ -2,20 +2,22 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Gift, Maximize, Minimize, Radio, Share2, X } from "lucide-react";
+import { Gift, Maximize, Minimize, PenTool, Radio, Share2, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { EmptyState, ErrorState, PageSkeleton } from "@/components/common/states";
 import { UserAvatar } from "@/components/common/user-avatar";
 import { LegendaryBanner } from "@/components/live/legendary-banner";
+import { LiveBannerEditor } from "@/components/live/live-banner-editor";
 import { LiveChat, type LaneFrame } from "@/components/live/live-chat";
 import { LivePlayer } from "@/components/live/live-player";
 import { FollowPill, SuggestedLives } from "@/components/live/live-side";
 import { buttonVariants } from "@/components/ui/button";
+import { useDesignerMe } from "@/hooks/cosmetics/use-designer";
 import { useBroadcast, useShareBroadcast } from "@/hooks/live/use-live";
 import { useFormat, useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
-import { LIVE_STAGE, watchable, type BroadcastDetail } from "@/lib/live/types";
+import { liveStage, watchable, type BroadcastDetail } from "@/lib/live/types";
 import { cn } from "@/lib/utils";
 
 /** Extra layers above the player (gift overlay, M6) receive live-lane frames. */
@@ -80,6 +82,9 @@ export function LiveWatch({
   const [frames, setFrames] = useState<LaneFrame[]>([]);
   const [trayOpen, setTrayOpen] = useState(false);
   const [full, setFull] = useState(false);
+  // Designers lay out LEGENDARY banners on the real player (GL-ADR-043).
+  const designer = useDesignerMe().data === true;
+  const [editing, setEditing] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -101,6 +106,8 @@ export function LiveWatch({
   const community = b.community_id ? q.data.communities[b.community_id] : undefined;
   const isLive = watchable(b.state) && !ended && !removed;
   const canGift = Boolean(tray) && b.gifts_enabled && b.role !== "HOST";
+  const wide = b.orientation === "LANDSCAPE";
+  const stageClass = liveStage(b.orientation);
   const toggleFull = () => {
     if (document.fullscreenElement) void document.exitFullscreen();
     else void stage.current?.requestFullscreen?.().catch(() => toast.error(t("live.fullscreen.failed")));
@@ -110,17 +117,23 @@ export function LiveWatch({
     <div
       ref={stage}
       className={cn(
-        "grid justify-center gap-4 lg:grid-cols-[auto_22rem]",
-        side && !full && "xl:grid-cols-[15rem_auto_22rem]",
+        "grid justify-center gap-4",
+        // A landscape live takes the whole column (a big screen); a vertical one keeps its phone frame.
+        wide ? "lg:grid-cols-[minmax(0,1fr)_22rem]" : "lg:grid-cols-[auto_22rem]",
+        // The suggested column sits beside phone lives only; a landscape live keeps the width for the screen.
+        side && !full && !wide && "xl:grid-cols-[15rem_auto_22rem]",
         full && "h-dvh w-screen grid-cols-[minmax(0,1fr)_minmax(16rem,22rem)] justify-normal gap-0 bg-black lg:grid-cols-[minmax(0,1fr)_22rem]",
       )}
       data-testid="live-stage"
       data-fullscreen={full ? "true" : "false"}
     >
-      {side && !full ? <SuggestedLives current={b.id} className="hidden xl:block" /> : null}
+      {side && !full && !wide ? <SuggestedLives current={b.id} className="hidden xl:block" /> : null}
       <div className={cn("min-w-0 space-y-3", full && "relative flex min-h-0 items-center justify-center space-y-0")}>
         {isLive ? (
-          <div className={cn("relative overflow-hidden", full ? "mx-auto aspect-[9/16] h-full max-w-full" : cn(LIVE_STAGE, "rounded-2xl"))} data-testid="live-frame">
+          <div className={cn("relative overflow-hidden", full ? (wide ? "mx-auto aspect-video w-[min(100%,calc(100dvh*16/9))]" : "mx-auto aspect-[9/16] h-full max-w-full") : cn(stageClass, "rounded-2xl"))}
+            data-testid="live-frame"
+            data-orientation={b.orientation}
+          >
             <LivePlayer broadcastId={b.id} />
             {Overlay ? <Overlay broadcastId={b.id} frames={frames} giftsEnabled={b.gifts_enabled} /> : null}
             {/* The host, as on a phone live: avatar, name and a quick Follow. */}
@@ -138,9 +151,24 @@ export function LiveWatch({
               </span>
               {b.role !== "HOST" ? <FollowPill userId={b.host_user_id} /> : null}
             </div>
-            <LegendaryBanner frames={frames} current={b.id} />
+            {editing ? <LiveBannerEditor onClose={() => setEditing(false)} /> : <LegendaryBanner frames={frames} current={b.id} />}
             <div className="absolute right-3 bottom-3 z-20 flex items-center gap-2">
               <ShareButton b={b} className={CONTROL} />
+              {designer && !editing ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTrayOpen(false);
+                    setEditing(true);
+                  }}
+                  aria-label={t("live.bannerEdit.open")}
+                  title={t("live.bannerEdit.open")}
+                  className={CONTROL}
+                  data-testid="live-banner-edit"
+                >
+                  <PenTool className="size-4" aria-hidden />
+                </button>
+              ) : null}
               {canGift ? (
                 <button
                   type="button"
@@ -166,8 +194,8 @@ export function LiveWatch({
                 {full ? <Minimize className="size-4" aria-hidden /> : <Maximize className="size-4" aria-hidden />}
               </button>
             </div>
-            {canGift && trayOpen && tray ? (
-              <div id="live-gift-panel" className="absolute inset-x-2 bottom-2 z-30 max-h-[calc(100%-4rem)] overflow-y-auto rounded-2xl motion-safe:animate-[legendary-in_200ms_ease-out]">
+            {canGift && trayOpen && tray && !editing ? (
+              <div id="live-gift-panel" className="scroll-quiet absolute inset-x-2 bottom-2 z-30 max-h-[calc(100%-4rem)] overflow-y-auto rounded-2xl motion-safe:animate-[legendary-in_200ms_ease-out]">
                 <button
                   type="button"
                   onClick={() => setTrayOpen(false)}
@@ -188,7 +216,7 @@ export function LiveWatch({
           />
         )}
         {!full ? (
-          <div className={cn("flex flex-wrap items-center gap-3", LIVE_STAGE, "aspect-auto")}>
+          <div className={cn("flex flex-wrap items-center gap-3", stageClass, "aspect-auto")}>
             <UserAvatar name={host?.displayName ?? "?"} dicebearSeed={host?.avatarSeed ?? null} size="md" />
             <div className="min-w-0 flex-1">
               <h1 className="truncate font-display text-lg font-semibold text-glitch-text">{b.title}</h1>

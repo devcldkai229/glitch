@@ -17,7 +17,7 @@ import { useShell } from "@/hooks/bff/use-shell";
 import { joinStage, useBroadcast, useCreateBroadcast, useEndBroadcast, useLiveAction, useStartBroadcast } from "@/hooks/live/use-live";
 import { useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
-import { audiencesForLive, LIVE_STAGE, watchable, type LiveAudience, type LiveOrigin } from "@/lib/live/types";
+import { audiencesForLive, liveStage, watchable, type LiveAudience, type LiveOrigin } from "@/lib/live/types";
 import { cn } from "@/lib/utils";
 
 const SELECT =
@@ -172,7 +172,7 @@ function Studio({ id }: { id: string }) {
   const b = q.data.broadcast;
   const host = b.role === "HOST";
   return (
-    <div className="grid justify-center gap-4 lg:grid-cols-[auto_22rem]">
+    <div className={cn("grid justify-center gap-4", b.orientation === "LANDSCAPE" ? "lg:grid-cols-[minmax(0,1fr)_22rem]" : "lg:grid-cols-[auto_22rem]")}>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="font-display text-xl font-semibold text-glitch-text">{b.title}</h2>
@@ -184,7 +184,7 @@ function Studio({ id }: { id: string }) {
             {t(`live.state.${b.state}`)}
           </span>
         </div>
-        <div className={cn("relative overflow-hidden rounded-2xl bg-black", LIVE_STAGE)}>
+        <div className={cn("relative overflow-hidden rounded-2xl bg-black", liveStage(b.orientation))}>
           <video ref={preview} className="size-full object-cover" muted playsInline autoPlay data-testid="live-preview" />
           {!seated ? <p className="absolute inset-0 grid place-items-center text-sm text-white/70">{t("live.preflight.title")}</p> : null}
           {/* The host sees LEGENDARY gifts too; a click opens that live in a new tab (the studio stays on air). */}
