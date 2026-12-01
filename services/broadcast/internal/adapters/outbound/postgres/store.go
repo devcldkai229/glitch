@@ -397,3 +397,40 @@ func (s *Store) RecordShare(ctx context.Context, id, user uuid.UUID, channel str
 	})
 	return total, err
 }
+
+// Restrictions: the latest chat and watch action of each target in one
+// broadcast (DISTINCT ON over the broadcast's moderation rows; the partial
+// *_latest indexes keep per-viewer lookups fast, and a host's panel reads one
+// broadcast at a time), kept when it still restricts.
+func (s *Store) Restrictions(ctx context.Context, id uuid.UUID, now time.Time) ([]ports.Restriction, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT DISTINCT ON (target_user_id, kind) target_user_id, kind, action, expires_at, actor_user_id, created_at
+		FROM (SELECT target_user_id, action, expires_at, actor_user_id, created_at, id,
+		             CASE WHEN action IN ('BAN_WATCH', 'UNBAN_WATCH') THEN 'WATCH' ELSE 'CHAT' END AS kind
+		        FROM broadcast.broadcast_moderation_actions
+		       WHERE broadcast_id = $1 AND target_user_id IS NOT NULL
+		         AND action IN ('BAN_CHAT', 'UNBAN_CHAT', 'TIMEOUT_CHAT', 'BAN_WATCH', 'UNBAN_WATCH')) t
+		ORDER BY target_user_id, kind, created_at DESC, id DESC`, id)
+	if err != nil {
+		return nil, err
+	}
+	all, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ports.Restriction, error) {
+		var x ports.Restriction
+		err := r.Scan(&x.UserID, &x.Kind, &x.Action, &x.Until, &x.By, &x.At)
+		return x, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ports.Restriction, 0, len(all))
+	for _, x := range all {
+		switch {
+		case x.Action == "BAN_CHAT" || x.Action == "BAN_WATCH":
+		case x.Action == "TIMEOUT_CHAT" && x.Until != nil && x.Until.After(now):
+		default:
+			continue
+		}
+		out = append(out, x)
+	}
+	return out, nil
+}

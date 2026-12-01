@@ -64,6 +64,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-045 | **Accepted** (2026-12-01) | GLITCH Live phase 2: Live Chat — the lane keeps the recent history (capped Redis list) and one pinned message, quotes replies from its own copy, stamps the author's stage role from the ticket; the stage pins | No viewer roster (GL-ADR-041 stands): "chatting now" is built from chat; no chat persistence beyond 12 h |
 | GL-ADR-046 | **Accepted** (2026-12-01) | Live engagement in Commerce: one gift goal per live (host only, progress = committed gift Coins since it started), top supporters per live, daily / weekly leaderboards (Vietnam calendar) of creators and supporters, all from `gift_sends`; goal changes reach the lane as a frame | No stored counters yet: aggregate queries on covering indexes + 30 s cache; rollups when volume needs them |
 | GL-ADR-047 | **Accepted** (2026-12-01) | Leaderboards made whole: day / week / month / all time, a Redis sorted-set read model rebuilt from `gift_sends` (Postgres stays the truth), the caller's place and place changes, closed windows' top 3 recorded once with Coin rewards (double-entry `LEADERBOARD_REWARD`), Hall of Fame and titles | Read model capped at 10 000 places; all-time rebuild is a full aggregate (rollup table when volume needs it); the standalone page refreshes every 5 s rather than over a socket |
+| GL-ADR-048 | **Accepted** (2026-12-01) | Live moderation completed: hosts appoint moderators (role MODERATOR in Broadcast, in the lane ticket, applied to open sockets at once); host, co-hosts and moderators delete messages in the lane (deleted ids kept beside the history, never replayed or quoted); a panel API lists active chat bans, timeouts and removals with lift; timeouts reach the muted viewer live | Message deletion is a lane action without a Broadcast audit row (the lane is a delivery boundary, chat is ephemeral 12 h history) |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -885,3 +886,24 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
 - Lần chạy đầu tiên đóng bù 3 kỳ gần nhất mỗi loại và trả thưởng cho các kỳ đó.
 - Trang bảng xếp hạng tự làm mới mỗi 5 s, nên quà mới hiện sau khoảng 3–8 s. Đẩy qua socket cần một topic công khai trong hub realtime, ghi trong mục việc tiếp theo.
 - Tổng hợp all-time quét toàn bộ `gift_sends` đã COMMITTED qua index covering. Khi khối lượng lớn sẽ cần bảng rollup.
+
+
+## 3.30 GL-ADR-048 — Moderation live đầy đủ (Accepted)
+
+**Quyết định.**
+- **Moderator:** host chỉ định bằng `POST /v1/broadcasts/{id}/moderators {user_id, active}` (tối đa 20; host không tự chỉ định mình).
+  - Vai trò lưu ở `broadcast_roles` (`MODERATOR`, ACTIVE hoặc REMOVED). Ticket mang `role: MODERATOR`.
+  - Broadcast phát frame `moderation/MODERATOR` lên lane; lane đổi vai trò của các socket đang mở ngay lập tức (không ghi đè HOST hay COHOST).
+  - Moderator được ban, timeout, mời ra và gỡ các hạn chế đó (`Moderate` đã cho phép từ trước), ghim và xoá tin.
+- **Bảng kiểm duyệt:** `GET /v1/broadcasts/{id}/moderation`, chỉ host và moderator gọi được, người khác nhận 404. Trả về `{slow_mode_seconds, gifts_enabled, gifts_allowed, moderators[], restricted[{user_id, kind CHAT|WATCH, action, until?, by, at}]}`. Hạn chế được tính từ hành động mới nhất của mỗi người theo từng loại (DISTINCT ON); timeout đã hết hạn thì bị loại.
+- **Xoá tin:** frame client `{"type":"delete","id"}` (host, cohost, moderator). Lane:
+  - thêm id vào `rt:live-del:{id}` (SET, TTL bằng lịch sử);
+  - phát `{"type":"deleted","id","by"}` cho mọi người;
+  - bỏ ghim nếu tin đó đang được ghim;
+  - không phát lại tin đó trong lịch sử, không cho trích dẫn hay ghim nó nữa.
+- **Web:**
+  - Menu trên từng dòng chat: xoá, khoá chat 1 phút/10 phút/1 giờ, tắt chat, mời ra, đặt hoặc gỡ moderator (chỉ host). Menu có cả trên trang xem live cho moderator.
+  - Người bị timeout hoặc ban thấy ngay trạng thái và giờ hết hạn, rồi tự chat lại được khi hết.
+  - Bảng Moderation trong studio: chế độ chậm, danh sách moderator, danh sách hạn chế kèm nút "Gỡ".
+
+**Hệ quả.** Việc xoá tin không có dòng audit trong Broadcast. Nếu cần audit, lane sẽ gửi sự kiện tới Broadcast; đây là đề xuất, chưa làm.

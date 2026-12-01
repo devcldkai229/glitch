@@ -124,7 +124,7 @@ with sync_playwright() as p:
     gw(H, "POST", "broadcast", f"/v1/broadcasts/{bc['id']}/end")
     b.close()
 
-out = subprocess.run(["uv", "run", "--no-project", "python", r"E:\programming\my_project\glitch\tools\load\cleanup.py", PREFIX], capture_output=True, text=True)
+out = subprocess.run(["uv", "run", "--no-project", "python", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "load", "cleanup.py"), PREFIX], capture_output=True, text=True)
 check("test broadcasts deleted", sql(f"SELECT count(*) FROM broadcast.broadcasts WHERE title LIKE '{PREFIX}%'") == "0", out.stdout.strip()[-120:])
 failed = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(failed)}/{len(results)} passed")

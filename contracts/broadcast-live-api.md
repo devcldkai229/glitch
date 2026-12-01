@@ -120,3 +120,13 @@ The web bell shows "{who} is live now". Clicking it opens `/app/live/{id}`.
 - **Full screen** covers the whole stage (player and live chat), so the realtime chat stays on the right.
 - **Gift position:** each gift effect plays where its designer placed it (`render.offset` from the centre, a fraction
   of the player).
+
+
+## Moderation (GL-ADR-048, 2026-12-01)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/v1/broadcasts/{id}/moderation` | Host or active moderator (else 404): `{slow_mode_seconds, gifts_enabled, gifts_allowed, moderators[user_id], restricted[{user_id, kind: CHAT\|WATCH, action: BAN_CHAT\|TIMEOUT_CHAT\|BAN_WATCH, until?, by, at}]}` |
+| POST | `/v1/broadcasts/{id}/moderators` | Host only (else 404): `{user_id, active}`; max 20; not the host (400). Lane frame `{"type":"moderation","action":"MODERATOR","user_id","active"}` |
+
+Live lane client frame `{"type":"delete","id"}` (HOST, COHOST, MODERATOR; else `error not_allowed`, unknown id `not_found`) → everyone gets `{"type":"deleted","id","by"}`; a pinned copy is unpinned. Tickets may carry `role: MODERATOR`.

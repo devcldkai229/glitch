@@ -748,8 +748,13 @@ func (s *Service) LiveTicket(ctx context.Context, p Principal, id uuid.UUID) (Ti
 	role := ""
 	if b.HostID == me {
 		role = "HOST"
-	} else if roles, err := s.Store.Roles(ctx, id); err == nil && activeRole(roles, me, "COHOST") {
-		role = "COHOST"
+	} else if roles, err := s.Store.Roles(ctx, id); err == nil {
+		switch {
+		case activeRole(roles, me, "COHOST"):
+			role = "COHOST"
+		case activeRole(roles, me, "MODERATOR"):
+			role = "MODERATOR"
+		}
 	}
 	canChat := b.ChatMode != "OFF"
 	if canChat {
@@ -897,6 +902,89 @@ func (s *Service) RespondCohost(ctx context.Context, p Principal, id uuid.UUID, 
 		}
 	}
 	return fail(s.Store.SetRole(ctx, id, me, "COHOST", state, by, s.now()))
+}
+
+// ModerationState is what the host's (or a moderator's) panel shows.
+type ModerationState struct {
+	SlowModeSeconds int
+	GiftsEnabled    bool
+	GiftsAllowed    bool
+	Moderators      []uuid.UUID
+	Restrictions    []ports.Restriction
+}
+
+// Moderation returns the live's settings, its moderators and the viewers who
+// are banned from chat, timed out or removed (host and moderators only).
+func (s *Service) Moderation(ctx context.Context, p Principal, id uuid.UUID) (ModerationState, error) {
+	me, err := s.actor(ctx, p)
+	if err != nil {
+		return ModerationState{}, err
+	}
+	b, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return ModerationState{}, ErrNotFound
+	}
+	roles, err := s.Store.Roles(ctx, id)
+	if err != nil {
+		return ModerationState{}, fail(err)
+	}
+	if b.HostID != me && !activeRole(roles, me, "MODERATOR") {
+		return ModerationState{}, ErrNotFound
+	}
+	st := ModerationState{SlowModeSeconds: b.SlowModeSeconds, GiftsEnabled: b.GiftsEnabled, GiftsAllowed: live.GiftsAllowed(b.Orientation)}
+	for _, r := range roles {
+		if r.Role == "MODERATOR" && r.State == "ACTIVE" {
+			st.Moderators = append(st.Moderators, r.UserID)
+		}
+	}
+	if st.Restrictions, err = s.Store.Restrictions(ctx, id, s.now()); err != nil {
+		return st, fail(err)
+	}
+	return st, nil
+}
+
+// MaxModerators bounds the moderators of one broadcast.
+const MaxModerators = 20
+
+// SetModerator lets the host make a viewer a moderator of the live (or stop
+// it). A moderator bans, times out, removes, pins and deletes messages; the
+// lane applies the change to their open sockets at once.
+func (s *Service) SetModerator(ctx context.Context, p Principal, id, user uuid.UUID, active bool) error {
+	me, err := s.actor(ctx, p)
+	if err != nil {
+		return err
+	}
+	b, err := s.Store.Get(ctx, id)
+	if err != nil || b.HostID != me {
+		return ErrNotFound
+	}
+	if user == uuid.Nil || user == b.HostID {
+		return ErrInvalid
+	}
+	state := "REMOVED"
+	if active {
+		roles, err := s.Store.Roles(ctx, id)
+		if err != nil {
+			return fail(err)
+		}
+		n := 0
+		for _, r := range roles {
+			if r.Role == "MODERATOR" && r.State == "ACTIVE" && r.UserID != user {
+				n++
+			}
+		}
+		if n >= MaxModerators {
+			return fmt.Errorf("%w: at most %d moderators", ErrInvalid, MaxModerators)
+		}
+		state = "ACTIVE"
+	}
+	if err := s.Store.SetRole(ctx, id, user, "MODERATOR", state, me, s.now()); err != nil {
+		return fail(err)
+	}
+	if s.Bus != nil {
+		_ = s.Bus.Publish(ctx, id, map[string]any{"type": "moderation", "action": "MODERATOR", "user_id": user, "active": active})
+	}
+	return nil
 }
 
 // ModerateInput is a host action on the live chat or settings.

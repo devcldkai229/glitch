@@ -910,3 +910,73 @@ func TestDiscoveryThumbnailsAndTopics(t *testing.T) {
 		t.Fatalf("ended broadcast thumbnail: %v", err)
 	}
 }
+
+func (m *memStore) Restrictions(_ context.Context, id uuid.UUID, now time.Time) ([]ports.Restriction, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []ports.Restriction
+	for k, on := range m.bans {
+		if on && k[0] == id {
+			out = append(out, ports.Restriction{UserID: k[1], Kind: "CHAT", Action: "BAN_CHAT", At: now})
+		}
+	}
+	for u, on := range m.removed[id] {
+		if on {
+			out = append(out, ports.Restriction{UserID: u, Kind: "WATCH", Action: "BAN_WATCH", At: now})
+		}
+	}
+	return out, nil
+}
+
+// TestModeratorsAndPanel: only the host appoints moderators (never itself);
+// a moderator's ticket says MODERATOR, it may ban and read the panel (which
+// lists the restricted viewers); a plain viewer may do neither; removing
+// the role takes it away.
+func TestModeratorsAndPanel(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	ctx := context.Background()
+	v := w.personal(t, live.AudiencePublic)
+	id := v.Broadcast.ID
+	_, _ = w.svc.JoinStage(ctx, as("host"), id, "h")
+	_, _ = w.svc.Start(ctx, as("host"), id, v.Broadcast.Version)
+	w.origin.playable = true
+	w.svc.Tick(ctx)
+	troll := uuid.Must(uuid.NewV7())
+
+	if _, err := w.svc.Moderation(ctx, as("viewer"), id); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("a viewer has no panel: %v", err)
+	}
+	if err := w.svc.Moderate(ctx, app.ModerateInput{Principal: as("viewer"), ID: id, Action: "BAN_CHAT", Target: troll}); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("a viewer may not ban: %v", err)
+	}
+	if err := w.svc.SetModerator(ctx, as("viewer"), id, w.viewer, true); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("only the host appoints: %v", err)
+	}
+	if err := w.svc.SetModerator(ctx, as("host"), id, w.host, true); !errors.Is(err, app.ErrInvalid) {
+		t.Fatalf("the host is not its own moderator: %v", err)
+	}
+	if err := w.svc.SetModerator(ctx, as("host"), id, w.viewer, true); err != nil {
+		t.Fatal(err)
+	}
+	tk, err := w.svc.LiveTicket(ctx, as("viewer"), id)
+	if err != nil || ticketRole(t, tk.Token) != "MODERATOR" {
+		t.Fatalf("moderator ticket role: %v", err)
+	}
+	if err := w.svc.Moderate(ctx, app.ModerateInput{Principal: as("viewer"), ID: id, Action: "BAN_CHAT", Target: troll}); err != nil {
+		t.Fatalf("a moderator bans: %v", err)
+	}
+	st, err := w.svc.Moderation(ctx, as("viewer"), id)
+	if err != nil || len(st.Moderators) != 1 || st.Moderators[0] != w.viewer || len(st.Restrictions) != 1 || st.Restrictions[0].UserID != troll {
+		t.Fatalf("panel: %+v %v", st, err)
+	}
+	if err := w.svc.SetModerator(ctx, as("host"), id, w.viewer, false); err != nil {
+		t.Fatal(err)
+	}
+	if tk, _ := w.svc.LiveTicket(ctx, as("viewer"), id); ticketRole(t, tk.Token) != "" {
+		t.Fatal("a removed moderator's ticket has no role")
+	}
+	if _, err := w.svc.Moderation(ctx, as("viewer"), id); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("a removed moderator has no panel: %v", err)
+	}
+}

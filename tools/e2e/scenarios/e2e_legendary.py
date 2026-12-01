@@ -94,7 +94,7 @@ with sync_playwright() as p:
     b.close()
 
 if ids:
-    out = subprocess.run(["uv", "run", "--no-project", "python", r"E:\programming\my_project\glitch\tools\load\cleanup.py", "E2E legendary"],
+    out = subprocess.run(["uv", "run", "--no-project", "python", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "load", "cleanup.py"), "E2E legendary"],
                          capture_output=True, text=True)
     left = subprocess.run(["docker", "exec", "glitch-postgres", "psql", "-U", "glitch", "-d", "glitch", "-tAc",
                            "SELECT count(*) FROM broadcast.broadcasts WHERE title LIKE 'E2E legendary%'"], capture_output=True, text=True).stdout.strip()

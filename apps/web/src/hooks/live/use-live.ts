@@ -117,3 +117,53 @@ export function useLiveAction() {
     onSettled: (_d, _e, a) => void qc.invalidateQueries({ queryKey: liveKeys.one(a.id) }),
   });
 }
+
+/** One viewer's active restriction: chat ban, running timeout (until) or removal (WATCH). */
+export type Restriction = { user_id: string; kind: "CHAT" | "WATCH"; action: "BAN_CHAT" | "TIMEOUT_CHAT" | "BAN_WATCH"; until?: string; by: string; at: string };
+export type ModerationState = {
+  slow_mode_seconds: number;
+  gifts_enabled: boolean;
+  gifts_allowed: boolean;
+  moderators: string[];
+  restricted: Restriction[];
+};
+export type ModerateBody = {
+  action: "BAN_CHAT" | "UNBAN_CHAT" | "TIMEOUT_CHAT" | "BAN_WATCH" | "UNBAN_WATCH" | "SLOW_MODE" | "DISABLE_GIFTS" | "ENABLE_GIFTS";
+  user_id?: string;
+  seconds?: number;
+  duration_seconds?: number;
+};
+
+const moderationKey = (id: string) => ["live", "moderation", id] as const;
+
+/** The host's / a moderator's panel: settings, moderators, restricted viewers. */
+export function useModeration(id: string, enabled = true) {
+  return useQuery({
+    queryKey: moderationKey(id),
+    enabled,
+    queryFn: ({ signal }) => bffFetch<ModerationState>(`${GW}/broadcasts/${id}/moderation`, { signal }),
+    staleTime: 10_000,
+    retry: false,
+  });
+}
+
+/** Ban, time out, remove, lift, slow mode, gifts — the panel refreshes after each. */
+export function useModerate(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ModerateBody) => bffFetch<unknown>(`${GW}/broadcasts/${id}/moderation`, { method: "POST", body }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: moderationKey(id) });
+      void qc.invalidateQueries({ queryKey: liveKeys.one(id) });
+    },
+  });
+}
+
+/** The host appoints or removes a moderator of the live. */
+export function useSetModerator(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { user_id: string; active: boolean }) => bffFetch<unknown>(`${GW}/broadcasts/${id}/moderators`, { method: "POST", body: v }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: moderationKey(id) }),
+  });
+}

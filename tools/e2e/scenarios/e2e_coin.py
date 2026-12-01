@@ -259,7 +259,7 @@ with sync_playwright() as p:
     b.close()
 
 # Clean up: test broadcasts and the test gift (ledger rows stay: append-only).
-out = subprocess.run(["uv", "run", "--no-project", "python", r"E:\programming\my_project\glitch\tools\load\cleanup.py", "E2E coin"], capture_output=True, text=True)
+out = subprocess.run(["uv", "run", "--no-project", "python", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "load", "cleanup.py"), "E2E coin"], capture_output=True, text=True)
 left = sql("SELECT count(*) FROM broadcast.broadcasts WHERE title LIKE 'E2E coin%'")
 check("test broadcasts deleted", left == "0", (out.stdout.strip()[-200:], left))
 if test_gift:

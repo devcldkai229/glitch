@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, CornerDownRight, MessageSquareOff, Pin, PinOff, Reply, Send, Smile, UserX, Users, X } from "lucide-react";
+import { ArrowDown, Clock, CornerDownRight, MessageSquareOff, MoreHorizontal, Pin, PinOff, Reply, Send, Shield, ShieldOff, Smile, Trash2, UserX, Users, X } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { useAppSession } from "@/hooks/use-app-session";
 
 import { UserAvatar } from "@/components/common/user-avatar";
@@ -9,9 +11,10 @@ import { DecoratedAvatar, Nameplate } from "@/components/cosmetics/decorations";
 import { useBilingual } from "@/components/live/gift-overlay";
 import { GiftThumb } from "@/components/live/gift-thumb";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { useGiftEffects, useGifts } from "@/hooks/live/use-flares";
-import { liveTicket } from "@/hooks/live/use-live";
+import { liveTicket, useModerate, useModeration, useSetModerator, type ModerateBody } from "@/hooks/live/use-live";
 import { useFormat, useT } from "@/i18n/provider";
 import { bffFetch } from "@/lib/bff/client";
 import type { ProfileRef } from "@/lib/community/mappers";
@@ -29,6 +32,7 @@ export type LaneFrame = Record<string, unknown> & { type: string };
 const ROLE_BADGE: Record<string, string> = {
   HOST: "bg-glitch-danger/15 text-glitch-danger ring-glitch-danger/30",
   COHOST: "bg-violet-500/15 text-violet-300 ring-violet-400/30",
+  MODERATOR: "bg-emerald-500/15 text-emerald-300 ring-emerald-400/30",
 };
 const TIER_RING: Record<string, string> = {
   SMALL: "ring-white/10",
@@ -63,7 +67,6 @@ export function LiveChat({
   onFrame,
   onEnded,
   onRemoved,
-  moderate,
   hostId,
   className,
 }: {
@@ -72,8 +75,6 @@ export function LiveChat({
   onEnded?: () => void;
   /** The host removed this viewer from the broadcast (the lane closes the socket). */
   onRemoved?: () => void;
-  /** Host tools on each chat line: ban from chat, remove from the broadcast. */
-  moderate?: (userId: string, action: "BAN_CHAT" | "BAN_WATCH") => void;
   hostId?: string;
   /** Full-screen watch: the chat column over the black stage. */
   className?: string;
@@ -118,6 +119,44 @@ export function LiveChat({
     removedCb.current = onRemoved;
   });
   const pending = useRef(new Set<string>());
+  const qc = useQueryClient();
+  // Moderation aimed at me (ban, timeout, lift, moderator role) applies at once.
+  const meRef = useRef(me);
+  const unmute = useRef<number | undefined>(undefined);
+  const applyRef = useRef<(f: LaneFrame) => void>(() => {});
+  useEffect(() => {
+    meRef.current = me;
+    applyRef.current = (f: LaneFrame) => {
+      window.clearTimeout(unmute.current);
+      switch (f.action) {
+        case "BAN_CHAT":
+          setCanChat(false);
+          setNotice(t("live.chat.youBanned"));
+          break;
+        case "TIMEOUT_CHAT": {
+          const until = typeof f.until === "string" ? Date.parse(f.until) : NaN;
+          setCanChat(false);
+          if (Number.isFinite(until)) {
+            setNotice(t("live.chat.youTimedOut", { time: fmt.date(new Date(until), { timeStyle: "short" }) }));
+            unmute.current = window.setTimeout(() => {
+              setCanChat(true);
+              setNotice(t("live.chat.youCanChat"));
+            }, Math.max(0, until - Date.now()));
+          }
+          break;
+        }
+        case "UNBAN_CHAT":
+          setCanChat(true);
+          setNotice(t("live.chat.youCanChat"));
+          break;
+        case "MODERATOR":
+          setRole((r) => (r === "HOST" || r === "COHOST" ? r : f.active ? "MODERATOR" : ""));
+          if (f.active) setNotice(t("live.chat.youMod"));
+          break;
+      }
+    };
+  });
+  useEffect(() => () => window.clearTimeout(unmute.current), []);
 
   const resolveNames = useCallback((ids: string[]) => {
     const missing = [...new Set(ids)].filter((id) => id && !pending.current.has(id));
@@ -185,6 +224,13 @@ export function LiveChat({
             }
             case "moderation":
               if (f.action === "SLOW_MODE") setSlow(Number(f.seconds) || 0);
+              if (f.user_id && f.user_id === meRef.current) applyRef.current(f);
+              // The host's / moderators' panel follows actions taken by others too.
+              void qc.invalidateQueries({ queryKey: ["live", "moderation", broadcastId] });
+              break;
+            case "deleted":
+              // The stage or a moderator removed a message for everyone.
+              setLines((ls) => ls.filter((l) => l.id !== f.id));
               break;
             case "gift":
               if (isGiftFrame(f)) {
@@ -251,7 +297,7 @@ export function LiveChat({
       window.clearTimeout(timer);
       ws.current?.close();
     };
-  }, [broadcastId, resolveNames, t]);
+  }, [broadcastId, resolveNames, t, qc]);
 
   // Bursts float away after their animation.
   useEffect(() => {
@@ -296,6 +342,8 @@ export function LiveChat({
   };
   const react = (key: string) => sendFrame({ type: "react", key });
   const stage = role === "HOST" || role === "COHOST";
+  // Moderators pin and delete like the stage, and get the moderation menu.
+  const mod = stage || role === "MODERATOR";
 
   // Who is chatting (the lane keeps no viewer roster, GL-ADR-041): authors of the recent lines.
   const chatters = useMemo(() => {
@@ -456,7 +504,7 @@ export function LiveChat({
                       <Reply className="size-3.5" aria-hidden />
                     </button>
                   ) : null}
-                  {stage ? (
+                  {mod && !l.gift ? (
                     <button
                       type="button"
                       onClick={() => sendFrame({ type: "pin", id: l.id })}
@@ -468,28 +516,14 @@ export function LiveChat({
                       <Pin className="size-3.5" aria-hidden />
                     </button>
                   ) : null}
-                  {moderate && l.user_id !== hostId ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => moderate(l.user_id, "BAN_CHAT")}
-                        aria-label={t("live.chat.banChat", { name: p?.displayName ?? "…" })}
-                        title={t("live.chat.banChat", { name: p?.displayName ?? "…" })}
-                        className="grid size-6 place-items-center rounded text-glitch-muted outline-none hover:text-glitch-text focus-visible:ring-2 focus-visible:ring-glitch-accent"
-                      >
-                        <MessageSquareOff className="size-3.5" aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => moderate(l.user_id, "BAN_WATCH")}
-                        aria-label={t("live.chat.removeViewer", { name: p?.displayName ?? "…" })}
-                        title={t("live.chat.removeViewer", { name: p?.displayName ?? "…" })}
-                        className="grid size-6 place-items-center rounded text-glitch-danger outline-none hover:bg-glitch-danger/10 focus-visible:ring-2 focus-visible:ring-glitch-accent"
-                        data-testid="remove-viewer"
-                      >
-                        <UserX className="size-3.5" aria-hidden />
-                      </button>
-                    </>
+                  {mod && !l.gift && l.user_id !== hostId && l.user_id !== me ? (
+                    <LineModMenu
+                      broadcastId={broadcastId}
+                      line={l}
+                      name={p?.displayName ?? "…"}
+                      host={role === "HOST"}
+                      onDelete={() => sendFrame({ type: "delete", id: l.id })}
+                    />
                   ) : null}
                 </span>
               </li>
@@ -651,3 +685,79 @@ export function LiveChat({
   );
 }
 
+
+const TIMEOUTS = [60, 600, 3600] as const;
+
+/** The moderation menu of one chat line (stage and moderators). */
+function LineModMenu({ broadcastId, line, name, host, onDelete }: { broadcastId: string; line: ChatLine; name: string; host: boolean; onDelete: () => void }) {
+  const t = useT();
+  const fmt = useFormat();
+  const act = useModerate(broadcastId);
+  const panel = useModeration(broadcastId, host);
+  const setMod = useSetModerator(broadcastId);
+  const isMod = panel.data?.moderators.includes(line.user_id) ?? line.role === "MODERATOR";
+  const run = (body: ModerateBody, ok: string) =>
+    act.mutate({ ...body, user_id: line.user_id }, { onSuccess: () => toast.success(ok), onError: () => toast.error(t("live.chat.moderateFailed")) });
+  const span = (s: number) => (s < 3600 ? `${s / 60} min` : `${s / 3600} h`);
+  const item = "gap-2";
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <button
+            type="button"
+            aria-label={t("live.chat.modMenu", { name })}
+            title={t("live.chat.modMenu", { name })}
+            className="grid size-6 place-items-center rounded text-glitch-muted outline-none hover:text-glitch-text focus-visible:ring-2 focus-visible:ring-glitch-accent"
+            data-testid="chat-mod-menu"
+          />
+        }
+      >
+        <MoreHorizontal className="size-3.5" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuItem className={item} onClick={() => { onDelete(); toast.success(t("live.chat.deleted")); }} data-testid="chat-delete">
+          <Trash2 className="size-4" aria-hidden /> {t("live.chat.deleteMessage")}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {TIMEOUTS.map((s) => (
+          <DropdownMenuItem
+            key={s}
+            className={item}
+            onClick={() => run({ action: "TIMEOUT_CHAT", duration_seconds: s }, t("live.chat.timedOut", { name, time: fmt.date(new Date(Date.now() + s * 1000), { timeStyle: "short" }) }))}
+            data-testid={`chat-timeout-${s}`}
+          >
+            <Clock className="size-4" aria-hidden /> {t("live.chat.timeoutFor", { time: span(s) })}
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuItem className={item} onClick={() => run({ action: "BAN_CHAT" }, t("live.chat.banned"))} data-testid="chat-ban">
+          <MessageSquareOff className="size-4" aria-hidden /> {t("live.chat.banChat", { name })}
+        </DropdownMenuItem>
+        <DropdownMenuItem className={cn(item, "text-glitch-danger")} onClick={() => run({ action: "BAN_WATCH" }, t("live.chat.removed"))} data-testid="remove-viewer">
+          <UserX className="size-4" aria-hidden /> {t("live.chat.removeViewer", { name })}
+        </DropdownMenuItem>
+        {host ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className={item}
+              onClick={() =>
+                setMod.mutate(
+                  { user_id: line.user_id, active: !isMod },
+                  {
+                    onSuccess: () => toast.success(t(isMod ? "live.chat.modRemoved" : "live.chat.modAdded", { name })),
+                    onError: () => toast.error(t("live.chat.moderateFailed")),
+                  },
+                )
+              }
+              data-testid="chat-make-mod"
+            >
+              {isMod ? <ShieldOff className="size-4" aria-hidden /> : <Shield className="size-4" aria-hidden />}
+              {t(isMod ? "live.chat.removeMod" : "live.chat.makeMod")}
+            </DropdownMenuItem>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}

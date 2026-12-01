@@ -86,7 +86,7 @@ func Verify(secret []byte, tok string, now time.Time) (Ticket, error) {
 		return Ticket{}, errors.New("live: bad ticket ids")
 	}
 	role := c.Role
-	if role != "HOST" && role != "COHOST" {
+	if role != "HOST" && role != "COHOST" && role != "MODERATOR" {
 		role = ""
 	}
 	return Ticket{Broadcast: b, User: u, CanChat: c.CanChat, Slow: c.Slow, Role: role}, nil
@@ -128,6 +128,13 @@ type chatFrame struct {
 	Reply  *replyRef `json:"reply,omitempty"`
 }
 
+// deletedKey holds the ids of messages the stage or a moderator removed: the
+// history replay and replies skip them (the list itself is append-only).
+func deletedKey(room uuid.UUID) string { return "rt:live-del:" + room.String() }
+
+// mayModerate: the stage (host, cohosts) and moderators pin and delete.
+func mayModerate(role string) bool { return role == "HOST" || role == "COHOST" || role == "MODERATOR" }
+
 // replyRef quotes the message answered, as the lane has it (never the client's copy).
 type replyRef struct {
 	ID     uuid.UUID `json:"id"`
@@ -139,6 +146,9 @@ type replyRef struct {
 func (l *Lane) findChat(ctx context.Context, room, id uuid.UUID) (chatFrame, bool) {
 	items, err := l.Redis.LRange(ctx, historyKey(room), 0, HistoryLen-1).Result()
 	if err != nil {
+		return chatFrame{}, false
+	}
+	if gone, _ := l.Redis.SIsMember(ctx, deletedKey(room), id.String()).Result(); gone {
 		return chatFrame{}, false
 	}
 	for _, it := range items {
@@ -153,11 +163,26 @@ func (l *Lane) findChat(ctx context.Context, room, id uuid.UUID) (chatFrame, boo
 // history returns the last n chat frames, oldest first, and the pinned message.
 func (l *Lane) history(ctx context.Context, room uuid.UUID, n int) ([]json.RawMessage, json.RawMessage) {
 	out := []json.RawMessage{}
+	gone := map[string]bool{}
+	if ids, err := l.Redis.SMembers(ctx, deletedKey(room)).Result(); err == nil {
+		for _, id := range ids {
+			gone[id] = true
+		}
+	}
 	if items, err := l.Redis.LRange(ctx, historyKey(room), 0, int64(n-1)).Result(); err == nil {
 		for i := len(items) - 1; i >= 0; i-- {
-			if json.Valid([]byte(items[i])) {
-				out = append(out, json.RawMessage(items[i]))
+			if !json.Valid([]byte(items[i])) {
+				continue
 			}
+			if len(gone) > 0 {
+				var f struct {
+					ID string `json:"id"`
+				}
+				if json.Unmarshal([]byte(items[i]), &f) == nil && gone[f.ID] {
+					continue
+				}
+			}
+			out = append(out, json.RawMessage(items[i]))
 		}
 	}
 	var pinned json.RawMessage
@@ -458,6 +483,7 @@ func (r *room) control(raw []byte) bool {
 		UserID  uuid.UUID `json:"user_id"`
 		Until   time.Time `json:"until"`
 		Seconds int       `json:"seconds"`
+		Active  bool      `json:"active"`
 		// Gift frames from Commerce (GL-ADR-042): never sampled or bucketed.
 		GiftSendID uuid.UUID `json:"gift_send_id"`
 	}
@@ -507,6 +533,21 @@ func (r *room) control(raw []byte) bool {
 		return false
 	case f.Type == "moderation" && f.Action == "UNBAN_WATCH":
 		return false
+	case f.Type == "moderation" && f.Action == "MODERATOR":
+		// Granted or revoked now: the person's open sockets change role at once
+		// (never over HOST / COHOST, which the ticket set).
+		r.mu.Lock()
+		for v := range r.viewers {
+			if v.user != f.UserID || v.role == "HOST" || v.role == "COHOST" {
+				continue
+			}
+			if f.Active {
+				v.role = "MODERATOR"
+			} else {
+				v.role = ""
+			}
+		}
+		r.mu.Unlock()
 	case f.Type == "moderation" && f.Action == "SLOW_MODE":
 		r.mu.Lock()
 		r.slow = time.Duration(f.Seconds) * time.Second
@@ -577,7 +618,7 @@ func (r *room) handle(ctx context.Context, v *viewer, raw []byte) {
 		}
 	case "pin", "unpin":
 		// The stage (host, cohosts) pins one message for everyone (GL-ADR-045).
-		if v.role != "HOST" && v.role != "COHOST" {
+		if !mayModerate(v.role) {
 			v.push(errFrame("not_allowed"))
 			return
 		}
@@ -607,6 +648,43 @@ func (r *room) handle(ctx context.Context, v *viewer, raw []byte) {
 		pipe.Publish(ctx, channel(r.id), pinned)
 		if _, err := pipe.Exec(ctx); err != nil {
 			v.push(errFrame("unavailable"))
+		}
+	case "delete":
+		// The stage or a moderator removes a message for everyone: it leaves the
+		// replayed history, cannot be quoted or pinned, and an open pin of it goes.
+		if !mayModerate(v.role) {
+			v.push(errFrame("not_allowed"))
+			return
+		}
+		id, err := uuid.Parse(in.ID)
+		if err != nil {
+			v.push(errFrame("not_found"))
+			return
+		}
+		if _, ok := r.lane.findChat(ctx, r.id, id); !ok {
+			v.push(errFrame("not_found"))
+			return
+		}
+		deleted, _ := json.Marshal(map[string]any{"type": "deleted", "id": id, "by": v.user})
+		pipe := r.lane.Redis.TxPipeline()
+		pipe.SAdd(ctx, deletedKey(r.id), id.String())
+		pipe.Expire(ctx, deletedKey(r.id), HistoryTTL)
+		pipe.Publish(ctx, channel(r.id), deleted)
+		if _, err := pipe.Exec(ctx); err != nil {
+			v.push(errFrame("unavailable"))
+			return
+		}
+		if p, err := r.lane.Redis.Get(ctx, pinKey(r.id)).Result(); err == nil {
+			var pm struct {
+				ID uuid.UUID `json:"id"`
+			}
+			if json.Unmarshal([]byte(p), &pm) == nil && pm.ID == id {
+				unpinned, _ := json.Marshal(map[string]any{"type": "pinned", "message": nil, "by": v.user})
+				pipe := r.lane.Redis.TxPipeline()
+				pipe.Del(ctx, pinKey(r.id))
+				pipe.Publish(ctx, channel(r.id), unpinned)
+				_, _ = pipe.Exec(ctx)
+			}
 		}
 	case "react":
 		if !strings.Contains(","+allowedReacts+",", ","+in.Key+",") {

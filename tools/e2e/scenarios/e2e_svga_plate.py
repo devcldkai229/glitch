@@ -13,7 +13,7 @@ exec(open(os.path.join(os.path.dirname(__file__), "e2e_glints.py"), encoding="ut
 
 TAG = uuid.uuid4().hex[:5]
 SHOTS = os.path.join(os.path.dirname(__file__), "glints-ui")
-SVGA = r"E:\programming\my_project\glitch\white_pegasus_entry.svga"
+SVGA = "white_pegasus_entry.svga"  # local asset at the repo root (not committed)
 SLUG = "hoi-deploy-khong-ngu-vinh"
 
 with sync_playwright() as p:

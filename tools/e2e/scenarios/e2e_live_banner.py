@@ -155,7 +155,7 @@ with sync_playwright() as p:
     gw(H, "POST", "broadcast", f"/v1/broadcasts/{room}/end")
     b.close()
 
-out = subprocess.run(["uv", "run", "--no-project", "python", r"E:\programming\my_project\glitch\tools\load\cleanup.py", "E2E coin"], capture_output=True, text=True)
+out = subprocess.run(["uv", "run", "--no-project", "python", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "load", "cleanup.py"), "E2E coin"], capture_output=True, text=True)
 check("test broadcasts deleted", sql("SELECT count(*) FROM broadcast.broadcasts WHERE title LIKE 'E2E coin%'") == "0", out.stdout.strip()[-120:])
 if test_gift:
     sql(f"UPDATE cosmetics.items SET status = 'RETIRED', updated_at = now(), version = version + 1 WHERE slug = '{test_gift}'")

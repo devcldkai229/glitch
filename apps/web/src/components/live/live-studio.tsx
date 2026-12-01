@@ -7,6 +7,7 @@ import type { Room } from "livekit-client";
 import { toast } from "sonner";
 
 import { EmptyState, ErrorState, PageSkeleton } from "@/components/common/states";
+import { ModerationPanel } from "@/components/live/moderation-panel";
 import { GoalEditor } from "@/components/live/engagement";
 import { LegendaryBanner } from "@/components/live/legendary-banner";
 import { LiveChat, type LaneFrame } from "@/components/live/live-chat";
@@ -246,6 +247,7 @@ function Studio({ id }: { id: string }) {
             />
           </label>
         ) : null}
+        {host ? <ModerationPanel broadcastId={b.id} live={watchable(b.state)} /> : null}
         {/* The host's gift goal (GL-ADR-046): vertical lives take gifts. */}
         {host && b.orientation === "PORTRAIT" && !["ENDED", "FAILED", "CANCELLED"].includes(b.state) ? (
           <GoalEditor broadcastId={b.id} live={b.state === "LIVE" || b.state === "RECONNECTING"} />
@@ -263,18 +265,6 @@ function Studio({ id }: { id: string }) {
           broadcastId={b.id}
           onFrame={(f) => setFrames((fs) => [...fs.slice(-40), f])}
           hostId={b.host_user_id}
-          moderate={
-            host
-              ? (userId, act) =>
-                  action.mutate(
-                    { id: b.id, path: "moderation", body: { action: act, user_id: userId } },
-                    {
-                      onSuccess: () => toast.success(act === "BAN_WATCH" ? t("live.chat.removed") : t("live.chat.banned")),
-                      onError: () => toast.error(t("live.chat.moderateFailed")),
-                    },
-                  )
-              : undefined
-          }
         />
       ) : null}
     </div>

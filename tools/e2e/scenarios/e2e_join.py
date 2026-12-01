@@ -48,7 +48,7 @@ with sync_playwright() as p:
     ow.goto(f"{BASE}/app/communities/{SLUG}/settings/join-requests")
     ow.wait_for_load_state("networkidle")
     ow.wait_for_timeout(1500)
-    ow.screenshot(path=r"E:\glitch-worldseed\screenshots\after\join-requests-owner.png")
+    ow.screenshot(path="tools/e2e/scenarios/out/join-requests-owner.png")
     approve = ow.get_by_role("button", name="Approve")
     print("approve buttons:", approve.count())
     if approve.count():

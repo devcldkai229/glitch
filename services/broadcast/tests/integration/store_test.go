@@ -125,6 +125,28 @@ func TestStoreLifecycle(t *testing.T) {
 	if banned, _ := s.ChatBanned(ctx, a.ID, fan, now.Add(10*time.Minute)); banned {
 		t.Fatal("timeout lapses")
 	}
+	// Restrictions: the latest action per viewer and kind, still restricting.
+	troll, gone := id(), id()
+	_ = s.Moderate(ctx, a.ID, host, troll, "BAN_CHAT", nil, now.Add(3*time.Second))
+	_ = s.Moderate(ctx, a.ID, host, gone, "BAN_WATCH", nil, now.Add(3*time.Second))
+	rs, err := s.Restrictions(ctx, a.ID, now.Add(time.Minute))
+	if err != nil || len(rs) != 3 {
+		t.Fatalf("fan timed out, troll chat-banned, gone removed: %+v %v", rs, err)
+	}
+	kinds := map[uuid.UUID]string{}
+	for _, r := range rs {
+		kinds[r.UserID] = r.Kind + ":" + r.Action
+		if r.UserID == fan && (r.Until == nil || !r.Until.Equal(until)) {
+			t.Fatalf("timeout keeps its end: %+v", r)
+		}
+	}
+	if kinds[fan] != "CHAT:TIMEOUT_CHAT" || kinds[troll] != "CHAT:BAN_CHAT" || kinds[gone] != "WATCH:BAN_WATCH" {
+		t.Fatalf("kinds: %v", kinds)
+	}
+	_ = s.Moderate(ctx, a.ID, host, gone, "UNBAN_WATCH", nil, now.Add(4*time.Second))
+	if rs, _ := s.Restrictions(ctx, a.ID, now.Add(10*time.Minute)); len(rs) != 1 || rs[0].UserID != troll {
+		t.Fatalf("lapsed timeout and lifted removal leave only the ban: %+v", rs)
+	}
 	if g, err := s.SetGifts(ctx, a.ID, host, false, now); err != nil || g.GiftsEnabled {
 		t.Fatalf("gifts off: %v", err)
 	}

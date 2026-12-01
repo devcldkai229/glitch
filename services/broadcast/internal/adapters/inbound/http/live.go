@@ -272,6 +272,46 @@ func RegisterLive(svc *app.Service) func(mux *http.ServeMux, authMW, internalMW 
 				Seconds: b.Seconds, Duration: time.Duration(b.DurationSeconds) * time.Second}))
 		})
 
+		h("GET /v1/broadcasts/{id}/moderation", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
+			bid, ok := id(w, r, "id")
+			if !ok {
+				return
+			}
+			st, err := svc.Moderation(r.Context(), p, bid)
+			if err != nil {
+				writeLiveError(w, err)
+				return
+			}
+			mods := make([]string, len(st.Moderators))
+			for i, m := range st.Moderators {
+				mods[i] = m.String()
+			}
+			restricted := make([]map[string]any, len(st.Restrictions))
+			for i, x := range st.Restrictions {
+				item := map[string]any{"user_id": x.UserID, "kind": x.Kind, "action": x.Action, "by": x.By, "at": x.At.UTC().Format(time.RFC3339)}
+				if x.Until != nil {
+					item["until"] = x.Until.UTC().Format(time.RFC3339)
+				}
+				restricted[i] = item
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"slow_mode_seconds": st.SlowModeSeconds, "gifts_enabled": st.GiftsEnabled,
+				"gifts_allowed": st.GiftsAllowed, "moderators": mods, "restricted": restricted})
+		})
+		h("POST /v1/broadcasts/{id}/moderators", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
+			bid, ok := id(w, r, "id")
+			if !ok {
+				return
+			}
+			var b struct {
+				UserID uuid.UUID `json:"user_id"`
+				Active bool      `json:"active"`
+			}
+			if !decode(w, r, &b) {
+				return
+			}
+			done(w, svc.SetModerator(r.Context(), p, bid, b.UserID, b.Active))
+		})
+
 		// MediaMTX authHTTPAddress (never routed from the edge; MediaMTX cannot
 		// send our key, so the answer itself is the guard: deny unless proven).
 		mux.HandleFunc("POST /internal/v1/origin/auth", func(w http.ResponseWriter, r *http.Request) {

@@ -13,7 +13,7 @@ from playwright.sync_api import expect, sync_playwright
 
 exec(open(os.path.join(os.path.dirname(__file__), "e2e_glints.py"), encoding="utf-8").read().split("tmp = Path(")[0])
 SHOTS = os.path.join(os.path.dirname(__file__), "glints-ui")
-WEBM = r"E:\programming\my_project\glitch\AthenaGoddess.webm"
+WEBM = "AthenaGoddess.webm"  # local asset at the repo root (not committed)
 TAG = uuid.uuid4().hex[:5]
 SAFARI_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15")
 
@@ -162,7 +162,7 @@ with sync_playwright() as p:
 
 
 if bid:
-    out = subprocess.run(["uv", "run", "--no-project", "python", r"E:\programming\my_project\glitch\tools\load\cleanup.py", "E2E video gift"],
+    out = subprocess.run(["uv", "run", "--no-project", "python", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "load", "cleanup.py"), "E2E video gift"],
                          capture_output=True, text=True)
     left = subprocess.run(["docker", "exec", "glitch-postgres", "psql", "-U", "glitch", "-d", "glitch", "-tAc",
                            f"SELECT count(*) FROM broadcast.broadcasts WHERE id = '{bid}'"], capture_output=True, text=True).stdout.strip()

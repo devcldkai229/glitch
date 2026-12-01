@@ -24,6 +24,17 @@ var (
 )
 
 // Role is a stage or moderation role.
+// Restriction is one viewer's active chat ban (Until nil), chat timeout
+// (Until set) or removal from the live (Kind WATCH).
+type Restriction struct {
+	UserID uuid.UUID
+	Kind   string // CHAT | WATCH
+	Action string // BAN_CHAT | TIMEOUT_CHAT | BAN_WATCH
+	Until  *time.Time
+	By     uuid.UUID
+	At     time.Time
+}
+
 type Role struct {
 	UserID    uuid.UUID
 	Role      string
@@ -66,6 +77,9 @@ type Store interface {
 	WatchBans(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error)
 	// Moderate writes a chat action (BAN_CHAT, UNBAN_CHAT, TIMEOUT_CHAT).
 	Moderate(ctx context.Context, id, actor, target uuid.UUID, action string, until *time.Time, now time.Time) error
+	// Restrictions lists the viewers whose latest chat or watch action still
+	// restricts them (chat ban, running timeout, removal from the live).
+	Restrictions(ctx context.Context, id uuid.UUID, now time.Time) ([]Restriction, error)
 	// ChatBanned reports an active ban / timeout of user.
 	ChatBanned(ctx context.Context, id, user uuid.UUID, now time.Time) (bool, error)
 	BumpPeak(ctx context.Context, id uuid.UUID, viewers int) error
