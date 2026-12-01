@@ -24,9 +24,49 @@ func (s *Store) SetGoal(ctx context.Context, g ports.Goal, now time.Time) (ports
 		return g, err
 	}
 	g.StartedAt = now
+	var target *int64
+	if g.Target > 0 {
+		target = &g.Target
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO commerce.live_goals (id, broadcast_id, host_id, title, target_coins, started_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $6, $6)`, g.ID, g.BroadcastID, g.HostID, g.Title, g.Target, now); err != nil {
+		VALUES ($1, $2, $3, $4, $5, $6, $6, $6)`, g.ID, g.BroadcastID, g.HostID, g.Title, target, now); err != nil {
 		return g, err
+	}
+	if len(g.Items) > 0 {
+		ids := make([]uuid.UUID, len(g.Items))
+		for i, it := range g.Items {
+			ids[i] = it.GiftID
+		}
+		// Every gift must be offered now (PK lookups); sku comes back for the reply.
+		rows, err := tx.Query(ctx, `SELECT id, sku FROM commerce.gift_definitions WHERE id = ANY($1) AND state = 'ACTIVE'`, ids)
+		if err != nil {
+			return g, err
+		}
+		skus := map[uuid.UUID]string{}
+		for rows.Next() {
+			var id uuid.UUID
+			var sku string
+			if err := rows.Scan(&id, &sku); err != nil {
+				rows.Close()
+				return g, err
+			}
+			skus[id] = sku
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return g, err
+		}
+		for i := range g.Items {
+			sku, ok := skus[g.Items[i].GiftID]
+			if !ok {
+				return g, ports.ErrGoalGift
+			}
+			g.Items[i].SKU = sku
+			if _, err := tx.Exec(ctx, `INSERT INTO commerce.live_goal_items (goal_id, gift_id, target_qty, position) VALUES ($1, $2, $3, $4)`,
+				g.ID, g.Items[i].GiftID, g.Items[i].Quantity, i); err != nil {
+				return g, err
+			}
+		}
 	}
 	if err := outbox(ctx, tx, "live_goal", g.ID, "live.goal_changed", now, map[string]any{"broadcast_id": g.BroadcastID, "goal_id": g.ID}); err != nil {
 		return g, err
@@ -59,14 +99,35 @@ func (s *Store) EndGoal(ctx context.Context, broadcast uuid.UUID, now time.Time)
 // ActiveGoal: uq_live_goals_active, then idx_gift_sends_broadcast for the progress.
 func (s *Store) ActiveGoal(ctx context.Context, broadcast uuid.UUID) (ports.Goal, error) {
 	var g ports.Goal
+	var target *int64
 	err := s.Pool.QueryRow(ctx, `SELECT g.id, g.broadcast_id, g.host_id, g.title, g.target_coins, g.started_at,
 			COALESCE((SELECT sum(s.total_units) FROM commerce.gift_sends s
 			           WHERE s.broadcast_id = g.broadcast_id AND s.state = 'COMMITTED' AND s.created_at >= g.started_at), 0)
 		FROM commerce.live_goals g WHERE g.broadcast_id = $1 AND g.state = 'ACTIVE'`, broadcast).
-		Scan(&g.ID, &g.BroadcastID, &g.HostID, &g.Title, &g.Target, &g.StartedAt, &g.Progress)
+		Scan(&g.ID, &g.BroadcastID, &g.HostID, &g.Title, &target, &g.StartedAt, &g.Progress)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return g, ports.ErrNotFound
 	}
+	if err != nil {
+		return g, err
+	}
+	if target != nil {
+		g.Target = *target
+	}
+	// Gift parts: quantity of each gift since the goal started (idx_gift_sends_broadcast).
+	rows, err := s.Pool.Query(ctx, `SELECT i.gift_id, d.sku, i.target_qty,
+			COALESCE((SELECT sum(s.quantity) FROM commerce.gift_sends s
+			           WHERE s.broadcast_id = $2 AND s.gift_id = i.gift_id AND s.state = 'COMMITTED' AND s.created_at >= $3), 0)
+		FROM commerce.live_goal_items i JOIN commerce.gift_definitions d ON d.id = i.gift_id
+		WHERE i.goal_id = $1 ORDER BY i.position`, g.ID, broadcast, g.StartedAt)
+	if err != nil {
+		return g, err
+	}
+	g.Items, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (ports.GoalItem, error) {
+		var it ports.GoalItem
+		err := r.Scan(&it.GiftID, &it.SKU, &it.Quantity, &it.Progress)
+		return it, err
+	})
 	return g, err
 }
 

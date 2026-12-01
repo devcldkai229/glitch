@@ -837,6 +837,7 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - Quà bị hoàn không bao giờ được tính. Quà voucher (miễn phí) được tính theo giá của quà.
   - BFF gateway cho Commerce thêm PUT/DELETE (cho goal). Commerce vẫn quyết định ai được làm.
 - **Consequences:** ở quy mô lớn, truy vấn gộp trên cửa sổ tuần sẽ chậm dần. Khi đó chuyển sang bảng rollup do một consumer outbox idempotent cập nhật (không làm trong transaction gửi quà để tránh hot row của host nổi tiếng), giữ nguyên API.
+- **Addendum (owner, 2026-12-01): goal theo quà.** Host đặt goal bằng các món quà cụ thể và số lượng mỗi món (tối đa 5 món, mỗi món 1 lần), bằng Coin, hoặc cả hai. Goal chỉ đạt khi mọi phần đều đạt. Migration 00006 cho `target_coins` được NULL và thêm `commerce.live_goal_items` (PK `(goal_id, gift_id)`, `target_qty`, `position`). Quà phải đang ACTIVE lúc đặt. Tiến độ mỗi món là tổng `quantity` của gift COMMITTED từ khi goal bắt đầu. Web: studio có hai chế độ "Theo quà"/"Theo Coin" với bộ chọn quà; thanh goal hiện hình mỗi món kèm n/mục tiêu và dấu ✓, đặt dưới vùng banner huyền thoại để hai thứ không đè nhau.
 - **Validation:** integration `TestLiveEngagement` (Postgres thật: chỉ host đặt goal, tiến độ chỉ tính từ lúc đặt, hoàn tiền bị loại, người không được xem nhận 404, một goal ACTIVE, cửa sổ ngày/tuần theo giờ VN, 3 frame goal), E2E 14/14 trên live thật.
 
 ## 4. Cách thêm/sửa ADR

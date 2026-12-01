@@ -257,7 +257,8 @@ export function LiveWatch({
                 {b.role !== "HOST" ? <FollowPill userId={b.host_user_id} /> : null}
               </div>
               {board.data?.goal ? (
-                <LiveGoalBar goal={board.data.goal} className={cn("absolute right-3 left-3 z-20 max-w-sm", full ? "top-14" : "top-14 lg:top-3 lg:right-auto lg:w-[min(22rem,calc(100%-5rem))]")} />
+                // Below the LEGENDARY banner's default band (top 1.5–13%) so the two never overlap.
+                <LiveGoalBar goal={board.data.goal} className="absolute top-[15%] right-3 left-3 z-20 max-w-sm lg:right-auto lg:w-[min(22rem,calc(100%-1.5rem))]" />
               ) : null}
               {b.state === "RECONNECTING" || offline ? (
                 <div className="absolute inset-x-0 top-14 z-30 mx-auto flex w-fit items-center gap-2 rounded-full bg-black/70 px-3 py-1.5 text-xs text-white" role="status" data-testid="live-reconnecting">

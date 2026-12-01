@@ -21,6 +21,8 @@ import (
 const (
 	MaxGoalTitle   = 60
 	MaxGoalTarget  = 10_000_000
+	MaxGoalItems   = 5
+	MaxGoalItemQty = 100_000
 	MaxSupporters  = 20
 	MaxLeaderboard = 50
 	// LeaderboardTTL bounds how stale a leaderboard may be (in-process cache).
@@ -103,8 +105,15 @@ func (e *Engagement) Board(ctx context.Context, p Principal, broadcast uuid.UUID
 	return b, nil
 }
 
-// SetGoal starts the host's goal on a live broadcast (replacing the active one).
-func (e *Engagement) SetGoal(ctx context.Context, p Principal, broadcast uuid.UUID, title string, target int64) (ports.Goal, error) {
+// GoalItemInput is "quantity of gift" in a goal.
+type GoalItemInput struct {
+	Gift     uuid.UUID
+	Quantity int64
+}
+
+// SetGoal starts the host's goal on a live broadcast (replacing the active
+// one): a Coin target (0 = none), up to MaxGoalItems gift targets, or both.
+func (e *Engagement) SetGoal(ctx context.Context, p Principal, broadcast uuid.UUID, title string, target int64, items []GoalItemInput) (ports.Goal, error) {
 	me, err := e.actor(ctx, p)
 	if err != nil {
 		return ports.Goal{}, err
@@ -113,8 +122,23 @@ func (e *Engagement) SetGoal(ctx context.Context, p Principal, broadcast uuid.UU
 	if title == "" || utf8.RuneCountInString(title) > MaxGoalTitle || strings.ContainsAny(title, "\x00\r\n") {
 		return ports.Goal{}, fmt.Errorf("%w: goal title is 1..%d characters on one line", ErrInvalid, MaxGoalTitle)
 	}
-	if target < 1 || target > MaxGoalTarget {
+	if target < 0 || target > MaxGoalTarget {
 		return ports.Goal{}, fmt.Errorf("%w: goal target is 1..%d Coins", ErrInvalid, MaxGoalTarget)
+	}
+	if len(items) > MaxGoalItems {
+		return ports.Goal{}, fmt.Errorf("%w: at most %d gifts in a goal", ErrInvalid, MaxGoalItems)
+	}
+	if target == 0 && len(items) == 0 {
+		return ports.Goal{}, fmt.Errorf("%w: a goal needs Coins or gifts", ErrInvalid)
+	}
+	parts := make([]ports.GoalItem, 0, len(items))
+	seen := map[uuid.UUID]bool{}
+	for _, it := range items {
+		if it.Gift == uuid.Nil || seen[it.Gift] || it.Quantity < 1 || it.Quantity > MaxGoalItemQty {
+			return ports.Goal{}, fmt.Errorf("%w: each gift once, 1..%d of it", ErrInvalid, MaxGoalItemQty)
+		}
+		seen[it.Gift] = true
+		parts = append(parts, ports.GoalItem{GiftID: it.Gift, Quantity: it.Quantity})
 	}
 	pol, err := e.policy(ctx, broadcast, me)
 	if err != nil {
@@ -126,7 +150,10 @@ func (e *Engagement) SetGoal(ctx context.Context, p Principal, broadcast uuid.UU
 	if !pol.Live {
 		return ports.Goal{}, ErrNotLive
 	}
-	g, err := e.Store.SetGoal(ctx, ports.Goal{ID: uuid.Must(uuid.NewV7()), BroadcastID: broadcast, HostID: me, Title: title, Target: target}, e.now())
+	g, err := e.Store.SetGoal(ctx, ports.Goal{ID: uuid.Must(uuid.NewV7()), BroadcastID: broadcast, HostID: me, Title: title, Target: target, Items: parts}, e.now())
+	if errors.Is(err, ports.ErrGoalGift) {
+		return g, fmt.Errorf("%w: a goal gift is not offered", ErrInvalid)
+	}
 	return g, fail(err)
 }
 

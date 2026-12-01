@@ -61,12 +61,20 @@ func RegisterEngagement(eng *app.Engagement) func(mux *http.ServeMux, authMW, in
 			var body struct {
 				Title  string `json:"title"`
 				Target int64  `json:"target_coins"`
+				Items  []struct {
+					GiftID   uuid.UUID `json:"gift_id"`
+					Quantity int64     `json:"quantity"`
+				} `json:"items"`
 			}
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<10)).Decode(&body); err != nil {
 				writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
 				return
 			}
-			g, err := eng.SetGoal(r.Context(), p, id, body.Title, body.Target)
+			items := make([]app.GoalItemInput, len(body.Items))
+			for i, it := range body.Items {
+				items[i] = app.GoalItemInput{Gift: it.GiftID, Quantity: it.Quantity}
+			}
+			g, err := eng.SetGoal(r.Context(), p, id, body.Title, body.Target, items)
 			if err != nil {
 				writeFlaresError(w, err)
 				return
@@ -99,8 +107,16 @@ func RegisterEngagement(eng *app.Engagement) func(mux *http.ServeMux, authMW, in
 }
 
 func goalJSON(g ports.Goal) map[string]any {
-	return map[string]any{"id": g.ID, "title": g.Title, "target_coins": g.Target, "progress_coins": g.Progress,
-		"started_at": g.StartedAt.UTC().Format(time.RFC3339Nano), "reached": g.Progress >= g.Target}
+	items := make([]map[string]any, len(g.Items))
+	for i, it := range g.Items {
+		items[i] = map[string]any{"gift_id": it.GiftID, "sku": it.SKU, "quantity": it.Quantity, "progress": it.Progress}
+	}
+	var target any
+	if g.Target > 0 {
+		target = g.Target
+	}
+	return map[string]any{"id": g.ID, "title": g.Title, "target_coins": target, "progress_coins": g.Progress, "items": items,
+		"started_at": g.StartedAt.UTC().Format(time.RFC3339Nano), "reached": g.Reached()}
 }
 
 func supportersJSON(xs []ports.Supporter) []map[string]any {

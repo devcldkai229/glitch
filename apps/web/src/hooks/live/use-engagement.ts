@@ -8,7 +8,17 @@ import type { ProfileRef } from "@/lib/community/mappers";
 /** Live engagement (GL-ADR-046): goals, top supporters, leaderboards (Commerce). */
 const GW = "/api/gw/commerce/v1";
 
-export type LiveGoal = { id: string; title: string; target_coins: number; progress_coins: number; started_at: string; reached: boolean };
+export type GoalItem = { gift_id: string; sku: string; quantity: number; progress: number };
+/** A Coin target (null: none) and / or gift targets; reached when every part is. */
+export type LiveGoal = {
+  id: string;
+  title: string;
+  target_coins: number | null;
+  progress_coins: number;
+  items: GoalItem[];
+  started_at: string;
+  reached: boolean;
+};
 export type Ranked = { rank: number; user_id: string; coins: number; gifts: number };
 export type LiveBoard = { goal: LiveGoal | null; supporters: Ranked[] };
 export type LeaderPeriod = "day" | "week";
@@ -36,7 +46,7 @@ export function useLiveBoard(broadcastId: string | null) {
 export function useSetGoal(broadcastId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { title: string; target_coins: number }) => bffFetch<LiveGoal>(`${GW}/broadcasts/${broadcastId}/goal`, { method: "PUT", body: v }),
+    mutationFn: (v: { title: string; target_coins?: number; items?: { gift_id: string; quantity: number }[] }) => bffFetch<LiveGoal>(`${GW}/broadcasts/${broadcastId}/goal`, { method: "PUT", body: v }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: engagementKeys.board(broadcastId) }),
   });
 }

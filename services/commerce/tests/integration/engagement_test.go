@@ -65,18 +65,18 @@ func TestLiveEngagement(t *testing.T) {
 	send(A, 1, "before-goal-1") // before the goal: not progress
 
 	// Goal rules.
-	if _, err := eng.SetGoal(ctx, A, live, "Nope", 10); !errors.Is(err, app.ErrNotFound) {
+	if _, err := eng.SetGoal(ctx, A, live, "Nope", 10, nil); !errors.Is(err, app.ErrNotFound) {
 		t.Fatalf("a viewer sets no goal: %v", err)
 	}
-	if _, err := eng.SetGoal(ctx, H, live, "  ", 10); !errors.Is(err, app.ErrInvalid) {
+	if _, err := eng.SetGoal(ctx, H, live, "  ", 10, nil); !errors.Is(err, app.ErrInvalid) {
 		t.Fatalf("empty title: %v", err)
 	}
-	if _, err := eng.SetGoal(ctx, H, live, "Mục tiêu", 0); !errors.Is(err, app.ErrInvalid) {
+	if _, err := eng.SetGoal(ctx, H, live, "Mục tiêu", 0, nil); !errors.Is(err, app.ErrInvalid) {
 		t.Fatalf("zero target: %v", err)
 	}
 	now = now.Add(time.Minute)
 	target := 3 * gift.Price
-	g, err := eng.SetGoal(ctx, H, live, "Mục tiêu tối nay", target)
+	g, err := eng.SetGoal(ctx, H, live, "Mục tiêu tối nay", target, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestLiveEngagement(t *testing.T) {
 	}
 
 	// A new goal replaces the active one; ending clears it.
-	if _, err := eng.SetGoal(ctx, H, live, "Mục tiêu 2", 100); err != nil {
+	if _, err := eng.SetGoal(ctx, H, live, "Mục tiêu 2", 100, nil); err != nil {
 		t.Fatal(err)
 	}
 	var active int
@@ -126,16 +126,50 @@ func TestLiveEngagement(t *testing.T) {
 		t.Fatal("no goal after ending it")
 	}
 
+	// A goal made of gifts: which gifts, how many of each (no Coin target).
+	other := gifts[1]
+	if _, err := eng.SetGoal(ctx, H, live, "Quà", 0, nil); !errors.Is(err, app.ErrInvalid) {
+		t.Fatalf("a goal needs Coins or gifts: %v", err)
+	}
+	if _, err := eng.SetGoal(ctx, H, live, "Quà", 0, []app.GoalItemInput{{Gift: gift.ID, Quantity: 1}, {Gift: gift.ID, Quantity: 2}}); !errors.Is(err, app.ErrInvalid) {
+		t.Fatalf("each gift once: %v", err)
+	}
+	if _, err := eng.SetGoal(ctx, H, live, "Quà", 0, []app.GoalItemInput{{Gift: uuid.Must(uuid.NewV7()), Quantity: 1}}); !errors.Is(err, app.ErrInvalid) {
+		t.Fatalf("an unknown gift: %v", err)
+	}
+	now = now.Add(time.Minute)
+	gg, err := eng.SetGoal(ctx, H, live, "3 tim + 1 quà khác", 0, []app.GoalItemInput{{Gift: gift.ID, Quantity: 3}, {Gift: other.ID, Quantity: 1}})
+	if err != nil || len(gg.Items) != 2 || gg.Items[0].SKU != gift.SKU {
+		t.Fatalf("gift goal: %+v %v", gg, err)
+	}
+	now = now.Add(time.Minute)
+	send(A, 2, "gift-goal-a")
+	b2, _ := eng.Board(ctx, B, live, 10)
+	if b2.Goal == nil || b2.Goal.Target != 0 || b2.Goal.Items[0].Progress != 2 || b2.Goal.Items[1].Progress != 0 || b2.Goal.Reached() {
+		t.Fatalf("gift progress counts quantities of each gift: %+v", b2.Goal)
+	}
+	send(B, 1, "gift-goal-b")
+	if _, _, err := svc.Send(ctx, app.SendInput{Principal: A, Broadcast: live, Gift: other.ID, Quantity: 1, Key: "gift-goal-c"}); err != nil {
+		t.Fatal(err)
+	}
+	b3, _ := eng.Board(ctx, B, live, 10)
+	if b3.Goal.Items[0].Progress != 3 || b3.Goal.Items[1].Progress != 1 || !b3.Goal.Reached() {
+		t.Fatalf("every gift met → reached: %+v", b3.Goal)
+	}
+	if err := eng.EndGoal(ctx, H, live); err != nil {
+		t.Fatal(err)
+	}
+
 	// Leaderboards (VN day / week).
 	creators, from, to, err := eng.Leaderboard(ctx, A, "day", "creators", 10)
-	if err != nil || len(creators) != 1 || creators[0].UserID != host || creators[0].Coins != 2*gift.Price {
+	if err != nil || len(creators) != 1 || creators[0].UserID != host || creators[0].Coins != 5*gift.Price+other.Price {
 		t.Fatalf("creators today: %+v %v", creators, err)
 	}
 	if from != time.Date(2026, 11, 30, 17, 0, 0, 0, time.UTC) || to != from.Add(24*time.Hour) {
 		t.Fatalf("VN day window: %v %v", from, to)
 	}
 	sup, _, _, err := eng.Leaderboard(ctx, A, "week", "supporters", 10)
-	if err != nil || len(sup) != 2 || sup[0].UserID != alice || sup[0].Coins != gift.Price || sup[1].UserID != bob {
+	if err != nil || len(sup) != 2 || sup[0].UserID != alice || sup[0].Coins != 3*gift.Price+other.Price || sup[1].UserID != bob {
 		t.Fatalf("supporters this week: %+v %v", sup, err)
 	}
 	wf, _, _ := app.Period("week", now)
@@ -164,7 +198,7 @@ func TestLiveEngagement(t *testing.T) {
 			goalFrames++
 		}
 	}
-	if goalFrames != 3 { // set, replace, end
+	if goalFrames != 5 { // set, replace, end, gift goal, end
 		t.Fatalf("goal frames: %d (%v)", goalFrames, pub.got)
 	}
 }

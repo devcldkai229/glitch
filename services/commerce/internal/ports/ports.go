@@ -150,17 +150,45 @@ type Reconciliation struct {
 
 // Store is the ledger. Every money-like change is one transaction that
 // writes entries, caches, the business row and the outbox together.
-// Goal is a live's gift goal (GL-ADR-046).
+// Goal is a live's gift goal (GL-ADR-046): a Coin target, gift targets
+// (which gifts, how many of each), or both. Reached when every part is.
 type Goal struct {
 	ID          uuid.UUID
 	BroadcastID uuid.UUID
 	HostID      uuid.UUID
 	Title       string
-	Target      int64
-	StartedAt   time.Time
+	// Target in Coins; 0 = no Coin target.
+	Target    int64
+	StartedAt time.Time
 	// Progress: coins of committed gifts to the broadcast since StartedAt.
 	Progress int64
+	Items    []GoalItem
 }
+
+// GoalItem is "n of this gift" within a goal; Progress counts the gift's
+// committed quantity since the goal started.
+type GoalItem struct {
+	GiftID   uuid.UUID
+	SKU      string
+	Quantity int64
+	Progress int64
+}
+
+// Reached: every part of the goal is met.
+func (g Goal) Reached() bool {
+	if g.Target > 0 && g.Progress < g.Target {
+		return false
+	}
+	for _, it := range g.Items {
+		if it.Progress < it.Quantity {
+			return false
+		}
+	}
+	return g.Target > 0 || len(g.Items) > 0
+}
+
+// ErrGoalGift: a goal names a gift that is not offered.
+var ErrGoalGift = errors.New("ports: goal gift not offered")
 
 // Supporter is one sender's total on a broadcast, or a user's total in a leaderboard window.
 type Supporter struct {

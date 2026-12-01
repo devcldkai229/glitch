@@ -82,8 +82,8 @@ All derive from `gift_sends` (committed only: a refunded gift never counts). Coi
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/v1/broadcasts/{id}/board?limit=` | `{goal: {id, title, target_coins, progress_coins, started_at, reached} \| null, supporters: [{rank, user_id, coins, gifts}]}` (top 10, max 20). 404 unless the caller may watch (Broadcast gift-policy) |
-| PUT | `/v1/broadcasts/{id}/goal` | Host only (others 404). `{title 1..60 chars, one line, target_coins 1..10 000 000}`; the broadcast must be live (409 `not_live`). Replaces the active goal; progress counts gifts from now |
+| GET | `/v1/broadcasts/{id}/board?limit=` | `{goal: {id, title, target_coins \| null, progress_coins, items: [{gift_id, sku, quantity, progress}], started_at, reached} \| null, supporters: [{rank, user_id, coins, gifts}]}` (top 10, max 20). 404 unless the caller may watch (Broadcast gift-policy) |
+| PUT | `/v1/broadcasts/{id}/goal` | Host only (others 404). `{title 1..60 chars, one line, target_coins? 1..10 000 000, items?: [{gift_id, quantity 1..100 000}] ≤ 5, each gift once, offered now}` — Coins, gifts or both (at least one); the broadcast must be live (409 `not_live`). Replaces the active goal; progress counts gifts from now (an item's progress is the quantity of that gift; it may exceed the target). `reached` = every part met |
 | DELETE | `/v1/broadcasts/{id}/goal` | Host only; 204 (also when there was none) |
 | GET | `/v1/leaderboards?period=day\|week&side=creators\|supporters&limit=` | Creators by Coins received, supporters by Coins sent, in the current Vietnam day (00:00 ICT) or week (Monday 00:00 ICT). `{period, side, from, to, items[{rank, user_id, coins, gifts}]}` (20, max 50). Cached 30 s per window |
 
