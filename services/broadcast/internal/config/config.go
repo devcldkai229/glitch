@@ -53,6 +53,10 @@ type Config struct {
 	// MaxConcurrent caps broadcasts on air at once (LIVE_MAX_CONCURRENT,
 	// default 4 locally: each one is an Egress composite; 0 = no cap).
 	MaxConcurrent int
+	// FFmpegPath grabs Live Discovery thumbnails (LIVE_FFMPEG_PATH, default
+	// "ffmpeg" on PATH; LIVE_THUMBNAILS=off turns thumbnails off).
+	FFmpegPath string
+	Thumbnails bool
 }
 
 func env(k string) string { return strings.TrimSpace(os.Getenv(k)) }
@@ -81,6 +85,8 @@ func Load() (Config, error) {
 		c.EdgeURL = "http://127.0.0.1"
 	}
 	c.LiveWSURL = env("LIVE_WS_URL")
+	c.FFmpegPath = env("LIVE_FFMPEG_PATH")
+	c.Thumbnails = !strings.EqualFold(env("LIVE_THUMBNAILS"), "off")
 	c.WebRTCMaxViewers = 100
 	if raw := env("LIVE_WEBRTC_MAX_VIEWERS"); raw != "" {
 		n, err := strconv.Atoi(raw)

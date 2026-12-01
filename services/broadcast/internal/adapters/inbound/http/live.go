@@ -81,13 +81,14 @@ func RegisterLive(svc *app.Service) func(mux *http.ServeMux, authMW, internalMW 
 				Discoverable bool       `json:"discoverable"`
 				Orientation  string     `json:"orientation"`
 				GiftsEnabled *bool      `json:"gifts_enabled"`
+				Topic        string     `json:"topic_key"`
 			}
 			if !decode(w, r, &b) {
 				return
 			}
 			v, err := svc.Create(r.Context(), app.CreateInput{Principal: p, Origin: b.Origin, CommunityID: b.CommunityID,
 				ChannelID: b.ChannelID, Title: b.Title, Audience: b.Audience, Discoverable: b.Discoverable,
-				Orientation: b.Orientation, GiftsEnabled: b.GiftsEnabled})
+				Orientation: b.Orientation, GiftsEnabled: b.GiftsEnabled, Topic: b.Topic})
 			one(w, v, err, http.StatusCreated)
 		})
 		h("GET /v1/broadcasts/live", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
@@ -107,6 +108,28 @@ func RegisterLive(svc *app.Service) func(mux *http.ServeMux, authMW, internalMW 
 		h("GET /v1/me/broadcasts", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
 			vs, err := svc.Mine(r.Context(), p)
 			many(w, vs, err)
+		})
+		// Discovery thumbnail (GL-ADR-044): who may watch may see it.
+		h("GET /v1/broadcasts/{id}/thumbnail", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
+			bid, ok := id(w, r, "id")
+			if !ok {
+				return
+			}
+			img, at, err := svc.Thumbnail(r.Context(), p, bid)
+			if err != nil {
+				writeLiveError(w, err)
+				return
+			}
+			etag := `"` + strconv.FormatInt(at.UnixMilli(), 36) + `"`
+			w.Header().Set("ETag", etag)
+			w.Header().Set("Cache-Control", "private, max-age=15")
+			if r.Header.Get("If-None-Match") == etag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			_, _ = w.Write(img)
 		})
 		h("GET /v1/broadcasts/{id}", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
 			bid, ok := id(w, r, "id")
@@ -359,7 +382,7 @@ func viewJSON(v app.View) map[string]any {
 		"gifts_enabled": b.GiftsOn(), "chat_mode": b.ChatMode, "slow_mode_seconds": b.SlowModeSeconds, "state": b.State,
 		"generation": b.Generation, "started_at": rfc(b.StartedAt), "live_at": rfc(b.LiveAt), "ended_at": rfc(b.EndedAt),
 		"end_reason": b.EndReason, "peak_viewers": b.PeakViewers, "share_count": b.ShareCount, "created_at": rfc(&b.CreatedAt), "version": b.Version,
-		"role": v.Role, "viewers": v.Viewers,
+		"role": v.Role, "viewers": v.Viewers, "topic_key": b.TopicKey, "thumbnail_at": rfc(v.ThumbAt), "cohosts": v.Cohosts,
 	}
 	if v.Role == "HOST" {
 		roles := make([]map[string]any, 0, len(v.Roles))

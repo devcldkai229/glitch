@@ -8,6 +8,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -145,6 +146,30 @@ func AudienceAllowed(origin, audience string) bool {
 	}
 	return false
 }
+
+// MaxTopic bounds a topic key ("gaming", "gaming.rpg", "learning.astronomy").
+const MaxTopic = 48
+
+var topicKey = regexp.MustCompile(`^[a-z]+(\.[a-z0-9-]+)?$`)
+
+// ErrTopic: not a taxonomy key.
+var ErrTopic = errors.New("live: topic must be a taxonomy key like gaming or gaming.rpg")
+
+// CheckTopic validates an optional topic key (nil when empty). Keys follow
+// the GLITCH topic taxonomy: a category, optionally ".<topic>".
+func CheckTopic(s string) (*string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil, nil
+	}
+	if len(s) > MaxTopic || !topicKey.MatchString(s) {
+		return nil, ErrTopic
+	}
+	return &s, nil
+}
+
+// ThumbnailEvery is how often a live broadcast's discovery thumbnail is refreshed.
+const ThumbnailEvery = 30 * time.Second
 
 // CheckTitle trims and validates a title.
 func CheckTitle(title string) (string, error) {

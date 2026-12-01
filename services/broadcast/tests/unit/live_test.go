@@ -29,6 +29,68 @@ type memStore struct {
 	// removed viewers (BAN_WATCH) per broadcast
 	removed map[uuid.UUID]map[uuid.UUID]bool
 	events  []string
+	thumbs  map[uuid.UUID]memThumb
+}
+
+type memThumb struct {
+	img       []byte
+	at        *time.Time
+	claimedAt time.Time
+}
+
+func (m *memStore) ClaimThumbnail(_ context.Context, id uuid.UUID, _ int, every time.Duration, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.thumbs == nil {
+		m.thumbs = map[uuid.UUID]memThumb{}
+	}
+	t, ok := m.thumbs[id]
+	if ok && !t.claimedAt.Before(now.Add(-every)) {
+		return false, nil
+	}
+	t.claimedAt = now
+	m.thumbs[id] = t
+	return true, nil
+}
+
+func (m *memStore) SaveThumbnail(_ context.Context, id uuid.UUID, _ int, jpeg []byte, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.thumbs[id]
+	t.img, t.at = jpeg, &now
+	m.thumbs[id] = t
+	return nil
+}
+
+func (m *memStore) ThumbnailAt(_ context.Context, id uuid.UUID) (*time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.thumbs[id].at, nil
+}
+
+func (m *memStore) Thumbnail(_ context.Context, id uuid.UUID) ([]byte, time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.thumbs[id]
+	if !ok || t.at == nil {
+		return nil, time.Time{}, ports.ErrNotFound
+	}
+	return t.img, *t.at, nil
+}
+
+type fakeSnaps struct {
+	mu    sync.Mutex
+	grabs int
+}
+
+func (f *fakeSnaps) Frame(_ context.Context, key, grant string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if key == "" || grant == "" {
+		return nil, errors.New("no key or grant")
+	}
+	f.grabs++
+	return []byte{0xFF, 0xD8, 0xFF, 0xD9}, nil
 }
 
 func newStore() *memStore {
@@ -747,5 +809,76 @@ func TestGiftsVerticalOnly(t *testing.T) {
 	}
 	if err := w.svc.Moderate(ctx, app.ModerateInput{Principal: as("host"), ID: vert.Broadcast.ID, Action: "ENABLE_GIFTS"}); err != nil {
 		t.Fatalf("the host turns gifts back on: %v", err)
+	}
+}
+
+// TestDiscoveryThumbnailsAndTopics (GL-ADR-044): topics are taxonomy keys;
+// a LIVE broadcast gets a thumbnail through the grant-checked origin, at most
+// once per ThumbnailEvery; only viewers who may watch can read it.
+func TestDiscoveryThumbnailsAndTopics(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, bad := range []string{"Gaming", "gaming/rpg", "gaming..rpg", "../x", strings.Repeat("a", 49)} {
+		if _, err := live.CheckTopic(bad); err == nil {
+			t.Fatalf("topic %q accepted", bad)
+		}
+	}
+	if k, err := live.CheckTopic(" gaming.rpg "); err != nil || k == nil || *k != "gaming.rpg" {
+		t.Fatalf("topic: %v %v", k, err)
+	}
+
+	w := newWorld()
+	if _, err := w.svc.Create(ctx, app.CreateInput{Principal: as("host"), Origin: live.OriginPersonal, Title: "x",
+		Audience: live.AudiencePublic, Topic: "<script>"}); !errors.Is(err, app.ErrInvalid) {
+		t.Fatalf("bad topic: %v", err)
+	}
+	v, err := w.svc.Create(ctx, app.CreateInput{Principal: as("host"), Origin: live.OriginPersonal, Title: "rpg night",
+		Audience: live.AudienceFollowers, Topic: "gaming.rpg"})
+	if err != nil || v.Broadcast.TopicKey == nil || *v.Broadcast.TopicKey != "gaming.rpg" {
+		t.Fatalf("create with topic: %v", err)
+	}
+	id := v.Broadcast.ID
+	snaps := &fakeSnaps{}
+	w.svc.Snapshots = snaps
+
+	// Not LIVE yet: nothing to grab.
+	w.svc.Snap(ctx)
+	if snaps.grabs != 0 {
+		t.Fatal("no thumbnail before LIVE")
+	}
+	if _, err := w.svc.JoinStage(ctx, as("host"), id, "h"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.Start(ctx, as("host"), id, v.Broadcast.Version); err != nil {
+		t.Fatal(err)
+	}
+	w.origin.playable = true
+	w.svc.Tick(ctx)
+	w.svc.Snap(ctx)
+	w.svc.Snap(ctx) // within ThumbnailEvery: claimed, no second grab
+	if snaps.grabs != 1 {
+		t.Fatalf("one grab per interval, got %d", snaps.grabs)
+	}
+	got, err := w.svc.Get(ctx, as("host"), id)
+	if err != nil || got.ThumbAt == nil {
+		t.Fatalf("view carries thumbnail_at: %v", err)
+	}
+	if img, _, err := w.svc.Thumbnail(ctx, as("host"), id); err != nil || len(img) != 4 {
+		t.Fatalf("host reads the thumbnail: %v", err)
+	}
+	// FOLLOWERS live: a stranger may not watch, so may not see the picture.
+	if _, _, err := w.svc.Thumbnail(ctx, as("viewer"), id); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("stranger sees the thumbnail: %v", err)
+	}
+	w.users.following[[2]uuid.UUID{w.viewer, w.host}] = true
+	if _, _, err := w.svc.Thumbnail(ctx, as("viewer"), id); err != nil {
+		t.Fatalf("follower reads the thumbnail: %v", err)
+	}
+	// Ended: no thumbnail any more.
+	if _, err := w.svc.End(ctx, as("host"), id); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.svc.Thumbnail(ctx, as("host"), id); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("ended broadcast thumbnail: %v", err)
 	}
 }

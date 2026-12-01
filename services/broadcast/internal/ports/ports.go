@@ -69,6 +69,22 @@ type Store interface {
 	// ChatBanned reports an active ban / timeout of user.
 	ChatBanned(ctx context.Context, id, user uuid.UUID, now time.Time) (bool, error)
 	BumpPeak(ctx context.Context, id uuid.UUID, viewers int) error
+	// ClaimThumbnail reserves the next grab of a broadcast's thumbnail when
+	// the last claim is older than every (false: another replica has it or
+	// it is fresh enough).
+	ClaimThumbnail(ctx context.Context, id uuid.UUID, generation int, every time.Duration, now time.Time) (bool, error)
+	// SaveThumbnail stores the grabbed JPEG.
+	SaveThumbnail(ctx context.Context, id uuid.UUID, generation int, jpeg []byte, now time.Time) error
+	// ThumbnailAt is when the stored thumbnail was taken (nil: none).
+	ThumbnailAt(ctx context.Context, id uuid.UUID) (*time.Time, error)
+	// Thumbnail returns the JPEG and its time (ErrNotFound when none).
+	Thumbnail(ctx context.Context, id uuid.UUID) ([]byte, time.Time, error)
+}
+
+// Snapshots grabs one frame of a live stream from the origin (ffmpeg).
+type Snapshots interface {
+	// Frame returns a small JPEG of the stream at /live/<streamKey>/ read with grant.
+	Frame(ctx context.Context, streamKey, grant string) ([]byte, error)
 }
 
 // Users is Identity.

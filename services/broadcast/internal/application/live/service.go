@@ -47,6 +47,8 @@ type Service struct {
 	Egress      ports.Egress
 	Origin      ports.Origin
 	Bus         ports.LiveBus
+	// Snapshots grabs discovery thumbnails (nil: off).
+	Snapshots ports.Snapshots
 	// GrantSecret signs playback grants and live-lane tickets (HS256).
 	GrantSecret []byte
 	// RTMPBase is where Egress pushes: rtmp://mediamtx:1935 (inside the Docker network).
@@ -120,6 +122,8 @@ type CreateInput struct {
 	Discoverable bool
 	Orientation  string
 	GiftsEnabled *bool
+	// Topic is a taxonomy key (gaming, gaming.rpg, entertainment.music…); optional.
+	Topic string
 }
 
 // Create checks START_LIVE where the broadcast goes (Community decides; the
@@ -142,9 +146,13 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (View, error) {
 	if in.Orientation != "LANDSCAPE" && in.Orientation != "PORTRAIT" {
 		return View{}, fmt.Errorf("%w: orientation", ErrInvalid)
 	}
+	topic, err := live.CheckTopic(in.Topic)
+	if err != nil {
+		return View{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
 	now := s.now()
 	b := live.Broadcast{ID: uuid.Must(uuid.NewV7()), HostID: me, Origin: in.Origin, Title: title, Orientation: in.Orientation,
-		Audience: in.Audience, GiftsEnabled: true, ChatMode: "OPEN", State: live.StateDraft, StreamKey: live.NewStreamKey(),
+		Audience: in.Audience, TopicKey: topic, GiftsEnabled: true, ChatMode: "OPEN", State: live.StateDraft, StreamKey: live.NewStreamKey(),
 		CreatedAt: now, UpdatedAt: now, Version: 1}
 	if in.GiftsEnabled != nil {
 		b.GiftsEnabled = *in.GiftsEnabled
@@ -318,6 +326,10 @@ type View struct {
 	Role      string // HOST, COHOST, INVITED or ""
 	Roles     []ports.Role
 	Viewers   int
+	// ThumbAt is when the discovery thumbnail was taken (nil: none yet).
+	ThumbAt *time.Time
+	// Cohosts on the stage (a count only: who they are stays with the host).
+	Cohosts int
 }
 
 func (s *Service) view(ctx context.Context, me uuid.UUID, b live.Broadcast) (View, error) {
@@ -336,6 +348,16 @@ func (s *Service) view(ctx context.Context, me uuid.UUID, b live.Broadcast) (Vie
 	}
 	if v.Role == "HOST" {
 		v.Roles = roles
+	}
+	for _, r := range roles {
+		if r.Role == "COHOST" && r.State == "ACTIVE" {
+			v.Cohosts++
+		}
+	}
+	if live.Watchable(b.State) {
+		if at, err := s.Store.ThumbnailAt(ctx, b.ID); err == nil {
+			v.ThumbAt = at
+		}
 	}
 	if live.Watchable(b.State) && s.Bus != nil {
 		if n, err := s.Bus.Viewers(ctx, b.ID); err == nil {
@@ -1001,4 +1023,63 @@ func (s *Service) Share(ctx context.Context, p Principal, id uuid.UUID, channel 
 	}
 	n, err := s.Store.RecordShare(ctx, id, me, channel, s.now())
 	return n, fail(err)
+}
+
+// ---------------------------------------------------------------------------
+// Discovery thumbnails (GL-ADR-044)
+
+// Snap refreshes the thumbnails of live broadcasts: a replica claims one
+// broadcast (stale claim only), grabs a frame through the grant-checked
+// origin and stores it. One grab at a time per replica bounds the CPU.
+func (s *Service) Snap(ctx context.Context) {
+	if s.Snapshots == nil {
+		return
+	}
+	bs, err := s.Store.Running(ctx, 100)
+	if err != nil {
+		return
+	}
+	for _, b := range bs {
+		if b.State != live.StateLive || ctx.Err() != nil {
+			continue
+		}
+		now := s.now()
+		ok, err := s.Store.ClaimThumbnail(ctx, b.ID, b.Generation, live.ThumbnailEvery, now)
+		if err != nil || !ok {
+			continue
+		}
+		grant, err := s.grant(b, uuid.Nil, now)
+		if err != nil {
+			continue
+		}
+		img, err := s.Snapshots.Frame(ctx, b.StreamKey, grant)
+		if err != nil {
+			log.Printf("live: thumbnail %s: %v", b.ID, err)
+			continue
+		}
+		if err := s.Store.SaveThumbnail(ctx, b.ID, b.Generation, img, s.now()); err != nil {
+			log.Printf("live: thumbnail %s: save: %v", b.ID, err)
+		}
+	}
+}
+
+// Thumbnail returns a watchable broadcast's latest thumbnail, to viewers
+// who may watch it (same rule as the broadcast itself; others get not found).
+func (s *Service) Thumbnail(ctx context.Context, p Principal, id uuid.UUID) ([]byte, time.Time, error) {
+	me, err := s.actor(ctx, p)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	b, err := s.load(ctx, me, id)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if !live.Watchable(b.State) {
+		return nil, time.Time{}, ErrNotFound
+	}
+	img, at, err := s.Store.Thumbnail(ctx, id)
+	if err != nil {
+		return nil, time.Time{}, fail(err)
+	}
+	return img, at, nil
 }

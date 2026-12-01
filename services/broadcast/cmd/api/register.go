@@ -15,6 +15,7 @@ import (
 	"github.com/devcldkai229/glitch/services/broadcast/internal/adapters/outbound/livekit"
 	"github.com/devcldkai229/glitch/services/broadcast/internal/adapters/outbound/origin"
 	"github.com/devcldkai229/glitch/services/broadcast/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/broadcast/internal/adapters/outbound/snapshot"
 	app "github.com/devcldkai229/glitch/services/broadcast/internal/application/live"
 	"github.com/devcldkai229/glitch/services/broadcast/internal/config"
 )
@@ -48,5 +49,26 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 		MaxConcurrent:    cfg.MaxConcurrent,
 	}
 	go svc.RunWatcher(ctx, 2*time.Second)
+	// Discovery thumbnails (GL-ADR-044): only when ffmpeg is there; the rest
+	// of Live works without them (cards fall back to the host's art).
+	if cfg.Thumbnails {
+		if ff := snapshot.New(cfg.FFmpegPath, cfg.EdgeURL, ""); ff.Available() {
+			svc.Snapshots = ff
+			go func() {
+				t := time.NewTicker(5 * time.Second)
+				defer t.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-t.C:
+						svc.Snap(ctx)
+					}
+				}
+			}()
+		} else {
+			log.Printf("broadcast: ffmpeg not found (LIVE_FFMPEG_PATH): live thumbnails are off")
+		}
+	}
 	return httpapi.RegisterLive(svc)
 }
