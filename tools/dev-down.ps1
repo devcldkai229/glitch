@@ -5,7 +5,8 @@
   (with -Docker) the Docker containers.
 
 .DESCRIPTION
-  -Docker runs `docker compose stop`: containers stop, data volumes stay.
+  -Docker first snapshots LocalStack S3 (pnpm s3:backup), then runs
+  `docker compose stop`: containers stop, data volumes stay.
   It never runs `down -v` or removes volumes.
 
 .EXAMPLE
@@ -39,6 +40,15 @@ Stop-GlitchPortListeners -Ports @($WebPort)
 & (Join-Path $PSScriptRoot "stop-all.ps1")
 
 if ($Docker) {
+  # LocalStack loses every S3 object when it stops: snapshot them first
+  # (read-only on S3; merged into the previous snapshot). dev-up restores it.
+  if ((docker inspect -f "{{.State.Running}}" glitch-localstack 2>$null) -eq "true") {
+    try {
+      & (Join-Path $PSScriptRoot "s3-backup.ps1")
+    } catch {
+      Write-Host "[warn] s3 backup before stop failed: $_" -ForegroundColor DarkYellow
+    }
+  }
   Write-Host "[stop] Docker containers (volumes kept)" -ForegroundColor Yellow
   Push-Location (Join-Path $repo "deploy\docker")
   try {

@@ -32,7 +32,7 @@ param(
   [switch]$SkipDocker,
   # Skip db-ensure and migrations.
   [switch]$SkipMigrate,
-  # Skip the restore step (Redis cluster heal, stickers to LocalStack S3, search indexes).
+  # Skip the restore step (Redis cluster heal, stickers and the S3 snapshot to LocalStack, search indexes).
   [switch]$SkipRestore,
   # Do not start the web app.
   [switch]$NoWeb,
@@ -118,38 +118,52 @@ if (-not $SkipRestore) {
   Write-Step "Restoring local state"
   # Redis cache cluster: re-join nodes whose container IPs changed.
   try { Invoke-Script "redis-cache-heal.ps1" } catch { Write-Host "[warn] redis heal: $_" -ForegroundColor DarkYellow }
-  # Stickers: LocalStack S3 drops objects on restart; re-upload from the local catalog.
-  $stickerRoot = "E:\glitch-worldseed\stickers"
-  if (Test-Path -LiteralPath (Join-Path $stickerRoot "assets")) {
-    # LocalStack runs its bootstrap (buckets, topics, queues) after start: wait for it.
-    $have = -1
-    $deadline = (Get-Date).AddSeconds(90)
-    $prev = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    while ($have -lt 0 -and (Get-Date) -lt $deadline) {
-      & docker exec glitch-localstack awslocal s3api head-bucket --bucket glitch-local-assets *> $null
-      if ($LASTEXITCODE -eq 0) {
-        # `s3 ls` exits 1 on an empty prefix: count lines, ignore the code.
-        $have = @(& docker exec glitch-localstack awslocal s3 ls "s3://glitch-local-assets/stickers/" --recursive 2>$null).Count
+  # LocalStack S3 forgets every object on restart. Wait for its bootstrap
+  # (buckets) first, then put back what is missing.
+  $s3Ready = $false
+  $deadline = (Get-Date).AddSeconds(90)
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  while (-not $s3Ready -and (Get-Date) -lt $deadline) {
+    & docker exec glitch-localstack awslocal s3api head-bucket --bucket glitch-local-assets *> $null
+    if ($LASTEXITCODE -eq 0) { $s3Ready = $true } else { Start-Sleep -Seconds 3 }
+  }
+  $ErrorActionPreference = $prev
+  if (-not $s3Ready) {
+    Write-Host "[warn] LocalStack S3 not ready after 90 s; run pnpm s3:restore and pnpm stickers:restore later" -ForegroundColor DarkYellow
+  } else {
+    # Stickers: re-upload from the local catalog when objects are missing.
+    $stickerRoot = "E:\glitch-worldseed\stickers"
+    if (Test-Path -LiteralPath (Join-Path $stickerRoot "assets")) {
+      $prev = $ErrorActionPreference
+      $ErrorActionPreference = "Continue"
+      # `s3 ls` exits 1 on an empty prefix: count lines, ignore the code.
+      $have = @(& docker exec glitch-localstack awslocal s3 ls "s3://glitch-local-assets/stickers/" --recursive 2>$null).Count
+      $ErrorActionPreference = $prev
+      $want = 2 * @(Get-ChildItem -LiteralPath (Join-Path $stickerRoot "assets") -File).Count
+      if ($have -lt $want) {
+        try {
+          & (Join-Path $PSScriptRoot "stickers-restore.ps1") -Root $stickerRoot
+        } catch {
+          Write-Host "[warn] stickers: $_" -ForegroundColor DarkYellow
+        }
       } else {
-        Start-Sleep -Seconds 3
-      }
-    }
-    $ErrorActionPreference = $prev
-    $want = 2 * @(Get-ChildItem -LiteralPath (Join-Path $stickerRoot "assets") -File).Count
-    if ($have -lt 0) {
-      Write-Host "[warn] stickers: LocalStack S3 not ready after 90 s; run pnpm stickers:restore later" -ForegroundColor DarkYellow
-    } elseif ($have -lt $want) {
-      try {
-        & (Join-Path $PSScriptRoot "stickers-restore.ps1") -Root $stickerRoot
-      } catch {
-        Write-Host "[warn] stickers: $_" -ForegroundColor DarkYellow
+        Write-Host "[stickers] $have objects present" -ForegroundColor DarkGray
       }
     } else {
-      Write-Host "[stickers] $have objects present" -ForegroundColor DarkGray
+      Write-Host "[skip] stickers: no catalog at $stickerRoot" -ForegroundColor DarkGray
     }
-  } else {
-    Write-Host "[skip] stickers: no catalog at $stickerRoot" -ForegroundColor DarkGray
+    # Everything else people uploaded (avatars, attachments, Glint media,
+    # Designer art): the last `pnpm s3:backup` snapshot, missing objects only.
+    if (Test-Path -LiteralPath (Join-Path $env:USERPROFILE ".glitch\s3-backup")) {
+      try {
+        & (Join-Path $PSScriptRoot "s3-restore.ps1")
+      } catch {
+        Write-Host "[warn] s3 restore: $_" -ForegroundColor DarkYellow
+      }
+    } else {
+      Write-Host "[skip] s3: no snapshot yet (pnpm s3:backup)" -ForegroundColor DarkGray
+    }
   }
 }
 
