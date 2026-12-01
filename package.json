@@ -8,6 +8,8 @@
     "affected": "nx affected",
     "affected:ci": "nx affected --targets=\"lint,vet,typecheck,test-unit,test-integration,build\" --parallel=5",
     "ci:all": "nx run-many --targets=\"lint,vet,typecheck,test-unit,test-integration,build\" --all --parallel=5",
+    "dev:up": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/dev-up.ps1",
+    "dev:down": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/dev-down.ps1",
     "services:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/stop-all.ps1",
     "services:migrate": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/migrate-all.ps1",
     "services:run": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/run-all.ps1",
