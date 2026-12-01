@@ -2,6 +2,8 @@ package unit_test
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -713,6 +715,32 @@ func TestCohostsAndTickets(t *testing.T) {
 	if err != nil || tk.CanChat {
 		t.Fatalf("a banned viewer's ticket has no chat: %v", err)
 	}
+	// The ticket carries the stage role for the live lane (GL-ADR-045).
+	if r := ticketRole(t, tk.Token); r != "COHOST" {
+		t.Fatalf("cohost ticket role: %q", r)
+	}
+	hk, err := w.svc.LiveTicket(ctx, as("host"), id)
+	if err != nil || ticketRole(t, hk.Token) != "HOST" {
+		t.Fatalf("host ticket role: %v", err)
+	}
+}
+
+// ticketRole reads the role claim of a ticket (payload only; the lane verifies the signature).
+func ticketRole(t *testing.T, tok string) string {
+	t.Helper()
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		t.Fatal("not a JWT")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Role string `json:"role"`
+	}
+	_ = json.Unmarshal(raw, &c)
+	return c.Role
 }
 
 // TestRemoveViewer: BAN_WATCH drops the viewer's WebRTC seat now, refuses new

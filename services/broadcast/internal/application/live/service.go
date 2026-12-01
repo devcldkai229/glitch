@@ -634,6 +634,9 @@ type grantClaims struct {
 	User       string `json:"uid,omitempty"`
 	CanChat    bool   `json:"chat,omitempty"`
 	Slow       int    `json:"slow,omitempty"`
+	// Role on the stage (HOST, COHOST or empty): the live lane shows badges
+	// and lets the stage pin messages (GL-ADR-045).
+	Role string `json:"role,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -742,6 +745,12 @@ func (s *Service) LiveTicket(ctx context.Context, p Principal, id uuid.UUID) (Ti
 		return Ticket{}, ErrConflict
 	}
 	now := s.now()
+	role := ""
+	if b.HostID == me {
+		role = "HOST"
+	} else if roles, err := s.Store.Roles(ctx, id); err == nil && activeRole(roles, me, "COHOST") {
+		role = "COHOST"
+	}
 	canChat := b.ChatMode != "OFF"
 	if canChat {
 		banned, err := s.Store.ChatBanned(ctx, id, me, now)
@@ -751,7 +760,7 @@ func (s *Service) LiveTicket(ctx context.Context, p Principal, id uuid.UUID) (Ti
 		canChat = !banned
 	}
 	tok, err := s.sign(grantClaims{Typ: "ticket", Broadcast: id.String(), Generation: b.Generation, User: me.String(), CanChat: canChat,
-		Slow: b.SlowModeSeconds, RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(now.Add(live.TicketTTL)),
+		Slow: b.SlowModeSeconds, Role: role, RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(now.Add(live.TicketTTL)),
 			IssuedAt: jwt.NewNumericDate(now)}})
 	if err != nil {
 		return Ticket{}, err
