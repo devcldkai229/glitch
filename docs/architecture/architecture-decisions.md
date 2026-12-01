@@ -61,6 +61,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-042 | **Accepted** (2026-11-29) | Commerce (Go, :8094, schema `commerce`): Flares là **simulator** credits trên sổ cái kép bất biến (tổng delta = 0 kiểm khi COMMIT, entry không sửa/xoá, số dư user ≥ 0), gửi quà idempotent, hoàn bằng bút toán bù, trần chi tiêu, đối soát | Không tiền thật, không nạp, không rút, không trả creator; tiền thật cần review pháp lý riêng |
 | GL-ADR-043 | **Accepted** (2026-12-01) | Nạp Coin (tên hiển thị của `FLARE_CREDIT`): gói cố định 380 đ/Coin; thẻ tín dụng **giả lập** (Luhn, CVC, tên, MM/YY; cộng ngay, chỉ lưu brand + 4 số cuối) hoặc PayOS (local = mock loopback; Commerce tự hỏi trạng thái, không tin URL trả về); nạp đầu +20% và 1 lượt tặng miễn phí quà chào mừng; quà chỉ có trên live dọc | Sửa một phần GL-ADR-042 ("không nạp"): vẫn không có tiền thật, không rút, không trả creator |
 | GL-ADR-044 | **Accepted** (2026-12-01) | GLITCH Live phase 1: Live Discovery (BFF aggregate `discover`, ranking baseline on the web, categories on the topic taxonomy), live `topic_key`, discovery thumbnails grabbed by the Broadcast watcher (ffmpeg through the grant-checked origin, one row per live), adaptive watch page | No new service; one muted LL-HLS preview per page, never a WebRTC seat; ML ranking later behind the same seam |
+| GL-ADR-045 | **Accepted** (2026-12-01) | GLITCH Live phase 2: Live Chat — the lane keeps the recent history (capped Redis list) and one pinned message, quotes replies from its own copy, stamps the author's stage role from the ticket; the stage pins | No viewer roster (GL-ADR-041 stands): "chatting now" is built from chat; no chat persistence beyond 12 h |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -811,6 +812,18 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - 4: Engagement (top supporters từ read model Commerce, goals, polls, Q&A, raid, highlight cần recording).
   - 5: Creator Studio (stream health, thống kê, ảnh bìa).
 - **Validation:** unit `TestDiscoveryThumbnailsAndTopics`, integration `TestThumbnailsStore`, web `discovery.test.ts`, E2E 27/27 trên live thật (dọc + cohost, ngang chia sẻ màn hình, Discovery, xem, Glints, mobile).
+
+## 3.27 GL-ADR-045 — GLITCH Live giai đoạn 2: Live Chat (Accepted)
+- **Status:** Accepted · **Date:** 2026-12-01.
+- **Context:** chat live trước đây chỉ là pub/sub. Người vào sau không thấy gì, không có trả lời, ghim, badge, nhắc tên, và quà chỉ là một dòng chữ vàng.
+- **Decision:**
+  - Chat chỉ sống trong lane, nên quá khứ gần của nó cũng ở lane. Mỗi broadcast có một list Redis có giới hạn (100 frame, 12 h) trên `redis-live`, dùng chung cho mọi node; `LPUSH + LTRIM + EXPIRE + PUBLISH` chạy trong một pipeline. `hello` gửi 50 tin gần nhất và tin đang ghim.
+  - Trả lời: client gửi `reply_to`; lane tra trong history và tự trích (≤ 80 ký tự). Client không gửi được nội dung trích dẫn, nên không ai giả được lời người khác.
+  - Ghim: ticket do Broadcast cấp thêm `role` (HOST/COHOST, giá trị khác bị bỏ). Chỉ stage mới ghim/bỏ ghim được; nội dung ghim lấy từ history của lane. Mỗi broadcast giữ 1 khoá ghim (12 h).
+  - Badge Host/Co-host là `role` của người gửi, lane đóng dấu từ ticket.
+  - Web: avatar có decoration, nameplate, badge; @mention (gợi ý từ người đang chat, tô sáng, dòng nhắc tới mình nổi bật); bảng emoji; thẻ quà có artwork theo tier (LEGENDARY viền vàng); "Đang trò chuyện" dựng từ chat; tự cuộn chỉ khi đang ở đáy, nếu không thì hiện nút "N tin nhắn mới"; giữ tối đa 200 dòng với `content-visibility: auto`.
+- **Không làm (giữ quyết định cũ / PLANNED):** danh sách mọi người xem (GL-ADR-041 không có roster; muốn có cần sửa ADR đó); sticker trong live (sticker hiện thuộc community); báo cáo tin nhắn (chưa có API báo cáo); vai trò moderator riêng (moderation vẫn là host qua Broadcast).
+- **Validation:** integration `TestLiveChatHistoryRepliesPins` (2 node, Redis thật: role giả bị bỏ, trích dẫn từ bản của lane, chỉ stage ghim được, người vào muộn ở node khác nhận history + ghim, bỏ ghim), web `chat.test.ts`, E2E 13/13 trên live thật.
 
 ## 4. Cách thêm/sửa ADR
 

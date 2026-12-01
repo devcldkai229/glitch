@@ -71,12 +71,21 @@ Errors: `400 invalid_input`, `403 forbidden|inactive`, `404 not_found`, `409 hos
 
 ## Live lane WebSocket (`ws_url`, `?ticket=`)
 
-Client → server: `{"type":"chat","text":"…","client_id":"…"}` (≤ 500 chars, 1 msg/s per user plus slow mode),
-`{"type":"react","emoji":"…"}`.
+Client → server: `{"type":"chat","text":"…","nonce":"…","reply_to"?:"<message id>"}` (≤ 300 chars, 1 msg/s per
+user plus slow mode), `{"type":"react","key":"…"}`, and for the stage only (ticket `role` HOST or COHOST)
+`{"type":"pin","id":"<message id>"}` / `{"type":"unpin"}` (GL-ADR-045).
 
-Server → client: `hello {can_chat, slow, viewers}`, `chat {id, user_id, text, at}`, `reactions {counts}` (250 ms
+Server → client: `hello {can_chat, slow, viewers, role, history[], pinned}` (history: the last 50 chat frames,
+oldest first; pinned: the pinned message or null), `chat {id, user_id, text, at, role?, reply?{id, user_id, text}}`
+(`role` is the author's stage role from the ticket; `reply` quotes the answered message as the lane keeps it, ≤ 80
+chars; an unknown `reply_to` gives no quote), `pinned {message|null, by}`, `reactions {counts}` (250 ms
 buckets), `viewers {n}` (per-node heartbeat, 15 s TTL, approximate), `error {code: rate_limited|slow_mode|banned|…}`,
-`ended` (then the socket closes), `removed` (this viewer was removed; then the socket closes). Gift frames (M6) are
+`ended` (then the socket closes), `removed` (this viewer was removed; then the socket closes). Errors add
+`not_allowed` (a viewer tried to pin) and `not_found` (pin of a message no longer in the history).
+
+The ticket (Broadcast `POST /v1/broadcasts/{id}/ticket`) carries `role` = HOST | COHOST | empty; the lane ignores
+any other value. Chat history is a capped Redis list per broadcast on `redis-live` (`rt:live-hist:{id}`, 100 frames,
+12 h TTL) and the pin one key (`rt:live-pin:{id}`, 12 h TTL), shared by every lane node. Gift frames (M6) are
 never sampled. A room with 200+ viewers on a node sends `{"type":"batch","frames":[…]}` every 100 ms instead
 of one message per frame; clients unpack it.
 
