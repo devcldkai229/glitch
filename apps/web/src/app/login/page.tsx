@@ -11,7 +11,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default function LoginPage() {
   return (
-    <AuthShell brand="login">
+    <AuthShell>
       <LoginForm />
     </AuthShell>
   );

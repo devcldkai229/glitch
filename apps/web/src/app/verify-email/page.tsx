@@ -11,7 +11,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default function VerifyEmailPage() {
   return (
-    <AuthShell brand="verify">
+    <AuthShell>
       <VerifyEmailForm />
     </AuthShell>
   );
