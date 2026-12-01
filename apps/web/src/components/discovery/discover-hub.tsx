@@ -114,7 +114,7 @@ export function DiscoverHub() {
   const joined = useMemo(() => new Set(d?.joinedIds ?? []), [d?.joinedIds]);
 
   return (
-    <main data-motion={motion} className="min-w-0 flex-1 overflow-y-auto">
+    <main data-motion={motion} className="relative min-w-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[1600px] space-y-14 px-4 py-6 sm:px-6 lg:px-10 lg:py-10">
         <header className="relative overflow-hidden rounded-3xl bg-glitch-surface px-5 py-8 ring-1 ring-glitch-border/60 sm:px-10 sm:py-12">
           <div

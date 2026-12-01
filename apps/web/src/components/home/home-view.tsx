@@ -84,7 +84,7 @@ export function HomeView() {
   const noCommunities = d && !d.communities && !d.degraded.includes("communities");
 
   return (
-    <main data-motion={motion} className="min-w-0 flex-1 overflow-y-auto">
+    <main data-motion={motion} className="relative min-w-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[1600px] space-y-12 px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
         <header className="flex flex-col gap-2">
           <p className="text-sm text-glitch-muted capitalize" suppressHydrationWarning>

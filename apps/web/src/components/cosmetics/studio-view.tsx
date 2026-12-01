@@ -163,7 +163,7 @@ export function StudioView() {
   const firstAsset = preview.slots["message.first"]?.render.asset;
 
   return (
-    <main data-motion={motion} className="min-w-0 flex-1 overflow-y-auto">
+    <main data-motion={motion} className="relative min-w-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[1500px] px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
         <header className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>

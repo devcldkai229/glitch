@@ -67,7 +67,7 @@ export function DesignerStudio() {
   ];
 
   return (
-    <main className="min-w-0 flex-1 overflow-y-auto">
+    <main className="relative min-w-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
         <header className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>

@@ -242,7 +242,7 @@ export function ShopView() {
   };
 
   return (
-    <main data-motion={motion} className="min-w-0 flex-1 overflow-y-auto">
+    <main data-motion={motion} className="relative min-w-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[1600px] space-y-10 px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
         <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-2xl">

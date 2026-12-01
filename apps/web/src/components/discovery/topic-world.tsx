@@ -37,7 +37,7 @@ export function TopicWorld({ topicKey }: { topicKey: string }) {
   const empty = d && !d.trending && !d.newest && !d.rising && !d.discussions && !d.live;
 
   return (
-    <main data-motion={motion} className="min-w-0 flex-1 overflow-y-auto">
+    <main data-motion={motion} className="relative min-w-0 flex-1 overflow-y-auto">
       <header
         className="relative isolate overflow-hidden"
         style={{ "--cat": catVar(d?.category) } as CSSProperties}
