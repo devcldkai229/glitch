@@ -55,6 +55,8 @@ type Ticket struct {
 	User      uuid.UUID
 	CanChat   bool
 	Slow      int
+	// Role on the stage: HOST, COHOST or "" (GL-ADR-045).
+	Role string
 }
 
 type claims struct {
@@ -63,6 +65,7 @@ type claims struct {
 	User      string `json:"uid"`
 	CanChat   bool   `json:"chat"`
 	Slow      int    `json:"slow"`
+	Role      string `json:"role"`
 	jwt.RegisteredClaims
 }
 
@@ -82,7 +85,11 @@ func Verify(secret []byte, tok string, now time.Time) (Ticket, error) {
 	if err1 != nil || err2 != nil {
 		return Ticket{}, errors.New("live: bad ticket ids")
 	}
-	return Ticket{Broadcast: b, User: u, CanChat: c.CanChat, Slow: c.Slow}, nil
+	role := c.Role
+	if role != "HOST" && role != "COHOST" {
+		role = ""
+	}
+	return Ticket{Broadcast: b, User: u, CanChat: c.CanChat, Slow: c.Slow, Role: role}, nil
 }
 
 // Lane is one node's live lane.
@@ -93,6 +100,79 @@ type Lane struct {
 
 	mu    sync.Mutex
 	rooms map[uuid.UUID]*room
+}
+
+// Chat history and the pinned message (GL-ADR-045). Chat lives only in the
+// lane, so its recent past does too: the last HistoryLen chat frames of a
+// room in a capped Redis list (shared by every lane node), and at most one
+// pinned message. Both expire on their own after the broadcast.
+const (
+	HistoryLen  = 100
+	HelloLen    = 50
+	HistoryTTL  = 12 * time.Hour
+	MaxReplyLen = 80
+)
+
+func historyKey(id uuid.UUID) string { return "rt:live-hist:" + id.String() }
+func pinKey(id uuid.UUID) string     { return "rt:live-pin:" + id.String() }
+
+// chatFrame is a chat line as the lane publishes and keeps it.
+type chatFrame struct {
+	Type   string    `json:"type"`
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+	Text   string    `json:"text"`
+	Nonce  string    `json:"nonce,omitempty"`
+	At     string    `json:"at"`
+	Role   string    `json:"role,omitempty"`
+	Reply  *replyRef `json:"reply,omitempty"`
+}
+
+// replyRef quotes the message answered, as the lane has it (never the client's copy).
+type replyRef struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+	Text   string    `json:"text"`
+}
+
+// findChat looks a recent message up in the room's history.
+func (l *Lane) findChat(ctx context.Context, room, id uuid.UUID) (chatFrame, bool) {
+	items, err := l.Redis.LRange(ctx, historyKey(room), 0, HistoryLen-1).Result()
+	if err != nil {
+		return chatFrame{}, false
+	}
+	for _, it := range items {
+		var f chatFrame
+		if json.Unmarshal([]byte(it), &f) == nil && f.ID == id {
+			return f, true
+		}
+	}
+	return chatFrame{}, false
+}
+
+// history returns the last n chat frames, oldest first, and the pinned message.
+func (l *Lane) history(ctx context.Context, room uuid.UUID, n int) ([]json.RawMessage, json.RawMessage) {
+	out := []json.RawMessage{}
+	if items, err := l.Redis.LRange(ctx, historyKey(room), 0, int64(n-1)).Result(); err == nil {
+		for i := len(items) - 1; i >= 0; i-- {
+			if json.Valid([]byte(items[i])) {
+				out = append(out, json.RawMessage(items[i]))
+			}
+		}
+	}
+	var pinned json.RawMessage
+	if p, err := l.Redis.Get(ctx, pinKey(room)).Result(); err == nil && json.Valid([]byte(p)) {
+		pinned = json.RawMessage(p)
+	}
+	return out, pinned
+}
+
+func clip(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	rs := []rune(s)
+	return string(rs[:n]) + "…"
 }
 
 // GlobalChannel carries platform-wide frames (a LEGENDARY gift announced on
@@ -166,6 +246,7 @@ func New(rdb *redis.Client, node string, secret []byte) *Lane {
 
 type viewer struct {
 	user     uuid.UUID
+	role     string
 	canChat  bool
 	slow     time.Duration
 	lastChat time.Time
@@ -442,10 +523,12 @@ func errFrame(code string) []byte {
 // handle applies one client frame.
 func (r *room) handle(ctx context.Context, v *viewer, raw []byte) {
 	var in struct {
-		Type  string `json:"type"`
-		Text  string `json:"text"`
-		Key   string `json:"key"`
-		Nonce string `json:"nonce"`
+		Type    string `json:"type"`
+		Text    string `json:"text"`
+		Key     string `json:"key"`
+		Nonce   string `json:"nonce"`
+		ReplyTo string `json:"reply_to"`
+		ID      string `json:"id"`
 	}
 	if json.Unmarshal(raw, &in) != nil {
 		return
@@ -475,9 +558,54 @@ func (r *room) handle(ctx context.Context, v *viewer, raw []byte) {
 			return
 		}
 		v.lastChat = now
-		out, _ := json.Marshal(map[string]any{"type": "chat", "id": uuid.Must(uuid.NewV7()), "user_id": v.user,
-			"text": text, "nonce": in.Nonce, "at": now.UTC().Format(time.RFC3339Nano)})
-		if err := r.lane.Redis.Publish(ctx, channel(r.id), out).Err(); err != nil {
+		f := chatFrame{Type: "chat", ID: uuid.Must(uuid.NewV7()), UserID: v.user, Text: text, Nonce: clip(in.Nonce, 64),
+			At: now.UTC().Format(time.RFC3339Nano), Role: v.role}
+		// A reply quotes the message as the lane has it; an unknown id is just no quote.
+		if rid, err := uuid.Parse(in.ReplyTo); err == nil {
+			if q, ok := r.lane.findChat(ctx, r.id, rid); ok {
+				f.Reply = &replyRef{ID: q.ID, UserID: q.UserID, Text: clip(q.Text, MaxReplyLen)}
+			}
+		}
+		out, _ := json.Marshal(f)
+		pipe := r.lane.Redis.TxPipeline()
+		pipe.LPush(ctx, historyKey(r.id), out)
+		pipe.LTrim(ctx, historyKey(r.id), 0, HistoryLen-1)
+		pipe.Expire(ctx, historyKey(r.id), HistoryTTL)
+		pipe.Publish(ctx, channel(r.id), out)
+		if _, err := pipe.Exec(ctx); err != nil {
+			v.push(errFrame("unavailable"))
+		}
+	case "pin", "unpin":
+		// The stage (host, cohosts) pins one message for everyone (GL-ADR-045).
+		if v.role != "HOST" && v.role != "COHOST" {
+			v.push(errFrame("not_allowed"))
+			return
+		}
+		var msg any
+		if in.Type == "pin" {
+			id, err := uuid.Parse(in.ID)
+			if err != nil {
+				v.push(errFrame("not_found"))
+				return
+			}
+			q, ok := r.lane.findChat(ctx, r.id, id)
+			if !ok {
+				v.push(errFrame("not_found"))
+				return
+			}
+			q.Reply, q.Nonce, q.Type = nil, "", ""
+			msg = q
+		}
+		pinned, _ := json.Marshal(map[string]any{"type": "pinned", "message": msg, "by": v.user})
+		pipe := r.lane.Redis.TxPipeline()
+		if msg != nil {
+			body, _ := json.Marshal(msg)
+			pipe.Set(ctx, pinKey(r.id), body, HistoryTTL)
+		} else {
+			pipe.Del(ctx, pinKey(r.id))
+		}
+		pipe.Publish(ctx, channel(r.id), pinned)
+		if _, err := pipe.Exec(ctx); err != nil {
 			v.push(errFrame("unavailable"))
 		}
 	case "react":
@@ -495,12 +623,14 @@ func (r *room) handle(ctx context.Context, v *viewer, raw []byte) {
 // Serve runs one viewer's connection until it closes or the broadcast ends.
 func (l *Lane) Serve(ctx context.Context, conn *websocket.Conn, t Ticket) {
 	conn.SetReadLimit(maxFrameBytes)
-	v := &viewer{user: t.User, canChat: t.CanChat, slow: time.Duration(t.Slow) * time.Second,
+	v := &viewer{user: t.User, role: t.Role, canChat: t.CanChat, slow: time.Duration(t.Slow) * time.Second,
 		send: make(chan []byte, SendQueue), done: make(chan struct{})}
 	r := l.join(t.Broadcast, v)
 	defer l.leave(r, v)
 
-	hello, _ := json.Marshal(map[string]any{"type": "hello", "can_chat": t.CanChat, "slow": t.Slow, "viewers": r.count()})
+	hist, pinned := l.history(ctx, t.Broadcast, HelloLen)
+	hello, _ := json.Marshal(map[string]any{"type": "hello", "can_chat": t.CanChat, "slow": t.Slow, "viewers": r.count(),
+		"role": t.Role, "history": hist, "pinned": pinned})
 	v.push(hello)
 
 	ctx, cancel := context.WithCancel(ctx)
