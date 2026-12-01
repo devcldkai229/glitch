@@ -1,7 +1,7 @@
 "use client";
 
 import { Bell, LogOut, Settings, UserRound, WalletCards } from "lucide-react";
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -28,7 +28,7 @@ type UserMenuProps = {
 };
 
 export function UserMenu({ user, compact = false, className }: UserMenuProps) {
-  const { status } = useSession();
+  const { status } = useAppSession();
   const { showNotice } = useShell();
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);

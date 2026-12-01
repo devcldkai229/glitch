@@ -1,7 +1,8 @@
 "use client";
 
 import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
-import { getSession, useSession } from "next-auth/react";
+import { getSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 import { useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
@@ -116,7 +117,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener("glitch:navigate", onNav);
     return () => window.removeEventListener("glitch:navigate", onNav);
   }, [router]);
-  const { status } = useSession();
+  const { status } = useAppSession();
   const [revokedListeners] = useState(() => new Set<RevokedListener>());
   // Built (not started) during render when a session exists; the effect
   // only starts and stops it, so no state is set from an effect.

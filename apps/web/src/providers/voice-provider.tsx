@@ -1,6 +1,6 @@
 "use client";
 
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 import { useEffect, useRef, useState } from "react";
 
 import { useShell } from "@/hooks/bff/use-shell";
@@ -31,7 +31,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
 
   // Back into the call after F5 (the reload dropped the WebRTC connection).
   const [resume] = useState(() => (typeof window === "undefined" ? null : readResume()));
-  const { status: authStatus } = useSession();
+  const { status: authStatus } = useAppSession();
   const me = useShell(Boolean(resume) && authStatus === "authenticated").data?.me;
   const resumed = useRef(false);
   useEffect(() => {

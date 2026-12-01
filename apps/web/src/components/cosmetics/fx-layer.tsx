@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -22,7 +22,7 @@ import { useVoiceStore } from "@/stores/voice-store";
 
 /** Keeps the viewer's own loadout available to the trigger helpers. */
 function MyLoadoutBridge() {
-  const { status } = useSession();
+  const { status } = useAppSession();
   const q = useQuery({
     queryKey: cosmeticsKeys.mine,
     queryFn: ({ signal }) => bffFetch<Loadout>("/api/gw/cosmetics/v1/me/loadout", { signal }),

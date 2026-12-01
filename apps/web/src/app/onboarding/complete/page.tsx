@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 import { useEffect, useState } from "react";
 
 import { buttonVariants } from "@/components/ui/button";
@@ -12,7 +12,7 @@ import { useOnboardingStore } from "@/stores/onboarding-store";
 import { sessionCredential } from "@/lib/bff/session-shape";
 
 export default function OnboardingCompletePage() {
-  const { data: session, status } = useSession();
+  const { data: session, status } = useAppSession();
   const resetDraft = useOnboardingStore((s) => s.resetDraft);
   const [profile, setProfile] = useState<MeProfile | null>(null);
   const [error, setError] = useState<string | null>(null);

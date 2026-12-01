@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useReducedMotion } from "motion/react";
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 
@@ -26,7 +26,7 @@ import { useT } from "@/i18n/provider";
 export function IdentityStep() {
   const t = useT();
   const reduced = useReducedMotion();
-  const { data: session } = useSession();
+  const { data: session } = useAppSession();
   const {
     displayName,
     username,

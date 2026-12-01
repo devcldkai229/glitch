@@ -4,7 +4,7 @@ import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/r
 import { useReducedMotion } from "motion/react";
 import { ArrowDown, ArrowLeft, Loader2, UserPlus, UserRound } from "lucide-react";
 import Link from "next/link";
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -99,7 +99,7 @@ function ConversationView({ id, initialUnreadSeq }: { id: string; initialUnreadS
   const t = useT();
   const qc = useQueryClient();
   const reduced = useReducedMotion();
-  const { data: session } = useSession();
+  const { data: session } = useAppSession();
   const me = session?.userId ?? "";
   const dm = useDM(id);
   const history = useDMHistory(id);

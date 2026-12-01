@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, CornerDownRight, MessageSquareOff, Pin, PinOff, Reply, Send, Smile, UserX, Users, X } from "lucide-react";
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 
 import { UserAvatar } from "@/components/common/user-avatar";
 import { DecoratedAvatar, Nameplate } from "@/components/cosmetics/decorations";
@@ -80,7 +80,7 @@ export function LiveChat({
 }) {
   const t = useT();
   const fmt = useFormat();
-  const me = useSession().data?.userId ?? "";
+  const me = useAppSession().data?.userId ?? "";
   const [lines, setLines] = useState<ChatLine[]>([]);
   const [names, setNames] = useState<Record<string, ProfileRef>>({});
   const [viewers, setViewers] = useState(0);

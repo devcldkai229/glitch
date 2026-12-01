@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
@@ -45,7 +45,7 @@ function useRedirectOn401(error: unknown) {
 export function useLiveChannel(communityId: string, channelId: string | undefined) {
   const enabled = Boolean(channelId);
   const live = useCommunityWorkspaceStore((s) => s.live);
-  const { data: session } = useSession();
+  const { data: session } = useAppSession();
   const visible = useTabVisible();
   const rt = useRealtimeState();
   const poll = visible && rt !== "open" ? FALLBACK_POLL_MS : false;

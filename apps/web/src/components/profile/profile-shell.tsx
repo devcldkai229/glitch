@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { useEffect } from "react";
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 
 import { ErrorState, ListSkeleton } from "@/components/common/states";
 import { useRouter } from "next/navigation";
@@ -23,7 +23,7 @@ type ProfileShellProps = {
  * Hydrates from Identity with the session access token.
  */
 export function ProfileShell({ title, children }: ProfileShellProps) {
-  const { data: session, status: authStatus } = useSession();
+  const { data: session, status: authStatus } = useAppSession();
   const router = useRouter();
   const hydrate = useProfileStore((s) => s.hydrate);
   const setAccessToken = useProfileStore((s) => s.setAccessToken);

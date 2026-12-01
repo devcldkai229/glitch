@@ -1,7 +1,7 @@
 "use client";
 
 import { CornerUpRight, MessagesSquare } from "lucide-react";
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 
 import { UserAvatar } from "@/components/common/user-avatar";
 import { DecoratedAvatar, NameplateBanner, useNameplate } from "@/components/cosmetics/decorations";
@@ -48,7 +48,7 @@ export function MessageGroup({
   const openThreadOnMessage = useCommunityWorkspaceStore((s) => s.openThreadOnMessage);
   const retrySend = useCommunityWorkspaceStore((s) => s.retrySend);
   const highlightMessageId = useCommunityWorkspaceStore((s) => s.highlightMessageId);
-  const { data: session } = useSession();
+  const { data: session } = useAppSession();
 
   const author = memberById(bundle, message.authorId);
   const authorName = author?.displayName ?? t("workspace.member");

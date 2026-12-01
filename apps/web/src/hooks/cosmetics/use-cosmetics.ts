@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 import { useSyncExternalStore } from "react";
 
 import { bffFetch } from "@/lib/bff/client";
@@ -113,7 +113,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Someone's public loadout (null when they wear nothing). Batched per tick. */
 export function useLoadout(userId: string | undefined | null) {
   const prefs = useCosmeticPrefs();
-  const me = useSession().data?.userId;
+  const me = useAppSession().data?.userId;
   const enabled = Boolean(userId && UUID.test(userId)) && (prefs.showOthers || userId === me);
   const q = useQuery({
     queryKey: cosmeticsKeys.loadout(userId ?? ""),

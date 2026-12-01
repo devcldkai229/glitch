@@ -83,6 +83,26 @@ jobs:
       - name: Lint / typecheck / unit tests / build
         run: npx nx run-many -t="lint,typecheck,test-unit,build" -p web --parallel=1
 
+      # Signed-out smoke (apps/web/e2e/smoke) on the production build with no
+      # services behind it: landing, auth pages, the sign-in gate, 404, headers.
+      # The signed-in sweep (e2e/app) needs the real stack and runs locally.
+      - name: Install Playwright Chromium
+        run: pnpm --filter web exec playwright install --with-deps chromium
+
+      - name: E2E smoke (next start, no services)
+        env:
+          E2E_START_SERVER: "1"
+          E2E_PORT: "3100"
+          NEXTAUTH_URL: http://localhost:3100
+          NEXTAUTH_SECRET: ci-placeholder-not-a-real-secret-32chars
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:9
+          IDENTITY_INTERNAL_URL: http://127.0.0.1:9
+          COMMUNITY_INTERNAL_URL: http://127.0.0.1:9
+          MESSAGING_INTERNAL_URL: http://127.0.0.1:9
+          COGNITO_CLIENT_ID: ci-placeholder-client-id
+          COGNITO_ISSUER: https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_ciPlaceholder
+        run: pnpm --filter web e2e:smoke
+
   go-services:
     name: Go (${{ matrix.service }})
     needs: affected

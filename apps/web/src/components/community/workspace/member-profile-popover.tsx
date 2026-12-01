@@ -2,7 +2,7 @@
 
 import { useState, type ReactElement, type ReactNode } from "react";
 import { MessageCircle, UserRound } from "lucide-react";
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 
 import { UserAvatar } from "@/components/common/user-avatar";
 import { DecoratedAvatar, ProfileDecor } from "@/components/cosmetics/decorations";
@@ -35,7 +35,7 @@ export function MemberProfilePopover({
   const [open, setOpen] = useState(false);
   const [full, setFull] = useState(false);
   const openDM = useOpenDM();
-  const meId = useSession().data?.userId;
+  const meId = useAppSession().data?.userId;
   if (!member) return <>{children}</>;
   return (
     <>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 
 import { PolaroidCollectionStage } from "@/components/onboarding/polaroid-collection-stage";
 import { SelectedInterestsFan } from "@/components/onboarding/selected-interests-fan";
@@ -25,7 +25,7 @@ type ViewMode = "photos" | "list";
 
 export function InterestsStep() {
   const t = useT();
-  const { data: session } = useSession();
+  const { data: session } = useAppSession();
   const { selectedTopicKeys, toggleTopic, setStep } = useOnboardingStore();
   const [enableDrag, setEnableDrag] = useState(false);
   const [mobile, setMobile] = useState(false);

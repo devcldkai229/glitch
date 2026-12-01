@@ -3,7 +3,7 @@
 import { Plus, Search, Users, X } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 import { useMemo, useState, type ReactNode } from "react";
 
 import { AppShell } from "@/components/app-shell/app-shell";
@@ -55,7 +55,7 @@ function InboxSidebar() {
   const summary = useFriendSummary();
   const [q, setQ] = useState("");
   const [picking, setPicking] = useState(false);
-  const { data: session } = useSession();
+  const { data: session } = useAppSession();
   const me = session?.userId;
 
   const { items, profiles } = useMemo(() => {
