@@ -121,10 +121,30 @@ if (-not $SkipRestore) {
   # Stickers: LocalStack S3 drops objects on restart; re-upload from the local catalog.
   $stickerRoot = "E:\glitch-worldseed\stickers"
   if (Test-Path -LiteralPath (Join-Path $stickerRoot "assets")) {
-    $have = (& docker exec glitch-localstack awslocal s3 ls "s3://glitch-local-assets/stickers/" --recursive 2>$null | Measure-Object -Line).Lines
+    # LocalStack runs its bootstrap (buckets, topics, queues) after start: wait for it.
+    $have = -1
+    $deadline = (Get-Date).AddSeconds(90)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    while ($have -lt 0 -and (Get-Date) -lt $deadline) {
+      & docker exec glitch-localstack awslocal s3api head-bucket --bucket glitch-local-assets *> $null
+      if ($LASTEXITCODE -eq 0) {
+        # `s3 ls` exits 1 on an empty prefix: count lines, ignore the code.
+        $have = @(& docker exec glitch-localstack awslocal s3 ls "s3://glitch-local-assets/stickers/" --recursive 2>$null).Count
+      } else {
+        Start-Sleep -Seconds 3
+      }
+    }
+    $ErrorActionPreference = $prev
     $want = 2 * @(Get-ChildItem -LiteralPath (Join-Path $stickerRoot "assets") -File).Count
-    if ($have -lt $want) {
-      try { Invoke-Script "stickers-restore.ps1" @("-Root", $stickerRoot) } catch { Write-Host "[warn] stickers: $_" -ForegroundColor DarkYellow }
+    if ($have -lt 0) {
+      Write-Host "[warn] stickers: LocalStack S3 not ready after 90 s; run pnpm stickers:restore later" -ForegroundColor DarkYellow
+    } elseif ($have -lt $want) {
+      try {
+        & (Join-Path $PSScriptRoot "stickers-restore.ps1") -Root $stickerRoot
+      } catch {
+        Write-Host "[warn] stickers: $_" -ForegroundColor DarkYellow
+      }
     } else {
       Write-Host "[stickers] $have objects present" -ForegroundColor DarkGray
     }
