@@ -7,6 +7,7 @@ import type { Room } from "livekit-client";
 import { toast } from "sonner";
 
 import { EmptyState, ErrorState, PageSkeleton } from "@/components/common/states";
+import { GoalEditor } from "@/components/live/engagement";
 import { LegendaryBanner } from "@/components/live/legendary-banner";
 import { LiveChat, type LaneFrame } from "@/components/live/live-chat";
 import { Button } from "@/components/ui/button";
@@ -244,6 +245,10 @@ function Studio({ id }: { id: string }) {
               }
             />
           </label>
+        ) : null}
+        {/* The host's gift goal (GL-ADR-046): vertical lives take gifts. */}
+        {host && b.orientation === "PORTRAIT" && !["ENDED", "FAILED", "CANCELLED"].includes(b.state) ? (
+          <GoalEditor broadcastId={b.id} live={b.state === "LIVE" || b.state === "RECONNECTING"} />
         ) : null}
         {b.state === "STARTING" ? (
           <p className="flex items-center gap-2 text-sm text-glitch-muted" aria-live="polite">

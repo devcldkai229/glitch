@@ -76,6 +76,20 @@ card{brand, last4}?, checkout_url? (PENDING only), welcome_gift_sku?, paid_at?, 
 | 409 | `idempotency_conflict` | Same key, different request |
 | 503 | `payos_unavailable` | PayOS not configured or not answering |
 
+## Live goals, top supporters, leaderboards (GL-ADR-046, 2026-12-01)
+
+All derive from `gift_sends` (committed only: a refunded gift never counts). Coins = `total_units`.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/v1/broadcasts/{id}/board?limit=` | `{goal: {id, title, target_coins, progress_coins, started_at, reached} \| null, supporters: [{rank, user_id, coins, gifts}]}` (top 10, max 20). 404 unless the caller may watch (Broadcast gift-policy) |
+| PUT | `/v1/broadcasts/{id}/goal` | Host only (others 404). `{title 1..60 chars, one line, target_coins 1..10 000 000}`; the broadcast must be live (409 `not_live`). Replaces the active goal; progress counts gifts from now |
+| DELETE | `/v1/broadcasts/{id}/goal` | Host only; 204 (also when there was none) |
+| GET | `/v1/leaderboards?period=day\|week&side=creators\|supporters&limit=` | Creators by Coins received, supporters by Coins sent, in the current Vietnam day (00:00 ICT) or week (Monday 00:00 ICT). `{period, side, from, to, items[{rank, user_id, coins, gifts}]}` (20, max 50). Cached 30 s per window |
+
+A goal change writes `live.goal_changed` to the outbox; the relay publishes `{"type":"goal"}` on `rt:live:{broadcast}`
+(no numbers); viewers refetch the board on `goal` and `gift` frames. Voucher (free) gifts count at their price.
+
 ## Internal routes (`X-Glitch-Internal-Key`)
 
 | Method | Path | Notes |

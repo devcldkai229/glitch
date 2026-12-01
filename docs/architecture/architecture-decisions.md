@@ -62,6 +62,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-043 | **Accepted** (2026-12-01) | Nạp Coin (tên hiển thị của `FLARE_CREDIT`): gói cố định 380 đ/Coin; thẻ tín dụng **giả lập** (Luhn, CVC, tên, MM/YY; cộng ngay, chỉ lưu brand + 4 số cuối) hoặc PayOS (local = mock loopback; Commerce tự hỏi trạng thái, không tin URL trả về); nạp đầu +20% và 1 lượt tặng miễn phí quà chào mừng; quà chỉ có trên live dọc | Sửa một phần GL-ADR-042 ("không nạp"): vẫn không có tiền thật, không rút, không trả creator |
 | GL-ADR-044 | **Accepted** (2026-12-01) | GLITCH Live phase 1: Live Discovery (BFF aggregate `discover`, ranking baseline on the web, categories on the topic taxonomy), live `topic_key`, discovery thumbnails grabbed by the Broadcast watcher (ffmpeg through the grant-checked origin, one row per live), adaptive watch page | No new service; one muted LL-HLS preview per page, never a WebRTC seat; ML ranking later behind the same seam |
 | GL-ADR-045 | **Accepted** (2026-12-01) | GLITCH Live phase 2: Live Chat — the lane keeps the recent history (capped Redis list) and one pinned message, quotes replies from its own copy, stamps the author's stage role from the ticket; the stage pins | No viewer roster (GL-ADR-041 stands): "chatting now" is built from chat; no chat persistence beyond 12 h |
+| GL-ADR-046 | **Accepted** (2026-12-01) | Live engagement in Commerce: one gift goal per live (host only, progress = committed gift Coins since it started), top supporters per live, daily / weekly leaderboards (Vietnam calendar) of creators and supporters, all from `gift_sends`; goal changes reach the lane as a frame | No stored counters yet: aggregate queries on covering indexes + 30 s cache; rollups when volume needs them |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -824,6 +825,19 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
   - Web: avatar có decoration, nameplate, badge; @mention (gợi ý từ người đang chat, tô sáng, dòng nhắc tới mình nổi bật); bảng emoji; thẻ quà có artwork theo tier (LEGENDARY viền vàng); "Đang trò chuyện" dựng từ chat; tự cuộn chỉ khi đang ở đáy, nếu không thì hiện nút "N tin nhắn mới"; giữ tối đa 200 dòng với `content-visibility: auto`.
 - **Không làm (giữ quyết định cũ / PLANNED):** danh sách mọi người xem (GL-ADR-041 không có roster; muốn có cần sửa ADR đó); sticker trong live (sticker hiện thuộc community); báo cáo tin nhắn (chưa có API báo cáo); vai trò moderator riêng (moderation vẫn là host qua Broadcast).
 - **Validation:** integration `TestLiveChatHistoryRepliesPins` (2 node, Redis thật: role giả bị bỏ, trích dẫn từ bản của lane, chỉ stage ghim được, người vào muộn ở node khác nhận history + ghim, bỏ ghim), web `chat.test.ts`, E2E 13/13 trên live thật.
+
+## 3.28 GL-ADR-046 — Live engagement: goal, top tặng quà, bảng xếp hạng (Accepted)
+- **Status:** Accepted · **Date:** 2026-12-01.
+- **Context:** owner yêu cầu top tặng quà của phiên live, goal của phiên, và bảng xếp hạng live theo ngày/tuần dựa trên coin quà tặng.
+- **Decision:**
+  - Đặt ở **Commerce**, vì Commerce sở hữu sổ cái và `gift_sends`. Không có service mới, không đọc schema khác. Quyền xem và quyền host hỏi Broadcast qua internal gift-policy đã có (`may_watch`, `host_user_id`, `live`).
+  - **Goal:** bảng `commerce.live_goals`, mỗi broadcast chỉ có một goal ACTIVE (partial unique). Chỉ host đặt hoặc kết thúc (người khác nhận 404), chỉ khi đang live. Tiến độ không lưu: tổng `total_units` của các gift COMMITTED từ `started_at`, đọc qua `idx_gift_sends_broadcast`. Đổi goal ghi outbox `live.goal_changed`; relay bắn `{"type":"goal"}` (không kèm số) lên lane, client tự refetch.
+  - **Top tặng quà:** GROUP BY sender trên gift của broadcast, top 10.
+  - **Bảng xếp hạng:** creator theo coin nhận, người ủng hộ theo coin tặng; ngày tính từ 00:00 giờ Việt Nam, tuần từ thứ Hai. Index một phần có INCLUDE `idx_gift_sends_committed_created`, quét chỉ trên index. Cache trong process 30 s mỗi cửa sổ.
+  - Quà bị hoàn không bao giờ được tính. Quà voucher (miễn phí) được tính theo giá của quà.
+  - BFF gateway cho Commerce thêm PUT/DELETE (cho goal). Commerce vẫn quyết định ai được làm.
+- **Consequences:** ở quy mô lớn, truy vấn gộp trên cửa sổ tuần sẽ chậm dần. Khi đó chuyển sang bảng rollup do một consumer outbox idempotent cập nhật (không làm trong transaction gửi quà để tránh hot row của host nổi tiếng), giữ nguyên API.
+- **Validation:** integration `TestLiveEngagement` (Postgres thật: chỉ host đặt goal, tiến độ chỉ tính từ lúc đặt, hoàn tiền bị loại, người không được xem nhận 404, một goal ACTIVE, cửa sổ ngày/tuần theo giờ VN, 3 frame goal), E2E 14/14 trên live thật.
 
 ## 4. Cách thêm/sửa ADR
 

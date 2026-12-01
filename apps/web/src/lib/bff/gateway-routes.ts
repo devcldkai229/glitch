@@ -67,7 +67,8 @@ const RULES: Record<GatewayService, ServiceRule> = {
   // (only the v1 prefix is allowed).
   publishing: { prefixes: ["v1"], publicPaths: [], methods: ALL },
   broadcast: { prefixes: ["v1"], publicPaths: [], methods: ALL },
-  commerce: { prefixes: ["v1"], publicPaths: [], methods: new Set(["GET", "POST"]) },
+  // PUT / DELETE: the host's live goal (GL-ADR-046); Commerce decides who may.
+  commerce: { prefixes: ["v1"], publicPaths: [], methods: new Set(["GET", "POST", "PUT", "DELETE"]) },
 };
 
 export function isGatewayService(s: string): s is GatewayService {

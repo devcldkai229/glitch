@@ -20,12 +20,14 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { EmptyState, ErrorState, PageSkeleton } from "@/components/common/states";
 import { UserAvatar } from "@/components/common/user-avatar";
 import { DecoratedAvatar, Nameplate } from "@/components/cosmetics/decorations";
 import { useTopicLabel } from "@/components/live/discover/live-card";
+import { LiveGoalBar, TopSupporters } from "@/components/live/engagement";
 import { LiveSidebar } from "@/components/live/discover/live-sidebar";
 import { LegendaryBanner } from "@/components/live/legendary-banner";
 import { LiveBannerEditor } from "@/components/live/live-banner-editor";
@@ -34,6 +36,7 @@ import { LivePlayer } from "@/components/live/live-player";
 import { FollowPill } from "@/components/live/live-side";
 import { buttonVariants } from "@/components/ui/button";
 import { useDesignerMe } from "@/hooks/cosmetics/use-designer";
+import { engagementKeys, useLiveBoard } from "@/hooks/live/use-engagement";
 import { useBroadcast, useLiveDiscover, useShareBroadcast } from "@/hooks/live/use-live";
 import { useFormat, useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
@@ -142,6 +145,15 @@ export function LiveWatch({
   const stage = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const offline = useOffline();
+  // Goal and top supporters (GL-ADR-046): refreshed when the lane reports a gift or a goal change.
+  const qc = useQueryClient();
+  const board = useLiveBoard(id);
+  const lastFrame = frames[frames.length - 1];
+  useEffect(() => {
+    if (lastFrame && (lastFrame.type === "gift" || lastFrame.type === "goal")) {
+      void qc.invalidateQueries({ queryKey: engagementKeys.board(id) });
+    }
+  }, [lastFrame, qc, id]);
   const now = useNow(q.data ? watchable(q.data.broadcast.state) : false);
 
   useEffect(() => {
@@ -244,6 +256,9 @@ export function LiveWatch({
                 <span className="min-w-0 truncate text-sm font-semibold text-white">{host?.displayName}</span>
                 {b.role !== "HOST" ? <FollowPill userId={b.host_user_id} /> : null}
               </div>
+              {board.data?.goal ? (
+                <LiveGoalBar goal={board.data.goal} className={cn("absolute right-3 left-3 z-20 max-w-sm", full ? "top-14" : "top-14 lg:top-3 lg:right-auto lg:w-[min(22rem,calc(100%-5rem))]")} />
+              ) : null}
               {b.state === "RECONNECTING" || offline ? (
                 <div className="absolute inset-x-0 top-14 z-30 mx-auto flex w-fit items-center gap-2 rounded-full bg-black/70 px-3 py-1.5 text-xs text-white" role="status" data-testid="live-reconnecting">
                   <WifiOff className="size-3.5" aria-hidden />
@@ -435,9 +450,11 @@ export function LiveWatch({
       </div>
 
       {isLive ? (
-        <LiveChat
+        <div className={cn("flex min-h-0 flex-col gap-3", full && "h-dvh gap-0")}>
+          {!full ? <TopSupporters broadcastId={b.id} /> : null}
+          <LiveChat
           broadcastId={b.id}
-          className={full ? "h-dvh min-h-0 rounded-none border-0 border-l border-white/10 bg-black/80" : "h-[28rem] lg:h-full lg:min-h-0"}
+          className={full ? "min-h-0 flex-1 rounded-none border-0 border-l border-white/10 bg-black/80" : "h-[28rem] lg:h-auto lg:min-h-0 lg:flex-1"}
           onFrame={(f) => setFrames((fs) => [...fs.slice(-40), f])}
           onRemoved={() => {
             setRemoved(true);
@@ -448,7 +465,8 @@ export function LiveWatch({
             if (document.fullscreenElement) void document.exitFullscreen();
             void q.refetch();
           }}
-        />
+          />
+        </div>
       ) : null}
     </div>
   );

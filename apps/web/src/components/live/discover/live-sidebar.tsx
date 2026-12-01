@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSyncExternalStore } from "react";
-import { Clapperboard, Compass, PanelLeftClose, PanelLeftOpen, Radio, UserCheck } from "lucide-react";
+import { Clapperboard, Compass, PanelLeftClose, PanelLeftOpen, Radio, Trophy, UserCheck } from "lucide-react";
 
 import { UserAvatar } from "@/components/common/user-avatar";
 import { LiveCard } from "@/components/live/discover/live-card";
@@ -62,6 +62,7 @@ export function LiveSidebar({ current, onFollowing, className }: { current?: str
   const nav = [
     { href: "/app/live", icon: Compass, label: t("live.discover.nav.discover"), on: path === "/app/live" },
     { href: "/app/live?c=following", icon: UserCheck, label: t("live.discover.nav.following"), on: false, onClick: onFollowing },
+    { href: "/app/live/leaderboard", icon: Trophy, label: t("live.engage.leaderboard"), on: path === "/app/live/leaderboard" },
     { href: "/app/live/studio", icon: Radio, label: t("live.discover.nav.goLive"), on: false },
     { href: "/app/live/studio?view=manage", icon: Clapperboard, label: t("live.discover.nav.studio"), on: path === "/app/live/studio" },
   ];

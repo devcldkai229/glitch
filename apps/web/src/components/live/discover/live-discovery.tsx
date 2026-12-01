@@ -9,6 +9,7 @@ import { EmptyState, ErrorState } from "@/components/common/states";
 import { FeaturedLive } from "@/components/live/discover/featured-live";
 import { LiveCard, LiveThumb, LiveBadge, useTopicLabel } from "@/components/live/discover/live-card";
 import { LiveSidebar } from "@/components/live/discover/live-sidebar";
+import { LiveLeaderboard } from "@/components/live/leaderboard";
 import { UserAvatar } from "@/components/common/user-avatar";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -164,8 +165,12 @@ export function LiveDiscovery({ embedded = false }: { embedded?: boolean }) {
       return (
         <div className="space-y-12">
           <FeaturedLive items={featured(all, ctx)} refs={refs} />
-          {sections(all, ctx).map((s) => (
-            <SectionView key={s.id} s={s} refs={refs} />
+          {sections(all, ctx).map((s, k) => (
+            <div key={s.id} className="space-y-12">
+              <SectionView s={s} refs={refs} />
+              {/* Today's gift leaderboard after the first section (GL-ADR-046). */}
+              {k === 0 ? <LiveLeaderboard compact /> : null}
+            </div>
           ))}
         </div>
       );
