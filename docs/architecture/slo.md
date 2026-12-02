@@ -23,9 +23,11 @@
 | Bảng xếp hạng | p95 `GET /v1/leaderboards` | < 200 ms (đọc từ read model Redis) | `KeyRouteSlow` |
 | Vào xem live | p95 `ticket` / `playback` | < 250 ms | `KeyRouteSlow` |
 | <a id="outbox"></a>Overlay quà, bảng xếp hạng cập nhật | sự kiện outbox chờ lâu nhất | < 5 s | `OutboxLagging`, `OutboxDeadLetters` |
+| <a id="message-send"></a>Gửi tin nhắn | tỷ lệ `POST /v1/channels/{cid}/messages` **không** trả 5xx; p99 latency | **99,9 %**; p99 < 500 ms | `MessageSendErrorBudgetFastBurn` (page), `…SlowBurn` (ticket), `MessageSendSlow` |
+| <a id="login"></a>Đăng nhập | tỷ lệ `POST /auth/login` **không** trả 5xx (sai mật khẩu là 4xx, không tính); p95 latency | **99,5 %** (Cognito nằm ngoài tầm kiểm soát); p95 < 1,5 s | `LoginErrorBudgetFastBurn` (page), `LoginSlow` |
 | <a id="ledger"></a>Tính đúng của tiền | tổng mọi bút toán = 0, cache ví = tổng bút toán của ví | **100 %** (không có error budget) | `LedgerImbalance` (page) |
 
-Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `promtool check rules` (12 luật). Số liệu local chỉ dùng để chẩn đoán, không phải cam kết production.
+Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `promtool check rules` (29 luật). Tỷ lệ lỗi bằng 0 (không phải rỗng) khi có lưu lượng mà không có 5xx. Số liệu local chỉ dùng để chẩn đoán, không phải cam kết production.
 
 ## 3. Runbook ngắn
 
@@ -33,6 +35,10 @@ Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `pro
   - Xem panel *5xx ratio by route*, rồi panel *Circuit breakers*.
   - Breaker `broadcast` mở thì Broadcast Control đang lỗi (gift-policy). Commerce trả `unavailable` (503) ngay, không treo 3 s cho mỗi request.
   - Tìm trace trong Jaeger theo route `POST /v1/broadcasts/{id}/gifts`.
+- **Gửi tin nhắn 5xx hoặc chậm:**
+  - Xem breaker `messaging → community` (Community authz) trên panel *Circuit breakers*. Breaker mở thì Community đang lỗi; Messaging trả 503 ngay theo thiết kế.
+  - Nếu chỉ chậm: xem trace của route trong Jaeger. Phần lớn thời gian thường nằm ở transaction ghi seq, tin nhắn và outbox.
+- **Đăng nhập 5xx:** Identity không gọi được Cognito hoặc JWKS (mạng, AWS). Mọi service fail closed với 503. Không có cách vòng qua; kiểm tra mạng ra AWS.
 - **Outbox chậm hoặc có dead letter:**
   - `outbox_publish_failures_total` theo `event_type` cho biết loại sự kiện đang lỗi; thường do Redis live hoặc SNS.
   - Sửa nguyên nhân trước, rồi phát lại: `GET /internal/v1/outbox/dead-letters`, sau đó `POST /internal/v1/outbox/dead-letters/replay` (body `{"event_ids":[…]}`, hoặc rỗng để phát lại tất cả). Gọi kèm internal key của Commerce.
@@ -76,5 +82,5 @@ Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `pro
 ## 7. Việc tiếp theo (PLANNED)
 
 1. Span cho truy vấn pgx và go-redis.
-2. Nối receiver `page` / `ticket` của Alertmanager (`deploy/docker/observability/alertmanager/alertmanager.yml`) vào một kênh thật. Alertmanager đã chạy trong profile `obs` (http://localhost:9097). SLO cho gửi tin nhắn (Messaging p99) và đăng nhập.
+2. Nối receiver `page` / `ticket` của Alertmanager (`deploy/docker/observability/alertmanager/alertmanager.yml`) vào một kênh thật. Alertmanager đã chạy trong profile `obs` (http://localhost:9097).
 3. Outbox của Identity, Community, Messaging, Notification, Subscription và Publishing chưa lưu `trace_parent`. Consumer vẫn mở span mới.
