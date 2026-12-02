@@ -130,9 +130,11 @@ export type CatalogSet = {
   name: Bilingual;
   slots: Partial<Record<SlotKey, string>>;
   origin?: "CATALOG" | "DESIGNER";
-  /** List price (null or 0: free). Buying opens with Commerce. */
+  /** List price (null or 0: free). */
   price?: Price | null;
-  /** LAUNCH_GIFT (claim free) or PRICE (listed, not on sale yet). */
+  /** Price in Coins when priced (GL-ADR-057: bought with Coins through Commerce). */
+  price_coins?: number | null;
+  /** LAUNCH_GIFT (claim free) or PRICE (bought with Coins). */
   acquire?: { type: string };
 };
 

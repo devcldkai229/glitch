@@ -42,7 +42,9 @@ type Service struct {
 	Effects    ports.Effects
 	// Payments is the Payment Service (GL-ADR-053); nil: top-ups are off.
 	Payments ports.Payments
-	// Sagas runs the top-up saga (GL-ADR-054).
+	// Packs is Cosmetics' side of a pack purchase (GL-ADR-057); nil: pack sales are off.
+	Packs ports.Packs
+	// Sagas runs the top-up and pack-purchase sagas (GL-ADR-054).
 	Sagas *saga.Orchestrator
 	// TopupReturnURL is the web page PayOS returns the buyer to.
 	TopupReturnURL string

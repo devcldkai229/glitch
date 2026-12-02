@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -72,5 +73,43 @@ func giftEffects(d Deps) http.HandlerFunc {
 			items[i] = giftJSON(g)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
+// GET /internal/v1/packs/{slug}/offer?user_id= — a pack as Commerce sells it.
+func packOffer(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		user, err := uuid.Parse(r.URL.Query().Get("user_id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "user_id is a uuid")
+			return
+		}
+		o, err := d.Service.PackOffer(r.Context(), r.PathValue("slug"), user)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"slug": o.Slug, "name": map[string]string{"en": o.NameEN, "vi": o.NameVI},
+			"status": o.Status, "price": priceJSON(o.Price), "price_coins": o.Coins, "items": o.Items, "owned": o.Owned})
+	}
+}
+
+// POST /internal/v1/packs/{slug}/grants {user_id, order_id} → {granted}.
+func grantPack(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			UserID  uuid.UUID `json:"user_id"`
+			OrderID uuid.UUID `json:"order_id"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON")
+			return
+		}
+		n, err := d.Service.GrantPack(r.Context(), r.PathValue("slug"), body.UserID, body.OrderID)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"granted": n})
 	}
 }

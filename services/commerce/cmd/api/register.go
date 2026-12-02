@@ -33,21 +33,26 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 		log.Fatal(err)
 	}
 	store := &postgres.Store{Pool: pool}
+	cosmetics := internalapi.NewCosmetics(cfg.CosmeticsBaseURL, cfg.CosmeticsInternalKey)
 	svc := &app.Service{
 		Store:          store,
 		Users:          internalapi.NewIdentity(cfg.IdentityBaseURL, cfg.IdentityInternalKey),
 		Broadcasts:     internalapi.NewBroadcast(cfg.BroadcastBaseURL, cfg.BroadcastInternalKey),
-		Effects:        internalapi.NewCosmetics(cfg.CosmeticsBaseURL, cfg.CosmeticsInternalKey),
+		Effects:        cosmetics,
 		TopupReturnURL: cfg.TopupReturnURL,
 	}
-	// Coin top-ups (GL-ADR-053/054): collected by the Payment Service, driven
-	// by the top-up saga (state in commerce.saga_instances).
+	// Sagas (GL-ADR-054), state in commerce.saga_instances: Coin top-ups
+	// through the Payment Service (GL-ADR-053) and packs bought with Coins
+	// from Cosmetics (GL-ADR-057).
 	if cfg.PaymentBaseURL != "" && cfg.PaymentInternalKey != "" {
 		svc.Payments = internalapi.NewPayment(cfg.PaymentBaseURL, cfg.PaymentInternalKey)
-		svc.Sagas = sagas.New(pool, svc, "api")
 	} else {
 		log.Printf("commerce: PAYMENT_INTERNAL_URL / PAYMENT_INTERNAL_API_KEY not set; Coin top-ups are off")
 	}
+	if cfg.CosmeticsBaseURL != "" && cfg.CosmeticsInternalKey != "" {
+		svc.Packs = cosmetics
+	}
+	svc.Sagas = sagas.New(pool, svc, "api")
 	// One minute: a designer's newly published gift is sendable soon after.
 	go svc.RunCatalogSync(ctx, cat, time.Minute)
 	flares := httpapi.RegisterFlares(svc)

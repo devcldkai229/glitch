@@ -13,7 +13,6 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
-	"github.com/devcldkai229/glitch/libs/go/platform/saga"
 	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/internalapi"
 	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/redisboard"
@@ -111,12 +110,16 @@ func main() {
 	closeWindows()
 	// Top-up sagas (GL-ADR-054): retries, payment deadlines and crash
 	// recovery run here; requests and payment events advance them at once.
-	var orch *saga.Orchestrator
+	// Pack purchases (GL-ADR-057) retry their grant here too.
+	sagaSvc := &app.Service{Store: store}
 	if cfg.PaymentBaseURL != "" && cfg.PaymentInternalKey != "" {
-		svc := &app.Service{Store: store, Payments: internalapi.NewPayment(cfg.PaymentBaseURL, cfg.PaymentInternalKey)}
-		orch = sagas.New(pool, svc, "outbox-relay")
-		svc.Sagas = orch
+		sagaSvc.Payments = internalapi.NewPayment(cfg.PaymentBaseURL, cfg.PaymentInternalKey)
 	}
+	if cfg.CosmeticsBaseURL != "" && cfg.CosmeticsInternalKey != "" {
+		sagaSvc.Packs = internalapi.NewCosmetics(cfg.CosmeticsBaseURL, cfg.CosmeticsInternalKey)
+	}
+	orch := sagas.New(pool, sagaSvc, "outbox-relay")
+	sagaSvc.Sagas = orch
 	sagaTick := time.NewTicker(2 * time.Second)
 	defer sagaTick.Stop()
 	closer := time.NewTicker(time.Minute)

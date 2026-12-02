@@ -183,6 +183,27 @@ func ValidatePrice(p *Price) error {
 // Priced reports whether a price asks for money.
 func (p *Price) Priced() bool { return p != nil && p.AmountMinor > 0 }
 
+// Coin prices (GL-ADR-057). Packs are listed in VND or USD; they are bought
+// with Coins (simulated credits, GL-ADR-043: CoinVND đồng each). USD lists
+// convert at the fixed USDVND rate. Rounded up, so a pack never sells below
+// its list price.
+const (
+	CoinVND = 380
+	USDVND  = 25000
+)
+
+// Coins is the Coin price of a priced pack (0 when free).
+func (p *Price) Coins() int64 {
+	if !p.Priced() {
+		return 0
+	}
+	vnd := p.AmountMinor // VND has no minor unit
+	if p.Currency == "USD" {
+		vnd = p.AmountMinor * USDVND / 100
+	}
+	return (vnd + CoinVND - 1) / CoinVND
+}
+
 // ValidatePack checks a pack's slot → item mapping against the items it names.
 // Every slot must exist, hold an item of the slot's kind, and the pack needs
 // at least two slots (a single effect is sold on its own, not as a pack).

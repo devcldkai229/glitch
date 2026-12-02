@@ -107,7 +107,7 @@ func TestLedgerInvariants(t *testing.T) {
 	expectErr(send(user, uuid.Must(uuid.NewV7()), 2, 10), "chk_gift_sends_total")
 
 	var n int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM commerce.wallet_accounts WHERE owner_type = 'PLATFORM'`).Scan(&n); err != nil || n != 3 { // grant source, gift sink, top-up source
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM commerce.wallet_accounts WHERE owner_type = 'PLATFORM'`).Scan(&n); err != nil || n != 4 { // grant source, gift sink, top-up source, sales sink (GL-ADR-057)
 		t.Fatalf("platform accounts=%d err=%v", n, err)
 	}
 }

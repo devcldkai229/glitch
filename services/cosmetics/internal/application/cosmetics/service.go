@@ -457,6 +457,36 @@ func dedupeIDs(xs []uuid.UUID) []uuid.UUID {
 }
 
 // GiftEffects lists published Live gift effects at their current revision.
+// PackOffer is a pack as Commerce sells it (GL-ADR-057, internal).
+func (s *Service) PackOffer(ctx context.Context, slug string, userID uuid.UUID) (ports.PackOffer, error) {
+	o, err := s.Store.PackOffer(ctx, slug, userID)
+	switch {
+	case errors.Is(err, ports.ErrNotFound):
+		return o, ErrNotFound
+	case err != nil:
+		return o, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	return o, nil
+}
+
+// GrantPack grants a paid pack's items for an order (GL-ADR-057, internal):
+// idempotent per order; ErrNotForSale when the pack is not on sale.
+func (s *Service) GrantPack(ctx context.Context, slug string, userID, orderID uuid.UUID) (int, error) {
+	if slug == "" || userID == uuid.Nil || orderID == uuid.Nil {
+		return 0, ErrInvalidInput
+	}
+	n, err := s.Store.GrantPack(ctx, slug, userID, orderID)
+	switch {
+	case errors.Is(err, ports.ErrNotFound):
+		return 0, ErrNotFound
+	case errors.Is(err, ports.ErrInvalid):
+		return 0, ErrNotForSale
+	case err != nil:
+		return 0, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	return n, nil
+}
+
 func (s *Service) GiftEffects(ctx context.Context) ([]ports.GiftEffect, error) {
 	gs, err := s.Store.GiftEffects(ctx)
 	if err != nil {

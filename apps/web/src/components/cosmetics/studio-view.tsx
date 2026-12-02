@@ -31,6 +31,7 @@ import { pixelScale } from "@/lib/cosmetics/sprite-math";
 import { SLOT_ORDER, type CatalogItem, type Loadout, type SlotKey } from "@/lib/cosmetics/types";
 import { previewTrigger } from "@/lib/cosmetics/triggers";
 import { cn } from "@/lib/utils";
+import { BuyPackButton } from "@/components/cosmetics/buy-pack";
 
 type Draft = Partial<Record<SlotKey, string | null>>;
 
@@ -301,7 +302,9 @@ export function StudioView() {
                         <p className="text-xs text-glitch-muted">
                           {missing ? t("cosmetics.studio.setMissing", { n: missing }) : t("cosmetics.studio.setOwned")}
                         </p>
-                        {missing && s.acquire?.type === "PRICE" && s.price ? (
+                        {missing && s.acquire?.type === "PRICE" && s.price && s.price_coins ? (
+                          <BuyPackButton pack={s.slug} name={name(s.name)} coins={s.price_coins} size="sm" onBought={() => void wearSet(s.slug, false)} />
+                        ) : missing && s.acquire?.type === "PRICE" && s.price ? (
                           <p className="flex items-center justify-between rounded-md bg-glitch-surface-2 px-2.5 py-1.5 text-xs">
                             <span className="font-semibold text-glitch-accent">{fmt.money(s.price.amount_minor, s.price.currency)}</span>
                             <span className="text-glitch-muted">{t("cosmetics.comingSoon")}</span>

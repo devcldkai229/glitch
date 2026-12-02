@@ -226,6 +226,46 @@ func RegisterFlares(svc *app.Service) func(mux *http.ServeMux, authMW, internalM
 			writeJSON(w, http.StatusOK, orderJSON(o))
 		})
 
+		// Cosmetic packs bought with Coins (GL-ADR-057).
+		h("POST /v1/pack-orders", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
+			var b struct {
+				Pack string `json:"pack"`
+			}
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&b); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+				return
+			}
+			key := r.Header.Get("Idempotency-Key")
+			if key == "" {
+				writeError(w, http.StatusPreconditionRequired, "idempotency_key_required", "Idempotency-Key header is required")
+				return
+			}
+			o, replay, err := svc.BuyPack(r.Context(), app.BuyPackInput{Principal: p, Pack: b.Pack, Key: key})
+			if err != nil {
+				writeFlaresError(w, err)
+				return
+			}
+			status := http.StatusCreated
+			if replay {
+				status = http.StatusOK
+				w.Header().Set("Idempotent-Replayed", "true")
+			}
+			writeJSON(w, status, packOrderJSON(o))
+		})
+		h("GET /v1/pack-orders/{id}", func(w http.ResponseWriter, r *http.Request, p app.Principal) {
+			id, err := uuid.Parse(r.PathValue("id"))
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_input", "id must be a UUID")
+				return
+			}
+			o, _, err := svc.PackOrder(r.Context(), p, id, false)
+			if err != nil {
+				writeFlaresError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, packOrderJSON(o))
+		})
+
 		// Support tooling (internal key): refund once, ledger health.
 		mux.Handle("POST /internal/v1/gift-sends/{id}/refund", internalMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			sid, err := uuid.Parse(r.PathValue("id"))
@@ -301,8 +341,26 @@ func orderJSON(o ports.TopupOrder) map[string]any {
 	return out
 }
 
+func packOrderJSON(o ports.PackOrder) map[string]any {
+	out := map[string]any{"id": o.ID, "pack": o.Pack, "price_coins": o.PriceCoins, "state": o.State, "failure_code": nil,
+		"balance": o.Balance, "created_at": o.CreatedAt.UTC().Format(time.RFC3339Nano), "completed_at": nil}
+	if o.FailureCode != "" {
+		out["failure_code"] = o.FailureCode
+	}
+	if o.CompletedAt != nil {
+		out["completed_at"] = o.CompletedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return out
+}
+
 func writeFlaresError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, app.ErrPacksOff):
+		writeError(w, http.StatusServiceUnavailable, "pack_sales_unavailable", "pack sales are not available")
+	case errors.Is(err, app.ErrNotForSale):
+		writeError(w, http.StatusConflict, "not_for_sale", "this pack is not for sale")
+	case errors.Is(err, app.ErrAlreadyOwned):
+		writeError(w, http.StatusConflict, "already_owned", "you already own every item of this pack")
 	case errors.Is(err, app.ErrCard):
 		writeError(w, http.StatusUnprocessableEntity, "card_invalid", "check the card number, security code, name and expiry")
 	case errors.Is(err, app.ErrCardExpired):

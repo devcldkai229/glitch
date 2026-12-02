@@ -28,6 +28,12 @@ channels:
     address: rt:live:global
     messages:
       giftSent: { $ref: "#/components/messages/giftSent" }
+  packOrders:
+    address: commerce outbox (internal)
+    description: Pack purchases (GL-ADR-057); recorded for audit and future consumers (no subscriber yet).
+    messages:
+      packPurchased: { $ref: "#/components/messages/packPurchased" }
+      packRefunded: { $ref: "#/components/messages/packRefunded" }
   leaderboards:
     address: commerce outbox (internal)
     description: gift.sent / gift.refunded invalidate the leaderboard boards of the send's windows.
@@ -85,6 +91,30 @@ components:
           total_units: { type: integer }
           refunded_at: { type: string, format: date-time }
           sent_at: { type: string, format: date-time }
+    packPurchased:
+      name: pack.purchased
+      x-event-type: pack.purchased
+      summary: Coins moved from the buyer to the sales account for a pack order.
+      payload:
+        type: object
+        properties:
+          order_id: { type: string, format: uuid }
+          user_id: { type: string, format: uuid }
+          pack: { type: string }
+          price_coins: { type: integer }
+          paid_at: { type: string, format: date-time }
+    packRefunded:
+      name: pack.refunded
+      x-event-type: pack.refunded
+      summary: Cosmetics refused the grant; the debit was reversed.
+      payload:
+        type: object
+        properties:
+          order_id: { type: string, format: uuid }
+          user_id: { type: string, format: uuid }
+          pack: { type: string }
+          price_coins: { type: integer }
+          refunded_at: { type: string, format: date-time }
     goalChanged:
       name: live.goal_changed
       x-event-type: live.goal_changed

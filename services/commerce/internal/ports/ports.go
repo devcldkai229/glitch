@@ -258,6 +258,7 @@ type Board interface {
 }
 
 type Store interface {
+	PackStore
 	// SyncGifts upserts the seeds and retires every ACTIVE gift not among them.
 	SyncGifts(ctx context.Context, seeds []GiftSeed) (changed int, err error)
 	Gifts(ctx context.Context) ([]Gift, error)

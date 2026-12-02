@@ -106,6 +106,13 @@ type Store interface {
 	SyncCatalog(ctx context.Context, c catalog.Catalog) (changed int, err error)
 	Catalog(ctx context.Context) (CatalogView, error)
 	Inventory(ctx context.Context, userID uuid.UUID) ([]Owned, error)
+	// PackOffer is a pack as Commerce sells it (GL-ADR-057): its price and how
+	// many of its items the user already owns. ErrNotFound for an unknown slug.
+	PackOffer(ctx context.Context, slug string, userID uuid.UUID) (PackOffer, error)
+	// GrantPack grants every item of a PUBLISHED priced pack for a paid order,
+	// idempotently (grant_key order:{order}:{item}); ErrNotFound for an unknown
+	// pack, ErrInvalid when it is not on sale. It returns the items newly granted.
+	GrantPack(ctx context.Context, slug string, userID, orderID uuid.UUID) (int, error)
 	// GrantLaunchGifts grants the items idempotently; it returns the slugs newly granted.
 	GrantLaunchGifts(ctx context.Context, userID uuid.UUID, itemSlugs []string) ([]string, error)
 	Loadout(ctx context.Context, userID uuid.UUID) (Loadout, error)
@@ -430,4 +437,13 @@ type VoiceState struct {
 // Voice asks Media where a user is connected (Media internal, GL-ADR-036).
 type Voice interface {
 	Active(ctx context.Context, userID uuid.UUID) (VoiceState, error)
+}
+
+// PackOffer is a pack on sale for Coins (GL-ADR-057).
+type PackOffer struct {
+	Slug, NameEN, NameVI string
+	Status               string
+	Price                *domain.Price
+	Coins                int64
+	Items, Owned         int
 }

@@ -22,7 +22,8 @@ var sagaTransitions = prometheus.NewCounterVec(prometheus.CounterOpts{
 func init() { obs.Registry.MustRegister(sagaTransitions) }
 
 // New builds the Commerce saga orchestrator (state in
-// commerce.saga_instances) with the top-up saga registered.
+// commerce.saga_instances) with the top-up (GL-ADR-054) and pack-purchase
+// (GL-ADR-057) sagas registered.
 func New(pool *pgxpool.Pool, svc *app.Service, unit string) *saga.Orchestrator {
 	store, err := saga.NewPGStore(pool, "commerce")
 	if err != nil {
@@ -39,5 +40,6 @@ func New(pool *pgxpool.Pool, svc *app.Service, unit string) *saga.Orchestrator {
 		o.Now = svc.Now
 	}
 	o.Register(svc.TopupDefinition())
+	o.Register(svc.PackDefinition())
 	return o
 }

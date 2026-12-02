@@ -103,6 +103,35 @@ paths:
       responses:
         "200": { description: Order, content: { application/json: { schema: { $ref: "#/components/schemas/TopupOrder" } } } }
         "404": { $ref: "#/components/responses/NotFound" }
+  /v1/pack-orders:
+    post:
+      tags: [packs]
+      summary: Buy a cosmetic pack with Coins (GL-ADR-057, saga packbuy.v1).
+      description: |
+        The price is the pack's Coin price from Cosmetics when the order is made.
+        COMPLETED: the items are in the buyer's inventory. FAILED with
+        INSUFFICIENT_COINS: nothing was charged. REFUNDED: Cosmetics refused the
+        grant and the Coins came back. PAID: still granting (poll GET).
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 128 } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [pack], properties: { pack: { type: string, description: Pack slug } } } } }
+      responses:
+        "201": { description: Order, content: { application/json: { schema: { $ref: "#/components/schemas/PackOrder" } } } }
+        "200": { description: Same key, same pack (Idempotent-Replayed), content: { application/json: { schema: { $ref: "#/components/schemas/PackOrder" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: not_for_sale, already_owned or idempotency_conflict, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "428": { description: Idempotency-Key missing, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/pack-orders/{id}:
+    get:
+      tags: [packs]
+      summary: One of the caller's pack orders.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Order, content: { application/json: { schema: { $ref: "#/components/schemas/PackOrder" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/broadcasts/{id}/board:
     get:
       tags: [engagement]
@@ -193,6 +222,7 @@ components:
     Gift: { type: object, properties: { id: { type: string, format: uuid }, sku: { type: string }, price: { type: integer }, tier: { type: string }, rarity: { type: string } }, additionalProperties: true }
     Receipt: { type: object, properties: { id: { type: string, format: uuid }, gift_id: { type: string, format: uuid }, sku: { type: string }, quantity: { type: integer }, total: { type: integer }, state: { type: string, enum: [COMMITTED, REFUNDED] }, balance_after: { type: integer }, created_at: { type: string, format: date-time } }, additionalProperties: true }
     TopupOrder: { type: object, properties: { id: { type: string, format: uuid }, state: { type: string }, checkout_url: { type: [string, "null"] } }, additionalProperties: true }
+    PackOrder: { type: object, properties: { id: { type: string, format: uuid }, pack: { type: string }, price_coins: { type: integer }, state: { type: string, enum: [PENDING, PAID, COMPLETED, REFUNDED, FAILED] }, failure_code: { type: [string, "null"] }, balance: { type: integer }, created_at: { type: string, format: date-time }, completed_at: { type: [string, "null"], format: date-time } } }
     GoalItem: { type: object, properties: { gift_id: { type: string, format: uuid }, sku: { type: string }, quantity: { type: integer }, progress: { type: integer } } }
     Goal: { type: object, properties: { id: { type: string, format: uuid }, title: { type: string }, target_coins: { type: [integer, "null"] }, progress_coins: { type: integer }, items: { type: array, items: { $ref: "#/components/schemas/GoalItem" } }, started_at: { type: string, format: date-time }, reached: { type: boolean } } }
     Ranked: { type: object, properties: { rank: { type: integer }, prev_rank: { type: integer }, user_id: { type: string, format: uuid }, coins: { type: integer }, gifts: { type: integer } } }

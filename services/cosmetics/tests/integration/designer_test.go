@@ -138,6 +138,33 @@ func TestDesignerStudioFlow(t *testing.T) {
 		t.Fatalf("claim priced pack: %v", err)
 	}
 
+	// Sold for Coins through Commerce (GL-ADR-057): $4.99 → 124,750 đ → 329 Coins.
+	customer, order := uuid.New(), uuid.New()
+	offer, err := buyer.PackOffer(ctx, pack.Slug, customer)
+	if err != nil || offer.Coins != 329 || offer.Items != 3 || offer.Owned != 0 || offer.Status != "PUBLISHED" {
+		t.Fatalf("offer: %+v %v", offer, err)
+	}
+	if _, err := buyer.PackOffer(ctx, "no-such-pack", customer); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("unknown pack offer: %v", err)
+	}
+	for i := 0; i < 2; i++ { // a repeated grant (saga retry) grants nothing new
+		n, err := buyer.GrantPack(ctx, pack.Slug, customer, order)
+		if err != nil || n != map[int]int{0: 3, 1: 0}[i] {
+			t.Fatalf("grant #%d: %d %v", i, n, err)
+		}
+	}
+	if offer, _ = buyer.PackOffer(ctx, pack.Slug, customer); offer.Owned != 3 {
+		t.Fatalf("owned after the grant: %+v", offer)
+	}
+	if inv, _ := store.Inventory(ctx, customer); len(inv) != 3 {
+		t.Fatalf("inventory: %+v", inv)
+	}
+	var orderGrants int
+	_ = store.Pool.QueryRow(ctx, `SELECT count(*) FROM cosmetics.grants WHERE user_id = $1 AND source_type = 'ORDER'`, customer).Scan(&orderGrants)
+	if orderGrants != 3 {
+		t.Fatalf("grants by order: %d", orderGrants)
+	}
+
 	// Editing a published item's art creates a new revision.
 	ws, _ := store.Workspace(ctx)
 	var cur ports.DesignerItem
@@ -172,6 +199,13 @@ func TestDesignerStudioFlow(t *testing.T) {
 		if s.Slug == pack.Slug {
 			t.Fatal("retired pack still listed")
 		}
+	}
+	// A retired pack is not sold to a new order, but the paid order's grant stands.
+	if _, err := buyer.GrantPack(ctx, pack.Slug, uuid.New(), uuid.New()); !errors.Is(err, app.ErrNotForSale) {
+		t.Fatalf("grant of a retired pack for a new order: %v", err)
+	}
+	if n, err := buyer.GrantPack(ctx, pack.Slug, customer, order); err != nil || n != 0 {
+		t.Fatalf("the paid order's grant still answers (idempotent): %d %v", n, err)
 	}
 
 	// A retired pack reopens as a draft, is edited and published again.

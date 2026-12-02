@@ -73,6 +73,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-054 | **Accepted** (2026-12-02) | Durable saga orchestration (`libs/go/platform/saga`): state in the owner's schema, leases with `FOR UPDATE SKIP LOCKED`, steps Done/Wait/Retry/Fail, reverse compensation; first saga is the Coin top-up `topup.v1` | No "paid but never credited" order is left behind |
 | GL-ADR-055 | **Accepted** (2026-12-02) | Leaderboard push: Commerce's relay publishes a data-free hint on `rt:live:board` (redis-live) after it marks the boards stale; the live lane's `GET /live/board` socket (no ticket, origin allowlist, ≤ 10 000 per node) coalesces hints to one per second; open leaderboard pages refetch through the BFF | Gifts show on open leaderboards in ~2 s instead of 5–60 s of polling |
 | GL-ADR-056 | **Accepted** (2026-12-02) | Message reports in Messaging (`messaging.message_reports`, migration 00019): members report others' messages in community channels once each (8 reasons, OTHER needs a note, 20/h); the moderation queue of a community shows only channels where Community grants the caller MANAGE_MESSAGES, grouped per message; one decision (dismiss, or the normal moderator delete) closes every open report of the message; reporters are never exposed | Replaces the "Reporting is coming soon" menu item; web report dialog + Settings → Moderation queue |
+| GL-ADR-057 | **Accepted** (2026-12-02) | Cosmetic packs bought with Coins: Cosmetics owns the pack and its list price (Coin price = VND / 380, USD at 25,000 đ, rounded up) and grants by order (`source_type ORDER`, idempotent); Commerce owns the order (`pack_orders`, migration 00010) and runs saga `packbuy.v1`: debit buyer → `SALES_SINK` (compensate: reversing PACK_REFUND), grant through Cosmetics' internal API, complete | Replaces "Coming soon" on priced packs in the Shop and Studio |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -1167,3 +1168,46 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
   - Integration `TestMessageReports` (Postgres thật): các ca phủ định gồm tin của mình, người ngoài, kênh không đọc được, kênh khác, tài khoản không active, DM, lý do sai; phạm vi kiểm duyệt theo kênh; một quyết định đóng mọi báo cáo; xoá với tư cách moderator.
   - Unit `TestAuthzClientOverGRPC` (cache).
   - E2E `tools/e2e/scenarios/e2e_message_report.py` đạt 16/16, hai tài khoản.
+
+## 3.39 GL-ADR-057 — Mua gói cosmetic bằng Coin (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:** gói có giá do designer tạo (GL-ADR-035) chỉ hiện chữ "Sắp mở bán". Ví Coin (GL-ADR-042/043) và saga (GL-ADR-054) đều đã có sẵn.
+- **Quyết định:**
+  - **Giá:** Cosmetics giữ giá niêm yết (VND hoặc USD). Giá Coin tính theo `Price.Coins()`: VND chia cho 380 (giá một Coin, GL-ADR-043); USD quy đổi theo tỉ giá cố định 25.000 đ; luôn làm tròn lên. Catalog trả thêm `price_coins`. Đây là credits giả lập, không phải tiền thật.
+  - **API nội bộ của Cosmetics** (internal key):
+    - `GET /internal/v1/packs/{slug}/offer?user_id=`: giá, trạng thái, số món, số món người dùng đã có.
+    - `POST /internal/v1/packs/{slug}/grants {user_id, order_id}`:
+      - cấp mọi món với `source_type ORDER` và `grant_key order:{order}:{item}`, nên idempotent; inventory được cập nhật trong cùng transaction;
+      - gói đã retire hay chưa có giá thì trả 409, trừ khi đơn đó đã được cấp trước đó.
+  - **Commerce:**
+    - `commerce.pack_orders` (migration 00010): UNIQUE `(user_id, idempotency_key)`; giá chốt lúc đặt; trạng thái PENDING, PAID, COMPLETED, REFUNDED hoặc FAILED; ràng buộc giữa trạng thái và các giao dịch sổ cái liên quan.
+    - Thêm tài khoản platform `SALES_SINK` và hai loại giao dịch `PACK_PURCHASE`, `PACK_REFUND`.
+    - `POST /v1/pack-orders {pack}` (bắt buộc `Idempotency-Key`) và `GET /v1/pack-orders/{id}`.
+    - Từ chối trước khi trừ tiền: `already_owned`, `not_for_sale`, 404 cho gói không tồn tại.
+  - **Saga `packbuy.v1`:**
+    1. `debit_coins`: khoá đơn rồi khoá ví người mua; số dư được kiểm khi đang giữ khoá. Thiếu Coin thì đơn FAILED với mã `INSUFFICIENT_COINS` và không có gì phải hoàn. Bù trừ: hoàn Coin bằng một giao dịch đảo chiều mới.
+    2. `grant_items`: Cosmetics cấp vật phẩm. Lỗi tạm thời thì retry (tối đa 12 lần, relay chạy tiếp). Cosmetics từ chối thì Fail, dẫn tới hoàn Coin; đơn thành REFUNDED với mã `GRANT_FAILED`.
+    3. `complete`.
+  - **Web:**
+    - Thẻ gói hiện giá Coin. Hộp thoại gói và Studio có nút "Mua".
+    - Hộp thoại xác nhận hiện giá, số dư trước và sau khi mua. Thiếu Coin thì mở hộp thoại nạp Coin.
+    - Mỗi lần mua dùng một key, được giữ lại khi retry. Mua xong thì mặc gói ngay.
+- **Phương án đã cân nhắc:**
+  - Cosmetics tự trừ Coin: Cosmetics sẽ phải ghi vào sổ cái của Commerce.
+  - Choreography qua sự kiện: khó hoàn tiền khi không cấp được vật phẩm.
+- **Hệ quả:**
+  - Tỉ giá USD là chính sách giả lập. Đổi tỉ giá thì giá Coin của gói USD đổi theo, nhưng đơn đã đặt vẫn giữ giá cũ.
+  - Chưa có thu nhập cho designer: Coin nằm ở `SALES_SINK`.
+- **Kiểm chứng:**
+  - Commerce `TestPackPurchases` (Postgres thật):
+    - mua và retry cùng key;
+    - key dùng cho gói khác;
+    - thiếu Coin;
+    - 4 lượt mua đồng thời, đúng 1 lượt thành công;
+    - Cosmetics từ chối thì hoàn Coin (saga COMPENSATED, có giao dịch đảo chiều);
+    - Cosmetics chậm thì Tick xử lý tiếp;
+    - các trường hợp từ chối;
+    - đối soát sổ cái ra 0.
+  - Cosmetics: `TestDesignerStudioFlow` (offer, grant idempotent, retire) và unit `TestPackCoinPrice`.
+  - E2E `tools/e2e/scenarios/e2e_pack_buy.py` đạt 17/17: designer phát hành gói 49.000 đ (129 Coin), người mua mua qua giao diện, bị trừ Coin một lần, nhận đủ 3 món và mặc gói; mua lại thì nhận 409; gói đã retire thì nhận 409; loadout của người mua được khôi phục sau test.

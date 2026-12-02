@@ -50,6 +50,10 @@ func NewMux(d Deps) *http.ServeMux {
 	// Live gift effects (GL-ADR-042).
 	mux.Handle("GET /v1/gift-effects", authMW(http.HandlerFunc(giftEffectRevisions(d))))
 	mux.Handle("GET /internal/v1/gift-effects", RequireInternalKey(d.InternalKey)(http.HandlerFunc(giftEffects(d))))
+	// Packs bought with Coins (GL-ADR-057): Commerce reads the offer and, once
+	// paid, asks for the grant (idempotent per order).
+	mux.Handle("GET /internal/v1/packs/{slug}/offer", RequireInternalKey(d.InternalKey)(http.HandlerFunc(packOffer(d))))
+	mux.Handle("POST /internal/v1/packs/{slug}/grants", RequireInternalKey(d.InternalKey)(http.HandlerFunc(grantPack(d))))
 	return mux
 }
 
@@ -143,14 +147,17 @@ func catalog(d Deps) http.HandlerFunc {
 		sets := make([]map[string]any, 0, len(v.Sets))
 		for _, s := range v.Sets {
 			acquire := "LAUNCH_GIFT"
+			var coins any
 			if s.Price.Priced() {
-				acquire = "PRICE" // listed price; buying opens with Commerce
+				acquire = "PRICE" // bought with Coins through Commerce (GL-ADR-057)
+				coins = s.Price.Coins()
 			}
 			sets = append(sets, map[string]any{
 				"slug": s.Slug, "collection": s.Collection, "slots": s.Slots, "origin": s.Origin,
-				"name":    map[string]string{"en": s.NameEN, "vi": s.NameVI},
-				"price":   priceJSON(s.Price),
-				"acquire": map[string]string{"type": acquire},
+				"name":        map[string]string{"en": s.NameEN, "vi": s.NameVI},
+				"price":       priceJSON(s.Price),
+				"price_coins": coins,
+				"acquire":     map[string]string{"type": acquire},
 			})
 		}
 		body, _ := json.Marshal(map[string]any{"collections": cols, "items": items, "sets": sets, "slots": domain.Slots()})

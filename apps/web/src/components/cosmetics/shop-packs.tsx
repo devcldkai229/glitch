@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Check, Gift, Loader2, RotateCcw, Sparkles } from "lucide-react";
 
 import { UserAvatar } from "@/components/common/user-avatar";
+import { BuyPackButton, CoinPrice } from "@/components/cosmetics/buy-pack";
 import { DecoratedAvatar, Nameplate, ProfileDecor } from "@/components/cosmetics/decorations";
 import { ItemPreview, type Me } from "@/components/cosmetics/item-preview";
 import { buttonVariants } from "@/components/ui/button";
@@ -91,7 +92,11 @@ export function PackCard({ pack, me, label, onOpen }: { pack: Pack; me: Me; labe
             <span className="font-normal text-white/70">{t("cosmetics.shop.packSize", { n: pack.items.length })}</span>
             <span className="text-white/40" aria-hidden>·</span>
             {priced ? (
-              <span className="text-white">{fmt.money(pack.set.price!.amount_minor, pack.set.price!.currency)}</span>
+              pack.set.price_coins ? (
+                <CoinPrice coins={pack.set.price_coins} className="text-amber-200" />
+              ) : (
+                <span className="text-white">{fmt.money(pack.set.price!.amount_minor, pack.set.price!.currency)}</span>
+              )
             ) : (
               <span className="text-emerald-300">{t("cosmetics.shop.free")}</span>
             )}
@@ -193,14 +198,23 @@ export function PackDialog({
                 <span className="text-glitch-muted"> · {t(`cosmetics.slot.${sel.slots[0]}`)} · {t(`cosmetics.rarity.${sel.rarity}`)}</span>
               </p>
               <div className="mt-auto space-y-2">
-                <p className="text-lg font-bold">
+                <p className="flex items-baseline gap-2 text-lg font-bold">
                   {pack.set.acquire?.type === "PRICE" && pack.set.price ? (
-                    fmt.money(pack.set.price.amount_minor, pack.set.price.currency)
+                    pack.set.price_coins ? (
+                      <>
+                        <CoinPrice coins={pack.set.price_coins} className="text-amber-200" />
+                        <span className="text-xs font-normal text-glitch-muted">≈ {fmt.money(pack.set.price.amount_minor, pack.set.price.currency)}</span>
+                      </>
+                    ) : (
+                      fmt.money(pack.set.price.amount_minor, pack.set.price.currency)
+                    )
                   ) : (
                     <span className="text-emerald-300">{t("cosmetics.shop.free")}</span>
                   )}
                 </p>
-                {priced ? (
+                {priced && pack.set.price_coins ? (
+                  <BuyPackButton pack={pack.set.slug} name={label(pack.set.name)} coins={pack.set.price_coins} onBought={() => onWearPack(pack, false)} />
+                ) : priced ? (
                   <p className="rounded-lg bg-glitch-surface-2 px-3 py-2.5 text-center text-sm text-glitch-muted">{t("cosmetics.comingSoon")}</p>
                 ) : (
                   <button
