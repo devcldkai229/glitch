@@ -35,7 +35,7 @@
 | R-26 | Outbox ghi `next_attempt_at` theo đồng hồ app, relay bỏ sót sự kiện | Dùng `now()` của DB | 2026-12-02 |
 | R-28 | Community chậm hoặc chết làm mọi request của Messaging và Realtime treo tới timeout | Breaker `obs.NewBreaker` cho client authz, vẫn fail closed; unit test breaker mở thì không gọi RPC | 2026-12-02 |
 | R-29 | `services:stop` để sót tiến trình cũ (cổng gRPC, metrics, live lane), nên lần chạy sau bind thiếu listener | `stop-all.ps1` quét thêm 24 cổng phụ, chỉ dừng nhị phân của repo, rồi kiểm lại: còn sót thì exit 1 và `run-all` không khởi động | 2026-12-02 |
-| R-06 | Cảnh báo không tới được người trực | Alertmanager gửi `page`/`ticket` về Slack; URL trong file bí mật đã gitignore (GL-ADR-060); E2E: 6 webhook giả → cảnh báo → Slack nhận | 2026-12-02 |
+| R-06 | Cảnh báo không tới được người trực | Alertmanager gửi về 6 kênh Slack theo `priority`/`channel` (GL-ADR-061; trước đó `page`/`ticket`, GL-ADR-060); URL trong file bí mật đã gitignore (GL-ADR-060); E2E: 6 webhook giả → cảnh báo → Slack nhận | 2026-12-02 |
 | R-10 | Subscription tự gọi PayOS, giữ kho thẻ riêng (hai luồng thu tiền) | Subscription thu qua Payment, saga `invoicepay.v1`, kho thẻ ở Payment (GL-ADR-059) | 2026-12-02 |
 | R-30 | `topup.v1` tới deadline đúng lúc người mua trả tiền: đơn FAILED, tiền giữ lại, không hoàn | Saga bù trừ chính bước lỗi; huỷ mà gặp SUCCEEDED thì hoàn, đơn REFUNDED; test hồi quy trong `topup_test.go` | 2026-12-02 |
 | R-31 | Tiền về sau khi saga đã kết thúc bị bỏ qua | "Provider truth wins" + saga `payrefund.v1` hoàn tiền một lần (Commerce và Subscription) | 2026-12-02 |
@@ -44,4 +44,6 @@
 | R-34 | Đơn mồ côi (request chết giữa đơn và saga) treo PENDING | Quét sau 2 phút ở Commerce và Subscription: chạy tiếp từ intent, hoặc đóng FAILED | 2026-12-02 |
 | R-35 | `packbuy.v1` mất câu trả lời của grant: Coin được hoàn nhưng item vẫn được cấp | Bù trừ `grant_items` thu hồi grant theo đơn (Cosmetics revoke); bước `complete` không bao giờ hoàn | 2026-12-02 |
 | R-36 | Bấm đúp hoặc thử lại khiến client tạo key mới và có thể trả hai lần | Key theo ý định mua lưu ở sessionStorage; khoá click đồng bộ; nút loading; BFF trả `Idempotent-Replayed` | 2026-12-02 |
+| R-37 | Monitoring hỏng mà không ai biết (Prometheus/Alertmanager chết, gauge nghiệp vụ biến mất, Slack lỗi) | Watchdog luôn firing + `tools/obs-watchdog.py` ngoài stack; `TelemetryGap`, `ServiceDown`, `AlertNotificationsFailing` (GL-ADR-061); đã thử tắt Alertmanager → Slack nhận P0 rồi RESOLVED | 2026-12-02 |
+| R-38 | Secret lọt vào log hoặc Slack | Redaction trong process (key + giá trị) và `filter/secrets` ở Collector; template Slack chỉ dùng nhãn/annotation; `obs-verify --live` quét log | 2026-12-02 |
 | R-27 | Sự kiện lỗi được retry mãi | Dead letter sau 10 lần (Commerce) và 12 lần (Payment), có API phát lại | 2026-12-01 |

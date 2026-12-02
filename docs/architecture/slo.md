@@ -4,6 +4,7 @@
 > - **IMPLEMENTED:** log, trace và metric ở cả 13 Go deployable (`libs/go/platform/obs`) và ở BFF (`apps/web/src/instrumentation.ts`, `@vercel/otel`).
 > - **IMPLEMENTED:** trace xuyên outbox cho Broadcast, Commerce và Payment.
 > - **SLO và luật cảnh báo:** mới có cho hành trình Live, quà và nạp Coin.
+> - **Từ GL-ADR-061 (2026-12-02):** hệ thống observability đầy đủ nằm ở [docs/observability/](../observability/README.md): logging contract, tracing, Alert Catalog theo 6 kênh Slack, SLO Catalog, runbooks và Definition of Done. Nhãn `severity: page|ticket` đã được thay bằng `priority` P0–P3 cùng `channel`; runbook đầy đủ nằm ở [runbooks.md](../observability/runbooks.md).
 > Stack local: `pnpm dev:up -- -WithObs` → Grafana http://localhost:3001 (dashboard *GLITCH — SLOs, RED and resilience*), Jaeger http://localhost:16686, Prometheus http://localhost:9090, Alertmanager http://localhost:9097.
 
 ## 1. Tín hiệu mỗi service phát ra
@@ -27,7 +28,7 @@
 | <a id="login"></a>Đăng nhập | tỷ lệ `POST /auth/login` **không** trả 5xx (sai mật khẩu là 4xx, không tính); p95 latency | **99,5 %** (Cognito nằm ngoài tầm kiểm soát); p95 < 1,5 s | `LoginErrorBudgetFastBurn` (page), `LoginSlow` |
 | <a id="ledger"></a>Tính đúng của tiền | tổng mọi bút toán = 0, cache ví = tổng bút toán của ví | **100 %** (không có error budget) | `LedgerImbalance` (page) |
 
-Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `promtool check rules` (29 luật). Tỷ lệ lỗi bằng 0 (không phải rỗng) khi có lưu lượng mà không có 5xx. Số liệu local chỉ dùng để chẩn đoán, không phải cam kết production.
+Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `tools/obs-verify.py` (promtool check, unit test, routing). Tỷ lệ lỗi bằng 0 (không phải rỗng) khi có lưu lượng mà không có 5xx. Số liệu local chỉ dùng để chẩn đoán, không phải cam kết production.
 
 ## 3. Runbook ngắn
 
@@ -83,7 +84,7 @@ Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `pro
 
 ## 6b. <a id="payment"></a>Thanh toán: Payment Service (GL-ADR-058/059/060)
 
-Cảnh báo nằm ở `deploy/docker/observability/rules/payment.yml`. Mức `page` được gửi Slack ngay; mức `ticket` gom 5 phút. Mọi lệnh dưới đây gọi route nội bộ của Payment (`http://127.0.0.1:8096`) kèm `X-Glitch-Internal-Key` của Payment. Không sửa trạng thái trong DB bằng tay.
+Cảnh báo nằm ở `deploy/docker/observability/rules/payment.yml`, kênh `#alerts-payment` (chữ ký webhook thì vào `#alerts-security`); P0/P1 được sao thêm sang `#alert-critical` (GL-ADR-061). Các nhãn "page" và "ticket" bên dưới tương ứng với P1 và P2/P3. Mọi lệnh dưới đây gọi route nội bộ của Payment (`http://127.0.0.1:8096`) kèm `X-Glitch-Internal-Key` của Payment. Không sửa trạng thái trong DB bằng tay.
 
 - <a id="payment-webhook-signature"></a>**PaymentWebhookSignatureFailures (page).** Có ≥ 5 webhook sai chữ ký trong 5 phút. Không webhook nào trong số đó được áp dụng.
   - Vừa đổi checksum key: kiểm `PAYOS_CHECKSUM_KEY` của Payment có khớp kênh merchant không.
@@ -106,5 +107,5 @@ Cảnh báo nằm ở `deploy/docker/observability/rules/payment.yml`. Mức `pa
 ## 7. Việc tiếp theo (PLANNED)
 
 1. Span cho truy vấn pgx và go-redis.
-2. Receiver `page` / `ticket` đã gửi về Slack (GL-ADR-060, 2026-12-02). URL webhook nằm trong `observability/alertmanager/secrets/slack_webhook_url` (gitignored). Còn lại: tách kênh page và ticket, và thêm on-call khi có môi trường thật.
+2. Slack: 6 receiver theo kênh (GL-ADR-061). Mỗi receiver đọc webhook từ `observability/alertmanager/secrets/slack_<receiver>` (gitignored). Còn lại: mỗi kênh một webhook riêng (owner tạo), và on-call khi có môi trường thật.
 3. Outbox của Community và Messaging chưa lưu `traceparent` (các service khác đã lưu từ 2026-12-02). Consumer vẫn mở span mới.

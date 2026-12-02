@@ -77,6 +77,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-058 | **Accepted** (2026-12-02) | Payment reliability: a provider call that may have happened is never taken as failed (link `UNKNOWN` → reconciler asks PayOS by the deterministic order code); owner cancel always succeeds locally and stays scheduled; "provider truth wins" (CANCELLED/EXPIRED → SUCCEEDED, `late`) and the owner refunds late money (sagas `payrefund.v1`); refunds are records (`payment.refunds`, idempotent per key, one live per intent, retried, FAILED → `payment.refund_failed`); signed webhook inbox (`payment.provider_events`, 200 at once, worker applies, amount checked); history (`intent_transitions`), PSP call log (`provider_calls`); events on two outbox channels (owner callback, event bus → Notification `PAYMENT`); the saga engine compensates the failing step and has `RetryForever` steps | No "charged but neither credited nor refunded" path; a slow or absent PSP degrades, never double-charges |
 | GL-ADR-059 | **Accepted** (2026-12-02) | Subscription pays invoices through the Payment Service (phase 2 of 053): saga `invoicepay.v1` (create_intent → await_payment → apply_invoice, one transaction under the subscription and invoice locks; an invoice already paid refunds the newcomer); the card vault moves to Payment (`payment.payment_methods`); Subscription authorises and proxies, holds no card data and no PayOS client; Payment calls back with `SUBSCRIPTION_PAYMENT_EVENTS_KEY` | One place collects money; an invoice is paid at most once (R-10 closed) |
 | GL-ADR-060 | **Accepted** (2026-12-02) | Alerts reach people: Alertmanager routes `page` (at once, hourly) and `ticket` (grouped 5 min, every 4 h) to Slack; the Incoming Webhook URL is read from an untracked file (`api_url_file`), never committed; payment rules in `rules/payment.yml` (forged webhooks ≥ 5 / 5 min, amount mismatch, failure spike, PSP down, unresolved reconciliation, FAILED refunds, unrefunded late money, STUCK saga steps) | R-06 closed for local; on-call rotation still needs a real environment |
+| GL-ADR-061 | **Accepted** (2026-12-02) | Observability system: one OTel Collector gateway (persistent queues, memory limiter, second redaction net) in front of Jaeger and a new Loki (logs); logging contract with in-process redaction and request/correlation/causation ids carried as baggage; gRPC interceptors; exemplars; business-flow saga gauges; alert contract (priority P0–P3, channel, owner, impact, dashboard, logs, traces, runbook) routed to six Slack receivers with P0/P1 copied to #alert-critical, inhibition, missing-data alerts, an always-firing Watchdog and an external watchdog; verification suite `tools/obs-verify.py` | Supersedes the page/ticket routing of 060; Tempo, Elastic logs, tail sampling, client WebRTC stats and a central audit store stay PLANNED |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -1308,3 +1309,35 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
   - URL Slack là bí mật, không bao giờ nằm trong repo. Thiếu file thì việc gửi thất bại (`alertmanager_notifications_failed_total`) nhưng UI vẫn hiển thị cảnh báo.
   - Chưa có lịch trực; cần khi có môi trường thật.
 - **Kiểm chứng:** E2E gửi 6 webhook sai chữ ký. Cảnh báo firing trong Alertmanager, và Alertmanager gửi Slack thành công (`alertmanager_notifications_total{integration="slack"}` tăng, failed = 0).
+
+## 3.43 GL-ADR-061 — Hệ thống observability: Collector, log, alert theo kênh (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:**
+  - Đã có Prometheus, Jaeger, Grafana và Alertmanager (GL-ADR-049/060), nhưng log chỉ nằm trong file.
+  - Chưa có correlation id xuyên service, chưa có trace gRPC, và alert chỉ có hai mức page/ticket.
+  - Owner yêu cầu: hệ thống observability chuẩn, 6 kênh Slack, Alert Catalog, SLO Catalog, runbook, self-monitoring, và Definition of Done cho agent.
+- **Quyết định:**
+  - **Pipeline:**
+    - Một OTel Collector (contrib 0.111.0) là gateway duy nhất: OTLP 4317/4318, đọc file log của service, `memory_limiter`, `filter/secrets`, queue `file_storage` bền vững.
+    - Trace đi tới Jaeger; log đi tới Loki 3 (OTLP; nhãn chỉ gồm `service_name`, `service_instance_unit`, `deployment_environment`).
+    - Metric vẫn để Prometheus pull.
+    - Không dựng stack thứ hai.
+  - **Log:**
+    - Contract JSON (`docs/observability/logging-contract.md`).
+    - `obs.NewRedactingHandler` lọc theo key và theo giá trị (JWT, bearer, Slack hook, AWS key, số thẻ Luhn).
+    - `request_id`, `correlation_id` và `causation_id` đi theo baggage W3C.
+  - **Trace:** `obsgrpc` cho gRPC; exemplar trên histogram latency.
+  - **Metric nghiệp vụ:** `saga_open_instances`, `saga_open_oldest_seconds`, `saga_failed_instances`, `outbox_oldest_pending_seconds{service="payment"}`, `payment_webhook_oldest_pending_seconds`.
+  - **Alert:**
+    - Mọi alert có contract: `priority`, `severity`, `channel`, `owner`, `env`, `summary`, `impact`, `dashboard`, `logs`, `traces`, `runbook`.
+    - Registry owner nằm trong Prometheus (`glitch:service_owner`).
+    - Định tuyến tới 6 receiver Slack; P0/P1 được sao thêm sang `#alert-critical`.
+    - Có 5 luật inhibition, alert thiếu dữ liệu (`TelemetryGap`), `Watchdog` luôn firing và `tools/obs-watchdog.py` ngoài stack.
+    - Mỗi receiver đọc webhook từ file riêng (`secrets/slack_<receiver>`), đã gitignore.
+- **Hệ quả:**
+  - GL-ADR-060 (page/ticket) bị thay bằng priority và channel.
+  - Monitoring không chặn request; đã đo khi Collector tắt.
+  - Overhead p50 khoảng 6 µs, p99 khoảng 98 µs mỗi request.
+  - Còn PLANNED: Tempo, tail sampling, log JSON cho BFF và Python, client WebRTC stats, audit store tập trung, pager.
+- **Kiểm chứng:** `tools/obs-verify.py --live` (promtool, amtool routing, inhibition trên Alertmanager tạm, contract, live), cộng các Go test của `obs`. Xem `docs/observability/definition-of-done.md` §3.

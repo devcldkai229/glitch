@@ -1,0 +1,174 @@
+# Alert Catalog (GL-ADR-061)
+
+Nguồn sự thật là các rule trong `deploy/docker/observability/rules/*.yml`; bảng ở §4 được sinh từ chính các file đó. `tools/obs-verify.py` kiểm hai điều: mọi alert trong rule đều có mặt ở đây, và mọi alert đều đủ contract.
+
+## 1. Contract của một alert
+
+| Phần | Trường | Ý nghĩa |
+|---|---|---|
+| Nhãn | `priority` | P0–P3 (§2) |
+| | `severity` | `critical` (P0), `high` (P1), `warning` (P2), `info` (P3) |
+| | `channel` | `payment`, `security`, `infrastructure`, `services` hoặc `media`, tức kênh Slack của domain |
+| | `owner` | Team chịu trách nhiệm. Alert chung lấy owner từ registry `glitch:service_owner` |
+| | `service` | Deployable hoặc thành phần |
+| | `env` | Gắn tự động từ `external_labels` của Prometheus (`local`) |
+| Annotation | `summary` | Điều kiện quan sát được, có giá trị hiện tại |
+| | `impact` | Ảnh hưởng tới người dùng, viết bằng ngôn ngữ của người dùng |
+| | `dashboard` | Link Grafana |
+| | `logs` | Truy vấn LogQL (hoặc lệnh `docker logs` cho container hạ tầng) |
+| | `traces` | Link tìm kiếm Jaeger |
+| | `runbook` | `docs/observability/runbooks.md#<anchor>` |
+
+## 2. Priority
+
+| Priority | Nghĩa | Ví dụ | Tới đâu | Lặp lại khi còn firing |
+|---|---|---|---|---|
+| **P0** | Toàn hệ thống hỏng, hoặc tiền sai | `LedgerImbalance`, `PostgresDown` | `#alert-critical` + kênh domain | 15 phút |
+| **P1** | Một hành trình chính hỏng, hoặc có người bị nợ tiền | `PaymentRefundFailed`, `ServiceDown` (tier 1), `LiveKitDown` | `#alert-critical` + kênh domain | 1 giờ |
+| **P2** | Suy giảm; cần xử lý trong ngày | `OutboxLagging`, `CircuitOpen` | kênh domain | 4 giờ |
+| **P3** | Xu hướng, thông tin | `RedisEvictions`, `LoginSlow` | kênh domain (gom 5 phút) | 12 giờ |
+
+**Escalation** hiện có hai dạng: P0/P1 được lặp lại theo chu kỳ trên, và có alert bậc thang (`OutboxLagging` P2 → `OutboxStalled` P1, cùng `family`; bậc cao inhibit bậc thấp). Pager hoặc on-call rotation là PLANNED.
+
+## 3. Routing và inhibition (`alertmanager/alertmanager.yml`)
+
+```
+alertname=Watchdog         → watchdog (null)         [tools/obs-watchdog.py kiểm nó còn sống]
+priority=P0|P1             → alert-critical          continue: true
+channel=payment            → alerts-payment
+channel=security           → alerts-security
+channel=infrastructure     → alerts-infrastructure
+channel=media              → alert-media
+channel=services | khác    → alerts-services         (mặc định)
+group_by: [alertname, service, env] · send_resolved: true
+```
+
+**Dedup và grouping:** Alertmanager gom theo `alertname`, `service` và `env`. Cùng một alert từ nhiều instance chỉ thành một tin nhắn, và tin nhắn chỉ được gửi lại khi nhóm thay đổi hoặc tới `repeat_interval`.
+
+| Inhibition | Lý do |
+|---|---|
+| `ServiceDown{service=X}` ẩn mọi alert khác của X | Service chết thì đã giải thích hết |
+| `PostgresDown` ẩn các alert P1–P3 của kênh services, payment, media | Hệ quả của DB chết |
+| `LiveKitDown` ẩn các alert khác của kênh media | Hệ quả của SFU chết |
+| `…FastBurn` ẩn `…SlowBurn` cùng `slo` | Cùng một sự cố |
+| P0/P1 ẩn P2/P3 cùng `family` và `service` | Bậc thang escalation |
+
+Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.py`, bước inhibition).
+
+**Mỗi kênh Slack một webhook:** `secrets/slack_<receiver>` (gitignored). Hiện cả 6 file chứa cùng một URL do owner cung cấp; title của tin nhắn ghi `→ #channel`. Owner tạo một Incoming Webhook cho từng kênh rồi ghi đè file tương ứng; không cần sửa config.
+
+## 4. Danh mục theo kênh
+
+`#alert-critical` không có rule riêng. Nó nhận bản sao của mọi alert P0/P1 dưới đây.
+
+### #alerts-payment (18)
+
+| Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
+|---|---|---|---|---|---|---|
+| P0 | `LedgerImbalance` | team-commerce | `ledger_reconcile_imbalance_units != 0 or ledger_reconcile_mismatched_accounts > 0` | — | Coin balances may be wrong; money correctness is broken. Freeze manual adjustments until it is explained. | [#ledger](runbooks.md#ledger) |
+| P1 | `GiftSendErrorBudgetFastBurn` | team-commerce | `sli:gift_send:error_ratio:rate1h > (14.4 * 0.001) and sli:gift_send:error_ratio:rate5m > (14.4 * 0.001)` | 2m | Viewers cannot send gifts during live broadcasts; Coins are not debited for failed sends. | [#gift-send](runbooks.md#gift-send) |
+| P1 | `InvoicePaidNotActivated` | team-payments | `max by (service, saga, step) (saga_open_oldest_seconds{saga="invoicepay.v1", step="apply_invoice"}) > 300` | 3m | A user or community paid for a plan that is not active yet. | [#paid-not-delivered](runbooks.md#paid-not-delivered) |
+| P1 | `PaymentFailureRateHigh` | team-payments | `( sum(increase(payment_intent_transitions_total{to="FAILED"}[10m])) / clamp_min(sum(increase(payment_intent…` | — | Users cannot top up Coins or pay invoices; checkouts end in an error. | [#payment-failures](runbooks.md#payment-failures) |
+| P1 | `PaymentLateSuccessUnrefunded` | team-payments | `max(payment_late_success_unrefunded) > 0` | — | A user was charged for an order that had already closed, and has not been refunded. | [#payment-late-success](runbooks.md#payment-late-success) |
+| P1 | `PaymentProviderUnavailable` | team-payments | `max(circuit_breaker_state{service="payment", target="payos"}) == 2 or ( sum(rate(payment_provider_calls_tot…` | 2m | New checkouts return "processing" and links may not open; nobody is charged twice and late payments are refunded. | [#payment-provider-down](runbooks.md#payment-provider-down) |
+| P1 | `PaymentRefundFailed` | team-payments | `max(payment_refunds_failed) > 0` | — | A user paid and got neither the item nor the money back. | [#payment-refund-failed](runbooks.md#payment-refund-failed) |
+| P1 | `PaymentWebhookAmountMismatch` | team-payments | `sum(increase(payment_webhooks_total{outcome="inbox_amount_mismatch"}[15m])) > 0` | — | One payer's payment is held unapplied until an operator reconciles it. | [#payment-amount-mismatch](runbooks.md#payment-amount-mismatch) |
+| P1 | `SagaFailed` | team-payments | `sum by (service, saga) (increase(saga_transitions_total{phase="END", outcome="FAILED"}[30m])) > 0` | — | One purchase is half done; the user may have paid without receiving the item, or the reverse. | [#saga](runbooks.md#saga) |
+| P1 | `SagaStepStuck` | team-payments | `sum by (service, saga, step) (increase(saga_transitions_total{outcome="STUCK"}[15m])) > 0` | — | A paid order is not being completed (no Coins, no plan, or the order is not closed). | [#saga](runbooks.md#saga) |
+| P1 | `TopupPaidNotCredited` | team-commerce | `max by (service, saga, step) (saga_open_oldest_seconds{saga="topup.v1", step="credit_coins"}) > 120` | 3m | A user paid and has not received their Coins. | [#paid-not-delivered](runbooks.md#paid-not-delivered) |
+| P2 | `GiftSendErrorBudgetSlowBurn` | team-commerce | `sli:gift_send:error_ratio:rate6h > (6 * 0.001) and sli:gift_send:error_ratio:rate30m > (6 * 0.001)` | 15m | Some gift sends fail; the budget runs out within the month at this rate. | [#gift-send](runbooks.md#gift-send) |
+| P2 | `PaymentReconcileUnresolved` | team-payments | `max(payment_reconcile_unresolved) > 0` | 10m | These payers do not know yet whether they were charged. | [#payment-reconcile](runbooks.md#payment-reconcile) |
+| P2 | `PaymentWebhookInboxLagging` | team-payments | `max(payment_webhook_oldest_pending_seconds) > 60` | 5m | Paid orders are confirmed late (Coins and plan activation are delayed). | [#payment-webhook-inbox](runbooks.md#payment-webhook-inbox) |
+| P2 | `RefundInFlightTooLong` | team-payments | `max by (service, saga, step) (saga_open_oldest_seconds{state="COMPENSATING"}) > 1800` | 5m | A refund owed to a user is delayed. | [#saga](runbooks.md#saga) |
+| P2 | `SagaCompensationsHigh` | team-payments | `sum by (service, saga) (rate(saga_transitions_total{phase="END", outcome="COMPENSATED"}[15m])) / clamp_min(…` | 15m | Purchases are being rolled back (and refunded); users see failed checkouts. | [#saga](runbooks.md#saga) |
+| P2 | `SagaInstancesFailedOpen` | team-payments | `max by (service, saga) (saga_failed_instances) > 0` | 5m | Purchases are left half done until an operator resolves them. | [#saga](runbooks.md#saga) |
+| P3 | `PaymentLateSuccessRefunds` | team-payments | `sum(increase(payment_refunds_total{reason="LATE_PAYMENT", outcome="requested"}[1h])) >= 3` | — | Users paid too late, were refunded, and must buy again. | [#payment-late-success](runbooks.md#payment-late-success) |
+
+### #alerts-security (5)
+
+| Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
+|---|---|---|---|---|---|---|
+| P1 | `InternalAuthRejected` | team-security | `sum by (service) (increase(grpc_server_handled_total{code="Unauthenticated"}[5m])) > 0` | — | Calls between services fail closed (authorization denies); if it is an intrusion attempt, nothing was served. | [#internal-auth-rejected](runbooks.md#internal-auth-rejected) |
+| P1 | `PaymentWebhookSignatureFailures` | team-payments | `sum by (provider) (increase(payment_webhook_signature_failures_total[5m])) >= 5` | — | If the key is wrong, real payments are confirmed only by the reconciler (minutes late). If forged, nobody is credited. | [#payment-webhook-signature](runbooks.md#payment-webhook-signature) |
+| P2 | `AuthRejectionsSpike` | team-security | `sum by (service) (rate(http_server_requests_total{code=~"401\|403"}[5m])) / clamp_min(sum by (service) (rate…` | 5m | If it is a bug (issuer, client id, JWKS), signed-in users are locked out. If it is an attack, it is being refused. | [#auth-rejections](runbooks.md#auth-rejections) |
+| P2 | `LoginFailuresSpike` | team-security | `sum(rate(http_server_requests_total{service="identity", route="POST /auth/login", code=~"4.."}[5m])) * 60 > 30` | 5m | Possible credential stuffing. Real users may be locked out by Cognito protections. | [#login-failures](runbooks.md#login-failures) |
+| P3 | `RateLimitedSpike` | team-security | `sum by (service) (rate(http_server_requests_total{code="429"}[5m])) * 60 > 60` | 10m | A client is being throttled (abuse, or a buggy retry loop in the web app). | [#rate-limited](runbooks.md#rate-limited) |
+
+### #alerts-infrastructure (18)
+
+| Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
+|---|---|---|---|---|---|---|
+| P0 | `PostgresDown` | team-platform | `max(pg_up) == 0` | 1m | All writes and most reads fail across every service. Payments wait, and the outboxes stop. | [#postgres-down](runbooks.md#postgres-down) |
+| P1 | `AlertNotificationsFailing` | team-platform | `sum by (integration) (increase(alertmanager_notifications_failed_total[10m])) > 0` | — | On-call may not be receiving alerts (a wrong or revoked webhook, or Slack is down). | [#alert-delivery](runbooks.md#alert-delivery) |
+| P1 | `PrometheusNotificationsDropped` | team-platform | `increase(prometheus_notifications_dropped_total[10m]) > 0 or increase(prometheus_notifications_errors_total…` | — | Firing alerts may not reach Slack. | [#alert-delivery](runbooks.md#alert-delivery) |
+| P1 | `RedisDown` | team-platform | `redis_up == 0` | 1m | Rate limits fail closed, leaderboards and caches are empty, and live presence breaks (redis-live). | [#redis-down](runbooks.md#redis-down) |
+| P2 | `CollectorDroppingTelemetry` | team-platform | `sum by (exporter) (rate({__name__=~"otelcol_exporter_send_failed_(spans\|log_records\|metric_points)(_total)?…` | 5m | Traces and logs for this period are incomplete. | [#collector-backpressure](runbooks.md#collector-backpressure) |
+| P2 | `CollectorQueueFilling` | team-platform | `max by (exporter) (otelcol_exporter_queue_size) / max by (exporter) (otelcol_exporter_queue_capacity) > 0.7` | 5m | Its backend (Jaeger or Loki) is down or slow; at 100 % new traces and logs are dropped. | [#collector-backpressure](runbooks.md#collector-backpressure) |
+| P2 | `EdgeErrorRateHigh` | team-platform | `sum by (service) (rate(traefik_service_requests_total{code=~"5.."}[5m])) / clamp_min(sum by (service) (rate…` | 5m | Users reaching this route through the gateway see errors. | [#edge-errors](runbooks.md#edge-errors) |
+| P2 | `InfraExporterDown` | team-platform | `up{job=~"postgres\|redis\|traefik"} == 0` | 3m | No direct impact, but a real outage of … would not be detected. | [#telemetry-gap](runbooks.md#telemetry-gap) |
+| P2 | `LokiIngestionErrors` | team-platform | `sum(rate(loki_request_duration_seconds_count{route=~"otlp_v1_logs\|loki_api_v1_push\|/logproto.Pusher/Push", …` | 5m | Logs queue in the Collector, and are dropped once its queue is full. | [#collector-backpressure](runbooks.md#collector-backpressure) |
+| P2 | `PostgresConnectionsHigh` | team-platform | `sum(pg_stat_activity_count) / max(pg_settings_max_connections) > 0.8` | 5m | New connections will soon be refused, and requests will fail with 5xx. | [#postgres-connections](runbooks.md#postgres-connections) |
+| P2 | `PostgresDeadlocks` | team-platform | `sum by (datname) (increase(pg_stat_database_deadlocks[10m])) > 0` | — | Some transactions were aborted and retried or failed (a lock-ordering bug). | [#postgres-deadlocks](runbooks.md#postgres-deadlocks) |
+| P2 | `RedisMemoryHigh` | team-platform | `redis_memory_used_bytes / (redis_memory_max_bytes > 0) > 0.9` | 5m | Keys start being evicted (cached leaderboards, presence). | [#redis-memory](runbooks.md#redis-memory) |
+| P2 | `RuleEvaluationFailures` | team-platform | `sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total[10m])) > 0` | — | The alerts in that group are blind. | [#rule-failures](runbooks.md#rule-failures) |
+| P2 | `TelemetryBackendDown` | team-platform | `up{job=~"otel-collector\|loki\|jaeger\|alertmanager\|grafana"} == 0` | 3m | No user impact (telemetry is asynchronous), but diagnosis is blind: … data is missing or buffered. | [#telemetry-backend-down](runbooks.md#telemetry-backend-down) |
+| P2 | `TelemetryGap` | team-platform | `label_replace(max(up{job="payment", unit="outbox-relay"}) == 1 unless on () count(payment_refunds_failed), …` | 10m | Money-flow alerts for this source cannot fire; payment or ledger problems would go unseen. | [#telemetry-gap](runbooks.md#telemetry-gap) |
+| P2 | `TraefikConfigReloadFailed` | team-platform | `max(traefik_config_last_reload_success) == 0` | 2m | New or changed routes are not live. | [#edge-errors](runbooks.md#edge-errors) |
+| P3 | `MetricsCardinalityHigh` | team-platform | `prometheus_tsdb_head_series > 150000` | 15m | Memory and query cost grow; a high-cardinality label probably slipped in. | [#cardinality](runbooks.md#cardinality) |
+| P3 | `RedisEvictions` | team-platform | `increase(redis_evicted_keys_total[10m]) > 0` | — | Caches are colder; correctness is unaffected because Redis is never the source of truth. | [#redis-memory](runbooks.md#redis-memory) |
+
+### #alerts-services (16)
+
+| Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
+|---|---|---|---|---|---|---|
+| P1 | `LoginErrorBudgetFastBurn` | team-identity | `sli:login:error_ratio:rate1h > (14.4 * 0.005) and sli:login:error_ratio:rate5m > (14.4 * 0.005)` | 2m | People cannot sign in; existing sessions keep working until their token expires. | [#login](runbooks.md#login) |
+| P1 | `MessageSendErrorBudgetFastBurn` | team-messaging | `sli:message_send:error_ratio:rate1h > (14.4 * 0.001) and sli:message_send:error_ratio:rate5m > (14.4 * 0.001)` | 2m | Members cannot post in channels and threads; the composer shows a send error. | [#message-send](runbooks.md#message-send) |
+| P1 | `OutboxStalled` | team-platform | `outbox_oldest_pending_seconds > 300` | 5m | Events stop flowing; for payment and commerce this delays crediting, refunds and notifications. | [#outbox](runbooks.md#outbox) |
+| P1 (tier 1) / P2 | `ServiceDown` | registry (`glitch:service_owner`) | `label_replace(max by (job) (up{job=~"gateway-auth\|identity\|community\|messaging\|payment\|commerce\|realtime\|su…` | 2m | Every feature served by … fails; callers degrade or fail through their breakers. | [#service-down](runbooks.md#service-down) |
+| P2 | `CircuitOpen` | team-platform | `circuit_breaker_state == 2` | 1m | Features that need … degrade or fail fast in …. | [#degradation](runbooks.md#degradation) |
+| P2 | `GrpcErrorRateHigh` | team-platform | `service:grpc_errors:ratio5m > 0.05 and on (service) sum by (service) (rate(grpc_server_handled_total[5m])) …` | 5m | Callers that need … (authorization, profiles) fail closed, so users are denied access or see errors. | [#error-rate](runbooks.md#error-rate) |
+| P2 | `MessageSendErrorBudgetSlowBurn` | team-messaging | `sli:message_send:error_ratio:rate6h > (6 * 0.001) and sli:message_send:error_ratio:rate30m > (6 * 0.001)` | 15m | A small share of messages fail to send. | [#message-send](runbooks.md#message-send) |
+| P2 | `MessageSendSlow` | team-messaging | `sli:message_send:latency_p99:5m > 0.5` | 10m | Messages appear late for the sender and for everyone in the channel. | [#message-send](runbooks.md#message-send) |
+| P2 | `OutboxDeadLetters` | team-platform | `outbox_dead_letters > 0` | — | Some downstream effects never happened (a notification, a projection, a callback). | [#outbox](runbooks.md#outbox) |
+| P2 | `OutboxLagging` | team-platform | `outbox_oldest_pending_seconds > 5` | 2m | Downstream effects (overlays, notifications, projections) arrive late. | [#outbox](runbooks.md#outbox) |
+| P2 | `ServiceErrorRateHigh` | registry (`glitch:service_owner`) | `(service:http_errors:ratio5m > 0.05 and service:http_requests:rate5m > 0.2) * on (service) group_left (owne…` | 5m | Users of … features see errors. | [#error-rate](runbooks.md#error-rate) |
+| P2 | `ServiceUnitDown` | team-platform | `(up{job=~"commerce\|broadcast\|realtime\|subscription\|payment", optional!="true"} == 0) and on (job) (max by (…` | 3m | Background work of this unit (relay, sweeps, sagas) stops; events and money flows wait. | [#service-down](runbooks.md#service-down) |
+| P3 | `KeyRouteSlow` | team-live | `sli:route:latency_p95:5m{route="POST /v1/broadcasts/{id}/gifts"} > 0.3 or sli:route:latency_p95:5m{route="G…` | 10m | Live interactions (gifts, leaderboards, joining a broadcast) feel sluggish. | [#latency](runbooks.md#latency) |
+| P3 | `LoginSlow` | team-identity | `sli:login:latency_p95:5m > 1.5` | 10m | Sign-in feels slow; nobody is blocked. | [#login](runbooks.md#login) |
+| P3 | `OutboxPublishFailing` | team-platform | `label_replace(sum by (job) (increase(outbox_publish_failures_total[10m])), "service", "$1", "job", "(.*)") …` | — | None yet, because deliveries retry. Lag or dead letters follow if this continues. | [#outbox](runbooks.md#outbox) |
+| P3 | `ServiceLatencyHigh` | registry (`glitch:service_owner`) | `(service:http_latency:p99_5m > 2 and service:http_requests:rate5m > 0.2) * on (service) group_left (owner) …` | 10m | … features feel slow. | [#latency](runbooks.md#latency) |
+
+### #alert-media (5)
+
+| Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
+|---|---|---|---|---|---|---|
+| P1 | `BroadcastJoinFailing` | team-live | `sum(rate(http_server_requests_total{service="broadcast", route=~"POST /v1/broadcasts/\\{id\\}/(ticket\|playb…` | 5m | Viewers cannot join live broadcasts. | [#broadcast-join](runbooks.md#broadcast-join) |
+| P1 | `LiveKitDown` | team-media | `up{job="livekit"} == 0` | 2m | Voice channels and live broadcasts cannot be joined; rooms in progress drop. | [#livekit-down](runbooks.md#livekit-down) |
+| P2 | `MediaPacketsDropped` | team-media | `sum(rate(livekit_node_dropped_packets[5m])) > 10` | 5m | The SFU itself is overloaded (CPU or memory limit); every room on it degrades. | [#media-quality](runbooks.md#media-quality) |
+| P2 | `MediaQualityPoor` | team-media | `sum(rate(livekit_quality_rating_bucket{le="1"}[10m])) / clamp_min(sum(rate(livekit_quality_rating_count[10m…` | 10m | Many participants hear and see degraded media. | [#media-quality](runbooks.md#media-quality) |
+| P2 | `MediaRetransmitRatioHigh` | team-media | `sum(rate(livekit_packet_total{transmission="retransmit"}[5m])) / clamp_min(sum(rate(livekit_packet_total{tr…` | 5m | Choppy audio and frozen video for participants. | [#media-quality](runbooks.md#media-quality) |
+
+### (null receiver: Watchdog) (1)
+
+| Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
+|---|---|---|---|---|---|---|
+| P3 | `Watchdog` | team-platform | `vector(1)` | — | None. Its absence is the alert (tools/obs-watchdog.py). | [#watchdog](runbooks.md#watchdog) |
+
+
+## 5. PLANNED: alert chưa có vì thiếu metric
+
+Không có metric giả. Những alert dưới đây chỉ làm được khi nguồn tín hiệu tồn tại.
+
+| Kênh | Alert | Cần metric hoặc nguồn |
+|---|---|---|
+| media | Viewer bị giật hoặc mất gói (phía client) | Client WebRTC `getStats` → BFF → metric (`webrtc_client_jitter_seconds`, `…_packet_loss_ratio`) |
+| media | TURN/egress lỗi | Metric của LiveKit egress, `mediamtx` |
+| services | Tin realtime tới chậm | `realtime_delivery_lag_seconds` |
+| services | Outbox Messaging/Community trễ | Relay của hai service này phơi `outbox_oldest_pending_seconds` (R-12) |
+| services | Search/Ask lỗi hoặc chậm | Rule trên `ai_requests_total`, `ai_latency_seconds` (đã có metric, chưa có rule) |
+| services | Notification không tạo thông báo cho `payment.*` | `notification_created_total{type}` |
+| infrastructure | LocalStack SNS/SQS backlog, S3 mất dữ liệu | Exporter LocalStack hoặc `aws_sqs_approximate_number_of_messages` |
+| infrastructure | Elasticsearch đỏ | elasticsearch-exporter |
+| infrastructure | Container gần chạm `mem_limit` | cAdvisor |
+| security | Operator refund bất thường | Audit trail tập trung ([security-audit.md](security-audit.md)) |
+| security | Cognito: tài khoản bị khoá hàng loạt | CloudWatch của Cognito (môi trường thật) |

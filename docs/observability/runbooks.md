@@ -1,0 +1,211 @@
+# Runbooks (GL-ADR-061)
+
+Mỗi alert trỏ tới một anchor ở đây. Cách đọc một tin nhắn Slack:
+
+1. **Impact** nói ai đang bị ảnh hưởng.
+2. **Dashboard** cho thấy phạm vi.
+3. **Logs** là truy vấn LogQL dán thẳng vào Grafana → Explore → Loki.
+4. **Traces** mở Jaeger.
+5. Làm theo mục tương ứng dưới đây.
+
+Mọi route nội bộ gọi kèm header `X-Glitch-Internal-Key` của service đó. Không sửa trạng thái tiền trực tiếp trong DB.
+
+**Endpoint local:**
+- Grafana: http://localhost:3001
+- Prometheus: http://localhost:9090
+- Alertmanager: http://localhost:9097
+- Jaeger: http://localhost:16686
+- Loki: http://localhost:3100
+
+**Silence khi bảo trì có kế hoạch** (ví dụ restart service):
+
+```bash
+# 30 minutes, ServiceDown only; always write a reason.
+docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --duration=30m \
+  --comment="planned restart" --alertmanager.url=http://localhost:9093
+```
+
+---
+
+## Tiền và thanh toán
+
+### <a id="ledger"></a>Sổ cái lệch (`LedgerImbalance`, P0)
+- **Kiểm:** panel *Ledger imbalance*; log `{service_name="commerce", service_instance_unit="outbox-relay"} |= "reconcile"` cho biết ví nào lệch.
+- **Xử lý:**
+  - Dừng trả thưởng, refund tay và điều chỉnh tay.
+  - Đối chiếu `commerce.ledger_entries` của các ví lệch với cache ví.
+  - Không sửa số dư trực tiếp. Chỉ ghi giao dịch `ADJUSTMENT` hai chiều, sau khi đã hiểu nguyên nhân.
+- **Đóng khi:** lần đối soát kế tiếp (mỗi 5 phút) trả `imbalance = 0` và `mismatched = 0`.
+
+### <a id="gift-send"></a>Gửi quà lỗi (`GiftSendErrorBudget*Burn`)
+- **Kiểm:**
+  - Panel *5xx ratio by route* và *Circuit breakers*.
+  - Breaker `broadcast` mở nghĩa là Broadcast Control lỗi. Commerce khi đó trả 503 ngay; đó là thiết kế, không phải lỗi.
+- **Xử lý:**
+  - Tìm trace lỗi của route `POST /v1/broadcasts/{id}/gifts` trong Jaeger, rồi sửa dependency đang hỏng.
+  - Coin không bị trừ khi gửi thất bại, nên không cần hoàn.
+
+### <a id="payment-webhook-signature"></a>Webhook sai chữ ký (`PaymentWebhookSignatureFailures`, P1, #alerts-security)
+- **Kiểm:** log `{service_name="payment"} |= "signature"`, xem `reason`, `client` và `user_agent`.
+- **Xử lý:**
+  - Nếu vừa đổi checksum key: so `PAYOS_CHECKSUM_KEY` của Payment với kênh merchant.
+  - Nếu không đổi gì: có người đang giả webhook "đã trả". Chặn IP ở edge nếu cần.
+  - Tiền không bị ảnh hưởng, vì trạng thái chỉ đổi khi webhook đúng chữ ký hoặc khi hỏi lại PayOS.
+
+### <a id="payment-amount-mismatch"></a>Sai số tiền (`PaymentWebhookAmountMismatch`)
+- Webhook đúng chữ ký nhưng số tiền khác intent, nên không được áp dụng (`payment.provider_events.outcome = AMOUNT_MISMATCH`).
+- Đối chiếu với giao dịch phía PayOS. Nếu PayOS báo PAID với số tiền khác, cần người quyết (hoàn chênh lệch, hoặc hoàn toàn bộ).
+
+### <a id="payment-failures"></a>Tỉ lệ thanh toán thất bại cao (`PaymentFailureRateHigh`)
+- Xem phân bố `failure_code`:
+  - `PROVIDER_UNAVAILABLE`, `LINK_NOT_CREATED`: lỗi phía PSP; xem tiếp [#payment-provider-down](#payment-provider-down).
+  - `CARD_*`: lỗi phía người dùng hoặc thẻ.
+
+### <a id="payment-provider-down"></a>PSP không trả lời (`PaymentProviderUnavailable`)
+- **Hệ thống tự hạ cấp:**
+  - Tạo link timeout: intent PENDING với `link_state UNKNOWN`, reconciler tự xử lý.
+  - Huỷ: huỷ local.
+  - PENDING quá hạn 30 phút: EXPIRED với lý do `PSP_UNREACHABLE`; tiền về muộn thì tự hoàn.
+- **Không cần thao tác.** Theo dõi `payment.provider_calls` để biết lúc PSP trả lời lại.
+
+### <a id="payment-reconcile"></a>PSP chưa xác nhận (`PaymentReconcileUnresolved`)
+- Reconciler hỏi tiếp tối đa 7 ngày. Nếu PSP đã sống lại mà vẫn không xác nhận, đối chiếu tay với sao kê.
+
+### <a id="payment-refund-failed"></a>Refund FAILED (`PaymentRefundFailed`, P1)
+- Người dùng đang bị nợ tiền. Sửa nguyên nhân (PSP), rồi gọi `POST /internal/v1/refunds/{id}/retry` với body `{"operator_id":"<id>"}`.
+- PayOS thật không có API refund: khi đó chuyển khoản tay, rồi ghi lại bằng `POST /internal/v1/intents/{id}/refunds` (header `Idempotency-Key`, `reason: OPERATOR`).
+
+### <a id="payment-late-success"></a>Tiền về muộn (`PaymentLateSuccessUnrefunded` P1 / `PaymentLateSuccessRefunds` P3)
+- Owner (Commerce hoặc Subscription) tự hoàn bằng saga `payrefund.v1`. Quá 1 giờ chưa hoàn nghĩa là owner không xử lý: xem log `arrived after the … closed`, rồi hoàn tay như trên với `reason: LATE_PAYMENT`.
+- Nếu P3 lặp lại nhiều lần thì deadline 20 phút quá ngắn so với tốc độ ngân hàng.
+
+### <a id="payment-webhook-inbox"></a>Inbox webhook tồn đọng (`PaymentWebhookInboxLagging`)
+- Webhook đúng chữ ký đã được ack nhưng chưa được xử lý. Kiểm `payment/outbox-relay` còn chạy không (`ServiceUnitDown`), rồi xem log `|= "inbox"`. Event không mất: chúng nằm trong `payment.provider_events`.
+
+### <a id="paid-not-delivered"></a>Đã trả tiền nhưng chưa nhận (`TopupPaidNotCredited`, `InvoicePaidNotActivated`, P1)
+- **Kiểm:** panel *Oldest in-flight saga by step*; `commerce.saga_steps` / `subscription.saga_steps` của instance đó, cột `last_error`.
+- **Xử lý:**
+  - Bước này retry mãi và không bao giờ bị bù trừ. Sửa dependency đang lỗi (ledger, Postgres, Payment).
+  - Không cộng Coin hay áp invoice bằng tay, vì saga sẽ làm lại và cộng hai lần.
+- **Đóng khi:** saga sang bước tiếp theo.
+
+### <a id="saga"></a>Saga (`SagaFailed`, `SagaStepStuck`, `SagaCompensationsHigh`, `SagaInstancesFailedOpen`, `RefundInFlightTooLong`)
+- `FAILED`: bù trừ lỗi quá 20 lần, **cần người**. Xem intent ở Payment, hoàn tiền tay nếu cần.
+  - Với `packbuy.v1`: so `commerce.pack_orders` với `cosmetics.grants` (grant_key `order:{id}:…`).
+- `STUCK`: bước không được bù trừ vẫn đang lỗi; nó retry mỗi tối đa 5 phút. Xem `last_error`.
+- Compensations > 20 %: một dependency đang từ chối (thường là PSP hoặc Cosmetics).
+- Chi tiết saga: `docs/architecture/slo.md` §6.
+
+## Service
+
+### <a id="service-down"></a>Service hoặc unit chết (`ServiceDown`, `ServiceUnitDown`)
+- **Kiểm:**
+  - `pnpm services:logs -- <service>` hoặc `tools/run-logs/<svc>.err*.log`: panic, port đã bị chiếm, migration lỗi, thiếu env.
+  - Prometheus → Targets.
+- **Xử lý:**
+  - Local: `pnpm services:run`.
+  - Caller đã tự hạ cấp qua breaker (`docs/architecture/slo.md` §4).
+  - ServiceDown ẩn mọi alert khác của service đó.
+
+### <a id="error-rate"></a>Tỉ lệ 5xx hoặc lỗi gRPC cao (`ServiceErrorRateHigh`, `GrpcErrorRateHigh`)
+- Dashboard *Service golden signals* → *Errors by route and code*; chấm exemplar trên panel latency mở trace lỗi.
+- Log `| severity_text="ERROR"`. Thường do một dependency (xem *Outbound calls* và *Circuit breakers*).
+
+### <a id="latency"></a>Chậm (`ServiceLatencyHigh`, `KeyRouteSlow`)
+- Mở exemplar ở p99. Span dài nhất cho biết nguyên nhân: transaction Postgres, gRPC authz hay Redis. Xem thêm [#postgres-connections](#postgres-connections).
+
+### <a id="message-send"></a>Gửi tin lỗi hoặc chậm (`MessageSend*`)
+- Breaker `messaging → community` mở nghĩa là Community authz lỗi. Messaging trả 503 theo thiết kế (fail closed).
+- Nếu chỉ chậm: trace thường cho thấy thời gian nằm ở transaction ghi seq, tin nhắn và outbox.
+
+### <a id="login"></a>Đăng nhập lỗi hoặc chậm (`LoginErrorBudgetFastBurn`, `LoginSlow`)
+- Identity không gọi được Cognito hoặc JWKS. Mọi service fail closed với 503. Không có đường vòng: kiểm mạng ra AWS và trang trạng thái của AWS.
+
+### <a id="outbox"></a>Outbox (`OutboxLagging`, `OutboxStalled`, `OutboxDeadLetters`, `OutboxPublishFailing`)
+- **Kiểm:**
+  - `outbox_publish_failures_total` theo `event_type` cho biết loại sự kiện đang lỗi; nguyên nhân thường là Redis live hoặc SNS (LocalStack).
+  - Relay còn sống không (`ServiceUnitDown`).
+- **Xử lý:** sửa nguyên nhân trước, rồi phát lại: `GET /internal/v1/outbox/dead-letters`, sau đó `POST /internal/v1/outbox/dead-letters/replay` với body `{"event_ids":[…]}`.
+
+### <a id="degradation"></a>Breaker mở (`CircuitOpen`)
+- Ma trận hạ cấp: `docs/architecture/slo.md` §4. Breaker thử đóng lại sau 10 s. Sửa `target`, không sửa caller.
+
+## Hạ tầng
+
+### <a id="postgres-down"></a>PostgreSQL chết (`PostgresDown`, P0)
+- `docker ps --filter name=glitch-postgres`, rồi `docker logs glitch-postgres --since 10m`: disk đầy, OOM hoặc crash.
+- `docker start glitch-postgres`. **Không bao giờ** `docker compose down -v` hay xoá volume `postgres_data`.
+- Alert này ẩn các alert hệ quả của các kênh services, payment và media.
+
+### <a id="postgres-connections"></a>Gần hết connection (`PostgresConnectionsHigh`)
+- `SELECT application_name, state, count(*) FROM pg_stat_activity GROUP BY 1, 2 ORDER BY 3 DESC;` cho biết service nào giữ nhiều connection. Tìm transaction treo (`idle in transaction`); xem lại pool size của service đó.
+
+### <a id="postgres-deadlocks"></a>Deadlock (`PostgresDeadlocks`)
+- Log của Postgres có hai câu lệnh trong cuộc deadlock. Sửa thứ tự khoá (`FOR UPDATE` theo cùng một thứ tự id) trong service owner.
+
+### <a id="redis-down"></a>Redis chết (`RedisDown`)
+- `docker start glitch-redis` hoặc `glitch-redis-live`.
+- Redis không phải nguồn sự thật: leaderboard đọc Postgres và presence tự dựng lại. Rate limit fail closed trong lúc này.
+
+### <a id="redis-memory"></a>Redis gần đầy hoặc evict (`RedisMemoryHigh`, `RedisEvictions`)
+- `redis-cli --bigkeys`; xem TTL của cache. Tăng `maxmemory` hoặc giảm TTL.
+
+### <a id="edge-errors"></a>Lỗi ở edge (`EdgeErrorRateHigh`, `TraefikConfigReloadFailed`)
+- 5xx tại Traefik mà service không thấy thì backend không tới được (port sai, service chết).
+- Config lỗi: `docker logs glitch-traefik`. Trên Windows, file provider không tự reload, cần `docker restart glitch-traefik`.
+
+## Media
+
+### <a id="livekit-down"></a>LiveKit chết (`LiveKitDown`)
+- `docker logs glitch-livekit --since 10m`, rồi `docker start glitch-livekit`. Phòng đang chạy sẽ rớt và client tự kết nối lại.
+
+### <a id="media-quality"></a>Chất lượng media kém (`MediaRetransmitRatioHigh`, `MediaPacketsDropped`, `MediaQualityPoor`)
+- Drop ở node nghĩa là SFU quá tải (CPU hoặc `mem_limit`): giảm số phòng hoặc tăng tài nguyên.
+- Retransmit cao mà không drop thì vấn đề nằm ở mạng của người dùng; theo dõi tiếp, vì phía viewer (getStats) là PLANNED.
+
+### <a id="broadcast-join"></a>Không vào xem được live (`BroadcastJoinFailing`)
+- Trace của `POST /v1/broadcasts/{id}/ticket|playback`; thường do Broadcast → LiveKit (token) hoặc Redis live.
+
+## Bảo mật
+
+### <a id="internal-auth-rejected"></a>Gọi nội bộ sai key (`InternalAuthRejected`)
+- Sau khi xoay key: so `INTERNAL_KEY` của caller với server; chạy lại `dev-env-init.ps1`.
+- Nếu không đổi gì: có process lạ trên mạng nội bộ. Tìm `peer` trong log của server.
+
+### <a id="auth-rejections"></a>401/403 tăng vọt (`AuthRejectionsSpike`)
+- Nếu là bug: issuer, client id hoặc JWKS sai sau một lần deploy; người dùng thật bị khoá ngoài.
+- Nếu là tấn công: đã bị từ chối. Xem phân bố theo route.
+
+### <a id="login-failures"></a>Đăng nhập sai hàng loạt (`LoginFailuresSpike`)
+- Có thể là credential stuffing. Cognito có lockout riêng. Rate limit ở edge theo IP; không log email.
+
+### <a id="rate-limited"></a>Rate limit nhiều (`RateLimitedSpike`)
+- Một client bị throttle. Nếu là chính web app (vòng retry lỗi), sửa client; nếu là lạm dụng, chặn ở edge.
+
+## Monitoring
+
+### <a id="watchdog"></a>Watchdog / pipeline monitoring chết
+- Tin nhắn `[P0] Monitoring pipeline failure` đến từ `tools/obs-watchdog.py`. Prometheus hoặc Alertmanager đang chết, hoặc Watchdog không còn được làm mới.
+- `docker ps --filter name=glitch-prometheus --filter name=glitch-alertmanager`; `docker start …`. Trong lúc này **không alert nào chạy**; kiểm tay dashboard tiền.
+- **Đóng khi:** watchdog gửi `[RESOLVED]`.
+
+### <a id="telemetry-backend-down"></a>Backend telemetry chết (`TelemetryBackendDown`)
+- Không ảnh hưởng người dùng. Log và trace nằm chờ trong queue bền vững của Collector (tối đa 10 phút retry). `docker start glitch-<job>`.
+
+### <a id="alert-delivery"></a>Alert không tới Slack (`AlertNotificationsFailing`, `PrometheusNotificationsDropped`)
+- `docker logs glitch-alertmanager`: `invalid_token` hoặc `no_service` nghĩa là webhook bị thu hồi. Tạo webhook mới, ghi vào `alertmanager/secrets/slack_<receiver>`, rồi `curl -X POST localhost:9097/-/reload`.
+- Không bao giờ dán URL webhook vào repo, issue hay chat.
+
+### <a id="rule-failures"></a>Rule lỗi (`RuleEvaluationFailures`)
+- Prometheus → Rules, cột `lastError`. Thường do many-to-many match. Sửa rule và thêm case vào `rules/tests/alerts_test.yml`.
+
+### <a id="collector-backpressure"></a>Collector nghẽn (`CollectorQueueFilling`, `CollectorDroppingTelemetry`, `LokiIngestionErrors`)
+- Backend (Jaeger hoặc Loki) chậm hoặc chết: khởi động lại backend; queue tự xả.
+- `refused_*` nghĩa là memory limiter đang từ chối: tìm nguồn log nổ (một service log trong vòng lặp).
+
+### <a id="telemetry-gap"></a>Mất dữ liệu (`TelemetryGap`, `InfraExporterDown`)
+- Process sống nhưng gauge nghiệp vụ biến mất: vòng observe trong relay hoặc worker đã chết hoặc lỗi DB. Log `|= "observe"`. Restart unit đó.
+- Exporter chết: `docker start glitch-postgres-exporter` / `glitch-redis-exporter`.
+
+### <a id="cardinality"></a>Cardinality cao (`MetricsCardinalityHigh`)
+- `topk(10, count by (__name__) ({__name__=~".+"}))`, rồi tìm nhãn nổ: `count by (<label>) (<metric>)`. Bỏ id khỏi nhãn ([metrics.md](metrics.md) §2).

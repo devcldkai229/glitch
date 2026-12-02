@@ -36,5 +36,6 @@ Usage guide, safety model and maintenance: [.claude/README.md](.claude/README.md
 - Read the code before trusting a doc. Mark statements IMPLEMENTED / PARTIAL / PLANNED when describing the system.
 - Reuse what is there: the Cursor skills in `.cursor/skills/` hold deeper GLITCH guidance (Go, database, DevSecOps, distributed systems, Terraform). The Claude skills link to them instead of copying.
 - Run the smallest relevant Nx target, not `ci:all`.
+- A change that adds a route, worker, event, dependency or money flow follows the [Observability Definition of Done](docs/observability/definition-of-done.md) (logs with ctx, traces, bounded labels, alert + runbook + promtool test), verified with `tools/obs-verify.py`.
 - Check `git status` before editing. If the tree is dirty with changes you did not make, leave them alone and ask.
 - GLITCH docs and reviews are written in Vietnamese; reply in Vietnamese unless asked otherwise. Keep code, identifiers and commit messages in English.
