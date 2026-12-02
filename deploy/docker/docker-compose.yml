@@ -26,6 +26,9 @@ volumes:
   redis_live_data:
   localstack_data:
   es_data:
+  # Observability (profile obs, GL-ADR-061): Collector queue, Loki chunks.
+  otelcol_queue:
+  loki_data:
 
 services:
   # --- Infra (default `docker compose up -d`) ---
@@ -381,9 +384,10 @@ services:
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
       MEMORY_MAX_TRACES: "20000"
+    # OTLP now arrives through the Collector (otel-collector below), which
+    # owns host port 4318; Jaeger keeps only its UI on the host.
     ports:
       - "127.0.0.1:16686:16686" # UI
-      - "127.0.0.1:4318:4318"   # OTLP/HTTP
     mem_limit: 512m
     networks:
       - glitch
@@ -397,6 +401,8 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=2d
       - --web.enable-lifecycle
+      # Exemplars: a latency bucket links to one real trace (GL-ADR-061).
+      - --enable-feature=exemplar-storage
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -405,6 +411,72 @@ services:
     ports:
       - "127.0.0.1:9090:9090"
     mem_limit: 512m
+    networks:
+      - glitch
+
+  # Telemetry gateway (GL-ADR-061): OTLP in (host 4317/4318), service log
+  # files tailed, memory-limited, persistent queue on a volume; exports to
+  # Jaeger (traces) and Loki (logs). Its own metrics on :8888.
+  otel-collector:
+    profiles: ["obs"]
+    image: otel/opentelemetry-collector-contrib:0.111.0
+    container_name: glitch-otel-collector
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    user: "0:0"
+    volumes:
+      - ./observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+      - ../../tools/run-logs:/logs:ro
+      - otelcol_queue:/var/lib/otelcol/queue
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:13133:13133"
+    mem_limit: 200m
+    depends_on:
+      - jaeger
+      - loki
+    networks:
+      - glitch
+
+  # Logs (GL-ADR-061): 48 h, filesystem, OTLP from the Collector.
+  loki:
+    profiles: ["obs"]
+    image: grafana/loki:3.2.1
+    container_name: glitch-loki
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes:
+      - ./observability/loki.yaml:/etc/loki/config.yaml:ro
+      - loki_data:/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+    mem_limit: 256m
+    networks:
+      - glitch
+
+  # Infrastructure metrics (GL-ADR-061): PostgreSQL and both Redis.
+  postgres-exporter:
+    profiles: ["obs"]
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: glitch-postgres-exporter
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_URI: "postgres:5432/${POSTGRES_DB:-glitch}?sslmode=disable"
+      DATA_SOURCE_USER: ${POSTGRES_USER:-glitch}
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD:-glitch_local_dev}
+    mem_limit: 64m
+    networks:
+      - glitch
+
+  redis-exporter:
+    profiles: ["obs"]
+    image: oliver006/redis_exporter:v1.66.0
+    container_name: glitch-redis-exporter
+    restart: unless-stopped
+    # Multi-target: Prometheus passes ?target=redis://… per Redis (prometheus.yml).
+    command: ["--redis.addr="]
+    mem_limit: 48m
     networks:
       - glitch
 

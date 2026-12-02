@@ -1,0 +1,128 @@
+# OpenTelemetry Collector (GL-ADR-061): the one telemetry gateway between the
+# services and the backends. Services keep exporting OTLP to
+# 127.0.0.1:4318; the Collector buffers on disk, limits its own memory, and
+# never back-pressures a service (the SDK's batch queue drops when full, so a
+# Collector outage cannot slow a business request).
+#
+#   traces: OTLP  → memory_limiter → batch → Jaeger (OTLP gRPC), persistent queue
+#   logs:   files → JSON parse → trace/span ids → memory_limiter → batch → Loki (OTLP), persistent queue
+#
+# Logs are the services' stderr JSON (tools/run-logs/*.err.log, written by
+# pnpm services:run), tailed from the end: redaction already happened in the
+# process (obs.redactHandler), the Collector drops any line still carrying a
+# secret-looking value as a second net.
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  file_storage/queue:
+    directory: /var/lib/otelcol/queue
+    timeout: 2s
+    compaction:
+      on_start: true
+      directory: /var/lib/otelcol/queue
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+  filelog/services:
+    include: [/logs/*.err.log]
+    start_at: end
+    include_file_name: true
+    max_log_size: 64KiB
+    operators:
+      - type: json_parser
+        id: parse
+        on_error: send_quiet
+        timestamp:
+          parse_from: attributes.time
+          layout_type: gotime
+          layout: "2006-01-02T15:04:05.999999999Z07:00"
+        severity:
+          parse_from: attributes.level
+      - type: trace_parser
+        trace_id:
+          parse_from: attributes.trace_id
+        span_id:
+          parse_from: attributes.span_id
+      - type: move
+        if: attributes.service != nil
+        from: attributes.service
+        to: resource["service.name"]
+      - type: move
+        if: attributes.unit != nil
+        from: attributes.unit
+        to: resource["service.instance.unit"]
+      - type: move
+        if: attributes.msg != nil
+        from: attributes.msg
+        to: body
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 150
+    spike_limit_mib: 40
+  batch:
+    send_batch_size: 512
+    timeout: 2s
+  # Second redaction net: a log record still matching a credential pattern is
+  # dropped whole rather than shipped.
+  filter/secrets:
+    error_mode: ignore
+    logs:
+      log_record:
+        - IsMatch(body, "eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}")
+        - IsMatch(body, "hooks\\.slack\\.com/services/")
+        - IsMatch(body, "(?i)bearer\\s+[A-Za-z0-9._~+/=-]{16,}")
+  resource:
+    attributes:
+      - key: deployment.environment
+        value: local
+        action: upsert
+
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+    sending_queue:
+      enabled: true
+      storage: file_storage/queue
+      queue_size: 5000
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 10m
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+    sending_queue:
+      enabled: true
+      storage: file_storage/queue
+      queue_size: 5000
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 10m
+
+service:
+  extensions: [health_check, file_storage/queue]
+  telemetry:
+    metrics:
+      level: normal
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, batch]
+      exporters: [otlp/jaeger]
+    logs:
+      receivers: [filelog/services, otlp]
+      processors: [memory_limiter, filter/secrets, resource, batch]
+      exporters: [otlphttp/loki]

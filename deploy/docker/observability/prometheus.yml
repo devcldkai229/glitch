@@ -81,3 +81,46 @@ scrape_configs:
         labels: { unit: api }
       - targets: ["host.docker.internal:9296"]
         labels: { unit: outbox-relay }
+
+  # --- Platform and self-monitoring (GL-ADR-061) -------------------------
+  # A monitoring component that is down fires MonitoringPipelineFailure.
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
+  - job_name: otel-collector
+    static_configs:
+      - targets: ["otel-collector:8888"]
+  - job_name: loki
+    static_configs:
+      - targets: ["loki:3100"]
+  - job_name: jaeger
+    static_configs:
+      - targets: ["jaeger:14269"]
+  - job_name: grafana
+    static_configs:
+      - targets: ["grafana:3000"]
+  # Infrastructure.
+  - job_name: traefik
+    static_configs:
+      - targets: ["traefik:8080"]
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+  - job_name: redis
+    metrics_path: /scrape
+    static_configs:
+      - targets: ["redis://redis:6379", "redis://redis-live:6379"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        regex: redis://([^:]+):.*
+        target_label: instance
+      - target_label: __address__
+        replacement: redis-exporter:9121
+  - job_name: livekit
+    static_configs:
+      - targets: ["livekit:6789"]

@@ -4,6 +4,9 @@
 # Keys come from the LIVEKIT_KEYS env var (set by Compose from deploy/docker/.env,
 # written by `pnpm services:env`); never put a secret in this file.
 port: 7880
+# Prometheus metrics (GL-ADR-061): rooms, participants, packet loss, NACKs,
+# node load; scraped on the compose network only (not published).
+prometheus_port: 6789
 redis:
   address: redis-live:6379
   db: 1
