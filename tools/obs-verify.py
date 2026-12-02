@@ -241,6 +241,17 @@ def live_checks():
     report("live: rule files loaded", files == local, f"{len(groups)} groups" if files == local else f"loaded {sorted(files)} want {sorted(local)}")
     report("live: rule evaluation healthy", not errs, "; ".join(errs[:5]))
 
+    # A rule can fail on some cycles only (data-dependent collisions), which a
+    # health snapshot misses: the failure counter must not move over two cycles.
+    def failures():
+        q = urllib.parse.urlencode({"query": "sum by (rule_group) (prometheus_rule_evaluation_failures_total)"})
+        return {r["metric"].get("rule_group", ""): float(r["value"][1]) for r in get_json(PROM + "/api/v1/query?" + q)["data"]["result"]}
+    f0 = failures()
+    time.sleep(35)
+    f1 = failures()
+    grew = sorted(os.path.basename(g) for g, v in f1.items() if v > f0.get(g, 0))
+    report("live: no rule evaluation failures over two cycles", not grew, ", ".join(grew))
+
     targets = get_json(PROM + "/api/v1/targets?state=active")["data"]["activeTargets"]
     infra = {"prometheus", "alertmanager", "otel-collector", "loki", "jaeger", "grafana", "traefik", "postgres", "redis", "livekit"}
     down = sorted({t["labels"]["job"] for t in targets if t["labels"]["job"] in infra and t["health"] != "up"})

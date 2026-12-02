@@ -264,3 +264,25 @@ tests:
               logs: '{service_name="media"} |= "quality"'
               traces: http://localhost:16686/search?service=media
               runbook: docs/observability/runbooks.md#media-client-quality
+
+  # Regression: one receiver refusing both spans and logs must not break the
+  # rule (a __name__ regex used to collide on the same labelset).
+  - name: collector refusing telemetry
+    interval: 1m
+    input_series:
+      - series: 'otelcol_receiver_refused_spans{receiver="otlp", transport="http", job="otel-collector"}'
+        values: '0+10x10'
+      - series: 'otelcol_receiver_refused_log_records{receiver="otlp", transport="http", job="otel-collector"}'
+        values: '0+10x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: CollectorDroppingTelemetry
+        exp_alerts:
+          - exp_labels: { alertname: CollectorDroppingTelemetry, receiver: otlp, priority: P2, severity: warning, channel: infrastructure, owner: team-platform, service: otel-collector, component: observability }
+            exp_annotations:
+              summary: The Collector is failing to export, or is refusing telemetry (memory limiter).
+              impact: Traces and logs for this period are incomplete.
+              dashboard: http://localhost:3001/d/glitch-observability
+              logs: docker logs glitch-otel-collector --since 15m
+              traces: n/a
+              runbook: docs/observability/runbooks.md#collector-backpressure

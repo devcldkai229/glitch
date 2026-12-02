@@ -75,11 +75,15 @@ groups:
           traces: n/a
           runbook: docs/observability/runbooks.md#collector-backpressure
       - alert: CollectorDroppingTelemetry
-        # Matched by name pattern because these counters appear only after the
-        # first failure (and get _total in newer Collector releases).
+        # One explicit name per signal: rate() over a __name__ regex drops the
+        # name, and the spans and log_records series of one receiver then
+        # collide ("same labelset"). Names as exposed by Collector 0.111 (no
+        # _total); a counter that never failed is simply absent.
         expr: |
-          sum by (exporter) (rate({__name__=~"otelcol_exporter_send_failed_(spans|log_records|metric_points)(_total)?"}[5m])) > 0
-          or sum by (receiver) (rate({__name__=~"otelcol_receiver_refused_(spans|log_records|metric_points)(_total)?"}[5m])) > 0
+          (sum by (exporter) (rate(otelcol_exporter_send_failed_spans[5m])) > 0)
+          or (sum by (exporter) (rate(otelcol_exporter_send_failed_log_records[5m])) > 0)
+          or (sum by (receiver) (rate(otelcol_receiver_refused_spans[5m])) > 0)
+          or (sum by (receiver) (rate(otelcol_receiver_refused_log_records[5m])) > 0)
         for: 5m
         labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, service: otel-collector, component: observability }
         annotations:

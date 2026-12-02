@@ -52,6 +52,7 @@
 | Jaeger tắt | Queue bền vững giữ dữ liệu rồi xả khi Jaeger bật lại |
 | Alertmanager tắt | Watchdog ngoài post P0 lên Slack, rồi RESOLVED |
 | Overhead | p50 +6 µs, p95 +14 µs, p99 +98 µs mỗi request ([pipeline.md](pipeline.md) §5) |
+| Rule lỗi theo đợt | `CollectorDroppingTelemetry` dùng regex `__name__` + `rate()` gây trùng labelset khi receiver từ chối cả span lẫn log: đã sửa bằng tên metric tường minh, có test promtool tái hiện; `obs-verify --live` giờ kiểm bộ đếm lỗi qua hai chu kỳ (18/18 PASS) |
 | Tail sampling | Với 0 %: trace lỗi và `POST /v1/topups` được giữ, trace thường bị bỏ |
 | Log BFF qua OTLP | Bản ghi do `otlpBody` tạo vào Loki với `service_name=web-bff` và `trace_id` |
 | Outbox trace (R-12) | Integration test Community và Messaging: traceparent được ghi trong request có span, NULL khi không có |
