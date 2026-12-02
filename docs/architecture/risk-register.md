@@ -21,7 +21,6 @@
 | R-12 | Outbox của Identity, Community, Messaging, Notification, Subscription, Publishing chưa lưu `trace_parent` | 2 | 1 | 2 | Consumer vẫn mở span mới | Migration thêm cột, dùng `events.TraceParent` | OPEN |
 | R-13 | Projection Elasticsearch có thể trễ so với nguồn | 2 | 1 | 2 | Kiểm quyền lần cuối khi trả kết quả (hai lớp); backfill | Đo độ trễ indexer | MITIGATED |
 | R-14 | Phụ thuộc Cognito thật: mất mạng thì không đăng nhập được | 1 | 3 | 3 | JWKS cache; fail closed 503 | Không có (chủ trương GL-ADR-019) | ACCEPTED |
-| R-15 | `pnpm services:stop` đôi khi không dừng hết tiến trình cũ, nên hai bản chạy song song | 2 | 2 | 4 | Dọn orphan theo đường dẫn binary; luật cổng trong arch-check | Kiểm cổng sau khi stop trong `run-all.ps1` | MITIGATED |
 | R-16 | Dữ liệu test E2E tồn tại trong DB dùng chung (ledger append-only không xoá được) | 3 | 1 | 3 | Mỗi kịch bản archive hoặc retire dữ liệu của nó và khôi phục loadout | DB riêng cho E2E (testcontainers) khi chạy CI | MITIGATED |
 
 ## 2. Đã đóng (có test hoặc luật giữ lại)
@@ -36,4 +35,5 @@
 | R-25 | Vi phạm ranh giới (import chéo, SQL sang schema khác) | `arch-check.mjs` trong CI | 2026-12-02 |
 | R-26 | Outbox ghi `next_attempt_at` theo đồng hồ app, relay bỏ sót sự kiện | Dùng `now()` của DB | 2026-12-02 |
 | R-28 | Community chậm hoặc chết làm mọi request của Messaging và Realtime treo tới timeout | Breaker `obs.NewBreaker` cho client authz, vẫn fail closed; unit test breaker mở thì không gọi RPC | 2026-12-02 |
+| R-29 | `services:stop` để sót tiến trình cũ (cổng gRPC, metrics, live lane), nên lần chạy sau bind thiếu listener | `stop-all.ps1` quét thêm 24 cổng phụ, chỉ dừng nhị phân của repo, rồi kiểm lại: còn sót thì exit 1 và `run-all` không khởi động | 2026-12-02 |
 | R-27 | Sự kiện lỗi được retry mãi | Dead letter sau 10 lần (Commerce) và 12 lần (Payment), có API phát lại | 2026-12-01 |
