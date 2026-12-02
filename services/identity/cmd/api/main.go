@@ -71,7 +71,7 @@ func main() {
 		defer cancel()
 		_ = flushObs(c)
 	}()
-	obs.ServeMetrics(obsCtx, "127.0.0.1:9081")
+	obs.ServeMetrics(obsCtx, "127.0.0.1:9181") // 9081 is the gRPC port
 	cfg, err := config.Load(config.DefaultPort)
 	if err != nil {
 		log.Fatalf("config: %v", err)

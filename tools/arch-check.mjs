@@ -13,7 +13,10 @@
  *      (FROM / JOIN / INTO / UPDATE / TABLE / REFERENCES <schema>.);
  *   5. wiring: every Go service is in tools/ci-affected.mjs and in the
  *      tools/services.ps1 catalogue (DRIFT-05);
- *   6. the shared module libs/go/platform imports no service.
+ *   6. the shared module libs/go/platform imports no service;
+ *   7. local ports: every loopback port a Go binary binds by default
+ *      (metrics, gRPC, HTTP) is bound by one binary only (a metrics server
+ *      once took Identity's and Community's gRPC ports).
  *
  *   node tools/arch-check.mjs                  # check
  *   node tools/arch-check.mjs --write-baseline # record today's DRIFT-11 imports
@@ -90,6 +93,30 @@ for (const svc of services) {
 
 for (const f of walk(join(root, "libs", "go"), [".go"])) {
   for (const imp of imports(readFileSync(f, "utf8"))) if (imp.startsWith(`${MOD}services/`)) errors.push(`[platform] ${rel(f)} imports ${imp}`);
+}
+
+// Default loopback ports bound by each binary (cmd/<unit>): obs.ServeMetrics
+// literals and GRPC_PORT / *_PORT env defaults. Two binaries on one port means
+// one of them silently fails to serve.
+const owners = new Map();
+for (const svc of services) {
+  for (const f of walk(join(root, "services", svc, "cmd"), [".go"])) {
+    if (f.endsWith("_test.go")) continue;
+    const unit = `${svc}/${rel(f).split("/")[3]}`;
+    const src = readFileSync(f, "utf8");
+    const ports = [
+      ...[...src.matchAll(/ServeMetrics\([^,]+,\s*"127\.0\.0\.1:(\d+)"\)/g)].map((m) => m[1]),
+      ...[...src.matchAll(/"GRPC_PORT",\s*"(\d+)"/g)].map((m) => m[1]),
+    ];
+    for (const [i, port] of ports.entries()) {
+      const list = owners.get(port) ?? [];
+      list.push(`${unit}#${i}`);
+      owners.set(port, list);
+    }
+  }
+}
+for (const [port, list] of owners) {
+  if (list.length > 1) errors.push(`[ports] 127.0.0.1:${port} is bound twice: ${list.map((u) => u.split("#")[0]).sort().join(", ")}`);
 }
 
 const affected = readFileSync(join(root, "tools", "ci-affected.mjs"), "utf8");
