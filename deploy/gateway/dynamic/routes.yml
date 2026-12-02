@@ -261,6 +261,22 @@ http:
       service: commerce
       middlewares: [commerce-protected]
       priority: 10
+    # Payment Service (GL-ADR-053, 058): internal only, except the PayOS
+    # server-to-server webhook — POST on exactly one path, no ForwardAuth
+    # (the service verifies the HMAC signature), rate limited per IP.
+    # Everything else under /payment is refused at the edge.
+    payment-payos-webhook:
+      rule: Host(`api.localhost`) && Method(`POST`) && Path(`/payment/v1/webhooks/payos`)
+      entryPoints: [web]
+      service: payment
+      middlewares: [payment-webhook]
+      priority: 300
+    payment-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/payment`)
+      entryPoints: [web]
+      service: payment
+      middlewares: [glitch-deny-edge]
+      priority: 200
     # Live playback (GL-ADR-040): LL-HLS through the local HLS edge cache
     # (deploy/hls-edge) to the origin. Edge and origin both ask Broadcast
     # Control to authorize reads (playback grant), so the
@@ -369,6 +385,10 @@ http:
       loadBalancer:
         servers:
           - url: http://host.docker.internal:8094
+    payment:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8096
     livekit:
       loadBalancer:
         servers:

@@ -1,5 +1,6 @@
-// Command outbox-relay delivers payment events to their owner services and
-// expires PayOS intents past their link lifetime (GL-ADR-053).
+// Command outbox-relay is the Payment worker (GL-ADR-053, 058): it delivers
+// payment events to their owners, applies stored PayOS webhooks, runs
+// refunds, reconciles intents with PayOS and refreshes the alert gauges.
 package main
 
 import (
@@ -12,11 +13,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
-	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/payos"
-	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/postgres"
-	app "github.com/devcldkai229/glitch/services/payment/internal/application/intents"
 	"github.com/devcldkai229/glitch/services/payment/internal/config"
+	"github.com/devcldkai229/glitch/services/payment/internal/metrics"
 	"github.com/devcldkai229/glitch/services/payment/internal/relay"
+	"github.com/devcldkai229/glitch/services/payment/internal/wiring"
 )
 
 func main() {
@@ -46,20 +46,33 @@ func main() {
 	defer pool.Close()
 
 	r := &relay.Relay{Pool: pool, HTTP: obs.Client(5 * time.Second), Owners: map[string]relay.Owner{
-		"commerce": {URL: cfg.CommerceCallbackURL, Key: cfg.CommerceInternalKey},
+		"commerce":     {URL: cfg.CommerceCallbackURL, Key: cfg.CommerceInternalKey},
+		"subscription": {URL: cfg.SubscriptionCallbackURL, Key: cfg.SubscriptionInternalKey},
 	}}
-	svc := &app.Service{Store: &postgres.Store{Pool: pool}}
-	if cfg.PayOSOn() {
-		if pc, err := payos.New(payos.Config{BaseURL: cfg.PayOSBaseURL, ClientID: cfg.PayOSClientID, APIKey: cfg.PayOSAPIKey,
-			ChecksumKey: cfg.PayOSChecksumKey, HTTP: obs.Client(10 * time.Second)}); err == nil {
-			svc.Links = pc
-		}
-	}
+	svc, store, _ := wiring.Build(cfg, pool)
 	deliver := time.NewTicker(250 * time.Millisecond)
 	defer deliver.Stop()
-	expire := time.NewTicker(30 * time.Second)
-	defer expire.Stop()
-	log.Printf("payment outbox-relay started")
+	webhooks := time.NewTicker(time.Second)
+	defer webhooks.Stop()
+	refunds := time.NewTicker(5 * time.Second)
+	defer refunds.Stop()
+	reconcile := time.NewTicker(10 * time.Second)
+	defer reconcile.Stop()
+	gauges := time.NewTicker(30 * time.Second)
+	defer gauges.Stop()
+	readGauges := func() {
+		g, err := store.ReadGauges(ctx, time.Now().UTC())
+		if err != nil {
+			log.Printf("payment gauges: %v", err)
+			return
+		}
+		metrics.ReconcileUnresolved.Set(float64(g.Unresolved))
+		metrics.LateUnrefunded.Set(float64(g.LateUnrefunded))
+		metrics.RefundsFailed.Set(float64(g.RefundsFailed))
+		metrics.DeadLetters.Set(float64(g.DeadLetters))
+	}
+	readGauges()
+	log.Printf("payment outbox-relay started (delivery, webhook inbox, refunds, reconciliation)")
 	for {
 		select {
 		case <-ctx.Done():
@@ -74,12 +87,22 @@ func main() {
 					break
 				}
 			}
-		case <-expire.C:
-			if n, err := svc.ExpireDue(ctx, 100); err != nil {
-				log.Printf("payment expiry: %v", err)
-			} else if n > 0 {
-				log.Printf("payment expiry: %d intents expired", n)
+		case <-webhooks.C:
+			if _, err := svc.ProcessWebhooks(ctx, 50); err != nil {
+				log.Printf("payment webhooks: %v", err)
 			}
+		case <-refunds.C:
+			if _, err := svc.ProcessRefunds(ctx, 20); err != nil {
+				log.Printf("payment refunds: %v", err)
+			}
+		case <-reconcile.C:
+			if n, err := svc.Reconcile(ctx, 50); err != nil {
+				log.Printf("payment reconcile: %v", err)
+			} else if n > 0 {
+				log.Printf("payment reconcile: %d intents checked with the provider", n)
+			}
+		case <-gauges.C:
+			readGauges()
 		}
 	}
 }

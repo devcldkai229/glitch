@@ -1,5 +1,6 @@
 // Command api is the Payment Service HTTP API (GL-ADR-053): internal routes
-// for owner services to create, read, cancel and refund payment intents.
+// for owner services to create, read, cancel and refund payment intents,
+// and the public PayOS webhook (GL-ADR-058).
 package main
 
 import (
@@ -16,10 +17,8 @@ import (
 
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	httpapi "github.com/devcldkai229/glitch/services/payment/internal/adapters/inbound/http"
-	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/payos"
-	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/postgres"
-	app "github.com/devcldkai229/glitch/services/payment/internal/application/intents"
 	"github.com/devcldkai229/glitch/services/payment/internal/config"
+	"github.com/devcldkai229/glitch/services/payment/internal/wiring"
 )
 
 func main() {
@@ -48,20 +47,15 @@ func main() {
 	}
 	defer pool.Close()
 
-	svc := &app.Service{Store: &postgres.Store{Pool: pool}}
-	if cfg.PayOSOn() {
-		pc, err := payos.New(payos.Config{BaseURL: cfg.PayOSBaseURL, ClientID: cfg.PayOSClientID, APIKey: cfg.PayOSAPIKey,
-			ChecksumKey: cfg.PayOSChecksumKey, HTTP: obs.Client(10 * time.Second)})
-		if err != nil {
-			log.Fatal(err)
-		}
-		svc.Links = pc
-	} else {
-		log.Printf("payment: PayOS not configured; only simulated cards are accepted")
+	svc, store, pc := wiring.Build(cfg, pool)
+	webhookKey := ""
+	if pc != nil {
+		webhookKey = pc.ChecksumKey()
 	}
 	srv := &http.Server{
-		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port,
-		Handler:           obs.HTTP("payment", httpapi.NewMux(httpapi.Deps{Service: svc, DB: pool, InternalKey: cfg.InternalKey})),
+		Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port,
+		Handler: obs.HTTP("payment", httpapi.NewMux(httpapi.Deps{Service: svc, Store: store, DB: pool,
+			InternalKey: cfg.InternalKey, WebhookKey: webhookKey})),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {

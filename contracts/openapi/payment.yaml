@@ -1,0 +1,69 @@
+openapi: 3.1.0
+info:
+  title: GLITCH Payment Service — public surface
+  version: 1.0.0
+  description: |
+    The Payment Service (GL-ADR-053, 058) is internal: owner services
+    (Commerce, Subscription) and operators call `/internal/v1/*` with
+    `X-Glitch-Internal-Key` (create / read / find / cancel intents, request
+    refunds with `Idempotency-Key`, retry a FAILED refund, list and replay
+    dead letters). Those routes are not a public contract.
+
+    The one public route is the PayOS webhook, routed by Traefik alone
+    (`/payment/v1/webhooks/payos`, no ForwardAuth). It is authenticated by
+    its HMAC-SHA256 signature over `data` (the merchant checksum key),
+    stored once in the webhook inbox and answered at once; the worker
+    applies it later. Failed verifications are counted
+    (`payment_webhook_signature_failures_total`) and page through
+    Alertmanager (PaymentWebhookSignatureFailures).
+servers:
+  - url: http://127.0.0.1:8096
+    description: local host run
+paths:
+  /v1/webhooks/payos:
+    post:
+      summary: PayOS payment notification (signed).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PayOSWebhook" }
+      responses:
+        "200":
+          description: Verified and stored (a repeat of a stored notification also answers 200).
+          content: { application/json: { schema: { type: object, properties: { success: { type: boolean } } } } }
+        "401":
+          description: The signature does not verify (or is missing / the body is malformed).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "413":
+          description: Body larger than 64 KiB.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: PayOS is not configured, or the notification could not be stored (PayOS delivers it again).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+components:
+  schemas:
+    PayOSWebhook:
+      type: object
+      required: [code, data, signature]
+      properties:
+        code: { type: string, description: '"00" = success' }
+        desc: { type: string }
+        success: { type: boolean }
+        signature: { type: string, description: hex HMAC-SHA256 of the sorted key=value pairs of data }
+        data:
+          type: object
+          required: [orderCode, amount, code]
+          properties:
+            orderCode: { type: integer, description: the intent's PayOS order code }
+            amount: { type: integer, description: VND; must equal the intent amount or the notification is not applied }
+            code: { type: string }
+            reference: { type: string, description: bank reference (deduplication id) }
+            paymentLinkId: { type: string }
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string }
+        message: { type: string }

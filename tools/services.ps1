@@ -9,13 +9,14 @@ $script:GlitchServices = @(
   @{ Name = "messaging";    Port = 8083; RelPath = "services/messaging"; Workers = @("outbox-relay", "asset-scanner", "retention-worker") }
   @{ Name = "realtime";     Port = 8084; RelPath = "services/realtime"; Workers = @("live") }
   @{ Name = "notification"; Port = 8085; RelPath = "services/notification"; Workers = @("outbox-relay", "worker") }
-  @{ Name = "subscription"; Port = 8086; RelPath = "services/subscription"; Workers = @("outbox-relay", "worker", "payos-mock") }
+  @{ Name = "subscription"; Port = 8086; RelPath = "services/subscription"; Workers = @("outbox-relay", "worker") }
   @{ Name = "media";        Port = 8087; RelPath = "services/media" }
   @{ Name = "cosmetics";    Port = 8091; RelPath = "services/cosmetics" }
   @{ Name = "publishing";   Port = 8092; RelPath = "services/publishing"; Workers = @("transcoder", "outbox-relay") }
   @{ Name = "broadcast";    Port = 8093; RelPath = "services/broadcast"; Workers = @("outbox-relay") }
   @{ Name = "commerce";     Port = 8094; RelPath = "services/commerce"; Workers = @("outbox-relay") }
-  @{ Name = "payment";      Port = 8096; RelPath = "services/payment"; Workers = @("outbox-relay") }
+  # payos-mock (GL-ADR-058): the local PayOS stand-in on 127.0.0.1:8099, webhooks to Payment.
+  @{ Name = "payment";      Port = 8096; RelPath = "services/payment"; Workers = @("outbox-relay", "payos-mock") }
   # Python (uv workspace, GL-ADR-029): entry points from services/search/pyproject.toml
   # (search-api, search-indexer, search-chunker). Skipped when uv is missing.
   @{ Name = "search";       Port = 8090; RelPath = "services/search"; Lang = "py"; Workers = @("indexer", "chunker") }

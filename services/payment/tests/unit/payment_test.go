@@ -41,6 +41,11 @@ func TestStateMachine(t *testing.T) {
 		{payment.StateSucceeded, payment.StateFailed, false},
 		{payment.StateFailed, payment.StateSucceeded, false},
 		{payment.StateRefunded, payment.StateSucceeded, false},
+		// Provider truth wins (GL-ADR-058): a payment confirmed after a local close.
+		{payment.StateCancelled, payment.StateSucceeded, true},
+		{payment.StateExpired, payment.StateSucceeded, true},
+		{payment.StateCancelled, payment.StateRefunded, false},
+		{payment.StateExpired, payment.StatePending, false},
 	} {
 		if payment.CanMove(c.from, c.to) != c.ok {
 			t.Fatalf("%s → %s", c.from, c.to)
@@ -48,5 +53,11 @@ func TestStateMachine(t *testing.T) {
 	}
 	if !payment.Final(payment.StateRefunded) || payment.Final(payment.StatePending) || payment.EventType(payment.StateSucceeded) != "payment.succeeded" {
 		t.Fatal("final states and event names")
+	}
+	if !payment.LateSuccess(payment.StateExpired, payment.StateSucceeded) || payment.LateSuccess(payment.StatePending, payment.StateSucceeded) {
+		t.Fatal("late success is a move out of a local close")
+	}
+	if payment.DeclineCode("0002") != "CARD_DECLINED" || payment.DeclineCode("9995") != "INSUFFICIENT_FUNDS" || payment.DeclineCode("4242") != "" {
+		t.Fatal("test-card table")
 	}
 }

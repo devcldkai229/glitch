@@ -45,10 +45,79 @@ var (
 	ErrTransition = errors.New("payment: transition not allowed")
 )
 
-// next lists the allowed moves; every other move is refused.
+// next lists the allowed moves; every other move is refused (GL-ADR-058).
+// A CANCELLED or EXPIRED intent moves to SUCCEEDED only when the provider
+// confirms the money arrived after all ("provider truth wins"): the owner's
+// order is closed by then, so the owner refunds it (late success).
 var next = map[string][]string{
 	StatePending:   {StateSucceeded, StateFailed, StateCancelled, StateExpired},
 	StateSucceeded: {StateRefunded},
+	StateCancelled: {StateSucceeded},
+	StateExpired:   {StateSucceeded},
+}
+
+// LateSuccess reports a move that is a payment confirmed after the intent
+// was closed locally.
+func LateSuccess(from, to string) bool {
+	return to == StateSucceeded && (from == StateCancelled || from == StateExpired)
+}
+
+// Sources of a state change (payment.intent_transitions.source).
+const (
+	SourceAPI       = "api"       // the create request itself (card charged at once)
+	SourceOwner     = "owner"     // the owner asked (cancel, refresh)
+	SourceWebhook   = "webhook"   // a verified provider notification
+	SourceReconcile = "reconcile" // the reconciler asked the provider
+	SourceOperator  = "operator"  // an operator through the internal API
+	SourceRefund    = "refund"    // the refund worker
+)
+
+// Purposes of a payment (notifications, reports).
+var Purposes = map[string]bool{"TOPUP": true, "SUBSCRIPTION": true, "OTHER": true}
+
+// PayOS link states of an intent.
+const (
+	LinkNone    = "NONE"
+	LinkCreated = "CREATED"
+	LinkUnknown = "UNKNOWN" // the create call timed out: the reconciler resolves it
+)
+
+// Refunds (payment.refunds).
+const (
+	RefundPending   = "PENDING"
+	RefundSucceeded = "SUCCEEDED"
+	RefundFailed    = "FAILED"
+	// RefundMaxAttempts before a refund is FAILED (operator, alert).
+	RefundMaxAttempts = 12
+)
+
+// RefundReasons are the accepted reasons of a refund.
+var RefundReasons = map[string]bool{"SAGA_COMPENSATION": true, "LATE_PAYMENT": true, "DUPLICATE_PAYMENT": true, "OPERATOR": true}
+
+// Reconciliation (GL-ADR-058).
+const (
+	// UnreachableGrace: past expires_at by this much with the provider still
+	// not answering, the intent expires locally (PSP_UNREACHABLE) and the
+	// reconciler keeps asking; a payment found later is a late success.
+	UnreachableGrace = 30 * time.Minute
+	// UnknownLinkAfter: an intent whose link creation timed out is resolved
+	// this long after it was created.
+	UnknownLinkAfter = 30 * time.Second
+	// ConfirmFor: how long a locally closed intent is re-asked.
+	ConfirmFor = 7 * 24 * time.Hour
+)
+
+// ReconcileBackoff is the delay after the n-th failed provider call
+// (30 s, 1 min, 2 min â€¦ capped at 10 min).
+func ReconcileBackoff(n int) time.Duration {
+	d := 30 * time.Second << min(max(n-1, 0), 5)
+	return min(d, 10*time.Minute)
+}
+
+// RefundBackoff is the delay before refund attempt n+1 (5 s â€¦ 5 min).
+func RefundBackoff(n int) time.Duration {
+	d := 5 * time.Second << min(max(n-1, 0), 6)
+	return min(d, 5*time.Minute)
 }
 
 // CanMove reports whether an intent may go from one state to another.
@@ -61,11 +130,16 @@ func CanMove(from, to string) bool {
 	return false
 }
 
-// Final reports a state no event moves out of (REFUNDED, FAILED, …).
+// Final reports a state no event moves out of (REFUNDED, FAILED). CANCELLED
+// and EXPIRED are not final: the provider may still confirm a payment.
 func Final(s string) bool { return len(next[s]) == 0 }
 
 // Events are the types this service writes (contracts/asyncapi/payment.yaml).
-var Events = []string{"payment.succeeded", "payment.failed", "payment.cancelled", "payment.expired", "payment.refunded"}
+var Events = []string{"payment.succeeded", "payment.failed", "payment.cancelled", "payment.expired", "payment.refunded",
+	EventRefundFailed}
+
+// EventRefundFailed: a refund gave up (the intent stays SUCCEEDED).
+const EventRefundFailed = "payment.refund_failed"
 
 // EventType is the outbox event of reaching a state.
 func EventType(state string) string { return "payment." + strings.ToLower(state) }
@@ -74,6 +148,19 @@ func EventType(state string) string { return "payment." + strings.ToLower(state)
 type Card struct {
 	Brand string
 	Last4 string
+}
+
+// DeclineCode is the simulated network's answer for a valid test card:
+// "" approves; …0002 is declined, …9995 has insufficient funds (the same
+// test-card table the saved-card vault uses).
+func DeclineCode(last4 string) string {
+	switch last4 {
+	case "0002":
+		return "CARD_DECLINED"
+	case "9995":
+		return "INSUFFICIENT_FUNDS"
+	}
+	return ""
 }
 
 // CardInput is the card form as typed (it never leaves this service).

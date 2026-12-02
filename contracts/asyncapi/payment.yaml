@@ -10,6 +10,12 @@ info:
     At least once: owners are idempotent on `id` and on the intent state
     (Commerce feeds them to the top-up saga, GL-ADR-054). After 12 failed
     deliveries an event is a dead letter until replayed.
+
+    GL-ADR-058: a CANCELLED or EXPIRED intent may later be SUCCEEDED when
+    the provider confirms the payment after all (`late: true`); the owner's
+    order is closed by then, so the owner refunds it. Refunds carry a
+    `refund` object; `payment.refund_failed` means a refund gave up after
+    12 attempts (the intent stays SUCCEEDED; an operator retries it).
 defaultContentType: application/cloudevents+json
 servers:
   commerce:
@@ -25,6 +31,7 @@ channels:
       cancelled: { $ref: "#/components/messages/cancelled" }
       expired: { $ref: "#/components/messages/expired" }
       refunded: { $ref: "#/components/messages/refunded" }
+      refundFailed: { $ref: "#/components/messages/refundFailed" }
 operations:
   notifyOwner:
     action: send
@@ -32,10 +39,11 @@ operations:
 components:
   messages:
     succeeded: { name: payment.succeeded, x-event-type: payment.succeeded, summary: The payer paid (card charged or PayOS says PAID)., payload: { $ref: "#/components/schemas/CloudEvent" } }
-    failed: { name: payment.failed, x-event-type: payment.failed, summary: "The charge was refused (failure_code CARD_INVALID / CARD_EXPIRED).", payload: { $ref: "#/components/schemas/CloudEvent" } }
+    failed: { name: payment.failed, x-event-type: payment.failed, summary: "The charge was refused or could not start (failure_code CARD_INVALID / CARD_EXPIRED / CARD_DECLINED / INSUFFICIENT_FUNDS / PROVIDER_UNAVAILABLE / LINK_NOT_CREATED).", payload: { $ref: "#/components/schemas/CloudEvent" } }
     cancelled: { name: payment.cancelled, x-event-type: payment.cancelled, summary: The payer or the owner cancelled a pending payment., payload: { $ref: "#/components/schemas/CloudEvent" } }
     expired: { name: payment.expired, x-event-type: payment.expired, summary: The checkout link expired unpaid., payload: { $ref: "#/components/schemas/CloudEvent" } }
-    refunded: { name: payment.refunded, x-event-type: payment.refunded, summary: A succeeded payment was returned (saga compensation)., payload: { $ref: "#/components/schemas/CloudEvent" } }
+    refunded: { name: payment.refunded, x-event-type: payment.refunded, summary: A succeeded payment was returned (saga compensation, late payment, operator)., payload: { $ref: "#/components/schemas/CloudEvent" } }
+    refundFailed: { name: payment.refund_failed, x-event-type: payment.refund_failed, summary: A refund gave up after 12 provider attempts (intent stays SUCCEEDED; operator)., payload: { $ref: "#/components/schemas/CloudEvent" } }
   schemas:
     CloudEvent:
       type: object
@@ -59,6 +67,16 @@ components:
             amount_minor: { type: integer }
             currency: { type: string, const: VND }
             method: { type: string, enum: [CARD, PAYOS] }
+            purpose: { type: string, enum: [TOPUP, SUBSCRIPTION, OTHER] }
+            late: { type: boolean, description: "SUCCEEDED after a local CANCELLED / EXPIRED: the owner refunds it" }
+            refund:
+              type: [object, "null"]
+              properties:
+                id: { type: string, format: uuid }
+                state: { type: string, enum: [PENDING, SUCCEEDED, FAILED] }
+                reason: { type: string, enum: [SAGA_COMPENSATION, LATE_PAYMENT, DUPLICATE_PAYMENT, OPERATOR] }
+                amount_minor: { type: integer }
+                failure_code: { type: string }
             state: { type: string, enum: [SUCCEEDED, FAILED, CANCELLED, EXPIRED, REFUNDED] }
             failure_code: { type: [string, "null"] }
             card_brand: { type: [string, "null"] }

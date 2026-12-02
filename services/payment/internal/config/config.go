@@ -20,8 +20,14 @@ type Config struct {
 	// PayOS (local mock in development): on when all four are set.
 	PayOSBaseURL, PayOSClientID, PayOSAPIKey, PayOSChecksumKey string
 	// Owner callbacks: where each owner takes its payment events.
-	CommerceCallbackURL string
-	CommerceInternalKey string
+	CommerceCallbackURL     string
+	CommerceInternalKey     string
+	SubscriptionCallbackURL string
+	SubscriptionInternalKey string
+	// Event bus (Notification): SNS topic of payment.* events; off when empty.
+	EventsTopicARN string
+	SNSEndpoint    string
+	AWSRegion      string
 }
 
 func env(k string) string { return strings.TrimSpace(os.Getenv(k)) }
@@ -33,6 +39,14 @@ func Load() (Config, error) {
 		PayOSBaseURL: env("PAYOS_BASE_URL"), PayOSClientID: env("PAYOS_CLIENT_ID"), PayOSAPIKey: env("PAYOS_API_KEY"),
 		PayOSChecksumKey:    env("PAYOS_CHECKSUM_KEY"),
 		CommerceCallbackURL: env("COMMERCE_CALLBACK_URL"), CommerceInternalKey: env("COMMERCE_INTERNAL_API_KEY"),
+		SubscriptionCallbackURL: env("SUBSCRIPTION_CALLBACK_URL"), SubscriptionInternalKey: env("SUBSCRIPTION_INTERNAL_API_KEY"),
+		EventsTopicARN: env("PAYMENT_EVENTS_TOPIC_ARN"), SNSEndpoint: env("AWS_ENDPOINT_URL"), AWSRegion: env("AWS_REGION"),
+	}
+	if c.SubscriptionCallbackURL == "" {
+		c.SubscriptionCallbackURL = "http://127.0.0.1:8086/internal/v1/payment-events"
+	}
+	if c.AWSRegion == "" {
+		c.AWSRegion = "ap-southeast-1"
 	}
 	if c.Port == "" {
 		c.Port = DefaultPort
@@ -45,6 +59,9 @@ func Load() (Config, error) {
 	}
 	return c, nil
 }
+
+// BusOn reports whether payment events also go to the event bus.
+func (c Config) BusOn() bool { return c.EventsTopicARN != "" }
 
 // PayOSOn reports whether PayOS is fully configured.
 func (c Config) PayOSOn() bool {

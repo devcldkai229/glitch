@@ -1,6 +1,7 @@
-// Package httpapi is the Payment Service HTTP adapter (GL-ADR-053). Every
-// business route is internal (owner services with this service's internal
-// key); nothing is routed from the edge.
+// Package httpapi is the Payment Service HTTP adapter (GL-ADR-053, 058).
+// Every business route is internal (owner services and operators with this
+// service's internal key). The one public route is the PayOS webhook, which
+// is authenticated by its signature and routed from the edge alone.
 package httpapi
 
 import (
@@ -8,22 +9,32 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/payos"
+	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/postgres"
 	app "github.com/devcldkai229/glitch/services/payment/internal/application/intents"
 	"github.com/devcldkai229/glitch/services/payment/internal/domain/payment"
+	"github.com/devcldkai229/glitch/services/payment/internal/metrics"
 	"github.com/devcldkai229/glitch/services/payment/internal/ports"
 )
 
 // Deps are the handler's dependencies.
 type Deps struct {
 	Service     *app.Service
+	Store       *postgres.Store
 	DB          *pgxpool.Pool
 	InternalKey string
+	// WebhookKey is the PayOS checksum key ("" when PayOS is off: the
+	// webhook answers 503).
+	WebhookKey string
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -66,10 +77,23 @@ func fail(w http.ResponseWriter, err error) {
 	}
 }
 
+func refundJSON(r *ports.Refund) any {
+	if r == nil {
+		return nil
+	}
+	out := map[string]any{"id": r.ID, "state": r.State, "reason": r.Reason, "amount_minor": r.AmountMinor,
+		"attempts": r.Attempts, "created_at": r.CreatedAt.UTC().Format(time.RFC3339Nano)}
+	if r.FailureCode != "" {
+		out["failure_code"] = r.FailureCode
+	}
+	return out
+}
+
 func intentJSON(i ports.Intent) map[string]any {
 	out := map[string]any{"id": i.ID, "owner": i.Owner, "owner_ref": i.OwnerRef, "payer_id": i.Payer, "amount_minor": i.AmountMinor,
-		"currency": i.Currency, "method": i.Method, "state": i.State, "checkout_url": nil, "card_brand": nil, "card_last4": nil,
-		"failure_code": nil, "created_at": i.CreatedAt.UTC().Format(time.RFC3339Nano), "version": i.Version}
+		"currency": i.Currency, "method": i.Method, "purpose": i.Purpose, "state": i.State, "checkout_url": nil, "card_brand": nil,
+		"card_last4": nil, "failure_code": nil, "link_state": i.LinkState, "late": i.LateSuccess, "refund": refundJSON(i.Refund),
+		"created_at": i.CreatedAt.UTC().Format(time.RFC3339Nano), "version": i.Version}
 	if i.CheckoutURL != "" {
 		out["checkout_url"] = i.CheckoutURL
 	}
@@ -88,7 +112,7 @@ func intentJSON(i ports.Intent) map[string]any {
 	return out
 }
 
-// NewMux registers health and the internal intent routes.
+// NewMux registers health, the internal routes and the PayOS webhook.
 func NewMux(d Deps) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
@@ -116,6 +140,7 @@ func NewMux(d Deps) *http.ServeMux {
 			AmountMinor int64     `json:"amount_minor"`
 			Method      string    `json:"method"`
 			Description string    `json:"description"`
+			Purpose     string    `json:"purpose"`
 			ReturnURL   string    `json:"return_url"`
 			Card        *struct {
 				Number, CVC, Name, Expiry string
@@ -126,7 +151,7 @@ func NewMux(d Deps) *http.ServeMux {
 			return
 		}
 		in := app.CreateInput{Owner: b.Owner, OwnerRef: b.OwnerRef, Payer: b.PayerID, AmountMinor: b.AmountMinor,
-			Method: b.Method, Description: b.Description, ReturnURL: b.ReturnURL}
+			Method: b.Method, Description: b.Description, Purpose: b.Purpose, ReturnURL: b.ReturnURL}
 		if b.Card != nil {
 			in.Card = payment.CardInput{Number: b.Card.Number, CVC: b.Card.CVC, Name: b.Card.Name, Expiry: b.Card.Expiry}
 		}
@@ -136,10 +161,27 @@ func NewMux(d Deps) *http.ServeMux {
 			return
 		}
 		status := http.StatusOK
-		if created {
+		switch {
+		case it.State == payment.StatePending && it.CheckoutURL == "":
+			status = http.StatusAccepted // the provider did not answer: reconciling
+		case created:
 			status = http.StatusCreated
 		}
 		writeJSON(w, status, intentJSON(it))
+	}))
+	// The intent of an owner's record (orphan sweeps after a lost response).
+	mux.Handle("GET /internal/v1/intents", requireKey(d.InternalKey, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("owner") == "" || q.Get("owner_ref") == "" {
+			writeError(w, http.StatusBadRequest, "invalid_input", "owner and owner_ref are required")
+			return
+		}
+		it, err := d.Service.ByOwnerRef(r.Context(), q.Get("owner"), q.Get("owner_ref"))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, intentJSON(it))
 	}))
 	mux.Handle("GET /internal/v1/intents/{id}", requireKey(d.InternalKey, func(w http.ResponseWriter, r *http.Request) {
 		v, ok := id(w, r)
@@ -165,17 +207,121 @@ func NewMux(d Deps) *http.ServeMux {
 		}
 		writeJSON(w, http.StatusOK, intentJSON(it))
 	}))
-	mux.Handle("POST /internal/v1/intents/{id}/refund", requireKey(d.InternalKey, func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("POST /internal/v1/intents/{id}/refunds", requireKey(d.InternalKey, func(w http.ResponseWriter, r *http.Request) {
 		v, ok := id(w, r)
 		if !ok {
 			return
 		}
-		it, err := d.Service.Refund(r.Context(), v)
+		var b struct {
+			Reason      string `json:"reason"`
+			RequestedBy string `json:"requested_by"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON")
+			return
+		}
+		it, err := d.Service.RequestRefund(r.Context(), app.RefundInput{Intent: v, Key: r.Header.Get("Idempotency-Key"),
+			Reason: b.Reason, RequestedBy: b.RequestedBy})
 		if err != nil {
 			fail(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, intentJSON(it))
 	}))
+	mux.Handle("POST /internal/v1/refunds/{id}/retry", requireKey(d.InternalKey, func(w http.ResponseWriter, r *http.Request) {
+		v, ok := id(w, r)
+		if !ok {
+			return
+		}
+		var b struct {
+			OperatorID string `json:"operator_id"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON")
+			return
+		}
+		rf, err := d.Service.RetryRefund(r.Context(), v, b.OperatorID)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, refundJSON(&rf))
+	}))
+	mux.Handle("GET /internal/v1/outbox/dead-letters", requireKey(d.InternalKey, func(w http.ResponseWriter, r *http.Request) {
+		list, err := d.Store.DeadLetters(r.Context(), 100)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": list})
+	}))
+	mux.Handle("POST /internal/v1/outbox/dead-letters/replay", requireKey(d.InternalKey, func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			EventIDs []uuid.UUID `json:"event_ids"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&b); err != nil || len(b.EventIDs) == 0 || len(b.EventIDs) > 500 {
+			writeError(w, http.StatusBadRequest, "invalid_input", "event_ids: 1..500 ids")
+			return
+		}
+		n, err := d.Store.ReplayDeadLetters(r.Context(), b.EventIDs)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]int64{"replayed": n})
+	}))
+	// PayOS webhook (public, behind Traefik): verify the signature, store
+	// the notification once, answer 200 at once; the worker applies it.
+	mux.HandleFunc("POST /v1/webhooks/payos", func(w http.ResponseWriter, r *http.Request) {
+		if d.WebhookKey == "" {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "PayOS is not configured")
+			return
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err != nil {
+			metrics.WebhookSignatureFailures.WithLabelValues("payos", "too_large").Inc()
+			writeError(w, http.StatusRequestEntityTooLarge, "invalid_input", "body too large")
+			return
+		}
+		wh, reason, err := payos.VerifyWebhook(d.WebhookKey, body)
+		if err != nil {
+			metrics.WebhookSignatureFailures.WithLabelValues("payos", reason).Inc()
+			metrics.Webhooks.WithLabelValues("payos", "rejected").Inc()
+			// Never the body: only why, and where it came from.
+			slog.Warn("payment: webhook signature rejected", "provider", "payos", "reason", reason,
+				"client", clientIP(r), "user_agent", clipUA(r.UserAgent()))
+			writeError(w, http.StatusUnauthorized, "invalid_signature", "signature does not verify")
+			return
+		}
+		dup, err := d.Service.AcceptWebhook(r.Context(), ports.ProviderEvent{Provider: "payos", EventID: wh.EventID,
+			OrderCode: wh.OrderCode, Paid: wh.Paid, AmountMinor: wh.Amount, Payload: wh.Data})
+		if err != nil {
+			// Not stored: a 5xx makes PayOS deliver it again.
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "try again")
+			return
+		}
+		outcome := "accepted"
+		if dup {
+			outcome = "duplicate"
+		}
+		metrics.Webhooks.WithLabelValues("payos", outcome).Inc()
+		writeJSON(w, http.StatusOK, map[string]any{"success": true})
+	})
 	return mux
+}
+
+// clientIP is the edge's view of the caller (Traefik sets X-Forwarded-For).
+func clientIP(r *http.Request) string {
+	if f := r.Header.Get("X-Forwarded-For"); f != "" {
+		ip, _, _ := strings.Cut(f, ",")
+		return strings.TrimSpace(ip)
+	}
+	return r.RemoteAddr
+}
+
+func clipUA(s string) string {
+	if len(s) > 80 {
+		return s[:80]
+	}
+	return s
 }

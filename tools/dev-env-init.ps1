@@ -345,6 +345,10 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["PAYOS_API_KEY"] = $keys.PAYOS_API_KEY; $v["PAYOS_CHECKSUM_KEY"] = $keys.PAYOS_CHECKSUM_KEY
       $v["COMMERCE_CALLBACK_URL"] = "http://127.0.0.1:8094/internal/v1/payment-events"
       $v["COMMERCE_INTERNAL_API_KEY"] = $keys.COMMERCE_INTERNAL_API_KEY
+      # Subscription is an owner too (GL-ADR-059); the mock's webhooks land on Payment (GL-ADR-058).
+      $v["SUBSCRIPTION_CALLBACK_URL"] = "http://127.0.0.1:8086/internal/v1/payment-events"
+      $v["SUBSCRIPTION_INTERNAL_API_KEY"] = $keys.SUBSCRIPTION_INTERNAL_API_KEY
+      $v["PAYOS_MOCK_WEBHOOK_URL"] = "http://127.0.0.1:8096/v1/webhooks/payos"
     }
     "realtime" {
       $v["WS_PUBLIC_URL"] = "ws://127.0.0.1:8084/ws"; $v["WS_ALLOWED_ORIGINS"] = "localhost:3000"

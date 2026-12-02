@@ -175,6 +175,18 @@ http:
       stripPrefix:
         prefixes:
           - /commerce
+    strip-payment:
+      stripPrefix:
+        prefixes:
+          - /payment
+    # PayOS webhook (GL-ADR-058): headers, per-IP limit, prefix strip; no
+    # ForwardAuth and no CORS (server-to-server).
+    payment-webhook:
+      chain:
+        middlewares:
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - strip-payment
     commerce-public:
       chain:
         middlewares:
