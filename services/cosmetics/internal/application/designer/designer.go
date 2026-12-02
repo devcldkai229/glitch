@@ -14,12 +14,13 @@ import (
 	"fmt"
 	"image/png"
 	"io"
-	"log"
 	"strings"
 
 	domain "github.com/devcldkai229/glitch/services/cosmetics/internal/domain/cosmetics"
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/ports"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Errors mapped by the HTTP adapter.
@@ -463,7 +464,7 @@ func (s *Service) ImportVideo(ctx context.Context, issuer, subject string, in An
 		return ports.Animation{}, false, fmt.Errorf("%w: %s", ErrInvalidInput, reason(err))
 	}
 	if err != nil {
-		log.Printf("designer: video transcode: %v", err)
+		obs.Logf(ctx, "designer: video transcode: %v", err)
 		return ports.Animation{}, false, ErrUnavailable
 	}
 	base := "cosmetics/animations/" + hex.EncodeToString(sum[:])

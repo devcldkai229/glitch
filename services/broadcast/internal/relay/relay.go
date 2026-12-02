@@ -9,12 +9,13 @@ import (
 	"encoding/json"
 	evts "github.com/devcldkai229/glitch/libs/go/platform/events"
 	"go.opentelemetry.io/otel/trace"
-	"log"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Envelope is the SNS message body.
@@ -138,7 +139,7 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 		}
 		span.End()
 		if err != nil {
-			log.Printf("relay: publish %s %s: %v", e.EventType, e.EventID, err)
+			obs.Logf(ctx, "relay: publish %s %s: %v", e.EventType, e.EventID, err)
 			failed = append(failed, e.EventID)
 			continue
 		}
@@ -166,7 +167,7 @@ func (r *Relay) Drain(ctx context.Context) {
 		n, err := r.ProcessOnce(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Printf("relay: process: %v", err)
+				obs.Logf(ctx, "relay: process: %v", err)
 			}
 			return
 		}

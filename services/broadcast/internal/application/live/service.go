@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/url"
 	"strings"
 	"time"
@@ -17,6 +16,8 @@ import (
 
 	"github.com/devcldkai229/glitch/services/broadcast/internal/domain/live"
 	"github.com/devcldkai229/glitch/services/broadcast/internal/ports"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Errors mapped by the HTTP adapter.
@@ -498,7 +499,7 @@ func (s *Service) Start(ctx context.Context, p Principal, id uuid.UUID, version 
 	url := fmt.Sprintf("%s/live/%s?user=enc%d&pass=%s", strings.TrimRight(s.RTMPBase, "/"), key, b.Generation, secret)
 	egressID, err := s.Egress.StartComposite(ctx, room, url, "speaker", b.Orientation == "PORTRAIT")
 	if err != nil {
-		log.Printf("live: egress start %s: %v", id, err)
+		obs.Logf(ctx, "live: egress start %s: %v", id, err)
 		_, _, _ = s.Store.Finish(ctx, id, live.StateFailed, "EGRESS_UNAVAILABLE", s.now())
 		return View{}, ErrUnavailable
 	}
@@ -542,12 +543,12 @@ func (s *Service) finish(ctx context.Context, b live.Broadcast, to, reason strin
 	if b.Generation > 0 {
 		if eid, err := s.Store.EgressOf(ctx, b.ID, b.Generation); err == nil && eid != "" {
 			if err := s.Egress.Stop(ctx, eid); err != nil {
-				log.Printf("live: egress stop %s: %v", b.ID, err)
+				obs.Logf(ctx, "live: egress stop %s: %v", b.ID, err)
 			}
 		}
 	}
 	if err := s.Stage.Close(ctx, b.ID); err != nil {
-		log.Printf("live: stage close %s: %v", b.ID, err)
+		obs.Logf(ctx, "live: stage close %s: %v", b.ID, err)
 	}
 	if s.Bus != nil {
 		_ = s.Bus.Publish(ctx, b.ID, map[string]any{"type": "ended", "reason": reason})
@@ -564,7 +565,7 @@ func (s *Service) finish(ctx context.Context, b live.Broadcast, to, reason strin
 func (s *Service) Tick(ctx context.Context) {
 	bs, err := s.Store.Running(ctx, 100)
 	if err != nil {
-		log.Printf("live: watcher: %v", err)
+		obs.Logf(ctx, "live: watcher: %v", err)
 		return
 	}
 	now := s.now()
@@ -578,12 +579,12 @@ func (s *Service) Tick(ctx context.Context) {
 			ok, err := s.Origin.Playable(ctx, b.StreamKey, grant)
 			if err == nil && ok {
 				if _, moved, err := s.Store.MarkLive(ctx, b.ID, b.Generation, now); err == nil && moved {
-					log.Printf("live: %s is LIVE (generation %d)", b.ID, b.Generation)
+					obs.Logf(ctx, "live: %s is LIVE (generation %d)", b.ID, b.Generation)
 				}
 				continue
 			}
 			if b.StartedAt != nil && now.Sub(*b.StartedAt) > live.StartTimeout {
-				log.Printf("live: %s failed to start: no playable manifest", b.ID)
+				obs.Logf(ctx, "live: %s failed to start: no playable manifest", b.ID)
 				_, _ = s.finish(ctx, b, live.StateFailed, "NO_PLAYABLE_MANIFEST")
 			}
 		case live.StateLive, live.StateReconnecting:
@@ -596,7 +597,7 @@ func (s *Service) Tick(ctx context.Context) {
 				continue // SFU unreachable: try again next tick
 			}
 			if st.Ended {
-				log.Printf("live: %s encoder stopped (%s)", b.ID, st.Error)
+				obs.Logf(ctx, "live: %s encoder stopped (%s)", b.ID, st.Error)
 				_, _ = s.finish(ctx, b, live.StateEnded, "ENCODER_STOPPED")
 				continue
 			}
@@ -1049,7 +1050,7 @@ func (s *Service) Moderate(ctx context.Context, in ModerateInput) error {
 		s.bans.forget(in.ID)
 		if in.Action == "BAN_WATCH" && s.Stage != nil {
 			if err := s.Stage.Kick(ctx, in.ID, in.Target); err != nil {
-				log.Printf("live: kick %s from %s: %v", in.Target, in.ID, err)
+				obs.Logf(ctx, "live: kick %s from %s: %v", in.Target, in.ID, err)
 			}
 		}
 		frame["user_id"] = in.Target
@@ -1151,11 +1152,11 @@ func (s *Service) Snap(ctx context.Context) {
 		}
 		img, err := s.Snapshots.Frame(ctx, b.StreamKey, grant)
 		if err != nil {
-			log.Printf("live: thumbnail %s: %v", b.ID, err)
+			obs.Logf(ctx, "live: thumbnail %s: %v", b.ID, err)
 			continue
 		}
 		if err := s.Store.SaveThumbnail(ctx, b.ID, b.Generation, img, s.now()); err != nil {
-			log.Printf("live: thumbnail %s: save: %v", b.ID, err)
+			obs.Logf(ctx, "live: thumbnail %s: save: %v", b.ID, err)
 		}
 	}
 }

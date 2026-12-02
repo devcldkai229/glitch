@@ -17,7 +17,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -26,6 +25,8 @@ import (
 	"github.com/devcldkai229/glitch/services/payment/internal/domain/card"
 	"github.com/devcldkai229/glitch/services/payment/internal/domain/payment"
 	"github.com/devcldkai229/glitch/services/payment/internal/ports"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 var (
@@ -158,12 +159,12 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (ports.Intent, boo
 		out, err = s.Store.AttachLink(ctx, out.ID, code, url, next, now)
 		return out, created, err
 	case errors.Is(err, ports.ErrUnknownOutcome):
-		log.Printf("payment: intent %s: payos link outcome unknown: reconciling", out.ID)
+		obs.Logf(ctx, "payment: intent %s: payos link outcome unknown: reconciling", out.ID)
 		out, err = s.Store.MarkLinkUnknown(ctx, out.ID, code, now.Add(payment.UnknownLinkAfter), now)
 		return out, created, err
 	default:
 		// PayOS refused, or the breaker is open (no call was made): failed.
-		log.Printf("payment: intent %s: payos link: %v", out.ID, err)
+		obs.Logf(ctx, "payment: intent %s: payos link: %v", out.ID, err)
 		moved, ok, err := s.Store.Transition(ctx, out.ID, ports.Move{From: payment.StatePending, To: payment.StateFailed,
 			Failure: "PROVIDER_UNAVAILABLE", Source: payment.SourceAPI}, now)
 		if ok {
@@ -301,7 +302,7 @@ func (s *Service) apply(ctx context.Context, it ports.Intent, status, source str
 	if err == nil && moved {
 		s.noteMove(out, m.From, m.To, source)
 		if payment.LateSuccess(m.From, m.To) {
-			log.Printf("payment: intent %s (%s %s): late success: the owner refunds it", out.ID, out.Owner, out.OwnerRef)
+			obs.Logf(ctx, "payment: intent %s (%s %s): late success: the owner refunds it", out.ID, out.Owner, out.OwnerRef)
 		}
 	}
 	return out, err
@@ -404,7 +405,7 @@ func (s *Service) processRefund(ctx context.Context, r ports.Refund) {
 			outcome := "retry"
 			if got.State == payment.RefundFailed {
 				outcome = "failed"
-				log.Printf("payment: refund %s of intent %s FAILED after %d attempts: operator needed", r.ID, it.ID, got.Attempts)
+				obs.Logf(ctx, "payment: refund %s of intent %s FAILED after %d attempts: operator needed", r.ID, it.ID, got.Attempts)
 			}
 			s.Metrics.Refund(r.Reason, outcome)
 		}
@@ -455,7 +456,7 @@ func (s *Service) Reconcile(ctx context.Context, limit int) (int, error) {
 	}
 	for _, it := range due {
 		if err := s.reconcileOne(ctx, it); err != nil {
-			log.Printf("payment: reconcile %s: %v", it.ID, err)
+			obs.Logf(ctx, "payment: reconcile %s: %v", it.ID, err)
 		}
 	}
 	return len(due), nil
@@ -532,12 +533,12 @@ func (s *Service) unreachable(ctx context.Context, it ports.Intent, now time.Tim
 			Failure: "PSP_UNREACHABLE", Source: payment.SourceReconcile, Reconcile: &next}, now)
 		if err == nil && moved {
 			s.noteMove(out, payment.StatePending, payment.StateExpired, payment.SourceReconcile)
-			log.Printf("payment: intent %s expired while PayOS was unreachable; still reconciling", it.ID)
+			obs.Logf(ctx, "payment: intent %s expired while PayOS was unreachable; still reconciling", it.ID)
 		}
 		return err
 	}
 	if it.State != payment.StatePending && now.Sub(it.UpdatedAt) > payment.ConfirmFor {
-		log.Printf("payment: intent %s: PayOS never confirmed %s within %s; giving up", it.ID, it.State, payment.ConfirmFor)
+		obs.Logf(ctx, "payment: intent %s: PayOS never confirmed %s within %s; giving up", it.ID, it.State, payment.ConfirmFor)
 		return s.Store.Reschedule(ctx, it.ID, nil, false, now)
 	}
 	return s.Store.Reschedule(ctx, it.ID, &next, true, now)
@@ -564,18 +565,18 @@ func (s *Service) ProcessWebhooks(ctx context.Context, limit int) (int, error) {
 		outcome, err := s.applyWebhook(ctx, e)
 		now := s.now()
 		if err != nil {
-			log.Printf("payment: webhook %s: %v (retrying)", e.ID, err)
+			obs.Logf(ctx, "payment: webhook %s: %v (retrying)", e.ID, err)
 			_ = s.Store.RetryProviderEvent(ctx, e.ID, now)
 			continue
 		}
 		if outcome == "AMOUNT_MISMATCH" {
-			log.Printf("payment: webhook %s: order %d amount %d does not match the intent: not applied", e.ID, e.OrderCode, e.AmountMinor)
+			obs.Logf(ctx, "payment: webhook %s: order %d amount %d does not match the intent: not applied", e.ID, e.OrderCode, e.AmountMinor)
 		}
 		if s.Metrics != nil {
 			s.Metrics.ProviderEvent(strings.ToLower(outcome))
 		}
 		if err := s.Store.FinishProviderEvent(ctx, e.ID, outcome, now); err != nil {
-			log.Printf("payment: webhook %s: finish: %v", e.ID, err)
+			obs.Logf(ctx, "payment: webhook %s: finish: %v", e.ID, err)
 		}
 	}
 	return len(due), nil

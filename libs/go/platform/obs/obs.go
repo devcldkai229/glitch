@@ -24,6 +24,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -46,6 +47,19 @@ func init() {
 	Registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 }
 
+// processService is the service name given to Setup, for shared code that
+// labels metrics by service (ServiceName).
+var processService atomic.Value
+
+// ServiceName is the service of this process as given to Setup ("unknown"
+// before Setup). Copied adapters use it instead of a hard-coded name.
+func ServiceName() string {
+	if s, ok := processService.Load().(string); ok && s != "" {
+		return s
+	}
+	return "unknown"
+}
+
 // Setup configures logging and tracing for one process (unit = "api",
 // "outbox-relay", …) and returns a shutdown that flushes pending spans.
 func Setup(ctx context.Context, service, unit string) func(context.Context) error {
@@ -66,6 +80,7 @@ func Setup(ctx context.Context, service, unit string) func(context.Context) erro
 	// SetDefault also routes the stdlib log.Printf calls through this handler.
 	// Redaction under everything: no secret reaches stderr (logging contract §5).
 	slog.SetDefault(slog.New(traceHandler{redactHandler{h}}).With("service", service, "unit", unit))
+	processService.Store(service)
 
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
 	endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")

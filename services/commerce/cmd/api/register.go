@@ -23,6 +23,8 @@ import (
 	"github.com/devcldkai229/glitch/services/commerce/internal/ports"
 	"github.com/devcldkai229/glitch/services/commerce/internal/relay"
 	"github.com/devcldkai229/glitch/services/commerce/internal/sagas"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // register wires the Flares routes (GL-ADR-042) and starts the catalog sync
@@ -47,7 +49,7 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 	if cfg.PaymentBaseURL != "" && cfg.PaymentInternalKey != "" {
 		svc.Payments = internalapi.NewPayment(cfg.PaymentBaseURL, cfg.PaymentInternalKey)
 	} else {
-		log.Printf("commerce: PAYMENT_INTERNAL_URL / PAYMENT_INTERNAL_API_KEY not set; Coin top-ups are off")
+		obs.Logf(ctx, "commerce: PAYMENT_INTERNAL_URL / PAYMENT_INTERNAL_API_KEY not set; Coin top-ups are off")
 	}
 	if cfg.CosmeticsBaseURL != "" && cfg.CosmeticsInternalKey != "" {
 		svc.Packs = cosmetics
@@ -68,7 +70,7 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 		opt.DialTimeout, opt.ReadTimeout, opt.WriteTimeout = 2*time.Second, time.Second, time.Second
 		eng.Boards = redisboard.Board{R: redis.NewClient(opt)}
 	} else {
-		log.Printf("commerce: REDIS_URL not set; leaderboards read Postgres directly")
+		obs.Logf(ctx, "commerce: REDIS_URL not set; leaderboards read Postgres directly")
 	}
 	engagement := httpapi.RegisterEngagement(eng)
 	return func(mux *http.ServeMux, authMW, internalMW func(http.Handler) http.Handler) {
@@ -106,7 +108,7 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 				it.RefundState = ev.Data.Refund.State
 			}
 			if err := svc.PaymentEvent(r.Context(), ev.Data.OwnerRef, it); err != nil {
-				log.Printf("commerce: payment event %s: %v", ev.Data.OwnerRef, err)
+				obs.Logf(ctx, "commerce: payment event %s: %v", ev.Data.OwnerRef, err)
 				http.Error(w, `{"error":"unavailable"}`, http.StatusServiceUnavailable) // Payment retries
 				return
 			}

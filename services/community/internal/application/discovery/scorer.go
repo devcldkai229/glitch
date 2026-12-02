@@ -2,12 +2,13 @@ package discovery
 
 import (
 	"context"
-	"log"
 	"sort"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/domain/discovery"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // scorerLock is the advisory lock key of the scorer (one worker at a time).
@@ -39,7 +40,7 @@ func (s *Scorer) Run(ctx context.Context) {
 	defer t.Stop()
 	for {
 		if err := s.RunOnce(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("discovery scorer: %v", err)
+			obs.Logf(ctx, "discovery scorer: %v", err)
 		}
 		select {
 		case <-ctx.Done():

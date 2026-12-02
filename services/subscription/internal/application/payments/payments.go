@@ -31,6 +31,8 @@ import (
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/settle"
 	"github.com/devcldkai229/glitch/services/subscription/internal/ports"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Providers.
@@ -291,7 +293,7 @@ func (h *Handler) pay(ctx context.Context, inv ports.Invoice, provider string, m
 	}
 	if a.Status == "PENDING" {
 		if _, err := h.Sagas.Start(ctx, InvoicePaySaga, a.ID, h.sagaData(inv, a)); err != nil {
-			log.Printf("payments: attempt %s: saga: %v", a.ID, err) // the orphan sweep resumes it
+			obs.Logf(ctx, "payments: attempt %s: saga: %v", a.ID, err) // the orphan sweep resumes it
 		}
 		if a, err = h.Store.GetAttempt(ctx, a.ID); err != nil {
 			return ports.PaymentAttempt{}, err
@@ -628,10 +630,10 @@ func (h *Handler) signal(ctx context.Context, attempt uuid.UUID, it ports.Paymen
 		case "SUCCEEDED", "REFUNDED":
 			return nil
 		case "PENDING":
-			log.Printf("payments: attempt %s: payment succeeded but the saga ended with the attempt pending: operator needed", attempt)
+			obs.Logf(ctx, "payments: attempt %s: payment succeeded but the saga ended with the attempt pending: operator needed", attempt)
 			return nil
 		}
-		log.Printf("payments: attempt %s: payment %s arrived after the attempt closed (%s): refunding", attempt, it.ID, a.Status)
+		obs.Logf(ctx, "payments: attempt %s: payment %s arrived after the attempt closed (%s): refunding", attempt, it.ID, a.Status)
 		_, err = h.Sagas.Start(ctx, LateRefundSaga, lateRefundID(it.ID), lateData{Attempt: attempt, Intent: it.ID})
 		return err
 	}
@@ -674,7 +676,7 @@ func (h *Handler) GetPayment(ctx context.Context, p Principal, id uuid.UUID) (po
 	if a.Status == "PENDING" && a.PaymentIntentID != nil && h.ready() == nil {
 		if it, err := h.Payments.GetIntent(ctx, *a.PaymentIntentID, true); err == nil {
 			if err := h.signal(ctx, a.ID, it); err != nil {
-				log.Printf("payments: refresh %s: %v", a.ID, err) // keep the stored state
+				obs.Logf(ctx, "payments: refresh %s: %v", a.ID, err) // keep the stored state
 			}
 		}
 		return h.Store.GetAttempt(ctx, id)
@@ -697,7 +699,7 @@ func (h *Handler) AutoCharge(ctx context.Context, limit int) (int, error) {
 	for _, d := range due {
 		cards, err := h.Payments.ListMethods(ctx, d.SubscriberType, d.SubscriberID)
 		if err != nil {
-			log.Printf("payments: auto-charge %s: cards: %v", d.InvoiceID, err)
+			obs.Logf(ctx, "payments: auto-charge %s: cards: %v", d.InvoiceID, err)
 			continue
 		}
 		var def *uuid.UUID
@@ -717,7 +719,7 @@ func (h *Handler) AutoCharge(ctx context.Context, limit int) (int, error) {
 		key := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("glitch:renew:%s:%d", d.InvoiceID, d.CardAttempts+1)))
 		if _, err := h.pay(ctx, inv, ProviderCard, def, nil, key); err != nil &&
 			!errors.Is(err, ErrDeclined) && !errors.Is(err, ErrFunds) {
-			log.Printf("payments: auto-charge %s: %v", d.InvoiceID, err)
+			obs.Logf(ctx, "payments: auto-charge %s: %v", d.InvoiceID, err)
 			continue
 		}
 		n++

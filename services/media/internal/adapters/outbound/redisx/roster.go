@@ -7,12 +7,13 @@ package redisx
 import (
 	"context"
 	"encoding/json"
-	"log"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/media/internal/ports"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Publisher implements ports.Publisher. A nil client drops events (the
@@ -46,6 +47,6 @@ func (p *Publisher) Publish(ctx context.Context, ev ports.RosterEvent) {
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
 	defer cancel()
 	if err := p.Client.Publish(pctx, "rt:ch:"+ev.ChannelID.String(), raw).Err(); err != nil {
-		log.Printf("media: roster publish failed: %v", err)
+		obs.Logf(ctx, "media: roster publish failed: %v", err)
 	}
 }

@@ -15,6 +15,8 @@ import (
 	"github.com/devcldkai229/glitch/services/realtime/internal/ports"
 	"github.com/devcldkai229/glitch/services/realtime/internal/protocol"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 const shardCount = 64
@@ -133,14 +135,14 @@ func (h *Hub) Register(ctx context.Context, userID uuid.UUID) (*Client, error) {
 func (h *Hub) Unregister(ctx context.Context, c *Client) {
 	if ids := c.subscribedIDs(); len(ids) > 0 {
 		if err := h.Unsubscribe(ctx, c, ids); err != nil {
-			log.Printf("realtime: unsubscribe on close: %v", err)
+			obs.Logf(ctx, "realtime: unsubscribe on close: %v", err)
 		}
 	}
 	h.unregisterCommunities(ctx, c)
 	h.subMu.Lock()
 	if h.removeUserLocked(c) {
 		if err := h.ps.Unsubscribe(ctx, protocol.UserChannelName(c.UserID)); err != nil {
-			log.Printf("realtime: unsubscribe user stream on close: %v", err)
+			obs.Logf(ctx, "realtime: unsubscribe user stream on close: %v", err)
 		}
 	}
 	h.subMu.Unlock()

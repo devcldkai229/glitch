@@ -17,6 +17,8 @@ import (
 	"github.com/devcldkai229/glitch/services/commerce/internal/domain/coins"
 	"github.com/devcldkai229/glitch/services/commerce/internal/domain/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/ports"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Top-up errors (mapped to HTTP by the adapter).
@@ -336,7 +338,7 @@ func (s *Service) Topup(ctx context.Context, in TopupInput) (ports.TopupOrder, b
 	case err != nil:
 		// Unknown outcome (timeout): the order stays PENDING; if Payment did
 		// create the intent, its event starts the saga (PaymentEvent).
-		log.Printf("flares: topup %s: payment: %v", o.ID, err)
+		obs.Logf(ctx, "flares: topup %s: payment: %v", o.ID, err)
 		return ports.TopupOrder{}, false, ErrUnavailable
 	}
 	if it.State == "FAILED" {
@@ -355,7 +357,7 @@ func (s *Service) Topup(ctx context.Context, in TopupInput) (ports.TopupOrder, b
 	// order is returned PENDING (the buyer's screen polls) and the saga
 	// follows the intent the Payment Service is reconciling.
 	if _, err := s.Sagas.Start(ctx, TopupSaga, o.ID, topupData{Order: o.ID, Intent: it}); err != nil {
-		log.Printf("flares: topup %s: saga: %v", o.ID, err)
+		obs.Logf(ctx, "flares: topup %s: saga: %v", o.ID, err)
 	}
 	if o, err = s.Store.TopupOrder(ctx, me, o.ID); err != nil {
 		return o, replay, fail(err)
@@ -385,7 +387,7 @@ func (s *Service) Confirm(ctx context.Context, p Principal, order uuid.UUID) (po
 			return ports.TopupOrder{}, ErrUnavailable
 		}
 		if err := s.signal(ctx, o.ID, it); err != nil {
-			log.Printf("flares: topup %s: confirm: %v", o.ID, err)
+			obs.Logf(ctx, "flares: topup %s: confirm: %v", o.ID, err)
 		}
 		if o, err = s.Store.TopupOrder(ctx, me, order); err != nil {
 			return o, fail(err)
@@ -444,10 +446,10 @@ func (s *Service) afterEnd(ctx context.Context, order uuid.UUID, it ports.Paymen
 	case coins.StatePaid, coins.StateRefunded:
 		return nil // credited, or its refund is already under way
 	case coins.StatePending:
-		log.Printf("flares: topup %s: payment succeeded but the saga ended with the order pending: operator needed", order)
+		obs.Logf(ctx, "flares: topup %s: payment succeeded but the saga ended with the order pending: operator needed", order)
 		return nil
 	}
-	log.Printf("flares: topup %s: payment %s arrived after the order closed (%s): refunding", order, it.ID, o.State)
+	obs.Logf(ctx, "flares: topup %s: payment %s arrived after the order closed (%s): refunding", order, it.ID, o.State)
 	_, err = s.Sagas.Start(ctx, LateRefundSaga, lateRefundID(it.ID), lateRefundData{Order: order, Intent: it.ID})
 	return err
 }
@@ -470,14 +472,14 @@ func (s *Service) SweepOrphanTopups(ctx context.Context, limit int) (int, error)
 		switch {
 		case errors.Is(err, ports.ErrNotFound):
 			if _, err := s.Store.CloseTopup(ctx, o.ID, coins.StateFailed); err == nil {
-				log.Printf("flares: topup %s: orphan without a payment: closed FAILED", o.ID)
+				obs.Logf(ctx, "flares: topup %s: orphan without a payment: closed FAILED", o.ID)
 				n++
 			}
 		case err != nil:
-			log.Printf("flares: topup %s: orphan sweep: %v", o.ID, err) // next sweep
+			obs.Logf(ctx, "flares: topup %s: orphan sweep: %v", o.ID, err) // next sweep
 		default:
 			if err := s.signal(ctx, o.ID, it); err == nil {
-				log.Printf("flares: topup %s: orphan resumed from intent %s (%s)", o.ID, it.ID, it.State)
+				obs.Logf(ctx, "flares: topup %s: orphan resumed from intent %s (%s)", o.ID, it.ID, it.State)
 				n++
 			}
 		}

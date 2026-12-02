@@ -318,15 +318,15 @@ func rebuildBloom(ctx context.Context, cache *cachex.Cache, repo *postgres.Commu
 	}
 	n, err := repo.CountCommunities(ctx)
 	if err != nil {
-		log.Printf("bloom: count: %v", err)
+		obs.Logf(ctx, "bloom: count: %v", err)
 		return
 	}
 	added, err := cache.BloomRebuild(ctx, cachedrepo.BloomCommunityIDs, max(n*2, 10_000), func(yield func(string) error) error { return repo.EachCommunityID(ctx, yield) })
 	if err != nil {
-		log.Printf("bloom: rebuild: %v", err)
+		obs.Logf(ctx, "bloom: rebuild: %v", err)
 		return
 	}
-	log.Printf("bloom: community ids ready (%d)", added)
+	obs.Logf(ctx, "bloom: community ids ready (%d)", added)
 }
 
 func envOr(key, def string) string {

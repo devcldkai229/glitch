@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -29,6 +28,8 @@ import (
 	"github.com/devcldkai229/glitch/services/publishing/internal/domain/glint"
 	"github.com/devcldkai229/glitch/services/publishing/internal/ports"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Store is the slice of ports.Store the worker needs.
@@ -77,12 +78,12 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	switch {
 	case err == nil:
 	case errors.Is(err, ports.ErrConflict):
-		log.Printf("transcoder: job %s fenced off (a newer lease owns it)", j.ID)
+		obs.Logf(ctx, "transcoder: job %s fenced off (a newer lease owns it)", j.ID)
 	case errors.Is(err, errReject):
-		log.Printf("transcoder: job %s asset %s rejected: %v", j.ID, j.AssetID, err)
+		obs.Logf(ctx, "transcoder: job %s asset %s rejected: %v", j.ID, j.AssetID, err)
 		_ = w.Store.JobFailed(ctx, j, "rejected_content", false, now)
 	default:
-		log.Printf("transcoder: job %s asset %s failed (attempt %d): %v", j.ID, j.AssetID, j.Attempts, err)
+		obs.Logf(ctx, "transcoder: job %s asset %s failed (attempt %d): %v", j.ID, j.AssetID, j.Attempts, err)
 		_ = w.Store.JobFailed(ctx, j, "processing_failed", true, now)
 	}
 	return true, nil

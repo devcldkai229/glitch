@@ -292,17 +292,17 @@ func rebuildHandleBloom(ctx context.Context, cache *cachex.Cache, src *postgres.
 	}
 	n, err := src.CountProfiles(ctx)
 	if err != nil {
-		log.Printf("bloom: count: %v", err)
+		obs.Logf(ctx, "bloom: count: %v", err)
 		return
 	}
 	added, err := cache.BloomRebuild(ctx, cachedrepo.BloomHandles, max(n*2, 10_000), func(yield func(string) error) error {
 		return src.EachHandle(ctx, yield)
 	})
 	if err != nil {
-		log.Printf("bloom: rebuild: %v", err)
+		obs.Logf(ctx, "bloom: rebuild: %v", err)
 		return
 	}
-	log.Printf("bloom: handles ready (%d)", added)
+	obs.Logf(ctx, "bloom: handles ready (%d)", added)
 }
 
 func envOr(key, def string) string {

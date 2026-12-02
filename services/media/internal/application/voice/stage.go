@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"log"
 	"sync"
 	"time"
 
@@ -13,6 +12,8 @@ import (
 
 	"github.com/devcldkai229/glitch/services/media/internal/domain/voice"
 	"github.com/devcldkai229/glitch/services/media/internal/ports"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // StageResult is what a host or cohost needs to join a Live stage.
@@ -46,7 +47,7 @@ func (s *Service) JoinStage(ctx context.Context, userID, broadcastID, idem uuid.
 	if res.Replaced != nil {
 		old := *res.Replaced
 		if err := s.Rooms.RemoveParticipant(ctx, old.RoomName, old.Identity); err != nil {
-			log.Printf("media: remove replaced participant: %v", err)
+			obs.Logf(ctx, "media: remove replaced participant: %v", err)
 		}
 		s.Publisher.Publish(ctx, event(old))
 	}
@@ -87,7 +88,7 @@ func (s *Service) CloseStage(ctx context.Context, broadcastID uuid.UUID) error {
 			return err
 		}
 		if err := s.Rooms.RemoveParticipant(ctx, p.RoomName, p.Identity); err != nil {
-			log.Printf("media: close stage remove: %v", err)
+			obs.Logf(ctx, "media: close stage remove: %v", err)
 		}
 		if ended != nil {
 			s.Publisher.Publish(ctx, event(*ended))
@@ -95,7 +96,7 @@ func (s *Service) CloseStage(ctx context.Context, broadcastID uuid.UUID) error {
 	}
 	if room != "" {
 		if err := s.Rooms.DeleteRoom(ctx, room); err != nil {
-			log.Printf("media: close stage room: %v", err)
+			obs.Logf(ctx, "media: close stage room: %v", err)
 		}
 	}
 	return nil

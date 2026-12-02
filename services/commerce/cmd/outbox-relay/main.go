@@ -36,7 +36,7 @@ const boardChannel = "rt:live:board"
 
 func boardHint(ctx context.Context, rdb *redis.Client) {
 	if err := rdb.Publish(ctx, boardChannel, `{"type":"board"}`).Err(); err != nil {
-		log.Printf("relay: leaderboard hint: %v", err)
+		obs.Logf(ctx, "relay: leaderboard hint: %v", err)
 	}
 }
 

@@ -7,13 +7,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"sync"
 	"time"
 
 	domain "github.com/devcldkai229/glitch/services/cosmetics/internal/domain/cosmetics"
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/ports"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Errors mapped by the HTTP adapter.
@@ -305,7 +306,7 @@ func (s *Service) Entrance(ctx context.Context, issuer, subject string, communit
 	}
 	claimed, err := s.Effects.Claim(ctx, "fx:enter:"+uid.String()+":"+communityID.String(), EntranceCooldown)
 	if err != nil {
-		log.Printf("cosmetics: entrance claim: %v", err)
+		obs.Logf(ctx, "cosmetics: entrance claim: %v", err)
 		return TriggerResult{Reason: "unavailable"}, nil // fail closed, never an error for the page
 	}
 	if !claimed {
@@ -315,7 +316,7 @@ func (s *Service) Entrance(ctx context.Context, issuer, subject string, communit
 	t := ports.Trigger{ID: uuid.Must(uuid.NewV7()), Kind: "entrance", UserID: uid, CommunityID: communityID,
 		Item: eq.Item, Revision: eq.Revision, Render: eq.Render, ExpiresAt: now.Add(TriggerTTL)}
 	if err := s.Effects.Publish(ctx, "rt:comm:"+communityID.String(), t); err != nil {
-		log.Printf("cosmetics: entrance publish: %v", err)
+		obs.Logf(ctx, "cosmetics: entrance publish: %v", err)
 		return TriggerResult{Reason: "unavailable"}, nil
 	}
 	return TriggerResult{Played: true, Reason: "played"}, nil
@@ -361,7 +362,7 @@ func (s *Service) FirstMessage(ctx context.Context, issuer, subject string, chan
 	}
 	first, err := s.Effects.Claim(ctx, "fx:first:"+uid.String()+":"+channelID.String(), FirstMessageWindow)
 	if err != nil {
-		log.Printf("cosmetics: first-message claim: %v", err)
+		obs.Logf(ctx, "cosmetics: first-message claim: %v", err)
 		return TriggerResult{Reason: "unavailable"}, nil
 	}
 	if !first {
@@ -374,7 +375,7 @@ func (s *Service) FirstMessage(ctx context.Context, issuer, subject string, chan
 	t := ports.Trigger{ID: uuid.Must(uuid.NewV7()), Kind: "first_message", UserID: uid, CommunityID: ch.CommunityID,
 		ChannelID: channelID, MessageID: messageID, Item: eq.Item, Revision: eq.Revision, Render: eq.Render, ExpiresAt: now.Add(TriggerTTL)}
 	if err := s.Effects.Publish(ctx, "rt:ch:"+channelID.String(), t); err != nil {
-		log.Printf("cosmetics: first-message publish: %v", err)
+		obs.Logf(ctx, "cosmetics: first-message publish: %v", err)
 		return TriggerResult{Reason: "unavailable"}, nil
 	}
 	return TriggerResult{Played: true, Reason: "played"}, nil
@@ -417,7 +418,7 @@ func (s *Service) VoiceJoin(ctx context.Context, issuer, subject string, channel
 	}
 	claimed, err := s.Effects.Claim(ctx, "fx:voice:"+uid.String()+":"+channelID.String(), VoiceJoinCooldown)
 	if err != nil {
-		log.Printf("cosmetics: voice-join claim: %v", err)
+		obs.Logf(ctx, "cosmetics: voice-join claim: %v", err)
 		return TriggerResult{Reason: "unavailable"}, nil
 	}
 	if !claimed {
@@ -426,7 +427,7 @@ func (s *Service) VoiceJoin(ctx context.Context, issuer, subject string, channel
 	t := ports.Trigger{ID: uuid.Must(uuid.NewV7()), Kind: "voice_join", UserID: uid, CommunityID: ch.CommunityID, ChannelID: channelID,
 		Item: eq.Item, Revision: eq.Revision, Render: eq.Render, ExpiresAt: s.now().Add(TriggerTTL)}
 	if err := s.Effects.Publish(ctx, "rt:comm:"+ch.CommunityID.String(), t); err != nil {
-		log.Printf("cosmetics: voice-join publish: %v", err)
+		obs.Logf(ctx, "cosmetics: voice-join publish: %v", err)
 		return TriggerResult{Reason: "unavailable"}, nil
 	}
 	return TriggerResult{Played: true, Reason: "played"}, nil

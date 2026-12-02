@@ -13,13 +13,14 @@ import (
 	_ "image/gif"  // register decoders for DecodeConfig
 	_ "image/jpeg" //
 	_ "image/png"  //
-	"log"
 	"net/http"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/messaging/internal/domain/asset"
 	"github.com/devcldkai229/glitch/services/messaging/internal/domain/message"
 	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 const (
@@ -76,7 +77,7 @@ func (h *Handler) inspect(ctx context.Context, job ports.ScanJob) (ports.ScanVer
 		return v, true
 	case err != nil:
 		if job.Attempts >= asset.ScanMaxAttempts {
-			log.Printf("scanasset: %s failed after %d attempts: %v", job.ID, job.Attempts, err)
+			obs.Logf(ctx, "scanasset: %s failed after %d attempts: %v", job.ID, job.Attempts, err)
 			v.ScanState = string(message.ScanStateFailed)
 			return v, true
 		}

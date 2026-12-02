@@ -9,13 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/userprofile"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Store is the saga persistence (postgres.DeletionRepo).
@@ -76,7 +77,7 @@ func (p *Processor) StartDue(ctx context.Context) (int, error) {
 		}
 		if ok {
 			started++
-			log.Printf("erasure: started request %s", d.ID)
+			obs.Logf(ctx, "erasure: started request %s", d.ID)
 		}
 	}
 	return started, nil
@@ -93,7 +94,7 @@ func (p *Processor) Reemit(ctx context.Context) error {
 	}
 	re, failed, err := p.Store.ReemitStale(ctx, p.now(), every, max)
 	if err == nil && (re > 0 || failed > 0) {
-		log.Printf("erasure: re-emitted %d, failed %d", re, failed)
+		obs.Logf(ctx, "erasure: re-emitted %d, failed %d", re, failed)
 	}
 	return err
 }
@@ -147,7 +148,7 @@ func (p *Processor) HandleMessage(ctx context.Context, body []byte) error {
 		if p.Evict != nil {
 			p.Evict.EvictProfile(ctx, before)
 		}
-		log.Printf("erasure: request %s completed", c.RequestID)
+		obs.Logf(ctx, "erasure: request %s completed", c.RequestID)
 	}
 	return nil
 }

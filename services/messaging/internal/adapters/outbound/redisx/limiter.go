@@ -2,7 +2,6 @@ package redisx
 
 import (
 	"context"
-	"log"
 	"sync"
 	"time"
 
@@ -10,6 +9,8 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // SendPolicy is the per-user, per-channel send budget: at most Limit new
@@ -69,7 +70,7 @@ func (l *Limiter) AllowSend(ctx context.Context, channelID, userID uuid.UUID, sl
 	res, err := sendScript.Run(ctx, l.Client, []string{slowKey, rateKey},
 		slow, p.Limit, p.Window.Milliseconds()).Int()
 	if err != nil {
-		log.Printf("redisx: send limit script failed (fail-open): %v", err)
+		obs.Logf(ctx, "redisx: send limit script failed (fail-open): %v", err)
 		return nil
 	}
 	switch res {
@@ -92,7 +93,7 @@ func (l *Limiter) Allow(ctx context.Context, key string, limit int, window time.
 	incr := pipe.Incr(ctx, key)
 	pipe.ExpireNX(ctx, key, window)
 	if _, err := pipe.Exec(ctx); err != nil {
-		log.Printf("redisx: rate-limit pipeline failed (fail-open): %v", err)
+		obs.Logf(ctx, "redisx: rate-limit pipeline failed (fail-open): %v", err)
 		return nil
 	}
 	if incr.Val() > int64(limit) {

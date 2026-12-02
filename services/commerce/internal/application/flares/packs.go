@@ -12,6 +12,8 @@ import (
 	"github.com/devcldkai229/glitch/libs/go/platform/saga"
 	"github.com/devcldkai229/glitch/services/commerce/internal/domain/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/ports"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Cosmetic packs bought with Coins (GL-ADR-057). Cosmetics owns the pack and
@@ -85,7 +87,7 @@ func (s *Service) BuyPack(ctx context.Context, in BuyPackInput) (ports.PackOrder
 	}
 	if o.State == ports.PackPending {
 		if _, err := s.Sagas.Start(ctx, PackSaga, o.ID, packData{Order: o.ID, User: me, Pack: slug}); err != nil {
-			log.Printf("flares: pack order %s: saga: %v", o.ID, err)
+			obs.Logf(ctx, "flares: pack order %s: saga: %v", o.ID, err)
 		}
 	}
 	return s.PackOrder(ctx, in.Principal, o.ID, replay)

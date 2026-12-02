@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,6 +16,8 @@ import (
 	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/payos"
 	"github.com/devcldkai229/glitch/services/payment/internal/domain/payment"
 	"github.com/devcldkai229/glitch/services/payment/internal/ports"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Store implements ports.Intents and payos.CallLog.
@@ -389,7 +390,7 @@ func (s *Store) RecordCall(ctx context.Context, provider string, c payos.Call) {
 	}
 	if _, err := s.Pool.Exec(ctx, `INSERT INTO payment.provider_calls (provider, op, order_code, http_status, latency_ms, outcome, detail)
 		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))`, provider, c.Op, c.OrderCode, status, int(c.Latency.Milliseconds()), c.Outcome, c.Detail); err != nil {
-		log.Printf("payment: record provider call: %v", err)
+		obs.Logf(ctx, "payment: record provider call: %v", err)
 	}
 }
 

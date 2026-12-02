@@ -7,13 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/realtime/internal/domain/ticket"
 	"github.com/devcldkai229/glitch/services/realtime/internal/ports"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Open parses the URL and pings within 3s (fail fast at startup).
@@ -129,7 +130,7 @@ func (p *PubSub) Run(ctx context.Context, sink ports.Sink) {
 				continue
 			}
 			if !lost {
-				log.Printf("realtime: redis pubsub receive: %v", err)
+				obs.Logf(ctx, "realtime: redis pubsub receive: %v", err)
 			}
 			lost = true
 			select {
@@ -143,7 +144,7 @@ func (p *PubSub) Run(ctx context.Context, sink ports.Sink) {
 		backoff = 100 * time.Millisecond
 		if lost {
 			lost = false
-			log.Printf("realtime: redis pubsub restored; resyncing subscribed channels")
+			obs.Logf(ctx, "realtime: redis pubsub restored; resyncing subscribed channels")
 			sink.ResyncAll()
 		}
 		if m, ok := msg.(*redis.Message); ok {

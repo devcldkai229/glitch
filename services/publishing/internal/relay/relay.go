@@ -6,7 +6,6 @@ package relay
 import (
 	"context"
 	"encoding/json"
-	"log"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,6 +14,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	evts "github.com/devcldkai229/glitch/libs/go/platform/events"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Envelope is the SNS message body.
@@ -136,7 +137,7 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 		err := r.Publisher.Publish(pctx, BuildEnvelope(e))
 		span.End()
 		if err != nil {
-			log.Printf("relay: publish %s %s: %v", e.EventType, e.EventID, err)
+			obs.Logf(ctx, "relay: publish %s %s: %v", e.EventType, e.EventID, err)
 			failed = append(failed, e.EventID)
 			continue
 		}
@@ -164,7 +165,7 @@ func (r *Relay) Drain(ctx context.Context) {
 		n, err := r.ProcessOnce(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Printf("relay: process: %v", err)
+				obs.Logf(ctx, "relay: process: %v", err)
 			}
 			return
 		}

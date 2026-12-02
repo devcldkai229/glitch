@@ -11,13 +11,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/subscription/internal/domain/subscription"
 	"github.com/devcldkai229/glitch/services/subscription/internal/ports"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Store is what erasure needs from the subscription store.
@@ -78,7 +79,7 @@ func (c *Consumer) HandleMessage(ctx context.Context, body []byte) error {
 	if err := c.Store.WriteErasureCompleted(ctx, p.UserID, p.RequestID, c.now()); err != nil {
 		return err
 	}
-	log.Printf("erasure: request %s: subscriptions closed", p.RequestID)
+	obs.Logf(ctx, "erasure: request %s: subscriptions closed", p.RequestID)
 	return nil
 }
 

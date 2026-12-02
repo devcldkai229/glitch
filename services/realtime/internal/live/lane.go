@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +20,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Limits of the lane.
@@ -743,7 +744,7 @@ func (l *Lane) Serve(ctx context.Context, conn *websocket.Conn, t Ticket) {
 			err := conn.Write(wctx, websocket.MessageText, out)
 			wcancel()
 			if err != nil {
-				log.Printf("live: write: %v", err)
+				obs.Logf(ctx, "live: write: %v", err)
 				return
 			}
 		}

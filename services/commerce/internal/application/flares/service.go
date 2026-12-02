@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,6 +16,8 @@ import (
 	"github.com/devcldkai229/glitch/services/commerce/internal/catalog"
 	"github.com/devcldkai229/glitch/services/commerce/internal/domain/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/ports"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Errors of the use cases (mapped to HTTP by the adapter).
@@ -236,7 +237,7 @@ func (s *Service) SyncCatalog(ctx context.Context, c catalog.Catalog) (int, erro
 	for i, g := range c.Gifts {
 		e, ok := bySlug[g.Effect]
 		if !ok {
-			log.Printf("flares: catalog: %s: gift effect %q is not published in Cosmetics; skipped", g.SKU, g.Effect)
+			obs.Logf(ctx, "flares: catalog: %s: gift effect %q is not published in Cosmetics; skipped", g.SKU, g.Effect)
 			continue
 		}
 		seeds = append(seeds, ports.GiftSeed{SKU: g.SKU, NameEN: g.Name.EN, NameVI: g.Name.VI, Price: g.Price, Tier: g.Tier,
@@ -249,7 +250,7 @@ func (s *Service) SyncCatalog(ctx context.Context, c catalog.Catalog) (int, erro
 			continue
 		}
 		if err := catalog.CheckDesignerGift(e.Slug, *e.Price, *e.Tier, e.NameEN, e.NameVI); err != nil {
-			log.Printf("flares: catalog: designer gift %s skipped: %v", e.Slug, err)
+			obs.Logf(ctx, "flares: catalog: designer gift %s skipped: %v", e.Slug, err)
 			continue
 		}
 		seeds = append(seeds, ports.GiftSeed{SKU: e.Slug, NameEN: e.NameEN, NameVI: e.NameVI, Price: *e.Price, Tier: *e.Tier,
@@ -276,13 +277,13 @@ func (s *Service) RunCatalogSync(ctx context.Context, c catalog.Catalog, interva
 		n, err := s.SyncCatalog(ctx, c)
 		next := interval
 		if err != nil {
-			log.Printf("flares: catalog sync: %v (retry in %s)", err, wait)
+			obs.Logf(ctx, "flares: catalog sync: %v (retry in %s)", err, wait)
 			next = wait
 			wait = min(wait*2, time.Minute)
 		} else {
 			wait = 2 * time.Second
 			if n > 0 {
-				log.Printf("flares: catalog sync: %d gift(s) changed", n)
+				obs.Logf(ctx, "flares: catalog sync: %d gift(s) changed", n)
 			}
 		}
 		select {

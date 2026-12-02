@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"time"
 
@@ -24,6 +23,8 @@ import (
 
 	"github.com/devcldkai229/glitch/libs/go/platform/events"
 	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/snspub"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // MaxAttempts before an event becomes a dead letter.
@@ -91,7 +92,7 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 		err := r.deliver(pctx, e)
 		if err != nil {
 			span.RecordError(err)
-			log.Printf("payment relay: %s %s → %s: %v", e.eventType, e.id, e.owner, err)
+			obs.Logf(ctx, "payment relay: %s %s → %s: %v", e.eventType, e.id, e.owner, err)
 			failed = append(failed, e.id)
 		} else {
 			ok = append(ok, e.id)

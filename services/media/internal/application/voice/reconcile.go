@@ -2,11 +2,12 @@ package voice
 
 import (
 	"context"
-	"log"
 	"strings"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/media/internal/domain/voice"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // WebhookEvent is the part of a verified LiveKit webhook this service uses.
@@ -49,7 +50,7 @@ func (s *Service) HandleWebhook(ctx context.Context, ev WebhookEvent) error {
 		if p == nil {
 			// Not (or no longer) admitted: never let it stay in the room.
 			if err := s.Rooms.RemoveParticipant(ctx, ev.Room, ev.Identity); err != nil {
-				log.Printf("media: remove unadmitted participant: %v", err)
+				obs.Logf(ctx, "media: remove unadmitted participant: %v", err)
 			}
 			return nil
 		}
@@ -75,7 +76,7 @@ func (s *Service) HandleWebhook(ctx context.Context, ev WebhookEvent) error {
 		if !has {
 			// Published without a slot (a stale grant): re-apply the real grants.
 			if err := s.Rooms.SetPermission(ctx, ev.Room, ev.Identity, grantsOf(*p)); err != nil {
-				log.Printf("media: re-apply grants: %v", err)
+				obs.Logf(ctx, "media: re-apply grants: %v", err)
 			}
 		}
 	case "track_unpublished":
@@ -125,7 +126,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 	now := s.now()
 	stale, err := s.Store.StaleConnecting(ctx, now.Add(-ConnectGrace), reconcileBatch)
 	if err != nil {
-		log.Printf("media: reconcile stale: %v", err)
+		obs.Logf(ctx, "media: reconcile stale: %v", err)
 	}
 	byRoom := map[string]map[string]string{}
 	for _, p := range stale {
@@ -149,7 +150,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 
 	connected, err := s.Store.ConnectedSample(ctx, 2000)
 	if err != nil {
-		log.Printf("media: reconcile sample: %v", err)
+		obs.Logf(ctx, "media: reconcile sample: %v", err)
 	}
 	for _, p := range connected {
 		if p.ContextType == voice.ContextBroadcastStage {
@@ -161,7 +162,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 		}
 		if e, err := s.Store.EndByIdentity(ctx, p.RoomName, p.Identity, voice.StateRevoked, "PERMISSION_REVOKED", now); err == nil && e != nil {
 			if err := s.Rooms.RemoveParticipant(ctx, e.RoomName, e.Identity); err != nil {
-				log.Printf("media: remove revoked: %v", err)
+				obs.Logf(ctx, "media: remove revoked: %v", err)
 			}
 			s.Publisher.Publish(ctx, event(*e))
 		}
@@ -171,7 +172,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 	// between reserve and publish, missed webhook) → give them back.
 	slots, err := s.Store.OldSlots(ctx, now.Add(-SlotGrace), reconcileBatch)
 	if err != nil {
-		log.Printf("media: reconcile slots: %v", err)
+		obs.Logf(ctx, "media: reconcile slots: %v", err)
 	}
 	video := map[string]map[string]map[string]bool{}
 	for _, sl := range slots {
@@ -193,11 +194,11 @@ func (s *Service) Reconcile(ctx context.Context) {
 
 	closed, err := s.Store.CloseEmpty(ctx, now.Add(-EmptyGrace), reconcileBatch, now)
 	if err != nil {
-		log.Printf("media: reconcile close: %v", err)
+		obs.Logf(ctx, "media: reconcile close: %v", err)
 	}
 	for _, sess := range closed {
 		if err := s.Rooms.DeleteRoom(ctx, sess.RoomName); err != nil {
-			log.Printf("media: delete room: %v", err)
+			obs.Logf(ctx, "media: delete room: %v", err)
 		}
 	}
 }

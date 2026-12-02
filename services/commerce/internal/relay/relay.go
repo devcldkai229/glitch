@@ -11,12 +11,13 @@ import (
 	"fmt"
 	evts "github.com/devcldkai229/glitch/libs/go/platform/events"
 	"go.opentelemetry.io/otel/trace"
-	"log"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Publisher sends one frame to a live-lane channel.
@@ -162,7 +163,7 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 			}
 			if json.Unmarshal(e.payload, &g) == nil && g.BroadcastID != uuid.Nil {
 				if err := r.Publisher.Publish(ctx, Channel(g.BroadcastID), []byte(`{"type":"goal"}`)); err != nil {
-					log.Printf("relay: publish %s %s: %v", e.eventType, e.id, err)
+					obs.Logf(ctx, "relay: publish %s %s: %v", e.eventType, e.id, err)
 					failed = append(failed, e.id)
 					span.End()
 					continue
@@ -179,7 +180,7 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 				ferr = r.Publisher.Publish(ctx, GlobalChannel, lf)
 			}
 			if ferr != nil {
-				log.Printf("relay: publish %s %s: %v", e.eventType, e.id, ferr)
+				obs.Logf(ctx, "relay: publish %s %s: %v", e.eventType, e.id, ferr)
 				failed = append(failed, e.id)
 				span.End()
 				continue
@@ -225,7 +226,7 @@ func (r *Relay) Drain(ctx context.Context) {
 		n, err := r.ProcessOnce(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Printf("relay: process: %v", err)
+				obs.Logf(ctx, "relay: process: %v", err)
 			}
 			return
 		}

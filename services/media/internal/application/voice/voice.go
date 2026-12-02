@@ -9,13 +9,14 @@ package voice
 import (
 	"context"
 	"errors"
-	"log"
 	"sync"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/media/internal/domain/voice"
 	"github.com/devcldkai229/glitch/services/media/internal/ports"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Errors mapped to HTTP by the adapter.
@@ -182,7 +183,7 @@ func (s *Service) Join(ctx context.Context, issuer, subject string, channelID, i
 	if res.Replaced != nil {
 		old := *res.Replaced
 		if err := s.Rooms.RemoveParticipant(ctx, old.RoomName, old.Identity); err != nil {
-			log.Printf("media: remove replaced participant: %v", err) // the edge check already rejects it
+			obs.Logf(ctx, "media: remove replaced participant: %v", err) // the edge check already rejects it
 		}
 		s.Publisher.Publish(ctx, event(old))
 	}
@@ -223,7 +224,7 @@ func (s *Service) Leave(ctx context.Context, issuer, subject string) error {
 		return err
 	}
 	if err := s.Rooms.RemoveParticipant(ctx, p.RoomName, p.Identity); err != nil {
-		log.Printf("media: remove on leave: %v", err)
+		obs.Logf(ctx, "media: remove on leave: %v", err)
 	}
 	s.Publisher.Publish(ctx, event(*p))
 	return nil
@@ -343,7 +344,7 @@ func (s *Service) Moderate(ctx context.Context, issuer, subject string, channelI
 			return nil, err
 		}
 		if err := s.Rooms.SetPermission(ctx, p.RoomName, p.Identity, grantsOf(*p)); err != nil {
-			log.Printf("media: stop source at SFU: %v", err)
+			obs.Logf(ctx, "media: stop source at SFU: %v", err)
 			return nil, ErrUnavailable
 		}
 		s.Publisher.Publish(ctx, event(*p))
@@ -355,7 +356,7 @@ func (s *Service) Moderate(ctx context.Context, issuer, subject string, channelI
 			return p, err
 		}
 		if err := s.Store.RecordDisconnect(ctx, sess.ID, actorID, targetID, now); err != nil {
-			log.Printf("media: audit disconnect: %v", err)
+			obs.Logf(ctx, "media: audit disconnect: %v", err)
 		}
 		return p, nil
 	}
@@ -380,7 +381,7 @@ func (s *Service) Moderate(ctx context.Context, issuer, subject string, channelI
 		return nil, err
 	}
 	if err := s.Rooms.SetPermission(ctx, p.RoomName, p.Identity, grantsOf(*p)); err != nil {
-		log.Printf("media: apply server state at SFU: %v", err)
+		obs.Logf(ctx, "media: apply server state at SFU: %v", err)
 		return nil, ErrUnavailable
 	}
 	s.Publisher.Publish(ctx, event(*p))
@@ -401,7 +402,7 @@ func (s *Service) endTarget(ctx context.Context, sess *ports.Session, targetID u
 			return ended, err
 		}
 		if err := s.Rooms.RemoveParticipant(ctx, ended.RoomName, ended.Identity); err != nil {
-			log.Printf("media: remove participant: %v", err)
+			obs.Logf(ctx, "media: remove participant: %v", err)
 		}
 		s.Publisher.Publish(ctx, event(*ended))
 		return ended, nil
@@ -475,7 +476,7 @@ func (s *Service) Publish(ctx context.Context, issuer, subject, source string) (
 		return ports.Participant{}, err
 	}
 	if err := s.Rooms.SetPermission(ctx, p.RoomName, p.Identity, grantsOf(*p)); err != nil {
-		log.Printf("media: grant %s at SFU: %v", source, err)
+		obs.Logf(ctx, "media: grant %s at SFU: %v", source, err)
 		// Give the slot back: the browser could not publish anyway.
 		if back, _, rerr := s.Store.ReleasePublish(ctx, userID, source); rerr == nil && back != nil {
 			s.Publisher.Publish(ctx, event(*back))
@@ -508,7 +509,7 @@ func (s *Service) Unpublish(ctx context.Context, issuer, subject, source string)
 // revokeVideo re-applies the grants after a slot went away and tells the room.
 func (s *Service) revokeVideo(ctx context.Context, p ports.Participant) {
 	if err := s.Rooms.SetPermission(ctx, p.RoomName, p.Identity, grantsOf(p)); err != nil {
-		log.Printf("media: revoke video at SFU: %v", err) // the reconciler retries via the slot check
+		obs.Logf(ctx, "media: revoke video at SFU: %v", err) // the reconciler retries via the slot check
 	}
 	s.Publisher.Publish(ctx, event(p))
 }

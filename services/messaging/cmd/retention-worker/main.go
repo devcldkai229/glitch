@@ -106,7 +106,7 @@ func runErasure(ctx context.Context, w *erasure.Worker) {
 	for {
 		ran, err := w.RunOnce(ctx)
 		if err != nil && ctx.Err() == nil {
-			log.Printf("erasure-worker: %v", err)
+			obs.Logf(ctx, "erasure-worker: %v", err)
 		}
 		if ran && err == nil {
 			continue
