@@ -52,17 +52,23 @@ server-side at 380 VND per Coin: `coin-30, coin-70, coin-350, coin-700, coin-140
 | GET | `/v1/topups/offer` | `{packages[{code, coins, amount_vnd, bonus}], first_topup, bonus_percent, welcome_gift{id, sku, name, effect}?, methods[CARD, PAYOS?], currency: "VND"}`. `bonus` and `welcome_gift` are set only before the first paid top-up |
 | POST | `/v1/topups` | Header `Idempotency-Key` required (428). Body `{package, method CARD\|PAYOS, card?{number, cvc, name, expiry "MM/YY"}}`. 201 with the order; same key + request → 200 `Idempotent-Replayed: true` |
 | GET | `/v1/topups/{id}` | The caller's own order (others → 404) |
-| POST | `/v1/topups/{id}/confirm` | PayOS only: Commerce reads the payment status from PayOS (never from the return URL) and settles once. Returns the order |
+| POST | `/v1/topups/{id}/confirm` | PayOS only: Commerce asks the Payment Service (which asks PayOS; never the return URL) and signals the top-up saga. Returns the order |
 
-Order: `{id, package, coins, bonus_coins, amount_vnd, method, state PENDING|PAID|CANCELLED|EXPIRED, first_topup,
+Order: `{id, package, coins, bonus_coins, amount_vnd, method, state PENDING|PAID|CANCELLED|EXPIRED|FAILED, first_topup,
 card{brand, last4}?, checkout_url? (PENDING only), welcome_gift_sku?, paid_at?, balance? (PAID), created_at}`.
 
-- **CARD is simulated.** The server checks the number (Luhn), the CVC (3–4 digits), the name and the expiry
-  (`12/26` = valid through the end of December 2026), then settles in the same request. Only the brand and the last
-  four digits are stored; the number and CVC are never stored or logged. No card network is called.
-- **PAYOS** creates the order, then the payment link outside the transaction, then stores the checkout URL. The return
-  page `/app/wallet/topup/return?order=<id>` calls `confirm`. Locally PayOS is the loopback mock
-  (`services/subscription/cmd/payos-mock`); without `PAYOS_BASE_URL` the method is not offered (503 `payos_unavailable`).
+- **Collected by the Payment Service (GL-ADR-053), driven by the saga `topup.v1` (GL-ADR-054)** since 2026-12-02.
+  Commerce writes the order (PENDING), asks Payment for an intent (`owner=commerce`, `owner_ref=<order id>`, idempotent)
+  and runs the saga: `attach_intent` → `await_payment` (up to 20 min) → `credit_coins`. A payment that never comes
+  is compensated (intent cancelled, order CANCELLED/EXPIRED); a payment that cannot be credited is refunded. Payment
+  also calls back `POST /internal/v1/payment-events` (CloudEvent), so an order is credited even when the buyer
+  never returns; a repeated event credits once.
+- **CARD is simulated** (in Payment): number (Luhn), CVC (3–4 digits), name and expiry (`12/26` = valid through the
+  end of December 2026). A good card is charged and credited in the same request; a refused card closes the order
+  FAILED (422). Only the brand and the last four digits are stored; the number and CVC are never stored or logged.
+- **PAYOS** (in Payment): the order carries the checkout URL. The return page `/app/wallet/topup/return?order=<id>`
+  calls `confirm`. Locally PayOS is the loopback mock (`services/subscription/cmd/payos-mock`); without PayOS in
+  Payment the method is not offered (503 `payos_unavailable`).
 - **Settlement** (one transaction, order row `FOR UPDATE`, then the user account lock): a `TOP_UP` ledger transaction
   moves the bought Coins from the platform `TOPUP_SOURCE` account; the first paid top-up adds `bonus_percent`
   (20%) of the package from the grant account and one voucher for the welcome gift (`commerce.topup_offer`,
@@ -75,6 +81,7 @@ card{brand, last4}?, checkout_url? (PENDING only), welcome_gift_sku?, paid_at?, 
 | 422 | `card_invalid` / `card_expired` | |
 | 409 | `idempotency_conflict` | Same key, different request |
 | 503 | `payos_unavailable` | PayOS not configured or not answering |
+| 503 | `payments_unavailable` | The Payment Service is not configured or its breaker is open |
 
 ## Live goals, top supporters, leaderboards (GL-ADR-046, 2026-12-01)
 

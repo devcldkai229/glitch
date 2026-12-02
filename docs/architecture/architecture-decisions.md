@@ -66,6 +66,11 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-047 | **Accepted** (2026-12-01) | Leaderboards made whole: day / week / month / all time, a Redis sorted-set read model rebuilt from `gift_sends` (Postgres stays the truth), the caller's place and place changes, closed windows' top 3 recorded once with Coin rewards (double-entry `LEADERBOARD_REWARD`), Hall of Fame and titles | Read model capped at 10 000 places; all-time rebuild is a full aggregate (rollup table when volume needs it); the standalone page refreshes every 5 s rather than over a socket |
 | GL-ADR-048 | **Accepted** (2026-12-01) | Live moderation completed: hosts appoint moderators (role MODERATOR in Broadcast, in the lane ticket, applied to open sockets at once); host, co-hosts and moderators delete messages in the lane (deleted ids kept beside the history, never replayed or quoted); a panel API lists active chat bans, timeouts and removals with lift; timeouts reach the muted viewer live | Message deletion is a lane action without a Broadcast audit row (the lane is a delivery boundary, chat is ephemeral 12 h history) |
 | GL-ADR-049 | **Accepted** (2026-12-01) | Observability and resilience baseline: shared `internal/platform/obs` (slog JSON logs with trace ids, OpenTelemetry traces over OTLP, Prometheus RED metrics on a loopback port, traced HTTP clients, circuit breakers), outbox dead letters with replay, SLOs with burn-rate alerts, local Jaeger + Prometheus + Grafana (compose profile `obs`) | Rolled out to Commerce and Broadcast first; other services, BFF trace start, outbox trace propagation and DB spans are next (docs/architecture/slo.md §6) |
+| GL-ADR-050 | **Accepted** (2026-12-02) | Shared Go module `libs/go/platform` (`obs`, `events`, `saga`): technical infrastructure only, no domain; services use it through a local `replace`; Nx project `go-platform` is an implicit dependency of every Go service | Replaces the `internal/platform/obs` copies of GL-ADR-049; one fix, CI re-runs every service |
+| GL-ADR-051 | **Accepted** (2026-12-02) | Outbox events are CloudEvents 1.0 (binary mode on SNS/SQS attributes, structured mode over HTTP) carrying the `traceparent` stored on the outbox row; relays and consumers continue the trace | One trace from the request through outbox, SNS/SQS and the consumer |
+| GL-ADR-052 | **Accepted** (2026-12-02) | Contracts are checked code: OpenAPI for public routes, AsyncAPI for events; `tools/contracts-check.mjs` and the `tools/arch-check.mjs` fitness functions run in CI | Contract drift or a boundary violation fails CI |
+| GL-ADR-053 | **Accepted** (2026-12-02) | Payment Service (Go, :8096, schema `payment`) is the only place money is collected: payment intents idempotent on `(owner, owner_ref)`, simulated card, PayOS; outcomes reach the owner through outbox → CloudEvent callback | Commerce no longer holds a PayOS client or card checks; Subscription moves in phase 2 |
+| GL-ADR-054 | **Accepted** (2026-12-02) | Durable saga orchestration (`libs/go/platform/saga`): state in the owner's schema, leases with `FOR UPDATE SKIP LOCKED`, steps Done/Wait/Retry/Fail, reverse compensation; first saga is the Coin top-up `topup.v1` | No "paid but never credited" order is left behind |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -928,3 +933,163 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
 - Commerce và Broadcast đã có log, trace và metric. Lỗi Broadcast làm gửi quà fail nhanh thay vì treo.
 - Mỗi service mới phải gắn `obs` theo §5 của `slo.md`.
 - Phần còn lại ghi ở §6: các service khác, BFF, trace qua outbox, span DB.
+
+
+## 3.32 GL-ADR-050 — Module Go dùng chung cho hạ tầng kỹ thuật (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:** GL-ADR-049 đặt `obs` trong `services/commerce/internal/platform/obs` và cho các service khác copy, kèm script kiểm lệch. Khi 13 deployable cần cùng logging, trace, metric, CloudEvents và saga, cách copy tạo ra 13 bản phải sửa cùng lúc. GL-ADR-003 cấm gộp *domain* vào module chung, nhưng không cấm hạ tầng kỹ thuật.
+- **Quyết định:**
+  - Tạo module `github.com/devcldkai229/glitch/libs/go/platform` (go 1.25) gồm ba package:
+    - `obs`: log slog JSON có `trace_id`; trace OTLP khi có `OTEL_EXPORTER_OTLP_ENDPOINT`; metric RED theo route pattern; `/metrics` trên loopback; `Client` truyền `traceparent`; `NewBreaker` cùng `Benign`.
+    - `events`: CloudEvents và trace qua outbox (GL-ADR-051).
+    - `saga`: orchestrator (GL-ADR-054).
+  - Mỗi service khai `require … v0.0.0` và `replace => ../../libs/go/platform`.
+  - Dockerfile build từ gốc repo, dùng `.dockerignore` ở gốc.
+  - Nx project `go-platform` có các target lint/vet/test-unit và nằm trong `implicitDependencies` của mọi Go service: đổi module thì CI chạy lại mọi service.
+- **Quy tắc:** module không import service nào và không chứa kiểu nghiệp vụ. `tools/arch-check.mjs` kiểm cả hai điều này.
+- **Phương án đã cân nhắc:**
+  - Tiếp tục copy: các bản lệch dần.
+  - Publish module có version: thừa trong một monorepo.
+  - `go.work`: build của từng service sẽ phụ thuộc trạng thái workspace.
+- **Hệ quả:**
+  - Mọi service cùng lên mức tối thiểu của module (otel v1.38, prometheus v1.23, pgx v5.7).
+  - Đổi API của module là breaking change cho cả repo, nên giữ API nhỏ.
+- **Kiểm chứng:**
+  - `nx run go-platform:test-unit`.
+  - Build Docker của Commerce và Payment từ gốc repo.
+  - 13/13 service dùng `obs`.
+- **Thay thế:** phần "copy package" của GL-ADR-049.
+
+## 3.33 GL-ADR-051 — CloudEvents và trace xuyên outbox (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:** sự kiện chỉ mang attribute `event_type` tự đặt. Trace dừng ở transaction ghi outbox, nên không thấy được đường đi request → relay → consumer.
+- **Quyết định:**
+  - Khi ghi outbox, service lưu `traceparent` của span hiện tại vào cột `trace_parent` (các migration `*_outbox_trace`).
+  - Relay publish theo **CloudEvents 1.0 binary mode**, tổng cộng ≤ 10 attribute (giới hạn của SNS/SQS):
+    - `ce_specversion`;
+    - `ce_id` (bằng id outbox);
+    - `ce_source` (`glitch/<service>`);
+    - `ce_type`, `ce_time`;
+    - `traceparent`;
+    - `event_type` cũ.
+  - Consumer gọi `events.Extract` để mở span con.
+  - Callback HTTP (Payment gọi service chủ) dùng **structured mode** (`application/cloudevents+json`).
+  - Hành động hoàn tất sau một bước bất đồng bộ (Broadcast chuyển LIVE sau watcher) lưu `start_trace_parent`, để `broadcast.started` nối vào trace của người bấm Go live.
+- **Phương án đã cân nhắc:**
+  - EventBridge schema registry: cần AWS thật.
+  - Envelope tự chế: không theo chuẩn.
+- **Hệ quả:**
+  - Filter policy cũ vẫn chạy vì `event_type` được giữ.
+  - Consumer chưa đọc `ce_*` vẫn hoạt động.
+- **Kiểm chứng:**
+  - `events_test.go`.
+  - Trace thật trên Jaeger: web-bff → commerce → broadcast, và broadcast `/start` → relay → notification consumer.
+
+## 3.34 GL-ADR-052 — Contract và fitness function trong CI (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Quyết định:**
+  - `contracts/openapi/<service>.yaml` ghi các route public (`/v1/*`). `tools/contracts-check.mjs` so với các pattern `"METHOD /v1/..."` trong code và báo:
+    - route chưa có trong tài liệu;
+    - route trong tài liệu đã không còn trong code.
+  - `contracts/asyncapi/<service>.yaml` ghi `x-event-type`. Mỗi loại sự kiện phải có trong code của chính service đó.
+  - `tools/arch-check.mjs` kiểm:
+    - bounded context: không import `internal/` của service khác;
+    - `domain` không import GORM, HTTP, AWS hay pgx;
+    - layering theo baseline 140 import cũ (`tools/arch-baseline.json`); baseline chỉ được giảm, không được tăng;
+    - không SQL nào chạm schema của service khác;
+    - wiring chỉ nằm trong `cmd/`;
+    - `libs/go/platform` không phụ thuộc service nào.
+  - Cả hai script chạy trong CI, không cần dependency và chạy được trên Linux.
+- **Phương án đã cân nhắc:** sinh code từ OpenAPI (oapi-codegen) chặt hơn, nhưng phải viết lại các handler đang có. Có thể áp dụng dần cho từng service khi service đó thay đổi.
+- **Hệ quả:**
+  - Hiện mới có:
+    - OpenAPI cho Commerce và Broadcast;
+    - AsyncAPI cho Broadcast, Commerce và Payment.
+  - Các service khác bổ sung khi sửa route.
+  - Script đọc YAML theo dòng (thụt lề 2 dấu cách), không phải parser đầy đủ.
+- **Kiểm chứng:**
+  - `node tools/contracts-check.mjs` cho ra: broadcast 17 route, commerce 15 route, broadcast 2 sự kiện, commerce 3 sự kiện, payment 5 sự kiện.
+  - `node tools/arch-check.mjs` sạch.
+
+## 3.35 GL-ADR-053 — Payment Service (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:** Commerce (Coin) và Subscription (gói) đều tự gọi PayOS và tự kiểm thẻ. Có hai nơi thu tiền thì cả hai nơi phải tự lo idempotency, hết hạn và hoàn tiền với nhà cung cấp.
+- **Quyết định:** tạo `services/payment` (:8096, schema `payment`). Service chỉ có route internal và không đi qua Traefik.
+  - **Payment intent:**
+    - idempotent theo `(owner, owner_ref)`;
+    - trạng thái: PENDING → SUCCEEDED, FAILED, CANCELLED hoặc EXPIRED; từ SUCCEEDED có thể sang REFUNDED.
+  - **Phương thức:**
+    - Thẻ giả lập: kiểm Luhn, CVC, tên, MM/YY; chỉ lưu hãng thẻ và 4 số cuối.
+    - PayOS (mock ở local). `GET …?refresh=1` hỏi lại PayOS.
+  - **API:**
+    - `POST /internal/v1/intents`;
+    - `GET /internal/v1/intents/{id}`;
+    - `POST …/cancel`;
+    - `POST …/refund`.
+
+    Mọi route xác thực bằng `X-Glitch-Internal-Key`.
+  - **Báo cho service chủ:**
+    - Mỗi lần đổi trạng thái được ghi outbox trong cùng transaction.
+    - Relay POST một CloudEvent structured tới callback của owner, kèm key và `traceparent`, có backoff.
+    - Sau 12 lần lỗi, sự kiện thành dead letter.
+    - Một job quét chuyển intent PENDING quá hạn sang EXPIRED.
+  - **Sự kiện:** `payment.succeeded`, `payment.failed`, `payment.cancelled`, `payment.expired`, `payment.refunded` (`contracts/asyncapi/payment.yaml`).
+- **Phạm vi phase 1:** chỉ nạp Coin của Commerce. Subscription vẫn dùng PayOS và kho thẻ riêng của nó (GL-ADR-028) cho tới phase 2.
+- **Phương án đã cân nhắc:**
+  - Mỗi service tự thu tiền: logic bị trùng lặp.
+  - Thu tiền trong Commerce: Subscription sẽ phải phụ thuộc domain Coin.
+- **Hệ quả:**
+  - Thêm một deployable và một bước gọi mạng. Client trong Commerce có breaker và timeout 8 s.
+  - Không có tiền thật. Dùng PayOS thật cần duyệt riêng.
+- **Kiểm chứng:**
+  - Unit và integration test của Payment.
+  - Integration test của Commerce dùng Payment giả.
+  - E2E `tools/e2e/scenarios/e2e_payment_saga.py` đạt 15/15.
+
+## 3.36 GL-ADR-054 — Saga orchestration bền vững (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:** nạp Coin là một giao dịch phân tán: thu tiền ở Payment và cộng Coin ở Commerce. Nếu request chết giữa hai bước, người dùng đã trả tiền nhưng không nhận được Coin. Không dùng được 2PC giữa các schema độc lập.
+- **Quyết định:** dùng orchestration (không dùng choreography), trong package `libs/go/platform/saga`.
+  - **Trạng thái** nằm ở `<schema>.saga_instances` và `saga_steps` của service chủ (DDL `saga.Schema`, đặt trong migration của service).
+  - **Bước:**
+    - `Do` trả về một trong bốn kết quả:
+      - `Done`;
+      - `Wait(deadline)`;
+      - `Retry(err)`: backoff có jitter, `MaxAttempts` mặc định 8;
+      - `Fail`.
+    - Khi `Fail` hoặc quá hạn, các `Compensate` chạy theo thứ tự ngược và saga thành COMPENSATED.
+    - Nếu bù trừ lỗi quá 20 lần, saga thành FAILED và cần người xử lý.
+  - **Lease:**
+    - Mỗi instance được claim bằng `FOR UPDATE SKIP LOCKED`, lease 30 s. Một tiến trình chết thì tiến trình khác tiếp tục khi lease hết hạn.
+    - Instance đang `Wait` sẽ nhả lease, để `Signal` claim được ngay.
+  - **Kích hoạt:**
+    - Request gọi `Start`, chạy đồng bộ tới bước chờ đầu tiên.
+    - `Signal` từ callback.
+    - `Tick` mỗi 2 s trong `cmd/outbox-relay`: retry, xử lý deadline, phục hồi sau crash.
+  - **Metric:** `saga_transitions_total{service,saga,step,phase,outcome}`.
+- **Saga `topup.v1` (Commerce):**
+  1. `attach_intent`: tạo intent ở Payment và gắn vào đơn. Bù trừ: huỷ intent còn PENDING và đóng đơn.
+  2. `await_payment`: chờ tối đa 20 phút, mỗi lần chạy thì đọc lại Payment. Bù trừ: hoàn tiền nếu intent đã SUCCEEDED.
+  3. `credit_coins`: ghi bút toán ledger, idempotent theo đơn, `MaxAttempts` 20.
+
+  Callback `POST /internal/v1/payment-events` khởi động saga nếu saga chưa có (request gốc chết sau khi tạo intent), nếu không thì signal saga đó.
+- **Phương án đã cân nhắc:**
+  - Choreography thuần sự kiện: khó thấy trạng thái tổng và khó bù trừ.
+  - Temporal hoặc Step Functions: thêm hạ tầng nặng, hoặc cần AWS thật.
+- **Hệ quả:**
+  - Mọi bước phải idempotent, vì bước có thể chạy lại sau crash.
+  - Orchestrator và các bước phải dùng chung một đồng hồ (`o.Now = svc.Now`); test đã bắt được lỗi lệch đồng hồ.
+  - Saga thứ hai đã lên kế hoạch: mua gói cosmetic bằng Coin.
+- **Kiểm chứng:**
+  - `saga_test.go` chạy trên Postgres thật: các bước, retry, wait/signal, deadline, bù trừ, lease.
+  - Integration test nạp Coin:
+    - thẻ;
+    - PayOS;
+    - sự kiện đến hai lần nhưng chỉ cộng một lần;
+    - quá hạn thì bù trừ và huỷ intent.
+  - E2E 15/15.

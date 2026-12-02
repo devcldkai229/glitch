@@ -1,6 +1,9 @@
-# GLITCH — SLO, observability và hạ cấp (GL-ADR-049)
+# GLITCH — SLO, observability và hạ cấp (GL-ADR-049/050/051)
 
-> Trạng thái: **IMPLEMENTED cho Commerce và Broadcast** (2026-12-01). Các service khác chưa gắn `obs` (PLANNED, xem mục 6).
+> Trạng thái (2026-12-02):
+> - **IMPLEMENTED:** log, trace và metric ở cả 13 Go deployable (`libs/go/platform/obs`) và ở BFF (`apps/web/src/instrumentation.ts`, `@vercel/otel`).
+> - **IMPLEMENTED:** trace xuyên outbox cho Broadcast, Commerce và Payment.
+> - **SLO và luật cảnh báo:** mới có cho hành trình Live, quà và nạp Coin.
 > Stack local: `pnpm dev:up -- -WithObs` → Grafana http://localhost:3001 (dashboard *GLITCH — SLOs, RED and resilience*), Jaeger http://localhost:16686, Prometheus http://localhost:9090.
 
 ## 1. Tín hiệu mỗi service phát ra
@@ -52,14 +55,26 @@ Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `pro
 
 ## 5. Quy ước khi thêm route hoặc service
 
-- Bọc mux bằng `obs.HTTP("<service>", mux)` và gọi `obs.Setup` cùng `obs.ServeMetrics` trong mọi `cmd/*`.
-- Client gọi service khác: `obs.Client(timeout)` + `obs.NewBreaker(service, target)`. Các câu trả lời hợp lệ (404, 403, lỗi validate) bọc bằng `obs.Benign` để không làm breaker mở.
-- Package copy nguyên vẹn từ `services/commerce/internal/platform/obs`; `tools/check-cachex-sync.mjs` sẽ fail khi bản copy bị lệch.
+- Bọc mux bằng `obs.HTTP("<service>", mux)`, và gọi `obs.Setup` cùng `obs.ServeMetrics` trong mọi `cmd/*`. Package nằm ở `libs/go/platform/obs` (GL-ADR-050), không copy vào service.
+- Client gọi service khác: dùng `obs.Client(timeout)` cùng `obs.NewBreaker(service, target)`. Các câu trả lời hợp lệ (404, 403, lỗi validate) bọc bằng `obs.Benign` để không làm breaker mở.
+- Sự kiện outbox:
+  - Lưu `events.TraceParent(ctx)` vào cột `trace_parent`.
+  - Relay publish bằng attribute CloudEvents (GL-ADR-051).
+  - Consumer gọi `events.Extract`.
+- Giao dịch nhiều service dùng `libs/go/platform/saga` (GL-ADR-054). Mỗi bước phải idempotent, và bước nào có tác dụng phụ phải khai `Compensate`.
 
-## 6. Việc tiếp theo (PLANNED)
+## 6. Nạp Coin qua Payment (GL-ADR-053/054)
 
-1. Gắn `obs` vào Identity, Community, Messaging, Realtime, Publishing, Media, Cosmetics, Subscription và Notification (copy package, mỗi service 3–4 dòng wiring).
-2. BFF Next.js: tạo `traceparent` cho mỗi request gửi xuống service, để một trace đi từ trình duyệt tới DB.
-3. Trace qua outbox: lưu `traceparent` khi ghi sự kiện và tiếp tục trace khi relay publish (SNS/SQS và Redis).
-4. Instrument pgx và go-redis bằng span cho truy vấn.
-5. Alertmanager và kênh nhận cảnh báo; SLO cho Messaging (gửi tin nhắn p99) và cho đăng nhập.
+| Tín hiệu | Ý nghĩa | Xử lý |
+|---|---|---|
+| `saga_transitions_total{saga="topup.v1",outcome="RETRY"}` tăng | Payment hoặc ledger lỗi tạm thời | Xem breaker `payment` và trace của bước |
+| Saga `COMPENSATED` | Đơn không được trả, hoặc đã trả nhưng không cộng được Coin và đã hoàn tiền | Đọc `commerce.saga_steps` của đơn đó |
+| Saga `FAILED` | Bù trừ lỗi quá 20 lần: **cần người xử lý** | Xem intent ở Payment; hoàn tiền tay nếu cần, không sửa số dư trực tiếp |
+| Dead letter ở `payment.outbox_events` | Callback tới Commerce lỗi 12 lần | Commerce vẫn tự đọc Payment khi người mua quay lại, và saga vẫn tự kiểm khi tới deadline |
+
+## 7. Việc tiếp theo (PLANNED)
+
+1. Breaker cho client gọi Community authz trong Messaging và Realtime. Hiện các client đó fail closed nhưng không có breaker.
+2. Span cho truy vấn pgx và go-redis.
+3. Alertmanager và kênh nhận cảnh báo. SLO cho gửi tin nhắn (Messaging p99) và đăng nhập.
+4. Outbox của Identity, Community, Messaging, Notification, Subscription và Publishing chưa lưu `trace_parent`. Consumer vẫn mở span mới.
