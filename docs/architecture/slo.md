@@ -4,7 +4,7 @@
 > - **IMPLEMENTED:** log, trace và metric ở cả 13 Go deployable (`libs/go/platform/obs`) và ở BFF (`apps/web/src/instrumentation.ts`, `@vercel/otel`).
 > - **IMPLEMENTED:** trace xuyên outbox cho Broadcast, Commerce và Payment.
 > - **SLO và luật cảnh báo:** mới có cho hành trình Live, quà và nạp Coin.
-> Stack local: `pnpm dev:up -- -WithObs` → Grafana http://localhost:3001 (dashboard *GLITCH — SLOs, RED and resilience*), Jaeger http://localhost:16686, Prometheus http://localhost:9090.
+> Stack local: `pnpm dev:up -- -WithObs` → Grafana http://localhost:3001 (dashboard *GLITCH — SLOs, RED and resilience*), Jaeger http://localhost:16686, Prometheus http://localhost:9090, Alertmanager http://localhost:9097.
 
 ## 1. Tín hiệu mỗi service phát ra
 
@@ -76,5 +76,5 @@ Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `pro
 ## 7. Việc tiếp theo (PLANNED)
 
 1. Span cho truy vấn pgx và go-redis.
-2. Alertmanager và kênh nhận cảnh báo. SLO cho gửi tin nhắn (Messaging p99) và đăng nhập.
+2. Nối receiver `page` / `ticket` của Alertmanager (`deploy/docker/observability/alertmanager/alertmanager.yml`) vào một kênh thật. Alertmanager đã chạy trong profile `obs` (http://localhost:9097). SLO cho gửi tin nhắn (Messaging p99) và đăng nhập.
 3. Outbox của Identity, Community, Messaging, Notification, Subscription và Publishing chưa lưu `trace_parent`. Consumer vẫn mở span mới.

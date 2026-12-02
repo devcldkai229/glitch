@@ -12,7 +12,7 @@
 | R-02 | LocalStack mất dữ liệu S3 khi restart (avatar, sticker, video) | 3 | 2 | 6 | `pnpm s3:restore` từ snapshot; `stickers:restore` | Persistence của LocalStack hoặc MinIO khi chủ dự án duyệt | MITIGATED |
 | R-03 | Saga kẹt ở FAILED (bù trừ lỗi 20 lần) cần người xử lý | 1 | 3 | 3 | Metric `saga_transitions_total`; luật `SagaFailed` (page) và `SagaCompensationsHigh`; runbook ở [slo.md §6](slo.md#saga) | Trang admin xem và chạy lại saga | MITIGATED |
 | R-04 | Callback Payment → Commerce thành dead letter sau 12 lần | 1 | 2 | 2 | Saga tự đọc Payment khi tới deadline; người mua quay lại cũng gọi confirm | API phát lại dead letter cho Payment (Commerce đã có) | MITIGATED |
-| R-06 | Chưa có Alertmanager: luật SLO có nhưng không ai nhận cảnh báo | 3 | 2 | 6 | Dashboard Grafana; Prometheus scrape cả 13 service (2026-12-02) | Alertmanager và một kênh nhận | OPEN |
+| R-06 | Cảnh báo chưa tới được người trực: Alertmanager có (định tuyến page/ticket, inhibit), nhưng receiver chưa nối kênh nào ra ngoài | 2 | 2 | 4 | Alertmanager trong profile `obs` (http://localhost:9097), Grafana đọc được; Prometheus scrape cả 13 service | Nối receiver `page` vào một kênh (webhook, email, Slack) khi có môi trường thật | MITIGATED |
 | R-07 | Egress (Chrome headless) tốn CPU; máy dev quá tải khi nhiều live | 2 | 2 | 4 | `LIVE_MAX_CONCURRENT`; harness load có bảo vệ tài nguyên | Đo trần trên máy mục tiêu | MITIGATED |
 | R-08 | Số đo tải chỉ ở local, không đại diện production | 3 | 1 | 3 | Báo cáo ghi rõ giới hạn | Chạy tải trên môi trường giống production khi có | ACCEPTED |
 | R-09 | Báo cáo DM chưa có người xử lý (không community nào sở hữu DM) | 2 | 2 | 4 | DM trả `NOT_REPORTABLE`; người dùng chặn được người kia | Nhóm kiểm duyệt nền tảng | OPEN |

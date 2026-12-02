@@ -280,7 +280,7 @@ $secs = [int]$clock.Elapsed.TotalSeconds
 if ($pending.Count -eq 0 -and ($NoWeb -or $webUp)) {
   Write-Host "GLITCH is up in $secs s. Open http://localhost:$WebPort  |  logs: pnpm services:logs  |  stop: pnpm dev:down" -ForegroundColor Green
   if ($WithObs) {
-    Write-Host "Observability: Grafana http://localhost:3001  |  Jaeger http://localhost:16686  |  Prometheus http://localhost:9090" -ForegroundColor Green
+    Write-Host "Observability: Grafana http://localhost:3001  |  Jaeger http://localhost:16686  |  Prometheus http://localhost:9090  |  Alertmanager http://localhost:9097" -ForegroundColor Green
   }
 } else {
   Write-Host "GLITCH started in $secs s with problems (see above). Logs: tools/run-logs/" -ForegroundColor Yellow

@@ -9,3 +9,9 @@ datasources:
     uid: jaeger
     type: jaeger
     url: http://jaeger:16686
+  - name: Alertmanager
+    uid: alertmanager
+    type: alertmanager
+    url: http://alertmanager:9093
+    jsonData:
+      implementation: prometheus

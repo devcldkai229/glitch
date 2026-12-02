@@ -408,6 +408,24 @@ services:
     networks:
       - glitch
 
+  # Alerts from Prometheus, grouped and routed by severity (risk R-06).
+  # Host port 9097: 9093 is Broadcast's metrics port on the host.
+  alertmanager:
+    profiles: ["obs"]
+    image: prom/alertmanager:v0.27.0
+    container_name: glitch-alertmanager
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "127.0.0.1:9097:9093"
+    mem_limit: 64m
+    networks:
+      - glitch
+
   grafana:
     profiles: ["obs"]
     image: grafana/grafana:11.3.1
@@ -426,6 +444,7 @@ services:
     depends_on:
       - prometheus
       - jaeger
+      - alertmanager
     mem_limit: 256m
     networks:
       - glitch
