@@ -21,6 +21,7 @@ from glitch_ai.auth.verifier import AuthError, check_forward_headers
 from glitch_ai.clients.errors import AuthorityUnavailable, InvalidRequest
 from glitch_ai.clients.identity import InactiveUser
 from glitch_ai.guard.ratelimit import Limit
+from glitch_ai.telemetry import bind_context, current_context, reset_context
 from search.application.ask import AskInput, InvalidQuestion, uuid7
 from search.application.chunker import schedule_backfill
 from search.application.hydrate import parse_time
@@ -127,6 +128,18 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
             await app.state.container.aclose()
 
     app = FastAPI(title="GLITCH Search", version="1", lifespan=lifespan, docs_url=None, redoc_url=None)
+
+    @app.middleware("http")
+    async def _correlate(request: Request, call_next: Callable[[Request], Awaitable[Any]]) -> Any:
+        # Logging contract (GL-ADR-061): every log line of this request carries
+        # the caller's trace id and a request id, which is echoed back.
+        token = bind_context(request.headers.get("traceparent"), request.headers.get("x-request-id"))
+        try:
+            response = await call_next(request)
+            response.headers["X-Request-Id"] = current_context()["request_id"]
+            return response
+        finally:
+            reset_context(token)
 
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, e: ApiError) -> JSONResponse:

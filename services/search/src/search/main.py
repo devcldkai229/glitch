@@ -47,7 +47,7 @@ def run_api() -> None:
 
 async def _indexer() -> None:
     settings = Settings.from_env()
-    setup_logging("search", settings.log_level)
+    setup_logging("search", settings.log_level, unit="indexer")
     c = await build(settings, pool_size=4)
     consumer = SqsConsumer(
         SqsConfig(
@@ -76,7 +76,7 @@ async def _indexer() -> None:
 
 async def _chunker() -> None:
     settings = Settings.from_env()
-    setup_logging("search", settings.log_level)
+    setup_logging("search", settings.log_level, unit="chunker")
     c = await build(settings, pool_size=4)
     stop = _stop_event()
     chunker = c.chunker()
