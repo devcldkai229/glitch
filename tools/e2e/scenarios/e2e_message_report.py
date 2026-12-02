@@ -71,8 +71,9 @@ with sync_playwright() as p:
     A = login(br, "pham.an@demo.glitch.test")
     B = login(br, "vu.thu.phuong@demo.glitch.test")
     tag = uuid.uuid4().hex[:5]
-    ch = A.request.post(f"{BASE}/api/gw/community/v1/communities/{CID}/channels",
-                        data={"name": f"report-e2e-{tag}", "channel_type": "TEXT"}).json()["id"]
+    created = A.request.post(f"{BASE}/api/gw/community/v1/communities/{CID}/channels",
+                             data={"name": f"report-e2e-{tag}", "channel_type": "TEXT"}).json()
+    ch = created["id"]
     try:
         first = send(A, ch, f"Mua coin giá rẻ tại link lạ {tag}")
         second = send(A, ch, f"Tin nhắn thứ hai cần xoá {tag}")
@@ -146,9 +147,9 @@ with sync_playwright() as p:
         st, gone = api(B, "GET", f"channels/{ch}/messages/{second['id']}")
         check("B sees the message as deleted", st == 200 and gone.get("deleted") is True, (st, gone))
     finally:
-        st = A.request.post(f"{BASE}/api/gw/community/v1/channels/{ch}/archive").status
+        st = A.request.post(f"{BASE}/api/gw/community/v1/channels/{ch}/archive", headers={"If-Match": f'"{created["version"]}"'}).status
         sql(f"DELETE FROM messaging.message_reports WHERE channel_id = '{ch}'")
-        check("test channel archived and its reports removed", sql(f"SELECT count(*) FROM messaging.message_reports WHERE channel_id = '{ch}'") == "0", st)
+        check("test channel archived and its reports removed", st in (200, 204) and sql(f"SELECT count(*) FROM messaging.message_reports WHERE channel_id = '{ch}'") == "0", st)
         br.close()
 
 failed = [n for n, ok in results if not ok]

@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Loader2, Radio } from "lucide-react";
+import { Loader2 } from "lucide-react";
 
 import { ChannelHeader } from "@/components/community/workspace/channel-header";
+import { ChannelLive } from "@/components/community/workspace/channel-live";
 import { ChannelMessageList } from "@/components/community/workspace/channel-message-list";
 import { CommunityContextPanel } from "@/components/community/workspace/community-context-panel";
 import { MediaLightbox } from "@/components/community/workspace/media-lightbox";
@@ -266,13 +267,7 @@ export function ChannelViewport({
             </div>
           </div>
         ) : isLive ? (
-          <div className="flex flex-1 flex-col items-center justify-center px-4 py-16 text-center">
-            <Radio className="mb-4 size-12 text-glitch-accent/80" aria-hidden />
-            <h2 className="font-display text-2xl font-semibold text-glitch-text">
-              {t("workspace.liveSoonTitle")}
-            </h2>
-            <p className="mt-3 max-w-md text-sm text-glitch-muted">{t("workspace.liveSoonBody")}</p>
-          </div>
+          <ChannelLive community={community} channel={channel} canStart={can("START_LIVE")} />
         ) : isVoice ? (
           <div className="relative flex min-h-0 flex-1">
             <VoiceStage
