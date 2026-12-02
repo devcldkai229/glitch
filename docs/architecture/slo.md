@@ -57,6 +57,8 @@ Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `pro
 | Cosmetics (đồng bộ catalog quà) | Breaker; catalog cũ vẫn dùng tiếp, lần đồng bộ sau thử lại | IMPLEMENTED |
 | Redis live (relay) | Sự kiện ở lại outbox, retry có backoff, sau 10 lần thành dead letter | IMPLEMENTED |
 | LocalStack S3 mất dữ liệu | `pnpm s3:restore` từ snapshot | IMPLEMENTED (tool) |
+| PayOS (Payment) | Timeout 5 s, retry GET, breaker; tạo link không rõ kết quả → reconciler; huỷ vẫn thành công local; refund retry có backoff | IMPLEMENTED (GL-ADR-058) |
+| Payment Service (Commerce, Subscription) | Breaker + timeout 8 s; saga retry; đơn mồ côi được quét lại sau 2 phút | IMPLEMENTED (GL-ADR-058/059) |
 | Community authz (Messaging, Realtime) | Fail closed; breaker mở sau 5 lỗi liên tiếp → 503 ngay (Messaging), từ chối subscribe ngay (Realtime) | IMPLEMENTED (2026-12-02) |
 
 ## 5. Quy ước khi thêm route hoặc service
@@ -79,8 +81,30 @@ Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `pro
 | `SagaFailed` (page) / `SagaCompensationsHigh` (ticket) | Saga kết thúc FAILED / hơn 20 % saga bị bù trừ trong 15 phút | Đọc `saga_steps` của các instance đó; với `packbuy.v1`, so `commerce.pack_orders` với `cosmetics.grants` (grant_key `order:{id}:…`) |
 | Dead letter ở `payment.outbox_events` | Callback tới Commerce lỗi 12 lần | Commerce vẫn tự đọc Payment khi người mua quay lại, và saga vẫn tự kiểm khi tới deadline |
 
+## 6b. <a id="payment"></a>Thanh toán: Payment Service (GL-ADR-058/059/060)
+
+Cảnh báo nằm ở `deploy/docker/observability/rules/payment.yml`. Mức `page` được gửi Slack ngay; mức `ticket` gom 5 phút. Mọi lệnh dưới đây gọi route nội bộ của Payment (`http://127.0.0.1:8096`) kèm `X-Glitch-Internal-Key` của Payment. Không sửa trạng thái trong DB bằng tay.
+
+- <a id="payment-webhook-signature"></a>**PaymentWebhookSignatureFailures (page).** Có ≥ 5 webhook sai chữ ký trong 5 phút. Không webhook nào trong số đó được áp dụng.
+  - Vừa đổi checksum key: kiểm `PAYOS_CHECKSUM_KEY` của Payment có khớp kênh merchant không.
+  - Không đổi gì: có người đang gửi webhook "đã thanh toán" giả. Xem log `payment: webhook signature rejected` (có `client` và `reason`), chặn IP ở edge nếu cần. Tiền không bị ảnh hưởng: trạng thái chỉ đổi từ webhook đúng chữ ký hoặc khi hỏi lại PayOS.
+- <a id="payment-amount-mismatch"></a>**PaymentWebhookAmountMismatch (page).** Một webhook đúng chữ ký nhưng số tiền khác intent: không được áp dụng (`payment.provider_events.outcome = AMOUNT_MISMATCH`). Đối chiếu với giao dịch phía PayOS. Reconciler vẫn hỏi trạng thái link; nếu PayOS báo PAID với số tiền khác thì cần người xử lý.
+- <a id="payment-failures"></a>**PaymentFailureRateHigh (page).** Hơn 30 % payment mới bị FAILED trong 10 phút. Xem phân bố `failure_code` (`PROVIDER_UNAVAILABLE`, `LINK_NOT_CREATED`: PSP lỗi; `CARD_*`: phía người dùng).
+- <a id="payment-provider-down"></a>**PaymentProviderUnavailable (page).** Breaker `payos` mở, hoặc hơn 50 % lời gọi lỗi hoặc timeout. Hệ thống tự hạ cấp:
+  - tạo link timeout → intent PENDING `link_state UNKNOWN`, reconciler tự xử lý;
+  - owner huỷ → huỷ local, intent vẫn được lên lịch đối soát;
+  - PENDING quá hạn 30 phút → EXPIRED `PSP_UNREACHABLE`, vẫn được hỏi lại; tiền về muộn thì tự hoàn.
+  
+  Không cần thao tác; theo dõi `payment.provider_calls` để biết khi PSP trả lời lại.
+- <a id="payment-reconcile"></a>**PaymentReconcileUnresolved (ticket).** Có intent chưa được PayOS xác nhận sau hạn + 30 phút. Reconciler hỏi tiếp tới 7 ngày. Nếu PayOS sống mà vẫn không xác nhận, đối chiếu tay với sao kê.
+- <a id="payment-refund-failed"></a>**PaymentRefundFailed (page).** Một refund bỏ cuộc sau 12 lần: người dùng đang bị nợ tiền. Sửa nguyên nhân (PSP), rồi chạy `POST /internal/v1/refunds/{id}/retry` với body `{"operator_id":"<id của bạn>"}`. PayOS thật không có API refund công khai; khi đó hoàn bằng chuyển khoản và ghi lại bằng `POST /internal/v1/intents/{id}/refunds` (header `Idempotency-Key`, `reason: OPERATOR`).
+- <a id="payment-late-success"></a>**PaymentLateSuccessUnrefunded (page) / PaymentLateSuccessRefunds (ticket).** Tiền về sau khi đơn đã đóng thì owner tự hoàn (saga `payrefund.v1`). Có khoản quá 1 giờ chưa hoàn nghĩa là owner không xử lý: xem log `arrived after the … closed`, rồi hoàn tay như trên (`reason: LATE_PAYMENT`). Ticket nhiều lần liên tiếp nghĩa là deadline 20 phút quá ngắn so với ngân hàng.
+- **SagaStepStuck (page).** Một bước không được bù trừ (cộng Coin, áp invoice, đóng đơn) vẫn lỗi sau số lần cho phép. Bước này retry mãi (tối đa 5 phút một lần); xem `saga_steps` của instance và lỗi trong `last_error`.
+- **Dead letter của Payment:** dùng `GET /internal/v1/outbox/dead-letters`, rồi `POST /internal/v1/outbox/dead-letters/replay` (body `{"event_ids":[…]}`). Có hai kênh: `callback` (owner) và `bus` (Notification).
+- **Ai trả tiền cho cái gì:** `payment.intent_transitions` (lịch sử từng bước kèm nguồn: api, owner, webhook, reconcile, refund, operator), `payment.provider_calls` (mọi lời gọi PSP, đã làm sạch), `payment.provider_events` (inbox webhook).
+
 ## 7. Việc tiếp theo (PLANNED)
 
 1. Span cho truy vấn pgx và go-redis.
-2. Nối receiver `page` / `ticket` của Alertmanager (`deploy/docker/observability/alertmanager/alertmanager.yml`) vào một kênh thật. Alertmanager đã chạy trong profile `obs` (http://localhost:9097).
+2. Receiver `page` / `ticket` đã gửi về Slack (GL-ADR-060, 2026-12-02). URL webhook nằm trong `observability/alertmanager/secrets/slack_webhook_url` (gitignored). Còn lại: tách kênh page và ticket, và thêm on-call khi có môi trường thật.
 3. Outbox của Community và Messaging chưa lưu `traceparent` (các service khác đã lưu từ 2026-12-02). Consumer vẫn mở span mới.

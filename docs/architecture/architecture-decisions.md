@@ -74,6 +74,9 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-055 | **Accepted** (2026-12-02) | Leaderboard push: Commerce's relay publishes a data-free hint on `rt:live:board` (redis-live) after it marks the boards stale; the live lane's `GET /live/board` socket (no ticket, origin allowlist, ≤ 10 000 per node) coalesces hints to one per second; open leaderboard pages refetch through the BFF | Gifts show on open leaderboards in ~2 s instead of 5–60 s of polling |
 | GL-ADR-056 | **Accepted** (2026-12-02) | Message reports in Messaging (`messaging.message_reports`, migration 00019): members report others' messages in community channels once each (8 reasons, OTHER needs a note, 20/h); the moderation queue of a community shows only channels where Community grants the caller MANAGE_MESSAGES, grouped per message; one decision (dismiss, or the normal moderator delete) closes every open report of the message; reporters are never exposed | Replaces the "Reporting is coming soon" menu item; web report dialog + Settings → Moderation queue |
 | GL-ADR-057 | **Accepted** (2026-12-02) | Cosmetic packs bought with Coins: Cosmetics owns the pack and its list price (Coin price = VND / 380, USD at 25,000 đ, rounded up) and grants by order (`source_type ORDER`, idempotent); Commerce owns the order (`pack_orders`, migration 00010) and runs saga `packbuy.v1`: debit buyer → `SALES_SINK` (compensate: reversing PACK_REFUND), grant through Cosmetics' internal API, complete | Replaces "Coming soon" on priced packs in the Shop and Studio |
+| GL-ADR-058 | **Accepted** (2026-12-02) | Payment reliability: a provider call that may have happened is never taken as failed (link `UNKNOWN` → reconciler asks PayOS by the deterministic order code); owner cancel always succeeds locally and stays scheduled; "provider truth wins" (CANCELLED/EXPIRED → SUCCEEDED, `late`) and the owner refunds late money (sagas `payrefund.v1`); refunds are records (`payment.refunds`, idempotent per key, one live per intent, retried, FAILED → `payment.refund_failed`); signed webhook inbox (`payment.provider_events`, 200 at once, worker applies, amount checked); history (`intent_transitions`), PSP call log (`provider_calls`); events on two outbox channels (owner callback, event bus → Notification `PAYMENT`); the saga engine compensates the failing step and has `RetryForever` steps | No "charged but neither credited nor refunded" path; a slow or absent PSP degrades, never double-charges |
+| GL-ADR-059 | **Accepted** (2026-12-02) | Subscription pays invoices through the Payment Service (phase 2 of 053): saga `invoicepay.v1` (create_intent → await_payment → apply_invoice, one transaction under the subscription and invoice locks; an invoice already paid refunds the newcomer); the card vault moves to Payment (`payment.payment_methods`); Subscription authorises and proxies, holds no card data and no PayOS client; Payment calls back with `SUBSCRIPTION_PAYMENT_EVENTS_KEY` | One place collects money; an invoice is paid at most once (R-10 closed) |
+| GL-ADR-060 | **Accepted** (2026-12-02) | Alerts reach people: Alertmanager routes `page` (at once, hourly) and `ticket` (grouped 5 min, every 4 h) to Slack; the Incoming Webhook URL is read from an untracked file (`api_url_file`), never committed; payment rules in `rules/payment.yml` (forged webhooks ≥ 5 / 5 min, amount mismatch, failure spike, PSP down, unresolved reconciliation, FAILED refunds, unrefunded late money, STUCK saga steps) | R-06 closed for local; on-call rotation still needs a real environment |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -1211,3 +1214,97 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
     - đối soát sổ cái ra 0.
   - Cosmetics: `TestDesignerStudioFlow` (offer, grant idempotent, retire) và unit `TestPackCoinPrice`.
   - E2E `tools/e2e/scenarios/e2e_pack_buy.py` đạt 17/17: designer phát hành gói 49.000 đ (129 Coin), người mua mua qua giao diện, bị trừ Coin một lần, nhận đủ 3 món và mặc gói; mua lại thì nhận 409; gói đã retire thì nhận 409; loadout của người mua được khôi phục sau test.
+
+## 3.40 GL-ADR-058 — Thanh toán chịu lỗi: đối soát, hoàn tiền, webhook (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:**
+  - Rà code cho thấy một lỗi làm mất tiền người dùng. Ở `topup.v1`, nếu người mua trả tiền đúng lúc saga tới deadline, bù trừ chỉ huỷ intent rồi đóng đơn FAILED: tiền đã thu nhưng không cộng Coin, cũng không hoàn.
+  - Tiền về sau khi saga đã kết thúc bị bỏ qua.
+  - PayOS sập thì intent quá hạn không bao giờ được đóng.
+  - Payment chưa có webhook, chưa có log gọi PSP, chưa có bản ghi hoàn tiền.
+  - Owner yêu cầu thiết kế theo bài "Từ số 0 đến hệ thống thanh toán" (Viblo), kết hợp saga.
+- **Quyết định:**
+  - **Không coi "không trả lời" là thất bại.** PSP timeout 5 s, GET retry 2 lần, có breaker. Tạo link mà không có câu trả lời thì intent vẫn PENDING với `link_state = UNKNOWN`; trả 202 cho owner. Reconciler hỏi PayOS theo `orderCode` (tính từ intent id):
+    - link không tồn tại → FAILED `LINK_NOT_CREATED`;
+    - link có tồn tại → huỷ link ở PayOS, intent CANCELLED `LINK_UNKNOWN`.
+  - **Huỷ luôn thành công ở local.** Cancel hỏi PayOS trước; đã PAID thì trả về SUCCEEDED để owner hoàn tiền. PayOS không trả lời thì huỷ local, và intent vẫn nằm trong lịch đối soát.
+  - **Provider truth wins.** CANCELLED/EXPIRED có thể sang SUCCEEDED (cờ `late`) khi PayOS xác nhận đã thu. Đơn đã đóng thì không mở lại: owner tự hoàn bằng saga `payrefund.v1`, key `late:<intent>`.
+  - **PSP sập lâu:** quá hạn + 30 phút thì intent PENDING thành EXPIRED `PSP_UNREACHABLE` và vẫn được hỏi lại tới 7 ngày.
+  - **Hoàn tiền là bản ghi riêng.** `payment.refunds` idempotent theo `(intent, key)`, mỗi intent chỉ có một refund đang sống, retry có backoff. Sau 12 lần thì FAILED, phát `payment.refund_failed` kèm cảnh báo page; operator retry qua API nội bộ. Ở local, refund là giả lập: thẻ giả lập, và mock PayOS (PayOS thật không có API refund công khai).
+  - **Webhook theo bài viết.** Route public duy nhất của Payment là `POST /v1/webhooks/payos` (Traefik chỉ mở đúng path này):
+    - xác minh HMAC so sánh constant-time; sai thì 401, tăng metric và ghi log, không ghi body;
+    - đúng thì lưu vào inbox `payment.provider_events` (dedup theo `(provider, event id)`) và trả 200 ngay;
+    - worker áp dụng sau: khoá intent, chuyển trạng thái có điều kiện, kiểm số tiền (lệch thì không áp dụng và cảnh báo);
+    - redirect của người mua không bao giờ đổi trạng thái.
+  - **Dấu vết:** `intent_transitions` lưu mọi lần chuyển trạng thái cùng nguồn; `provider_calls` lưu mọi lời gọi PSP, đã làm sạch.
+  - **Hai kênh outbox:** callback cho owner, và bus (SNS) cho Notification. Notification tạo thông báo `PAYMENT` cho người trả tiền.
+  - **Saga engine:**
+    - bước lỗi được bù trừ trước, kể cả khi lỗi vì deadline;
+    - `RetryForever` cho các bước không được bù trừ (cộng Coin, áp invoice, đóng đơn), báo `STUCK`;
+    - có job quét đơn mồ côi;
+    - `packbuy.v1` thu hồi grant (Cosmetics `POST /internal/v1/orders/{id}/revoke`) trước khi hoàn Coin.
+  - **Client:**
+    - một idempotency key cho mỗi ý định mua, lưu ở `sessionStorage`;
+    - lỗi mạng, timeout hoặc 5xx thì giữ key; câu trả lời cuối thì bỏ key;
+    - nút thanh toán khoá đồng bộ và hiện loading;
+    - BFF chờ 15 s cho các route thanh toán.
+- **Phương án đã cân nhắc:**
+  - Coi timeout là FAILED: có thể thu tiền mà đơn đã đóng, không có ai hoàn.
+  - Mở lại đơn khi tiền về muộn: trạng thái đơn khó lý giải, và với invoice thì có thể thu hai lần.
+- **Hệ quả:**
+  - Payment thêm 4 bảng (migration 00002). Worker có thêm reconciler, refund worker và inbox worker.
+  - Mỗi lần chuyển trạng thái ghi hai dòng outbox khi bus bật.
+- **Kiểm chứng:**
+  - Integration test của Payment:
+    - PSP timeout khi tạo;
+    - huỷ khi PSP sập rồi tiền về muộn;
+    - PSP sập quá hạn;
+    - hoàn tiền: idempotent, bỏ cuộc, operator retry;
+    - inbox webhook: trùng, sai số tiền, đơn lạ;
+    - kênh bus;
+    - kho thẻ.
+  - Commerce: lỗi deadline (test hồi quy), tiền về muộn, đơn mồ côi, grant bị mất câu trả lời.
+  - Unit test của saga engine.
+  - E2E `tools/e2e/scenarios/e2e_payment_resilience.py`.
+
+## 3.41 GL-ADR-059 — Subscription thu tiền qua Payment Service (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:**
+  - Subscription vẫn tự gọi PayOS và giữ kho thẻ riêng (R-10).
+  - `apply()` có thể đánh dấu attempt SUCCEEDED trong khi invoice không còn mở, tức là tiền đã thu mà không được áp vào đâu.
+  - Event và settle nằm ở hai transaction khác nhau.
+  - AutoCharge không claim, nên hai worker có thể cùng trừ tiền.
+- **Quyết định:**
+  - Mỗi payment attempt là một đơn, chạy saga `invoicepay.v1`:
+    1. `create_intent` (owner `subscription`, `owner_ref` = attempt id);
+    2. `await_payment` (20 phút);
+    3. `apply_invoice`: một transaction, khoá subscription rồi invoice, ghi event một lần, attempt thành SUCCEEDED. Invoice không còn ISSUED thì Fail và bù trừ hoàn tiền (`DUPLICATE_PAYMENT`). Mỗi invoice chỉ được trả một lần.
+  - Kho thẻ chuyển sang Payment (`payment.payment_methods`, migration 00003). Thêm lại cùng một thẻ thì trả về thẻ cũ. Subscription kiểm quyền (người dùng, hoặc quản trị community) rồi gọi API nội bộ; không giữ số thẻ và không giữ client PayOS.
+  - Checkout từ chối cùng `Idempotency-Key` nhưng khác provider hoặc khác thẻ (409). PSP chậm thì trả 202 và client poll.
+  - Renewal: key = hash(invoice, số thứ tự lần thử), nên nhiều worker cùng chạy chỉ tạo một attempt. Có job quét attempt mồ côi.
+  - Payment gọi callback `POST /internal/v1/payment-events` bằng key riêng `SUBSCRIPTION_PAYMENT_EVENTS_KEY`.
+  - Gỡ webhook, adapter PayOS, mock và domain thẻ khỏi Subscription. Bảng `subscription.payment_methods` cũ giữ lại theo nguyên tắc forward-only, đã đánh dấu deprecated.
+- **Hệ quả:** thẻ test đã lưu trước đây ở Subscription phải thêm lại. Worker của Subscription mở metrics ở `:9286`.
+- **Kiểm chứng:** integration test của Subscription:
+  - thẻ: duyệt, từ chối, key bị dùng lại;
+  - PayOS + thẻ trả trùng một invoice → hoàn khoản sau;
+  - tiền về muộn sau khi hết hạn → hoàn;
+  - trả đúng lúc deadline → hoàn;
+  - AutoCharge đồng thời → một attempt;
+  - attempt mồ côi được xử lý.
+
+## 3.42 GL-ADR-060 — Cảnh báo gửi tới người (Slack) (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:** Alertmanager đã định tuyến page/ticket nhưng chưa có receiver (R-06). Owner yêu cầu cảnh báo khi webhook xác minh chữ ký thất bại liên tục, gửi về Slack.
+- **Quyết định:**
+  - Receiver `page` và `ticket` dùng `slack_configs` với `api_url_file: /etc/alertmanager/secrets/slack_webhook_url`. File này đã gitignore; mẫu nằm ở `slack_webhook_url.example`.
+  - Template chỉ dùng label và annotation (không có dữ liệu request).
+  - `page` gửi ngay và lặp mỗi giờ; `ticket` gom 5 phút và lặp mỗi 4 giờ.
+  - Luật thanh toán nằm ở `rules/payment.yml` (xem [slo.md §6b](slo.md#payment)).
+- **Hệ quả:**
+  - URL Slack là bí mật, không bao giờ nằm trong repo. Thiếu file thì việc gửi thất bại (`alertmanager_notifications_failed_total`) nhưng UI vẫn hiển thị cảnh báo.
+  - Chưa có lịch trực; cần khi có môi trường thật.
+- **Kiểm chứng:** E2E gửi 6 webhook sai chữ ký. Cảnh báo firing trong Alertmanager, và Alertmanager gửi Slack thành công (`alertmanager_notifications_total{integration="slack"}` tăng, failed = 0).

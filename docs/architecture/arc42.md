@@ -63,7 +63,7 @@ C4Context
 | Đối tác | Giao thức | Ai gọi | Ghi chú |
 |---|---|---|---|
 | Cognito | OIDC / JWKS | Identity, gateway-auth, mọi service (xác minh token) | Chỉ access token, RS256, kiểm issuer và client_id |
-| PayOS | HTTPS | Payment Service | Mock local `services/subscription/cmd/payos-mock`; Subscription vẫn gọi trực tiếp (phase 2) |
+| PayOS | HTTPS | Payment Service | Mock local `services/payment/cmd/payos-mock` (có giả lập lỗi); webhook chỉ vào Payment; Commerce và Subscription đều thu qua Payment (GL-ADR-058/059) |
 | Ollama | HTTP | services/search (`libs/py/glitch_ai`) | Có breaker và fallback; đồng ý dùng AI mặc định tắt |
 | Trình duyệt | HTTPS, WS, LL-HLS, WebRTC | — | Qua Traefik (`*.localhost`) và Next.js BFF |
 

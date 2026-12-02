@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useMemo, useRef } from "react";
+import { useMemo, useState } from "react";
 
+import { createClickLock } from "@/lib/payments/click-lock";
 import { intentKey, outcomeOf, retireKey, sessionKeyStore } from "@/lib/payments/idempotency";
 
 /**
@@ -33,17 +34,6 @@ export function usePaymentKey(scope: string) {
  *   <Button loading={pay.isPending} onClick={() => guard(() => pay.mutateAsync())}>
  */
 export function useClickLock() {
-  const locked = useRef(false);
-  return useCallback((run: () => Promise<unknown> | unknown) => {
-    if (locked.current) return;
-    locked.current = true;
-    Promise.resolve()
-      .then(run)
-      .catch(() => {
-        /* the mutation's onError shows it */
-      })
-      .finally(() => {
-        locked.current = false;
-      });
-  }, []);
+  const [lock] = useState(createClickLock);
+  return lock.run;
 }

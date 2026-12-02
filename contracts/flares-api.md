@@ -67,7 +67,7 @@ card{brand, last4}?, checkout_url? (PENDING only), welcome_gift_sku?, paid_at?, 
   end of December 2026). A good card is charged and credited in the same request; a refused card closes the order
   FAILED (422). Only the brand and the last four digits are stored; the number and CVC are never stored or logged.
 - **PAYOS** (in Payment): the order carries the checkout URL. The return page `/app/wallet/topup/return?order=<id>`
-  calls `confirm`. Locally PayOS is the loopback mock (`services/subscription/cmd/payos-mock`); without PayOS in
+  calls `confirm`. Locally PayOS is the loopback mock (`services/payment/cmd/payos-mock`); without PayOS in
   Payment the method is not offered (503 `payos_unavailable`).
 - **Settlement** (one transaction, order row `FOR UPDATE`, then the user account lock): a `TOP_UP` ledger transaction
   moves the bought Coins from the platform `TOPUP_SOURCE` account; the first paid top-up adds `bonus_percent`
