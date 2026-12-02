@@ -3,6 +3,7 @@ import { blockedIds, profilesFor, qs } from "@/lib/discovery/server";
 import type { CardWire, DiscussionWire, OccupancyWire } from "@/lib/discovery/shape";
 import { privateJson, requireToken } from "@/lib/bff/session";
 import { part, upstreamJson, type Part } from "@/lib/bff/upstream";
+import { log } from "@/lib/log";
 
 const skip = <T,>(): Promise<Part<T>> => Promise.resolve({ ok: true, data: { items: [] } as T });
 
@@ -70,7 +71,7 @@ export async function GET(): Promise<Response> {
   ]);
 
   for (const [name, r] of Object.entries({ readStates, announcements, feed, occupancy, rosters, presence, recommended, spotlight, trending })) {
-    if (!r.ok) console.warn(`bff/home: ${name} failed (${r.status} ${r.code})`);
+    if (!r.ok) log.warn("bff/home: part failed", { part: name, status: r.status, code: r.code });
   }
   const profiles = await profilesFor(homeProfileIds({ announcements, feed }));
   return privateJson(
