@@ -1,0 +1,134 @@
+# Self-monitoring of the telemetry pipeline (GL-ADR-061). Monitoring that
+# fails silently is worse than no monitoring, so:
+#   - Watchdog always fires. Alertmanager routes it to a null receiver, and
+#     tools/obs-watchdog.py checks that it is present. If Prometheus,
+#     Alertmanager or the evaluation loop dies, the watchdog posts to
+#     #alert-critical directly (a dead man's switch outside the stack).
+#   - Every other pipeline failure below routes to #alerts-infrastructure.
+#     Alertmanager notification failures are P1, so they are also sent to
+#     critical; Slack itself failing is caught by the external watchdog.
+groups:
+  - name: observability
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels: { priority: P3, severity: none, channel: watchdog, owner: team-platform, service: prometheus }
+        annotations:
+          summary: Always firing. It proves that Prometheus evaluates rules and that Alertmanager receives them.
+          impact: None. Its absence is the alert (tools/obs-watchdog.py).
+          dashboard: http://localhost:3001/d/glitch-observability
+          logs: docker logs glitch-prometheus --since 10m
+          traces: n/a
+          runbook: docs/observability/runbooks.md#watchdog
+      - alert: TelemetryBackendDown
+        expr: up{job=~"otel-collector|loki|jaeger|alertmanager|grafana"} == 0
+        for: 3m
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, component: observability }
+        annotations:
+          summary: "{{ $labels.job }} is down."
+          impact: "No user impact (telemetry is asynchronous), but diagnosis is blind: {{ $labels.job }} data is missing or buffered."
+          dashboard: http://localhost:3001/d/glitch-observability
+          logs: docker logs glitch-{{ $labels.job }} --since 10m
+          traces: n/a
+          runbook: docs/observability/runbooks.md#telemetry-backend-down
+      - alert: AlertNotificationsFailing
+        expr: sum by (integration) (increase(alertmanager_notifications_failed_total[10m])) > 0
+        labels: { priority: P1, severity: high, channel: infrastructure, owner: team-platform, service: alertmanager, component: observability }
+        annotations:
+          summary: "Alertmanager failed to deliver {{ $value | humanize }} {{ $labels.integration }} notification(s) in 10 min."
+          impact: On-call may not be receiving alerts (a wrong or revoked webhook, or Slack is down).
+          dashboard: http://localhost:3001/d/glitch-observability
+          logs: docker logs glitch-alertmanager --since 15m
+          traces: n/a
+          runbook: docs/observability/runbooks.md#alert-delivery
+      - alert: PrometheusNotificationsDropped
+        expr: increase(prometheus_notifications_dropped_total[10m]) > 0 or increase(prometheus_notifications_errors_total[10m]) > 0
+        labels: { priority: P1, severity: high, channel: infrastructure, owner: team-platform, service: prometheus, component: observability }
+        annotations:
+          summary: Prometheus failed to send alerts to Alertmanager.
+          impact: Firing alerts may not reach Slack.
+          dashboard: http://localhost:3001/d/glitch-observability
+          logs: docker logs glitch-prometheus --since 15m
+          traces: n/a
+          runbook: docs/observability/runbooks.md#alert-delivery
+      - alert: RuleEvaluationFailures
+        expr: sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total[10m])) > 0
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, service: prometheus, component: observability }
+        annotations:
+          summary: "Rule group {{ $labels.rule_group }} failed to evaluate {{ $value | humanize }} time(s) in 10 min."
+          impact: The alerts in that group are blind.
+          dashboard: http://localhost:3001/d/glitch-observability
+          logs: docker logs glitch-prometheus --since 15m
+          traces: n/a
+          runbook: docs/observability/runbooks.md#rule-failures
+      - alert: CollectorQueueFilling
+        # The persistent sending queue absorbs a backend outage. When it fills
+        # up, new telemetry is dropped (never pushed back onto the services).
+        expr: max by (exporter) (otelcol_exporter_queue_size) / max by (exporter) (otelcol_exporter_queue_capacity) > 0.7
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, service: otel-collector, component: observability }
+        annotations:
+          summary: "Collector exporter {{ $labels.exporter }} queue is {{ $value | humanizePercentage }} full."
+          impact: Its backend (Jaeger or Loki) is down or slow; at 100 % new traces and logs are dropped.
+          dashboard: http://localhost:3001/d/glitch-observability
+          logs: docker logs glitch-otel-collector --since 15m
+          traces: n/a
+          runbook: docs/observability/runbooks.md#collector-backpressure
+      - alert: CollectorDroppingTelemetry
+        # Matched by name pattern because these counters appear only after the
+        # first failure (and get _total in newer Collector releases).
+        expr: |
+          sum by (exporter) (rate({__name__=~"otelcol_exporter_send_failed_(spans|log_records|metric_points)(_total)?"}[5m])) > 0
+          or sum by (receiver) (rate({__name__=~"otelcol_receiver_refused_(spans|log_records|metric_points)(_total)?"}[5m])) > 0
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, service: otel-collector, component: observability }
+        annotations:
+          summary: The Collector is failing to export, or is refusing telemetry (memory limiter).
+          impact: Traces and logs for this period are incomplete.
+          dashboard: http://localhost:3001/d/glitch-observability
+          logs: docker logs glitch-otel-collector --since 15m
+          traces: n/a
+          runbook: docs/observability/runbooks.md#collector-backpressure
+      - alert: LokiIngestionErrors
+        expr: |
+          sum(rate(loki_request_duration_seconds_count{route=~"otlp_v1_logs|loki_api_v1_push|/logproto.Pusher/Push", status_code=~"5.."}[5m])) > 0
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, service: loki, component: observability }
+        annotations:
+          summary: Loki is failing log pushes with 5xx.
+          impact: Logs queue in the Collector, and are dropped once its queue is full.
+          dashboard: http://localhost:3001/d/glitch-observability
+          logs: docker logs glitch-loki --since 15m
+          traces: n/a
+          runbook: docs/observability/runbooks.md#collector-backpressure
+      - alert: TelemetryGap
+        # Missing-data detection for the business gauges. The process is up, but
+        # a gauge that must always exist is gone: its observe loop is broken, and
+        # the money alerts reading it are silently blind.
+        expr: |
+          label_replace(max(up{job="payment", unit="outbox-relay"}) == 1 unless on () count(payment_refunds_failed), "job", "payment", "", "")
+          or label_replace(max(up{job="commerce", unit="outbox-relay"}) == 1 unless on () count(saga_failed_instances{service="commerce"}), "job", "commerce", "", "")
+          or label_replace(max(up{job="subscription", unit="worker"}) == 1 unless on () count(saga_failed_instances{service="subscription"}), "job", "subscription", "", "")
+          or label_replace(max(up{job="commerce", unit="outbox-relay"}) == 1 unless on () count(ledger_reconcile_imbalance_units), "job", "commerce-ledger", "", "")
+        for: 10m
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, component: observability }
+        annotations:
+          summary: "A required business gauge is missing although its process is up ({{ $labels.job }})."
+          impact: Money-flow alerts for this source cannot fire; payment or ledger problems would go unseen.
+          dashboard: http://localhost:3001/d/glitch-observability
+          logs: '{service_instance_unit=~"outbox-relay|worker"} |= "observe"'
+          traces: n/a
+          runbook: docs/observability/runbooks.md#telemetry-gap
+      - alert: MetricsCardinalityHigh
+        # Cost control: a label with unbounded values (ids, emails, raw paths)
+        # shows up as a jump in active series.
+        expr: prometheus_tsdb_head_series > 150000
+        for: 15m
+        labels: { priority: P3, severity: info, channel: infrastructure, owner: team-platform, service: prometheus, component: observability }
+        annotations:
+          summary: "Prometheus holds {{ $value | humanize }} active series."
+          impact: Memory and query cost grow; a high-cardinality label probably slipped in.
+          dashboard: http://localhost:3001/d/glitch-observability
+          logs: "n/a (query: topk(10, count by (__name__) ({__name__=~\".+\"})))"
+          traces: n/a
+          runbook: docs/observability/runbooks.md#cardinality

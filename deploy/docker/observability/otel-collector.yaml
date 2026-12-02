@@ -29,7 +29,9 @@ receivers:
       grpc:
         endpoint: 0.0.0.0:4317
   filelog/services:
-    include: [/logs/*.err.log]
+    # run-all writes <svc>.err.log, or <svc>.err.<HHMMSS>.log when the previous
+    # file is still locked (Windows); fingerprints keep a file from being read twice.
+    include: [/logs/*.err.log, /logs/*.err.*.log]
     start_at: end
     include_file_name: true
     max_log_size: 64KiB

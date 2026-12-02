@@ -1,47 +1,126 @@
-# Local Alertmanager (risk R-06, GL-ADR-060). Prometheus sends every firing
-# rule from rules/*.yml here; alerts are grouped per service and routed by
-# severity to Slack:
-#   - page   (money at risk, forged webhooks, a stuck saga): at once, every hour
-#   - ticket (needs a look this working day): grouped for 5 minutes, every 4 h
-# The Slack Incoming Webhook URL is a secret: it is read from an untracked
-# file (secrets/slack_webhook_url, gitignored; template next to this file)
-# and never written here. Without the file the alerts still show in the
-# Alertmanager UI (http://localhost:9097) and Grafana; sends fail and count
-# in alertmanager_notifications_failed_total.
+# Local Alertmanager (GL-ADR-060, GL-ADR-061). Routes alerts by label to six
+# Slack receivers.
+#
+#   priority P0|P1  -> #alert-critical (a copy; continue: true)
+#   channel         -> #alerts-payment | #alerts-security | #alerts-infrastructure
+#                      | #alerts-services | #alert-media
+#   Watchdog        -> null receiver (tools/obs-watchdog.py checks it is present)
+#
+# Timing per priority (escalation by repetition, while the alert keeps firing):
+#   P0  group_wait 10s, repeat every 15m
+#   P1  group_wait 10s, repeat every 1h
+#   P2  group_wait 1m,  repeat every 4h
+#   P3  group_wait 5m,  repeat every 12h
+# Resolved notifications are sent for every receiver.
+#
+# Each Slack Incoming Webhook URL is a secret. It is read from an untracked
+# file, secrets/slack_<receiver> (gitignored; see slack_webhook_url.example),
+# and never written here. One URL per Slack channel; until each channel has its
+# own webhook, the files may hold the same URL (the message title still names
+# the channel). Alert routing is tested by tools/obs-verify.py (amtool).
 route:
-  receiver: ticket
-  group_by: [alertname, service]
-  group_wait: 5m
+  receiver: alerts-services
+  group_by: [alertname, service, env]
+  group_wait: 1m
   group_interval: 5m
   repeat_interval: 4h
   routes:
-    - matchers: [severity="page"]
-      receiver: page
+    - matchers: [alertname="Watchdog"]
+      receiver: watchdog
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 1m
+
+    # The critical copy. P0 and P1 go to #alert-critical, then continue to
+    # their own channel as well.
+    - matchers: [priority="P0"]
+      receiver: alert-critical
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 15m
+      continue: true
+    - matchers: [priority="P1"]
+      receiver: alert-critical
       group_wait: 10s
       group_interval: 1m
       repeat_interval: 1h
+      continue: true
 
-# A paging alert silences the ticket-level alerts of the same service.
+    - matchers: [channel="payment"]
+      receiver: alerts-payment
+      routes: &timing
+        - { matchers: [priority=~"P0|P1"], group_wait: 10s, group_interval: 1m, repeat_interval: 1h }
+        - { matchers: [priority="P3"], group_wait: 5m, group_interval: 15m, repeat_interval: 12h }
+    - matchers: [channel="security"]
+      receiver: alerts-security
+      routes: *timing
+    - matchers: [channel="infrastructure"]
+      receiver: alerts-infrastructure
+      routes: *timing
+    - matchers: [channel="media"]
+      receiver: alert-media
+      routes: *timing
+    - matchers: [channel="services"]
+      receiver: alerts-services
+      routes: *timing
+
 inhibit_rules:
-  - source_matchers: [severity="page"]
-    target_matchers: [severity="ticket"]
+  # A service that is down explains every other alert of that service.
+  - source_matchers: [alertname="ServiceDown"]
+    target_matchers: [alertname!="ServiceDown"]
     equal: [service]
+  # PostgreSQL down explains the 5xx, burn-rate and outbox alerts everywhere.
+  - source_matchers: [alertname="PostgresDown"]
+    target_matchers: [priority=~"P1|P2|P3", channel=~"services|payment|media"]
+  # LiveKit down explains the media quality alerts.
+  - source_matchers: [alertname="LiveKitDown"]
+    target_matchers: [channel="media", alertname!="LiveKitDown"]
+  # A fast burn covers the slow burn of the same SLO.
+  - source_matchers: [alertname=~".*FastBurn"]
+    target_matchers: [alertname=~".*SlowBurn"]
+    equal: [slo]
+  # An escalated alert hides its lower tier (OutboxStalled hides OutboxLagging).
+  # Alertmanager treats a missing label as equal, so family must be present.
+  - source_matchers: [priority=~"P0|P1", family=~".+"]
+    target_matchers: [priority=~"P2|P3", family=~".+"]
+    equal: [family, service]
 
 templates:
   - /etc/alertmanager/slack.tmpl
 
 receivers:
-  - name: page
+  - name: watchdog
+  - name: alert-critical
     slack_configs:
-      - api_url_file: /etc/alertmanager/secrets/slack_webhook_url
+      - &slack
+        api_url_file: /etc/alertmanager/secrets/slack_alert-critical
+        channel: "#alert-critical"
         send_resolved: true
-        color: '{{ if eq .Status "firing" }}danger{{ else }}good{{ end }}'
+        color: '{{ template "glitch.slack.color" . }}'
         title: '{{ template "glitch.slack.title" . }}'
         text: '{{ template "glitch.slack.text" . }}'
-  - name: ticket
+  - name: alerts-payment
     slack_configs:
-      - api_url_file: /etc/alertmanager/secrets/slack_webhook_url
-        send_resolved: true
-        color: '{{ if eq .Status "firing" }}warning{{ else }}good{{ end }}'
-        title: '{{ template "glitch.slack.title" . }}'
-        text: '{{ template "glitch.slack.text" . }}'
+      - <<: *slack
+        api_url_file: /etc/alertmanager/secrets/slack_alerts-payment
+        channel: "#alerts-payment"
+  - name: alerts-security
+    slack_configs:
+      - <<: *slack
+        api_url_file: /etc/alertmanager/secrets/slack_alerts-security
+        channel: "#alerts-security"
+  - name: alerts-infrastructure
+    slack_configs:
+      - <<: *slack
+        api_url_file: /etc/alertmanager/secrets/slack_alerts-infrastructure
+        channel: "#alerts-infrastructure"
+  - name: alerts-services
+    slack_configs:
+      - <<: *slack
+        api_url_file: /etc/alertmanager/secrets/slack_alerts-services
+        channel: "#alerts-services"
+  - name: alert-media
+    slack_configs:
+      - <<: *slack
+        api_url_file: /etc/alertmanager/secrets/slack_alert-media
+        channel: "#alert-media"

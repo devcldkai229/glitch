@@ -297,7 +297,7 @@ func NewMux(d Deps) *http.ServeMux {
 			metrics.WebhookSignatureFailures.WithLabelValues("payos", reason).Inc()
 			metrics.Webhooks.WithLabelValues("payos", "rejected").Inc()
 			// Never the body: only why, and where it came from.
-			slog.Warn("payment: webhook signature rejected", "provider", "payos", "reason", reason,
+			slog.WarnContext(r.Context(), "payment: webhook signature rejected", "provider", "payos", "reason", reason,
 				"client", clientIP(r), "user_agent", clipUA(r.UserAgent()))
 			writeError(w, http.StatusUnauthorized, "invalid_signature", "signature does not verify")
 			return

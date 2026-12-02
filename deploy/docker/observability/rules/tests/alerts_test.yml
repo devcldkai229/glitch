@@ -1,0 +1,241 @@
+# promtool unit tests of the alert catalog (GL-ADR-061). Run them with
+# tools/obs-verify.py, or directly:
+#   promtool test rules deploy/docker/observability/rules/tests/alerts_test.yml
+# Each case checks the threshold, the routing labels (priority, channel, owner)
+# and, for missing data, that silence is an alert.
+rule_files:
+  - ../slo.yml
+  - ../payment.yml
+  - ../services.yml
+  - ../infrastructure.yml
+  - ../security.yml
+  - ../media.yml
+  - ../observability.yml
+
+evaluation_interval: 30s
+
+tests:
+  # Forged webhooks: six signature failures in 5 min fire; three do not.
+  - name: webhook signature failures
+    interval: 30s
+    input_series:
+      - series: 'payment_webhook_signature_failures_total{provider="payos", reason="mismatch", job="payment", unit="api"}'
+        values: '0 0 1 2 3 4 5 6 6 6 6 6'
+      - series: 'payment_webhook_signature_failures_total{provider="other", reason="mismatch", job="payment", unit="api"}'
+        values: '0 0 1 2 3 3 3 3 3 3 3 3'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PaymentWebhookSignatureFailures
+        exp_alerts:
+          - exp_labels: { alertname: PaymentWebhookSignatureFailures, provider: payos, priority: P1, severity: high, channel: security, owner: team-payments, service: payment }
+            exp_annotations:
+              summary: "6 payos webhooks failed signature verification in 5 min (forged, or a wrong checksum key)."
+              impact: If the key is wrong, real payments are confirmed only by the reconciler (minutes late). If forged, nobody is credited.
+              dashboard: http://localhost:3001/d/glitch-payments
+              logs: '{service_name="payment"} |= "signature"'
+              traces: http://localhost:16686/search?service=payment&operation=POST%20%2Fv1%2Fwebhooks%2Fpayos
+              runbook: docs/observability/runbooks.md#payment-webhook-signature
+
+  # Ownership and priority come from glitch:service_owner: payment (tier 1)
+  # is P1, media (tier 2) is P2. A service that is up does not alert.
+  - name: service down uses the owner registry
+    interval: 30s
+    input_series:
+      - series: 'up{job="payment", unit="api", instance="host.docker.internal:9096"}'
+        values: '0x10'
+      - series: 'up{job="payment", unit="outbox-relay", instance="host.docker.internal:9296"}'
+        values: '0x10'
+      - series: 'up{job="media", unit="api", instance="host.docker.internal:9097"}'
+        values: '0x10'
+      - series: 'up{job="identity", unit="api", instance="host.docker.internal:9081"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: { alertname: ServiceDown, service: payment, job: payment, owner: team-payments, tier: "1", priority: P1, severity: high, channel: services }
+            exp_annotations: &down_payment
+              summary: "payment is down (every metrics target has failed its scrape for 2 minutes)."
+              impact: "Every feature served by payment fails; callers degrade or fail through their breakers."
+              dashboard: http://localhost:3001/d/glitch-services?var-service=payment
+              logs: '{service_name="payment"} | severity_text=~"ERROR|FATAL"'
+              traces: http://localhost:16686/search?service=payment
+              runbook: docs/observability/runbooks.md#service-down
+          - exp_labels: { alertname: ServiceDown, service: media, job: media, owner: team-media, tier: "2", priority: P2, severity: warning, channel: services }
+            exp_annotations:
+              summary: "media is down (every metrics target has failed its scrape for 2 minutes)."
+              impact: "Every feature served by media fails; callers degrade or fail through their breakers."
+              dashboard: http://localhost:3001/d/glitch-services?var-service=media
+              logs: '{service_name="media"} | severity_text=~"ERROR|FATAL"'
+              traces: http://localhost:16686/search?service=media
+              runbook: docs/observability/runbooks.md#service-down
+      - eval_time: 1m
+        alertname: ServiceDown
+        exp_alerts: []
+
+  # Missing data: the relay is up but its business gauge is gone.
+  - name: telemetry gap on a missing money gauge
+    interval: 1m
+    input_series:
+      - series: 'up{job="payment", unit="outbox-relay"}'
+        values: '1x15'
+      - series: 'up{job="commerce", unit="outbox-relay"}'
+        values: '1x15'
+      - series: 'saga_failed_instances{service="commerce", saga="topup.v1", job="commerce", unit="outbox-relay"}'
+        values: '0x15'
+      - series: 'ledger_reconcile_imbalance_units{service="commerce", job="commerce", unit="outbox-relay"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: TelemetryGap
+        exp_alerts:
+          - exp_labels: { alertname: TelemetryGap, job: payment, priority: P2, severity: warning, channel: infrastructure, owner: team-platform, component: observability }
+            exp_annotations:
+              summary: "A required business gauge is missing although its process is up (payment)."
+              impact: Money-flow alerts for this source cannot fire; payment or ledger problems would go unseen.
+              dashboard: http://localhost:3001/d/glitch-observability
+              logs: '{service_instance_unit=~"outbox-relay|worker"} |= "observe"'
+              traces: n/a
+              runbook: docs/observability/runbooks.md#telemetry-gap
+
+  # Business success differs from technical success: a top-up paid but
+  # sitting in credit_coins for minutes.
+  - name: top-up paid but not credited
+    interval: 1m
+    input_series:
+      - series: 'saga_open_oldest_seconds{service="commerce", saga="topup.v1", step="credit_coins", state="RUNNING", job="commerce", unit="outbox-relay"}'
+        values: '0 60 120 180 240 300 360 420'
+      - series: 'saga_open_oldest_seconds{service="commerce", saga="topup.v1", step="await_payment", state="WAITING", job="commerce", unit="outbox-relay"}'
+        values: '0 60 120 180 240 300 360 420'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TopupPaidNotCredited
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: TopupPaidNotCredited
+        exp_alerts:
+          - exp_labels: { alertname: TopupPaidNotCredited, service: commerce, saga: topup.v1, step: credit_coins, priority: P1, severity: high, channel: payment, owner: team-commerce }
+            exp_annotations:
+              summary: "A paid top-up has been waiting 7m 0s to be credited."
+              impact: A user paid and has not received their Coins.
+              dashboard: http://localhost:3001/d/glitch-payments
+              logs: '{service_name="commerce", service_instance_unit="outbox-relay"} |= "credit_coins"'
+              traces: http://localhost:16686/search?service=commerce
+              runbook: docs/observability/runbooks.md#paid-not-delivered
+
+  # P0: any ledger imbalance, with no for-clause.
+  - name: ledger imbalance is P0
+    interval: 1m
+    input_series:
+      - series: 'ledger_reconcile_imbalance_units{service="commerce", job="commerce", unit="outbox-relay"}'
+        values: '0 0 5'
+      - series: 'ledger_reconcile_mismatched_accounts{service="commerce", job="commerce", unit="outbox-relay"}'
+        values: '0 0 0'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: LedgerImbalance
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: LedgerImbalance
+        exp_alerts:
+          - exp_labels: { alertname: LedgerImbalance, job: commerce, unit: outbox-relay, priority: P0, severity: critical, channel: payment, owner: team-commerce, service: commerce }
+            exp_annotations:
+              summary: "Ledger reconciliation found an imbalance (5) or a wallet cache mismatch."
+              impact: Coin balances may be wrong; money correctness is broken. Freeze manual adjustments until it is explained.
+              dashboard: http://localhost:3001/d/glitch-payments
+              logs: '{service_name="commerce", service_instance_unit="outbox-relay"} |= "reconcile"'
+              traces: http://localhost:16686/search?service=commerce
+              runbook: docs/observability/runbooks.md#ledger
+
+  # Fast burn: 5 % of message sends fail for an hour (budget 0.1 %).
+  - name: message send fast burn
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_total{service="messaging", route="POST /v1/channels/{cid}/messages", method="POST", code="201"}'
+        values: '0+95x70'
+      - series: 'http_server_requests_total{service="messaging", route="POST /v1/channels/{cid}/messages", method="POST", code="503"}'
+        values: '0+5x70'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: MessageSendErrorBudgetFastBurn
+        exp_alerts:
+          - exp_labels: { alertname: MessageSendErrorBudgetFastBurn, priority: P1, severity: high, channel: services, owner: team-messaging, service: messaging, slo: message-send-availability }
+            exp_annotations:
+              summary: "Message sends fail at 5% (1 h)."
+              impact: Members cannot post in channels and threads; the composer shows a send error.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+              logs: '{service_name="messaging"} | severity_text=~"ERROR|WARN"'
+              traces: http://localhost:16686/search?service=messaging&tags=%7B%22error%22%3A%22true%22%7D
+              runbook: docs/observability/runbooks.md#message-send
+
+  # Healthy traffic: 0.05 % errors, well below every burn threshold.
+  - name: message send healthy
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_total{service="messaging", route="POST /v1/channels/{cid}/messages", method="POST", code="201"}'
+        values: '0+1999x400'
+      - series: 'http_server_requests_total{service="messaging", route="POST /v1/channels/{cid}/messages", method="POST", code="503"}'
+        values: '0+1x400'
+    alert_rule_test:
+      - eval_time: 390m
+        alertname: MessageSendErrorBudgetFastBurn
+        exp_alerts: []
+      - eval_time: 390m
+        alertname: MessageSendErrorBudgetSlowBurn
+        exp_alerts: []
+
+  # The pipeline watches itself: the Collector queue is nearly full.
+  - name: collector queue filling
+    interval: 1m
+    input_series:
+      - series: 'otelcol_exporter_queue_size{exporter="otlphttp/loki", job="otel-collector"}'
+        values: '100 4000 4000 4000 4000 4000 4000 4000'
+      - series: 'otelcol_exporter_queue_capacity{exporter="otlphttp/loki", job="otel-collector"}'
+        values: '5000x7'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: CollectorQueueFilling
+        exp_alerts:
+          - exp_labels: { alertname: CollectorQueueFilling, exporter: otlphttp/loki, priority: P2, severity: warning, channel: infrastructure, owner: team-platform, service: otel-collector, component: observability }
+            exp_annotations:
+              summary: "Collector exporter otlphttp/loki queue is 80% full."
+              impact: Its backend (Jaeger or Loki) is down or slow; at 100 % new traces and logs are dropped.
+              dashboard: http://localhost:3001/d/glitch-observability
+              logs: docker logs glitch-otel-collector --since 15m
+              traces: n/a
+              runbook: docs/observability/runbooks.md#collector-backpressure
+
+  # The dead man's switch always fires.
+  - name: watchdog
+    interval: 1m
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: Watchdog
+        exp_alerts:
+          - exp_labels: { alertname: Watchdog, priority: P3, severity: none, channel: watchdog, owner: team-platform, service: prometheus }
+            exp_annotations:
+              summary: Always firing. It proves that Prometheus evaluates rules and that Alertmanager receives them.
+              impact: None. Its absence is the alert (tools/obs-watchdog.py).
+              dashboard: http://localhost:3001/d/glitch-observability
+              logs: docker logs glitch-prometheus --since 10m
+              traces: n/a
+              runbook: docs/observability/runbooks.md#watchdog
+
+  # Wrong internal key on gRPC: security, P1.
+  - name: internal auth rejected
+    interval: 1m
+    input_series:
+      - series: 'grpc_server_handled_total{service="community", method="glitch.community.v1.AuthzService/Check", code="Unauthenticated"}'
+        values: '0 0 3 3'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: InternalAuthRejected
+        exp_alerts:
+          - exp_labels: { alertname: InternalAuthRejected, service: community, priority: P1, severity: high, channel: security, owner: team-security }
+            exp_annotations:
+              summary: "community rejected 3 internal gRPC call(s) without a valid internal key in 5 min."
+              impact: Calls between services fail closed (authorization denies); if it is an intrusion attempt, nothing was served.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=community
+              logs: '{service_name="community"} |= "Unauthenticated"'
+              traces: http://localhost:16686/search?service=community&tags=%7B%22rpc.grpc.status_code%22%3A%22Unauthenticated%22%7D
+              runbook: docs/observability/runbooks.md#internal-auth-rejected

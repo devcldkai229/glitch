@@ -1,0 +1,78 @@
+# Media and live alerts (GL-ADR-061), channel #alert-media. Server-side
+# sources: LiveKit's Prometheus endpoint (rooms, participants, packets,
+# quality) plus the broadcast, realtime and media services. Client-side
+# WebRTC stats (getStats: jitter, RTT and loss as seen by the viewer) are
+# PLANNED in docs/observability/alert-catalog.md.
+groups:
+  - name: media
+    rules:
+      - alert: LiveKitDown
+        expr: up{job="livekit"} == 0
+        for: 2m
+        labels: { priority: P1, severity: high, channel: media, owner: team-media, service: livekit, component: livekit }
+        annotations:
+          summary: The LiveKit SFU is not answering its metrics scrape.
+          impact: Voice channels and live broadcasts cannot be joined; rooms in progress drop.
+          dashboard: http://localhost:3001/d/glitch-media
+          logs: docker logs glitch-livekit --since 10m
+          traces: http://localhost:16686/search?service=broadcast
+          runbook: docs/observability/runbooks.md#livekit-down
+      - alert: MediaRetransmitRatioHigh
+        # NACK retransmits compared with initial packets: the network is losing
+        # packets between the SFU and the participants.
+        expr: |
+          sum(rate(livekit_packet_total{transmission="retransmit"}[5m]))
+            / clamp_min(sum(rate(livekit_packet_total{transmission="initial"}[5m])), 1e-9) > 0.05
+          and sum(rate(livekit_packet_total{transmission="initial"}[5m])) > 100
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: media, owner: team-media, service: livekit, component: livekit }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of media packets are retransmitted."
+          impact: Choppy audio and frozen video for participants.
+          dashboard: http://localhost:3001/d/glitch-media
+          logs: docker logs glitch-livekit --since 10m
+          traces: http://localhost:16686/search?service=broadcast
+          runbook: docs/observability/runbooks.md#media-quality
+      - alert: MediaPacketsDropped
+        expr: sum(rate(livekit_node_dropped_packets[5m])) > 10
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: media, owner: team-media, service: livekit, component: livekit }
+        annotations:
+          summary: "The SFU drops {{ $value | humanize }} packets/s."
+          impact: The SFU itself is overloaded (CPU or memory limit); every room on it degrades.
+          dashboard: http://localhost:3001/d/glitch-media
+          logs: docker logs glitch-livekit --since 10m
+          traces: http://localhost:16686/search?service=broadcast
+          runbook: docs/observability/runbooks.md#media-quality
+      - alert: MediaQualityPoor
+        # The share of connection-quality ratings at "poor" (bucket le=1),
+        # with at least a few ratings per minute.
+        expr: |
+          sum(rate(livekit_quality_rating_bucket{le="1"}[10m]))
+            / clamp_min(sum(rate(livekit_quality_rating_count[10m])), 1e-9) > 0.25
+          and sum(rate(livekit_quality_rating_count[10m])) > 0.05
+        for: 10m
+        labels: { priority: P2, severity: warning, channel: media, owner: team-media, service: livekit, component: livekit }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of connection-quality ratings are poor."
+          impact: Many participants hear and see degraded media.
+          dashboard: http://localhost:3001/d/glitch-media
+          logs: docker logs glitch-livekit --since 15m
+          traces: http://localhost:16686/search?service=broadcast
+          runbook: docs/observability/runbooks.md#media-quality
+      - alert: BroadcastJoinFailing
+        # Joining a broadcast needs a ticket then a playback grant; failures here
+        # mean viewers cannot watch.
+        expr: |
+          sum(rate(http_server_requests_total{service="broadcast", route=~"POST /v1/broadcasts/\\{id\\}/(ticket|playback)", code=~"5.."}[5m]))
+            / clamp_min(sum(rate(http_server_requests_total{service="broadcast", route=~"POST /v1/broadcasts/\\{id\\}/(ticket|playback)"}[5m])), 1e-9) > 0.05
+          and sum(rate(http_server_requests_total{service="broadcast", route=~"POST /v1/broadcasts/\\{id\\}/(ticket|playback)"}[5m])) > 0.05
+        for: 5m
+        labels: { priority: P1, severity: high, channel: media, owner: team-live, service: broadcast }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of broadcast joins (ticket or playback) fail with 5xx."
+          impact: Viewers cannot join live broadcasts.
+          dashboard: http://localhost:3001/d/glitch-media
+          logs: '{service_name="broadcast"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service=broadcast&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#broadcast-join

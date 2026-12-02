@@ -1,0 +1,149 @@
+# Service health alerts (GL-ADR-061), channel #alerts-services.
+#
+# Ownership is data: glitch:service_owner{service, owner, tier} is one series
+# per deployable. Generic alerts join it to get their owner and their priority
+# (a tier-1 service down is P1, a tier-2 one P2). A service missing from the
+# registry still alerts, owned by team-platform (the `or on(service)` branch),
+# so a forgotten entry never silences an alert. Keep this list in step with
+# prometheus.yml and docs/observability/alert-catalog.md.
+groups:
+  - name: ownership
+    interval: 1m
+    rules:
+      - { record: "glitch:service_owner", expr: vector(1), labels: { service: gateway-auth, owner: team-identity, tier: "1" } }
+      - { record: "glitch:service_owner", expr: vector(1), labels: { service: identity, owner: team-identity, tier: "1" } }
+      - { record: "glitch:service_owner", expr: vector(1), labels: { service: community, owner: team-community, tier: "1" } }
+      - { record: "glitch:service_owner", expr: vector(1), labels: { service: messaging, owner: team-messaging, tier: "1" } }
+      - { record: "glitch:service_owner", expr: vector(1), labels: { service: payment, owner: team-payments, tier: "1" } }
+      - { record: "glitch:service_owner", expr: vector(1), labels: { service: commerce, owner: team-commerce, tier: "1" } }
+      - { record: "glitch:service_owner", expr: vector(1), labels: { service: realtime, owner: team-realtime, tier: "1" } }
+      - { record: "glitch:service_owner", expr: vector(1), labels: { service: subscription, owner: team-payments, tier: "2" } }
+      - { record: "glitch:service_owner", expr: vector(1), labels: { service: notification, owner: team-messaging, tier: "2" } }
+      - { record: "glitch:service_owner", expr: vector(1), labels: { service: broadcast, owner: team-live, tier: "2" } }
+      - { record: "glitch:service_owner", expr: vector(1), labels: { service: media, owner: team-media, tier: "2" } }
+      - { record: "glitch:service_owner", expr: vector(1), labels: { service: cosmetics, owner: team-commerce, tier: "2" } }
+      - { record: "glitch:service_owner", expr: vector(1), labels: { service: publishing, owner: team-commerce, tier: "2" } }
+
+  - name: service-red
+    interval: 30s
+    rules:
+      # RED per service over 5 m. The rate and error ratio are recorded once;
+      # dashboards and alerts read the recordings.
+      - record: service:http_requests:rate5m
+        expr: sum by (service) (rate(http_server_requests_total[5m]))
+      - record: service:http_errors:ratio5m
+        expr: |
+          (sum by (service) (rate(http_server_requests_total{code=~"5.."}[5m])) or (service:http_requests:rate5m * 0))
+            / clamp_min(service:http_requests:rate5m, 1e-9)
+      - record: service:http_latency:p99_5m
+        expr: histogram_quantile(0.99, sum by (service, le) (rate(http_server_request_duration_seconds_bucket[5m])))
+      - record: service:grpc_errors:ratio5m
+        # OK, NotFound, AlreadyExists, InvalidArgument and PermissionDenied are
+        # answers, not failures.
+        expr: |
+          (sum by (service) (rate(grpc_server_handled_total{code!~"OK|NotFound|AlreadyExists|InvalidArgument|PermissionDenied|FailedPrecondition|Unauthenticated"}[5m]))
+            or (sum by (service) (rate(grpc_server_handled_total[5m])) * 0))
+            / clamp_min(sum by (service) (rate(grpc_server_handled_total[5m])), 1e-9)
+
+  - name: service-alerts
+    rules:
+      - alert: ServiceDown
+        # The scrape target is down: the process is not running or not answering.
+        # Missing data is an alert, never silence.
+        expr: |
+          label_replace(max by (job) (up{job=~"gateway-auth|identity|community|messaging|payment|commerce|realtime|subscription|notification|broadcast|media|cosmetics|publishing", optional!="true"}) == 0, "service", "$1", "job", "(.*)")
+            * on (service) group_left (owner, tier) glitch:service_owner
+          or on (service)
+          label_replace(max by (job) (up{job=~"gateway-auth|identity|community|messaging|payment|commerce|realtime|subscription|notification|broadcast|media|cosmetics|publishing", optional!="true"}) == 0, "service", "$1", "job", "(.*)")
+        for: 2m
+        labels:
+          priority: '{{ if eq $labels.tier "1" }}P1{{ else }}P2{{ end }}'
+          severity: '{{ if eq $labels.tier "1" }}high{{ else }}warning{{ end }}'
+          channel: services
+          owner: '{{ with $labels.owner }}{{ . }}{{ else }}team-platform{{ end }}'
+        annotations:
+          summary: "{{ $labels.service }} is down (every metrics target has failed its scrape for 2 minutes)."
+          impact: "Every feature served by {{ $labels.service }} fails; callers degrade or fail through their breakers."
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} | severity_text=~"ERROR|FATAL"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}
+          runbook: docs/observability/runbooks.md#service-down
+      - alert: ServiceUnitDown
+        # One unit (an outbox relay, a worker, a second replica) is down while
+        # the service still has other targets up.
+        expr: |
+          (up{job=~"commerce|broadcast|realtime|subscription|payment", optional!="true"} == 0)
+            and on (job) (max by (job) (up) == 1)
+        for: 3m
+        labels: { priority: P2, severity: warning, channel: services, owner: team-platform }
+        annotations:
+          summary: "{{ $labels.job }}/{{ $labels.unit }} is down while the rest of {{ $labels.job }} runs."
+          impact: Background work of this unit (relay, sweeps, sagas) stops; events and money flows wait.
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.job }}
+          logs: '{service_name="{{ $labels.job }}", service_instance_unit="{{ $labels.unit }}"}'
+          traces: http://localhost:16686/search?service={{ $labels.job }}
+          runbook: docs/observability/runbooks.md#service-down
+      - alert: ServiceErrorRateHigh
+        # More than 5 % of requests fail with 5xx, with real traffic (at least
+        # 0.2 req/s, about 60 requests in 5 minutes).
+        expr: |
+          (service:http_errors:ratio5m > 0.05 and service:http_requests:rate5m > 0.2)
+            * on (service) group_left (owner) glitch:service_owner
+          or on (service)
+          (service:http_errors:ratio5m > 0.05 and service:http_requests:rate5m > 0.2)
+        for: 5m
+        labels:
+          priority: P2
+          severity: warning
+          channel: services
+          owner: '{{ with $labels.owner }}{{ . }}{{ else }}team-platform{{ end }}'
+        annotations:
+          summary: "{{ $labels.service }} answers {{ $value | humanizePercentage }} of requests with 5xx."
+          impact: "Users of {{ $labels.service }} features see errors."
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} | severity_text="ERROR"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#error-rate
+      - alert: ServiceLatencyHigh
+        expr: |
+          (service:http_latency:p99_5m > 2 and service:http_requests:rate5m > 0.2)
+            * on (service) group_left (owner) glitch:service_owner
+          or on (service)
+          (service:http_latency:p99_5m > 2 and service:http_requests:rate5m > 0.2)
+        for: 10m
+        labels:
+          priority: P3
+          severity: info
+          channel: services
+          owner: '{{ with $labels.owner }}{{ . }}{{ else }}team-platform{{ end }}'
+        annotations:
+          summary: "{{ $labels.service }} p99 latency is {{ $value | humanizeDuration }}."
+          impact: "{{ $labels.service }} features feel slow."
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"}'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&minDuration=2s
+          runbook: docs/observability/runbooks.md#latency
+      - alert: GrpcErrorRateHigh
+        # Internal calls (authz checks, profile lookups) failing. Authorization
+        # fails closed, so callers deny access.
+        expr: service:grpc_errors:ratio5m > 0.05 and on (service) sum by (service) (rate(grpc_server_handled_total[5m])) > 0.1
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: services, owner: team-platform }
+        annotations:
+          summary: "{{ $labels.service }} gRPC server fails {{ $value | humanizePercentage }} of calls."
+          impact: Callers that need {{ $labels.service }} (authorization, profiles) fail closed, so users are denied access or see errors.
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} |= "grpc"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&tags=%7B%22rpc.system%22%3A%22grpc%22%7D
+          runbook: docs/observability/runbooks.md#error-rate
+      - alert: OutboxPublishFailing
+        # The counter has no service label, so the job label (one job per service) stands in for it.
+        expr: label_replace(sum by (job) (increase(outbox_publish_failures_total[10m])), "service", "$1", "job", "(.*)") > 10
+        labels: { priority: P3, severity: info, channel: services, owner: team-platform }
+        annotations:
+          summary: "{{ $labels.service }} failed {{ $value | humanize }} outbox deliveries in 10 min (retrying)."
+          impact: None yet, because deliveries retry. Lag or dead letters follow if this continues.
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}", service_instance_unit="outbox-relay"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}
+          runbook: docs/observability/runbooks.md#outbox

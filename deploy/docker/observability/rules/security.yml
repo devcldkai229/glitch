@@ -1,0 +1,60 @@
+# Security signals (GL-ADR-061), channel #alerts-security. These are counters
+# only: who did what lives in the security audit trail
+# (docs/observability/security-audit.md), never in metric labels. Webhook
+# signature failures are in payment.yml (channel security).
+groups:
+  - name: security
+    rules:
+      - alert: InternalAuthRejected
+        # A gRPC caller presented a wrong or missing internal key. It is a
+        # misconfiguration after a key rotation, or a caller that should not be
+        # on this network.
+        expr: sum by (service) (increase(grpc_server_handled_total{code="Unauthenticated"}[5m])) > 0
+        labels: { priority: P1, severity: high, channel: security, owner: team-security }
+        annotations:
+          summary: "{{ $labels.service }} rejected {{ $value | humanize }} internal gRPC call(s) without a valid internal key in 5 min."
+          impact: Calls between services fail closed (authorization denies); if it is an intrusion attempt, nothing was served.
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} |= "Unauthenticated"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&tags=%7B%22rpc.grpc.status_code%22%3A%22Unauthenticated%22%7D
+          runbook: docs/observability/runbooks.md#internal-auth-rejected
+      - alert: AuthRejectionsSpike
+        # The share of 401/403 answers jumped: tokens from the wrong issuer or
+        # audience, an expired JWKS, or token stuffing.
+        expr: |
+          sum by (service) (rate(http_server_requests_total{code=~"401|403"}[5m]))
+            / clamp_min(sum by (service) (rate(http_server_requests_total[5m])), 1e-9) > 0.3
+          and sum by (service) (rate(http_server_requests_total{code=~"401|403"}[5m])) > 0.5
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: security, owner: team-security }
+        annotations:
+          summary: "{{ $labels.service }} rejects {{ $value | humanizePercentage }} of requests as unauthenticated or forbidden."
+          impact: If it is a bug (issuer, client id, JWKS), signed-in users are locked out. If it is an attack, it is being refused.
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} | code=~"401|403"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&tags=%7B%22http.response.status_code%22%3A%22401%22%7D
+          runbook: docs/observability/runbooks.md#auth-rejections
+      - alert: LoginFailuresSpike
+        # Many failed sign-ins (4xx at POST /auth/login): credential stuffing or
+        # brute force. Cognito enforces its own lockout; this makes it visible.
+        expr: sum(rate(http_server_requests_total{service="identity", route="POST /auth/login", code=~"4.."}[5m])) * 60 > 30
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: security, owner: team-security, service: identity }
+        annotations:
+          summary: "{{ $value | humanize }} failed sign-ins per minute for 5 minutes."
+          impact: Possible credential stuffing. Real users may be locked out by Cognito protections.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "login"'
+          traces: http://localhost:16686/search?service=identity&operation=POST%20%2Fauth%2Flogin
+          runbook: docs/observability/runbooks.md#login-failures
+      - alert: RateLimitedSpike
+        expr: sum by (service) (rate(http_server_requests_total{code="429"}[5m])) * 60 > 60
+        for: 10m
+        labels: { priority: P3, severity: info, channel: security, owner: team-security }
+        annotations:
+          summary: "{{ $labels.service }} rate-limits {{ $value | humanize }} requests per minute."
+          impact: A client is being throttled (abuse, or a buggy retry loop in the web app).
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} | code="429"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}
+          runbook: docs/observability/runbooks.md#rate-limited

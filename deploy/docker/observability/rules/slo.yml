@@ -73,117 +73,190 @@ groups:
           histogram_quantile(0.95, sum by (service, route, le) (
             rate(http_server_request_duration_seconds_bucket{route=~"POST /v1/broadcasts/\\{id\\}/gifts|GET /v1/leaderboards|POST /v1/broadcasts/\\{id\\}/ticket|POST /v1/broadcasts/\\{id\\}/playback|GET /v1/wallet"}[5m])))
 
+  # Every alert carries the routing contract of docs/observability/alert-catalog.md:
+  #   labels      priority P0..P3, severity, channel, owner, service (+ env from
+  #               Prometheus external_labels)
+  #   annotations summary (observed condition), impact (user impact),
+  #               dashboard, logs (LogQL), traces (Jaeger search), runbook
   - name: slo-alerts
     rules:
       - alert: GiftSendErrorBudgetFastBurn
-        # 99.9 % SLO → budget 0.1 %; 14.4× burns 2 % of 30 days in 1 h.
+        # 99.9 % SLO, so the budget is 0.1 %. A 14.4x burn spends 2 % of 30 days in 1 h.
         expr: sli:gift_send:error_ratio:rate1h > (14.4 * 0.001) and sli:gift_send:error_ratio:rate5m > (14.4 * 0.001)
         for: 2m
-        labels: { severity: page, slo: gift-send-availability }
+        labels: { priority: P1, severity: high, channel: payment, owner: team-commerce, service: commerce, slo: gift-send-availability }
         annotations:
-          summary: Gift sends are failing fast enough to spend the monthly error budget in ~2 days.
-          runbook: docs/architecture/slo.md#gift-send
+          summary: "Gift sends fail at {{ $value | humanizePercentage }} (1 h), fast enough to spend the monthly error budget in ~2 days."
+          impact: Viewers cannot send gifts during live broadcasts; Coins are not debited for failed sends.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="commerce"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service=commerce&operation=POST%20%2Fv1%2Fbroadcasts%2F%7Bid%7D%2Fgifts&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#gift-send
       - alert: GiftSendErrorBudgetSlowBurn
         expr: sli:gift_send:error_ratio:rate6h > (6 * 0.001) and sli:gift_send:error_ratio:rate30m > (6 * 0.001)
         for: 15m
-        labels: { severity: ticket, slo: gift-send-availability }
+        labels: { priority: P2, severity: warning, channel: payment, owner: team-commerce, service: commerce, slo: gift-send-availability }
         annotations:
-          summary: Gift sends are burning the error budget steadily.
-          runbook: docs/architecture/slo.md#gift-send
+          summary: "Gift sends fail at {{ $value | humanizePercentage }} (6 h), burning the error budget steadily."
+          impact: Some gift sends fail; the budget runs out within the month at this rate.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="commerce"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service=commerce&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#gift-send
       - alert: MessageSendErrorBudgetFastBurn
-        # 99.9 % SLO (budget 0.1 %), same burn rates as gift sends.
+        # 99.9 % SLO (budget 0.1 %), with the same burn rates as gift sends.
         expr: sli:message_send:error_ratio:rate1h > (14.4 * 0.001) and sli:message_send:error_ratio:rate5m > (14.4 * 0.001)
         for: 2m
-        labels: { severity: page, slo: message-send-availability, service: messaging }
+        labels: { priority: P1, severity: high, channel: services, owner: team-messaging, service: messaging, slo: message-send-availability }
         annotations:
-          summary: Message sends are failing fast enough to spend the monthly error budget in ~2 days.
-          runbook: docs/architecture/slo.md#message-send
+          summary: "Message sends fail at {{ $value | humanizePercentage }} (1 h)."
+          impact: Members cannot post in channels and threads; the composer shows a send error.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+          logs: '{service_name="messaging"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service=messaging&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#message-send
       - alert: MessageSendErrorBudgetSlowBurn
         expr: sli:message_send:error_ratio:rate6h > (6 * 0.001) and sli:message_send:error_ratio:rate30m > (6 * 0.001)
         for: 15m
-        labels: { severity: ticket, slo: message-send-availability, service: messaging }
+        labels: { priority: P2, severity: warning, channel: services, owner: team-messaging, service: messaging, slo: message-send-availability }
         annotations:
-          summary: Message sends are burning the error budget steadily.
-          runbook: docs/architecture/slo.md#message-send
+          summary: "Message sends fail at {{ $value | humanizePercentage }} (6 h), burning the error budget steadily."
+          impact: A small share of messages fail to send.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+          logs: '{service_name="messaging"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service=messaging&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#message-send
       - alert: MessageSendSlow
         expr: sli:message_send:latency_p99:5m > 0.5
         for: 10m
-        labels: { severity: ticket, slo: latency, service: messaging }
+        labels: { priority: P2, severity: warning, channel: services, owner: team-messaging, service: messaging, slo: message-send-latency }
         annotations:
-          summary: Message send p99 is over 500 ms for 10 minutes.
-          runbook: docs/architecture/slo.md#message-send
+          summary: "Message send p99 is {{ $value | humanizeDuration }}, over the 500 ms target for 10 minutes."
+          impact: Messages appear late for the sender and for everyone in the channel.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+          logs: '{service_name="messaging"} |= "slow"'
+          traces: http://localhost:16686/search?service=messaging&minDuration=500ms
+          runbook: docs/observability/runbooks.md#message-send
       - alert: LoginErrorBudgetFastBurn
-        # 99.5 % SLO (budget 0.5 %): Cognito is outside our control.
+        # 99.5 % SLO (budget 0.5 %), because Cognito is outside our control.
         expr: sli:login:error_ratio:rate1h > (14.4 * 0.005) and sli:login:error_ratio:rate5m > (14.4 * 0.005)
         for: 2m
-        labels: { severity: page, slo: login-availability, service: identity }
+        labels: { priority: P1, severity: high, channel: services, owner: team-identity, service: identity, slo: login-availability }
         annotations:
-          summary: Sign-ins are failing (5xx); check Cognito reachability and JWKS.
-          runbook: docs/architecture/slo.md#login
+          summary: "Sign-ins fail with 5xx at {{ $value | humanizePercentage }} (1 h); check Cognito reachability and JWKS."
+          impact: People cannot sign in; existing sessions keep working until their token expires.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service=identity&operation=POST%20%2Fauth%2Flogin
+          runbook: docs/observability/runbooks.md#login
       - alert: LoginSlow
         expr: sli:login:latency_p95:5m > 1.5
         for: 10m
-        labels: { severity: ticket, slo: latency, service: identity }
+        labels: { priority: P3, severity: info, channel: services, owner: team-identity, service: identity, slo: login-latency }
         annotations:
-          summary: Sign-in p95 is over 1.5 s for 10 minutes.
-          runbook: docs/architecture/slo.md#login
+          summary: "Sign-in p95 is {{ $value | humanizeDuration }}, over 1.5 s for 10 minutes."
+          impact: Sign-in feels slow; nobody is blocked.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "auth"'
+          traces: http://localhost:16686/search?service=identity&minDuration=1500ms
+          runbook: docs/observability/runbooks.md#login
       - alert: KeyRouteSlow
         expr: |
           sli:route:latency_p95:5m{route="POST /v1/broadcasts/{id}/gifts"} > 0.3
           or sli:route:latency_p95:5m{route="GET /v1/leaderboards"} > 0.2
           or sli:route:latency_p95:5m{route=~"POST /v1/broadcasts/\\{id\\}/(ticket|playback)"} > 0.25
         for: 10m
-        labels: { severity: ticket, slo: latency }
+        labels: { priority: P3, severity: info, channel: services, owner: team-live, slo: latency }
         annotations:
-          summary: "{{ $labels.route }} p95 is over its target for 10 minutes."
-          runbook: docs/architecture/slo.md#latency
+          summary: "{{ $labels.route }} p95 is {{ $value | humanizeDuration }}, over its target for 10 minutes."
+          impact: Live interactions (gifts, leaderboards, joining a broadcast) feel sluggish.
+          dashboard: http://localhost:3001/d/glitch-slo
+          logs: '{service_name="{{ $labels.service }}"}'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&minDuration=250ms
+          runbook: docs/observability/runbooks.md#latency
 
   - name: correctness
     rules:
       - alert: LedgerImbalance
-        # The double-entry ledger must always sum to zero; any drift is a bug.
+        # The double-entry ledger must always sum to zero. Any drift is a bug.
         expr: ledger_reconcile_imbalance_units != 0 or ledger_reconcile_mismatched_accounts > 0
-        labels: { severity: page }
+        labels: { priority: P0, severity: critical, channel: payment, owner: team-commerce, service: commerce }
         annotations:
-          summary: Ledger reconciliation found an imbalance or a wallet cache mismatch.
-          runbook: docs/architecture/slo.md#ledger
+          summary: "Ledger reconciliation found an imbalance ({{ $value }}) or a wallet cache mismatch."
+          impact: Coin balances may be wrong; money correctness is broken. Freeze manual adjustments until it is explained.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="commerce", service_instance_unit="outbox-relay"} |= "reconcile"'
+          traces: http://localhost:16686/search?service=commerce
+          runbook: docs/observability/runbooks.md#ledger
       - alert: OutboxLagging
-        # Gift overlays and leaderboards are fed by the outbox: 5 s lag is visible.
+        # The outbox feeds gift overlays and leaderboards; 5 s of lag is visible to users.
         expr: outbox_oldest_pending_seconds > 5
         for: 2m
-        labels: { severity: ticket }
+        labels: { priority: P2, severity: warning, channel: services, owner: team-platform, family: outbox-lag }
         annotations:
-          summary: "{{ $labels.service }} outbox has events waiting more than 5 s."
-          runbook: docs/architecture/slo.md#outbox
+          summary: "{{ $labels.service }} outbox has an event waiting {{ $value | humanizeDuration }}."
+          impact: Downstream effects (overlays, notifications, projections) arrive late.
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}", service_instance_unit="outbox-relay"}'
+          traces: http://localhost:16686/search?service={{ $labels.service }}
+          runbook: docs/observability/runbooks.md#outbox
+      - alert: OutboxStalled
+        # Escalation of OutboxLagging: nothing has been delivered for 5 minutes.
+        expr: outbox_oldest_pending_seconds > 300
+        for: 5m
+        labels: { priority: P1, severity: high, channel: services, owner: team-platform, family: outbox-lag }
+        annotations:
+          summary: "{{ $labels.service }} outbox has been stuck for {{ $value | humanizeDuration }}."
+          impact: Events stop flowing; for payment and commerce this delays crediting, refunds and notifications.
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}", service_instance_unit="outbox-relay"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}
+          runbook: docs/observability/runbooks.md#outbox
       - alert: OutboxDeadLetters
         expr: outbox_dead_letters > 0
-        labels: { severity: ticket }
+        labels: { priority: P2, severity: warning, channel: services, owner: team-platform }
         annotations:
-          summary: "{{ $labels.service }} has dead-lettered events (replay after fixing the cause)."
-          runbook: docs/architecture/slo.md#outbox
+          summary: "{{ $labels.service }} has {{ $value }} dead-lettered event(s); replay them after fixing the cause."
+          impact: Some downstream effects never happened (a notification, a projection, a callback).
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}", service_instance_unit="outbox-relay"} |= "dead"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#outbox
       - alert: SagaFailed
-        # A saga whose compensation kept failing (GL-ADR-054): money or items
-        # may be half moved, a person must look (pack paid but not granted and
-        # not refunded, top-up refund refused...).
+        # A saga whose compensation kept failing (GL-ADR-054). Money or items
+        # may be half moved and a person must look (a pack paid for but neither
+        # granted nor refunded, a refused top-up refund...).
         expr: sum by (service, saga) (increase(saga_transitions_total{phase="END", outcome="FAILED"}[30m])) > 0
-        labels: { severity: page }
+        labels: { priority: P1, severity: high, channel: payment, owner: team-payments }
         annotations:
           summary: "{{ $labels.service }} {{ $labels.saga }}: a saga ended FAILED (manual action needed)."
-          runbook: docs/architecture/slo.md#saga
+          impact: One purchase is half done; the user may have paid without receiving the item, or the reverse.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="{{ $labels.service }}"} |= "saga"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#saga
       - alert: SagaCompensationsHigh
-        # Many purchases / top-ups rolled back: a dependency refuses or a bug.
+        # Many purchases or top-ups rolled back: a dependency refuses, or there is a bug.
         expr: |
           sum by (service, saga) (rate(saga_transitions_total{phase="END", outcome="COMPENSATED"}[15m]))
             / clamp_min(sum by (service, saga) (rate(saga_transitions_total{phase="END"}[15m])), 1e-9) > 0.2
         for: 15m
-        labels: { severity: ticket }
+        labels: { priority: P2, severity: warning, channel: payment, owner: team-payments }
         annotations:
-          summary: "{{ $labels.service }} {{ $labels.saga }}: more than 20% of sagas compensated."
-          runbook: docs/architecture/slo.md#saga
+          summary: "{{ $labels.service }} {{ $labels.saga }}: {{ $value | humanizePercentage }} of sagas compensated."
+          impact: Purchases are being rolled back (and refunded); users see failed checkouts.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="{{ $labels.service }}"} |= "compensat"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}
+          runbook: docs/observability/runbooks.md#saga
       - alert: CircuitOpen
         expr: circuit_breaker_state == 2
         for: 1m
-        labels: { severity: ticket }
+        labels: { priority: P2, severity: warning, channel: services, owner: team-platform }
         annotations:
-          summary: "{{ $labels.service }} → {{ $labels.target }} breaker is open (dependency failing)."
-          runbook: docs/architecture/slo.md#degradation
+          summary: "{{ $labels.service }} → {{ $labels.target }} circuit breaker is open (the dependency is failing)."
+          impact: Features that need {{ $labels.target }} degrade or fail fast in {{ $labels.service }}.
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} |= "{{ $labels.target }}"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#degradation
