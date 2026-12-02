@@ -1,0 +1,14 @@
+{{/* Slack message of a GLITCH alert group (GL-ADR-060). Labels and
+     annotations only: no request data, tokens or payloads reach Slack. */}}
+{{ define "glitch.slack.title" -}}
+[{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .CommonLabels.alertname }}{{ if .CommonLabels.service }} · {{ .CommonLabels.service }}{{ end }} ({{ .CommonLabels.severity }})
+{{- end }}
+
+{{ define "glitch.slack.text" -}}
+{{ range .Alerts -}}
+• {{ if eq .Status "firing" }}🔴{{ else }}✅{{ end }} {{ .Annotations.summary }}
+{{- if .Labels.provider }} — provider `{{ .Labels.provider }}`{{ end }}
+{{- if .Labels.saga }} — saga `{{ .Labels.saga }}`{{ if .Labels.step }}/{{ .Labels.step }}{{ end }}{{ end }}
+  since {{ .StartsAt.Format "2006-01-02 15:04:05 MST" }}{{ if .Annotations.runbook }} · runbook: {{ .Annotations.runbook }}{{ end }}
+{{ end -}}
+{{- end }}

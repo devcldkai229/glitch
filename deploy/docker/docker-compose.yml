@@ -420,6 +420,9 @@ services:
       - --storage.path=/alertmanager
     volumes:
       - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./observability/alertmanager/slack.tmpl:/etc/alertmanager/slack.tmpl:ro
+      # Slack webhook URL (GL-ADR-060): gitignored; see slack_webhook_url.example.
+      - ./observability/alertmanager/secrets:/etc/alertmanager/secrets:ro
     ports:
       - "127.0.0.1:9097:9093"
     mem_limit: 64m

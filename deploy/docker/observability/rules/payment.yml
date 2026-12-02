@@ -1,0 +1,86 @@
+# Payment alerts (GL-ADR-058). Metrics come from the Payment Service
+# (services/payment/internal/metrics) and the saga engine. Severity "page"
+# goes to Slack at once; "ticket" is grouped. Runbooks: docs/architecture/slo.md#payment.
+groups:
+  - name: payment
+    rules:
+      - alert: PaymentWebhookSignatureFailures
+        # Webhooks whose HMAC signature does not verify, again and again: a
+        # misconfigured checksum key after a rotation, or someone forging
+        # "paid" notifications. Nothing is applied either way.
+        expr: sum by (provider) (increase(payment_webhook_signature_failures_total[5m])) >= 5
+        labels: { severity: page, service: payment }
+        annotations:
+          summary: "{{ $value | humanize }} {{ $labels.provider }} webhooks failed signature verification in 5 min (forged, or a wrong checksum key)."
+          runbook: docs/architecture/slo.md#payment-webhook-signature
+      - alert: PaymentWebhookAmountMismatch
+        # A signed notification for an order with another amount: never
+        # applied; someone must compare with the provider's records.
+        expr: sum(increase(payment_webhooks_total{outcome="inbox_amount_mismatch"}[15m])) > 0
+        labels: { severity: page, service: payment }
+        annotations:
+          summary: A signed PayOS notification reported an amount that does not match its payment (not applied).
+          runbook: docs/architecture/slo.md#payment-amount-mismatch
+      - alert: PaymentFailureRateHigh
+        # Many payments failing at once: the provider is down or refusing.
+        expr: |
+          (
+            sum(increase(payment_intent_transitions_total{to="FAILED"}[10m]))
+            / clamp_min(sum(increase(payment_intent_transitions_total{from="NEW"}[10m])), 1)
+          ) > 0.3
+          and sum(increase(payment_intent_transitions_total{from="NEW"}[10m])) >= 10
+        labels: { severity: page, service: payment }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of new payments failed in the last 10 min."
+          runbook: docs/architecture/slo.md#payment-failures
+      - alert: PaymentProviderUnavailable
+        # The PSP does not answer (breaker open, or most calls failing).
+        expr: |
+          max(circuit_breaker_state{service="payment", target="payos"}) == 2
+          or (
+            sum(rate(payment_provider_calls_total{outcome=~"ERROR|TIMEOUT"}[5m]))
+            / clamp_min(sum(rate(payment_provider_calls_total[5m])), 1e-9)
+          ) > 0.5
+        for: 2m
+        labels: { severity: page, service: payment }
+        annotations:
+          summary: PayOS is not answering (circuit open or > 50 % of calls failing); payments wait and reconcile.
+          runbook: docs/architecture/slo.md#payment-provider-down
+      - alert: PaymentReconcileUnresolved
+        # Payments whose outcome PayOS has not confirmed past expiry + 30 min.
+        expr: max(payment_reconcile_unresolved) > 0
+        for: 10m
+        labels: { severity: ticket, service: payment }
+        annotations:
+          summary: "{{ $value }} payment(s) still unconfirmed by PayOS (closed locally; a late payment is refunded)."
+          runbook: docs/architecture/slo.md#payment-reconcile
+      - alert: PaymentRefundFailed
+        # A refund gave up after 12 attempts: the payer is owed money.
+        expr: max(payment_refunds_failed) > 0
+        labels: { severity: page, service: payment }
+        annotations:
+          summary: "{{ $value }} refund(s) FAILED: a payer is owed money (retry from the runbook)."
+          runbook: docs/architecture/slo.md#payment-refund-failed
+      - alert: PaymentLateSuccessUnrefunded
+        # A late payment that no owner refunded within an hour.
+        expr: max(payment_late_success_unrefunded) > 0
+        labels: { severity: page, service: payment }
+        annotations:
+          summary: "{{ $value }} late payment(s) not refunded after 1 h (the owner did not act)."
+          runbook: docs/architecture/slo.md#payment-late-success
+      - alert: PaymentLateSuccessRefunds
+        # Payments refunded because they arrived after their order closed:
+        # a few are normal (slow banks); many mean deadlines are too short.
+        expr: sum(increase(payment_refunds_total{reason="LATE_PAYMENT", outcome="requested"}[1h])) >= 3
+        labels: { severity: ticket, service: payment }
+        annotations:
+          summary: "{{ $value | humanize }} late payments refunded in the last hour."
+          runbook: docs/architecture/slo.md#payment-late-success
+      - alert: SagaStepStuck
+        # A step that must not be undone (credit Coins, apply an invoice,
+        # close an order) keeps failing past its attempts.
+        expr: sum by (service, saga, step) (increase(saga_transitions_total{outcome="STUCK"}[15m])) > 0
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.service }} {{ $labels.saga }}/{{ $labels.step }} keeps failing (retrying; a person must look)."
+          runbook: docs/architecture/slo.md#saga

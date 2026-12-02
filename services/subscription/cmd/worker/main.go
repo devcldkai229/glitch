@@ -36,6 +36,8 @@ func main() {
 	obsCtx, obsStop := context.WithCancel(context.Background())
 	defer obsStop()
 	flushObs := obs.Setup(obsCtx, "subscription", "worker")
+	// Saga metrics (invoicepay.v1 runs here, GL-ADR-059): scraped as unit worker.
+	obs.ServeMetrics(obsCtx, "127.0.0.1:9286")
 	defer func() {
 		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

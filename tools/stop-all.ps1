@@ -95,7 +95,7 @@ Start-Sleep -Milliseconds 400
 # this repo are stopped (services\...in or a go-build temp dir); anything
 # else on such a port is reported, never killed.
 $extraPorts = @(8095, 8099, 8193, 8195, 9080, 9081, 9082, 9083, 9084, 9085, 9086, 9087, 9091, 9092, 9093, 9094,
-  9095, 9096, 9181, 9182, 9193, 9293, 9294, 9296)
+  9095, 9096, 9181, 9182, 9193, 9286, 9293, 9294, 9296)
 $repoServices = (Join-Path (Get-GlitchRepoRoot) "services").ToLowerInvariant()
 function Test-GlitchBinary([int]$procId) {
   $p = Get-CimInstance Win32_Process -Filter "ProcessId = $procId" -ErrorAction SilentlyContinue

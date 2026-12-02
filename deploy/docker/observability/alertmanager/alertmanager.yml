@@ -1,19 +1,24 @@
-# Local Alertmanager (risk R-06). Prometheus sends every firing rule from
-# rules/slo.yml here; alerts are grouped per service and routed by severity.
-# Locally no message leaves the machine: the receivers have no integrations,
-# so alerts are seen in the Alertmanager UI (http://localhost:9097) and in
-# Grafana. To page someone, add a receiver integration (webhook, email,
-# Slack) to "page" / "ticket"; secrets go in an untracked file, never here.
+# Local Alertmanager (risk R-06, GL-ADR-060). Prometheus sends every firing
+# rule from rules/*.yml here; alerts are grouped per service and routed by
+# severity to Slack:
+#   - page   (money at risk, forged webhooks, a stuck saga): at once, every hour
+#   - ticket (needs a look this working day): grouped for 5 minutes, every 4 h
+# The Slack Incoming Webhook URL is a secret: it is read from an untracked
+# file (secrets/slack_webhook_url, gitignored; template next to this file)
+# and never written here. Without the file the alerts still show in the
+# Alertmanager UI (http://localhost:9097) and Grafana; sends fail and count
+# in alertmanager_notifications_failed_total.
 route:
   receiver: ticket
   group_by: [alertname, service]
-  group_wait: 30s
+  group_wait: 5m
   group_interval: 5m
   repeat_interval: 4h
   routes:
     - matchers: [severity="page"]
       receiver: page
       group_wait: 10s
+      group_interval: 1m
       repeat_interval: 1h
 
 # A paging alert silences the ticket-level alerts of the same service.
@@ -22,6 +27,21 @@ inhibit_rules:
     target_matchers: [severity="ticket"]
     equal: [service]
 
+templates:
+  - /etc/alertmanager/slack.tmpl
+
 receivers:
   - name: page
+    slack_configs:
+      - api_url_file: /etc/alertmanager/secrets/slack_webhook_url
+        send_resolved: true
+        color: '{{ if eq .Status "firing" }}danger{{ else }}good{{ end }}'
+        title: '{{ template "glitch.slack.title" . }}'
+        text: '{{ template "glitch.slack.text" . }}'
   - name: ticket
+    slack_configs:
+      - api_url_file: /etc/alertmanager/secrets/slack_webhook_url
+        send_resolved: true
+        color: '{{ if eq .Status "firing" }}warning{{ else }}good{{ end }}'
+        title: '{{ template "glitch.slack.title" . }}'
+        text: '{{ template "glitch.slack.text" . }}'
