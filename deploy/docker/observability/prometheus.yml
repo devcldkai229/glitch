@@ -1,6 +1,8 @@
 # Local Prometheus (GL-ADR-049). Services run on the host and expose /metrics
 # on loopback ports (METRICS_ADDR); Docker Desktop reaches them through
 # host.docker.internal. A target that is not running is simply "down".
+# Every Go deployable is listed (GL-ADR-050); ports must stay unique
+# (tools/arch-check.mjs rule 7).
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
@@ -22,4 +24,52 @@ scrape_configs:
       - targets: ["host.docker.internal:9193"]
         labels: { unit: api-2 }
       - targets: ["host.docker.internal:9293"]
+        labels: { unit: outbox-relay }
+  - job_name: gateway-auth
+    static_configs:
+      - targets: ["host.docker.internal:9080"]
+        labels: { unit: api }
+  - job_name: identity
+    static_configs:
+      - targets: ["host.docker.internal:9181"]
+        labels: { unit: api }
+  - job_name: community
+    static_configs:
+      - targets: ["host.docker.internal:9182"]
+        labels: { unit: api }
+  - job_name: messaging
+    static_configs:
+      - targets: ["host.docker.internal:9083"]
+        labels: { unit: api }
+  - job_name: realtime
+    static_configs:
+      - targets: ["host.docker.internal:9084"]
+        labels: { unit: api }
+      - targets: ["host.docker.internal:9095"]
+        labels: { unit: live }
+  - job_name: notification
+    static_configs:
+      - targets: ["host.docker.internal:9085"]
+        labels: { unit: api }
+  - job_name: subscription
+    static_configs:
+      - targets: ["host.docker.internal:9086"]
+        labels: { unit: api }
+  - job_name: media
+    static_configs:
+      - targets: ["host.docker.internal:9087"]
+        labels: { unit: api }
+  - job_name: cosmetics
+    static_configs:
+      - targets: ["host.docker.internal:9091"]
+        labels: { unit: api }
+  - job_name: publishing
+    static_configs:
+      - targets: ["host.docker.internal:9092"]
+        labels: { unit: api }
+  - job_name: payment
+    static_configs:
+      - targets: ["host.docker.internal:9096"]
+        labels: { unit: api }
+      - targets: ["host.docker.internal:9296"]
         labels: { unit: outbox-relay }

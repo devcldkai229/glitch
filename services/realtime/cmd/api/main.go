@@ -74,6 +74,7 @@ func main() {
 	authz := &communityclient.BatchAuthz{
 		BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey,
 		Client: &http.Client{Timeout: 5 * time.Second}, DefaultTTL: 5 * time.Second,
+		Breaker: obs.NewBreaker("realtime", "community"),
 	}
 	if conn, err := grpcx.Dial(os.Getenv("COMMUNITY_GRPC_ADDR"), cfg.CommunityInternalKey); err != nil {
 		log.Fatalf("grpc community: %v", err)

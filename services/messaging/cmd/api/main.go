@@ -91,6 +91,7 @@ func main() {
 		InternalKey: cfg.CommunityInternalKey,
 		Client:      &http.Client{Timeout: 5 * time.Second},
 		DefaultTTL:  5 * time.Second,
+		Breaker:     obs.NewBreaker("messaging", "community"),
 	}
 	if conn, err := grpcx.Dial(os.Getenv("COMMUNITY_GRPC_ADDR"), cfg.CommunityInternalKey); err != nil {
 		log.Fatalf("grpc community: %v", err)

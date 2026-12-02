@@ -10,10 +10,9 @@
 |---|---|---|---|---|---|---|---|
 | R-01 | Một instance PostgreSQL cho mọi schema (local); hỏng thì toàn bộ dừng | 2 | 3 | 6 | Mỗi service một schema và một role, không cross-schema; snapshot S3 local | Tách cluster theo service khi lên cloud; backup PITR | ACCEPTED (local-first) |
 | R-02 | LocalStack mất dữ liệu S3 khi restart (avatar, sticker, video) | 3 | 2 | 6 | `pnpm s3:restore` từ snapshot; `stickers:restore` | Persistence của LocalStack hoặc MinIO khi chủ dự án duyệt | MITIGATED |
-| R-03 | Saga kẹt ở FAILED (bù trừ lỗi 20 lần) cần người xử lý | 1 | 3 | 3 | Metric `saga_transitions_total`; runbook ở [slo.md §6](slo.md) | Luật cảnh báo cho FAILED; trang admin xem và chạy lại saga | OPEN |
+| R-03 | Saga kẹt ở FAILED (bù trừ lỗi 20 lần) cần người xử lý | 1 | 3 | 3 | Metric `saga_transitions_total`; luật `SagaFailed` (page) và `SagaCompensationsHigh`; runbook ở [slo.md §6](slo.md#saga) | Trang admin xem và chạy lại saga | MITIGATED |
 | R-04 | Callback Payment → Commerce thành dead letter sau 12 lần | 1 | 2 | 2 | Saga tự đọc Payment khi tới deadline; người mua quay lại cũng gọi confirm | API phát lại dead letter cho Payment (Commerce đã có) | MITIGATED |
-| R-05 | Messaging và Realtime gọi Community authz không có breaker: Community chậm thì mọi request chậm theo | 2 | 2 | 4 | Fail closed, timeout 5 s, cache 5 s | Thêm `obs.NewBreaker` vào client authz | OPEN |
-| R-06 | Chưa có Alertmanager: luật SLO có nhưng không ai nhận cảnh báo | 3 | 2 | 6 | Dashboard Grafana | Alertmanager và một kênh nhận | OPEN |
+| R-06 | Chưa có Alertmanager: luật SLO có nhưng không ai nhận cảnh báo | 3 | 2 | 6 | Dashboard Grafana; Prometheus scrape cả 13 service (2026-12-02) | Alertmanager và một kênh nhận | OPEN |
 | R-07 | Egress (Chrome headless) tốn CPU; máy dev quá tải khi nhiều live | 2 | 2 | 4 | `LIVE_MAX_CONCURRENT`; harness load có bảo vệ tài nguyên | Đo trần trên máy mục tiêu | MITIGATED |
 | R-08 | Số đo tải chỉ ở local, không đại diện production | 3 | 1 | 3 | Báo cáo ghi rõ giới hạn | Chạy tải trên môi trường giống production khi có | ACCEPTED |
 | R-09 | Báo cáo DM chưa có người xử lý (không community nào sở hữu DM) | 2 | 2 | 4 | DM trả `NOT_REPORTABLE`; người dùng chặn được người kia | Nhóm kiểm duyệt nền tảng | OPEN |
@@ -36,4 +35,5 @@
 | R-24 | Lệch contract API hoặc sự kiện so với code | `contracts-check.mjs` trong CI | 2026-12-02 |
 | R-25 | Vi phạm ranh giới (import chéo, SQL sang schema khác) | `arch-check.mjs` trong CI | 2026-12-02 |
 | R-26 | Outbox ghi `next_attempt_at` theo đồng hồ app, relay bỏ sót sự kiện | Dùng `now()` của DB | 2026-12-02 |
+| R-28 | Community chậm hoặc chết làm mọi request của Messaging và Realtime treo tới timeout | Breaker `obs.NewBreaker` cho client authz, vẫn fail closed; unit test breaker mở thì không gọi RPC | 2026-12-02 |
 | R-27 | Sự kiện lỗi được retry mãi | Dead letter sau 10 lần (Commerce) và 12 lần (Payment), có API phát lại | 2026-12-01 |

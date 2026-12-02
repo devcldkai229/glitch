@@ -51,7 +51,7 @@ Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `pro
 | Cosmetics (đồng bộ catalog quà) | Breaker; catalog cũ vẫn dùng tiếp, lần đồng bộ sau thử lại | IMPLEMENTED |
 | Redis live (relay) | Sự kiện ở lại outbox, retry có backoff, sau 10 lần thành dead letter | IMPLEMENTED |
 | LocalStack S3 mất dữ liệu | `pnpm s3:restore` từ snapshot | IMPLEMENTED (tool) |
-| Community authz (Messaging, Realtime) | Fail closed (đã có), chưa có breaker | PLANNED |
+| Community authz (Messaging, Realtime) | Fail closed; breaker mở sau 5 lỗi liên tiếp → 503 ngay (Messaging), từ chối subscribe ngay (Realtime) | IMPLEMENTED (2026-12-02) |
 
 ## 5. Quy ước khi thêm route hoặc service
 
@@ -63,18 +63,18 @@ Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `pro
   - Consumer gọi `events.Extract`.
 - Giao dịch nhiều service dùng `libs/go/platform/saga` (GL-ADR-054). Mỗi bước phải idempotent, và bước nào có tác dụng phụ phải khai `Compensate`.
 
-## 6. Nạp Coin qua Payment (GL-ADR-053/054)
+## 6. <a id="saga"></a>Saga: nạp Coin (GL-ADR-053/054) và mua gói (GL-ADR-057)
 
 | Tín hiệu | Ý nghĩa | Xử lý |
 |---|---|---|
 | `saga_transitions_total{saga="topup.v1",outcome="RETRY"}` tăng | Payment hoặc ledger lỗi tạm thời | Xem breaker `payment` và trace của bước |
 | Saga `COMPENSATED` | Đơn không được trả, hoặc đã trả nhưng không cộng được Coin và đã hoàn tiền | Đọc `commerce.saga_steps` của đơn đó |
 | Saga `FAILED` | Bù trừ lỗi quá 20 lần: **cần người xử lý** | Xem intent ở Payment; hoàn tiền tay nếu cần, không sửa số dư trực tiếp |
+| `SagaFailed` (page) / `SagaCompensationsHigh` (ticket) | Saga kết thúc FAILED / hơn 20 % saga bị bù trừ trong 15 phút | Đọc `saga_steps` của các instance đó; với `packbuy.v1`, so `commerce.pack_orders` với `cosmetics.grants` (grant_key `order:{id}:…`) |
 | Dead letter ở `payment.outbox_events` | Callback tới Commerce lỗi 12 lần | Commerce vẫn tự đọc Payment khi người mua quay lại, và saga vẫn tự kiểm khi tới deadline |
 
 ## 7. Việc tiếp theo (PLANNED)
 
-1. Breaker cho client gọi Community authz trong Messaging và Realtime. Hiện các client đó fail closed nhưng không có breaker.
-2. Span cho truy vấn pgx và go-redis.
-3. Alertmanager và kênh nhận cảnh báo. SLO cho gửi tin nhắn (Messaging p99) và đăng nhập.
-4. Outbox của Identity, Community, Messaging, Notification, Subscription và Publishing chưa lưu `trace_parent`. Consumer vẫn mở span mới.
+1. Span cho truy vấn pgx và go-redis.
+2. Alertmanager và kênh nhận cảnh báo. SLO cho gửi tin nhắn (Messaging p99) và đăng nhập.
+3. Outbox của Identity, Community, Messaging, Notification, Subscription và Publishing chưa lưu `trace_parent`. Consumer vẫn mở span mới.

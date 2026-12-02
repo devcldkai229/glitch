@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 	communityv1 "github.com/devcldkai229/glitch/services/realtime/internal/gen/community/v1"
 	"github.com/devcldkai229/glitch/services/realtime/internal/ports"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // subscribeNeed: receiving channel events is reading the channel's history.
@@ -34,6 +37,9 @@ type BatchAuthz struct {
 	Now         func() time.Time
 	// GRPC, when set, checks over gRPC (GL-ADR-027) instead of REST.
 	GRPC communityv1.AuthzServiceClient
+	// Breaker (optional) fails fast while Community is down (GL-ADR-049):
+	// subscriptions are refused at once instead of each waiting the timeout.
+	Breaker *obs.Breaker
 
 	mu    sync.Mutex
 	cache map[cacheKey]cacheEntry
@@ -85,7 +91,12 @@ func (a *BatchAuthz) CheckBatch(ctx context.Context, userID uuid.UUID, channelID
 		return out, nil
 	}
 
-	resp, err := a.fetch(ctx, userID, misses)
+	var resp batchResponse
+	err := a.guard(ctx, func(ctx context.Context) error {
+		var ferr error
+		resp, ferr = a.fetch(ctx, userID, misses)
+		return ferr
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +122,18 @@ func (a *BatchAuthz) CheckBatch(ctx context.Context, userID uuid.UUID, channelID
 		a.cache[cacheKey{userID, id}] = cacheEntry{allowed: it.Allowed, expires: expires}
 	}
 	return out, nil
+}
+
+// guard runs fn through the breaker when one is set; an open breaker is ErrUnavailable.
+func (a *BatchAuthz) guard(ctx context.Context, fn func(context.Context) error) error {
+	if a.Breaker == nil {
+		return fn(ctx)
+	}
+	err := a.Breaker.Do(ctx, fn)
+	if errors.Is(err, obs.ErrOpen) {
+		return fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
+	}
+	return err
 }
 
 func (a *BatchAuthz) fetch(ctx context.Context, userID uuid.UUID, ids []uuid.UUID) (batchResponse, error) {

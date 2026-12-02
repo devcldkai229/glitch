@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/communityclient"
 	communityv1 "github.com/devcldkai229/glitch/services/messaging/internal/gen/community/v1"
 )
@@ -83,5 +84,16 @@ func TestAuthzClientOverGRPC(t *testing.T) {
 	fake.fail = true
 	if _, err := c.Check(context.Background(), user, uuid.Must(uuid.NewV7()), []string{"SEND_MESSAGES"}); !errors.Is(err, communityclient.ErrUnavailable) {
 		t.Fatalf("server down must fail closed: %v", err)
+	}
+
+	// With a breaker, Community down trips it: later checks fail at once
+	// (no RPC) and still fail closed.
+	c.Breaker = obs.NewBreaker("messaging-test", "community-"+uuid.NewString())
+	for i := 0; i < 6; i++ {
+		_, _ = c.Check(context.Background(), user, uuid.Must(uuid.NewV7()), []string{"SEND_MESSAGES"})
+	}
+	calls = fake.calls
+	if _, err := c.Check(context.Background(), user, uuid.Must(uuid.NewV7()), []string{"SEND_MESSAGES"}); !errors.Is(err, communityclient.ErrUnavailable) || fake.calls != calls {
+		t.Fatalf("open breaker: no RPC and fail closed (calls +%d): %v", fake.calls-calls, err)
 	}
 }

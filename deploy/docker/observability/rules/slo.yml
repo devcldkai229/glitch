@@ -81,6 +81,25 @@ groups:
         annotations:
           summary: "{{ $labels.service }} has dead-lettered events (replay after fixing the cause)."
           runbook: docs/architecture/slo.md#outbox
+      - alert: SagaFailed
+        # A saga whose compensation kept failing (GL-ADR-054): money or items
+        # may be half moved, a person must look (pack paid but not granted and
+        # not refunded, top-up refund refused...).
+        expr: sum by (service, saga) (increase(saga_transitions_total{phase="END", outcome="FAILED"}[30m])) > 0
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.service }} {{ $labels.saga }}: a saga ended FAILED (manual action needed)."
+          runbook: docs/architecture/slo.md#saga
+      - alert: SagaCompensationsHigh
+        # Many purchases / top-ups rolled back: a dependency refuses or a bug.
+        expr: |
+          sum by (service, saga) (rate(saga_transitions_total{phase="END", outcome="COMPENSATED"}[15m]))
+            / clamp_min(sum by (service, saga) (rate(saga_transitions_total{phase="END"}[15m])), 1e-9) > 0.2
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $labels.service }} {{ $labels.saga }}: more than 20% of sagas compensated."
+          runbook: docs/architecture/slo.md#saga
       - alert: CircuitOpen
         expr: circuit_breaker_state == 2
         for: 1m
