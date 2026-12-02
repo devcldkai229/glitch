@@ -67,6 +67,9 @@ func NewMux(d Deps) http.Handler {
 	// Live stage (GL-ADR-040): Broadcast Control seats the host / cohosts and closes the stage.
 	mux.Handle("POST /internal/v1/stage/{id}/join", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageJoin(d))))
 	mux.Handle("GET /internal/v1/stage/{id}", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageRoom(d))))
+	// AI capture (GL-ADR-062): roster for consent, hidden subscribe-only token.
+	mux.Handle("GET /internal/v1/voice/channels/{id}/roster", RequireInternalKey(d.InternalKey)(http.HandlerFunc(roster(d))))
+	mux.Handle("POST /internal/v1/voice/channels/{id}/ai-capture", RequireInternalKey(d.InternalKey)(http.HandlerFunc(aiCapture(d))))
 	mux.Handle("POST /internal/v1/stage/{id}/watch", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageWatch(d))))
 	mux.Handle("POST /internal/v1/stage/{id}/kick", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageKick(d))))
 	mux.Handle("POST /internal/v1/stage/{id}/close", RequireInternalKey(d.InternalKey)(http.HandlerFunc(stageClose(d))))
@@ -595,5 +598,69 @@ func stageWatch(d Deps) http.HandlerFunc {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, map[string]any{"url": res.URL, "token": res.Token, "room": res.Room})
+	}
+}
+
+func captureRosterJSON(ps []ports.Participant) []map[string]any {
+	out := make([]map[string]any, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, map[string]any{
+			"user_id": p.UserID.String(), "identity": p.Identity, "state": p.State, "can_speak": p.CanSpeak,
+			"self_mute": p.SelfMute, "server_mute": p.ServerMute,
+		})
+	}
+	return out
+}
+
+// GET /internal/v1/voice/channels/{id}/roster → {room, participants}: who is
+// admitted in the channel's open room (empty when none). AI services use it
+// to know whose consent a capture needs (GL-ADR-062).
+func roster(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "id must be a UUID")
+			return
+		}
+		ps, err := d.Voice.Roster(r.Context(), id)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		room := ""
+		if len(ps) > 0 {
+			room = ps[0].RoomName
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{"room": room, "participants": captureRosterJSON(ps)})
+	}
+}
+
+// POST /internal/v1/voice/channels/{id}/ai-capture {speech_session_id, purpose}
+// → {url, token, room, identity, participants}: a hidden, subscribe-only,
+// no-publish SFU token for an AI capture worker (404: no open room).
+func aiCapture(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "id must be a UUID")
+			return
+		}
+		var body struct {
+			SpeechSessionID uuid.UUID `json:"speech_session_id"`
+			Purpose         string    `json:"purpose"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
+			return
+		}
+		g, err := d.Voice.AICapture(r.Context(), id, body.SpeechSessionID, body.Purpose)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{"url": g.URL, "token": g.Token, "room": g.Room,
+			"identity": g.Identity, "participants": captureRosterJSON(g.Participants)})
 	}
 }

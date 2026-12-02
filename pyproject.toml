@@ -1,7 +1,7 @@
 # uv workspace for the Python AI services (GL-ADR-029). Virtual root: it is
 # not a package. One lock file (uv.lock) pins every member.
 [tool.uv.workspace]
-members = ["libs/py/glitch_ai", "services/search", "tools/worldseed"]
+members = ["libs/py/glitch_ai", "services/interpreter", "services/search", "tools/worldseed"]
 
 [tool.uv]
 required-version = ">=0.5"
@@ -38,7 +38,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["glitch_ai", "search", "worldseed"]
+known-first-party = ["glitch_ai", "interpreter", "search", "worldseed"]
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["S101", "S105", "S106", "PLC0415"]
@@ -51,7 +51,7 @@ plugins = ["pydantic.mypy"]
 exclude = ["/gen/"]
 
 [[tool.mypy.overrides]]
-module = ["glitch_ai.gen.*", "grpc.*", "aioboto3.*", "aiobotocore.*", "testcontainers.*", "fakeredis.*", "respx.*"]
+module = ["glitch_ai.gen.*", "faster_whisper.*", "grpc.*", "aioboto3.*", "aiobotocore.*", "testcontainers.*", "fakeredis.*", "respx.*"]
 ignore_missing_imports = true
 ignore_errors = true
 

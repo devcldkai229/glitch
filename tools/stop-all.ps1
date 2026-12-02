@@ -66,8 +66,8 @@ $markers = @(
 # Python units (uv run → .venv launcher → python): match the entry point name.
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
   Where-Object {
-    $_.Name -match '^(python|search-[a-z]+)\.exe$' -and $_.CommandLine -and
-    $_.CommandLine -match '\\.venv\Scripts\search-(api|indexer|chunker)'
+    $_.Name -match '^(python|search-[a-z]+|interpreter-[a-z]+)\.exe$' -and $_.CommandLine -and
+    $_.CommandLine -match '\\.venv\\Scripts\\(search-(api|indexer|chunker)|interpreter-(api|worker))'
   } |
   ForEach-Object {
     Write-Host "[stop] leftover $($_.Name) PID $($_.ProcessId)" -ForegroundColor Yellow

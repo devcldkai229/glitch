@@ -133,3 +133,33 @@ func ParseViewerIdentity(s string) (broadcastID, userID uuid.UUID, err error) {
 	}
 	return b, u, nil
 }
+
+// AI purposes that may hold a capture identity (GL-ADR-062).
+const (
+	AIPurposeInterpreter = "interpreter"
+)
+
+// AIIdentity names a hidden, subscribe-only AI capture participant:
+// "ai:<purpose>:<speech session id>". It never parses as a user or viewer
+// identity, so no voice lease, seat or fence applies to it, and the RTC edge
+// never admits it (the worker connects to the SFU on loopback).
+func AIIdentity(purpose string, sessionID uuid.UUID) string {
+	return "ai:" + purpose + ":" + sessionID.String()
+}
+
+// ParseAIIdentity reverses AIIdentity.
+func ParseAIIdentity(s string) (purpose string, sessionID uuid.UUID, err error) {
+	rest, ok := strings.CutPrefix(s, "ai:")
+	if !ok {
+		return "", uuid.Nil, ErrBadIdentity
+	}
+	purpose, id, ok := strings.Cut(rest, ":")
+	if !ok || purpose != AIPurposeInterpreter {
+		return "", uuid.Nil, ErrBadIdentity
+	}
+	sid, err := uuid.Parse(id)
+	if err != nil {
+		return "", uuid.Nil, ErrBadIdentity
+	}
+	return purpose, sid, nil
+}

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -78,6 +79,8 @@ func main() {
 		Tokens:    lk,
 		Publisher: &redisx.Publisher{Client: rdb},
 		PublicURL: cfg.LiveKitPublicURL,
+		// AI capture workers (GL-ADR-062) signal on loopback: ws(s) of the admin URL.
+		InternalURL: strings.Replace(cfg.LiveKitAPIURL, "http", "ws", 1),
 	}
 	go svc.RunReconciler(ctx, cfg.ReconcileEvery)
 

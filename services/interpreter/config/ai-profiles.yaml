@@ -1,0 +1,27 @@
+# Model routing for services/interpreter (GL-ADR-030/062). Local only: Ollama
+# runs natively (owner decision 2026-11-22); no paid or cloud provider, so no
+# content leaves the machine. qwen2.5:latest is the tag already pulled (the
+# same weights WorldSeed uses: one model resident in VRAM, not two).
+providers:
+  ollama:
+    base_url: http://127.0.0.1:11434   # OLLAMA_BASE_URL overrides
+    max_concurrency: 2
+    queue_wait_s: 5                    # then TRANSLATION_UNAVAILABLE (captions keep the original)
+    embed_concurrency: 1
+    embed_queue_wait_s: 5
+    num_ctx: 4096
+    keep_alive: 30m
+
+profiles:
+  # On-demand message translation (AI-10 §3.3).
+  interpreter.translate.message:
+    chain: [ollama:qwen2.5:latest]
+    max_out: 1200
+    timeout_s: 45
+    temperature: 0.0
+  # Final live-caption segments (AI-10 §6.1): short, latency first.
+  interpreter.translate.caption:
+    chain: [ollama:qwen2.5:latest]
+    max_out: 300
+    timeout_s: 12
+    temperature: 0.0

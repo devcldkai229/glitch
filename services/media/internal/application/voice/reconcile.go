@@ -38,6 +38,9 @@ func (s *Service) HandleWebhook(ctx context.Context, ev WebhookEvent) error {
 	if IsViewer(ev.Identity) {
 		return nil // low-latency Live viewers hold no session row (admitted at the edge)
 	}
+	if IsAI(ev.Identity) {
+		return nil // AI capture participant (GL-ADR-062): hidden, subscribe only, no seat
+	}
 	switch ev.Event {
 	case "participant_joined":
 		if IsRecorder(ev.Identity) {

@@ -62,7 +62,10 @@ type Service struct {
 	Publisher ports.Publisher
 	// PublicURL is the browser-facing LiveKit signaling URL (through the RTC edge).
 	PublicURL string
-	Now       func() time.Time
+	// InternalURL is the SFU signaling URL on loopback, for server-side AI
+	// capture workers (never handed to a browser).
+	InternalURL string
+	Now         func() time.Time
 	// MaxCamera / MaxScreen are the per-room video caps (0 = domain default).
 	MaxCamera int
 	MaxScreen int
