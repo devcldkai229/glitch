@@ -1,0 +1,50 @@
+# Interpreter alerts (AI-10, GL-ADR-062), channel #alerts-services.
+# Sources: interpreter-api (:9197) and interpreter-worker (:9297). Labels are
+# bounded (kind, outcome, reason, mode, status): never a user, a channel, a
+# session or any text. A process that is down is ServiceDown / ServiceUnitDown.
+groups:
+  - name: interpreter
+    rules:
+      - alert: InterpreterTranslationsFailing
+        # Share of translations that ended without one (model down, queue
+        # full, timeout, or a suspect output refused), with at least a few.
+        expr: |
+          sum by (kind) (rate(interpreter_translations_total{outcome=~"unavailable|error"}[10m]))
+            / clamp_min(sum by (kind) (rate(interpreter_translations_total[10m])), 1e-9) > 0.3
+          and sum by (kind) (rate(interpreter_translations_total[10m])) > 0.01
+        for: 10m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: interpreter }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of {{ $labels.kind }} translations fail."
+          impact: Readers see "couldn't translate" and live captions show the original only; nothing wrong is shown.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=interpreter
+          logs: '{service_name="interpreter"} | severity_text=~"WARN|ERROR"'
+          traces: http://localhost:16686/search?service=interpreter
+          runbook: docs/observability/runbooks.md#interpreter-translation
+      - alert: InterpreterCaptionLagHigh
+        # End of an utterance to its caption, p95: speech-to-text cannot keep up.
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(speech_final_lag_seconds_bucket[10m]))) > 5
+          and sum(rate(speech_final_lag_seconds_count[10m])) > 0.01
+        for: 10m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: interpreter, component: worker }
+        annotations:
+          summary: "Live captions arrive {{ $value | humanize }}s after speech (p95)."
+          impact: Captions lag the conversation; translated captions lag more.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=interpreter
+          logs: '{service_name="interpreter", unit="worker"}'
+          traces: http://localhost:16686/search?service=interpreter
+          runbook: docs/observability/runbooks.md#interpreter-captions
+      - alert: InterpreterSpeechDropped
+        # Speech lost because the STT queue was full or STT failed (not silence,
+        # not consent pauses, which are expected gaps).
+        expr: sum(rate(speech_gap_seconds_total{reason=~"QUEUE_FULL|STT_ERROR"}[10m])) > 0.05
+        for: 10m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: interpreter, component: worker }
+        annotations:
+          summary: '{{ printf "%.2f" $value }}s of speech per second is dropped before transcription.'
+          impact: Parts of what people say never become captions.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=interpreter
+          logs: '{service_name="interpreter", unit="worker"} |= "caption failed"'
+          traces: http://localhost:16686/search?service=interpreter
+          runbook: docs/observability/runbooks.md#interpreter-captions

@@ -7,6 +7,7 @@ import { UserAvatar } from "@/components/common/user-avatar";
 import { MessageAttachments } from "@/components/community/workspace/message-attachments";
 import { MessageSticker } from "@/components/community/workspace/message-sticker";
 import { RichMessageContent } from "@/components/community/workspace/rich-message-content";
+import { MessageTranslateButtons, MessageTranslation } from "@/components/interpreter/message-translate";
 import { useFormat, useT } from "@/i18n/provider";
 import { emojiFromKey, wireToSampleMessage } from "@/lib/messaging/live-mappers";
 import type { MessageWire } from "@/lib/messaging/wire";
@@ -180,6 +181,7 @@ export function DMMessageRow({
                   message={sample}
                   trailing={m.edited_at ? <span className="ml-1 text-[11px] text-glitch-muted">{t("social.edited")}</span> : null}
                 />
+                <MessageTranslation channelId={m.channel_id} messageId={m.id} body={m.body} editedAt={m.edited_at} />
               </div>
             ) : null}
             {sample.sticker ? <MessageSticker sticker={sample.sticker} /> : null}
@@ -229,6 +231,9 @@ export function DMMessageRow({
               {e}
             </button>
           ))}
+          {m.body ? (
+            <MessageTranslateButtons channelId={m.channel_id} messageId={m.id} body={m.body} editedAt={m.edited_at} />
+          ) : null}
           {onThread ? (
             <ToolButton label={t("social.openThread")} onClick={onThread}>
               <MessagesSquare className="size-3.5" />

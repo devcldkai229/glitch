@@ -33,6 +33,7 @@ import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useShell } from "@/components/app-shell/shell-context";
 import { useT } from "@/i18n/provider";
 import { ReportMessageDialog } from "@/components/community/workspace/report-message-dialog";
+import { MessageTranslateButtons } from "@/components/interpreter/message-translate";
 
 export function MessageHoverActions({
   communityId,
@@ -111,6 +112,14 @@ export function MessageHoverActions({
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
+      ) : null}
+      {!deleted && !message.sendState && message.body ? (
+        <MessageTranslateButtons
+          channelId={message.channelId}
+          messageId={message.id}
+          body={message.body}
+          editedAt={message.editedAt}
+        />
       ) : null}
       <Button
         type="button"

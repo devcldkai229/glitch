@@ -86,6 +86,13 @@ scrape_configs:
         labels: { unit: api }
       - targets: ["host.docker.internal:9296"]
         labels: { unit: outbox-relay }
+  # AI-10 Interpreter (GL-ADR-062): Python, prometheus_client on loopback.
+  - job_name: interpreter
+    static_configs:
+      - targets: ["host.docker.internal:9197"]
+        labels: { unit: api }
+      - targets: ["host.docker.internal:9297"]
+        labels: { unit: worker }
 
   # --- Platform and self-monitoring (GL-ADR-061) -------------------------
   # A monitoring component that is down fires MonitoringPipelineFailure.

@@ -117,7 +117,7 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P3 | `MetricsCardinalityHigh` | team-platform | `prometheus_tsdb_head_series > 150000` | 15m | Memory and query cost grow; a high-cardinality label probably slipped in. | [#cardinality](runbooks.md#cardinality) |
 | P3 | `RedisEvictions` | team-platform | `increase(redis_evicted_keys_total[10m]) > 0` | — | Caches are colder; correctness is unaffected because Redis is never the source of truth. | [#redis-memory](runbooks.md#redis-memory) |
 
-### #alerts-services (16)
+### #alerts-services (19)
 
 | Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
 |---|---|---|---|---|---|---|
@@ -133,6 +133,9 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P2 | `OutboxLagging` | team-platform | `outbox_oldest_pending_seconds > 5` | 2m | Downstream effects (overlays, notifications, projections) arrive late. | [#outbox](runbooks.md#outbox) |
 | P2 | `ServiceErrorRateHigh` | registry (`glitch:service_owner`) | `(service:http_errors:ratio5m > 0.05 and service:http_requests:rate5m > 0.2) * on (service) group_left (owne…` | 5m | Users of … features see errors. | [#error-rate](runbooks.md#error-rate) |
 | P2 | `ServiceUnitDown` | team-platform | `(up{job=~"commerce\|broadcast\|realtime\|subscription\|payment", optional!="true"} == 0) and on (job) (max by (…` | 3m | Background work of this unit (relay, sweeps, sagas) stops; events and money flows wait. | [#service-down](runbooks.md#service-down) |
+| P3 | `InterpreterCaptionLagHigh` | team-ai | `histogram_quantile(0.95, sum by (le) (rate(speech_final_lag_seconds_bucket[10m]))) > 5 and sum(rate(speech_…` | 10m | Captions lag the conversation; translated captions lag more. | [#interpreter-captions](runbooks.md#interpreter-captions) |
+| P3 | `InterpreterSpeechDropped` | team-ai | `sum(rate(speech_gap_seconds_total{reason=~"QUEUE_FULL\|STT_ERROR"}[10m])) > 0.05` | 10m | Parts of what people say never become captions. | [#interpreter-captions](runbooks.md#interpreter-captions) |
+| P3 | `InterpreterTranslationsFailing` | team-ai | `sum by (kind) (rate(interpreter_translations_total{outcome=~"unavailable\|error"}[10m])) / clamp_min(sum b…` | 10m | Readers see "couldn't translate" and live captions show the original only; nothing wrong is shown. | [#interpreter-translation](runbooks.md#interpreter-translation) |
 | P3 | `KeyRouteSlow` | team-live | `sli:route:latency_p95:5m{route="POST /v1/broadcasts/{id}/gifts"} > 0.3 or sli:route:latency_p95:5m{route="G…` | 10m | Live interactions (gifts, leaderboards, joining a broadcast) feel sluggish. | [#latency](runbooks.md#latency) |
 | P3 | `LoginSlow` | team-identity | `sli:login:latency_p95:5m > 1.5` | 10m | Sign-in feels slow; nobody is blocked. | [#login](runbooks.md#login) |
 | P3 | `OutboxPublishFailing` | team-platform | `label_replace(sum by (job) (increase(outbox_publish_failures_total[10m])), "service", "$1", "job", "(.*)") …` | — | None yet, because deliveries retry. Lag or dead letters follow if this continues. | [#outbox](runbooks.md#outbox) |

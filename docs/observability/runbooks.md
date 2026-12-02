@@ -130,6 +130,33 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 ### <a id="degradation"></a>Breaker mở (`CircuitOpen`)
 - Ma trận hạ cấp: `docs/architecture/slo.md` §4. Breaker thử đóng lại sau 10 s. Sửa `target`, không sửa caller.
 
+### <a id="interpreter-translation"></a>Dịch lỗi nhiều (`InterpreterTranslationsFailing`, P3)
+- **Ý nghĩa:** hơn 30 % lượt dịch (`kind=message` hoặc `caption`) kết thúc mà không có bản dịch. Người dùng thấy "chưa dịch được" và vẫn đọc được bản gốc. Không có bản dịch sai nào được hiển thị.
+- **Kiểm:**
+  - Ollama có chạy không: `curl http://127.0.0.1:11434/api/tags`.
+  - GPU có đang bị việc khác chiếm không (WorldSeed dùng chung model `qwen2.5:latest`).
+  - `ai_requests_total{task=~"interpreter.*", outcome}`: `timeout` hoặc `busy` nghĩa là hàng đợi đầy; `circuit_open` nghĩa là model chết.
+  - Log `interpreter` có `suspect translation`: model trả sai ngôn ngữ hoặc làm theo nội dung tin nhắn. Bộ kiểm đã từ chối các bản đó.
+- **Xử lý:**
+  - Khởi động lại Ollama.
+  - Giảm tải GPU: tạm dừng WorldSeed nếu owner đồng ý.
+  - Tăng `queue_wait_s` / `timeout_s` trong `services/interpreter/config/ai-profiles.yaml` nếu chỉ chậm.
+  - Tỉ lệ `suspect` cao kéo dài là vấn đề chất lượng model: ghi vào báo cáo eval, không nới bộ kiểm.
+
+### <a id="interpreter-captions"></a>Phụ đề chậm hoặc mất (`InterpreterCaptionLagHigh`, `InterpreterSpeechDropped`, P3)
+- **Ý nghĩa:**
+  - Lag: từ lúc người nói dừng tới lúc phụ đề hiện, p95 vượt 5 s.
+  - Drop: lời nói bị bỏ vì hàng đợi STT đầy (`QUEUE_FULL`) hoặc STT lỗi (`STT_ERROR`). Các khoảng ngắt vì consent (`EPOCH_STALE`) và im lặng (`NO_SPEECH`) là bình thường.
+- **Kiểm:**
+  - `speech_stt_seconds`: STT CPU cho 1 câu nên dưới 2–3 s với model `small`.
+  - `speech_active_sessions`: số phòng một worker giữ.
+  - Mức CPU của tiến trình `interpreter-worker`.
+- **Xử lý:**
+  - Giảm `WORKER_MAX_SESSIONS`, hoặc chạy thêm một worker. Lease có fence nên hai worker không giữ cùng một phiên.
+  - Đổi `STT_DEVICE=cuda` nếu GPU rảnh.
+  - Hạ `STT_MODEL` xuống `base` (nhanh hơn, kém chính xác hơn).
+- Nhãn chỉ có `reason`/`kind`/`outcome`. Muốn biết phiên nào thì xem log worker theo `session_id`; log không chứa nội dung lời nói.
+
 ## Hạ tầng
 
 ### <a id="postgres-down"></a>PostgreSQL chết (`PostgresDown`, P0)

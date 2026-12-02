@@ -11,6 +11,7 @@ rule_files:
   - ../security.yml
   - ../media.yml
   - ../observability.yml
+  - ../interpreter.yml
 
 evaluation_interval: 30s
 
@@ -286,3 +287,53 @@ tests:
               logs: docker logs glitch-otel-collector --since 15m
               traces: n/a
               runbook: docs/observability/runbooks.md#collector-backpressure
+
+  # Interpreter (AI-10): message translations failing at 50 % fire; captions
+  # at 10 % do not. Speech dropped by a full STT queue fires; consent pauses
+  # (EPOCH_STALE) never do.
+  - name: interpreter translations failing
+    interval: 1m
+    input_series:
+      - series: 'interpreter_translations_total{kind="message", outcome="ok", job="interpreter", unit="api"}'
+        values: '0+3x30'
+      - series: 'interpreter_translations_total{kind="message", outcome="unavailable", job="interpreter", unit="api"}'
+        values: '0+3x30'
+      - series: 'interpreter_translations_total{kind="caption", outcome="ok", job="interpreter", unit="worker"}'
+        values: '0+9x30'
+      - series: 'interpreter_translations_total{kind="caption", outcome="unavailable", job="interpreter", unit="worker"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: InterpreterTranslationsFailing
+        exp_alerts:
+          - exp_labels: { alertname: InterpreterTranslationsFailing, kind: message, priority: P3, severity: warning, channel: services, owner: team-ai, service: interpreter }
+            exp_annotations:
+              summary: "50% of message translations fail."
+              impact: Readers see "couldn't translate" and live captions show the original only; nothing wrong is shown.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=interpreter
+              logs: '{service_name="interpreter"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=interpreter
+              runbook: docs/observability/runbooks.md#interpreter-translation
+
+  - name: interpreter speech dropped
+    interval: 1m
+    input_series:
+      - series: 'speech_gap_seconds_total{reason="QUEUE_FULL", job="interpreter", unit="worker"}'
+        values: '0+6x30'
+      - series: 'speech_gap_seconds_total{reason="EPOCH_STALE", job="interpreter", unit="worker"}'
+        values: '0+60x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: InterpreterSpeechDropped
+        exp_alerts:
+          - exp_labels: { alertname: InterpreterSpeechDropped, priority: P3, severity: warning, channel: services, owner: team-ai, service: interpreter, component: worker }
+            exp_annotations:
+              summary: "0.10s of speech per second is dropped before transcription."
+              impact: Parts of what people say never become captions.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=interpreter
+              logs: '{service_name="interpreter", unit="worker"} |= "caption failed"'
+              traces: http://localhost:16686/search?service=interpreter
+              runbook: docs/observability/runbooks.md#interpreter-captions
+      - eval_time: 25m
+        alertname: InterpreterCaptionLagHigh
+        exp_alerts: []

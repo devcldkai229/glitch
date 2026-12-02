@@ -78,6 +78,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-059 | **Accepted** (2026-12-02) | Subscription pays invoices through the Payment Service (phase 2 of 053): saga `invoicepay.v1` (create_intent → await_payment → apply_invoice, one transaction under the subscription and invoice locks; an invoice already paid refunds the newcomer); the card vault moves to Payment (`payment.payment_methods`); Subscription authorises and proxies, holds no card data and no PayOS client; Payment calls back with `SUBSCRIPTION_PAYMENT_EVENTS_KEY` | One place collects money; an invoice is paid at most once (R-10 closed) |
 | GL-ADR-060 | **Accepted** (2026-12-02) | Alerts reach people: Alertmanager routes `page` (at once, hourly) and `ticket` (grouped 5 min, every 4 h) to Slack; the Incoming Webhook URL is read from an untracked file (`api_url_file`), never committed; payment rules in `rules/payment.yml` (forged webhooks ≥ 5 / 5 min, amount mismatch, failure spike, PSP down, unresolved reconciliation, FAILED refunds, unrefunded late money, STUCK saga steps) | R-06 closed for local; on-call rotation still needs a real environment |
 | GL-ADR-061 | **Accepted** (2026-12-02) | Observability system: one OTel Collector gateway (persistent queues, memory limiter, second redaction net) in front of Jaeger and a new Loki (logs); logging contract with in-process redaction and request/correlation/causation ids carried as baggage; gRPC interceptors; exemplars; business-flow saga gauges; alert contract (priority P0–P3, channel, owner, impact, dashboard, logs, traces, runbook) routed to six Slack receivers with P0/P1 copied to #alert-critical, inhibition, missing-data alerts, an always-firing Watchdog and an external watchdog; verification suite `tools/obs-verify.py` | Supersedes the page/ticket routing of 060; Tempo, Elastic logs, Python spans, a central audit store and paging stay PLANNED |
+| GL-ADR-062 | **Accepted** (2026-12-03) | AI-10 Interpreter is its own Python service (`services/interpreter`, owner decision 2026-12-03: one service per AI use case, AI-11 Voice Memory separate). Message translation into the reader's profile language (vi/en), authorized by Messaging with the reader's own token; live voice captions + per-listener translation with all-participant consent (any decline/withdraw ends, a newcomer pauses with a new capture epoch), hidden subscribe-only LiveKit capture minted by Media, local faster-whisper + Ollama only, transient captions (Redis Streams, no transcript stored), read aloud in the browser | Stages E/F of the AI-10 design (livestream HLS captions, server TTS) stay PLANNED |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -1343,3 +1344,54 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
   - 2026-12-03: span Python (search: HTTP, gRPC, asyncpg, Elasticsearch, model, SQS, chunker); Messaging và Community gửi `ce_*` + `traceparent` lên SNS. Tempo bị loại ở local (Jaeger đủ; Tempo sẽ là stack song song), kho trace production chọn cùng ADR triển khai.
   - Còn PLANNED: audit store tập trung (cần chốt retention), pager/on-call.
 - **Kiểm chứng:** `tools/obs-verify.py --live` (promtool, amtool routing, inhibition trên Alertmanager tạm, contract, live), cộng các Go test của `obs`. Xem `docs/observability/definition-of-done.md` §3.
+
+## 3.44 GL-ADR-062 — Interpreter (AI-10): dịch tin nhắn và phụ đề voice trực tiếp (Accepted)
+
+- **Ngày:** 2026-12-03
+- **Bối cảnh:**
+  - Thiết kế AI-10 (`docs/architecture/ai/GLITCH_AI-10_Interpreter_Master_Design.md`) cần một chủ sở hữu.
+  - Owner quyết định 2026-12-03: tách AI-10 và AI-11 thành hai service riêng, không gom các use case AI vào một service.
+  - Người đọc bấm "Dịch" để dịch sang ngôn ngữ trong hồ sơ, và có thể bấm để nghe đọc to.
+- **Quyết định:**
+  - **Service** `services/interpreter`: Python 3.12 trên `glitch_ai`. Có hai unit: `interpreter-api` (8097, metric 9197) và `interpreter-worker` (metric 9297). Schema `interpreter`, migration goose.
+  - **Dịch tin nhắn** (`POST /v1/translate`):
+    - Interpreter đọc tin nhắn từ Messaging bằng chính token của người đọc, nên Messaging vẫn là authority về quyền đọc (kênh community và DM).
+    - Kênh community: tôn trọng `ai_enabled` và opt-out theo kênh (Community `Check` + `ListChannels`).
+    - Đích là `locale` hồ sơ (Identity `GET /me`). V1 chỉ hỗ trợ vi↔en; locale khác trả `language_unsupported`.
+    - Cache Redis 24 giờ theo `(message, version, đích, model, prompt)`. Sửa tin nhắn đổi version, nên không bao giờ phục vụ bản dịch cũ.
+    - Model `ollama:qwen2.5:latest`, chạy local, không có provider trả phí.
+    - Prompt few-shot. Lần 2 dùng khung khác.
+    - Bộ kiểm xác định từ chối bản dịch "đáng ngờ": ngắn bất thường (đã làm theo lệnh trong tin nhắn), y hệt nguồn, hoặc lẫn chữ viết khác. Người dùng thấy "chưa dịch được", không bao giờ thấy bản sai.
+    - Cờ chất lượng: `NUMBER_MISMATCH`, `MENTION_MISMATCH`, `LINK_MISMATCH`, `LENGTH_RATIO`.
+  - **Đọc to:** dùng `speechSynthesis` của trình duyệt. Không gửi audio đi đâu, không có TTS server.
+  - **Phụ đề voice:**
+    - Consent của mọi người đang trong phòng:
+      - Yêu cầu bật = người yêu cầu đã đồng ý.
+      - Một người từ chối hoặc rút lại thì phiên kết thúc.
+      - Người mới vào chưa quyết định thì phiên chuyển sang `PAUSED_CONSENT` với `capture_epoch` mới. Âm thanh trong khoảng đó không được xử lý.
+      - Chờ consent quá 10 phút thì `EXPIRED`.
+      - Community tắt AI thì `POLICY_DISABLED`.
+    - Control plane trên Postgres:
+      - CAS theo `version`.
+      - Lease worker có fence (`FOR UPDATE SKIP LOCKED`, 15 giây).
+      - Biên nhận consent append-only.
+    - Capture:
+      - Media phát token LiveKit ẩn, chỉ subscribe (`ai:interpreter:<session>`, `POST /internal/v1/voice/channels/{id}/ai-capture`). Webhook của Media bỏ qua danh tính AI.
+      - Worker nối SFU qua loopback và chỉ subscribe micro của người `GRANTED`.
+      - VAD năng lượng, faster-whisper `small` int8 trên CPU, lọc hallucination.
+    - Phụ đề tạm thời:
+      - Redis Streams `interp:cap:{sid}:orig|{lang}`, MAXLEN 500, TTL 10 phút. Xoá khi phiên kết thúc.
+      - SSE cho từng người nghe. Mỗi 15 giây kiểm lại phòng và consent; replay tối đa 30 giây và không sớm hơn lúc người đó đồng ý.
+    - Không lưu bản chép lời. AI-11 sẽ có consent riêng.
+- **Hệ quả:**
+  - Thêm một deployable; GPU dùng chung với các job local khác (WorldSeed), nên dịch chậm hơn khi GPU bận.
+  - Chất lượng của qwen2.5 7B: có lúc lẫn chữ Trung hoặc Hàn và có lúc làm theo lệnh trong tin nhắn. Bộ kiểm chặn các trường hợp này, nên một phần nhỏ tin nhắn sẽ hiện "chưa dịch được".
+  - Còn PLANNED: giai đoạn E/F của AI-10 (phụ đề cho livestream HLS, TTS server), ngôn ngữ ngoài vi/en, partial captions.
+- **Kiểm chứng:**
+  - Unit test domain, VAD và bộ kiểm.
+  - Luồng consent và lease trên Postgres + Redis thật: 19/19.
+  - Capture LiveKit thật với hai người nói, một người không đồng ý: 2 câu, 0 rò rỉ.
+  - Pipeline WAV → VAD → Whisper → dịch.
+  - Eval nhỏ 10 câu: 9 dịch đúng, 1 bị chặn, 0 sai được hiển thị.
+  - `tools/obs-verify.py`.
+

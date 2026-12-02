@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { boundedQuery, FORWARD_REQUEST_HEADERS, FORWARD_RESPONSE_HEADERS, matchGatewayRoute, PAYMENT_TIMEOUT_MS, upstreamTimeout, validateParams } from "./gateway-routes.ts";
+import { boundedQuery, FORWARD_REQUEST_HEADERS, FORWARD_RESPONSE_HEADERS, matchGatewayRoute, PAYMENT_TIMEOUT_MS, TRANSLATE_TIMEOUT_MS, upstreamTimeout, validateParams } from "./gateway-routes.ts";
 import { serviceUrl } from "./services.ts";
 
 const ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
@@ -122,4 +122,16 @@ test("money routes get the longer timeout; replay and Retry-After headers reach 
   assert.equal(upstreamTimeout("identity", "/v1/topups"), undefined);
   assert.ok(FORWARD_RESPONSE_HEADERS.includes("idempotent-replayed"));
   assert.ok(FORWARD_RESPONSE_HEADERS.includes("retry-after"));
+});
+
+test("interpreter: translate and speech sessions pass; the caption stream and internal routes do not", () => {
+  const id = "0190c3a2-1111-7000-8000-000000000001";
+  assert.equal(matchGatewayRoute("interpreter", "POST", ["v1", "translate"])?.servicePath, "/v1/translate");
+  assert.notEqual(matchGatewayRoute("interpreter", "GET", ["v1", "translate", "languages"]), null);
+  assert.notEqual(matchGatewayRoute("interpreter", "POST", ["v1", "speech", "sessions", id, "consent"]), null);
+  assert.notEqual(matchGatewayRoute("interpreter", "GET", ["v1", "speech", "channels", id, "session"]), null);
+  assert.equal(matchGatewayRoute("interpreter", "GET", ["v1", "speech", "sessions", id, "captions"]), null);
+  assert.equal(matchGatewayRoute("interpreter", "DELETE", ["v1", "speech", "sessions", id]), null);
+  assert.equal(matchGatewayRoute("interpreter", "GET", ["health", "ready"]), null);
+  assert.equal(upstreamTimeout("interpreter", "/v1/translate"), TRANSLATE_TIMEOUT_MS);
 });

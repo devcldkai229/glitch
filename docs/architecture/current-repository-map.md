@@ -15,6 +15,7 @@ apps/web/              Next.js UI + BFF                      Nx project: web
 services/<name>/       Go deployables, one go.mod each       Nx projects: identity, community, messaging,
                                                              realtime, notification, subscription, gateway-auth
 services/search/       Python AI service (uv)                Nx project: search (GL-ADR-029)
+services/interpreter/  Python AI service (uv), AI-10         Nx project: interpreter (GL-ADR-062)
 libs/py/glitch_ai/     Shared Python AI library (no state)   Nx project: glitch-ai
 libs/go/platform/      Shared Go technical module: obs, events, saga (no domain)   Nx project: go-platform (GL-ADR-050)
 contracts/openapi|asyncapi/  Checked by tools/contracts-check.mjs (GL-ADR-052)
@@ -30,7 +31,7 @@ docs/                  ADRs, architecture, database, requirements, security, Wor
 .claude/               Claude Code harness (rules, skills, agents, hooks)
 ```
 
-Not present: `platform/kubernetes/`, Helm charts, any `packages/` shared JS library. Python lives in a uv workspace (`pyproject.toml`: `libs/py/glitch_ai`, `services/search`). The pnpm workspace contains only `apps/web` ([pnpm-workspace.yaml](../../pnpm-workspace.yaml)); Go services are Nx projects through their own `project.json`.
+Not present: `platform/kubernetes/`, Helm charts, any `packages/` shared JS library. Python lives in a uv workspace (`pyproject.toml`: `libs/py/glitch_ai`, `services/interpreter`, `services/search`, `tools/worldseed`). The pnpm workspace contains only `apps/web` ([pnpm-workspace.yaml](../../pnpm-workspace.yaml)); Go services are Nx projects through their own `project.json`.
 
 ## 2. Status by component
 
@@ -70,6 +71,7 @@ Not present: `platform/kubernetes/`, Helm charts, any `packages/` shared JS libr
 | Redis | IMPLEMENTED (local) | Compose Redis for Realtime pub/sub (`rt:ch/user/comm:*`), WS tickets, presence `pres:u:*`, typing, slowmode/rate limits; a 6-node Redis Cluster backs the read-through cache (`platform/cachex`) |
 | `libs/py/glitch_ai` | IMPLEMENTED (phase A) — capability ports (chat, embedding, speech), Ollama + Fake adapters, `ProviderRegistry` by task profile (timeout, retry before first token, circuit breaker, per-provider concurrency gate, fallback), evidence packing, citation validation, Redis budget + rate limit, Cognito verifier, Community/Identity gRPC + Messaging clients, SQS consumer. Bedrock/Meta/Piper adapters PLANNED | [ai-platform-foundation.md](ai/ai-platform-foundation.md); 33 unit tests |
 | `services/search` (:8090) | IMPLEMENTED (phase A, AI-2) — `GET /v1/search` (BM25, ACL via Community `ReadableChannels`, hydrated from Messaging), `POST /v1/ask` (SSE, hybrid BM25 + kNN, two ACL layers, citations, abstain without a model call, fallbacks, caches, budget, audit), cancel/feedback, `POST /internal/v1/retrieve`, `search-indexer` (SQS `glitch-local-search`), `search-chunker` (conversation windows → `int8_hnsw` vectors, consent-gated), `search-cli` (es-init, backfill, chunk-once). Models via native Ollama (`qwen2.5:7b-instruct`, `bge-m3`) | 1 migration (schema `search`); Elasticsearch 8 + ICU (Compose profile `ai`); 34 unit + 8 integration tests (Postgres 17 + Elasticsearch 8 testcontainers); web panel + community AI settings. Eval set and 1M-message benchmark NOT RUN |
+| `services/interpreter` (:8097) | IMPLEMENTED (AI-10 stages A–D) — `POST /v1/translate` (reader's profile language vi/en, read authorized by Messaging with the reader's token, community AI consent, 24 h cache, suspect-output refusal), live voice sessions (`POST /v1/speech/sessions`, consent, stop, channel lookup, SSE captions original/translated), `interpreter-worker` (fenced lease, hidden LiveKit capture of consenting mics only, energy VAD, faster-whisper CPU, Redis Streams captions), `interpreter-cli` (translate, WAV pipeline). Web: Translate / Read aloud on community and DM messages, live captions panel + consent dialog in voice | 1 migration (schema `interpreter`); 17 unit tests; consent/lease flow and LiveKit capture verified against real Postgres/Redis/LiveKit by scripts (not yet in CI); browser E2E with a Cognito login NOT RUN. Stages E/F (livestream captions, server TTS) PLANNED |
 | ELK logging, QA (AI-3), Catch-up (AI-5), OME media, Moderation, Recommendation | PLANNED | docs only ([ai/](ai/)) |
 | Kubernetes / Helm / Gateway API | PLANNED | no `platform/` tree |
 
@@ -114,6 +116,7 @@ One PostgreSQL instance locally; one schema + `<svc>_migrate` / `<svc>_app` role
 | `media` | services/media | media_sessions, media_user_leases, media_participants, media_publish_slots, media_moderation_actions, media_webhook_inbox |
 | `payment` | services/payment | payment_intents, payment_methods, refunds, intent_transitions, provider_calls, provider_events, outbox_events (channels callback / bus) |
 | `search` | services/search (Python, goose via `tools/migrate-all.ps1`) | search_projection_ledger, chunk_dirty_channels, knowledge_chunks, search_index_definitions, rag_query_audit, rag_answer_citations, rag_feedback, processed_events. Projections in Elasticsearch: `glitch-messages*`, `glitch-chunks*` |
+| `interpreter` | services/interpreter (Python, goose via `tools/migrate-all.ps1`) | speech_sessions, speech_consents, speech_consent_events (append-only). Captions are transient in Redis Streams; no transcript table |
 
 Persistence pattern (GL-ADR-020), visible in [identity postgres/db.go](../../services/identity/internal/adapters/outbound/postgres/db.go): one `pgxpool` shared with GORM via `stdlib.OpenDBFromPool`; `SkipDefaultTransaction`, `PrepareStmt`; **no AutoMigrate**. goose migrations are embedded (`migrations/embed.go`) and run by `cmd/migrate` with the version table `<schema>.goose_db_version`. Enums are `text + CHECK`. IDs are UUIDv7 generated in Go.
 

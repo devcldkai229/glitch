@@ -23,6 +23,7 @@ import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { UserAvatar } from "@/components/common/user-avatar";
+import { InterpreterPanel, InterpreterToggle } from "@/components/voice/interpreter-panel";
 import { useJoinVoice } from "@/components/voice/use-join-voice";
 import { useVideoEntry, VideoControls, VideoView } from "@/components/voice/video-tile";
 import { SpeakingRipple } from "@/components/voice/speaking-ripple";
@@ -365,6 +366,7 @@ export function VoiceStage({
   const setStore = useVoiceStore((s) => s.set);
   const video = useVideoControls(channel.id);
   const [focus, setFocus] = useState<TileKey | null>(null);
+  const [captionsOpen, setCaptionsOpen] = useState(false);
 
   const limit = channel.userLimit ?? DEFAULT_LIMIT;
   const full = members.length >= limit && !inThisRoom;
@@ -426,6 +428,7 @@ export function VoiceStage({
               {t("voice.video.grid")}
             </Button>
           ) : null}
+          <InterpreterToggle channelId={channel.id} open={captionsOpen} onToggle={() => setCaptionsOpen((o) => !o)} />
           <Button
             type="button"
             size="sm"
@@ -472,6 +475,13 @@ export function VoiceStage({
           </ul>
         )}
       </div>
+
+      <InterpreterPanel
+        channelId={channel.id}
+        open={captionsOpen}
+        onOpen={() => setCaptionsOpen(true)}
+        onClose={() => setCaptionsOpen(false)}
+      />
 
       <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t border-glitch-border/60 px-4 py-3">
         {inThisRoom ? (

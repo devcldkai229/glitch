@@ -13,7 +13,7 @@
  */
 
 export type GatewayService = "identity" | "community" | "subscription" | "notification" | "search" | "media" | "cosmetics"
-  | "publishing" | "broadcast" | "commerce";
+  | "publishing" | "broadcast" | "commerce" | "interpreter";
 
 export type GatewayMatch = {
   service: GatewayService;
@@ -69,6 +69,14 @@ const RULES: Record<GatewayService, ServiceRule> = {
   broadcast: { prefixes: ["v1"], publicPaths: [], methods: ALL },
   // PUT / DELETE: the host's live goal (GL-ADR-046); Commerce decides who may.
   commerce: { prefixes: ["v1"], publicPaths: [], methods: new Set(["GET", "POST", "PUT", "DELETE"]) },
+  // Interpreter (AI-10, GL-ADR-062): message translation and live voice
+  // sessions. The caption SSE stream goes through /api/bff/captions instead.
+  interpreter: {
+    prefixes: ["v1/translate", "v1/speech"],
+    publicPaths: [],
+    methods: new Set(["GET", "POST"]),
+    deny: [/^v1\/speech\/sessions\/[^/]+\/captions$/],
+  },
 };
 
 export function isGatewayService(s: string): s is GatewayService {
@@ -120,8 +128,15 @@ const PAYMENT_ROUTES: Partial<Record<string, RegExp[]>> = {
   subscription: [/^\/v1\/invoices\/[^/]+\/checkout$/, /^\/v1\/payments\//, /^\/v1\/payment-methods(\/|$)/, /^\/v1\/subscriptions(\/|$)/],
 };
 
+/**
+ * A translation runs on the local model and may queue behind other requests
+ * (interpreter profile timeout 45 s): the BFF waits a little longer.
+ */
+export const TRANSLATE_TIMEOUT_MS = 50_000;
+
 /** Upstream timeout of one proxied request. */
 export function upstreamTimeout(service: string, servicePath: string): number | undefined {
+  if (service === "interpreter" && servicePath === "/v1/translate") return TRANSLATE_TIMEOUT_MS;
   return PAYMENT_ROUTES[service]?.some((re) => re.test(servicePath)) ? PAYMENT_TIMEOUT_MS : undefined;
 }
 

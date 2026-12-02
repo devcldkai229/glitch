@@ -9,6 +9,7 @@ import { StatusBadge } from "@/components/community/status-badge";
 import { MessageAttachments } from "@/components/community/workspace/message-attachments";
 import { MemberProfilePopover } from "@/components/community/workspace/member-profile-popover";
 import { MessageHoverActions } from "@/components/community/workspace/message-hover-actions";
+import { MessageTranslation } from "@/components/interpreter/message-translate";
 import { MessageReactions } from "@/components/community/workspace/message-reactions";
 import { MessageSticker } from "@/components/community/workspace/message-sticker";
 import { RichMessageContent, type MentionContext } from "@/components/community/workspace/rich-message-content";
@@ -211,6 +212,14 @@ export function MessageGroup({
                 ) : null
               }
             />
+            {message.body && !message.sendState ? (
+              <MessageTranslation
+                channelId={message.channelId}
+                messageId={message.id}
+                body={message.body}
+                editedAt={message.editedAt}
+              />
+            ) : null}
           </>
         )}
 
