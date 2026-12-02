@@ -8,6 +8,8 @@
   in a hot loop. Unknown event types are the handler's to acknowledge.
 - Visibility is extended while a slow batch is still running.
 - Bodies are never logged.
+- Each batch runs in a CONSUMER span continuing the producer's traceparent
+  (SNS raw delivery turns the publisher's message attributes into SQS ones).
 """
 
 from __future__ import annotations
@@ -17,12 +19,14 @@ import contextlib
 import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
 
 import aioboto3
 from pydantic import BaseModel, Field, ValidationError
+
+from glitch_ai.tracing import consumer_span
 
 log = logging.getLogger("glitch_ai.sqs")
 
@@ -40,6 +44,7 @@ class EventEnvelope(BaseModel):
     community_id: str | None = None
     channel_id: str | None = None
     occurred_at: str
+    traceparent: str | None = None  # request that wrote the outbox row (R-12)
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -48,6 +53,20 @@ class Received:
     message_id: str
     receipt: str
     envelope: EventEnvelope
+    trace: dict[str, str] = field(default_factory=dict)  # traceparent / tracestate of the producer
+
+
+_TRACE_ATTRS = ("traceparent", "tracestate", "baggage")
+
+
+def trace_carrier(message: dict[str, Any]) -> dict[str, str]:
+    attrs = message.get("MessageAttributes") or {}
+    out: dict[str, str] = {}
+    for k in _TRACE_ATTRS:
+        v = (attrs.get(k) or {}).get("StringValue")
+        if isinstance(v, str) and v:
+            out[k] = v
+    return out
 
 
 # Handler returns the message_ids it handled (applied or deliberately skipped).
@@ -113,6 +132,7 @@ class SqsConsumer:
                         MaxNumberOfMessages=self.cfg.max_messages,
                         WaitTimeSeconds=self.cfg.wait_s,
                         VisibilityTimeout=self.cfg.visibility_s,
+                        MessageAttributeNames=list(_TRACE_ATTRS),
                     )
                     backoff = 1.0
                 except Exception:
@@ -132,15 +152,26 @@ class SqsConsumer:
             if env is None:
                 log.warning("poison message left for DLQ", extra={"sqs_message_id": m.get("MessageId")})
                 continue
-            batch.append(Received(message_id=m["MessageId"], receipt=m["ReceiptHandle"], envelope=env))
+            carrier = trace_carrier(m)
+            if "traceparent" not in carrier and env.traceparent:
+                carrier["traceparent"] = env.traceparent
+            batch.append(Received(message_id=m["MessageId"], receipt=m["ReceiptHandle"], envelope=env, trace=carrier))
         if not batch:
             return
         heartbeat = asyncio.create_task(self._extend_visibility(sqs, batch))
         try:
-            done = await self.handler(batch)
-        except Exception:
-            log.exception("batch handler failed", extra={"batch": len(batch)})
-            done = set()
+            types = sorted({r.envelope.event_type for r in batch})
+            with consumer_span(
+                "sqs process",
+                [r.trace for r in batch],
+                **{"messaging.system": "aws_sqs", "glitch.event_types": types},
+            ) as span:
+                try:
+                    done = await self.handler(batch)
+                except Exception:
+                    log.exception("batch handler failed", extra={"batch": len(batch)})
+                    done = set()
+                span.set_attribute("glitch.events_left_for_retry", len(batch) - len(done))
         finally:
             heartbeat.cancel()
             with contextlib.suppress(asyncio.CancelledError):

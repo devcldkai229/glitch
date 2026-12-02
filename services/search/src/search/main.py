@@ -9,9 +9,11 @@ import os
 import signal
 
 import uvicorn
+from fastapi import FastAPI
 
 from glitch_ai.events.sqs import SqsConfig, SqsConsumer
 from glitch_ai.telemetry import setup_logging
+from glitch_ai.tracing import setup_tracing, shutdown_tracing
 from search.adapters.http.app import create_app
 from search.config import Settings
 from search.container import build
@@ -31,13 +33,21 @@ def _stop_event() -> asyncio.Event:
 def run_api() -> None:
     settings = Settings.from_env()
     setup_logging("search", settings.log_level)
+    setup_tracing("search", "api")
     app = create_app(lambda: build(settings))
+    try:
+        _serve(app, settings.port)
+    finally:
+        shutdown_tracing()
+
+
+def _serve(app: FastAPI, port: int) -> None:
     uvicorn.run(
         app,
         # HTTP_BIND=127.0.0.1 on a dev host (Docker Desktop's host.docker.internal still reaches it);
         # unset = all interfaces, for a container.
         host=os.environ.get("HTTP_BIND") or "0.0.0.0",  # noqa: S104
-        port=settings.port,
+        port=port,
         log_config=None,
         access_log=False,
         proxy_headers=False,
@@ -48,6 +58,7 @@ def run_api() -> None:
 async def _indexer() -> None:
     settings = Settings.from_env()
     setup_logging("search", settings.log_level, unit="indexer")
+    setup_tracing("search", "indexer")
     c = await build(settings, pool_size=4)
     consumer = SqsConsumer(
         SqsConfig(
@@ -72,11 +83,13 @@ async def _indexer() -> None:
         with contextlib.suppress(asyncio.CancelledError):
             await task
         await c.aclose()
+        shutdown_tracing()
 
 
 async def _chunker() -> None:
     settings = Settings.from_env()
     setup_logging("search", settings.log_level, unit="chunker")
+    setup_tracing("search", "chunker")
     c = await build(settings, pool_size=4)
     stop = _stop_event()
     chunker = c.chunker()
@@ -95,6 +108,7 @@ async def _chunker() -> None:
         await asyncio.gather(chunker.run_forever(settings.chunk_poll_s, stop), retention())
     finally:
         await c.aclose()
+        shutdown_tracing()
 
 
 def run_indexer() -> None:

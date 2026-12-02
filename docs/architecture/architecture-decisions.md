@@ -1340,5 +1340,6 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
   - Monitoring không chặn request; đã đo khi Collector tắt.
   - Overhead p50 khoảng 6 µs, p99 khoảng 98 µs mỗi request.
   - Bổ sung cùng ngày: log JSON cho BFF và Python, `obs.Logf`, trace outbox cho Community và Messaging (R-12), tail sampling, client WebRTC stats.
-  - Còn PLANNED: Tempo, span Python, audit store tập trung (cần chốt retention), pager/on-call.
+  - 2026-12-03: span Python (search: HTTP, gRPC, asyncpg, Elasticsearch, model, SQS, chunker); Messaging và Community gửi `ce_*` + `traceparent` lên SNS. Tempo bị loại ở local (Jaeger đủ; Tempo sẽ là stack song song), kho trace production chọn cùng ADR triển khai.
+  - Còn PLANNED: audit store tập trung (cần chốt retention), pager/on-call.
 - **Kiểm chứng:** `tools/obs-verify.py --live` (promtool, amtool routing, inhibition trên Alertmanager tạm, contract, live), cộng các Go test của `obs`. Xem `docs/observability/definition-of-done.md` §3.

@@ -17,11 +17,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from opentelemetry.trace import SpanKind
+
 from glitch_ai.clients.community import ChannelDirectory, CommunityAuthz
 from glitch_ai.clients.errors import ClientError, NotFound
 from glitch_ai.clients.messaging import MessageReader, MessageRow
 from glitch_ai.providers.errors import ProviderError
 from glitch_ai.providers.registry import ResilientEmbedding
+from glitch_ai.tracing import tracer
 from search.adapters.es.index import ChunkDoc, EsIndex, MessageDoc
 from search.adapters.postgres.store import DirtyClaim, DirtyMark, LedgerWrite, SearchStore, iso
 from search.application.hydrate import to_line
@@ -85,7 +88,13 @@ class Chunker:
         total = ChunkStats(channels=len(claims))
         for claim in claims:
             try:
-                s = await self._process(claim)
+                # One trace per channel pass; idle polls make no trace (orphan DB spans are not sampled).
+                with tracer().start_as_current_span(
+                    "chunker channel",
+                    kind=SpanKind.CONSUMER,  # consumes the dirty-channel queue: a trace may start here
+                    attributes={"glitch.channel_id": str(claim.channel_id)},
+                ):
+                    s = await self._process(claim)
             except (ClientError, ProviderError, RuntimeError):
                 backoff = min(MAX_ATTEMPTS_BACKOFF_S, 30 * (2 ** min(claim.attempts, 5)))
                 log.warning(

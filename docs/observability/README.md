@@ -40,7 +40,7 @@ Tài liệu này là điểm vào. Các tài liệu chi tiết:
 **Vì sao chọn như vậy:**
 
 - **Một gateway telemetry duy nhất (Collector).** Service chỉ biết `127.0.0.1:4318`. Đổi backend (Jaeger sang Tempo, Loki sang Elastic) chỉ phải sửa một file YAML, không đụng tới 13 service. Đây là ý "không xây stack trùng lặp": Prometheus, Jaeger, Grafana và Alertmanager đã có từ GL-ADR-049, và GL-ADR-061 chỉ thêm Collector cùng Loki.
-- **Jaeger thay cho Tempo.** Jaeger đã chạy và Grafana đã nối với nó. Tempo được ghi là PLANNED trong ADR: chỉ đổi exporter của Collector, không đổi code.
+- **Jaeger, không thêm Tempo.** Jaeger đã chạy, Grafana đã nối (trace → log, exemplar → trace), tail sampling chạy ở Collector. Thêm Tempo ở local là dựng một kho trace song song, trái với DoD §2. Quyết định 2026-12-03: **không làm Tempo ở local**. Kho trace production (Tempo trên S3, Jaeger với Elasticsearch/Cassandra, hoặc dịch vụ managed) chọn cùng ADR triển khai production; khi đó chỉ đổi exporter của Collector, không đổi code service.
 - **Loki thay cho Elastic để chứa log.** Elasticsearch trong repo là search engine của AI-2 (GL-ADR-029), không nên trộn log vận hành vào đó. Loki rẻ (chỉ index nhãn), và nhận OTLP trực tiếp.
 - **Monitoring không bao giờ là phụ thuộc đồng bộ.** SDK export bất đồng bộ, queue của SDK đầy thì drop. Collector chết thì request vẫn chạy bình thường (xem [pipeline.md](pipeline.md) §4).
 
@@ -53,7 +53,8 @@ Tài liệu này là điểm vào. Các tài liệu chi tiết:
 | Lưới redaction thứ hai | **IMPLEMENTED** | Collector `filter/secrets` bỏ cả bản ghi nếu vẫn khớp mẫu secret |
 | Log `log.Printf` cũ mang trace_id | **IMPLEMENTED** (nơi có ctx) | 161 lời gọi trong hàm có `ctx` đã chuyển sang `obs.Logf(ctx, …)`: có trace_id, request_id, `log_template`. 175 lời gọi không có ctx (chủ yếu lúc khởi động trong `cmd/*`) vẫn ra JSON nhưng không có trace_id |
 | Log Next.js BFF | **IMPLEMENTED** | `apps/web/src/lib/log.ts`: JSON theo contract, có trace_id của span đang chạy, redaction; gửi OTLP tới Collector bằng hàng đợi giới hạn (không chặn request). Upstream timeout, unreachable và 5xx đều được log |
-| Log Python (search) | **IMPLEMENTED** | `glitch_ai.telemetry`: contract đầy đủ trên stderr, `trace_id`/`request_id` lấy từ `traceparent`/`X-Request-Id` (middleware), redaction. Span Python: PLANNED (chưa có OTel SDK) |
+| Log Python (search) | **IMPLEMENTED** | `glitch_ai.telemetry`: contract đầy đủ trên stderr, `trace_id`/`request_id` lấy từ `traceparent`/`X-Request-Id` (middleware), redaction. Log trong span lấy `trace_id`/`span_id` của span đang chạy |
+| Trace Python (search) | **IMPLEMENTED** | `glitch_ai.tracing` + `glitch_ai.asgi`: span HTTP, gRPC client, asyncpg, Elasticsearch, model (GenAI), consumer SQS, chunker; metric RED cùng tên với Go (`http_server_*{service="search"}`). Telemetry tự động của FastAPI tắt vì ghi `url.query` |
 | Trace HTTP (Go) | **IMPLEMENTED** | `obs.HTTP`: span tên theo route pattern; `obs.Client` truyền `traceparent` |
 | Trace gRPC | **IMPLEMENTED** | `obs/obsgrpc`: interceptor client và server, propagation qua metadata (traceparent cùng baggage). Test bufconn |
 | Trace qua outbox, SNS/SQS | **IMPLEMENTED** | Mọi service ghi traceparent khi tạo event trên đường request; relay mở span producer từ đó. Community (21 câu) và Messaging (13 câu) xong ngày 2026-12-02 (R-12). Job nền giữ NULL |

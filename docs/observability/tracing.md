@@ -25,13 +25,18 @@
 | Saga (nhiều bước, nhiều lần tick) | Mỗi bước là một span con của tick worker. Correlation giữ bằng `saga_instances.id` trong log và thuộc tính span | **PARTIAL**: chưa nối trace của request khởi tạo với các tick sau (span link: PLANNED) |
 | Webhook PSP → Payment | Span mới (PSP không gửi traceparent). Request id tự sinh; `intent_id` có trong log | **IMPLEMENTED** |
 | Realtime WebSocket | Span cho handshake. Frame không có span; sự kiện fan-out mang `ce_id` | **PARTIAL** (chủ ý) |
-| Python (search) | HTTP: log mang trace_id/request_id của caller (middleware). Chưa có span riêng (chưa có OTel SDK); consumer SQS chưa gắn trace từng message | **PARTIAL** |
+| Python (search) → caller | `glitch_ai.asgi.ObservabilityMiddleware`: span SERVER tiếp `traceparent` của caller, tên theo route (`POST /v1/ask`), mở tới byte cuối của response (SSE của Ask được đo trọn). Không ghi query string, vì câu tìm kiếm là nội dung của người dùng. Telemetry tự động của FastAPI bị tắt (`FASTAPI_TELEMETRY_OFF`), vì span của nó ghi `url.query` | **IMPLEMENTED** (2026-12-03) |
+| Python → Go (gRPC) | `GrpcAuthority.call`: span CLIENT, `traceparent` đi trong metadata, `UnaryServer` của Community/Identity tiếp trace | **IMPLEMENTED** |
+| Python → Postgres, Elasticsearch, Ollama | asyncpg qua `opentelemetry-instrumentation-asyncpg` (chỉ SQL, không tham số); Elasticsearch client tự trace (body bị bỏ, mặc định `omit`); mỗi lượt gọi model một span `chat <model>` / `embeddings <model>` theo GenAI conventions (`gen_ai.usage.*`, `glitch.ai.task`, lane, retry, outcome), không có prompt hay câu trả lời | **IMPLEMENTED** |
+| SNS/SQS → indexer | Messaging và Community gửi `ce_*` cùng `traceparent` của span producer trong message attributes (như Identity, Notification). Consumer SQS đọc attribute, dự phòng bằng trường `traceparent` trong envelope. Batch một message: span CONSUMER là con của producer; nhiều message: span link tới từng producer | **IMPLEMENTED** (unit test; E2E gửi tin cần `WS_PASSWORD`) |
+| Chunker (job nền) | Mỗi kênh được xử lý là một span CONSUMER; lần poll rỗng không tạo trace | **IMPLEMENTED** |
 
 ## 3. Span: tên và thuộc tính
 
 - **Server span** đặt tên theo **route pattern** (`POST /v1/broadcasts/{id}/gifts`), không theo raw path. Thuộc tính: `http.route`, `glitch.request_id`.
 - **gRPC span** đặt tên theo full method (`glitch.community.v1.AuthzService/Check`). Thuộc tính: `rpc.system=grpc`, `rpc.grpc.status_code`.
-- **Không** đưa vào span: body, token, email, nội dung tin nhắn.
+- **Không** đưa vào span: body, token, email, nội dung tin nhắn, query string, prompt, câu trả lời của model.
+- **Trace chỉ bắt đầu ở điểm vào** (Python, `NoOrphanClients`): span SERVER, CONSUMER hoặc PRODUCER mới được làm gốc. Span CLIENT/INTERNAL không có cha (query poll của worker, ping Elasticsearch của health check) không tạo trace.
 - **Được** đưa vào span: id nghiệp vụ (`order_id`, `intent_id`), vì Jaeger không phải Prometheus nên cardinality ở đây không thành vấn đề.
 
 ## 4. Sampling

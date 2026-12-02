@@ -54,7 +54,7 @@ Test: `TestLogRedaction` (`libs/go/platform/obs/telemetry_test.go`). Bản live:
 |---|---|---|
 | Go (13 deployable) | **IMPLEMENTED** | 161 `log.Printf` có ctx đã thành `obs.Logf`; 175 lời gọi lúc khởi động (không có ctx) giữ nguyên |
 | Worker Go (relay, worker, scanner) | **IMPLEMENTED** | Cùng handler; consumer có `causation_id` |
-| Python `services/search` (`glitch_ai.telemetry`) | **IMPLEMENTED** | Contract trên stderr; `bind_context` từ `traceparent`/`X-Request-Id` (middleware HTTP), unit `api`/`indexer`/`chunker`; redaction key và giá trị; không log prompt/answer. Consumer SQS chưa gắn trace từng message (PLANNED) |
+| Python `services/search` (`glitch_ai.telemetry`) | **IMPLEMENTED** | Contract trên stderr; `bind_context` từ `traceparent`/`X-Request-Id` (middleware HTTP); trong span, `trace_id`/`span_id` là của span đang chạy, unit `api`/`indexer`/`chunker`; redaction key và giá trị; không log prompt/answer. Consumer SQS chưa gắn trace từng message (PLANNED) |
 | Next.js BFF | **IMPLEMENTED** | `src/lib/log.ts` (`service=web-bff`, `unit=bff`): stderr + OTLP/HTTP tới Collector (hàng đợi 1000, 2 s, drop khi đầy); redaction cookie/session/email/token |
 
 ## 7. Truy vấn mẫu (Loki)

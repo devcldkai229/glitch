@@ -9,7 +9,7 @@
 - [ ] Không log body, payload, token, chữ ký, secret, email, nội dung tin nhắn hay prompt. Key mới mang tên nhạy cảm (`*_token`, `*_secret`, …) sẽ tự bị redact, nhưng đừng dựa vào điều đó.
 
 **Tracing** ([tracing.md](tracing.md))
-- [ ] Route mới nằm sau `obs.HTTP`. Client HTTP mới dùng `obs.Client`; client gRPC mới dùng `obsgrpc.UnaryClient`; server gRPC dùng `obsgrpc.UnaryServer`.
+- [ ] Route mới nằm sau `obs.HTTP` (Python: `glitch_ai.asgi.ObservabilityMiddleware` và `FastAPI(telemetry=FASTAPI_TELEMETRY_OFF)`). Client HTTP mới dùng `obs.Client`; client gRPC mới dùng `obsgrpc.UnaryClient`; server gRPC dùng `obsgrpc.UnaryServer`.
 - [ ] Event mới ghi `events.TraceParent(ctx)` vào outbox, và consumer gọi `events.Extract`.
 
 **Metrics** ([metrics.md](metrics.md))
@@ -56,4 +56,5 @@
 | Tail sampling | Với 0 %: trace lỗi và `POST /v1/topups` được giữ, trace thường bị bỏ |
 | Log BFF qua OTLP | Bản ghi do `otlpBody` tạo vào Loki với `service_name=web-bff` và `trace_id` |
 | Outbox trace (R-12) | Integration test Community và Messaging: traceparent được ghi trong request có span, NULL khi không có |
-| **Chưa kiểm** | Nhận tin Slack ở từng kênh riêng (cả 6 file đang dùng cùng một webhook); `POST /v1/voice/quality` từ trình duyệt thật với phiên đăng nhập (unit test và typecheck có, E2E cần `WS_PASSWORD`); Tempo/Elastic (không dùng) |
+| Trace Python (2026-12-03) | Unit test (`glitch_ai/tests/unit/test_tracing.py`): span SERVER tiếp caller và đặt tên theo route, không ghi query, 5xx thành lỗi, SSE đo tới byte cuối, gRPC gắn `traceparent`, consumer SQS (cha hoặc link), sampler chỉ cho điểm vào làm gốc, span model. Live: `GET /v1/search` có `traceparent` → Jaeger có span `search` là con của caller, không có chữ nào của query; `/health/ready` không tạo trace |
+| **Chưa kiểm** | Trace Python có token thật (gRPC tới Community, Ollama) và trace gửi tin → SQS → indexer: cần `WS_PASSWORD`; Nhận tin Slack ở từng kênh riêng (cả 6 file đang dùng cùng một webhook); `POST /v1/voice/quality` từ trình duyệt thật với phiên đăng nhập (unit test và typecheck có, E2E cần `WS_PASSWORD`); Tempo/Elastic (không dùng) |

@@ -49,6 +49,7 @@ from glitch_ai.providers.ports import (
 )
 from glitch_ai.providers.resilience import CircuitBreaker, ConcurrencyGate
 from glitch_ai.telemetry import metrics
+from glitch_ai.tracing import end_model_span, start_model_span
 
 PAID_PROVIDERS = frozenset({"bedrock", "meta"})
 KNOWN_PROVIDERS = frozenset({"ollama", "fake", *PAID_PROVIDERS})
@@ -143,18 +144,19 @@ class ResilientChat:
                 last = e
                 continue
             started = time.perf_counter()
+            span = self._span(req, lane, is_retry)
             try:
                 async with lane.gate.slot():
                     result = await asyncio.wait_for(lane.model.generate(req), timeout=req.timeout_s)
             except TimeoutError:
                 lane.breaker.record_failure()
                 last = ProviderTimeout("timeout")
-                self._observe(req, lane, "timeout", started)
+                self._observe(req, lane, "timeout", started, span=span)
                 continue
             except ProviderBusy as e:
                 lane.breaker.release_trial()
                 last = e
-                self._observe(req, lane, "busy", started)
+                self._observe(req, lane, "busy", started, span=span)
                 continue
             except ProviderError as e:
                 if not isinstance(e, ProviderRateLimited):
@@ -162,13 +164,22 @@ class ResilientChat:
                 else:
                     lane.breaker.release_trial()
                 last = e
-                self._observe(req, lane, "error", started)
+                self._observe(req, lane, "error", started, span=span)
                 if not e.retryable:
                     raise
                 continue
+            except BaseException:
+                end_model_span(span, "cancelled")
+                raise
             lane.breaker.record_success()
             self._observe(
-                req, lane, "ok", started, tokens_in=result.usage.input_tokens, tokens_out=result.usage.output_tokens
+                req,
+                lane,
+                "ok",
+                started,
+                tokens_in=result.usage.input_tokens,
+                tokens_out=result.usage.output_tokens,
+                span=span,
             )
             if lane is not self._lanes[0]:
                 metrics.fallback.labels(task=self.profile.name).inc()
@@ -187,6 +198,7 @@ class ResilientChat:
                 last = e
                 continue
             started = time.perf_counter()
+            span = self._span(req, lane, is_retry)
             emitted = False
             try:
                 async with lane.gate.slot():
@@ -203,6 +215,7 @@ class ResilientChat:
                                     started,
                                     tokens_in=u.input_tokens if u else 0,
                                     tokens_out=u.output_tokens if u else 0,
+                                    span=span,
                                 )
                                 if lane is not self._lanes[0]:
                                     metrics.fallback.labels(task=self.profile.name).inc()
@@ -210,14 +223,14 @@ class ResilientChat:
                 return
             except TimeoutError:
                 lane.breaker.record_failure()
-                self._observe(req, lane, "timeout", started)
+                self._observe(req, lane, "timeout", started, span=span)
                 if emitted:
                     raise ProviderTimeout("timeout mid-stream") from None
                 last = ProviderTimeout("timeout")
                 continue
             except ProviderBusy as e:
                 lane.breaker.release_trial()
-                self._observe(req, lane, "busy", started)
+                self._observe(req, lane, "busy", started, span=span)
                 last = e
                 continue
             except ProviderError as e:
@@ -225,7 +238,7 @@ class ResilientChat:
                     lane.breaker.release_trial()
                 else:
                     lane.breaker.record_failure()
-                self._observe(req, lane, "error", started)
+                self._observe(req, lane, "error", started, span=span)
                 if emitted or not e.retryable:
                     raise
                 last = e
@@ -233,14 +246,39 @@ class ResilientChat:
             except (asyncio.CancelledError, GeneratorExit):
                 # Client went away: no verdict on the provider's health.
                 lane.breaker.release_trial()
-                self._observe(req, lane, "cancelled", started)
+                self._observe(req, lane, "cancelled", started, span=span)
                 raise
+            finally:
+                end_model_span(span, "incomplete")  # no-op once _observe ended it
         raise last or ProviderBusy("no lane available")
 
+    def _task(self, req: ChatRequest) -> str:
+        return req.metadata.get("task", self.profile.name)
+
+    def _span(self, req: ChatRequest, lane: _Lane, is_retry: bool) -> Any:
+        return start_model_span(
+            "chat",
+            lane.model.provider,
+            lane.model.model_id,
+            self._task(req),
+            lane_index=self._lanes.index(lane),
+            retry=is_retry,
+        )
+
     def _observe(
-        self, req: ChatRequest, lane: _Lane, outcome: str, started: float, *, tokens_in: int = 0, tokens_out: int = 0
+        self,
+        req: ChatRequest,
+        lane: _Lane,
+        outcome: str,
+        started: float,
+        *,
+        tokens_in: int = 0,
+        tokens_out: int = 0,
+        span: Any = None,
     ) -> None:
-        task = req.metadata.get("task", self.profile.name)
+        task = self._task(req)
+        if span is not None:
+            end_model_span(span, outcome, tokens_in=tokens_in, tokens_out=tokens_out)
         metrics.requests.labels(task=task, provider=lane.model.provider, outcome=outcome).inc()
         metrics.latency.labels(task=task, provider=lane.model.provider).observe(time.perf_counter() - started)
         if tokens_in or tokens_out:
@@ -275,19 +313,26 @@ class ResilientEmbedding:
             part = texts[i : i + self._batch]
             self._breaker.before_call()
             started = time.perf_counter()
+            span = start_model_span("embeddings", self.provider, self.model_id, f"embed.{self.profile.name}")
+            span.set_attribute("glitch.ai.batch_size", len(part))
             try:
                 async with self._gate.slot():
                     vectors = await self._model.embed(part, kind)
             except ProviderBusy:
                 self._breaker.release_trial()
+                end_model_span(span, "busy")
                 raise
-            except ProviderError:
+            except BaseException as e:
+                end_model_span(span, "error" if isinstance(e, ProviderError) else "cancelled")
+                if not isinstance(e, ProviderError):
+                    raise
                 self._breaker.record_failure()
                 metrics.requests.labels(
                     task=f"embed.{self.profile.name}", provider=self.provider, outcome="error"
                 ).inc()
                 raise
             self._breaker.record_success()
+            end_model_span(span, "ok")
             metrics.requests.labels(task=f"embed.{self.profile.name}", provider=self.provider, outcome="ok").inc()
             metrics.latency.labels(task=f"embed.{self.profile.name}", provider=self.provider).observe(
                 time.perf_counter() - started

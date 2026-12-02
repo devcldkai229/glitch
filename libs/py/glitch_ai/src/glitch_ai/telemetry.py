@@ -25,6 +25,8 @@ from typing import Any
 
 from prometheus_client import Counter, Histogram
 
+from glitch_ai.tracing import current_ids
+
 _RESERVED = set(logging.makeLogRecord({}).__dict__) | {"message", "asctime"}
 
 REDACTED = "[REDACTED]"
@@ -126,6 +128,11 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
         }
         out.update(_ctx.get() or {})
+        # The active span wins over the caller's ids: span_id is then this
+        # service's span, so a log line opens the exact span in Jaeger.
+        ids = current_ids()
+        if ids is not None:
+            out["trace_id"], out["span_id"] = ids
         for k, v in record.__dict__.items():
             if k not in _RESERVED and not k.startswith("_") and k not in ("service", "unit"):
                 out[k] = REDACTED if key_is_secret(k) else redact(v)
