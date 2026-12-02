@@ -40,6 +40,13 @@ var (
 	RefundsFailed = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "payment_refunds_failed", Help: "Refunds in FAILED (need an operator).",
 	})
+	OutboxOldest = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "outbox_oldest_pending_seconds", Help: "Age of the oldest undelivered outbox event (callback and bus).",
+		ConstLabels: prometheus.Labels{"service": "payment"},
+	})
+	WebhookOldest = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "payment_webhook_oldest_pending_seconds", Help: "Age of the oldest verified webhook not applied yet (inbox lag).",
+	})
 	DeadLetters = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "outbox_dead_letters", Help: "Outbox events that gave up (dead letters).",
 		ConstLabels: prometheus.Labels{"service": "payment"},
@@ -48,7 +55,7 @@ var (
 
 func init() {
 	obs.Registry.MustRegister(ProviderCalls, ProviderLatency, Transitions, Refunds, WebhookSignatureFailures, Webhooks,
-		ReconcileUnresolved, LateUnrefunded, RefundsFailed, DeadLetters)
+		ReconcileUnresolved, LateUnrefunded, RefundsFailed, DeadLetters, OutboxOldest, WebhookOldest)
 }
 
 // Call records one provider call.

@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"errors"
+	"github.com/devcldkai229/glitch/libs/go/platform/saga"
 	"strings"
 	"sync"
 	"testing"
@@ -413,5 +414,13 @@ func TestCoinTopups(t *testing.T) {
 	rep, err := svc.Reconcile(ctx)
 	if err != nil || rep.Imbalance != 0 || len(rep.Mismatches) != 0 {
 		t.Fatalf("reconcile: %+v %v", rep, err)
+	}
+	// Business flow gauges read the saga tables (GL-ADR-061).
+	stats, failed, err := svc.Sagas.Store.(*saga.PGStore).OpenStats(ctx, now)
+	if err != nil || failed == nil {
+		t.Fatalf("saga open stats: %v", err)
+	}
+	if err := saga.ObserveOpen(ctx, svc.Sagas, "commerce"); err != nil {
+		t.Fatalf("observe: %v %+v", err, stats)
 	}
 }

@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"github.com/devcldkai229/glitch/libs/go/platform/saga"
 	"log"
 	"os/signal"
 	"syscall"
@@ -146,6 +147,12 @@ func main() {
 		case <-observe.C:
 			if err := r.Observe(ctx); err != nil {
 				log.Printf("relay: observe: %v", err)
+			}
+			// Business flow gauges: paid-but-not-credited, bought-but-not-granted (GL-ADR-061).
+			if orch != nil {
+				if err := saga.ObserveOpen(ctx, orch, "commerce"); err != nil {
+					log.Printf("sagas: observe: %v", err)
+				}
 			}
 		case <-sagaTick.C:
 			if orch != nil {

@@ -109,6 +109,10 @@ func main() {
 				}
 				if time.Since(lastSweep) > 30*time.Second {
 					lastSweep = time.Now()
+					// Paid-but-not-activated gauges (GL-ADR-061).
+					if err := saga.ObserveOpen(ctx, orch, "subscription"); err != nil && ctx.Err() == nil {
+						log.Printf("worker: saga gauges: %v", err)
+					}
 					if _, err := pay.SweepOrphans(ctx, 50); err != nil && ctx.Err() == nil {
 						log.Printf("worker: orphan attempts: %v", err)
 					}

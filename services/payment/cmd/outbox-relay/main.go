@@ -80,6 +80,8 @@ func main() {
 		metrics.LateUnrefunded.Set(float64(g.LateUnrefunded))
 		metrics.RefundsFailed.Set(float64(g.RefundsFailed))
 		metrics.DeadLetters.Set(float64(g.DeadLetters))
+		metrics.OutboxOldest.Set(g.OutboxOldest)
+		metrics.WebhookOldest.Set(g.WebhookOldest)
 	}
 	readGauges()
 	log.Printf("payment outbox-relay started (delivery, webhook inbox, refunds, reconciliation)")

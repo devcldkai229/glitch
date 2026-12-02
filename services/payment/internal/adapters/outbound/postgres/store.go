@@ -396,6 +396,8 @@ func (s *Store) RecordCall(ctx context.Context, provider string, c payos.Call) {
 // Gauges are the worker's alert inputs.
 type Gauges struct {
 	Unresolved, LateUnrefunded, RefundsFailed, DeadLetters int
+	// OutboxOldest / WebhookOldest: seconds the oldest pending row has waited.
+	OutboxOldest, WebhookOldest float64
 }
 
 // ReadGauges counts what the alert rules watch.
@@ -407,8 +409,11 @@ func (s *Store) ReadGauges(ctx context.Context, now time.Time) (Gauges, error) {
 			AND ((state = 'PENDING' AND expires_at < $2) OR failure_code = 'PSP_UNREACHABLE')),
 		(SELECT count(*) FROM payment.payment_intents WHERE late_success AND state = 'SUCCEEDED' AND updated_at < $1::timestamptz - interval '1 hour'),
 		(SELECT count(*) FROM payment.refunds WHERE state = 'FAILED'),
-		(SELECT count(*) FROM payment.outbox_events WHERE published_at IS NULL AND failure_code = 'dead_letter')`,
-		now, grace).Scan(&g.Unresolved, &g.LateUnrefunded, &g.RefundsFailed, &g.DeadLetters)
+		(SELECT count(*) FROM payment.outbox_events WHERE published_at IS NULL AND failure_code = 'dead_letter'),
+		coalesce((SELECT extract(epoch FROM $1::timestamptz - min(created_at)) FROM payment.outbox_events
+			WHERE published_at IS NULL AND next_attempt_at < 'infinity'), 0),
+		coalesce((SELECT extract(epoch FROM $1::timestamptz - min(received_at)) FROM payment.provider_events WHERE processed_at IS NULL), 0)`,
+		now, grace).Scan(&g.Unresolved, &g.LateUnrefunded, &g.RefundsFailed, &g.DeadLetters, &g.OutboxOldest, &g.WebhookOldest)
 	return g, err
 }
 
