@@ -309,6 +309,8 @@ func writeFlaresError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusUnprocessableEntity, "card_expired", "the card has expired")
 	case errors.Is(err, app.ErrPayOSOff):
 		writeError(w, http.StatusServiceUnavailable, "payos_unavailable", "PayOS is not available")
+	case errors.Is(err, app.ErrPaymentsOff):
+		writeError(w, http.StatusServiceUnavailable, "payments_unavailable", "top-ups are not available")
 	case errors.Is(err, app.ErrNoVoucher):
 		writeError(w, http.StatusConflict, "no_voucher", "no free send of this gift left")
 	case errors.Is(err, app.ErrInvalid):

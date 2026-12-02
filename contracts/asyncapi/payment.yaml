@@ -1,0 +1,66 @@
+asyncapi: 3.0.0
+info:
+  title: GLITCH Payment Service events
+  version: 1.0.0
+  description: |
+    Written to payment.outbox_events in the same transaction as the intent's
+    state change (GL-ADR-053) and delivered by cmd/outbox-relay to the
+    owner service as a structured CloudEvent (HTTP POST, header
+    X-Glitch-Internal-Key = the owner's internal key, W3C traceparent).
+    At least once: owners are idempotent on `id` and on the intent state
+    (Commerce feeds them to the top-up saga, GL-ADR-054). After 12 failed
+    deliveries an event is a dead letter until replayed.
+defaultContentType: application/cloudevents+json
+servers:
+  commerce:
+    host: 127.0.0.1:8094
+    protocol: http
+    description: Commerce internal callback POST /internal/v1/payment-events
+channels:
+  ownerCallback:
+    address: /internal/v1/payment-events
+    messages:
+      succeeded: { $ref: "#/components/messages/succeeded" }
+      failed: { $ref: "#/components/messages/failed" }
+      cancelled: { $ref: "#/components/messages/cancelled" }
+      expired: { $ref: "#/components/messages/expired" }
+      refunded: { $ref: "#/components/messages/refunded" }
+operations:
+  notifyOwner:
+    action: send
+    channel: { $ref: "#/channels/ownerCallback" }
+components:
+  messages:
+    succeeded: { name: payment.succeeded, x-event-type: payment.succeeded, summary: The payer paid (card charged or PayOS says PAID)., payload: { $ref: "#/components/schemas/CloudEvent" } }
+    failed: { name: payment.failed, x-event-type: payment.failed, summary: "The charge was refused (failure_code CARD_INVALID / CARD_EXPIRED).", payload: { $ref: "#/components/schemas/CloudEvent" } }
+    cancelled: { name: payment.cancelled, x-event-type: payment.cancelled, summary: The payer or the owner cancelled a pending payment., payload: { $ref: "#/components/schemas/CloudEvent" } }
+    expired: { name: payment.expired, x-event-type: payment.expired, summary: The checkout link expired unpaid., payload: { $ref: "#/components/schemas/CloudEvent" } }
+    refunded: { name: payment.refunded, x-event-type: payment.refunded, summary: A succeeded payment was returned (saga compensation)., payload: { $ref: "#/components/schemas/CloudEvent" } }
+  schemas:
+    CloudEvent:
+      type: object
+      required: [specversion, id, source, type, time, data]
+      properties:
+        specversion: { type: string, const: "1.0" }
+        id: { type: string, format: uuid, description: outbox event id }
+        source: { type: string, const: /glitch/payment }
+        type: { type: string, examples: [com.glitch.payment.succeeded] }
+        time: { type: string, format: date-time }
+        subject: { type: string, format: uuid, description: intent id }
+        datacontenttype: { type: string, const: application/json }
+        data:
+          type: object
+          required: [intent_id, owner, owner_ref, state]
+          properties:
+            intent_id: { type: string, format: uuid }
+            owner: { type: string, enum: [commerce, subscription] }
+            owner_ref: { type: string, description: the owner's record id (Commerce top-up order id) }
+            payer_id: { type: string, format: uuid }
+            amount_minor: { type: integer }
+            currency: { type: string, const: VND }
+            method: { type: string, enum: [CARD, PAYOS] }
+            state: { type: string, enum: [SUCCEEDED, FAILED, CANCELLED, EXPIRED, REFUNDED] }
+            failure_code: { type: [string, "null"] }
+            card_brand: { type: [string, "null"] }
+            card_last4: { type: [string, "null"] }
+            at: { type: string, format: date-time }

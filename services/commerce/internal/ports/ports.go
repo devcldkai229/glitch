@@ -279,7 +279,8 @@ type Store interface {
 	// CreateTopup records a PENDING order once per (user, key); replay=true
 	// returns the existing order (ErrKeyConflict when the request differs).
 	CreateTopup(ctx context.Context, in TopupInput) (o TopupOrder, replay bool, err error)
-	AttachCheckout(ctx context.Context, order uuid.UUID, providerCode int64, url string) error
+	// AttachIntent links a PENDING order to its payment intent (and link).
+	AttachIntent(ctx context.Context, order uuid.UUID, it PaymentIntent) error
 	// SettleTopup credits a PENDING order once (PAID orders are returned as they are).
 	SettleTopup(ctx context.Context, order uuid.UUID, now time.Time) (TopupOrder, error)
 	CloseTopup(ctx context.Context, order uuid.UUID, state string) (TopupOrder, error)
@@ -319,6 +320,7 @@ type TopupOrder struct {
 	CardBrand, CardLast4 string
 	ProviderOrderCode    *int64
 	CheckoutURL          string
+	PaymentIntentID      *uuid.UUID
 	FirstTopup           bool
 	// WelcomeGiftSKU is set when this order granted the welcome gift.
 	WelcomeGiftSKU string
@@ -334,10 +336,46 @@ type Voucher struct {
 	UsesLeft int
 }
 
-// PaymentLinks is the PayOS payment-link channel.
-type PaymentLinks interface {
-	// CreateLink returns the checkout URL of a new link.
-	CreateLink(ctx context.Context, orderCode, amount int64, description, returnURL, cancelURL string, expires time.Time) (string, error)
-	// LinkStatus returns PAID, PENDING, PROCESSING, CANCELLED or EXPIRED.
-	LinkStatus(ctx context.Context, orderCode int64) (string, error)
+// CardDetails is the card form, passed through to the Payment Service and
+// never stored here.
+type CardDetails struct {
+	Number, CVC, Name, Expiry string
 }
+
+// PaymentRequest asks the Payment Service to collect a top-up order.
+type PaymentRequest struct {
+	OrderID     uuid.UUID
+	Payer       uuid.UUID
+	AmountVND   int64
+	Method      string // CARD | PAYOS
+	Description string
+	ReturnURL   string
+	Card        *CardDetails
+}
+
+// PaymentIntent is the Payment Service's view of one payment.
+type PaymentIntent struct {
+	ID          uuid.UUID
+	State       string // PENDING, SUCCEEDED, FAILED, CANCELLED, EXPIRED, REFUNDED
+	CheckoutURL string
+	ProviderRef *int64
+	CardBrand   string
+	CardLast4   string
+	FailureCode string
+	ExpiresAt   *time.Time
+}
+
+// Payments is the Payment Service (GL-ADR-053).
+type Payments interface {
+	CreateIntent(ctx context.Context, r PaymentRequest) (PaymentIntent, error)
+	GetIntent(ctx context.Context, id uuid.UUID, refresh bool) (PaymentIntent, error)
+	CancelIntent(ctx context.Context, id uuid.UUID) (PaymentIntent, error)
+	RefundIntent(ctx context.Context, id uuid.UUID) (PaymentIntent, error)
+}
+
+// ErrConflict: the Payment Service refused the request (bad input or an
+// owner_ref already used for another payment).
+var ErrConflict = errors.New("ports: payment conflict")
+
+// ErrPayOSOff: the Payment Service does not offer PayOS.
+var ErrPayOSOff = errors.New("ports: PayOS is not configured")

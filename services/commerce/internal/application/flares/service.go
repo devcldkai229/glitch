@@ -12,6 +12,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/saga"
+
 	"github.com/devcldkai229/glitch/services/commerce/internal/catalog"
 	"github.com/devcldkai229/glitch/services/commerce/internal/domain/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/ports"
@@ -38,8 +40,10 @@ type Service struct {
 	Users      ports.Users
 	Broadcasts ports.Broadcasts
 	Effects    ports.Effects
-	// Payments is PayOS for Coin top-ups (nil: PayOS is not offered).
-	Payments ports.PaymentLinks
+	// Payments is the Payment Service (GL-ADR-053); nil: top-ups are off.
+	Payments ports.Payments
+	// Sagas runs the top-up saga (GL-ADR-054).
+	Sagas *saga.Orchestrator
 	// TopupReturnURL is the web page PayOS returns the buyer to.
 	TopupReturnURL string
 	Now            func() time.Time

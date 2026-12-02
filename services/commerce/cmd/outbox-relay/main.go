@@ -13,11 +13,14 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/saga"
+	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/internalapi"
 	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/redisboard"
 	app "github.com/devcldkai229/glitch/services/commerce/internal/application/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/config"
 	"github.com/devcldkai229/glitch/services/commerce/internal/relay"
+	"github.com/devcldkai229/glitch/services/commerce/internal/sagas"
 )
 
 type redisPublisher struct{ c *redis.Client }
@@ -93,6 +96,16 @@ func main() {
 		}
 	}
 	closeWindows()
+	// Top-up sagas (GL-ADR-054): retries, payment deadlines and crash
+	// recovery run here; requests and payment events advance them at once.
+	var orch *saga.Orchestrator
+	if cfg.PaymentBaseURL != "" && cfg.PaymentInternalKey != "" {
+		svc := &app.Service{Store: store, Payments: internalapi.NewPayment(cfg.PaymentBaseURL, cfg.PaymentInternalKey)}
+		orch = sagas.New(pool, svc, "outbox-relay")
+		svc.Sagas = orch
+	}
+	sagaTick := time.NewTicker(2 * time.Second)
+	defer sagaTick.Stop()
 	closer := time.NewTicker(time.Minute)
 	defer closer.Stop()
 	observe := time.NewTicker(15 * time.Second)
@@ -114,6 +127,12 @@ func main() {
 		case <-observe.C:
 			if err := r.Observe(ctx); err != nil {
 				log.Printf("relay: observe: %v", err)
+			}
+		case <-sagaTick.C:
+			if orch != nil {
+				if _, err := orch.Tick(ctx, 50); err != nil {
+					log.Printf("sagas: tick: %v", err)
+				}
 			}
 		case <-closer.C:
 			closeWindows()

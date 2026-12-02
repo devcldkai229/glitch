@@ -83,7 +83,7 @@ for (const name of existsSync(asyncDir) ? readdirSync(asyncDir) : []) {
   if (!name.endsWith(".yaml")) continue;
   const svc = name.replace(/\.yaml$/, "");
   const src = goFiles(join(root, "services", svc, "internal")).map((f) => readFileSync(f, "utf8")).join("\n");
-  const types = [...readFileSync(join(asyncDir, name), "utf8").matchAll(/^\s+x-event-type:\s*([a-z0-9_.]+)\s*$/gm)].map((m) => m[1]);
+  const types = [...readFileSync(join(asyncDir, name), "utf8").matchAll(/x-event-type:\s*([a-z0-9_.]+)/g)].map((m) => m[1]);
   for (const t of types) {
     if (!src.includes(`"${t}"`) && !src.includes(`'${t}'`)) {
       console.error(`asyncapi: ${svc} documents ${t} but no code writes it`);

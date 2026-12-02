@@ -64,6 +64,9 @@ func CanMove(from, to string) bool {
 // Final reports a state no event moves out of (REFUNDED, FAILED, …).
 func Final(s string) bool { return len(next[s]) == 0 }
 
+// Events are the types this service writes (contracts/asyncapi/payment.yaml).
+var Events = []string{"payment.succeeded", "payment.failed", "payment.cancelled", "payment.expired", "payment.refunded"}
+
 // EventType is the outbox event of reaching a state.
 func EventType(state string) string { return "payment." + strings.ToLower(state) }
 

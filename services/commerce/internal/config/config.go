@@ -42,6 +42,9 @@ type Config struct {
 	CosmeticsInternalKey string
 	// RedisLiveURL: the live lane Redis the outbox relay publishes gift frames to.
 	RedisLiveURL string
+	// Payment Service (GL-ADR-053): Coin top-ups are collected there.
+	PaymentBaseURL, PaymentInternalKey string
+	// Deprecated (moved to the Payment Service, GL-ADR-053); ignored.
 	// PayOS for Coin top-ups (GL-ADR-043): enabled when all four PAYOS_* are
 	// set (PAYOS_BASE_URL is the local mock in development).
 	PayOSBaseURL, PayOSClientID, PayOSAPIKey, PayOSChecksumKey string
@@ -66,6 +69,7 @@ func Load() (Config, error) {
 		PayOSBaseURL: env("PAYOS_BASE_URL"), PayOSClientID: env("PAYOS_CLIENT_ID"),
 		PayOSAPIKey: env("PAYOS_API_KEY"), PayOSChecksumKey: env("PAYOS_CHECKSUM_KEY"),
 		TopupReturnURL: env("TOPUP_RETURN_URL"),
+		PaymentBaseURL: env("PAYMENT_INTERNAL_URL"), PaymentInternalKey: env("PAYMENT_INTERNAL_API_KEY"),
 	}
 	if c.TopupReturnURL == "" {
 		c.TopupReturnURL = "http://localhost:3000/app/wallet/topup/return"

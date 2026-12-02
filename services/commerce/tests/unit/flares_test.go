@@ -2,7 +2,6 @@ package unit_test
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,7 +14,6 @@ import (
 	app "github.com/devcldkai229/glitch/services/commerce/internal/application/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/auth"
 	"github.com/devcldkai229/glitch/services/commerce/internal/catalog"
-	"github.com/devcldkai229/glitch/services/commerce/internal/domain/coins"
 	"github.com/devcldkai229/glitch/services/commerce/internal/domain/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/ports"
 	"github.com/devcldkai229/glitch/services/commerce/internal/relay"
@@ -172,35 +170,4 @@ func TestFlaresHTTP(t *testing.T) {
 	}
 }
 
-func TestCoinRules(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	ok := coins.CardInput{Number: "5555 5555 5555 4444", CVC: "1234", Name: "Trần Thị B", Expiry: "12/26"}
-	c, err := coins.CheckCard(ok, now)
-	if err != nil || c.Brand != "MASTERCARD" || c.Last4 != "4444" {
-		t.Fatalf("valid card: %+v %v", c, err)
-	}
-	// 12/26 means December 2026: valid through the end of that month.
-	if _, err := coins.CheckCard(ok, time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC)); err != nil {
-		t.Fatalf("last day of the expiry month: %v", err)
-	}
-	if _, err := coins.CheckCard(ok, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)); !errors.Is(err, coins.ErrExpired) {
-		t.Fatalf("after the expiry month: %v", err)
-	}
-	for _, exp := range []string{"13/26", "00/26", "1/26", "12-26", "ab/cd", ""} {
-		bad := ok
-		bad.Expiry = exp
-		if _, err := coins.CheckCard(bad, now); !errors.Is(err, coins.ErrCard) {
-			t.Fatalf("expiry %q: %v", exp, err)
-		}
-	}
-	if coins.Bonus(1400, 20) != 280 || coins.Bonus(30, 20) != 6 || coins.Bonus(70, 0) != 0 {
-		t.Fatal("bonus is 20% of the package, rounded down")
-	}
-	if p, ok := coins.PackageByCode("coin-3500"); !ok || p.AmountVND != 1_330_000 {
-		t.Fatalf("package price: %+v", p)
-	}
-	if string(coins.RequestHash("coin-70", "CARD")) == string(coins.RequestHash("coin-70", "PAYOS")) {
-		t.Fatal("method is part of the request")
-	}
-}
+// Card validation moved to the Payment Service (services/payment tests, GL-ADR-053).

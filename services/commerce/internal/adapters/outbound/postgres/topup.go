@@ -19,12 +19,14 @@ var TopupSource = uuid.MustParse("01a2f000-0000-7000-8000-000000000003")
 
 const orderCols = `o.id, o.user_id, o.package_code, o.coins, o.bonus_coins, o.amount_vnd, o.method, o.state,
 	coalesce(o.card_brand, ''), coalesce(o.card_last4, ''), o.provider_order_code, coalesce(o.checkout_url, ''), o.first_topup,
-	coalesce((SELECT v.gift_sku FROM commerce.gift_vouchers v WHERE v.source_order_id = o.id), ''), o.paid_at, o.created_at`
+	coalesce((SELECT v.gift_sku FROM commerce.gift_vouchers v WHERE v.source_order_id = o.id), ''), o.paid_at, o.created_at,
+	o.payment_intent_id`
 
 func scanOrder(row pgx.Row) (ports.TopupOrder, error) {
 	var o ports.TopupOrder
 	err := row.Scan(&o.ID, &o.UserID, &o.Package, &o.Coins, &o.BonusCoins, &o.AmountVND, &o.Method, &o.State,
-		&o.CardBrand, &o.CardLast4, &o.ProviderOrderCode, &o.CheckoutURL, &o.FirstTopup, &o.WelcomeGiftSKU, &o.PaidAt, &o.CreatedAt)
+		&o.CardBrand, &o.CardLast4, &o.ProviderOrderCode, &o.CheckoutURL, &o.FirstTopup, &o.WelcomeGiftSKU, &o.PaidAt, &o.CreatedAt,
+		&o.PaymentIntentID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return o, ports.ErrNotFound
 	}
@@ -89,10 +91,14 @@ func (s *Store) CreateTopup(ctx context.Context, in ports.TopupInput) (ports.Top
 	return o, true, err
 }
 
-// AttachCheckout stores the PayOS link of a PENDING order.
-func (s *Store) AttachCheckout(ctx context.Context, order uuid.UUID, providerCode int64, url string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE commerce.topup_orders SET provider_order_code = $2, checkout_url = $3, updated_at = now(),
-		version = version + 1 WHERE id = $1 AND state = 'PENDING' AND provider_order_code IS NULL`, order, providerCode, url)
+// AttachIntent links a PENDING order to its payment intent (idempotent:
+// the same intent again changes nothing).
+func (s *Store) AttachIntent(ctx context.Context, order uuid.UUID, it ports.PaymentIntent) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE commerce.topup_orders SET payment_intent_id = $2, provider_order_code = $3,
+			checkout_url = NULLIF($4, ''), card_brand = COALESCE(NULLIF($5, ''), card_brand), card_last4 = COALESCE(NULLIF($6, ''), card_last4),
+			updated_at = now(), version = version + 1
+		WHERE id = $1 AND state = 'PENDING' AND payment_intent_id IS DISTINCT FROM $2`,
+		order, it.ID, it.ProviderRef, it.CheckoutURL, it.CardBrand, it.CardLast4)
 	return err
 }
 

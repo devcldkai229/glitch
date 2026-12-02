@@ -15,13 +15,14 @@ import (
 
 	httpapi "github.com/devcldkai229/glitch/services/commerce/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/internalapi"
-	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/payos"
 	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/commerce/internal/adapters/outbound/redisboard"
 	app "github.com/devcldkai229/glitch/services/commerce/internal/application/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/catalog"
 	"github.com/devcldkai229/glitch/services/commerce/internal/config"
+	"github.com/devcldkai229/glitch/services/commerce/internal/ports"
 	"github.com/devcldkai229/glitch/services/commerce/internal/relay"
+	"github.com/devcldkai229/glitch/services/commerce/internal/sagas"
 )
 
 // register wires the Flares routes (GL-ADR-042) and starts the catalog sync
@@ -33,22 +34,19 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 	}
 	store := &postgres.Store{Pool: pool}
 	svc := &app.Service{
-		Store:      store,
-		Users:      internalapi.NewIdentity(cfg.IdentityBaseURL, cfg.IdentityInternalKey),
-		Broadcasts: internalapi.NewBroadcast(cfg.BroadcastBaseURL, cfg.BroadcastInternalKey),
-		Effects:    internalapi.NewCosmetics(cfg.CosmeticsBaseURL, cfg.CosmeticsInternalKey),
-		// Coin top-ups (GL-ADR-043): PayOS when configured; cards are simulated.
+		Store:          store,
+		Users:          internalapi.NewIdentity(cfg.IdentityBaseURL, cfg.IdentityInternalKey),
+		Broadcasts:     internalapi.NewBroadcast(cfg.BroadcastBaseURL, cfg.BroadcastInternalKey),
+		Effects:        internalapi.NewCosmetics(cfg.CosmeticsBaseURL, cfg.CosmeticsInternalKey),
 		TopupReturnURL: cfg.TopupReturnURL,
 	}
-	if cfg.PayOSBaseURL != "" {
-		pc, err := payos.New(payos.Config{BaseURL: cfg.PayOSBaseURL, ClientID: cfg.PayOSClientID, APIKey: cfg.PayOSAPIKey,
-			ChecksumKey: cfg.PayOSChecksumKey})
-		if err != nil {
-			log.Fatal(err)
-		}
-		svc.Payments = pc
+	// Coin top-ups (GL-ADR-053/054): collected by the Payment Service, driven
+	// by the top-up saga (state in commerce.saga_instances).
+	if cfg.PaymentBaseURL != "" && cfg.PaymentInternalKey != "" {
+		svc.Payments = internalapi.NewPayment(cfg.PaymentBaseURL, cfg.PaymentInternalKey)
+		svc.Sagas = sagas.New(pool, svc, "api")
 	} else {
-		log.Printf("commerce: PayOS not configured; Coin top-ups accept simulated cards only")
+		log.Printf("commerce: PAYMENT_INTERNAL_URL / PAYMENT_INTERNAL_API_KEY not set; Coin top-ups are off")
 	}
 	// One minute: a designer's newly published gift is sendable soon after.
 	go svc.RunCatalogSync(ctx, cat, time.Minute)
@@ -71,6 +69,37 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 	return func(mux *http.ServeMux, authMW, internalMW func(http.Handler) http.Handler) {
 		flares(mux, authMW, internalMW)
 		engagement(mux, authMW, internalMW)
+		// Payment Service events for our top-up orders (GL-ADR-053): a
+		// structured CloudEvent; the saga is idempotent, so a repeat is a 204.
+		mux.Handle("POST /internal/v1/payment-events", internalMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var ev struct {
+				Data struct {
+					Owner       string    `json:"owner"`
+					OwnerRef    string    `json:"owner_ref"`
+					IntentID    uuid.UUID `json:"intent_id"`
+					State       string    `json:"state"`
+					FailureCode string    `json:"failure_code"`
+					CardBrand   string    `json:"card_brand"`
+					CardLast4   string    `json:"card_last4"`
+				} `json:"data"`
+			}
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&ev); err != nil {
+				http.Error(w, `{"error":"invalid_input"}`, http.StatusBadRequest)
+				return
+			}
+			if ev.Data.Owner != "commerce" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			it := ports.PaymentIntent{ID: ev.Data.IntentID, State: ev.Data.State, FailureCode: ev.Data.FailureCode,
+				CardBrand: ev.Data.CardBrand, CardLast4: ev.Data.CardLast4}
+			if err := svc.PaymentEvent(r.Context(), ev.Data.OwnerRef, it); err != nil {
+				log.Printf("commerce: payment event %s: %v", ev.Data.OwnerRef, err)
+				http.Error(w, `{"error":"unavailable"}`, http.StatusServiceUnavailable) // Payment retries
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})))
 		// Dead letters of the outbox (GL-ADR-049): list and replay, internal only.
 		mux.Handle("GET /internal/v1/outbox/dead-letters", internalMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			items, err := relay.DeadLetters(r.Context(), pool, 100)

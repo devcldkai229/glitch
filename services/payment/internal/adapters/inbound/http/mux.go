@@ -82,6 +82,9 @@ func intentJSON(i ports.Intent) map[string]any {
 	if i.ExpiresAt != nil {
 		out["expires_at"] = i.ExpiresAt.UTC().Format(time.RFC3339Nano)
 	}
+	if i.ProviderRef != nil {
+		out["provider_ref"] = *i.ProviderRef
+	}
 	return out
 }
 

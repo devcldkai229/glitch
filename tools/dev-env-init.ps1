@@ -377,3 +377,5 @@ Set-DotEnv $webEnv @{
   COGNITO_ISSUER = $issuer; COGNITO_CLIENT_ID = $clientId
 } "web"
 Write-Host "Done. Next: pnpm services:db-ensure ; pnpm services:migrate ; pnpm search:es-init ; pnpm services:run ; pnpm --filter web dev"
+# Success: do not leak the exit code of a probe command run above (dev-up reads it).
+exit 0
