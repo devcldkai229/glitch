@@ -1,0 +1,39 @@
+# GLITCH — Sổ rủi ro kiến trúc
+
+> **Cập nhật:** 2026-12-02. Rà lại mỗi khi thêm service, đổi luồng tiền hoặc đổi hạ tầng.
+> - **Khả năng (K) / Ảnh hưởng (A):** 1 thấp – 3 cao. **Điểm** = K × A.
+> - **Trạng thái:** OPEN (chưa xử lý), MITIGATED (đã giảm, còn rủi ro dư), CLOSED (đã xử lý, có test hoặc luật CI giữ lại), ACCEPTED (chấp nhận có lý do).
+
+## 1. Đang mở hoặc đã giảm
+
+| ID | Rủi ro | K | A | Điểm | Giảm thiểu hiện có | Việc tiếp theo | Trạng thái |
+|---|---|---|---|---|---|---|---|
+| R-01 | Một instance PostgreSQL cho mọi schema (local); hỏng thì toàn bộ dừng | 2 | 3 | 6 | Mỗi service một schema và một role, không cross-schema; snapshot S3 local | Tách cluster theo service khi lên cloud; backup PITR | ACCEPTED (local-first) |
+| R-02 | LocalStack mất dữ liệu S3 khi restart (avatar, sticker, video) | 3 | 2 | 6 | `pnpm s3:restore` từ snapshot; `stickers:restore` | Persistence của LocalStack hoặc MinIO khi chủ dự án duyệt | MITIGATED |
+| R-03 | Saga kẹt ở FAILED (bù trừ lỗi 20 lần) cần người xử lý | 1 | 3 | 3 | Metric `saga_transitions_total`; runbook ở [slo.md §6](slo.md) | Luật cảnh báo cho FAILED; trang admin xem và chạy lại saga | OPEN |
+| R-04 | Callback Payment → Commerce thành dead letter sau 12 lần | 1 | 2 | 2 | Saga tự đọc Payment khi tới deadline; người mua quay lại cũng gọi confirm | API phát lại dead letter cho Payment (Commerce đã có) | MITIGATED |
+| R-05 | Messaging và Realtime gọi Community authz không có breaker: Community chậm thì mọi request chậm theo | 2 | 2 | 4 | Fail closed, timeout 5 s, cache 5 s | Thêm `obs.NewBreaker` vào client authz | OPEN |
+| R-06 | Chưa có Alertmanager: luật SLO có nhưng không ai nhận cảnh báo | 3 | 2 | 6 | Dashboard Grafana | Alertmanager và một kênh nhận | OPEN |
+| R-07 | Egress (Chrome headless) tốn CPU; máy dev quá tải khi nhiều live | 2 | 2 | 4 | `LIVE_MAX_CONCURRENT`; harness load có bảo vệ tài nguyên | Đo trần trên máy mục tiêu | MITIGATED |
+| R-08 | Số đo tải chỉ ở local, không đại diện production | 3 | 1 | 3 | Báo cáo ghi rõ giới hạn | Chạy tải trên môi trường giống production khi có | ACCEPTED |
+| R-09 | Báo cáo DM chưa có người xử lý (không community nào sở hữu DM) | 2 | 2 | 4 | DM trả `NOT_REPORTABLE`; người dùng chặn được người kia | Nhóm kiểm duyệt nền tảng | OPEN |
+| R-10 | Subscription vẫn tự gọi PayOS và giữ vault thẻ riêng (hai luồng thu tiền) | 2 | 2 | 4 | Cả hai đều là mock hoặc giả lập | Payment phase 2: chuyển Subscription sang intent | OPEN |
+| R-11 | Tỉ giá USD → Coin cố định (25.000 đ) là chính sách giả lập | 1 | 1 | 1 | Giá chốt trên đơn; ghi trong ADR-057 | Chủ dự án quyết khi có tiền thật | ACCEPTED |
+| R-12 | Outbox của Identity, Community, Messaging, Notification, Subscription, Publishing chưa lưu `trace_parent` | 2 | 1 | 2 | Consumer vẫn mở span mới | Migration thêm cột, dùng `events.TraceParent` | OPEN |
+| R-13 | Projection Elasticsearch có thể trễ so với nguồn | 2 | 1 | 2 | Kiểm quyền lần cuối khi trả kết quả (hai lớp); backfill | Đo độ trễ indexer | MITIGATED |
+| R-14 | Phụ thuộc Cognito thật: mất mạng thì không đăng nhập được | 1 | 3 | 3 | JWKS cache; fail closed 503 | Không có (chủ trương GL-ADR-019) | ACCEPTED |
+| R-15 | `pnpm services:stop` đôi khi không dừng hết tiến trình cũ, nên hai bản chạy song song | 2 | 2 | 4 | Dọn orphan theo đường dẫn binary; luật cổng trong arch-check | Kiểm cổng sau khi stop trong `run-all.ps1` | MITIGATED |
+| R-16 | Dữ liệu test E2E tồn tại trong DB dùng chung (ledger append-only không xoá được) | 3 | 1 | 3 | Mỗi kịch bản archive hoặc retire dữ liệu của nó và khôi phục loadout | DB riêng cho E2E (testcontainers) khi chạy CI | MITIGATED |
+
+## 2. Đã đóng (có test hoặc luật giữ lại)
+
+| ID | Rủi ro | Đóng bằng | Ngày |
+|---|---|---|---|
+| R-20 | Đã trả tiền nạp nhưng request chết, Coin không được cộng | Saga `topup.v1` cùng callback CloudEvent | 2026-12-02 |
+| R-21 | Cosmetics không cấp được gói sau khi đã trừ Coin | Bù trừ của `packbuy.v1` (hoàn Coin) | 2026-12-02 |
+| R-22 | Cổng metrics chiếm cổng gRPC (Identity, Community bị 503) | Đổi sang 9181/9182; luật 7 trong `arch-check.mjs` | 2026-12-02 |
+| R-23 | Cache authz của batch trả lời cho Check, làm mất community/mute (moderator nhận 404, có thể bỏ qua mute) | Tách khoá cache; unit test hồi quy | 2026-12-02 |
+| R-24 | Lệch contract API hoặc sự kiện so với code | `contracts-check.mjs` trong CI | 2026-12-02 |
+| R-25 | Vi phạm ranh giới (import chéo, SQL sang schema khác) | `arch-check.mjs` trong CI | 2026-12-02 |
+| R-26 | Outbox ghi `next_attempt_at` theo đồng hồ app, relay bỏ sót sự kiện | Dùng `now()` của DB | 2026-12-02 |
+| R-27 | Sự kiện lỗi được retry mãi | Dead letter sau 10 lần (Commerce) và 12 lần (Payment), có API phát lại | 2026-12-01 |

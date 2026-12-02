@@ -1,6 +1,7 @@
 # GLITCH — Current Repository Map
 
 > **What this is:** a map of the code that exists in this repository, checked against source on 2026-10-26 (branch `feature/fetching-user-profile-apis-to-profile-page`, `3ec6fc3`).
+> **Architecture overview (arc42 + C4):** [arc42.md](arc42.md) · risks: [risk-register.md](risk-register.md) · SLOs: [slo.md](slo.md).
 > **What this is not:** the target architecture. For targets, see [system-overview.md](system-overview.md), [service-boundaries.md](service-boundaries.md) and the ADR register [architecture-decisions.md](architecture-decisions.md). Where docs and code disagree, see [architecture-drift.md](architecture-drift.md).
 >
 > Status labels: **IMPLEMENTED** (code and tests exist) · **PARTIAL** (schema/domain only, or not wired) · **SCAFFOLD** (health endpoint only) · **PLANNED** (docs only, no code) · **UNVERIFIED** (code exists but no test or smoke run proves it end to end).
