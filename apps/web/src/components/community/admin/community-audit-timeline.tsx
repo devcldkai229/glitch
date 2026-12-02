@@ -17,6 +17,7 @@ import { UserAvatar } from "@/components/common/user-avatar";
 import { useProfileRefs } from "@/hooks/live/use-engagement";
 import { useFormat, useT } from "@/i18n/provider";
 import { cn } from "@/lib/utils";
+import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 /** Actions Community writes to its audit log, with a readable label (audit.actions.*). */
 const KNOWN_ACTIONS = new Set([
@@ -84,6 +85,10 @@ function LiveAudit({
     () => (q.data?.items ?? []).map((row) => auditLogItemToView(row, names.data)),
     [q.data?.items, names.data],
   );
+  // The channel an event names, when it is still in the tree (archived ones may not be).
+  const channels = useCommunityWorkspaceStore((s) => s.getBundle(community.id)?.channels);
+  const target = (ev: AuditEvent) =>
+    ev.resourceType === "CHANNEL" ? channels?.find((c) => c.id === ev.resourceId)?.name : undefined;
   const label = (action: string) => (KNOWN_ACTIONS.has(action) ? t(`audit.actions.${action.replace(".", "_")}`) : action);
 
   const filtered = useMemo(() => {
@@ -181,6 +186,7 @@ function LiveAudit({
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm text-glitch-text">
                           <span className="font-semibold">{ev.actorLabel}</span> {label(ev.action)}
+                          {target(ev) ? <span className="font-medium text-glitch-text"> #{target(ev)}</span> : null}
                         </span>
                         {ev.summary && ev.summary !== ev.action ? (
                           <span className="block truncate text-xs text-glitch-muted">{ev.summary}</span>

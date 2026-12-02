@@ -146,12 +146,16 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
             <p className="text-xs font-semibold tracking-wider text-glitch-muted uppercase">{title ?? (scope === "USER" ? t("billing.yourPlan") : t("billing.communityPlan"))}</p>
             <div className="flex flex-wrap items-center gap-3">
               <h2 className="font-display text-3xl font-semibold text-glitch-text">{current.name}</h2>
-              <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-semibold", TONE[status.tone])}>{status.label}</span>
+              {/* The free plan's name already says it: no badge or price line repeating "Free". */}
+              {status.label !== current.name ? (
+                <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-semibold", TONE[status.tone])}>{status.label}</span>
+              ) : null}
             </div>
-            <p className="text-sm text-glitch-muted">
-              {money(current.price_minor, current.currency)}
-              {current.price_minor > 0 ? ` ${current.billing_period === "YEARLY" ? t("billing.perYear") : t("billing.perMonth")}` : ""}
-            </p>
+            {current.price_minor > 0 ? (
+              <p className="text-sm text-glitch-muted">
+                {money(current.price_minor, current.currency)} {current.billing_period === "YEARLY" ? t("billing.perYear") : t("billing.perMonth")}
+              </p>
+            ) : null}
             {status.detail ? <p className="max-w-lg text-sm text-glitch-text/90">{status.detail}</p> : null}
           </div>
           {sub && ["TRIALING", "ACTIVE"].includes(sub.status) ? (

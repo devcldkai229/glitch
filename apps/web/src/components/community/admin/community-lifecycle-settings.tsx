@@ -182,10 +182,7 @@ function LiveLifecycle({
         <h1 className="font-display text-2xl font-semibold text-glitch-text">
           {t("lifecycle.title")}
         </h1>
-        <p className="mt-1 text-sm text-glitch-muted">
-          Archive / restore (#9) and delete (#10) via Community Service. Owner
-          only. Delete may require Cognito step-up when auth_time is stale.
-        </p>
+        <p className="mt-1 text-sm text-glitch-muted">{t("lifecycle.subtitle")}</p>
       </div>
 
       {needsReauth ? (
@@ -222,6 +219,7 @@ function LiveLifecycle({
 
       <section className="space-y-3 rounded-xl border border-glitch-border/70 p-4">
         <h2 className="text-sm font-medium text-glitch-text">{t("lifecycle.archive")}</h2>
+        <p className="text-xs text-glitch-muted">{t("lifecycle.archiveHint")}</p>
         {meta.lifecycleState === "ACTIVE" ? (
           <Button
             type="button"
@@ -250,6 +248,7 @@ function LiveLifecycle({
 
       <section className="space-y-3 rounded-xl border border-red-500/40 bg-red-500/5 p-4">
         <h2 className="text-sm font-medium text-red-200">{t("lifecycle.dangerZone")}</h2>
+        <p className="text-xs text-glitch-muted">{t("lifecycle.deleteHint")}</p>
         <Button
           type="button"
           variant="destructive"
@@ -268,7 +267,7 @@ function LiveLifecycle({
         <section className="space-y-3 rounded-xl border border-glitch-border/70 p-4">
           <h2 className="text-sm font-medium text-glitch-text">{t("lifecycle.leave")}</h2>
           <p className="text-xs text-glitch-muted">
-            Leave this community (#12). Owners must transfer ownership first.
+            {t("lifecycle.leaveHint")}
           </p>
           <Button
             type="button"

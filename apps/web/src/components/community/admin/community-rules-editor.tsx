@@ -2,7 +2,7 @@
 
 import { useState, type Dispatch, type SetStateAction } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { GripVertical, Plus, Trash2 } from "lucide-react";
+import { GripVertical, Plus, ScrollText, Sparkles, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -201,13 +201,38 @@ function RulesEditorLayout({
         <p className="text-sm text-glitch-muted">{t("rulesEditor.noAccess")}</p>
       ) : null}
 
+      {rules.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-glitch-border bg-glitch-surface/30 px-6 py-8 text-center" data-testid="rules-empty">
+          <span className="mx-auto grid size-11 place-items-center rounded-full bg-glitch-accent/15 text-glitch-accent ring-1 ring-glitch-accent/30">
+            <ScrollText className="size-5" aria-hidden />
+          </span>
+          <p className="mt-3 font-display font-semibold text-glitch-text">{t("rulesEditor.emptyTitle")}</p>
+          <p className="mx-auto mt-1 max-w-sm text-sm text-glitch-muted">{t("rulesEditor.emptyBody")}</p>
+          {!readOnly ? (
+            <Button
+              type="button"
+              size="sm"
+              className="mt-4"
+              data-testid="rules-suggested"
+              onClick={() => setRules([t("rulesEditor.suggested.respect"), t("rulesEditor.suggested.noSpam"), t("rulesEditor.suggested.onTopic")])}
+            >
+              <Sparkles className="size-4" />
+              {t("rulesEditor.useSuggested")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
       <ul className="space-y-2">
         {rules.map((rule, i) => (
           <li
             key={i}
-            className="flex items-start gap-2 rounded-lg border border-glitch-border/70 px-2 py-2"
+            className="flex items-center gap-2 rounded-lg border border-glitch-border/70 px-2 py-2"
           >
-            <div className="flex flex-col gap-0.5 pt-1">
+            <span className="grid size-6 shrink-0 place-items-center rounded-full bg-glitch-surface-2 text-xs font-semibold text-glitch-muted tabular-nums">
+              {i + 1}
+            </span>
+            <div className="flex flex-col gap-0.5">
               <button
                 type="button"
                 disabled={readOnly || i === 0}
@@ -267,16 +292,18 @@ function RulesEditorLayout({
         </p>
       ) : null}
 
-      <div className="rounded-xl border border-glitch-border/60 bg-glitch-surface/30 p-4">
-        <p className="text-xs font-medium tracking-wide text-glitch-muted uppercase">
-          {t("rulesEditor.preview")}
-        </p>
-        <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-glitch-text">
-          {rules.filter(Boolean).map((r, i) => (
-            <li key={i}>{r}</li>
-          ))}
-        </ol>
-      </div>
+      {rules.some(Boolean) ? (
+        <div className="rounded-xl border border-glitch-border/60 bg-glitch-surface/30 p-4">
+          <p className="text-xs font-medium tracking-wide text-glitch-muted uppercase">
+            {t("rulesEditor.preview")}
+          </p>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-glitch-text">
+            {rules.filter(Boolean).map((r, i) => (
+              <li key={i}>{r}</li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
     </div>
   );
 }
