@@ -35,6 +35,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/pin"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/readstate"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/report"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/retention"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/revisions"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sendmessage"
@@ -197,6 +198,8 @@ func main() {
 		Revisions:  &revisions.Handler{Users: users, Authz: authz, Repo: postgres.NewRevisionRepo(db.Pool)},
 		Threads:    &thread.Handler{Users: users, Authz: authz, Threads: threads, Messages: repo},
 		Pins:       &pin.Handler{Users: users, Authz: authz, Pins: postgres.NewPinRepo(db.Pool), Messages: repo},
+		Reports: &report.Handler{Users: users, Authz: authz, Batch: authz, Reports: postgres.NewReportRepo(db.Pool), Messages: repo,
+			Limiter: limiter, Delete: &deletemessage.Handler{Users: users, Authz: authz, Repo: repo}},
 
 		DMs:                &directmessage.Handler{Users: users, Repo: dmRepo, Access: authz},
 		Typing:             &typing.Handler{Users: users, Access: authz, Limiter: limiter, Publisher: &redisx.TypingPublisher{Client: rdb}},

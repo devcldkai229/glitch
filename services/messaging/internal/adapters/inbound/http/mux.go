@@ -19,6 +19,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/pin"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/readstate"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/report"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/retention"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/revisions"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sendmessage"
@@ -52,6 +53,8 @@ type Deps struct {
 	Revisions *revisions.Handler
 	Threads   *thread.Handler
 	Pins      *pin.Handler
+	// Reports are message reports and the moderation queue (GL-ADR-056).
+	Reports *report.Handler
 	// DMs is the 1:1 inbox (GL-ADR-031); messages use the channel routes.
 	DMs *directmessage.Handler
 	// Typing announces typing in a DM (community channels use the socket).
@@ -125,6 +128,9 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("PUT /v1/channels/{cid}/pins/{mid}", authMW(http.HandlerFunc(handlePin(deps.Pins, true))))
 	mux.Handle("DELETE /v1/channels/{cid}/pins/{mid}", authMW(http.HandlerFunc(handlePin(deps.Pins, false))))
 	mux.Handle("GET /v1/channels/{cid}/pins", authMW(http.HandlerFunc(handleListPins(deps.Pins))))
+	mux.Handle("POST /v1/channels/{cid}/messages/{mid}/reports", authMW(http.HandlerFunc(handleCreateReport(deps.Reports))))
+	mux.Handle("GET /v1/communities/{community_id}/reports", authMW(http.HandlerFunc(handleReportQueue(deps.Reports))))
+	mux.Handle("POST /v1/reports/{id}/resolve", authMW(http.HandlerFunc(handleResolveReport(deps.Reports))))
 	// One key per caller class: a leaked read key cannot delete content.
 	readMW := RequireInternalKey(deps.InternalKey)
 	deletionMW := RequireInternalKey(deps.ContentDeletionKey)

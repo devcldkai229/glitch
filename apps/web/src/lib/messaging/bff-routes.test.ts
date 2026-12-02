@@ -17,6 +17,10 @@ describe("matchMessagingRoute", () => {
     });
     assert.equal(matchMessagingRoute("post", ["threads", C, "messages"])?.shape, "message");
     assert.equal(matchMessagingRoute("PUT", ["channels", C, "pins", M])?.shape, "none");
+    assert.equal(matchMessagingRoute("POST", ["channels", C, "messages", M, "reports"])?.shape, "none");
+    assert.equal(matchMessagingRoute("GET", ["communities", C, "reports"])?.shape, "reports");
+    assert.equal(matchMessagingRoute("POST", ["reports", M, "resolve"])?.shape, "none");
+    assert.equal(matchMessagingRoute("GET", ["reports", M]), null);
     assert.equal(matchMessagingRoute("PATCH", ["threads", C])?.shape, "thread");
     assert.equal(matchMessagingRoute("GET", ["channels", C, "messages", M, "revisions"])?.shape, "revisions");
   });
@@ -73,6 +77,7 @@ describe("collectProfileIds", () => {
       ["a", "b"],
     );
     assert.deepEqual(collectProfileIds("pins", { items: [{ message: { author_id: "a" }, pinned_by: "m" }] }).sort(), ["a", "m"]);
+    assert.deepEqual(collectProfileIds("reports", { items: [{ message: { author_id: "a" }, resolved_by: "m", reporter_id: "x" }] }).sort(), ["a", "m"]);
     assert.deepEqual(collectProfileIds("reactors", { user_ids: ["x", "y", "x"] }), ["x", "y"]);
     assert.deepEqual(collectProfileIds("revisions", { items: [{ editor_id: "e" }, { editor_id: null }] }), ["e"]);
     assert.deepEqual(collectProfileIds("replies", { thread: { created_by: "c" }, items: [{ author_id: "a" }] }).sort(), ["a", "c"]);

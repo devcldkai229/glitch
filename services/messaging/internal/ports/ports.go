@@ -705,3 +705,40 @@ type PlanQuota interface {
 	Commit(ctx context.Context, op uuid.UUID, units int64) error
 	Release(ctx context.Context, op uuid.UUID) error
 }
+
+// Report is one member's report of a message (GL-ADR-056).
+type Report struct {
+	ID          uuid.UUID
+	CommunityID uuid.UUID
+	ChannelID   uuid.UUID
+	MessageID   uuid.UUID
+	ReporterID  uuid.UUID
+	Reason      string
+	Note        *string
+	State       string
+	ResolvedBy  *uuid.UUID
+	ResolvedAt  *time.Time
+	CreatedAt   time.Time
+}
+
+// ReportQueueItem is one reported message of a moderation queue: its latest
+// report, how many open reports it has and the reasons given.
+type ReportQueueItem struct {
+	Report  Report
+	Reports int
+	Reasons []string
+}
+
+// ReportRepository owns messaging.message_reports.
+type ReportRepository interface {
+	// Create inserts a report; created=false returns the reporter's existing one.
+	Create(ctx context.Context, r Report) (out Report, created bool, err error)
+	Get(ctx context.Context, id uuid.UUID) (Report, error)
+	// QueueChannels lists the channels with reports in state for a community.
+	QueueChannels(ctx context.Context, communityID uuid.UUID, state string) ([]uuid.UUID, error)
+	// Queue pages reports of a community in state, restricted to channels,
+	// grouped by message (latest report first), keyset on (created_at, id).
+	Queue(ctx context.Context, communityID uuid.UUID, state string, channels []uuid.UUID, beforeAt time.Time, beforeID uuid.UUID, limit int) ([]ReportQueueItem, error)
+	// Resolve closes every OPEN report of a message; it returns how many.
+	Resolve(ctx context.Context, messageID uuid.UUID, state string, by uuid.UUID, now time.Time) (int64, error)
+}

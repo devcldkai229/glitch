@@ -72,6 +72,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-053 | **Accepted** (2026-12-02) | Payment Service (Go, :8096, schema `payment`) is the only place money is collected: payment intents idempotent on `(owner, owner_ref)`, simulated card, PayOS; outcomes reach the owner through outbox → CloudEvent callback | Commerce no longer holds a PayOS client or card checks; Subscription moves in phase 2 |
 | GL-ADR-054 | **Accepted** (2026-12-02) | Durable saga orchestration (`libs/go/platform/saga`): state in the owner's schema, leases with `FOR UPDATE SKIP LOCKED`, steps Done/Wait/Retry/Fail, reverse compensation; first saga is the Coin top-up `topup.v1` | No "paid but never credited" order is left behind |
 | GL-ADR-055 | **Accepted** (2026-12-02) | Leaderboard push: Commerce's relay publishes a data-free hint on `rt:live:board` (redis-live) after it marks the boards stale; the live lane's `GET /live/board` socket (no ticket, origin allowlist, ≤ 10 000 per node) coalesces hints to one per second; open leaderboard pages refetch through the BFF | Gifts show on open leaderboards in ~2 s instead of 5–60 s of polling |
+| GL-ADR-056 | **Accepted** (2026-12-02) | Message reports in Messaging (`messaging.message_reports`, migration 00019): members report others' messages in community channels once each (8 reasons, OTHER needs a note, 20/h); the moderation queue of a community shows only channels where Community grants the caller MANAGE_MESSAGES, grouped per message; one decision (dismiss, or the normal moderator delete) closes every open report of the message; reporters are never exposed | Replaces the "Reporting is coming soon" menu item; web report dialog + Settings → Moderation queue |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -1117,3 +1118,52 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
 - **Kiểm chứng:**
   - Integration `TestLiveBoard`: hai node; 20 tín hiệu gộp lại thành 1; frame không có dữ liệu.
   - E2E `tools/e2e/scenarios/e2e_board_push.py` đạt 7/7: tín hiệu tới khoảng 2 s sau khi tặng quà, trang refetch nhờ tín hiệu chứ không phải nhờ timer.
+
+## 3.38 GL-ADR-056 — Báo cáo tin nhắn và hàng đợi kiểm duyệt (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:** menu tin nhắn có mục "Báo cáo" bị khoá với dòng "sắp ra mắt". Người kiểm duyệt không có chỗ nào để nhận báo cáo từ thành viên.
+- **Quyết định:**
+  - **Chủ sở hữu:** Messaging, vì tin nhắn là aggregate của Messaging.
+    - Bảng `messaging.message_reports` (migration 00019), FK tới `messages` trong cùng schema.
+    - `community_id` được copy từ tin nhắn, nên hàng đợi không phải hỏi schema khác.
+    - Ràng buộc: UNIQUE `(message_id, reporter_id)`; lý do kiểu `text + CHECK` (SPAM, HARASSMENT, HATE, SEXUAL, VIOLENCE, SELF_HARM, MISINFORMATION, OTHER); ghi chú ≤ 500 ký tự; trạng thái OPEN, DISMISSED hoặc ACTIONED; `resolved_at` có khi và chỉ khi trạng thái khác OPEN.
+  - **Người báo cáo:**
+    - Phải đọc được kênh (VIEW_CHANNEL, READ_HISTORY).
+    - Không báo cáo được tin của chính mình (422 `OWN_MESSAGE`).
+    - Không báo cáo được DM hay tin đã xoá (422 `NOT_REPORTABLE`).
+    - Lý do OTHER bắt buộc có ghi chú.
+    - Tối đa 20 báo cáo mỗi giờ.
+    - Báo cáo lại cùng tin trả 200 kèm `already_reported`; báo cáo đầu tiên được giữ nguyên.
+  - **Người kiểm duyệt:** là người được Community cấp MANAGE_MESSAGES trên kênh của tin nhắn. Community vẫn là nơi quyết định quyền (GL-ADR-002/010).
+    - `GET /v1/communities/{id}/reports?state=OPEN|ACTIONED|DISMISSED`:
+      - lấy các kênh có báo cáo, gọi CheckBatch và chỉ giữ kênh người gọi kiểm duyệt;
+      - gộp theo tin nhắn: báo cáo mới nhất, số báo cáo và các lý do;
+      - kèm tin nhắn đã enrich; keyset theo `(created_at, id)`.
+      - Ai không kiểm duyệt kênh nào thì nhận danh sách rỗng.
+    - `POST /v1/reports/{id}/resolve {action: DISMISS | DELETE_MESSAGE}`:
+      - người không có quyền nhận 404;
+      - DELETE_MESSAGE chạy đúng luồng xoá của moderator (tombstone, outbox `message.deleted`);
+      - một quyết định đóng mọi báo cáo OPEN của tin nhắn đó.
+    - Danh tính người báo cáo không bao giờ được trả về.
+  - **Web:**
+    - Menu tin nhắn mở hộp thoại báo cáo: 8 lý do, ghi chú, đoạn trích tin nhắn.
+    - Settings → Moderation được thiết kế lại: phần đầu trang, thẻ "Tin nhắn bị báo cáo" có ba tab, xoá xác nhận bằng hai lần bấm, trạng thái hiện inline. Thẻ "Xử lý thành viên" bỏ dòng chữ kỹ thuật cũ.
+    - Mục Moderation hiện cho cả người chỉ có MANAGE_MESSAGES.
+- **Lỗi tìm ra khi kiểm thử thật** (sửa cùng đợt):
+  - Client authz của Messaging dùng chung cache cho `CheckBatch` và `Check`. Kết quả batch chỉ có `allowed`, không có community, trạng thái kênh, slow mode hay mute. Vì vậy một `Check` chạy sau batch có thể:
+    - trả 404 cho kênh mà người gọi đang kiểm duyệt (pin và resolve của chủ community đều lỗi);
+    - về lý thuyết bỏ qua trạng thái bị mute.
+
+    Cách sửa: tách khoá cache (`b|…`), kèm unit test hồi quy.
+  - Cổng metrics của Identity (9081) và Community (9082) trùng với cổng gRPC của chính chúng (lỗi từ commit observability 5c76cd7). gRPC không bind được, nên Community và Subscription trả 503 khi resolve người dùng. Metrics chuyển sang 9181 và 9182, và `tools/arch-check.mjs` thêm luật 7: mỗi cổng loopback mặc định chỉ được một binary bind.
+- **Phương án đã cân nhắc:**
+  - Đặt báo cáo trong Community: Community sẽ phải đọc nội dung tin nhắn.
+  - Tạo service Moderation riêng: chưa đủ lý do để thêm một deployable (AGENTS.md).
+- **Hệ quả:**
+  - Chưa có thông báo realtime cho người kiểm duyệt; hàng đợi tự làm mới mỗi 30 s.
+  - Báo cáo DM chưa có người xử lý (cần một nhóm kiểm duyệt của nền tảng).
+- **Kiểm chứng:**
+  - Integration `TestMessageReports` (Postgres thật): các ca phủ định gồm tin của mình, người ngoài, kênh không đọc được, kênh khác, tài khoản không active, DM, lý do sai; phạm vi kiểm duyệt theo kênh; một quyết định đóng mọi báo cáo; xoá với tư cách moderator.
+  - Unit `TestAuthzClientOverGRPC` (cache).
+  - E2E `tools/e2e/scenarios/e2e_message_report.py` đạt 16/16, hai tài khoản.

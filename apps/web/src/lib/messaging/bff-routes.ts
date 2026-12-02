@@ -14,6 +14,7 @@ export type ProfileShape =
   | "items" // { items: message[] }
   | "replies" // { thread, items: message[] }
   | "pins" // { items: [{ message, pinned_by }] }
+  | "reports" // { items: [{ message, resolved_by? }] } (reporters are never exposed)
   | "reactors" // { user_ids: [] }
   | "revisions" // { items: [{ editor_id }] }
   | "thread" // single thread
@@ -61,6 +62,11 @@ const RULES: Rule[] = [
   rule("PUT", "channels/{id}/pins/{id}", "none"),
   rule("DELETE", "channels/{id}/pins/{id}", "none"),
   rule("GET", "channels/{id}/pins", "pins"),
+  // Message reports and the moderation queue (GL-ADR-056); Messaging decides
+  // who moderates (Community MANAGE_MESSAGES per channel).
+  rule("POST", "channels/{id}/messages/{id}/reports", "none"),
+  rule("GET", "communities/{id}/reports", "reports"),
+  rule("POST", "reports/{id}/resolve", "none"),
   // Read state (#21) and unread counts for the channel list (#22)
   rule("PUT", "channels/{id}/read", "none"),
   rule("POST", "read-states/query", "none"),
@@ -183,6 +189,14 @@ export function collectProfileIds(shape: ProfileShape, body: unknown): string[] 
         const r = it as AnyRecord;
         messageIds(r.message, out);
         const by = str(r.pinned_by);
+        if (by) out.add(by);
+      }
+      break;
+    case "reports":
+      for (const it of items) {
+        const r = it as AnyRecord;
+        messageIds(r.message, out);
+        const by = str(r.resolved_by);
         if (by) out.add(by);
       }
       break;

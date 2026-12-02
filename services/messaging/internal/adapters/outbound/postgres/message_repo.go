@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 
@@ -14,8 +15,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// ErrNotFound is returned when a row is missing.
-var ErrNotFound = errors.New("postgres: not found")
+// ErrNotFound is returned when a row is missing. It wraps ports.ErrNotFound so
+// use cases written after DRIFT-11 test the port sentinel, not this package.
+var ErrNotFound = fmt.Errorf("postgres: %w", ports.ErrNotFound)
 
 // ErrVersionConflict is returned on optimistic concurrency failure.
 var ErrVersionConflict = errors.New("postgres: version conflict")

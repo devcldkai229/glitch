@@ -39,7 +39,7 @@ export const SETTINGS_SECTIONS: SettingsLink[] = [
   { href: "roles", key: "roles", icon: Shield, anyOf: ["MANAGE_ROLES"] },
   { href: "join-requests", key: "joinRequests", icon: Inbox, anyOf: ["MANAGE_MEMBERS"] },
   { href: "invites", key: "invites", icon: KeyRound, anyOf: ["CREATE_INVITE", "MANAGE_INVITES"] },
-  { href: "moderation", key: "moderation", icon: UserCog, anyOf: ["MODERATE_MEMBERS", "KICK_MEMBERS"] },
+  { href: "moderation", key: "moderation", icon: UserCog, anyOf: ["MODERATE_MEMBERS", "KICK_MEMBERS", "MANAGE_MESSAGES"] },
   { href: "bans", key: "bans", icon: Ban, anyOf: ["BAN_MEMBERS"] },
   { href: "audit", key: "audit", icon: ClipboardList, anyOf: ["VIEW_AUDIT_LOG"] },
   { href: "ownership", key: "ownership", icon: Crown, anyOf: ["MANAGE_COMMUNITY"] },
