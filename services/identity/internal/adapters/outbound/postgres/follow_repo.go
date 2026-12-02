@@ -309,9 +309,9 @@ func insertFollowOutbox(ctx context.Context, tx pgx.Tx, eventType string, f foll
 	// The followee is the aggregate: its follower graph is what changed.
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO identity.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-		    event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
-		VALUES ($1, 'user_follows', $2, $3, $4, 1, $5, $5, $6, $5)`,
-		uuid.Must(uuid.NewV7()), f.FolloweeID, version, eventType, now, payload); err != nil {
+		    event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
+		VALUES ($1, 'user_follows', $2, $3, $4, 1, $5, $5, $6, $5, $7)`,
+		uuid.Must(uuid.NewV7()), f.FolloweeID, version, eventType, now, payload, traceOf(ctx)); err != nil {
 		return fmt.Errorf("postgres: insert follow outbox: %w", err)
 	}
 	_, err = tx.Exec(ctx, `SELECT pg_notify('identity_outbox', '')`)

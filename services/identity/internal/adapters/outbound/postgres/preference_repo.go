@@ -129,6 +129,7 @@ func (r *PreferenceRepo) UpdateIfVersion(
 			OccurredAt:       now,
 			CreatedAt:        now,
 			Payload:          payload,
+			Traceparent:      traceOf(tx.Statement.Context),
 			NextAttemptAt:    &now,
 		}
 		if err := tx.Create(&ev).Error; err != nil {

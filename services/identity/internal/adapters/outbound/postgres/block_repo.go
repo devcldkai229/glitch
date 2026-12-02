@@ -222,6 +222,7 @@ func insertBlockOutbox(tx *gorm.DB, eventType string, event *ports.BlockEventPay
 		OccurredAt:       now,
 		CreatedAt:        now,
 		Payload:          payload,
+		Traceparent:      traceOf(tx.Statement.Context),
 		NextAttemptAt:    &now,
 	}
 	if err := tx.Create(&ev).Error; err != nil {

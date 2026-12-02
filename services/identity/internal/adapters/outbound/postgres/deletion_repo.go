@@ -200,6 +200,7 @@ func insertDeletionOutbox(tx *gorm.DB, event *ports.DeletionRequestedPayload) er
 		OccurredAt:    now,
 		CreatedAt:     now,
 		Payload:       payload,
+		Traceparent:   traceOf(tx.Statement.Context),
 		NextAttemptAt: &now,
 	}
 	if err := tx.Create(&ev).Error; err != nil {

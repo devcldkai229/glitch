@@ -67,9 +67,9 @@ func writeErasureEvent(tx *gorm.DB, eventType string, p ErasurePayload) error {
 	}
 	if err := tx.Exec(`
 		INSERT INTO identity.outbox_events
-		    (event_id, aggregate_type, aggregate_id, event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
-		VALUES (?, 'account_deletion_requests', ?, ?, 1, ?, ?, ?::jsonb, ?)`,
-		id, p.RequestID, eventType, p.OccurredAt, p.OccurredAt, string(body), p.OccurredAt).Error; err != nil {
+		    (event_id, aggregate_type, aggregate_id, event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
+		VALUES (?, 'account_deletion_requests', ?, ?, 1, ?, ?, ?::jsonb, ?, ?)`,
+		id, p.RequestID, eventType, p.OccurredAt, p.OccurredAt, string(body), p.OccurredAt, traceOf(tx.Statement.Context)).Error; err != nil {
 		return fmt.Errorf("postgres: insert %s: %w", eventType, err)
 	}
 	return tx.Exec(`SELECT pg_notify('identity_outbox', '')`).Error
