@@ -9,7 +9,7 @@ import { CardsSkeleton, EmptyState, ErrorState } from "@/components/common/state
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useShell } from "@/hooks/bff/use-shell";
-import { newIdempotencyKey } from "@/hooks/use-community-access-token";
+import { useClickLock, usePaymentKey } from "@/hooks/payments/use-payment-action";
 import { bffFetch, BffError } from "@/lib/bff/client";
 import { bffKeys } from "@/lib/bff/query-keys";
 import {
@@ -86,13 +86,18 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
     void qc.invalidateQueries({ queryKey: bffKeys.shell });
   };
   const sub = q.data?.overview.subscription ?? null;
+  // Subscribe keeps one key per (subscriber, plan) until a final answer: a
+  // retry after a lost answer replays instead of "already subscribed".
+  // Plan changes, cancel and resume are guarded by If-Match (version).
+  const keys = usePaymentKey(`subscribe:${scope}:${subscriberId ?? ""}`);
+  const guard = useClickLock();
   const act = useMutation({
     mutationFn: async (v: { kind: "subscribe" | "change" | "cancel" | "resume"; plan?: PlanWire }) => {
       const gw = "/api/gw/subscription/v1";
       if (v.kind === "subscribe") {
         return bffFetch(`${gw}/subscriptions`, {
           method: "POST",
-          headers: { "Idempotency-Key": newIdempotencyKey() },
+          headers: { "Idempotency-Key": keys.key(v.plan!.code) },
           body: { subscriber_type: scope, subscriber_id: scope === "COMMUNITY" ? communityId : meId, plan_code: v.plan!.code },
         });
       }
@@ -102,6 +107,7 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
       return bffFetch(`${gw}/subscriptions/${sub!.id}/resume`, { method: "POST", headers: ifMatch });
     },
     onSuccess: (_d, v) => {
+      if (v.kind === "subscribe") keys.retire();
       toast.success(
         v.kind === "subscribe"
           ? tv("billing.welcome", { name: v.plan!.name })
@@ -113,7 +119,8 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
       );
       refresh();
     },
-    onError: (err) => {
+    onError: (err, v) => {
+      if (v.kind === "subscribe") keys.settle(err);
       toast.error(errorText(t, err));
       refresh();
     },
@@ -161,11 +168,11 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
           {sub && ["TRIALING", "ACTIVE"].includes(sub.status) ? (
             <div className="flex gap-2">
               {sub.cancel_at_period_end ? (
-                <Button onClick={() => act.mutate({ kind: "resume" })} disabled={act.isPending}>
+                <Button onClick={() => guard(() => act.mutateAsync({ kind: "resume" }))} loading={act.isPending}>
                   <Sparkles /> {t("billing.keepPlan")}
                 </Button>
               ) : (
-                <Button variant="outline" onClick={() => act.mutate({ kind: "cancel" })} disabled={act.isPending}>
+                <Button variant="outline" onClick={() => guard(() => act.mutateAsync({ kind: "cancel" }))} loading={act.isPending}>
                   {t("billing.cancelPlan")}
                 </Button>
               )}
@@ -231,8 +238,9 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
                       <Button
                         className="w-full"
                         variant={action === "downgrade" ? "outline" : "default"}
+                        loading={act.isPending && act.variables?.plan?.code === p.code}
                         disabled={act.isPending}
-                        onClick={() => act.mutate({ kind: action === "subscribe" ? "subscribe" : "change", plan: p })}
+                        onClick={() => guard(() => act.mutateAsync({ kind: action === "subscribe" ? "subscribe" : "change", plan: p }))}
                       >
                         {action === "subscribe" ? (p.trial_days ? t("billing.startTrial") : tv("billing.choose", { name: p.name })) : action === "upgrade" ? tv("billing.upgradeTo", { name: p.name }) : tv("billing.switchTo", { name: p.name })}
                       </Button>

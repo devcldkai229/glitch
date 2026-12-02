@@ -2,6 +2,7 @@
 
 import { useAppSession } from "@/hooks/use-app-session";
 import { sessionCredential } from "@/lib/bff/session-shape";
+import { uuidV4 } from "@/lib/payments/idempotency";
 
 /**
  * Cognito access token from NextAuth session for Community Traefik calls.
@@ -18,9 +19,7 @@ export function useCommunityAccessToken(): {
   };
 }
 
+/** A fresh UUID v4 (also outside secure contexts, where randomUUID is missing). */
 export function newIdempotencyKey(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID();
-  }
-  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return uuidV4();
 }

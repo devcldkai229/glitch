@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { CreditCard, Gift as GiftIcon, Loader2, QrCode, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
@@ -10,7 +10,8 @@ import { GiftThumb } from "@/components/live/gift-thumb";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useGiftEffects, useTopup, useTopupOffer } from "@/hooks/live/use-flares";
+import { useConfirmTopup, useGiftEffects, useTopup, useTopupOffer } from "@/hooks/live/use-flares";
+import { useClickLock, usePaymentKey } from "@/hooks/payments/use-payment-action";
 import { useFormat, useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
 import { cardOk, formatCardNumber, formatExpiry, refKey, type CardForm, type TopupMethod } from "@/lib/live/flares";
@@ -43,33 +44,51 @@ export function TopupDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   const pick = useBilingual();
   const offer = useTopupOffer(open);
   const topup = useTopup();
+  const confirm = useConfirmTopup();
   const welcome = offer.data?.welcome_gift ?? null;
   const fx = useGiftEffects(welcome ? [welcome.effect] : []);
   const [pkg, setPkg] = useState<string | null>(null);
   const [method, setMethod] = useState<TopupMethod>("CARD");
   const [card, setCard] = useState<CardForm>({ number: "", cvc: "", name: "", expiry: "" });
   const [touched, setTouched] = useState(false);
-  // One key per intent; kept after a network error so a retry is not a second charge.
-  const intent = useRef<{ key: string; sig: string } | null>(null);
+  // One key per intent (package, method, card), kept in sessionStorage so a
+  // closed dialog or a retry after a lost answer is never a second charge;
+  // a final answer retires it (GL-ADR-058).
+  const keys = usePaymentKey("topup");
+  const guard = useClickLock();
+  const busy = topup.isPending || confirm.isPending;
 
   const packages = offer.data?.packages ?? [];
   const chosen = packages.find((p) => p.code === pkg) ?? packages[Math.min(4, packages.length - 1)] ?? null;
   const methods = offer.data?.methods ?? ["CARD"];
   const vnd = (n: number) => fmt.money(n, "VND");
   const cardValid = cardOk(card);
-  const canPay = Boolean(chosen) && !topup.isPending && (method === "PAYOS" || cardValid);
+  const canPay = Boolean(chosen) && !busy && (method === "PAYOS" || cardValid);
 
   const pay = () => {
     if (!chosen) return;
     setTouched(true);
     if (method === "CARD" && !cardValid) return;
-    const sig = `${chosen.code}:${method}`;
-    if (!intent.current || intent.current.sig !== sig) intent.current = { key: crypto.randomUUID(), sig };
-    topup.mutate(
-      { pkg: chosen.code, method, card: method === "CARD" ? { ...card, number: card.number.replace(/\s/g, "") } : undefined, key: intent.current.key },
+    const digits = card.number.replace(/\s/g, "");
+    const sig = `${chosen.code}|${method}|${method === "CARD" ? digits.slice(-4) : ""}`;
+    return topup.mutateAsync(
+      { pkg: chosen.code, method, card: method === "CARD" ? { ...card, number: digits } : undefined, key: keys.key(sig) },
       {
-        onSuccess: (o) => {
-          intent.current = null;
+        onSuccess: async (o) => {
+          // PENDING without a link: the provider was slow; ask again (Payment reconciles).
+          for (let i = 0; i < 10 && o.state === "PENDING" && !o.checkout_url; i++) {
+            await new Promise((r) => setTimeout(r, 1500));
+            o = await confirm.mutateAsync(o.id).catch(() => o);
+          }
+          if (o.state === "PENDING" && !o.checkout_url) {
+            toast.message(t("checkout.stillProcessing"));
+            return;
+          }
+          keys.retire();
+          if (o.state !== "PAID" && o.state !== "PENDING") {
+            toast.error(o.state === "REFUNDED" ? t("live.topup.refunded") : t("live.topup.failed"));
+            return;
+          }
           if (o.state === "PAID") {
             toast.success(t("live.topup.done", { n: fmt.number(o.coins + o.bonus_coins) }), {
               description: o.welcome_gift_sku && welcome ? t("live.topup.welcomeGranted", { gift: pick(welcome.name) }) : undefined,
@@ -89,13 +108,15 @@ export function TopupDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           }
         },
         onError: (err) => {
-          if (err instanceof BffError && err.status < 500) intent.current = null;
+          keys.settle(err);
           const code = err instanceof BffError ? err.code : "";
           toast.error(
             code === "card_invalid"
               ? t("live.topup.cardInvalid")
               : code === "card_expired"
                 ? t("live.topup.cardExpired")
+                : code === "card_declined"
+                  ? t("live.topup.cardDeclined")
                 : code === "payos_unavailable"
                   ? t("live.topup.payosOff")
                   : t("live.topup.failed"),
@@ -106,7 +127,7 @@ export function TopupDialog({ open, onOpenChange }: { open: boolean; onOpenChang
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(o) => (busy ? undefined : onOpenChange(o))}>
       <DialogContent className="max-h-[92dvh] grid-cols-[minmax(0,1fr)] gap-0 overflow-x-hidden overflow-y-auto bg-glitch-bg p-0 sm:max-w-lg" data-testid="topup-dialog">
         {offer.data?.first_topup ? (
           <div className="space-y-3 bg-gradient-to-b from-rose-500 via-pink-500/90 to-pink-500/0 px-5 pt-6 pb-4 text-white">
@@ -275,12 +296,13 @@ export function TopupDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           <p className="text-[11px] text-glitch-muted">{t("live.topup.terms")}</p>
           <button
             type="button"
-            onClick={pay}
-            disabled={!canPay && !(method === "CARD" && !touched)}
+            onClick={() => guard(pay)}
+            disabled={busy || (!canPay && !(method === "CARD" && !touched))}
+            aria-busy={busy || undefined}
             className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-rose-500 text-base font-semibold text-white outline-none transition hover:bg-rose-600 focus-visible:ring-2 focus-visible:ring-rose-300 disabled:opacity-60"
             data-testid="topup-pay"
           >
-            {topup.isPending ? <Loader2 className="size-5 motion-safe:animate-spin" aria-hidden /> : <CoinMark className="size-5 text-[11px]" />}
+            {busy ? <Loader2 className="size-5 motion-safe:animate-spin" aria-hidden /> : <CoinMark className="size-5 text-[11px]" />}
             {chosen
               ? t("live.topup.pay", { n: fmt.number(chosen.coins + chosen.bonus), amount: vnd(chosen.amount_vnd) })
               : t("live.topup.choose")}

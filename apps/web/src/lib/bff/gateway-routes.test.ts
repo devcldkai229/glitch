@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { boundedQuery, FORWARD_REQUEST_HEADERS, matchGatewayRoute, validateParams } from "./gateway-routes.ts";
+import { boundedQuery, FORWARD_REQUEST_HEADERS, FORWARD_RESPONSE_HEADERS, matchGatewayRoute, PAYMENT_TIMEOUT_MS, upstreamTimeout, validateParams } from "./gateway-routes.ts";
 import { serviceUrl } from "./services.ts";
 
 const ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
@@ -111,4 +111,15 @@ test("GLINT & LIVE gateways: v1 only, never internal routes; commerce writes are
   assert.notEqual(matchGatewayRoute("commerce", "PUT", ["v1", "broadcasts", "01a30000-0000-7000-8000-0000000000d1", "goal"]), null);
   assert.notEqual(matchGatewayRoute("commerce", "DELETE", ["v1", "broadcasts", "01a30000-0000-7000-8000-0000000000d1", "goal"]), null);
   assert.notEqual(matchGatewayRoute("publishing", "PATCH", ["v1", "glints", "01a30000-0000-7000-8000-0000000000d1"]), null);
+});
+
+test("money routes get the longer timeout; replay and Retry-After headers reach the browser", () => {
+  assert.equal(upstreamTimeout("commerce", "/v1/topups"), PAYMENT_TIMEOUT_MS);
+  assert.equal(upstreamTimeout("commerce", "/v1/topups/abc/confirm"), PAYMENT_TIMEOUT_MS);
+  assert.equal(upstreamTimeout("commerce", "/v1/broadcasts/b1/gifts"), PAYMENT_TIMEOUT_MS);
+  assert.equal(upstreamTimeout("subscription", "/v1/invoices/i1/checkout"), PAYMENT_TIMEOUT_MS);
+  assert.equal(upstreamTimeout("commerce", "/v1/wallet"), undefined);
+  assert.equal(upstreamTimeout("identity", "/v1/topups"), undefined);
+  assert.ok(FORWARD_RESPONSE_HEADERS.includes("idempotent-replayed"));
+  assert.ok(FORWARD_RESPONSE_HEADERS.includes("retry-after"));
 });

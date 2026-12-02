@@ -101,8 +101,29 @@ export function matchGatewayRoute(service: string, method: string, segments: rea
 /** Request headers forwarded upstream (never Authorization or cookies). */
 export const FORWARD_REQUEST_HEADERS = ["content-type", "if-match", "if-none-match", "idempotency-key"] as const;
 
-/** Response headers returned to the browser (no Location: upstream URLs name internal hosts). */
-export const FORWARD_RESPONSE_HEADERS = ["content-type", "etag", "cache-control"] as const;
+/**
+ * Response headers returned to the browser (no Location: upstream URLs name
+ * internal hosts). Idempotent-Replayed tells a replay from a first answer;
+ * Retry-After paces a retry after 429/503 (GL-ADR-058).
+ */
+export const FORWARD_RESPONSE_HEADERS = ["content-type", "etag", "cache-control", "idempotent-replayed", "retry-after"] as const;
+
+/**
+ * Money routes wait longer than the default 8 s: their upstream chain
+ * (service → Payment 8 s → PSP 5 s) must answer before the BFF gives up,
+ * or the browser sees a 504 for a payment that went through.
+ */
+export const PAYMENT_TIMEOUT_MS = 15_000;
+
+const PAYMENT_ROUTES: Partial<Record<string, RegExp[]>> = {
+  commerce: [/^\/v1\/topups(\/|$)/, /^\/v1\/pack-orders(\/|$)/, /^\/v1\/broadcasts\/[^/]+\/gifts$/],
+  subscription: [/^\/v1\/invoices\/[^/]+\/checkout$/, /^\/v1\/payments\//, /^\/v1\/payment-methods(\/|$)/, /^\/v1\/subscriptions(\/|$)/],
+};
+
+/** Upstream timeout of one proxied request. */
+export function upstreamTimeout(service: string, servicePath: string): number | undefined {
+  return PAYMENT_ROUTES[service]?.some((re) => re.test(servicePath)) ? PAYMENT_TIMEOUT_MS : undefined;
+}
 
 /** Bounded query copy: at most 30 params, 500 chars each. */
 export function boundedQuery(search: URLSearchParams): string | null {

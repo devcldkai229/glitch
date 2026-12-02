@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Loader2, ShoppingBag, Wallet as WalletIcon } from "lucide-react";
 import { toast } from "sonner";
 
@@ -8,6 +8,7 @@ import { CoinMark, TopupDialog } from "@/components/live/topup-dialog";
 import { buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useBuyPack } from "@/hooks/cosmetics/use-buy-pack";
+import { useClickLock, usePaymentKey } from "@/hooks/payments/use-payment-action";
 import { useWallet } from "@/hooks/live/use-flares";
 import { useFormat, useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
@@ -49,22 +50,24 @@ export function BuyPackButton({
   const [error, setError] = useState<string | null>(null);
   const wallet = useWallet(open);
   const buy = useBuyPack();
-  // One key per purchase attempt, kept across a retry after a lost response.
-  const key = useRef<string | null>(null);
+  // One key per purchase intent, kept in sessionStorage across a closed
+  // dialog or a retry after a lost answer; a final answer retires it
+  // (GL-ADR-058), so a top-up then "Confirm" again is a new purchase.
+  const keys = usePaymentKey(`pack:${pack}`);
+  const guard = useClickLock();
   const balance = wallet.data?.balance ?? null;
   const short = balance !== null && balance < coins;
 
   function start() {
-    key.current = null;
     setError(null);
     setOpen(true);
   }
 
   async function confirm() {
-    key.current ??= crypto.randomUUID();
     setError(null);
     try {
-      const o = await buy.mutateAsync({ pack, key: key.current });
+      const o = await buy.mutateAsync({ pack, key: keys.key("") });
+      if (o.state !== "PENDING" && o.state !== "PAID") keys.retire();
       if (o.state === "COMPLETED") {
         toast.success(t("cosmetics.buy.done", { name }));
         setOpen(false);
@@ -73,11 +76,11 @@ export function BuyPackButton({
         setError(t("cosmetics.buy.short"));
       } else if (o.state === "REFUNDED") {
         setError(t("cosmetics.buy.refunded"));
-        key.current = null;
       } else {
         setError(t("cosmetics.buy.pending"));
       }
     } catch (e) {
+      keys.settle(e);
       const code = e instanceof BffError ? e.code : "";
       setError(
         code === "already_owned"
@@ -143,7 +146,8 @@ export function BuyPackButton({
               <button
                 type="button"
                 disabled={buy.isPending || balance === null}
-                onClick={() => void confirm()}
+                onClick={() => guard(confirm)}
+                aria-busy={buy.isPending || undefined}
                 data-testid="pack-buy-confirm"
                 className={cn(buttonVariants(), "w-full gap-2 bg-amber-400 font-semibold text-amber-950 hover:bg-amber-300")}
               >

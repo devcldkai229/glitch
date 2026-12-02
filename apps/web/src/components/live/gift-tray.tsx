@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
@@ -9,6 +9,7 @@ import { useBilingual } from "@/components/live/gift-overlay";
 import { GiftThumb } from "@/components/live/gift-thumb";
 import { CoinMark, TopupDialog } from "@/components/live/topup-dialog";
 import { useClaimDaily, useGiftEffects, useGifts, useReceipts, useSendGift, useWallet } from "@/hooks/live/use-flares";
+import { useClickLock, usePaymentKey } from "@/hooks/payments/use-payment-action";
 import { useFormat, useT } from "@/i18n/provider";
 import { BffError } from "@/lib/bff/client";
 import { GIFT_QUANTITIES, refKey, type Gift } from "@/lib/live/flares";
@@ -77,8 +78,10 @@ export function GiftTray({ broadcast, onSent }: { broadcast: Broadcast; onSent?:
   const [hover, setHover] = useState<string | null>(null);
   const [qty, setQty] = useState<number>(1);
   const [topup, setTopup] = useState(false);
-  // The key of the intent in flight (kept after a network error for the retry).
-  const intent = useRef<{ key: string; gift: string; qty: number; voucher: boolean } | null>(null);
+  // The key of the intent in flight, kept in sessionStorage (it survives the
+  // tray closing) after a network error so the retry replays (GL-ADR-058).
+  const keys = usePaymentKey(`gift:${broadcast.id}`);
+  const guard = useClickLock();
 
   if (host) {
     return <p className="rounded-2xl bg-[#15161d]/95 p-4 text-sm text-white/70">{t("live.flares.hostSelf")}</p>;
@@ -95,15 +98,13 @@ export function GiftTray({ broadcast, onSent }: { broadcast: Broadcast; onSent?:
 
   const doSend = () => {
     if (!selected) return;
-    const prev = intent.current;
-    const key = prev && prev.gift === selected.id && prev.qty === amount && prev.voucher === useFree ? prev.key : crypto.randomUUID();
-    intent.current = { key, gift: selected.id, qty: amount, voucher: useFree };
+    const key = keys.key(`${selected.id}|${amount}|${useFree}`);
     const giftName = pick(selected.name);
-    send.mutate(
+    return send.mutateAsync(
       { gift: selected, quantity: amount, key, voucher: useFree },
       {
         onSuccess: (r) => {
-          intent.current = null;
+          keys.retire();
           toast.success(t("live.flares.sent", { qty: r.quantity, gift: giftName }), {
             description: typeof r.balance === "number" ? t("live.flares.sentLeft", { n: fmt.number(r.balance) }) : undefined,
           });
@@ -113,7 +114,7 @@ export function GiftTray({ broadcast, onSent }: { broadcast: Broadcast; onSent?:
         onError: (err) => {
           const code = err instanceof BffError ? err.code : "";
           // A definite answer ends the intent; a network/5xx error keeps the key for the retry.
-          if (err instanceof BffError && err.status < 500) intent.current = null;
+          keys.settle(err);
           if (code === "insufficient_credits") {
             toast.error(t("live.flares.insufficient"), { action: { label: t("live.topup.open"), onClick: () => setTopup(true) } });
             return;
@@ -243,7 +244,7 @@ export function GiftTray({ broadcast, onSent }: { broadcast: Broadcast; onSent?:
               {t("live.topup.needMore")}
             </button>
           ) : (
-            <button type="button" disabled={send.isPending} onClick={doSend} className={cn(PILL, "ml-auto h-9 px-4 text-sm")} data-testid="gift-send">
+            <button type="button" disabled={send.isPending} aria-busy={send.isPending || undefined} onClick={() => guard(doSend)} className={cn(PILL, "ml-auto h-9 px-4 text-sm")} data-testid="gift-send">
               {send.isPending ? <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden /> : null}
               {useFree ? t("live.flares.sendFree") : `${t("live.flares.send")} · ${fmt.number(total)}`}
             </button>

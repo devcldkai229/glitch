@@ -6,6 +6,7 @@ import {
   boundedQuery,
   FORWARD_REQUEST_HEADERS,
   FORWARD_RESPONSE_HEADERS,
+  upstreamTimeout,
   matchGatewayRoute,
   validateParams,
 } from "@/lib/bff/gateway-routes";
@@ -81,6 +82,7 @@ async function handle(req: Request, ctx: RouteCtx): Promise<Response> {
       token: route.public && !token ? undefined : token,
       headers,
       body,
+      timeoutMs: upstreamTimeout(route.service, route.servicePath),
     });
     const out = new Headers();
     for (const h of FORWARD_RESPONSE_HEADERS) {

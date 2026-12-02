@@ -38,7 +38,9 @@ export type TopupOrder = {
   bonus_coins: number;
   amount_vnd: number;
   method: TopupMethod;
-  state: "PENDING" | "PAID" | "CANCELLED" | "EXPIRED";
+  state: "PENDING" | "PAID" | "CANCELLED" | "EXPIRED" | "FAILED" | "REFUNDED";
+  /** Why a REFUNDED order's money went back (GL-ADR-058). */
+  refund_reason?: string | null;
   first_topup: boolean;
   card?: { brand: string; last4: string };
   checkout_url?: string;

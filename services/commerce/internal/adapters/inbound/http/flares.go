@@ -332,6 +332,9 @@ func orderJSON(o ports.TopupOrder) map[string]any {
 	if o.WelcomeGiftSKU != "" {
 		out["welcome_gift_sku"] = o.WelcomeGiftSKU
 	}
+	if o.RefundReason != "" {
+		out["refund_reason"] = o.RefundReason // REFUNDED: why the money went back (GL-ADR-058)
+	}
 	if o.PaidAt != nil {
 		out["paid_at"] = o.PaidAt.Format(time.RFC3339Nano)
 	}
