@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -182,6 +183,10 @@ func handleGetPendingOwnershipTransfer(h *getpendingownershiptransfer.Handler) h
 		out, err := h.Handle(r.Context(), getpendingownershiptransfer.Input{
 			Issuer: p.Issuer, Subject: p.Subject, CommunityID: id,
 		})
+		if errors.Is(err, getpendingownershiptransfer.ErrNonePending) {
+			writeJSON(w, http.StatusOK, nil)
+			return
+		}
 		if err != nil {
 			writeAppError(w, err)
 			return

@@ -8,12 +8,16 @@ import type {
   CommunityWorkspaceBundle,
   SampleMessage,
 } from "@/data/community/types";
-import { memberById } from "@/data/community/workspace-fixtures";
+import { memberById } from "@/lib/community/workspace-selectors";
 import { formatMessageTime } from "@/lib/community/message-layout";
-import { hasCapability } from "@/lib/community/permissions";
 import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
-import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
+import { UserAvatar } from "@/components/common/user-avatar";
+import { DecoratedAvatar, Nameplate } from "@/components/cosmetics/decorations";
+import { MemberProfilePopover } from "@/components/community/workspace/member-profile-popover";
+import { usePresence } from "@/hooks/use-presence";
+import { cn } from "@/lib/utils";
 
 export function CommunityContextPanel({
   bundle,
@@ -24,13 +28,14 @@ export function CommunityContextPanel({
   channel: ChannelNode;
   pinned: SampleMessage[];
 }) {
+  const t = useT();
+  const online = usePresence(bundle.members.slice(0, 100).map((m) => m.id));
   const mode = useCommunityWorkspaceStore((s) => s.contextPanel);
   const setMode = useCommunityWorkspaceStore((s) => s.setContextPanel);
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
   const pinMessage = useCommunityWorkspaceStore((s) => s.pinMessage);
-  const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
+  const revealMessage = useCommunityWorkspaceStore((s) => s.revealMessage);
   const can = useMessagingCan();
-  const canManage = isMessagingLive() ? can("MANAGE_MESSAGES") : hasCapability(persona, "MANAGE_MESSAGES");
+  const canManage = can("MANAGE_MESSAGES");
 
   if (!mode) return null;
 
@@ -39,17 +44,17 @@ export function CommunityContextPanel({
       <div className="flex items-center justify-between border-b border-glitch-border/70 px-3 py-3">
         <h2 className="font-display text-sm font-semibold text-glitch-text">
           {mode === "members"
-            ? "Members"
+            ? t("workspace.members")
             : mode === "pins"
-              ? "Pinned"
-              : "Channel"}
+              ? t("workspace.pinnedMessages")
+              : t("workspace.channel")}
         </h2>
         <Button
           type="button"
           variant="ghost"
           size="sm"
           className="h-8 w-8 p-0"
-          aria-label="Close panel"
+          aria-label={t("workspace.closePanel")}
           onClick={() => setMode(null)}
         >
           <X className="size-4" />
@@ -57,30 +62,59 @@ export function CommunityContextPanel({
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {mode === "members" ? (
-          <ul className="space-y-2">
-            {bundle.members.map((m) => (
-              <li key={m.id} className="flex items-center gap-2.5">
-                <span className="relative flex size-8 items-center justify-center rounded-full bg-glitch-surface text-xs font-semibold text-glitch-text">
-                  {m.lettermark}
-                  <span
-                    className="absolute bottom-0 right-0 size-2 rounded-full bg-emerald-400 ring-2 ring-glitch-bg"
-                    title="Sample presence"
-                  />
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate text-sm text-glitch-text">
-                    {m.displayName}
-                  </p>
-                  <p className="truncate text-[11px] text-glitch-muted">
-                    {m.roleLabel} · @{m.handle}
-                  </p>
-                </div>
-              </li>
-            ))}
-            <p className="pt-2 text-[10px] text-glitch-muted">
-              Presence is sample data only.
-            </p>
-          </ul>
+          <div className="space-y-5">
+            {(
+              [
+                ["online", bundle.members.filter((m) => online[m.id])],
+                ["offline", bundle.members.filter((m) => !online[m.id])],
+              ] as const
+            ).map(([group, list]) =>
+              list.length === 0 ? null : (
+                <section key={group}>
+                  <h3 className="mb-1.5 px-1 text-[11px] font-semibold tracking-[0.06em] text-glitch-muted uppercase">
+                    {t(group === "online" ? "common.online" : "common.offline")} — {list.length}
+                  </h3>
+                  <ul className="space-y-px">
+                    {list.map((m) => (
+                      <li key={m.id}>
+                        <MemberProfilePopover
+                          member={m}
+                          online={online[m.id]}
+                          trigger={
+                            <button
+                              type="button"
+                              aria-label={t("profileCard.open", { name: m.displayName })}
+                              className={cn(
+                                "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-1.5 py-1 text-left outline-none hover:bg-glitch-surface/60 focus-visible:ring-2 focus-visible:ring-glitch-accent",
+                                group === "offline" && "opacity-60 hover:opacity-100",
+                              )}
+                            />
+                          }
+                        >
+                        <Nameplate userId={m.id} className="-mx-1.5 -my-1 flex min-w-0 flex-1 items-center gap-2.5 px-1.5 py-1">
+                          <DecoratedAvatar userId={m.id} size={32}>
+                            <UserAvatar
+                              name={m.displayName}
+                              dicebearSeed={m.avatarSeed}
+                              size="sm"
+                              status={online[m.id] === undefined ? undefined : online[m.id] ? "online" : "offline"}
+                            />
+                          </DecoratedAvatar>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-glitch-text">{m.displayName}</p>
+                            <p className="truncate text-[11px] text-glitch-muted">
+                              {m.roleLabel ? `${m.roleLabel} · ` : ""}@{m.handle}
+                            </p>
+                          </div>
+                        </Nameplate>
+                        </MemberProfilePopover>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ),
+            )}
+          </div>
         ) : null}
 
         {mode === "pins" ? (
@@ -91,12 +125,9 @@ export function CommunityContextPanel({
                   className="mx-auto mb-2 size-6 text-glitch-muted"
                   aria-hidden
                 />
-                <p className="text-sm font-medium text-glitch-text">
-                  No pinned messages
-                </p>
+                <p className="text-sm font-medium text-glitch-text">{t("workspace.noPins")}</p>
                 <p className="mt-1 text-xs text-glitch-muted">
-                  Pin important updates from the message menu. Cap is a product
-                  concept — this preview does not enforce a remote limit.
+                  {t("workspace.pinsHint")}
                 </p>
               </li>
             ) : (
@@ -130,7 +161,7 @@ export function CommunityContextPanel({
                             aria-hidden
                           />
                           <span className="font-medium text-glitch-text">
-                            {author?.displayName ?? "Member"}
+                            {author?.displayName ?? t("workspace.member")}
                           </span>
                           <span>·</span>
                           <time dateTime={p.createdAt}>
@@ -148,10 +179,8 @@ export function CommunityContextPanel({
                         size="sm"
                         variant="outline"
                         className="h-7 text-[10px]"
-                        onClick={() => jumpToMessage(p.id)}
-                      >
-                        Jump to message
-                      </Button>
+                        onClick={() => void revealMessage(bundle.communityId, p.channelId, p.id, p.seq)}
+                      >{t("workspace.jumpTo")}</Button>
                       {canManage ? (
                         <Button
                           type="button"
@@ -161,9 +190,7 @@ export function CommunityContextPanel({
                           onClick={() =>
                             pinMessage(bundle.communityId, p.id, false)
                           }
-                        >
-                          Unpin
-                        </Button>
+                        >{t("workspace.unpin")}</Button>
                       ) : null}
                     </div>
                   </li>
@@ -176,33 +203,28 @@ export function CommunityContextPanel({
         {mode === "channel" ? (
           <dl className="space-y-3 text-sm">
             <div>
-              <dt className="text-[11px] uppercase text-glitch-muted">Name</dt>
+              <dt className="text-[11px] uppercase text-glitch-muted">{t("workspace.infoName")}</dt>
               <dd className="text-glitch-text">#{channel.name}</dd>
             </div>
             <div>
-              <dt className="text-[11px] uppercase text-glitch-muted">Topic</dt>
+              <dt className="text-[11px] uppercase text-glitch-muted">{t("workspace.infoTopic")}</dt>
               <dd className="text-glitch-text">
-                {channel.topic || "No topic set"}
+                {channel.topic || t("workspace.noTopic")}
               </dd>
             </div>
             <div>
-              <dt className="text-[11px] uppercase text-glitch-muted">Type</dt>
-              <dd className="text-glitch-text">{channel.channelType}</dd>
+              <dt className="text-[11px] uppercase text-glitch-muted">{t("workspace.infoType")}</dt>
+              <dd className="text-glitch-text">{t(`manage.types.${channel.channelType}`)}</dd>
             </div>
             {channel.slowmodeSeconds > 0 ? (
               <div>
-                <dt className="text-[11px] uppercase text-glitch-muted">
-                  Slowmode
-                </dt>
+                <dt className="text-[11px] uppercase text-glitch-muted">{t("workspace.slowmode")}</dt>
                 <dd className="text-glitch-text">
-                  {channel.slowmodeSeconds}s (preview hint only)
+                  {t("workspace.slowmodeValue", { seconds: channel.slowmodeSeconds })}
                 </dd>
               </div>
             ) : null}
-            <p className="text-[10px] text-glitch-muted">
-              Open threads from a message’s “View thread” control. Server thread
-              search is not wired in this local preview.
-            </p>
+            <p className="text-[10px] text-glitch-muted">{t("workspace.threadsHint")}</p>
           </dl>
         ) : null}
       </div>

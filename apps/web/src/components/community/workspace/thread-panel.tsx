@@ -1,5 +1,7 @@
 "use client";
 
+import { MessageSticker } from "@/components/community/workspace/message-sticker";
+import { MessageAttachments } from "@/components/community/workspace/message-attachments";
 import { Lock, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -20,18 +22,16 @@ import type {
 import {
   memberById,
   threadRepliesFor,
-} from "@/data/community/workspace-fixtures";
+} from "@/lib/community/workspace-selectors";
 import { findChannel } from "@/lib/community/channel-tree";
 import { formatMessageTime } from "@/lib/community/message-layout";
 import {
-  canSendInThreads,
-  hasCapability,
 } from "@/lib/community/permissions";
 import { useLiveThread } from "@/hooks/messaging/use-live-messaging";
 import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { actorMemberId } from "@/lib/community/messaging-mutations";
-import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
 
 export function ThreadPanel({
   bundle,
@@ -40,6 +40,7 @@ export function ThreadPanel({
   bundle: CommunityWorkspaceBundle;
   parent: SampleMessage;
 }) {
+  const t = useT();
   const setOpen = useCommunityWorkspaceStore((s) => s.setOpenThreadId);
   const [isMobile, setIsMobile] = useState(false);
 
@@ -61,7 +62,7 @@ export function ThreadPanel({
           className="h-[85vh] border-glitch-border bg-glitch-bg p-0"
         >
           <SheetHeader className="border-b border-glitch-border/70 px-4 py-3">
-            <SheetTitle>Thread</SheetTitle>
+            <SheetTitle>{t("workspace.thread")}</SheetTitle>
           </SheetHeader>
           <ThreadBody bundle={bundle} parent={parent} />
         </SheetContent>
@@ -73,14 +74,14 @@ export function ThreadPanel({
     <aside className="flex w-[320px] shrink-0 flex-col border-l border-glitch-border/80 bg-glitch-bg motion-safe:animate-in motion-safe:slide-in-from-right-2">
       <div className="flex items-center justify-between border-b border-glitch-border/70 px-3 py-3">
         <h2 className="font-display text-sm font-semibold text-glitch-text">
-          Thread
+          {t("workspace.thread")}
         </h2>
         <Button
           type="button"
           variant="ghost"
           size="sm"
           className="h-8 w-8 p-0"
-          aria-label="Close thread"
+          aria-label={t("workspace.closeThread")}
           onClick={() => setOpen(null)}
         >
           <X className="size-4" />
@@ -98,29 +99,28 @@ function ThreadBody({
   bundle: CommunityWorkspaceBundle;
   parent: SampleMessage;
 }) {
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
+  const t = useT();
   const patchThreadState = useCommunityWorkspaceStore((s) => s.patchThreadState);
   const liveBundle = useCommunityWorkspaceStore(
     (s) => s.bundles[bundle.communityId] ?? bundle,
   );
-  const messagingLive = isMessagingLive();
   const can = useMessagingCan();
   const liveThread = useLiveThread(liveBundle.communityId, parent.id);
   const replies = threadRepliesFor(liveBundle, parent.id);
   const author = memberById(liveBundle, parent.authorId);
-  const canReply = messagingLive ? can("SEND_IN_THREADS") : canSendInThreads(persona);
-  const canManage = messagingLive ? can("MANAGE_THREADS") : hasCapability(persona, "MANAGE_THREADS");
+  const canReply = can("SEND_IN_THREADS");
+  const canManage = can("MANAGE_THREADS");
   const thread = (liveBundle.threads ?? []).find(
     (t) => t.rootMessageId === parent.id,
   );
   const channel = findChannel(liveBundle, parent.channelId, () => true);
-  // Live: a reply reopens an ARCHIVED thread (Messaging); only LOCKED blocks replies.
+  // A reply reopens an ARCHIVED thread (Messaging); only LOCKED blocks replies.
   const archived = thread?.state === "ARCHIVED";
-  const locked = thread?.state === "LOCKED" || (!messagingLive && archived);
+  const locked = thread?.state === "LOCKED";
   // The creator may archive their own thread; everything else needs MANAGE_THREADS.
   const isCreator =
-    Boolean(thread?.createdById) && thread?.createdById === actorMemberId(liveBundle, persona);
-  const canArchiveOwn = messagingLive && isCreator && thread?.state === "OPEN";
+    Boolean(thread?.createdById) && thread?.createdById === actorMemberId(liveBundle);
+  const canArchiveOwn = isCreator && thread?.state === "OPEN";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -135,7 +135,7 @@ function ThreadBody({
                   : "neutral"
             }
           >
-            {thread.state}
+            {t(`workspace.threadState.${thread.state}`)}
           </StatusBadge>
         ) : null}
         {!canManage && canArchiveOwn && thread ? (
@@ -146,7 +146,7 @@ function ThreadBody({
             className="h-7 text-[10px]"
             onClick={() => patchThreadState(liveBundle.communityId, parent.id, "ARCHIVED")}
           >
-            Archive
+            {t("workspace.archive")}
           </Button>
         ) : null}
         {canManage && thread ? (
@@ -165,7 +165,7 @@ function ThreadBody({
               }
             >
               <Lock className="size-3" />
-              {thread.state === "LOCKED" ? "Unlock" : "Lock"}
+              {thread.state === "LOCKED" ? t("workspace.unlock") : t("workspace.lock")}
             </Button>
             <Button
               type="button"
@@ -180,7 +180,7 @@ function ThreadBody({
                 )
               }
             >
-              {thread.state === "ARCHIVED" ? "Reopen" : "Archive"}
+              {thread.state === "ARCHIVED" ? t("workspace.reopen") : t("workspace.archive")}
             </Button>
           </>
         ) : null}
@@ -196,9 +196,13 @@ function ThreadBody({
               {formatMessageTime(parent.createdAt)}
             </time>
           </div>
-          <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-glitch-text/90">
-            {parent.status === "DELETED" ? "Message deleted" : parent.body}
-          </p>
+          {parent.status === "DELETED" || parent.body ? (
+            <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-glitch-text/90">
+              {parent.status === "DELETED" ? t("workspace.messageDeleted") : parent.body}
+            </p>
+          ) : null}
+          {parent.status !== "DELETED" && parent.sticker ? <MessageSticker sticker={parent.sticker} size="sm" /> : null}
+          {parent.status !== "DELETED" ? <MessageAttachments attachments={parent.attachments} /> : null}
           {parent.status !== "DELETED" ? (
             <MessageReactions
               communityId={liveBundle.communityId}
@@ -209,11 +213,11 @@ function ThreadBody({
         </div>
 
         <p className="text-[11px] font-medium uppercase tracking-wide text-glitch-muted">
-          {replies.length} {replies.length === 1 ? "reply" : "replies"}
+          {t("workspace.replies", { count: replies.length })}
         </p>
         {liveThread.loading ? (
           <p className="text-xs text-glitch-muted" role="status">
-            Loading replies…
+            {t("workspace.loadingReplies")}
           </p>
         ) : null}
         {liveThread.error ? (
@@ -224,13 +228,9 @@ function ThreadBody({
 
         {replies.length === 0 ? (
           <div className="rounded-xl border border-dashed border-glitch-border/60 bg-glitch-surface/15 px-4 py-6 text-center">
-            <p className="text-sm text-glitch-text">No replies yet</p>
+            <p className="text-sm text-glitch-text">{t("workspace.noReplies")}</p>
             <p className="mt-1 text-xs text-glitch-muted">
-              {locked
-                ? "Thread is locked — new replies disabled."
-                : messagingLive
-                  ? "Be the first to reply in this thread."
-                  : "Be the first to continue this thread (local preview)."}
+              {locked ? t("workspace.lockedNoReplies") : t("workspace.beFirst")}
             </p>
           </div>
         ) : null}
@@ -251,9 +251,11 @@ function ThreadBody({
                     {formatMessageTime(r.createdAt)}
                   </time>
                 </div>
-                <p className="mt-0.5 text-sm leading-relaxed text-glitch-text/90">
-                  {r.body}
-                </p>
+                {r.body ? (
+                  <p className="mt-0.5 whitespace-pre-wrap text-sm leading-relaxed text-glitch-text/90">{r.body}</p>
+                ) : null}
+                {r.sticker ? <MessageSticker sticker={r.sticker} size="sm" /> : null}
+                {r.attachments?.length ? <MessageAttachments attachments={r.attachments} /> : null}
               </div>
             </div>
           );
@@ -262,9 +264,9 @@ function ThreadBody({
 
       {channel && canReply && !locked ? (
         <>
-          {messagingLive && archived ? (
+          {archived ? (
             <p className="border-t border-glitch-border/70 px-3 pt-2 text-[11px] text-glitch-muted">
-              This thread is archived — replying will reopen it.
+              {t("workspace.archivedReopen")}
             </p>
           ) : null}
           <MessageComposer
@@ -275,11 +277,7 @@ function ThreadBody({
         </>
       ) : (
         <p className="border-t border-glitch-border/70 px-3 py-3 text-xs text-glitch-muted">
-          {locked
-            ? messagingLive
-              ? "Thread is locked — replies disabled."
-              : "Thread is locked or archived — replies disabled (local)."
-            : "Cannot reply in this thread."}
+          {locked ? t("workspace.lockedReplies") : t("workspace.cannotReply")}
         </p>
       )}
     </div>

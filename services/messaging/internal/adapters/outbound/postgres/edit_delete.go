@@ -30,7 +30,8 @@ const (
 		           version = m.version + 1, updated_at = $6
 		      FROM old
 		     WHERE m.id = old.id AND old.author_user_id = $4 AND old.status = 'ACTIVE' AND old.version = $5
-		    RETURNING m.id, m.channel_id, m.content_revision
+		       AND m.sticker_id IS NULL
+		    RETURNING m.id, m.channel_id, m.community_id, m.channel_seq, m.content_revision
 		), rev AS (
 		    INSERT INTO messaging.message_revisions (id, message_id, revision, editor_user_id,
 		        previous_body, new_body, edited_at, created_at)
@@ -42,6 +43,8 @@ const (
 		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
 		    SELECT $8, 'message', upd.id, upd.content_revision, 'message.edited', 1, $6, $6,
 		           jsonb_build_object('id', upd.id, 'channel_id', upd.channel_id,
+		               'community_id', upd.community_id, 'seq', upd.channel_seq,
+		               'author_id', old.author_user_id,
 		               'content_revision', upd.content_revision,
 		               -- §5.2: a non-VISIBLE body never travels to realtime/SNS consumers.
 		               'body', CASE WHEN old.moderation_state = 'VISIBLE' THEN $3::text END), $6

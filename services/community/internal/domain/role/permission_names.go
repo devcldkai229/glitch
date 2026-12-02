@@ -28,6 +28,15 @@ var NameToBit = map[string]int{
 	"MANAGE_COMMUNITY": BitManageCommunity,
 	"VIEW_AUDIT_LOG":   BitViewAuditLog,
 	"START_LIVE":       BitStartLive,
+	"CONNECT_VOICE":    BitConnectVoice,
+	"SPEAK":            BitSpeak,
+	"MUTE_MEMBERS":     BitMuteMembers,
+	"DEAFEN_MEMBERS":   BitDeafenMembers,
+	"MOVE_MEMBERS":     BitMoveMembers,
+	"STREAM":           BitStream,
+	"SHARE_SCREEN":     BitShareScreen,
+	"PUBLISH_GLINTS":   BitPublishGlints,
+	"MANAGE_GLINTS":    BitManageGlints,
 	"ADMINISTRATOR":    BitAdministrator,
 }
 

@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "gaming.indie",
+  "label_vi": "Game indie",
+  "label_en": "Indie Games",
+  "group": "gaming",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "game indie",
+      "nhạc nền",
+      "khám phá"
+    ],
+    "en": [
+      "indie games",
+      "soundtracks",
+      "stories"
+    ]
+  }
+}

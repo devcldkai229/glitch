@@ -1,0 +1,256 @@
+"""worldseed CLI. Every command is local and offline unless it says otherwise."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from .core import load_profile
+
+DEFAULT_OUT = Path("E:/glitch-worldseed") if Path("E:/").exists() else Path.home() / "glitch-worldseed"
+
+
+def _out(args: argparse.Namespace) -> Path:
+    return Path(args.out or DEFAULT_OUT) / args.profile.upper()
+
+
+def _print(obj: object) -> None:
+    sys.stdout.buffer.write((json.dumps(obj, ensure_ascii=False, indent=2, default=str) + "\n").encode("utf8"))
+
+
+def cmd_plan(args: argparse.Namespace) -> None:
+    from .world import World
+
+    p = load_profile(args.profile)
+    t0 = time.time()
+    w = World(p).build()
+    out = _out(args)
+    saved = w.save(out)
+    from .report import world_report
+
+    rep = world_report(w)
+    rep["seconds"] = round(time.time() - t0, 1)
+    rep["files"] = {k: v["rows"] for k, v in saved.items()}
+    (out / "reports").mkdir(parents=True, exist_ok=True)
+    (out / "reports" / "world.json").write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf8")
+    _print(rep)
+
+
+def cmd_sessions(args: argparse.Namespace) -> None:
+    from .sessions import plan_sessions
+    from .world import World
+
+    p = load_profile(args.profile)
+    out = _out(args)
+    t0 = time.time()
+    st = plan_sessions(World.load(p, out), out)
+    st["seconds"] = round(time.time() - t0, 1)
+    (out / "reports").mkdir(parents=True, exist_ok=True)
+    (out / "reports" / "sessions.json").write_text(json.dumps(st, indent=2), encoding="utf8")
+    _print(st)
+
+
+def cmd_generate(args: argparse.Namespace) -> None:
+    import asyncio
+
+    from .generate import GenConfig, run
+    from .world import World
+
+    p = load_profile(args.profile)
+    out = _out(args)
+    w = World.load(p, out)
+    log_path = out / "reports" / "generate.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def log(msg: str) -> None:
+        line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+        with open(log_path, "a", encoding="utf8") as f:
+            f.write(line + "\n")
+        sys.stdout.buffer.write((line + "\n").encode("utf8"))
+        sys.stdout.flush()
+
+    cfg = GenConfig(
+        model=args.model,
+        workers=args.workers,
+        max_hours=args.max_hours,
+        max_sessions=args.max_sessions,
+        select=args.select,
+        retry_failed=args.retry_failed,
+    )
+    res = asyncio.run(run(w, out, cfg, log))
+    log("done " + json.dumps(res))
+    _print(res)
+
+
+def cmd_materialize(args: argparse.Namespace) -> None:
+    from .materialize import run
+    from .world import World
+
+    p = load_profile(args.profile)
+    out = _out(args)
+    t0 = time.time()
+    man = run(World.load(p, out), out, stickers=args.stickers)
+    summary = {
+        "seconds": round(time.time() - t0, 1),
+        "stats": man["stats"],
+        "rows": {k: v["rows"] for k, v in man["tables"].items()},
+    }
+    (out / "reports").mkdir(parents=True, exist_ok=True)
+    (out / "reports" / "materialize.json").write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf8"
+    )
+    _print(summary)
+
+
+def _target(args: argparse.Namespace) -> Any:
+    from .load import Target
+
+    if not args.confirm:
+        raise SystemExit("refusing without --confirm (writes to the local database)")
+    return Target(args.container, args.db_user, args.db)
+
+
+def cmd_load(args: argparse.Namespace) -> None:
+    from .load import load, preflight
+
+    t = _target(args)
+    out = _out(args)
+    pf = preflight(t, out)
+    _print({"preflight": pf})
+    if any(pf.values()):
+        raise SystemExit("preflight failed: unload the previous seed first, or resolve the clashes")
+    t0 = time.time()
+    counts = load(t, out, _print)
+    _print({"seconds": round(time.time() - t0, 1), "rows": sum(counts.values())})
+
+
+def cmd_sync_topics(args: argparse.Namespace) -> None:
+    from .load import sync_topics
+
+    _print(sync_topics(_target(args), _out(args)))
+
+
+def cmd_sync_languages(args: argparse.Namespace) -> None:
+    from .load import sync_languages
+
+    _print(sync_languages(_target(args), _out(args)))
+
+
+def cmd_discovery_backfill(args: argparse.Namespace) -> None:
+    from .discovery_backfill import backfill
+
+    _print(backfill(_target(args)))
+
+
+def cmd_unload(args: argparse.Namespace) -> None:
+    from .load import unload
+
+    unload(_target(args), _out(args), _print)
+
+
+def cmd_accounts(args: argparse.Namespace) -> None:
+    from . import accounts
+
+    out = _out(args)
+    if args.action == "plan":
+        _print(accounts.plan(out, args.count))
+    elif args.action == "bind":
+        if not args.issuer:
+            raise SystemExit("--issuer is required for bind")
+        _print(accounts.bind(_target(args), out, args.issuer))
+    else:
+        _print(accounts.unbind(_target(args), out, args.profile))
+
+
+def cmd_stickers(args: argparse.Namespace) -> None:
+    from .stickers import fetch
+
+    root = Path(args.out or DEFAULT_OUT) / "stickers"
+    log_path = root / "fetch.log"
+    root.mkdir(parents=True, exist_ok=True)
+
+    def log(msg: str) -> None:
+        line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+        with open(log_path, "a", encoding="utf8") as f:
+            f.write(line + "\n")
+        sys.stdout.buffer.write((line + "\n").encode("utf8"))
+        sys.stdout.flush()
+
+    if args.action == "fetch":
+        _print(fetch(root, log, args.sources.split(",")))
+    elif args.action == "shrink":
+        from .stickers import shrink
+
+        _print(shrink(root, log))
+    elif args.action == "load":
+        from .stickers import load
+
+        _print(load(_target(args), root))
+    elif args.action == "seed-messages":
+        from .stickers import seed_messages
+
+        _print(seed_messages(_target(args), root, Path(args.out or DEFAULT_OUT) / args.profile.upper()))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="worldseed")
+    ap.add_argument("--out", help=f"output root (default {DEFAULT_OUT})")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    pl = sub.add_parser("plan", help="build the deterministic world (no LLM, no DB)")
+    pl.add_argument("--profile", required=True)
+    se = sub.add_parser("sessions", help="plan timed sessions with eligible speakers")
+    se.add_argument("--profile", required=True)
+    ge = sub.add_parser("generate", help="generate dialogues with local Ollama (resumable)")
+    ge.add_argument("--profile", required=True)
+    ge.add_argument("--model", default="qwen2.5:latest")
+    ge.add_argument("--workers", type=int, default=1)
+    ge.add_argument("--max-hours", type=float)
+    ge.add_argument("--max-sessions", type=int)
+    ge.add_argument("--select", help="pilot:N to generate a stratified pilot of ~N messages")
+    ge.add_argument("--retry-failed", action="store_true", help="retry sessions that failed every attempt before")
+    ma = sub.add_parser("materialize", help="world + accepted sessions -> per-owner table shards (offline)")
+    ma.add_argument("--profile", required=True)
+    ma.add_argument("--stickers", action="store_true", help="mix catalog stickers into conversations (new profiles only)")
+    for name, hlp in (
+        ("load", "COPY the materialized rows into a local Postgres container"),
+        ("unload", "delete exactly the rows of this profile's manifest"),
+        ("sync-topics", "merge settings.topic_keys into loaded seed communities (in place)"),
+        ("sync-languages", "set communities.primary_language from the world plan (in place)"),
+        ("discovery-backfill", "rebuild Home & Discover read models for the last 14 days of seeded history"),
+    ):
+        lo = sub.add_parser(name, help=hlp)
+        lo.add_argument("--profile", required=True)
+        lo.add_argument("--container", default="glitch-postgres")
+        lo.add_argument("--db-user", default="glitch")
+        lo.add_argument("--db", default="glitch")
+        lo.add_argument("--confirm", action="store_true")
+    ac = sub.add_parser("accounts", help="demo logins: plan personas, bind/unbind Cognito subs (local DB)")
+    ac.add_argument("action", choices=["plan", "bind", "unbind"])
+    ac.add_argument("--profile", required=True)
+    ac.add_argument("--count", type=int, default=20)
+    ac.add_argument("--issuer")
+    ac.add_argument("--container", default="glitch-postgres")
+    ac.add_argument("--db-user", default="glitch")
+    ac.add_argument("--db", default="glitch")
+    ac.add_argument("--confirm", action="store_true")
+    st = sub.add_parser("stickers", help="sticker/animated emoji catalog (licensed sources, normalized WebP)")
+    st.add_argument("action", choices=["fetch", "shrink", "load", "seed-messages"])
+    st.add_argument("--sources", default="vietnamese,noto,inbt,mssgs")
+    st.add_argument("--container", default="glitch-postgres")
+    st.add_argument("--db-user", default="glitch")
+    st.add_argument("--db", default="glitch")
+    st.add_argument("--confirm", action="store_true")
+    st.add_argument("--profile", default="S", help="seed-messages: which loaded profile to add stickers to")
+    args = ap.parse_args()
+    cmds = {"stickers": cmd_stickers, "accounts": cmd_accounts, "plan": cmd_plan, "sessions": cmd_sessions, "generate": cmd_generate, "materialize": cmd_materialize,
+            "load": cmd_load, "unload": cmd_unload, "sync-topics": cmd_sync_topics,
+            "sync-languages": cmd_sync_languages, "discovery-backfill": cmd_discovery_backfill}
+    cmds[args.cmd](args)
+
+
+if __name__ == "__main__":
+    main()

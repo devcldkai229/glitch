@@ -51,3 +51,15 @@ const MaxAuthzBatchChannels = 100
 
 // DeleteReauthWindow is the max age of auth_time for DELETE (#10).
 const DeleteReauthWindow = 5 * time.Minute
+
+// QuotaError is ErrQuotaExceeded with the plan feature and limit, so the
+// client can show an upgrade prompt.
+type QuotaError struct {
+	Feature string
+	Limit   int64
+}
+
+func (e *QuotaError) Error() string { return "community: quota exceeded: " + e.Feature }
+
+// Unwrap keeps errors.Is(err, ErrQuotaExceeded) working.
+func (e *QuotaError) Unwrap() error { return ErrQuotaExceeded }

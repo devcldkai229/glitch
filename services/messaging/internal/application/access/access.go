@@ -29,7 +29,10 @@ func Channel(ctx context.Context, authz ports.AuthzChecker, userID, channelID uu
 	if err != nil {
 		return ports.AuthzResult{}, MapAuthzErr(err)
 	}
-	if !az.Allowed || az.CommunityID == uuid.Nil {
+	if az.DenyReason != "" {
+		return ports.AuthzResult{}, &apperrors.DMDeniedError{Reason: az.DenyReason}
+	}
+	if !az.Allowed || !az.Scoped() {
 		return ports.AuthzResult{}, apperrors.ErrNotFound
 	}
 	return az, nil

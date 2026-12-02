@@ -1,31 +1,33 @@
 "use client";
 
-import { SAFETY_FILTER_LABELS } from "@/data/profile/fixtures";
 import { ToggleRow } from "@/components/profile/settings/toggle-row";
 import { Label } from "@/components/ui/label";
-import { useProfileDemoStore } from "@/stores/profile-demo-store";
+import { useT } from "@/i18n/provider";
+import { SAFETY_FILTER_KEYS } from "@/lib/profile/options";
+import { useProfileStore } from "@/stores/profile-store";
 
 export function PreferencesPanel() {
-  const prefs = useProfileDemoStore((s) => s.draft.preferences);
-  const setPreferencesDraft = useProfileDemoStore((s) => s.setPreferencesDraft);
+  const prefs = useProfileStore((s) => s.draft.preferences);
+  const setPreferencesDraft = useProfileStore((s) => s.setPreferencesDraft);
+  const t = useT();
 
   return (
     <div className="space-y-8">
       <section>
         <h2 className="font-display text-base font-semibold text-glitch-text">
-          Communication
+          {t("profileSettings.privacy.communication")}
         </h2>
         <ToggleRow
           id="allow_dm"
-          label="Allow direct messages"
-          description="People you are not blocked from can send you DMs when Messaging supports it."
+          label={t("profileSettings.privacy.allowDm")}
+          description={t("profileSettings.privacy.allowDmHint")}
           checked={prefs.allow_dm}
           onChange={(allow_dm) => setPreferencesDraft({ allow_dm })}
         />
         <ToggleRow
           id="allow_mentions"
-          label="Allow mentions"
-          description="Others can mention your handle in conversations you can access."
+          label={t("profileSettings.privacy.allowMentions")}
+          description={t("profileSettings.privacy.allowMentionsHint")}
           checked={prefs.allow_mentions}
           onChange={(allow_mentions) => setPreferencesDraft({ allow_mentions })}
         />
@@ -33,12 +35,12 @@ export function PreferencesPanel() {
 
       <section>
         <h2 className="font-display text-base font-semibold text-glitch-text">
-          Discovery
+          {t("profileSettings.privacy.discovery")}
         </h2>
         <ToggleRow
           id="allow_discovery"
-          label="Appear in discovery"
-          description="Let GLITCH suggest you in discovery surfaces when they ship."
+          label={t("profileSettings.privacy.allowDiscovery")}
+          description={t("profileSettings.privacy.allowDiscoveryHint")}
           checked={prefs.allow_discovery}
           onChange={(allow_discovery) => setPreferencesDraft({ allow_discovery })}
         />
@@ -46,15 +48,15 @@ export function PreferencesPanel() {
 
       <section>
         <h2 className="font-display text-base font-semibold text-glitch-text">
-          Data &amp; AI
+          {t("profileSettings.privacy.dataAi")}
         </h2>
         <p className="mb-2 text-xs text-glitch-muted">
-          Each consent is independent — enabling one never turns on another.
+          {t("profileSettings.privacy.consentNote")}
         </p>
         <ToggleRow
           id="allow_behavior_tracking"
-          label="Behavior tracking"
-          description="Optional analytics that improve product quality. Off by default."
+          label={t("profileSettings.privacy.tracking")}
+          description={t("profileSettings.privacy.trackingHint")}
           checked={prefs.allow_behavior_tracking}
           onChange={(allow_behavior_tracking) =>
             setPreferencesDraft({ allow_behavior_tracking })
@@ -62,8 +64,8 @@ export function PreferencesPanel() {
         />
         <ToggleRow
           id="allow_ai_features"
-          label="AI features"
-          description="Allow AI-assisted features when available in your communities."
+          label={t("profileSettings.privacy.ai")}
+          description={t("profileSettings.privacy.aiHint")}
           checked={prefs.allow_ai_features}
           onChange={(allow_ai_features) =>
             setPreferencesDraft({ allow_ai_features })
@@ -71,8 +73,8 @@ export function PreferencesPanel() {
         />
         <ToggleRow
           id="allow_model_training"
-          label="Model training"
-          description="Allow anonymized signals for model improvement. Off by default and independent of AI features."
+          label={t("profileSettings.privacy.training")}
+          description={t("profileSettings.privacy.trainingHint")}
           checked={prefs.allow_model_training}
           onChange={(allow_model_training) =>
             setPreferencesDraft({ allow_model_training })
@@ -82,9 +84,9 @@ export function PreferencesPanel() {
 
       <section className="space-y-3">
         <h2 className="font-display text-base font-semibold text-glitch-text">
-          Content safety
+          {t("profileSettings.privacy.safety")}
         </h2>
-        <Label htmlFor="safety_filter_level">Safety filter level</Label>
+        <Label htmlFor="safety_filter_level">{t("profileSettings.privacy.safetyLevel")}</Label>
         <select
           id="safety_filter_level"
           className="h-8 w-full max-w-xs rounded-lg border border-input bg-glitch-bg px-2 text-sm text-glitch-text"
@@ -97,7 +99,7 @@ export function PreferencesPanel() {
         >
           {([0, 1, 2, 3] as const).map((level) => (
             <option key={level} value={level}>
-              {level} — {SAFETY_FILTER_LABELS[level]}
+              {t(SAFETY_FILTER_KEYS[level])}
             </option>
           ))}
         </select>

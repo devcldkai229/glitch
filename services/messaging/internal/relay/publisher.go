@@ -62,6 +62,27 @@ func (m *MultiPublisher) Publish(ctx context.Context, redisChannel string, env E
 	return nil
 }
 
+// FanoutPublisher publishes one event to several Redis channels but to the
+// durable bus only once (DM events go to both participants' streams).
+type FanoutPublisher interface {
+	PublishFanout(ctx context.Context, redisChannels []string, env Envelope) error
+}
+
+// PublishFanout implements FanoutPublisher.
+func (m *MultiPublisher) PublishFanout(ctx context.Context, redisChannels []string, env Envelope) error {
+	if m.Redis != nil {
+		for _, ch := range redisChannels {
+			if err := m.Redis.Publish(ctx, ch, env); err != nil {
+				return err
+			}
+		}
+	}
+	if m.SNS != nil {
+		return m.SNS.PublishSNS(ctx, env)
+	}
+	return nil
+}
+
 // ErrRedisUnavailable is returned when Redis is not configured.
 var ErrRedisUnavailable = errRedisUnavailable{}
 

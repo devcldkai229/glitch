@@ -23,14 +23,16 @@ const (
 	// conflicting insert waits for it, READ COMMITTED takes a fresh snapshot).
 	CreateThreadSQL = `
 		WITH root AS (
-		    SELECT id, status, thread_root_message_id, community_id
+		    SELECT id, status, thread_root_message_id, community_id, direct_conversation_id
 		    FROM messaging.messages WHERE id = $4 AND channel_id = $3
 		), ins AS (
 		    INSERT INTO messaging.threads (id, community_id, channel_id, root_message_id, created_by_user_id,
-		        name, state, reply_count, created_at, updated_at)
-		    SELECT $1, $2, $3, root.id, $5, $6, 'OPEN', 0, $7, $7
+		        name, state, reply_count, created_at, updated_at, direct_conversation_id)
+		    SELECT $1, $2, $3, root.id, $5, $6, 'OPEN', 0, $7, $7, root.direct_conversation_id
 		    FROM root
-		    WHERE root.status = 'ACTIVE' AND root.thread_root_message_id IS NULL AND root.community_id = $2
+		    -- $2 is NULL for a DM thread: the root's scope must match either way.
+		    WHERE root.status = 'ACTIVE' AND root.thread_root_message_id IS NULL
+		      AND root.community_id IS NOT DISTINCT FROM $2::uuid
 		    ON CONFLICT (root_message_id) DO NOTHING
 		    RETURNING id, community_id, channel_id, root_message_id, created_by_user_id, name, state, version
 		), ob AS (
@@ -119,7 +121,7 @@ func scanThread(row pgx.Row) (ports.Thread, error) {
 // CreateThread implements ports.ThreadRepository (1 RTT batch).
 func (r *ThreadRepo) CreateThread(ctx context.Context, in ports.CreateThreadInput) (ports.Thread, bool, error) {
 	batch := &pgx.Batch{}
-	batch.Queue(CreateThreadSQL, in.ThreadID, in.CommunityID, in.ChannelID, in.RootMessageID, in.UserID,
+	batch.Queue(CreateThreadSQL, in.ThreadID, communityPtr(in.CommunityID), in.ChannelID, in.RootMessageID, in.UserID,
 		in.Name, in.Now, in.OutboxEventID)
 	batch.Queue(threadByRootSQL, in.RootMessageID)
 	br := r.pool.SendBatch(ctx, batch)

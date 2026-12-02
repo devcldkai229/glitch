@@ -3,13 +3,22 @@
 
 $script:GlitchServices = @(
   @{ Name = "gateway-auth"; Port = 8080; RelPath = "services/gateway-auth" }
-  @{ Name = "identity";     Port = 8081; RelPath = "services/identity" }
-  @{ Name = "community";    Port = 8082; RelPath = "services/community"; Workers = @("outbox-relay") }
+  @{ Name = "identity";     Port = 8081; RelPath = "services/identity"; Workers = @("outbox-relay", "deletion-worker") }
+  @{ Name = "community";    Port = 8082; RelPath = "services/community"; Workers = @("outbox-relay", "worker") }
   # Workers: extra `cmd/<name>` processes started next to cmd/api (no port).
   @{ Name = "messaging";    Port = 8083; RelPath = "services/messaging"; Workers = @("outbox-relay", "asset-scanner", "retention-worker") }
-  @{ Name = "realtime";     Port = 8084; RelPath = "services/realtime" }
+  @{ Name = "realtime";     Port = 8084; RelPath = "services/realtime"; Workers = @("live") }
   @{ Name = "notification"; Port = 8085; RelPath = "services/notification"; Workers = @("outbox-relay", "worker") }
-  @{ Name = "subscription"; Port = 8086; RelPath = "services/subscription"; Workers = @("outbox-relay", "worker") }
+  @{ Name = "subscription"; Port = 8086; RelPath = "services/subscription"; Workers = @("outbox-relay", "worker", "payos-mock") }
+  @{ Name = "media";        Port = 8087; RelPath = "services/media" }
+  @{ Name = "cosmetics";    Port = 8091; RelPath = "services/cosmetics" }
+  @{ Name = "publishing";   Port = 8092; RelPath = "services/publishing"; Workers = @("transcoder", "outbox-relay") }
+  @{ Name = "broadcast";    Port = 8093; RelPath = "services/broadcast"; Workers = @("outbox-relay") }
+  @{ Name = "commerce";     Port = 8094; RelPath = "services/commerce"; Workers = @("outbox-relay") }
+  @{ Name = "payment";      Port = 8096; RelPath = "services/payment"; Workers = @("outbox-relay") }
+  # Python (uv workspace, GL-ADR-029): entry points from services/search/pyproject.toml
+  # (search-api, search-indexer, search-chunker). Skipped when uv is missing.
+  @{ Name = "search";       Port = 8090; RelPath = "services/search"; Lang = "py"; Workers = @("indexer", "chunker") }
 )
 
 # Every process run-all starts: one per cmd/api plus one per worker.
@@ -20,17 +29,30 @@ function Get-GlitchProcessUnits {
     [string]$Repo
   )
   $units = @()
+  $hasUv = [bool](Get-Command uv -ErrorAction SilentlyContinue)
   foreach ($svc in $script:GlitchServices) {
     $dir = Join-Path $Repo $svc.RelPath
+    if ($svc.Lang -eq "py") {
+      if (-not $hasUv) {
+        Write-Host "[skip] $($svc.Name): uv not on PATH (https://docs.astral.sh/uv/)" -ForegroundColor DarkYellow
+        continue
+      }
+      # Run = the command line run-all executes inside the service directory.
+      $units += [pscustomobject]@{ Name = $svc.Name; Dir = $dir; Cmd = "api"; Port = [string]$svc.Port; Run = "uv run --frozen $($svc.Name)-api" }
+      foreach ($w in @($svc.Workers)) {
+        if ($w) { $units += [pscustomobject]@{ Name = "$($svc.Name)-$w"; Dir = $dir; Cmd = $w; Port = ""; Run = "uv run --frozen $($svc.Name)-$w" } }
+      }
+      continue
+    }
     if (Test-Path (Join-Path $dir "cmd/api")) {
-      $units += [pscustomobject]@{ Name = $svc.Name; Dir = $dir; Cmd = "api"; Port = [string]$svc.Port }
+      $units += [pscustomobject]@{ Name = $svc.Name; Dir = $dir; Cmd = "api"; Port = [string]$svc.Port; Run = "go run ./cmd/api" }
     } else {
       Write-Host "[skip] $($svc.Name): missing cmd/api" -ForegroundColor DarkYellow
     }
     foreach ($w in @($svc.Workers)) {
       if (-not $w) { continue }
       if (Test-Path (Join-Path $dir "cmd/$w")) {
-        $units += [pscustomobject]@{ Name = "$($svc.Name)-$w"; Dir = $dir; Cmd = $w; Port = "" }
+        $units += [pscustomobject]@{ Name = "$($svc.Name)-$w"; Dir = $dir; Cmd = $w; Port = ""; Run = "go run ./cmd/$w" }
       }
     }
   }

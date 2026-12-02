@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Compute Nx affected projects for GitHub Actions outputs.
- * Writes: web=true|false, go=["identity",...] (JSON array).
+ * Writes: web=true|false, go=["identity",...], py=["glitch-ai","search"] (JSON arrays).
  */
 import { execSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
@@ -13,8 +13,20 @@ const GO_PROJECTS = new Set([
   "notification",
   "realtime",
   "subscription",
+  "media",
+  "cosmetics",
+  "publishing",
+  "broadcast",
+  "commerce",
+  "payment",
   "gateway-auth",
+  // Shared Go module (GL-ADR-050); services list it in implicitDependencies.
+  "go-platform",
 ]);
+
+// Python projects (uv workspace, GL-ADR-029). A project missing here is
+// silently skipped by CI, like GO_PROJECTS.
+const PY_PROJECTS = new Set(["glitch-ai", "search"]);
 
 function sh(cmd) {
   return execSync(cmd, {
@@ -69,10 +81,11 @@ if (event === "pull_request") {
 }
 
 const go = projects.filter((p) => GO_PROJECTS.has(p));
+const py = projects.filter((p) => PY_PROJECTS.has(p));
 const web = projects.includes("web");
 
 const outFile = process.env.GITHUB_OUTPUT;
-const lines = [`web=${web}`, `go=${JSON.stringify(go)}`];
+const lines = [`web=${web}`, `go=${JSON.stringify(go)}`, `py=${JSON.stringify(py)}`];
 
 if (outFile) {
   appendFileSync(outFile, `${lines.join("\n")}\n`);
@@ -81,3 +94,4 @@ if (outFile) {
 console.log(`affected projects: ${JSON.stringify(projects)}`);
 console.log(`web=${web}`);
 console.log(`go=${JSON.stringify(go)}`);
+console.log(`py=${JSON.stringify(py)}`);

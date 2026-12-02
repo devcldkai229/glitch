@@ -106,6 +106,13 @@ func (r *DeletionRepo) CreateOrGet(
 			}).
 			First(&open).Error
 		if err == nil {
+			// A concurrent call with the same key committed between the two
+			// lookups: that is a replay, not a second request.
+			if open.IdempotencyKey == req.IdempotencyKey {
+				out = DeletionRequestFromModel(open)
+				created = false
+				return nil
+			}
 			return ErrDeletionConflict
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -115,16 +122,10 @@ func (r *DeletionRepo) CreateOrGet(
 		m := DeletionRequestToModel(req)
 		if err := tx.Create(&m).Error; err != nil {
 			if isUniqueViolation(err) {
-				// Race on idempotency key or open-user partial unique.
-				err2 := tx.Select(deletionColumns).
-					Where("user_id = ? AND idempotency_key = ?", req.UserID, req.IdempotencyKey).
-					First(&existing).Error
-				if err2 == nil {
-					out = DeletionRequestFromModel(existing)
-					created = false
-					return nil
-				}
-				return ErrDeletionConflict
+				// Race on the idempotency key or the open-user partial unique.
+				// The failed INSERT aborted this transaction (SQLSTATE 25P02),
+				// so the replay lookup runs after rollback, below.
+				return errDeletionRaced
 			}
 			return fmt.Errorf("postgres: insert deletion request: %w", err)
 		}
@@ -155,11 +156,27 @@ func (r *DeletionRepo) CreateOrGet(
 		}
 		return insertDeletionOutbox(tx, event)
 	})
+	if errors.Is(err, errDeletionRaced) {
+		var existing models.AccountDeletionRequest
+		err2 := r.db.Gorm.WithContext(ctx).Select(deletionColumns).
+			Where("user_id = ? AND idempotency_key = ?", req.UserID, req.IdempotencyKey).
+			First(&existing).Error
+		if err2 == nil {
+			return DeletionRequestFromModel(existing), false, nil
+		}
+		if errors.Is(err2, gorm.ErrRecordNotFound) {
+			return accountdeletion.Request{}, false, ErrDeletionConflict
+		}
+		return accountdeletion.Request{}, false, fmt.Errorf("postgres: replay deletion lookup: %w", err2)
+	}
 	if err != nil {
 		return accountdeletion.Request{}, false, err
 	}
 	return out, created, nil
 }
+
+// errDeletionRaced marks a unique violation inside CreateOrGet; resolved after rollback.
+var errDeletionRaced = errors.New("postgres: deletion request raced")
 
 func insertDeletionOutbox(tx *gorm.DB, event *ports.DeletionRequestedPayload) error {
 	payload, err := json.Marshal(event)
@@ -183,6 +200,7 @@ func insertDeletionOutbox(tx *gorm.DB, event *ports.DeletionRequestedPayload) er
 		OccurredAt:    now,
 		CreatedAt:     now,
 		Payload:       payload,
+		Traceparent:   traceOf(tx.Statement.Context),
 		NextAttemptAt: &now,
 	}
 	if err := tx.Create(&ev).Error; err != nil {

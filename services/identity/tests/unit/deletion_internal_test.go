@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getuserstatus"
@@ -92,6 +93,30 @@ func (m *memDeletions) CreateOrGet(_ context.Context, req accountdeletion.Reques
 	return req, true, nil
 }
 
+func (m *memDeletions) Cancel(_ context.Context, userID uuid.UUID, now time.Time) (accountdeletion.Request, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.open[userID]
+	if !ok {
+		return accountdeletion.Request{}, postgres.ErrNotFound
+	}
+	if !accountdeletion.CanTransition(r.State, accountdeletion.StateCancelled) {
+		return accountdeletion.Request{}, postgres.ErrDeletionNotCancellable
+	}
+	r.State = accountdeletion.StateCancelled
+	r.UpdatedAt = now
+	r.Version++
+	delete(m.open, userID)
+	m.byKey[delKey(userID, r.IdempotencyKey)] = r
+	if m.profiles != nil {
+		if p, err := m.profiles.FindByID(context.Background(), userID); err == nil {
+			p.Status = userprofile.UserStatusActive
+			_ = m.profiles.Update(context.Background(), p)
+		}
+	}
+	return r, nil
+}
+
 func TestCanTransition(t *testing.T) {
 	t.Parallel()
 	if !accountdeletion.CanTransition(accountdeletion.StateScheduled, accountdeletion.StateProcessing) {
@@ -167,6 +192,35 @@ func TestRequestDeletion_HTTP(t *testing.T) {
 	raw := rec.Body.String()
 	if strings.Contains(strings.ToLower(raw), "permanently deleted") {
 		t.Fatal("misleading deletion message")
+	}
+}
+
+// No open request is a normal state: GET answers 200 null (not 404), then the
+// request once one exists.
+func TestGetDeletion_HTTP_NoneIsNull(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	putProfile(repo, "sub-1", "alice")
+	dels := newMemDeletions()
+	dels.profiles = repo
+	mux := onboardingMuxFull(repo, &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}}, newMemPrefs(), newMemBlocks(), newMemSessions(), dels)
+
+	get := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/me/deletion-request", nil)
+		req.Header.Set("Authorization", "Bearer test")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := get(); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "null" {
+		t.Fatalf("none: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodPost, "/me/deletion-requests", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer test")
+	req.Header.Set("Idempotency-Key", uuid.Must(uuid.NewV7()).String())
+	mux.ServeHTTP(httptest.NewRecorder(), req)
+	if rec := get(); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "SCHEDULED") {
+		t.Fatalf("open: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 

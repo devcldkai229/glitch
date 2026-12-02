@@ -83,8 +83,16 @@ func (h *Handler) prepare(ctx context.Context, in Input) (ports.PinInput, error)
 	if err != nil {
 		return ports.PinInput{}, err
 	}
-	if _, err := access.Channel(ctx, h.Authz, userID, in.ChannelID, "VIEW_CHANNEL", "MANAGE_MESSAGES"); err != nil {
+	// In a 1:1 DM both participants may pin (GL-ADR-031); a community channel
+	// needs MANAGE_MESSAGES.
+	az, err := access.Channel(ctx, h.Authz, userID, in.ChannelID, "VIEW_CHANNEL")
+	if err != nil {
 		return ports.PinInput{}, err
+	}
+	if az.DirectConversationID == uuid.Nil {
+		if _, err := access.Channel(ctx, h.Authz, userID, in.ChannelID, "VIEW_CHANNEL", "MANAGE_MESSAGES"); err != nil {
+			return ports.PinInput{}, err
+		}
 	}
 	return ports.PinInput{
 		PinID: uuid.Must(uuid.NewV7()), OutboxEventID: uuid.Must(uuid.NewV7()),

@@ -7,6 +7,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/trace"
+
+	evts "github.com/devcldkai229/glitch/libs/go/platform/events"
 )
 
 const defaultClaimLimit = 100
@@ -15,6 +18,9 @@ const defaultClaimLimit = 100
 type Claimer struct {
 	Pool  *pgxpool.Pool
 	Limit int
+	// BeforePublish runs for every event before it is published (cache
+	// invalidation). An error leaves the event unpublished (retried). Optional.
+	BeforePublish func(ctx context.Context, env Envelope) error
 }
 
 func (c *Claimer) limit() int {
@@ -134,7 +140,18 @@ func (c *Claimer) ProcessOnce(ctx context.Context, pub Publisher) (int, error) {
 			failCode = "bad_envelope"
 			continue
 		}
-		if err := pub.Publish(ctx, ch, env); err != nil {
+		if c.BeforePublish != nil {
+			if err := c.BeforePublish(ctx, env); err != nil {
+				failIDs = append(failIDs, e.EventID)
+				failCode = "invalidate_failed"
+				continue
+			}
+		}
+		// The delivery span continues the producing request's trace (GL-ADR-051).
+		pctx, span := evts.Start(evts.FromTraceParent(ctx, env.Traceparent), trace.SpanKindProducer, "publish", e.EventType)
+		err = pub.Publish(pctx, ch, env)
+		span.End()
+		if err != nil {
 			failIDs = append(failIDs, e.EventID)
 			continue
 		}

@@ -1,11 +1,12 @@
 // Command outbox-relay publishes notification.outbox_events to the
 // recipient's Redis stream rt:user:{uid} (in-app push, N4). Notification has
-// no durable SNS consumers, so it is Redis-only.
+// one durable SNS event (the account erasure answer); the rest is Redis-only.
 package main
 
 import (
 	"context"
 	"errors"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"log"
 	"os"
 	"os/signal"
@@ -13,11 +14,21 @@ import (
 	"time"
 
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/redisx"
+	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/snspub"
 	"github.com/devcldkai229/glitch/services/notification/internal/relay"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "notification", "outbox-relay")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		log.Fatal("DATABASE_URL is required")
@@ -42,9 +53,21 @@ func main() {
 	}
 	defer func() { _ = rdb.Close() }()
 
+	pub := &relay.MultiPublisher{Redis: &relay.RedisPublisher{Client: rdb}, SNS: relay.NoopSNS{}}
+	if topic := os.Getenv("SNS_TOPIC_ARN"); topic != "" {
+		sp, err := snspub.New(snspub.Config{
+			Endpoint: os.Getenv("SNS_ENDPOINT"), Region: os.Getenv("SNS_REGION"), TopicARN: topic,
+			AccessKeyID: os.Getenv("SNS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("SNS_SECRET_ACCESS_KEY"),
+		})
+		if err != nil {
+			log.Fatalf("sns: %v", err)
+		}
+		pub.SNS = sp
+		log.Printf("sns: durable events → %s", topic)
+	}
 	runner := &relay.Runner{
 		Pool:         pool,
-		Publisher:    &relay.MultiPublisher{Redis: &relay.RedisPublisher{Client: rdb}, SNS: relay.NoopSNS{}},
+		Publisher:    pub,
 		Claimer:      &relay.Claimer{Pool: pool, Limit: 100},
 		PollInterval: 500 * time.Millisecond,
 		CleanupEvery: time.Minute,

@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "gaming.console",
+  "label_vi": "Game console",
+  "label_en": "Console Gaming",
+  "group": "gaming",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "console",
+      "chơi chung",
+      "tay cầm"
+    ],
+    "en": [
+      "couch games",
+      "controllers",
+      "saves"
+    ]
+  }
+}

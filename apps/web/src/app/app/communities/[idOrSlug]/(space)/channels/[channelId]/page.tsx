@@ -2,17 +2,18 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { ChannelPageClient } from "./channel-client";
+import { getT } from "@/i18n/server";
+import { PageSkeleton } from "@/components/common/states";
 
 type Props = {
   params: Promise<{ idOrSlug: string; channelId: string }>;
 };
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { channelId } = await params;
-  return {
-    title: `Channel · ${channelId}`,
-    description: "Community channel workspace — fixture preview.",
-  };
+// No params here: a URL-dependent title keeps the route out of the shared prefetch shell
+// (Next 16.4 "URL data in generateMetadata()"). The page heading shows the community name.
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t("meta.channel") };
 }
 
 async function Body({ params }: Props) {
@@ -24,9 +25,7 @@ export default function ChannelPage({ params }: Props) {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-[40vh] items-center justify-center text-sm text-glitch-muted">
-          Loading channel…
-        </div>
+        <PageSkeleton />
       }
     >
       <Body params={params} />

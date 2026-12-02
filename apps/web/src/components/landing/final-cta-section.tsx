@@ -5,8 +5,10 @@ import Link from "next/link";
 import { CtaSpotlight } from "@/components/landing/cta-spotlight";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 export function FinalCtaSection() {
+  const t = useT();
   return (
     <section
       id="start"
@@ -20,18 +22,17 @@ export function FinalCtaSection() {
             id="cta-heading"
             className="font-display text-3xl font-semibold tracking-tight text-glitch-text sm:text-5xl md:text-6xl"
           >
-            Something great starts with a space.
+            {t("landing.cta.title")}
           </h2>
           <p className="mt-5 text-base leading-relaxed text-glitch-text/80 sm:text-lg">
-            Give your people somewhere to gather, share, and make something
-            worth coming back to.
+            {t("landing.cta.body")}
           </p>
           <div className="mt-10 flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-center">
             <Link
               href="/register"
               className={cn(buttonVariants({ size: "lg" }), "h-11 px-5")}
             >
-              Get started with GLITCH
+              {t("landing.cta.start")}
             </Link>
             <a
               href="#product"
@@ -40,7 +41,7 @@ export function FinalCtaSection() {
                 "h-11 px-5",
               )}
             >
-              Explore the experience
+              {t("landing.cta.explore")}
             </a>
           </div>
         </div>

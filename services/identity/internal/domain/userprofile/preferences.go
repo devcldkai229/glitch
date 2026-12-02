@@ -12,7 +12,7 @@ func DefaultPreferences(id, userID uuid.UUID, now time.Time) Preferences {
 	return Preferences{
 		ID:                    id,
 		UserID:                userID,
-		AllowDM:               false,
+		AllowDM:               true, // GL-ADR-031: strangers may DM unless the user turns it off
 		AllowMentions:         true,
 		AllowDiscovery:        false,
 		AllowBehaviorTracking: false,

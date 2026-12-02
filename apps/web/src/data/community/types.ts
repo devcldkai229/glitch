@@ -2,9 +2,8 @@
  * Presentation models for Community CE01–CE04.
  * Wire DTOs: `src/lib/api/community-types.ts`. Mappers: `src/lib/community/mappers.ts`.
  *
- * Non-wire (fixture / local only until API or Messaging owns them):
+ * Non-wire fields:
  * - `ChannelNode.unread` — Messaging-owned; never hydrate from #33
- * - persona caps — demo gating; replace with #15 bitstring via mappers
  */
 
 import type { TopicCategory } from "../onboarding/topics";
@@ -13,7 +12,7 @@ export type CommunityVisibility = "PUBLIC" | "PRIVATE";
 export type JoinPolicy = "OPEN" | "APPROVAL" | "INVITE_ONLY";
 export type MembershipStatus = "NONE" | "ACTIVE" | "PENDING" | "BANNED";
 
-export type ChannelType = "TEXT" | "ANNOUNCEMENT" | "LIVE";
+export type ChannelType = "TEXT" | "ANNOUNCEMENT" | "LIVE" | "VOICE";
 /** D1: INHERIT = community base permissions — no category override UI in v1. */
 export type ChannelVisibility = "PUBLIC" | "PRIVATE" | "INHERIT";
 export type ChannelState = "ACTIVE" | "ARCHIVED" | "DELETED";
@@ -23,6 +22,10 @@ export type PublicChannelPreview = {
   name: string;
   slug: string;
   channelType: ChannelType;
+  /** Channel topic line, when the hosts set one. */
+  topic?: string;
+  /** Category the channel sits in (preview grouping). */
+  categoryName?: string;
 };
 
 export type CommunityWorld = {
@@ -38,33 +41,19 @@ export type CommunityWorld = {
   joinPolicy: JoinPolicy;
   memberCount: number;
   memberLimit: number | null;
+  /** Community settings.topic_keys (catalog keys, primary first). */
   topicKeys: string[];
-  topicCategory: TopicCategory;
+  /** Category of the primary topic; null when the community has no topics. */
+  topicCategory: TopicCategory | null;
+  /** Uploaded banner URL ("" when none or not resolvable yet). */
   coverImage: string;
+  /** Topic artwork (/topics/<key>.webp) used when there is no uploaded banner. */
+  artwork: string | null;
   iconImage?: string;
   rules: string[];
   /** Channels visible on public/preview surfaces */
   publicChannels: PublicChannelPreview[];
   featured?: boolean;
-  /** Demo-only flag for communities created in this session */
-  demoCreated?: boolean;
-};
-
-export type InvitePreview = {
-  code: string;
-  communityId: string;
-  status: "VALID" | "EXPIRED" | "EXHAUSTED" | "REVOKED";
-  requireApproval: boolean;
-  /** ISO — presentation only */
-  expiresAt: string | null;
-  usesRemaining: number | null;
-  maxUses: number | null;
-};
-
-export type PreviewPersona = {
-  id: string;
-  displayName: string;
-  handle: string;
 };
 
 export type CreateCommunityDraft = {
@@ -73,7 +62,9 @@ export type CreateCommunityDraft = {
   description: string;
   visibility: CommunityVisibility;
   joinPolicy: JoinPolicy;
-  /** Object URL or /topics path for local preview */
+  /** settings.topic_keys, primary first (at most 3). */
+  topicKeys: string[];
+  /** Not uploaded yet (Community has no icon/cover upload). */
   coverPreview: string | null;
   iconPreview: string | null;
 };
@@ -104,7 +95,18 @@ export type PermissionBit =
   | "MANAGE_COMMUNITY"
   | "VIEW_AUDIT_LOG"
   | "START_LIVE"
-  | "ADMINISTRATOR";
+  | "ADMINISTRATOR"
+  // Voice (GL-ADR-032), bits 25–30.
+  | "CONNECT_VOICE"
+  | "SPEAK"
+  | "MUTE_MEMBERS"
+  | "DEAFEN_MEMBERS"
+  | "MOVE_MEMBERS"
+  | "STREAM"
+  | "SHARE_SCREEN"
+  // Glints (GL-ADR-038), bits 32–33.
+  | "PUBLISH_GLINTS"
+  | "MANAGE_GLINTS";
 
 export type OverrideState = "INHERIT" | "ALLOW" | "DENY";
 
@@ -119,7 +121,7 @@ export type CommunityRole = {
   isDefault: boolean;
   isManaged: boolean;
   allowBits: PermissionBit[];
-  /** Wire `deny_bits`; empty when fixture/API omit deny. */
+  /** Wire `deny_bits`; empty when the API omits deny. */
   denyBits: PermissionBit[];
   memberCountApprox: number;
   version: number;
@@ -193,6 +195,8 @@ export type CommunityAdminMeta = {
   rules: string[];
   coverImage: string;
   iconImage?: string;
+  /** Main language code ("" = not set); drives Discover language shelves. */
+  primaryLanguage: string;
   ownerUserId: string;
   version: number;
   lifecycleState: CommunityLifecycleState;
@@ -275,16 +279,10 @@ export type CommunitySettingsDraft = {
   rules: string[];
   coverImage: string;
   iconImage?: string;
+  primaryLanguage: string;
   /** Snapshot version when draft was opened */
   baseVersion: number;
 };
-
-export type WorkspacePersonaKind =
-  | "owner"
-  | "moderator"
-  | "member"
-  | "restricted"
-  | "visitor";
 
 export type CategoryNode = {
   id: string;
@@ -309,6 +307,8 @@ export type ChannelNode = {
   slowmodeSeconds: number;
   nsfw: boolean;
   retentionDays: number | null;
+  /** VOICE seat cap (1..25); null = default 25. */
+  userLimit?: number | null;
   state: ChannelState;
   position: number;
   /** Local / Messaging only — not returned by Community #33. */
@@ -333,7 +333,7 @@ export type SampleReaction = {
   count: number;
   /** Local toggle — actor reacted in this session */
   me?: boolean;
-  /** Optional fixture reactor member ids for reactor-list popover */
+  /** Reactor member ids from #11, loaded when the popover opens. */
   reactorIds?: string[];
 };
 
@@ -385,6 +385,11 @@ export type SampleAttachment =
       /** Optional local path when a real asset exists */
       href?: string;
       scanState?: AttachmentScanState;
+      /** Live Messaging asset: the URL is signed on demand (#25). */
+      assetId?: string;
+      mime?: string;
+      width?: number | null;
+      height?: number | null;
     };
 
 export type SampleContentBlock =
@@ -407,7 +412,22 @@ export type MessageReplyPreview = {
   excerpt: string;
 };
 
+/** A sticker shown in a message (catalog metadata; files come from /api/stickers/file). */
+export type MessageSticker = {
+  id: string;
+  packId: string;
+  packName?: string;
+  name: string;
+  nameVi?: string;
+  emoji?: string | null;
+  animated: boolean;
+  width: number;
+  height: number;
+};
+
 export type SampleMessage = {
+  /** Set for a sticker message (then body is usually empty). */
+  sticker?: MessageSticker | null;
   id: string;
   channelId: string;
   authorId: string;
@@ -442,6 +462,8 @@ export type SampleMessage = {
 };
 
 export type SampleThreadReply = {
+  sticker?: MessageSticker | null;
+  attachments?: SampleAttachment[];
   id: string;
   parentMessageId: string;
   authorId: string;
@@ -474,9 +496,13 @@ export type AttachmentDraft = {
   objectUrl: string;
   progress: number;
   scanState: AttachmentScanState;
+  /** Live: the uploaded asset (#23/#24) to attach on send. */
+  assetId?: string;
+  /** Live: why the upload failed (already user-facing text). */
+  error?: string;
 };
 
-/** Fixture entitlement for composer validation (not a backend call). */
+/** Client-side composer limits (the plan limits come from Subscription; Messaging enforces). */
 export type MessagingEntitlement = {
   maxBodyChars: number;
   maxAttachments: number;
@@ -521,4 +547,6 @@ export type ChannelFormDraft = {
   slowmodeSeconds: number;
   nsfw: boolean;
   retentionDays: number | null;
+  /** VOICE only: seat cap 1..25; null = default 25. */
+  userLimit?: number | null;
 };

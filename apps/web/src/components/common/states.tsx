@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 /** Friendly empty state: icon in a soft tile, one title, one line, one action. */
 export function EmptyState({
@@ -52,8 +53,8 @@ export function EmptyState({
 
 /** Error state with retry; never replaces more than its own panel. */
 export function ErrorState({
-  title = "Couldn't load this",
-  description = "Check your connection and try again.",
+  title,
+  description,
   onRetry,
   className,
   compact = false,
@@ -64,6 +65,7 @@ export function ErrorState({
   className?: string;
   compact?: boolean;
 }) {
+  const t = useT();
   return (
     <div
       role="alert"
@@ -77,12 +79,12 @@ export function ErrorState({
         <AlertTriangle className="size-5" />
       </span>
       <div className="space-y-1">
-        <p className="text-sm font-semibold text-glitch-text">{title}</p>
-        <p className="text-sm text-glitch-muted">{description}</p>
+        <p className="text-sm font-semibold text-glitch-text">{title ?? t("states.errorTitle")}</p>
+        <p className="text-sm text-glitch-muted">{description ?? t("states.errorBody")}</p>
       </div>
       {onRetry ? (
         <Button variant="outline" size="sm" onClick={onRetry}>
-          <RotateCw /> Try again
+          <RotateCw /> {t("common.retry")}
         </Button>
       ) : null}
     </div>
@@ -91,8 +93,9 @@ export function ErrorState({
 
 /** List skeleton: avatar + two text lines per row. */
 export function ListSkeleton({ rows = 5, avatar = true }: { rows?: number; avatar?: boolean }) {
+  const t = useT();
   return (
-    <div className="space-y-3" aria-busy="true" aria-label="Loading">
+    <div className="space-y-3" aria-busy="true" aria-label={t("common.loading")}>
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} className="flex items-center gap-3">
           {avatar ? <Skeleton className="size-9 shrink-0 rounded-full" /> : null}
@@ -108,8 +111,9 @@ export function ListSkeleton({ rows = 5, avatar = true }: { rows?: number; avata
 
 /** Card-grid skeleton. */
 export function CardsSkeleton({ count = 3 }: { count?: number }) {
+  const t = useT();
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Loading">
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label={t("common.loading")}>
       {Array.from({ length: count }, (_, i) => (
         <div key={i} className="space-y-3 rounded-2xl border border-glitch-border/60 p-5">
           <Skeleton className="h-4 w-1/3" />
@@ -124,8 +128,9 @@ export function CardsSkeleton({ count = 3 }: { count?: number }) {
 
 /** Page-level loading placeholder (Suspense fallbacks): header + content blocks. */
 export function PageSkeleton() {
+  const t = useT();
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-6 p-6" aria-busy="true" aria-label="Loading">
+    <div className="mx-auto w-full max-w-4xl space-y-6 p-6" aria-busy="true" aria-label={t("common.loading")}>
       <div className="flex items-center gap-4">
         <Skeleton className="size-11 rounded-2xl" />
         <div className="flex-1 space-y-2">

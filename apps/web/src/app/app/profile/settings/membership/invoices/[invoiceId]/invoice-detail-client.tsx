@@ -1,28 +1,14 @@
 "use client";
 
-import { InvoiceDetailView } from "@/components/subscription/invoice-detail";
 import { SettingsLayout } from "@/components/profile/settings/settings-layout";
-import { useSubscriptionPreviewStore } from "@/stores/subscription-preview-store";
+import { InvoiceDetail } from "@/components/subscription/invoice-detail";
+import { useT } from "@/i18n/provider";
 
-export function ProfileInvoiceDetailClient({
-  invoiceId,
-}: {
-  invoiceId: string;
-}) {
-  const invoice = useSubscriptionPreviewStore((s) =>
-    s.invoices.find((i) => i.id === invoiceId),
-  );
-
+export function ProfileInvoiceDetailClient({ invoiceId }: { invoiceId: string }) {
+  const t = useT();
   return (
-    <SettingsLayout title="Invoice">
-      {invoice ? (
-        <InvoiceDetailView
-          invoice={invoice}
-          backHref="/app/profile/settings/membership/invoices"
-        />
-      ) : (
-        <p className="text-sm text-glitch-muted">Invoice not found in preview.</p>
-      )}
+    <SettingsLayout title={t("billingPages.invoices.title")}>
+      <InvoiceDetail invoiceId={invoiceId} scope={{ type: "USER" }} backHref="/app/profile/settings/membership/invoices" />
     </SettingsLayout>
   );
 }

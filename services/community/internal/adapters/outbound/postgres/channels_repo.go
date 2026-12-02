@@ -69,7 +69,7 @@ func (r *CommunityRepo) LoadChannelTree(ctx context.Context, communityID, userID
 		ORDER BY position, id`, communityID)
 	batch.Queue(`
 		SELECT id, category_id, name, slug, channel_type, visibility, topic, position,
-		       nsfw, state, permission_version, version
+		       nsfw, state, permission_version, version, user_limit
 		FROM community.channels
 		WHERE community_id = $1 AND state <> 'DELETED'
 		ORDER BY category_id, position, id`, communityID)
@@ -164,7 +164,7 @@ func scanTreeChannels(br pgx.BatchResults) ([]ports.ChannelRow, error) {
 		var row ports.ChannelRow
 		if err := rows.Scan(
 			&row.ID, &row.CategoryID, &row.Name, &row.Slug, &row.ChannelType, &row.Visibility,
-			&row.Topic, &row.Position, &row.NSFW, &row.State, &row.PermissionVersion, &row.Version,
+			&row.Topic, &row.Position, &row.NSFW, &row.State, &row.PermissionVersion, &row.Version, &row.UserLimit,
 		); err != nil {
 			return nil, err
 		}
@@ -411,7 +411,11 @@ func (r *CommunityRepo) CreateChannel(ctx context.Context, in ports.CreateChanne
 		WHERE community_id = $1 AND state <> 'DELETED'`, in.CommunityID).Scan(&count); err != nil {
 		return ports.ChannelDetail{}, err
 	}
-	if count >= apperrors.MaxChannelsPerCommunity {
+	limit := apperrors.MaxChannelsPerCommunity
+	if in.MaxChannels > 0 && in.MaxChannels < limit {
+		limit = in.MaxChannels
+	}
+	if count >= limit {
 		return ports.ChannelDetail{}, ErrQuotaExceeded
 	}
 
@@ -451,10 +455,10 @@ func (r *CommunityRepo) CreateChannel(ctx context.Context, in ports.CreateChanne
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.channels (
 			id, community_id, category_id, name, slug, channel_type, visibility, topic,
-			position, slowmode_seconds, nsfw, state, created_at, updated_at, version
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'ACTIVE',$12,$12,1)`,
+			position, slowmode_seconds, nsfw, state, created_at, updated_at, version, user_limit
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'ACTIVE',$12,$12,1,$13)`,
 		in.ChannelID, in.CommunityID, in.CategoryID, in.Name, in.Slug, in.ChannelType, in.Visibility,
-		in.Topic, pos, in.SlowmodeSeconds, in.NSFW, in.Now)
+		in.Topic, pos, in.SlowmodeSeconds, in.NSFW, in.Now, in.UserLimit)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return ports.ChannelDetail{}, ErrSlugTaken
@@ -485,6 +489,7 @@ func (r *CommunityRepo) CreateChannel(ctx context.Context, in ports.CreateChanne
 		Name: in.Name, Slug: in.Slug, ChannelType: in.ChannelType, Visibility: in.Visibility,
 		Topic: in.Topic, Position: pos, SlowmodeSeconds: in.SlowmodeSeconds, NSFW: in.NSFW,
 		PermissionVersion: 1, State: "ACTIVE", Version: 1, UpdatedAt: in.Now,
+		UserLimit: in.UserLimit,
 	}, nil
 }
 
@@ -507,12 +512,12 @@ func (r *CommunityRepo) GetChannelDetail(ctx context.Context, channelID uuid.UUI
 	var d ports.ChannelDetail
 	err := r.pool.QueryRow(ctx, `
 		SELECT id, community_id, category_id, name, slug, channel_type, visibility, topic,
-		       position, slowmode_seconds, nsfw, retention_days, permission_version, state, version, updated_at
+		       position, slowmode_seconds, nsfw, retention_days, permission_version, state, version, updated_at, user_limit
 		FROM community.channels
 		WHERE id = $1 AND state <> 'DELETED'`, channelID,
 	).Scan(
 		&d.ID, &d.CommunityID, &d.CategoryID, &d.Name, &d.Slug, &d.ChannelType, &d.Visibility, &d.Topic,
-		&d.Position, &d.SlowmodeSeconds, &d.NSFW, &d.RetentionDays, &d.PermissionVersion, &d.State, &d.Version, &d.UpdatedAt,
+		&d.Position, &d.SlowmodeSeconds, &d.NSFW, &d.RetentionDays, &d.PermissionVersion, &d.State, &d.Version, &d.UpdatedAt, &d.UserLimit,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.ChannelDetail{}, ErrNotFound
@@ -562,6 +567,12 @@ func (r *CommunityRepo) PatchChannel(ctx context.Context, in ports.PatchChannelI
 		vis = *in.Visibility
 		visChanged = true
 	}
+	limit := cur.UserLimit
+	if in.ClearUserLimit {
+		limit = nil
+	} else if in.UserLimit != nil {
+		limit = in.UserLimit
+	}
 	ret := cur.RetentionDays
 	if in.ClearRetention {
 		ret = nil
@@ -577,9 +588,10 @@ func (r *CommunityRepo) PatchChannel(ctx context.Context, in ports.PatchChannelI
 	tag, err := tx.Exec(ctx, `
 		UPDATE community.channels
 		SET name = $1, topic = $2, slowmode_seconds = $3, nsfw = $4, visibility = $5,
-		    retention_days = $6, permission_version = $7, updated_at = $8, version = version + 1
+		    retention_days = $6, permission_version = $7, updated_at = $8, version = version + 1,
+		    user_limit = $11
 		WHERE id = $9 AND version = $10`,
-		name, topic, slow, nsfw, vis, ret, permVer, in.Now, in.ChannelID, in.ExpectedVersion)
+		name, topic, slow, nsfw, vis, ret, permVer, in.Now, in.ChannelID, in.ExpectedVersion, limit)
 	if err != nil {
 		return ports.ChannelDetail{}, err
 	}
@@ -620,6 +632,7 @@ func (r *CommunityRepo) PatchChannel(ctx context.Context, in ports.PatchChannelI
 		Topic: topic, Position: cur.Position, SlowmodeSeconds: slow, NSFW: nsfw,
 		RetentionDays: ret, PermissionVersion: permVer, State: cur.State,
 		Version: in.ExpectedVersion + 1, UpdatedAt: in.Now,
+		UserLimit: limit,
 	}, nil
 }
 
@@ -719,12 +732,12 @@ func lockChannel(ctx context.Context, tx pgx.Tx, channelID uuid.UUID) (ports.Cha
 	var d ports.ChannelDetail
 	err := tx.QueryRow(ctx, `
 		SELECT id, community_id, category_id, name, slug, channel_type, visibility, topic,
-		       position, slowmode_seconds, nsfw, retention_days, permission_version, state, version, updated_at
+		       position, slowmode_seconds, nsfw, retention_days, permission_version, state, version, updated_at, user_limit
 		FROM community.channels
 		WHERE id = $1 AND state <> 'DELETED' FOR UPDATE`, channelID,
 	).Scan(
 		&d.ID, &d.CommunityID, &d.CategoryID, &d.Name, &d.Slug, &d.ChannelType, &d.Visibility, &d.Topic,
-		&d.Position, &d.SlowmodeSeconds, &d.NSFW, &d.RetentionDays, &d.PermissionVersion, &d.State, &d.Version, &d.UpdatedAt,
+		&d.Position, &d.SlowmodeSeconds, &d.NSFW, &d.RetentionDays, &d.PermissionVersion, &d.State, &d.Version, &d.UpdatedAt, &d.UserLimit,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.ChannelDetail{}, ErrNotFound
@@ -1081,11 +1094,11 @@ func (r *CommunityRepo) SoftDeleteChannel(ctx context.Context, in ports.ChannelL
 	var cur ports.ChannelDetail
 	err = tx.QueryRow(ctx, `
 		SELECT id, community_id, category_id, name, slug, channel_type, visibility, topic,
-		       position, slowmode_seconds, nsfw, retention_days, permission_version, state, version, updated_at
+		       position, slowmode_seconds, nsfw, retention_days, permission_version, state, version, updated_at, user_limit
 		FROM community.channels WHERE id = $1 FOR UPDATE`, in.ChannelID,
 	).Scan(
 		&cur.ID, &cur.CommunityID, &cur.CategoryID, &cur.Name, &cur.Slug, &cur.ChannelType, &cur.Visibility, &cur.Topic,
-		&cur.Position, &cur.SlowmodeSeconds, &cur.NSFW, &cur.RetentionDays, &cur.PermissionVersion, &cur.State, &cur.Version, &cur.UpdatedAt,
+		&cur.Position, &cur.SlowmodeSeconds, &cur.NSFW, &cur.RetentionDays, &cur.PermissionVersion, &cur.State, &cur.Version, &cur.UpdatedAt, &cur.UserLimit,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrNotFound

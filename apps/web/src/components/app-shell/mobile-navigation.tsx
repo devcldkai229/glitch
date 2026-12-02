@@ -1,15 +1,10 @@
 "use client";
 
-import {
-  Compass,
-  Home,
-  MessageSquare,
-  Plus,
-} from "lucide-react";
+import { Clapperboard, Compass, Home, MessageSquare, Plus, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { useShell } from "@/components/app-shell/shell-context";
+import { MessagesBadge, useMessagesBadge } from "@/components/social/messages-badge";
 import { UserMenu } from "@/components/app-shell/user-menu";
 import { NotificationBellPopover } from "@/components/notification/notification-bell-popover";
 import {
@@ -19,30 +14,34 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { CommunityBrandBadge } from "@/components/home/community-brand-badge";
+import { CommunityIcon } from "@/components/common/user-avatar";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useShell as useShellAggregate } from "@/hooks/bff/use-shell";
+import { useShellUser } from "@/hooks/use-shell-user";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { useFeedUiStore } from "@/stores/feed-ui-store";
 import { useUiStore } from "@/stores/ui-store";
+import { useT } from "@/i18n/provider";
 
 export function MobileNavigation() {
+  const t = useT();
   const pathname = usePathname();
-  const { dataset, showNotice } = useShell();
-  const setCommunityPreviewId = useFeedUiStore(
-    (s) => s.setCommunityPreviewId,
-  );
+  const messages = useMessagesBadge();
+  const user = useShellUser();
+  const communities = useShellAggregate().data?.communities ?? [];
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
   const isHome = pathname === "/app";
-  const isDiscover =
-    pathname === "/app/discover/communities" ||
-    pathname.startsWith("/app/discover/");
+  const isMessages = pathname.startsWith("/app/messages");
+  const isDiscover = pathname === "/app/discover" || pathname.startsWith("/app/discover/");
+  const isGlints = pathname.startsWith("/app/glints");
+  const isShop = pathname.startsWith("/app/shop") || pathname.startsWith("/app/profile/decorate");
 
   return (
     <>
       <nav
         className="fixed inset-x-0 bottom-0 z-40 flex h-14 items-stretch justify-around border-t border-glitch-border bg-glitch-bg/95 px-1 backdrop-blur-md lg:hidden"
-        aria-label="Mobile"
+        aria-label={t("nav.primary")}
       >
         <Link
           href="/app"
@@ -53,10 +52,10 @@ export function MobileNavigation() {
           aria-current={isHome ? "page" : undefined}
         >
           <Home className="size-5" aria-hidden />
-          Home
+          {t("nav.home")}
         </Link>
         <Link
-          href="/app/discover/communities"
+          href="/app/discover"
           className={cn(
             "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px]",
             isDiscover ? "text-glitch-accent" : "text-glitch-muted",
@@ -64,24 +63,47 @@ export function MobileNavigation() {
           aria-current={isDiscover ? "page" : undefined}
         >
           <Compass className="size-5" aria-hidden />
-          Discover
+          {t("nav.discover")}
         </Link>
-        <button
-          type="button"
-          className="flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] text-glitch-muted"
-          onClick={() =>
-            showNotice(
-              "Direct messages coming soon",
-              "DMs are not available in this preview.",
-            )
-          }
+        <Link
+          href="/app/glints"
+          className={cn(
+            "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px]",
+            isGlints ? "text-glitch-accent" : "text-glitch-muted",
+          )}
+          aria-current={isGlints ? "page" : undefined}
         >
-          <MessageSquare className="size-5" aria-hidden />
-          Messages
-        </button>
+          <Clapperboard className="size-5" aria-hidden />
+          {t("nav.glints")}
+        </Link>
+        <Link
+          href="/app/shop"
+          className={cn(
+            "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px]",
+            isShop ? "text-glitch-accent" : "text-glitch-muted",
+          )}
+          aria-current={isShop ? "page" : undefined}
+        >
+          <Sparkles className="size-5" aria-hidden />
+          {t("nav.shop")}
+        </Link>
+        <Link
+          href="/app/messages"
+          className={cn(
+            "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px]",
+            isMessages ? "text-glitch-accent" : "text-glitch-muted",
+          )}
+          aria-current={isMessages ? "page" : undefined}
+        >
+          <span className="relative">
+            <MessageSquare className="size-5" aria-hidden />
+            <MessagesBadge label={messages.label} />
+          </span>
+          {t("nav.directMessages")}
+        </Link>
         <NotificationBellPopover
           showLabel
-          label="Alerts"
+          label={t("nav.alerts")}
           side="top"
           className="flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] text-glitch-muted"
           iconClassName="size-5"
@@ -91,15 +113,15 @@ export function MobileNavigation() {
       <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
         <SheetContent side="left" className="w-[280px] p-0">
           <SheetHeader className="border-b border-glitch-border">
-            <SheetTitle className="font-display">GLITCH</SheetTitle>
-            <SheetDescription>Your communities and account</SheetDescription>
+            <SheetTitle className="font-brand">GLITCH</SheetTitle>
+            <SheetDescription>{t("nav.yourCommunities")}</SheetDescription>
           </SheetHeader>
           <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
             <div className="flex items-center justify-between gap-2">
-              <UserMenu user={dataset.user} />
+              {user ? <UserMenu user={user} /> : <Skeleton className="h-9 w-32 rounded-lg" />}
               <Link
                 href="/app/discover/create"
-                aria-label="Create community"
+                aria-label={t("nav.createCommunity")}
                 className={cn(
                   buttonVariants({ variant: "outline", size: "icon" }),
                 )}
@@ -108,35 +130,28 @@ export function MobileNavigation() {
                 <Plus className="size-4" />
               </Link>
             </div>
-            {dataset.communities.length > 0 ? (
-              <ul className="flex flex-col gap-1" aria-label="Your communities">
-                {dataset.communities.map((c) => (
+            {communities.length > 0 ? (
+              <ul className="flex flex-col gap-1" aria-label={t("nav.yourCommunities")}>
+                {communities.map((c) => (
                   <li key={c.id}>
-                    <button
-                      type="button"
+                    <Link
+                      href={`/app/communities/${encodeURIComponent(c.slug || c.id)}/workspace`}
                       className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-glitch-bg focus-visible:ring-2 focus-visible:ring-glitch-accent"
-                      onClick={() => {
-                        setCommunityPreviewId(c.id);
-                        setSidebarOpen(false);
-                      }}
+                      onClick={() => setSidebarOpen(false)}
                     >
-                      <CommunityBrandBadge community={c} size="sm" />
+                      <CommunityIcon name={c.name} size="sm" />
                       <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium">
-                          {c.name}
-                        </span>
+                        <span className="block truncate text-sm font-medium">{c.name}</span>
                         <span className="block truncate text-xs text-glitch-muted">
-                          {c.category}
+                          {t("nav.membersCount", { count: c.memberCount, n: c.memberCount })}
                         </span>
                       </span>
-                    </button>
+                    </Link>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-glitch-muted">
-                Join a community to pin shortcuts here.
-              </p>
+              <p className="text-sm text-glitch-muted">{t("nav.noCommunities")}</p>
             )}
           </div>
         </SheetContent>

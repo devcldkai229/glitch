@@ -16,27 +16,26 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  PROFILE_LOCALES,
-  PROFILE_TIMEZONES,
-} from "@/data/profile/fixtures";
-import type { ProfileVisibility } from "@/data/profile/types";
+import { PROFILE_LOCALES, PROFILE_TIMEZONES } from "@/lib/profile/options";
+import { useT } from "@/i18n/provider";
+import { IdentityApiError } from "@/lib/api/errors";
+import type { ProfileVisibility } from "@/lib/profile/types";
 import {
   BIO_MAX,
   normalizeHandle,
   profileEditSchema,
   type ProfileEditValues,
-  visibilityLabel,
 } from "@/lib/profile/validation";
-import { useProfileDemoStore } from "@/stores/profile-demo-store";
+import { useProfileStore } from "@/stores/profile-store";
 
 export function ProfileEditor() {
-  const draft = useProfileDemoStore((s) => s.draft);
-  const setIdentityDraft = useProfileDemoStore((s) => s.setIdentityDraft);
-  const discardDraft = useProfileDemoStore((s) => s.discardDraft);
-  const commitIdentity = useProfileDemoStore((s) => s.commitIdentity);
-  const saving = useProfileDemoStore((s) => s.saving);
-  const isDirty = useProfileDemoStore((s) => s.isDirty);
+  const draft = useProfileStore((s) => s.draft);
+  const setIdentityDraft = useProfileStore((s) => s.setIdentityDraft);
+  const discardDraft = useProfileStore((s) => s.discardDraft);
+  const commitIdentity = useProfileStore((s) => s.commitIdentity);
+  const saving = useProfileStore((s) => s.saving);
+  const t = useT();
+  const isDirty = useProfileStore((s) => s.isDirty);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -89,7 +88,9 @@ export function ProfileEditor() {
       await commitIdentity();
     } catch (err) {
       setSaveError(
-        err instanceof Error ? err.message : "Could not save profile preview",
+        err instanceof IdentityApiError && err.code === "handle_taken"
+          ? t("profileEdit.handleTaken")
+          : t("profileEdit.saveFailed"),
       );
     }
   }
@@ -112,11 +113,11 @@ export function ProfileEditor() {
       >
         <section className="space-y-4 rounded-xl border border-glitch-border bg-glitch-surface/30 p-4 sm:p-5">
           <h2 className="font-display text-lg font-semibold text-glitch-text">
-            Identity
+            {t("profileEdit.identity")}
           </h2>
 
           <div className="space-y-2">
-            <Label htmlFor="displayName">Display name</Label>
+            <Label htmlFor="displayName">{t("profileEdit.displayName")}</Label>
             <Input
               id="displayName"
               aria-invalid={!!errors.displayName}
@@ -124,13 +125,13 @@ export function ProfileEditor() {
             />
             {errors.displayName ? (
               <p className="text-sm text-destructive" role="alert">
-                {errors.displayName.message}
+                {t(errors.displayName.message ?? "")}
               </p>
             ) : null}
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="handle">Username</Label>
+            <Label htmlFor="handle">{t("profileEdit.username")}</Label>
             <div className="relative">
               <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-glitch-muted">
                 @
@@ -148,19 +149,18 @@ export function ProfileEditor() {
               />
             </div>
             <p className="text-xs text-glitch-muted">
-              Format is checked locally. Unique availability is confirmed by the
-              server when you connect a real account.
+              {t("profileEdit.usernameHint")}
             </p>
             {errors.handle ? (
               <p className="text-sm text-destructive" role="alert">
-                {errors.handle.message}
+                {t(errors.handle.message ?? "")}
               </p>
             ) : null}
           </div>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <Label htmlFor="bio">Bio</Label>
+              <Label htmlFor="bio">{t("profileEdit.bio")}</Label>
               <span className="text-xs text-glitch-muted">
                 {bio.length}/{BIO_MAX}
               </span>
@@ -174,14 +174,14 @@ export function ProfileEditor() {
             />
             {errors.bio ? (
               <p className="text-sm text-destructive" role="alert">
-                {errors.bio.message}
+                {t(errors.bio.message ?? "")}
               </p>
             ) : null}
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="locale">Language</Label>
+              <Label htmlFor="locale">{t("profileEdit.language")}</Label>
               <select
                 id="locale"
                 className="h-8 w-full rounded-lg border border-input bg-glitch-bg px-2 text-sm text-glitch-text"
@@ -195,7 +195,7 @@ export function ProfileEditor() {
               </select>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="timezone">Timezone</Label>
+              <Label htmlFor="timezone">{t("profileEdit.timezone")}</Label>
               <select
                 id="timezone"
                 className="h-8 w-full rounded-lg border border-input bg-glitch-bg px-2 text-sm text-glitch-text"
@@ -212,7 +212,7 @@ export function ProfileEditor() {
 
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium text-glitch-text">
-              Profile visibility
+              {t("profileEdit.visibility")}
             </legend>
             <div className="flex flex-wrap gap-2">
               {(["PUBLIC", "PRIVATE", "UNLISTED"] as const).map((v) => (
@@ -226,20 +226,19 @@ export function ProfileEditor() {
                     className="accent-[var(--glitch-accent)]"
                     {...register("visibility")}
                   />
-                  {visibilityLabel(v)}
+                  {t(`profileSettings.visibility.${v}`)}
                 </label>
               ))}
             </div>
             <p className="text-xs text-glitch-muted">
-              Local preview only — Identity PATCH /me does not accept
-              profile_visibility yet, so this value is not sent to the mock API.
+              {t("profileEdit.visibilityHint")}
             </p>
           </fieldset>
         </section>
 
         <section className="space-y-4 rounded-xl border border-glitch-border bg-glitch-surface/30 p-4 sm:p-5">
           <h2 className="font-display text-lg font-semibold text-glitch-text">
-            Avatar
+            {t("profileEdit.avatar")}
           </h2>
           <AvatarEditor />
         </section>
@@ -252,7 +251,7 @@ export function ProfileEditor() {
 
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={saving}>
-            {saving ? "Saving…" : "Save changes"}
+            {saving ? t("profileEdit.saving") : t("profileEdit.save")}
           </Button>
           <Button
             type="button"
@@ -260,14 +259,14 @@ export function ProfileEditor() {
             onClick={onCancel}
             disabled={saving}
           >
-            Cancel
+            {t("profileEdit.cancel")}
           </Button>
         </div>
       </form>
 
       <aside className="h-fit space-y-3 rounded-xl border border-glitch-border bg-glitch-surface/20 p-4 lg:sticky lg:top-4">
         <p className="text-xs font-medium uppercase tracking-wide text-glitch-muted">
-          Live preview
+          {t("profileEdit.preview")}
         </p>
         <div className="flex items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -278,32 +277,32 @@ export function ProfileEditor() {
           />
           <div>
             <p className="font-display font-semibold text-glitch-text">
-              {displayName || "Display name"}
+              {displayName || t("profileEdit.previewName")}
             </p>
             <p className="font-mono text-xs text-glitch-accent">
-              @{normalizeHandle(handle || "") || "username"}
+              @{normalizeHandle(handle || "") || t("profileEdit.previewHandle")}
             </p>
           </div>
         </div>
         <p className="whitespace-pre-wrap text-sm text-glitch-muted">
-          {bio || "Your bio appears here."}
+          {bio || t("profileEdit.previewBio")}
         </p>
         <p className="text-xs text-glitch-muted">
-          Visibility: {visibilityLabel(visibility)}
+          {t("profileEdit.visibilityLine", { value: t(`profileSettings.visibility.${visibility}`) })}
         </p>
       </aside>
 
       <Dialog open={discardOpen} onOpenChange={setDiscardOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Discard changes?</DialogTitle>
+            <DialogTitle>{t("profileEdit.discardTitle")}</DialogTitle>
             <DialogDescription>
-              Unsaved edits will be lost. This only affects the local preview.
+              {t("profileEdit.discardBody")}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDiscardOpen(false)}>
-              Keep editing
+              {t("profileEdit.keepEditing")}
             </Button>
             <Button
               variant="destructive"
@@ -313,7 +312,7 @@ export function ProfileEditor() {
                 setDiscardOpen(false);
               }}
             >
-              Discard
+              {t("profileEdit.discard")}
             </Button>
           </DialogFooter>
         </DialogContent>

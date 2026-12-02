@@ -1,7 +1,7 @@
 "use client";
 
-import { LogOut, Settings, UserRound, WalletCards } from "lucide-react";
-import { useSession } from "next-auth/react";
+import { Bell, LogOut, Settings, UserRound, WalletCards } from "lucide-react";
+import { useAppSession } from "@/hooks/use-app-session";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -16,22 +16,24 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { HomeUser } from "@/data/home/types";
+import type { ShellUser } from "@/lib/shell/types";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 type UserMenuProps = {
-  user: HomeUser;
+  user: ShellUser;
   /** Compact avatar-only trigger for the rail */
   compact?: boolean;
   className?: string;
 };
 
 export function UserMenu({ user, compact = false, className }: UserMenuProps) {
-  const { status } = useSession();
+  const { status } = useAppSession();
   const { showNotice } = useShell();
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
   const hasSession = status === "authenticated";
+  const t = useT();
 
   async function handleSignOut() {
     if (!hasSession || signingOut) return;
@@ -53,14 +55,11 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
         window.location.href = cognitoLogoutUrl;
         return;
       }
-      router.replace("/login");
-      router.refresh();
+      // A full load drops every in-memory cache (TanStack Query) of this account.
+      window.location.replace("/login");
     } catch {
       setSigningOut(false);
-      showNotice(
-        "Sign out unavailable",
-        "Could not clear the session. Try again in a moment.",
-      );
+      showNotice(t("account.signOutFailedTitle"), t("account.signOutFailedBody"));
     }
   }
 
@@ -77,7 +76,7 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
                 : "h-9 gap-2 rounded-lg px-2",
               className,
             )}
-            aria-label={`Account menu for ${user.displayName}`}
+            aria-label={t("account.menuFor", { name: user.displayName })}
           />
         }
       >
@@ -113,17 +112,21 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
         <DropdownMenuGroup>
           <DropdownMenuItem onClick={() => router.push("/app/profile")}>
             <UserRound />
-            View Profile
+            {t("account.viewProfile")}
           </DropdownMenuItem>
           <DropdownMenuItem
-            onClick={() => router.push("/app/profile/settings/privacy")}
+            onClick={() => router.push("/app/profile/settings")}
           >
             <Settings />
-            Settings
+            {t("account.settings")}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => router.push("/app/profile/settings/notifications")}>
+            <Bell />
+            {t("account.notifications")}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => router.push("/app/membership")}>
             <WalletCards />
-            Membership
+            {t("account.membership")}
           </DropdownMenuItem>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
@@ -136,9 +139,9 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
             <LogOut />
             {hasSession
               ? signingOut
-                ? "Signing out…"
-                : "Sign Out"
-              : "Sign in to sign out"}
+                ? t("account.signingOut")
+                : t("account.signOut")
+              : t("account.signInToSignOut")}
           </DropdownMenuItem>
         </DropdownMenuGroup>
       </DropdownMenuContent>

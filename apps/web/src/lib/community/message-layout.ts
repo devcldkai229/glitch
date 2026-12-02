@@ -89,11 +89,15 @@ export function buildMessageListItems(
   return items;
 }
 
+/**
+ * Clock time in the viewer's own time zone (Asia/Ho_Chi_Minh for most users),
+ * matching the message list. Only rendered client-side after data loads, so
+ * there is no server/client hydration mismatch to guard against.
+ */
 export function formatMessageTime(iso: string): string {
   return new Date(iso).toLocaleTimeString(LOCALE, {
     hour: "numeric",
     minute: "2-digit",
-    timeZone: TZ,
   });
 }
 

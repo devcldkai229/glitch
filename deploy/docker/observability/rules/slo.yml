@@ -1,0 +1,189 @@
+# SLOs of the money, live, messaging and sign-in paths (GL-ADR-049, docs/architecture/slo.md).
+# Recording rules give each SLI over the windows the burn-rate alerts need
+# (an error ratio is 0, not empty, when traffic had no 5xx);
+# alerts follow the multi-window, multi-burn-rate pattern (fast: 2 % of a
+# 30-day budget in 1 h; slow: 5 % in 6 h).
+
+groups:
+  - name: slo-sli
+    interval: 30s
+    rules:
+      # Gift send availability: share of POST .../gifts answered with 5xx.
+      - record: sli:gift_send:error_ratio:rate5m
+        expr: |
+          (sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts",code=~"5.."}[5m])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts"}[5m])), 1e-9)
+      - record: sli:gift_send:error_ratio:rate30m
+        expr: |
+          (sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts",code=~"5.."}[30m])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts"}[30m])), 1e-9)
+      - record: sli:gift_send:error_ratio:rate1h
+        expr: |
+          (sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts",code=~"5.."}[1h])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts"}[1h])), 1e-9)
+      - record: sli:gift_send:error_ratio:rate6h
+        expr: |
+          (sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts",code=~"5.."}[6h])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts"}[6h])), 1e-9)
+      # Message send availability (Messaging) and login availability (Identity,
+      # Cognito behind it). 4xx (bad input, wrong password) is not an error.
+      - record: sli:message_send:error_ratio:rate5m
+        expr: |
+          (sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages",code=~"5.."}[5m])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages"}[5m])), 1e-9)
+      - record: sli:message_send:error_ratio:rate30m
+        expr: |
+          (sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages",code=~"5.."}[30m])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages"}[30m])), 1e-9)
+      - record: sli:message_send:error_ratio:rate1h
+        expr: |
+          (sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages",code=~"5.."}[1h])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages"}[1h])), 1e-9)
+      - record: sli:message_send:error_ratio:rate6h
+        expr: |
+          (sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages",code=~"5.."}[6h])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages"}[6h])), 1e-9)
+      - record: sli:login:error_ratio:rate5m
+        expr: |
+          (sum(rate(http_server_requests_total{service="identity",route="POST /auth/login",code=~"5.."}[5m])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="identity",route="POST /auth/login"}[5m])), 1e-9)
+      - record: sli:login:error_ratio:rate30m
+        expr: |
+          (sum(rate(http_server_requests_total{service="identity",route="POST /auth/login",code=~"5.."}[30m])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="identity",route="POST /auth/login"}[30m])), 1e-9)
+      - record: sli:login:error_ratio:rate1h
+        expr: |
+          (sum(rate(http_server_requests_total{service="identity",route="POST /auth/login",code=~"5.."}[1h])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="identity",route="POST /auth/login"}[1h])), 1e-9)
+      - record: sli:login:error_ratio:rate6h
+        expr: |
+          (sum(rate(http_server_requests_total{service="identity",route="POST /auth/login",code=~"5.."}[6h])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="identity",route="POST /auth/login"}[6h])), 1e-9)
+      - record: sli:message_send:latency_p99:5m
+        expr: |
+          histogram_quantile(0.99, sum by (le) (
+            rate(http_server_request_duration_seconds_bucket{service="messaging",route="POST /v1/channels/{cid}/messages"}[5m])))
+      - record: sli:login:latency_p95:5m
+        expr: |
+          histogram_quantile(0.95, sum by (le) (
+            rate(http_server_request_duration_seconds_bucket{service="identity",route="POST /auth/login"}[5m])))
+      # Latency SLIs: p95 per key route.
+      - record: sli:route:latency_p95:5m
+        expr: |
+          histogram_quantile(0.95, sum by (service, route, le) (
+            rate(http_server_request_duration_seconds_bucket{route=~"POST /v1/broadcasts/\\{id\\}/gifts|GET /v1/leaderboards|POST /v1/broadcasts/\\{id\\}/ticket|POST /v1/broadcasts/\\{id\\}/playback|GET /v1/wallet"}[5m])))
+
+  - name: slo-alerts
+    rules:
+      - alert: GiftSendErrorBudgetFastBurn
+        # 99.9 % SLO → budget 0.1 %; 14.4× burns 2 % of 30 days in 1 h.
+        expr: sli:gift_send:error_ratio:rate1h > (14.4 * 0.001) and sli:gift_send:error_ratio:rate5m > (14.4 * 0.001)
+        for: 2m
+        labels: { severity: page, slo: gift-send-availability }
+        annotations:
+          summary: Gift sends are failing fast enough to spend the monthly error budget in ~2 days.
+          runbook: docs/architecture/slo.md#gift-send
+      - alert: GiftSendErrorBudgetSlowBurn
+        expr: sli:gift_send:error_ratio:rate6h > (6 * 0.001) and sli:gift_send:error_ratio:rate30m > (6 * 0.001)
+        for: 15m
+        labels: { severity: ticket, slo: gift-send-availability }
+        annotations:
+          summary: Gift sends are burning the error budget steadily.
+          runbook: docs/architecture/slo.md#gift-send
+      - alert: MessageSendErrorBudgetFastBurn
+        # 99.9 % SLO (budget 0.1 %), same burn rates as gift sends.
+        expr: sli:message_send:error_ratio:rate1h > (14.4 * 0.001) and sli:message_send:error_ratio:rate5m > (14.4 * 0.001)
+        for: 2m
+        labels: { severity: page, slo: message-send-availability, service: messaging }
+        annotations:
+          summary: Message sends are failing fast enough to spend the monthly error budget in ~2 days.
+          runbook: docs/architecture/slo.md#message-send
+      - alert: MessageSendErrorBudgetSlowBurn
+        expr: sli:message_send:error_ratio:rate6h > (6 * 0.001) and sli:message_send:error_ratio:rate30m > (6 * 0.001)
+        for: 15m
+        labels: { severity: ticket, slo: message-send-availability, service: messaging }
+        annotations:
+          summary: Message sends are burning the error budget steadily.
+          runbook: docs/architecture/slo.md#message-send
+      - alert: MessageSendSlow
+        expr: sli:message_send:latency_p99:5m > 0.5
+        for: 10m
+        labels: { severity: ticket, slo: latency, service: messaging }
+        annotations:
+          summary: Message send p99 is over 500 ms for 10 minutes.
+          runbook: docs/architecture/slo.md#message-send
+      - alert: LoginErrorBudgetFastBurn
+        # 99.5 % SLO (budget 0.5 %): Cognito is outside our control.
+        expr: sli:login:error_ratio:rate1h > (14.4 * 0.005) and sli:login:error_ratio:rate5m > (14.4 * 0.005)
+        for: 2m
+        labels: { severity: page, slo: login-availability, service: identity }
+        annotations:
+          summary: Sign-ins are failing (5xx); check Cognito reachability and JWKS.
+          runbook: docs/architecture/slo.md#login
+      - alert: LoginSlow
+        expr: sli:login:latency_p95:5m > 1.5
+        for: 10m
+        labels: { severity: ticket, slo: latency, service: identity }
+        annotations:
+          summary: Sign-in p95 is over 1.5 s for 10 minutes.
+          runbook: docs/architecture/slo.md#login
+      - alert: KeyRouteSlow
+        expr: |
+          sli:route:latency_p95:5m{route="POST /v1/broadcasts/{id}/gifts"} > 0.3
+          or sli:route:latency_p95:5m{route="GET /v1/leaderboards"} > 0.2
+          or sli:route:latency_p95:5m{route=~"POST /v1/broadcasts/\\{id\\}/(ticket|playback)"} > 0.25
+        for: 10m
+        labels: { severity: ticket, slo: latency }
+        annotations:
+          summary: "{{ $labels.route }} p95 is over its target for 10 minutes."
+          runbook: docs/architecture/slo.md#latency
+
+  - name: correctness
+    rules:
+      - alert: LedgerImbalance
+        # The double-entry ledger must always sum to zero; any drift is a bug.
+        expr: ledger_reconcile_imbalance_units != 0 or ledger_reconcile_mismatched_accounts > 0
+        labels: { severity: page }
+        annotations:
+          summary: Ledger reconciliation found an imbalance or a wallet cache mismatch.
+          runbook: docs/architecture/slo.md#ledger
+      - alert: OutboxLagging
+        # Gift overlays and leaderboards are fed by the outbox: 5 s lag is visible.
+        expr: outbox_oldest_pending_seconds > 5
+        for: 2m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $labels.service }} outbox has events waiting more than 5 s."
+          runbook: docs/architecture/slo.md#outbox
+      - alert: OutboxDeadLetters
+        expr: outbox_dead_letters > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $labels.service }} has dead-lettered events (replay after fixing the cause)."
+          runbook: docs/architecture/slo.md#outbox
+      - alert: SagaFailed
+        # A saga whose compensation kept failing (GL-ADR-054): money or items
+        # may be half moved, a person must look (pack paid but not granted and
+        # not refunded, top-up refund refused...).
+        expr: sum by (service, saga) (increase(saga_transitions_total{phase="END", outcome="FAILED"}[30m])) > 0
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.service }} {{ $labels.saga }}: a saga ended FAILED (manual action needed)."
+          runbook: docs/architecture/slo.md#saga
+      - alert: SagaCompensationsHigh
+        # Many purchases / top-ups rolled back: a dependency refuses or a bug.
+        expr: |
+          sum by (service, saga) (rate(saga_transitions_total{phase="END", outcome="COMPENSATED"}[15m]))
+            / clamp_min(sum by (service, saga) (rate(saga_transitions_total{phase="END"}[15m])), 1e-9) > 0.2
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $labels.service }} {{ $labels.saga }}: more than 20% of sagas compensated."
+          runbook: docs/architecture/slo.md#saga
+      - alert: CircuitOpen
+        expr: circuit_breaker_state == 2
+        for: 1m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $labels.service }} → {{ $labels.target }} breaker is open (dependency failing)."
+          runbook: docs/architecture/slo.md#degradation

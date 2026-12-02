@@ -18,8 +18,10 @@ import {
 } from "@/lib/validations/auth";
 import { cn } from "@/lib/utils";
 import { useAuthPreviewStore } from "@/stores/auth-preview-store";
+import { useT } from "@/i18n/provider";
 
 export function RegisterForm() {
+  const t = useT();
   const router = useRouter();
   const setPreviewEmail = useAuthPreviewStore((s) => s.setPreviewEmail);
   const [showPassword, setShowPassword] = useState(false);
@@ -50,13 +52,13 @@ export function RegisterForm() {
     } catch (err) {
       const apiErr = normalizeApiError(err);
       if (apiErr.code === "email_taken") {
-        setFormError("An account with this email already exists.");
+        setFormError(t("auth.register.exists"));
       } else if (apiErr.code === "invalid_input") {
-        setFormError(apiErr.message || "Invalid email or password.");
+        setFormError(t("auth.errors.invalidCredentials"));
       } else if (apiErr.code === "rate_limited") {
-        setFormError("Too many attempts. Try again later.");
+        setFormError(t("auth.errors.rateLimited"));
       } else {
-        setFormError(apiErr.message || "Registration failed. Try again.");
+        setFormError(t("auth.register.failed"));
       }
     } finally {
       setSubmitting(false);
@@ -66,16 +68,16 @@ export function RegisterForm() {
   return (
     <div>
       <h1 className="font-display text-2xl font-semibold tracking-tight text-glitch-text sm:text-3xl">
-        Create your GLITCH account.
+        {t("auth.register.title")}
       </h1>
       <p className="mt-2 text-sm leading-relaxed text-glitch-muted sm:text-base">
-        One account. A world of communities to explore.
+        {t("auth.register.subtitle")}
       </p>
 
       <form onSubmit={onSubmit} className="mt-8 space-y-5" noValidate>
         <div className="space-y-2">
           <Label htmlFor="email" className="text-glitch-text">
-            Email address
+            {t("auth.email")}
           </Label>
           <Input
             id="email"
@@ -89,14 +91,14 @@ export function RegisterForm() {
           />
           {errors.email && (
             <p className="text-sm text-destructive" role="alert">
-              {errors.email.message}
+              {t(errors.email.message ?? "")}
             </p>
           )}
         </div>
 
         <div className="space-y-2">
           <Label htmlFor="password" className="text-glitch-text">
-            Password
+            {t("auth.password")}
           </Label>
           <div className="relative">
             <Input
@@ -112,7 +114,7 @@ export function RegisterForm() {
               type="button"
               onClick={() => setShowPassword((v) => !v)}
               className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-glitch-muted hover:text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
-              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-label={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
             >
               {showPassword ? (
                 <EyeOff className="size-4" />
@@ -122,18 +124,18 @@ export function RegisterForm() {
             </button>
           </div>
           <p className="text-xs text-glitch-muted">
-            At least 12 characters with upper, lower, and a number.
+            {t("auth.register.passwordHint")}
           </p>
           {errors.password && (
             <p className="text-sm text-destructive" role="alert">
-              {errors.password.message}
+              {t(errors.password.message ?? "")}
             </p>
           )}
         </div>
 
         <div className="space-y-2">
           <Label htmlFor="confirmPassword" className="text-glitch-text">
-            Confirm password
+            {t("auth.confirmPassword")}
           </Label>
           <div className="relative">
             <Input
@@ -150,7 +152,7 @@ export function RegisterForm() {
               onClick={() => setShowConfirm((v) => !v)}
               className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-glitch-muted hover:text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
               aria-label={
-                showConfirm ? "Hide confirm password" : "Show confirm password"
+                showConfirm ? t("auth.hideConfirm") : t("auth.showConfirm")
               }
             >
               {showConfirm ? (
@@ -162,7 +164,7 @@ export function RegisterForm() {
           </div>
           {errors.confirmPassword && (
             <p className="text-sm text-destructive" role="alert">
-              {errors.confirmPassword.message}
+              {t(errors.confirmPassword.message ?? "")}
             </p>
           )}
         </div>
@@ -174,12 +176,12 @@ export function RegisterForm() {
         )}
 
         <Button type="submit" className="h-11 w-full" disabled={submitting}>
-          {submitting ? "Creating account…" : "Create account →"}
+          {submitting ? t("auth.register.submitting") : `${t("auth.register.submit")} →`}
         </Button>
       </form>
 
       <p className="mt-8 text-center text-sm text-glitch-muted">
-        Already have an account?{" "}
+        {t("auth.register.haveAccount")}{" "}
         <Link
           href="/login"
           className={cn(
@@ -187,7 +189,7 @@ export function RegisterForm() {
             "h-auto p-0 text-glitch-accent",
           )}
         >
-          Sign in
+          {t("auth.register.signIn")}
         </Link>
       </p>
     </div>

@@ -9,6 +9,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/application/apperrors"
+	"github.com/devcldkai229/glitch/services/community/internal/domain/community"
 	"github.com/devcldkai229/glitch/services/community/internal/domain/role"
 	"github.com/devcldkai229/glitch/services/community/internal/ports"
 	"github.com/google/uuid"
@@ -32,6 +33,12 @@ type Input struct {
 	IconObjectKey   *string
 	BannerObjectKey *string
 	Rules           *[]string
+	// AI replaces settings.ai (consent for AI features, GL-ADR-029).
+	AI *ports.AISettings
+	// TopicKeys replaces settings.topic_keys (catalog keys, at most 3).
+	TopicKeys *[]string
+	// PrimaryLanguage sets the main language ("" clears).
+	PrimaryLanguage *string
 }
 
 // Handler patches community fields with MANAGE_COMMUNITY / owner authz.
@@ -78,6 +85,23 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.CommunityHeader, 
 		in.Rules = &normalized
 	}
 
+	if in.AI != nil {
+		if err := validateAI(in.AI); err != nil {
+			return ports.CommunityHeader{}, err
+		}
+	}
+
+	if in.PrimaryLanguage != nil && !community.ValidLanguage(*in.PrimaryLanguage) {
+		return ports.CommunityHeader{}, apperrors.ErrInvalidInput
+	}
+	if in.TopicKeys != nil {
+		topics, err := community.NormalizeTopicKeys(*in.TopicKeys)
+		if err != nil {
+			return ports.CommunityHeader{}, apperrors.ErrInvalidInput
+		}
+		in.TopicKeys = &topics
+	}
+
 	header, mem, roles, err := h.Repo.GetHeaderBatch(ctx, in.CommunityID.String(), true, userID)
 	if err != nil {
 		if errors.Is(err, postgres.ErrNotFound) {
@@ -102,9 +126,13 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.CommunityHeader, 
 		IconObjectKey:   in.IconObjectKey,
 		BannerObjectKey: in.BannerObjectKey,
 		Rules:           in.Rules,
+		AI:              in.AI,
+		TopicKeys:       in.TopicKeys,
+		PrimaryLanguage: in.PrimaryLanguage,
 		ActorUserID:     userID,
 		AuditID:         uuid.Must(uuid.NewV7()),
 		OutboxID:        uuid.Must(uuid.NewV7()),
+		AIOutboxID:      uuid.Must(uuid.NewV7()),
 		Now:             time.Now().UTC(),
 	})
 	if err != nil {
@@ -114,6 +142,26 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.CommunityHeader, 
 		return ports.CommunityHeader{}, err
 	}
 	return out, nil
+}
+
+// validateAI bounds the opt-out list to the channel cap and rejects nil or
+// duplicate ids. Channel ids are not checked for membership in the community:
+// unknown ids are inert (Search only consults them for its own channels).
+func validateAI(ai *ports.AISettings) error {
+	if len(ai.DisabledChannelIDs) > apperrors.MaxChannelsPerCommunity {
+		return apperrors.ErrInvalidInput
+	}
+	seen := make(map[uuid.UUID]struct{}, len(ai.DisabledChannelIDs))
+	for _, id := range ai.DisabledChannelIDs {
+		if id == uuid.Nil {
+			return apperrors.ErrInvalidInput
+		}
+		if _, dup := seen[id]; dup {
+			return apperrors.ErrInvalidInput
+		}
+		seen[id] = struct{}{}
+	}
+	return nil
 }
 
 func normalizeRules(raw []string) ([]string, error) {

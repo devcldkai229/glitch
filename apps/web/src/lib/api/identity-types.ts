@@ -28,10 +28,10 @@ export type PatchMeBody = {
   bio?: string;
   locale?: string;
   timezone?: string;
+  profile_visibility?: string;
   avatar_kind?: string;
   avatar_style?: string;
   avatar_seed?: string;
-  /** Not accepted by Identity PATCH yet — do not send. */
 };
 
 export type PreferencesDto = {

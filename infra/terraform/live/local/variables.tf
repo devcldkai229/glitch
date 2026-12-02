@@ -29,6 +29,9 @@ variable "consumer_queues" {
     search       = "glitch-local-search"
     moderation   = "glitch-local-moderation"
     notification = "glitch-local-notification"
+    # Home & Discover read models (GL-ADR-033). The bootstrap script also sets
+    # its event_type filter; without one the consumer ignores other events.
+    community_discovery = "glitch-local-community-discovery"
   }
 }
 

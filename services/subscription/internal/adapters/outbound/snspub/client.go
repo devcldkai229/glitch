@@ -13,11 +13,13 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/aws-sdk-go-v2/service/sns/types"
+	"github.com/devcldkai229/glitch/libs/go/platform/events"
 	"github.com/devcldkai229/glitch/services/subscription/internal/relay"
 )
 
@@ -29,6 +31,8 @@ var ErrInvalidConfig = errors.New("snspub: invalid config")
 var durableEvents = map[string]bool{
 	"entitlement.changed":  true,
 	"subscription.changed": true,
+	// Account erasure saga answer to Identity.
+	"subscription.user_erasure_completed": true,
 }
 
 // Durable reports whether an event type is published to SNS.
@@ -88,6 +92,11 @@ func (p *Publisher) PublishSNS(ctx context.Context, env relay.Envelope) error {
 	}
 	attrs := map[string]types.MessageAttributeValue{
 		"event_type": {DataType: aws.String("String"), StringValue: aws.String(env.EventType)},
+	}
+	// CloudEvents binary mode + trace context (GL-ADR-051); the body is unchanged.
+	when, _ := time.Parse(time.RFC3339Nano, env.OccurredAt)
+	for k, v := range events.Attributes(ctx, events.Meta{ID: env.EventID, Source: "/glitch/subscription", Type: events.Type(env.EventType), Time: when}) {
+		attrs[k] = types.MessageAttributeValue{DataType: aws.String("String"), StringValue: aws.String(v)}
 	}
 	if env.CommunityID != "" {
 		attrs["community_id"] = types.MessageAttributeValue{DataType: aws.String("String"), StringValue: aws.String(env.CommunityID)}

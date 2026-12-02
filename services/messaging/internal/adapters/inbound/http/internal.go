@@ -7,8 +7,10 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/batchget"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/channelactivity"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/contentdeletion"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/messagerange"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/retention"
+	"github.com/devcldkai229/glitch/services/messaging/internal/domain/message"
 	"github.com/google/uuid"
 )
 
@@ -89,6 +91,64 @@ func handleBatchGet(h *batchget.Handler) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items})
 	}
+}
+
+// POST /internal/v1/messages/range {channel_id, after_seq, before_seq?, limit?<=500}
+// Raw projection rows for Search: deleted rows carry no body; moderation_state
+// is returned so the caller can skip non-VISIBLE content.
+func handleRange(h *messagerange.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		var body struct {
+			ChannelID string `json:"channel_id"`
+			AfterSeq  int64  `json:"after_seq"`
+			BeforeSeq *int64 `json:"before_seq"`
+			Limit     int    `json:"limit"`
+		}
+		if !decodeJSON(w, r, &body) {
+			return
+		}
+		cid, err := uuid.Parse(body.ChannelID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "channel_id must be a UUID")
+			return
+		}
+		page, err := h.Handle(r.Context(), messagerange.Input{ChannelID: cid, AfterSeq: body.AfterSeq, BeforeSeq: body.BeforeSeq, Limit: body.Limit})
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		items := make([]map[string]any, 0, len(page.Items))
+		for _, m := range page.Items {
+			items = append(items, rangeJSON(m))
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_after_seq": page.NextAfterSeq})
+	}
+}
+
+func rangeJSON(m message.Message) map[string]any {
+	deleted := m.Status != message.StatusActive
+	var body *string
+	if !deleted {
+		body = m.BodyText
+	}
+	out := map[string]any{
+		"id": m.ID.String(), "community_id": m.CommunityID.String(), "channel_id": m.ChannelID.String(),
+		"seq": m.ChannelSeq, "kind": string(m.Kind), "body": body, "deleted": deleted,
+		"content_revision": m.ContentRevision, "moderation_state": string(m.ModerationState),
+		"has_attachment": m.AttachmentsCount > 0, "created_at": m.CreatedAt.UTC().Format(time.RFC3339Nano),
+		"author_id": nil, "thread_root_id": nil,
+	}
+	if m.AuthorUserID != nil {
+		out["author_id"] = m.AuthorUserID.String()
+	}
+	if m.ThreadRootMessageID != nil {
+		out["thread_root_id"] = m.ThreadRootMessageID.String()
+	}
+	return out
 }
 
 // POST /internal/v1/users/{uid}/content-deletion {cursor?, limit?} (#28)

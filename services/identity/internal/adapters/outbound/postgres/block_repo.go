@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres/models"
+	"github.com/devcldkai229/glitch/services/identity/internal/domain/friendship"
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/userprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 	"github.com/google/uuid"
@@ -66,6 +67,9 @@ func (r *BlockRepo) Upsert(ctx context.Context, b userprofile.Block, event *port
 				return fmt.Errorf("postgres: reload reactivated block: %w", err)
 			}
 			out = BlockFromModel(existing)
+			if err := dropFriendship(tx, b.BlockerUserID, b.BlockedUserID); err != nil {
+				return err
+			}
 			if event == nil {
 				return nil
 			}
@@ -91,6 +95,9 @@ func (r *BlockRepo) Upsert(ctx context.Context, b userprofile.Block, event *port
 			return fmt.Errorf("postgres: insert block: %w", err)
 		}
 		out = BlockFromModel(m)
+		if err := dropFriendship(tx, b.BlockerUserID, b.BlockedUserID); err != nil {
+			return err
+		}
 		if event == nil {
 			return nil
 		}
@@ -171,6 +178,22 @@ func (r *BlockRepo) Exists(ctx context.Context, blockerID, blockedID uuid.UUID) 
 	return one == 1, nil
 }
 
+// dropFriendship ends any friendship, pending request or follow between the pair
+// when one side blocks the other (GL-ADR-031), in the block's transaction.
+func dropFriendship(tx *gorm.DB, a, b uuid.UUID) error {
+	low, high := friendship.Pair(a, b)
+	if err := tx.Exec(`DELETE FROM identity.friendships WHERE user_low_id = ? AND user_high_id = ?`, low, high).Error; err != nil {
+		return fmt.Errorf("postgres: drop friendship on block: %w", err)
+	}
+	// Follows in both directions end too (GL-ADR-039); the counter trigger
+	// moves the stats in this same transaction.
+	if err := tx.Exec(`DELETE FROM identity.user_follows
+		WHERE (follower_id = ? AND followee_id = ?) OR (follower_id = ? AND followee_id = ?)`, a, b, b, a).Error; err != nil {
+		return fmt.Errorf("postgres: drop follows on block: %w", err)
+	}
+	return nil
+}
+
 func insertBlockOutbox(tx *gorm.DB, eventType string, event *ports.BlockEventPayload, version int64) error {
 	payload, err := json.Marshal(event)
 	if err != nil {
@@ -199,6 +222,7 @@ func insertBlockOutbox(tx *gorm.DB, eventType string, event *ports.BlockEventPay
 		OccurredAt:       now,
 		CreatedAt:        now,
 		Payload:          payload,
+		Traceparent:      traceOf(tx.Statement.Context),
 		NextAttemptAt:    &now,
 	}
 	if err := tx.Create(&ev).Error; err != nil {

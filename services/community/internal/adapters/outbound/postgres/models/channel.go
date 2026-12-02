@@ -33,6 +33,7 @@ type Channel struct {
 	Topic             *string    `gorm:"column:topic"`
 	Position          float64    `gorm:"column:position;type:numeric(18,6)"`
 	SlowmodeSeconds   *int       `gorm:"column:slowmode_seconds"`
+	UserLimit         *int       `gorm:"column:user_limit"`
 	NSFW              bool       `gorm:"column:nsfw"`
 	RetentionDays     *int       `gorm:"column:retention_days"`
 	MessageCount      int64      `gorm:"column:message_count"`

@@ -1,0 +1,27 @@
+# Local Alertmanager (risk R-06). Prometheus sends every firing rule from
+# rules/slo.yml here; alerts are grouped per service and routed by severity.
+# Locally no message leaves the machine: the receivers have no integrations,
+# so alerts are seen in the Alertmanager UI (http://localhost:9097) and in
+# Grafana. To page someone, add a receiver integration (webhook, email,
+# Slack) to "page" / "ticket"; secrets go in an untracked file, never here.
+route:
+  receiver: ticket
+  group_by: [alertname, service]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: [severity="page"]
+      receiver: page
+      group_wait: 10s
+      repeat_interval: 1h
+
+# A paging alert silences the ticket-level alerts of the same service.
+inhibit_rules:
+  - source_matchers: [severity="page"]
+    target_matchers: [severity="ticket"]
+    equal: [service]
+
+receivers:
+  - name: page
+  - name: ticket

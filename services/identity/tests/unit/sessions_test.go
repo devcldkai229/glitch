@@ -245,3 +245,74 @@ func TestListSessions_HTTP(t *testing.T) {
 func containsFold(s, sub string) bool {
 	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
 }
+
+// Write lifecycle (covered against Postgres in tests/integration/sessions_write_test.go).
+func (m *memSessions) RegisterSession(_ context.Context, userID uuid.UUID, hash []byte, label *string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, a := range m.rows {
+		if string(a.SessionHash) == string(hash) {
+			return nil
+		}
+	}
+	m.rows = append(m.rows, session.Audit{ID: uuid.Must(uuid.NewV7()), UserID: userID, SessionHash: hash, DeviceLabel: label, StartedAt: now})
+	return nil
+}
+
+func (m *memSessions) TouchSession(_ context.Context, userID uuid.UUID, hash []byte, _ time.Time, _ time.Duration) (bool, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, a := range m.rows {
+		if a.UserID == userID && string(a.SessionHash) == string(hash) {
+			return a.RevokedAt != nil, true, nil
+		}
+	}
+	return false, false, nil
+}
+
+func (m *memSessions) RevokeSession(_ context.Context, userID, id uuid.UUID, reason string, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, a := range m.rows {
+		if a.UserID == userID && a.ID == id && a.RevokedAt == nil {
+			m.rows[i].RevokedAt, m.rows[i].RevocationReason = &now, &reason
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (m *memSessions) RevokeSessionByHash(_ context.Context, userID uuid.UUID, hash []byte, reason string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, a := range m.rows {
+		if a.UserID == userID && string(a.SessionHash) == string(hash) && a.RevokedAt == nil {
+			m.rows[i].RevokedAt, m.rows[i].RevocationReason = &now, &reason
+		}
+	}
+	return nil
+}
+
+func (m *memSessions) RevokeOtherSessions(_ context.Context, userID uuid.UUID, keep []byte, now time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var n int64
+	for i, a := range m.rows {
+		if a.UserID == userID && a.RevokedAt == nil && string(a.SessionHash) != string(keep) {
+			m.rows[i].RevokedAt = &now
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (m *memSessions) CurrentSessionID(_ context.Context, userID uuid.UUID, hash []byte) (uuid.UUID, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, a := range m.rows {
+		if a.UserID == userID && string(a.SessionHash) == string(hash) {
+			return a.ID, nil
+		}
+	}
+	return uuid.Nil, nil
+}

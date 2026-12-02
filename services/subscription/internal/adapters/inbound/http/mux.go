@@ -6,6 +6,7 @@ import (
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/billing"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/entitlements"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/manage"
+	"github.com/devcldkai229/glitch/services/subscription/internal/application/payments"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/paymentsim"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/quota"
 	"github.com/devcldkai229/glitch/services/subscription/internal/auth"
@@ -17,6 +18,7 @@ type Deps struct {
 	Billing      *billing.Handler
 	Manage       *manage.Handler
 	Payments     *paymentsim.Handler
+	Pay          *payments.Handler
 	Entitlements *entitlements.Resolver
 	Quota        *quota.Handler
 
@@ -44,6 +46,15 @@ func NewMux(d Deps) http.Handler {
 	mux.Handle("GET /v1/invoices", authMW(http.HandlerFunc(handleInvoices(d.Billing))))
 	mux.Handle("GET /v1/invoices/{id}", authMW(http.HandlerFunc(handleInvoice(d.Billing))))
 	mux.Handle("GET /v1/usage", authMW(http.HandlerFunc(handleUsage(d.Billing))))
+	// Payments (GL-ADR-028).
+	mux.Handle("GET /v1/payment-methods", authMW(http.HandlerFunc(handleListCards(d.Pay))))
+	mux.Handle("POST /v1/payment-methods", authMW(http.HandlerFunc(handleAddCard(d.Pay))))
+	mux.Handle("DELETE /v1/payment-methods/{id}", authMW(http.HandlerFunc(handleRemoveCard(d.Pay))))
+	mux.Handle("POST /v1/payment-methods/{id}/default", authMW(http.HandlerFunc(handleDefaultCard(d.Pay))))
+	mux.Handle("POST /v1/invoices/{id}/checkout", authMW(http.HandlerFunc(handleCheckout(d.Pay))))
+	mux.Handle("GET /v1/payments/{id}", authMW(http.HandlerFunc(handleGetPayment(d.Pay))))
+	// Public: PayOS server-to-server; verified by the checksum signature only.
+	mux.HandleFunc("POST /v1/webhooks/payos", handlePayOSWebhook(d.Pay))
 	if d.Payments != nil && d.Payments.Enabled {
 		// #12 exists only when SUBSCRIPTION_SIMULATOR=enabled; otherwise the route is absent (404).
 		mux.Handle("POST /v1/dev/payment-simulator/invoices/{id}", authMW(http.HandlerFunc(handlePaymentSim(d.Payments))))

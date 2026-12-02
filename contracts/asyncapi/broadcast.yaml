@@ -1,0 +1,92 @@
+asyncapi: 3.0.0
+info:
+  title: GLITCH Broadcast Control events
+  version: 1.0.0
+  description: |
+    Domain events of GLITCH Live, written to broadcast.outbox_events in the
+    same transaction as the state change and published by cmd/outbox-relay
+    to the domain-events SNS topic (LocalStack locally), fanned out to SQS.
+
+    Envelope (GL-ADR-051): CloudEvents 1.0 in binary mode — the context
+    attributes travel as SNS/SQS message attributes `ce_specversion`,
+    `ce_id` (= event_id, consumers dedupe on it), `ce_source`
+    (`/glitch/broadcast`), `ce_type` (`com.glitch.<event_type>`), `ce_time`,
+    plus `traceparent` (W3C, the trace of the request that wrote the event)
+    and the routing attribute `event_type`. The body is the domain envelope
+    below. Delivery is at least once; order is not guaranteed across
+    broadcasts.
+defaultContentType: application/json
+servers:
+  local:
+    host: localhost:4566
+    protocol: sns
+    description: LocalStack SNS topic glitch-local-domain-events
+channels:
+  domainEvents:
+    address: glitch-local-domain-events
+    messages:
+      broadcastStarted: { $ref: "#/components/messages/broadcastStarted" }
+      broadcastEnded: { $ref: "#/components/messages/broadcastEnded" }
+operations:
+  publishBroadcastEvents:
+    action: send
+    channel: { $ref: "#/channels/domainEvents" }
+    messages:
+      - $ref: "#/channels/domainEvents/messages/broadcastStarted"
+      - $ref: "#/channels/domainEvents/messages/broadcastEnded"
+components:
+  messages:
+    broadcastStarted:
+      name: broadcast.started
+      x-event-type: broadcast.started
+      summary: A broadcast went LIVE (its first playlist plays). Consumers - Community Discovery (live shelf), Notification (friends going live).
+      headers: { $ref: "#/components/schemas/CloudEventAttributes" }
+      payload: { $ref: "#/components/schemas/BroadcastEnvelope" }
+    broadcastEnded:
+      name: broadcast.ended
+      x-event-type: broadcast.ended
+      summary: A broadcast ended (host, failure or reconcile). Consumers drop it from live surfaces.
+      headers: { $ref: "#/components/schemas/CloudEventAttributes" }
+      payload: { $ref: "#/components/schemas/BroadcastEnvelope" }
+  schemas:
+    CloudEventAttributes:
+      type: object
+      required: [ce_specversion, ce_id, ce_source, ce_type, ce_time, event_type]
+      properties:
+        ce_specversion: { type: string, const: "1.0" }
+        ce_id: { type: string, format: uuid }
+        ce_source: { type: string, const: /glitch/broadcast }
+        ce_type: { type: string, examples: [com.glitch.broadcast.started] }
+        ce_time: { type: string, format: date-time }
+        traceparent: { type: string, description: W3C trace context of the producing request (absent when not traced) }
+        tracestate: { type: string }
+        event_type: { type: string, description: routing attribute used by SQS subscription filters }
+        community_id: { type: string, format: uuid, description: present for community / channel lives }
+    BroadcastEnvelope:
+      type: object
+      required: [event_id, event_type, schema_version, aggregate_type, aggregate_id, occurred_at, payload]
+      properties:
+        event_id: { type: string, format: uuid }
+        event_type: { type: string, enum: [broadcast.started, broadcast.ended] }
+        schema_version: { type: integer, const: 1 }
+        aggregate_type: { type: string, const: broadcasts }
+        aggregate_id: { type: string, format: uuid }
+        aggregate_version: { type: integer }
+        community_id: { type: string, format: uuid }
+        channel_id: { type: string, format: uuid }
+        occurred_at: { type: string, format: date-time }
+        payload:
+          type: object
+          properties:
+            broadcast_id: { type: string, format: uuid }
+            host_user_id: { type: string, format: uuid }
+            title: { type: string }
+            origin_type: { type: string, enum: [PERSONAL, COMMUNITY, CHANNEL] }
+            audience: { type: string }
+            discoverable: { type: boolean }
+            state: { type: string }
+            generation: { type: integer }
+            live_at: { type: [string, "null"], format: date-time }
+            ended_at: { type: [string, "null"], format: date-time }
+            end_reason: { type: [string, "null"] }
+            version: { type: integer }

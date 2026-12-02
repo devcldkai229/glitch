@@ -16,6 +16,7 @@ export type CreateCommunityBodyDto = {
   description?: string | null;
   visibility: string;
   join_policy: string;
+  topic_keys?: string[];
 };
 
 export type CreateCommunityResponseDto = {
@@ -46,6 +47,12 @@ export type CommunityHeaderDto = {
   policy_version: number;
   rules?: string[];
   rules_version?: number;
+  /** settings.ai: AI consent (default off) and channels opted out (GL-ADR-029). */
+  ai?: CommunityAiSettingsDto;
+  /** settings.topic_keys, primary first. */
+  topic_keys?: string[];
+  /** Main language (ISO 639-1 or "mul"), null when not set. */
+  primary_language?: string | null;
   version: number;
   icon_object_key?: string | null;
   banner_object_key?: string | null;
@@ -68,6 +75,16 @@ export type PatchCommunityBodyDto = {
   icon_object_key?: string | null;
   banner_object_key?: string | null;
   rules?: string[];
+  ai?: CommunityAiSettingsDto;
+  /** Replaces settings.topic_keys (catalog keys, at most 3). */
+  topic_keys?: string[];
+  /** Main language; "" clears it. */
+  primary_language?: string;
+};
+
+export type CommunityAiSettingsDto = {
+  enabled: boolean;
+  disabled_channel_ids: string[];
 };
 
 /** #6 sidebar */
@@ -89,6 +106,10 @@ export type DiscoverCommunityItemDto = {
   member_count: number;
   created_at: string;
   icon_object_key?: string | null;
+  banner_object_key?: string | null;
+  description?: string | null;
+  /** settings.topic_keys, primary first. */
+  topic_keys?: string[];
 };
 
 /** #8 preview channel under category */
@@ -125,6 +146,8 @@ export type CommunityPreviewDto = {
   rules_version?: number;
   icon_object_key?: string | null;
   banner_object_key?: string | null;
+  /** settings.topic_keys, primary first. */
+  topic_keys?: string[];
   categories: PreviewCategoryDto[];
 };
 
@@ -263,6 +286,8 @@ export type ChannelTreeChannelDto = {
   permission_version: number;
   category_id: string | null;
   topic?: string | null;
+  /** VOICE seat cap (GL-ADR-032); absent = default 25. */
+  user_limit?: number | null;
 };
 
 export type ChannelTreeDto = {
@@ -312,6 +337,8 @@ export type CreateChannelBodyDto = {
   topic?: string | null;
   nsfw?: boolean;
   slowmode_seconds?: number | null;
+  /** VOICE only (1..25); omitted = default 25. */
+  user_limit?: number | null;
 };
 
 export type ChannelDetailDto = {
@@ -330,6 +357,7 @@ export type ChannelDetailDto = {
   topic?: string | null;
   slowmode_seconds?: number | null;
   retention_days?: number | null;
+  user_limit?: number | null;
   permissions?: string;
 };
 
@@ -341,6 +369,8 @@ export type PatchChannelBodyDto = {
   visibility?: string | null;
   slowmode_seconds?: number | null;
   retention_days?: number | null;
+  /** VOICE only; null clears back to the default (25). */
+  user_limit?: number | null;
 };
 
 export type MoveChannelBodyDto = {

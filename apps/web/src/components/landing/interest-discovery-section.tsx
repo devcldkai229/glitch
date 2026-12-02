@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { interests, type InterestId } from "@/data/landing/interests";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 function InterestPattern({
   pattern,
@@ -64,6 +65,7 @@ function InterestPattern({
 }
 
 export function InterestDiscoverySection() {
+  const t = useT();
   const [selected, setSelected] = useState<InterestId[]>([]);
 
   const toggle = (id: InterestId) => {
@@ -85,18 +87,16 @@ export function InterestDiscoverySection() {
               id="discover-heading"
               className="font-display text-3xl font-semibold tracking-tight text-glitch-text sm:text-4xl md:text-5xl"
             >
-              Follow what moves you.
+              {t("landing.interests.title")}
             </h2>
             <p className="mt-5 max-w-md text-base leading-relaxed text-glitch-muted sm:text-lg">
-              Your interests are the starting point. Explore the topics you love
-              and discover spaces shaped around them.
+              {t("landing.interests.body")}
             </p>
           </div>
           <p className="text-sm text-glitch-muted lg:text-right">
-            A preview of how GLITCH helps you explore.
-            {selected.length > 0
+            {t("landing.interests.note")} {selected.length > 0
               ? ` Selected: ${selected
-                  .map((id) => interests.find((i) => i.id === id)?.label)
+                  .map((id) => (interests.some((i) => i.id === id) ? t(`landingDemo.interests.${id}.label`) : undefined))
                   .join(", ")}.`
               : " Select topics below — local only."}
           </p>
@@ -105,7 +105,7 @@ export function InterestDiscoverySection() {
         <div
           className="mt-12 grid gap-4 sm:grid-cols-3"
           role="group"
-          aria-label="Interest topics"
+          aria-label={t("landing.interests.label")}
         >
           {interests.map((interest) => {
             const isOn = selected.includes(interest.id);
@@ -128,10 +128,10 @@ export function InterestDiscoverySection() {
                 />
                 <div className="relative z-10 flex h-full flex-col justify-end">
                   <h3 className="font-display text-xl font-semibold text-glitch-text">
-                    {interest.label}
+                    {t(`landingDemo.interests.${interest.id}.label`)}
                   </h3>
                   <p className="mt-2 text-sm text-glitch-muted">
-                    {interest.description}
+                    {t(`landingDemo.interests.${interest.id}.description`)}
                   </p>
                 </div>
               </button>

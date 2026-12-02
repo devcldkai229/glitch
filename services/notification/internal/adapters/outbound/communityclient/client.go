@@ -15,8 +15,11 @@ import (
 	"net/url"
 	"strconv"
 
+	communityv1 "github.com/devcldkai229/glitch/services/notification/internal/gen/community/v1"
 	"github.com/devcldkai229/glitch/services/notification/internal/ports"
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // MaxUsersPerCall is Community #64's batch limit.
@@ -27,6 +30,8 @@ type Client struct {
 	BaseURL     string
 	InternalKey string
 	HTTP        *http.Client
+	// GRPC, when set, runs #64 over gRPC (GL-ADR-027); #63 stays REST.
+	GRPC communityv1.AuthzServiceClient
 }
 
 var _ ports.CommunityAuthz = (*Client)(nil)
@@ -76,6 +81,9 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 
 // CheckUsers implements ports.CommunityAuthz, chunked by MaxUsersPerCall.
 func (c *Client) CheckUsers(ctx context.Context, channelID uuid.UUID, userIDs []uuid.UUID, need []string) (map[uuid.UUID]bool, error) {
+	if c.GRPC != nil {
+		return c.checkUsersGRPC(ctx, channelID, userIDs, need)
+	}
 	allowed := make(map[uuid.UUID]bool, len(userIDs))
 	for start := 0; start < len(userIDs); start += MaxUsersPerCall {
 		end := min(start+MaxUsersPerCall, len(userIDs))
@@ -163,4 +171,30 @@ func (m *Memory) RoleMembers(_ context.Context, _, roleID uuid.UUID, _ int) ([]u
 		return nil, false, ports.ErrUnavailable
 	}
 	return m.Roles[roleID], m.Truncated[roleID], nil
+}
+
+// checkUsersGRPC is #64 over gRPC. NotFound (channel gone) is "nobody
+// allowed"; any other error is ErrUnavailable (fail closed).
+func (c *Client) checkUsersGRPC(ctx context.Context, channelID uuid.UUID, userIDs []uuid.UUID, need []string) (map[uuid.UUID]bool, error) {
+	allowed := make(map[uuid.UUID]bool, len(userIDs))
+	for start := 0; start < len(userIDs); start += MaxUsersPerCall {
+		end := min(start+MaxUsersPerCall, len(userIDs))
+		req := &communityv1.CheckUsersRequest{ChannelId: channelID.String(), Need: need}
+		for _, id := range userIDs[start:end] {
+			req.UserIds = append(req.UserIds, id.String())
+		}
+		r, err := c.GRPC.CheckUsers(ctx, req)
+		if status.Code(err) == codes.NotFound {
+			return map[uuid.UUID]bool{}, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: grpc: %v", ports.ErrUnavailable, status.Code(err))
+		}
+		for _, it := range r.GetItems() {
+			if id, perr := uuid.Parse(it.GetUserId()); perr == nil && it.GetAllowed() {
+				allowed[id] = true
+			}
+		}
+	}
+	return allowed, nil
 }

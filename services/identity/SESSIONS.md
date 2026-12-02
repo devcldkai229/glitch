@@ -4,59 +4,50 @@
 session revocation hints**. It is **not** a Cognito token store and must never
 hold raw access/refresh tokens or plaintext session secrets.
 
-## Architecture found (today)
+## How it works (IMPLEMENTED)
 
-- API auth is **stateless Cognito JWT**: Traefik ForwardAuth → gateway-auth JWKS
-  verify → Identity `RequireAccessToken` re-verify.
-- NextAuth (BFF) stores Cognito tokens in encrypted JWT cookies; logout clears
-  cookies and best-effort revokes Cognito refresh.
-- **No write path** currently inserts/updates/revokes `user_sessions_audit` on
-  login, refresh, or logout.
+- API auth stays **stateless Cognito JWT** (Traefik ForwardAuth → gateway-auth
+  JWKS → Identity `RequireAccessToken`). Session rows never replace that check.
+- At sign-in the BFF (`apps/web/src/lib/auth.ts`) mints an opaque random `sid`,
+  keeps it inside the encrypted NextAuth JWT cookie and calls
+  `POST /me/sessions` with header `X-Glitch-Session-Hash: SHA-256(sid)` plus a
+  minimised device label. Identity stores only the 32-byte hash.
+- Every 60s (`SESSION_CHECK_MS`) the BFF calls `POST /me/sessions/touch`.
+  Identity writes `last_active_at` at most every 5 min (`TouchEvery`) and
+  answers `{revoked}`: true when the row is revoked or the account can no
+  longer sign in. The BFF then ends the NextAuth session (`SessionRevoked`)
+  and the client `SessionGuard` signs the user out.
+- Errors on touch fail **open** on purpose: Identity still verifies the access
+  token on every call, so the check only shortens a revoked session's life
+  (at most one access-token lifetime). Cognito global sign-out
+  (`AdminUserGlobalSignOut`) is not wired: it needs real IAM (PLANNED).
 
 ## Local API
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/me/sessions` | Authenticated. Lists **only** audit rows for the caller. Keyset `(started_at, id)` DESC. `limit` default 20, max 50. |
+| `GET` | `/me/sessions` | Caller's rows only. Keyset `(started_at, id)` DESC, `limit` default 20, max 50. `current_session` = row whose hash matches `X-Glitch-Session-Hash` |
+| `POST` | `/me/sessions` | Register this sign-in; idempotent on the hash |
+| `POST` | `/me/sessions/touch` | Activity + `{revoked}` |
+| `DELETE` | `/me/sessions/{id}` | Revoke one of the caller's devices (404 for another user's id) |
+| `POST` | `/me/sessions/revoke-others` | Sign out every other device; returns the count |
+| `DELETE` | `/me/sessions/current` | Logout of this session |
 
 Safe response fields: `id`, `device_label`, `started_at`, `last_active_at`,
 `revoked_at`, `revocation_reason`, `session_status`, `current_session`.
 
 Never returned: `session_hash`, `ip_prefix`, `user_agent_hash`, tokens.
 
-### Status semantics (truthful)
+### Status semantics
 
-- `session_status=active` when `revoked_at IS NULL`.
-- `session_status=revoked` when `revoked_at` is set.
-- No `expired` status: the table has no session expiry column; do not invent one
-  from Cognito JWT `exp`.
-- `current_session` is always `false` until a trusted app session identifier is
-  established end-to-end (see below). Prefer false over incorrectly marking a
-  JWT as “current”.
+- `session_status=active` when `revoked_at IS NULL`, `revoked` otherwise.
+- No `expired` status: the table has no expiry column; do not derive one from
+  the Cognito JWT `exp`.
+- The header is trusted only because the BFF sets it server-side from its own
+  cookie; it identifies *which* of the verified user's rows is current and
+  never grants access by itself.
 
-Until login/logout writes exist, this endpoint truthfully returns **`items: []`**.
-
-## Target hash / identifier strategy (not wired)
-
-When a write lifecycle lands:
-
-1. Mint an opaque **application session id** at login/session establish
-   (independent of Cognito access token bytes).
-2. Persist `session_hash = SHA-256(session_id)` (32 bytes; matches
-   `chk_user_sessions_audit_hash_len`).
-3. Never store the raw Cognito access/refresh token as `session_hash`.
-4. For `current_session`, the trusted edge (BFF or gateway) must present a
-   server-derived hash of the active app session (e.g. future
-   `X-Glitch-Session-Hash`) that Identity can compare without echoing secrets.
-
-## Missing Auth Gateway / BFF integration
-
-Required before history is non-empty:
-
-1. **INSERT** on successful login / session establish (device_label minimized).
-2. **UPDATE** `last_active_at` on meaningful activity (bounded rate).
-3. **SET** `revoked_at` (+ reason) on logout / admin revoke / account ban.
-4. Retention/purge job once product/legal retention is defined (currently open).
+Open: retention/purge of old rows (product/legal policy not decided).
 
 Do not claim Cognito Hosted UI device lists or JWT cookie presence as
 application session audit rows.

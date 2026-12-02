@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -15,19 +14,22 @@ import { Input } from "@/components/ui/input";
 import type { CommunityWorld } from "@/data/community/types";
 import { visibleChannels } from "@/lib/community/channel-tree";
 import { canViewChannel } from "@/lib/community/permissions";
+import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
 
 export function ChannelSwitcher({ community }: { community: CommunityWorld }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const router = useRouter();
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
+  const can = useMessagingCan();
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
   const bundle = ensureBundle(community.id);
 
   const channels = useMemo(() => {
     const list = visibleChannels(bundle, (ch) =>
-      canViewChannel(persona, ch),
+      canViewChannel(can, ch),
     ).filter(
       (c) => c.state === "ACTIVE" || c.state === "ARCHIVED",
     );
@@ -39,29 +41,28 @@ export function ChannelSwitcher({ community }: { community: CommunityWorld }) {
         c.slug.toLowerCase().includes(query) ||
         c.topic.toLowerCase().includes(query),
     );
-  }, [bundle, persona, q]);
+  }, [bundle, can, q]);
 
   return (
     <>
-      <Button
+      <button
         type="button"
-        variant="outline"
-        size="icon-sm"
-        className="size-8 border-glitch-border"
-        aria-label="Quick channel switcher"
+        className="flex h-8 w-full items-center gap-2 rounded-lg bg-glitch-bg/60 px-2.5 text-left text-[13px] text-glitch-muted ring-1 ring-glitch-border/60 transition-colors outline-none hover:text-glitch-text hover:ring-glitch-border focus-visible:ring-2 focus-visible:ring-glitch-accent"
+        aria-label={t("workspace.switcher")}
         onClick={() => setOpen(true)}
       >
-        <Search className="size-3.5" />
-      </Button>
+        <Search className="size-3.5 shrink-0" aria-hidden />
+        <span className="truncate">{t("workspace.findChannel")}</span>
+      </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Jump to channel</DialogTitle>
+            <DialogTitle>{t("workspace.jumpToChannel")}</DialogTitle>
           </DialogHeader>
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search channels…"
+            placeholder={t("workspace.searchChannels")}
             autoFocus
             className="mb-2"
           />
@@ -89,7 +90,7 @@ export function ChannelSwitcher({ community }: { community: CommunityWorld }) {
             ))}
             {channels.length === 0 ? (
               <li className="px-2 py-4 text-center text-sm text-glitch-muted">
-                No channels match.
+                {t("workspace.noChannelsMatch")}
               </li>
             ) : null}
           </ul>

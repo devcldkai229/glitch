@@ -2,18 +2,16 @@ import type { Metadata } from "next";
 
 import { AuthShell } from "@/components/auth/auth-shell";
 import { LoginForm } from "@/components/auth/login-form";
+import { getT } from "@/i18n/server";
 
-export const metadata: Metadata = {
-  title: "Sign In",
-  description: "Sign in to GLITCH — pick up where you left off.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t("meta.login.title"), description: t("meta.login.description") };
+}
 
 export default function LoginPage() {
   return (
-    <AuthShell
-      brandTitle="Welcome back."
-      brandSupport="Pick up where you left off — your communities are waiting."
-    >
+    <AuthShell>
       <LoginForm />
     </AuthShell>
   );

@@ -8,17 +8,32 @@
     "affected": "nx affected",
     "affected:ci": "nx affected --targets=\"lint,vet,typecheck,test-unit,test-integration,build\" --parallel=5",
     "ci:all": "nx run-many --targets=\"lint,vet,typecheck,test-unit,test-integration,build\" --all --parallel=5",
+    "dev:up": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/dev-up.ps1",
+    "dev:down": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/dev-down.ps1",
     "services:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/stop-all.ps1",
     "services:migrate": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/migrate-all.ps1",
     "services:run": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/run-all.ps1",
     "services:run:visible": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/run-all.ps1 -Visible",
     "services:logs": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/tail-logs.ps1",
-    "services:restart": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/restart-all.ps1"
+    "services:restart": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/restart-all.ps1",
+    "services:env": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/dev-env-init.ps1",
+    "services:db-ensure": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/db-ensure.ps1",
+    "infra:redis-heal": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/redis-cache-heal.ps1",
+    "s3:backup": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/s3-backup.ps1",
+    "s3:restore": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/s3-restore.ps1",
+    "stickers:restore": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/stickers-restore.ps1",
+    "cosmetics:designer": "node tools/cosmetics-designer.mjs",
+    "search:es-init": "cd services/search && uv run --frozen search-cli es-init",
+    "search:backfill": "cd services/search && uv run --frozen search-cli backfill --community"
   },
   "devDependencies": {
     "nx": "21.2.3"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["nx", "sharp", "unrs-resolver"]
+    "onlyBuiltDependencies": [
+      "nx",
+      "sharp",
+      "unrs-resolver"
+    ]
   }
 }

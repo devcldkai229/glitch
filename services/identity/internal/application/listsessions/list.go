@@ -39,6 +39,8 @@ type Input struct {
 	Subject string
 	Limit   int
 	Cursor  string
+	// CurrentID is the caller's own session row (uuid.Nil when unknown).
+	CurrentID uuid.UUID
 }
 
 // Item is one safe session row for the API response.
@@ -114,7 +116,9 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 
 	items := make([]Item, 0, len(rows))
 	for _, a := range rows {
-		items = append(items, toItem(a))
+		it := toItem(a)
+		it.CurrentSession = in.CurrentID != uuid.Nil && a.ID == in.CurrentID
+		items = append(items, it)
 	}
 
 	var next string

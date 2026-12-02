@@ -6,6 +6,16 @@
 
 name: glitch
 
+x-redis-cache-node: &redis-cache-node
+  image: redis:8.0.3-alpine
+  restart: unless-stopped
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  volumes:
+    - ./redis-cache/cache.conf:/usr/local/etc/redis/cache.conf:ro
+  networks:
+    - glitch
+
 networks:
   glitch:
     name: glitch
@@ -13,7 +23,9 @@ networks:
 volumes:
   postgres_data:
   redis_data:
+  redis_live_data:
   localstack_data:
+  es_data:
 
 services:
   # --- Infra (default `docker compose up -d`) ---
@@ -50,8 +62,10 @@ services:
       - "yes"
       - --maxmemory
       - 256mb
+      # Tickets, limiters and pub/sub live here: never evict (the cache
+      # cluster below is the evictable tier).
       - --maxmemory-policy
-      - allkeys-lru
+      - noeviction
     ports:
       - "${REDIS_PORT:-6379}:6379"
     volumes:
@@ -63,6 +77,108 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # --- Cache tier: Redis 8 cluster, 3 masters + 3 replicas (Bloom built in) ---
+  # Evictable cache-aside tier only. Nodes announce their container names
+  # (cluster bus stays on the docker network); host-run services remap
+  # glitch-redis-cache-N:700N to 127.0.0.1:700N (CACHE_REDIS_HOST_REMAP=1).
+  redis-cache-1:
+    <<: *redis-cache-node
+    container_name: glitch-redis-cache-1
+    command: ["redis-server", "/usr/local/etc/redis/cache.conf", "--port", "7001", "--cluster-announce-port", "7001", "--cluster-announce-bus-port", "17001", "--cluster-announce-hostname", "glitch-redis-cache-1"]
+    ports:
+      - "127.0.0.1:7001:7001"
+      - "127.0.0.1:17001:17001"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7001", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-cache-2:
+    <<: *redis-cache-node
+    container_name: glitch-redis-cache-2
+    command: ["redis-server", "/usr/local/etc/redis/cache.conf", "--port", "7002", "--cluster-announce-port", "7002", "--cluster-announce-bus-port", "17002", "--cluster-announce-hostname", "glitch-redis-cache-2"]
+    ports:
+      - "127.0.0.1:7002:7002"
+      - "127.0.0.1:17002:17002"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7002", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-cache-3:
+    <<: *redis-cache-node
+    container_name: glitch-redis-cache-3
+    command: ["redis-server", "/usr/local/etc/redis/cache.conf", "--port", "7003", "--cluster-announce-port", "7003", "--cluster-announce-bus-port", "17003", "--cluster-announce-hostname", "glitch-redis-cache-3"]
+    ports:
+      - "127.0.0.1:7003:7003"
+      - "127.0.0.1:17003:17003"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7003", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-cache-4:
+    <<: *redis-cache-node
+    container_name: glitch-redis-cache-4
+    command: ["redis-server", "/usr/local/etc/redis/cache.conf", "--port", "7004", "--cluster-announce-port", "7004", "--cluster-announce-bus-port", "17004", "--cluster-announce-hostname", "glitch-redis-cache-4"]
+    ports:
+      - "127.0.0.1:7004:7004"
+      - "127.0.0.1:17004:17004"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7004", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-cache-5:
+    <<: *redis-cache-node
+    container_name: glitch-redis-cache-5
+    command: ["redis-server", "/usr/local/etc/redis/cache.conf", "--port", "7005", "--cluster-announce-port", "7005", "--cluster-announce-bus-port", "17005", "--cluster-announce-hostname", "glitch-redis-cache-5"]
+    ports:
+      - "127.0.0.1:7005:7005"
+      - "127.0.0.1:17005:17005"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7005", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-cache-6:
+    <<: *redis-cache-node
+    container_name: glitch-redis-cache-6
+    command: ["redis-server", "/usr/local/etc/redis/cache.conf", "--port", "7006", "--cluster-announce-port", "7006", "--cluster-announce-bus-port", "17006", "--cluster-announce-hostname", "glitch-redis-cache-6"]
+    ports:
+      - "127.0.0.1:7006:7006"
+      - "127.0.0.1:17006:17006"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7006", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-cache-init:
+    image: redis:8.0.3-alpine
+    container_name: glitch-redis-cache-init
+    depends_on:
+      redis-cache-1: {condition: service_healthy}
+      redis-cache-2: {condition: service_healthy}
+      redis-cache-3: {condition: service_healthy}
+      redis-cache-4: {condition: service_healthy}
+      redis-cache-5: {condition: service_healthy}
+      redis-cache-6: {condition: service_healthy}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - glitch
+    restart: "no"
+    entrypoint: ["/bin/sh", "/init/cluster-init.sh"]
+    volumes:
+      - ./redis-cache/cluster-init.sh:/init/cluster-init.sh:ro
+
 
   localstack:
     image: localstack/localstack:4.3.0
@@ -76,6 +192,8 @@ services:
       PERSISTENCE: "1"
       AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-ap-southeast-1}
       DOCKER_HOST: unix:///var/run/docker.sock
+      # ready.d bootstrap creates topic/queues/DLQs/buckets (0 = Terraform owns them).
+      GLITCH_LOCAL_BOOTSTRAP: ${GLITCH_LOCAL_BOOTSTRAP:-1}
     ports:
       - "127.0.0.1:${LOCALSTACK_PORT:-4566}:4566"
     volumes:
@@ -90,6 +208,39 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
+
+  # --- AI (profile: ai) — docker compose --profile ai up -d elasticsearch ---
+  # Search projections (GL-ADR-008/029). Ollama runs natively on the host
+  # (owner decision 2026-11-22), so it is not a container here.
+  elasticsearch:
+    profiles: ["ai"]
+    build:
+      context: ./elasticsearch
+    image: glitch-elasticsearch:8.17.4-icu
+    container_name: glitch-elasticsearch
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "true"
+      xpack.security.http.ssl.enabled: "false"
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?set ELASTIC_PASSWORD in deploy/docker/.env}
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms1g -Xmx1g}
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 65536, hard: 65536 }
+    ports:
+      - "127.0.0.1:${ES_PORT:-9200}:9200"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    networks:
+      - glitch
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -u elastic:$$ELASTIC_PASSWORD http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
 
   # Edge gateway only — ForwardAuth + upstreams point at host.docker.internal (see deploy/gateway/dynamic).
   # Dashboard on 8088 so it does not clash with host gateway-auth on 8080.
@@ -115,13 +266,196 @@ services:
       - traefik.http.routers.dashboard.rule=Host(`traefik.localhost`)
       - traefik.http.routers.dashboard.service=api@internal
 
+  # Live lane Redis (GL-ADR-041): live chat / reaction / gift fan-out
+  # (db 0, rt:live:*) and the LiveKit <-> Egress bus (db 1). Separate from
+  # `redis` so a live audience burst cannot starve chat, tickets or voice.
+  redis-live:
+    image: redis:7.4.2-alpine
+    container_name: glitch-redis-live
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1:${REDIS_LIVE_PORT:-6380}:6379"
+    volumes:
+      - redis_live_data:/data
+    networks:
+      - glitch
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Local HLS edge (stands in for a CDN): Traefik hls.localhost -> this cache
+  # -> mediamtx. Authorizes every request with the viewer's playback grant
+  # (Broadcast Control), caches segments under grant-free keys.
+  hls-edge:
+    profiles: ["live"]
+    image: nginx:1.27.5-alpine
+    container_name: glitch-hls-edge
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ../hls-edge/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - mediamtx
+    networks:
+      - glitch
+
+  # Live origin (GL-ADR-040): RTMP in from Egress, LL-HLS out to viewers via
+  # Traefik hls.localhost (through hls-edge). Profile `live`: docker compose --profile live up -d
+  mediamtx:
+    profiles: ["live"]
+    # -ffmpeg: the origin encodes the ABR renditions itself (mediamtx.yml runOnReady).
+    image: bluenviron/mediamtx:1.11.3-ffmpeg
+    container_name: glitch-mediamtx
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ../mediamtx/mediamtx.yml:/mediamtx.yml:ro
+    networks:
+      - glitch
+
+  # LiveKit Egress (GL-ADR-040): headless Chrome composites the stage room and
+  # pushes RTMP to mediamtx. CPU heavy; profile `live` only.
+  livekit-egress:
+    profiles: ["live"]
+    image: livekit/egress:v1.9.0
+    container_name: glitch-livekit-egress
+    restart: unless-stopped
+    cap_add:
+      - SYS_ADMIN
+    environment:
+      EGRESS_CONFIG_FILE: /etc/egress.yaml
+      LIVEKIT_API_KEY: glitch-local
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?run pnpm services:env first}
+    volumes:
+      - ../livekit/egress.yaml:/etc/egress.yaml:ro
+    # Shares the SFU's network namespace: LiveKit advertises 127.0.0.1 ICE
+    # candidates (--node-ip) for the host browser, which a separate container
+    # could never reach (Egress aborted with "Start signal not received").
+    # Through LiveKit's netns it still reaches redis-live and mediamtx on `glitch`.
+    network_mode: "service:livekit"
+    depends_on:
+      redis-live:
+        condition: service_healthy
+      livekit:
+        condition: service_started
+
+  # LiveKit SFU (GL-ADR-032): carries voice media. Browsers reach signaling only
+  # through Traefik (rtc.localhost, ForwardAuth → Media Control). 7880 is
+  # published on loopback for Media Control's private RoomService API.
+  livekit:
+    image: livekit/livekit-server:v1.8.4
+    container_name: glitch-livekit
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit.yaml", "--node-ip", "${LIVEKIT_NODE_IP:-127.0.0.1}"]
+    environment:
+      LIVEKIT_KEYS: "glitch-local: ${LIVEKIT_API_SECRET:?run pnpm services:env first}"
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "7881:7881"
+      - "7882:7882/udp"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ../livekit/livekit.yaml:/etc/livekit.yaml:ro
+    depends_on:
+      redis-live:
+        condition: service_healthy
+    networks:
+      - glitch
+
+  # --- Observability (profile: obs, GL-ADR-049) — docker compose --profile obs up -d
+  # Traces: services export OTLP when OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+  # (pnpm dev:up -- -WithObs sets it). Metrics: Prometheus scrapes each
+  # service's loopback /metrics through host.docker.internal. All three are
+  # memory-capped and keep little data: local diagnosis, not long-term storage.
+  jaeger:
+    profiles: ["obs"]
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: glitch-jaeger
+    restart: unless-stopped
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+      MEMORY_MAX_TRACES: "20000"
+    ports:
+      - "127.0.0.1:16686:16686" # UI
+      - "127.0.0.1:4318:4318"   # OTLP/HTTP
+    mem_limit: 512m
+    networks:
+      - glitch
+
+  prometheus:
+    profiles: ["obs"]
+    image: prom/prometheus:v2.55.1
+    container_name: glitch-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+      - --web.enable-lifecycle
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/rules:/etc/prometheus/rules:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    mem_limit: 512m
+    networks:
+      - glitch
+
+  # Alerts from Prometheus, grouped and routed by severity (risk R-06).
+  # Host port 9097: 9093 is Broadcast's metrics port on the host.
+  alertmanager:
+    profiles: ["obs"]
+    image: prom/alertmanager:v0.27.0
+    container_name: glitch-alertmanager
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "127.0.0.1:9097:9093"
+    mem_limit: 64m
+    networks:
+      - glitch
+
+  grafana:
+    profiles: ["obs"]
+    image: grafana/grafana:11.3.1
+    container_name: glitch-grafana
+    restart: unless-stopped
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "false"
+      GF_USERS_DEFAULT_THEME: dark
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      - prometheus
+      - jaeger
+      - alertmanager
+    mem_limit: 256m
+    networks:
+      - glitch
+
   # --- Optional API containers (profile: apps) — prefer host `pnpm services:run` instead ---
 
   gateway-auth:
     profiles: ["apps"]
     build:
-      context: ../../services/gateway-auth
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/gateway-auth/Dockerfile
     container_name: glitch-gateway-auth
     restart: unless-stopped
     environment:
@@ -148,8 +482,8 @@ services:
   identity:
     profiles: ["apps"]
     build:
-      context: ../../services/identity
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/identity/Dockerfile
     container_name: glitch-identity
     restart: unless-stopped
     environment:
@@ -162,8 +496,8 @@ services:
   community:
     profiles: ["apps"]
     build:
-      context: ../../services/community
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/community/Dockerfile
     container_name: glitch-community
     restart: unless-stopped
     environment:
@@ -176,8 +510,8 @@ services:
   messaging:
     profiles: ["apps"]
     build:
-      context: ../../services/messaging
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/messaging/Dockerfile
     container_name: glitch-messaging
     restart: unless-stopped
     environment:
@@ -190,8 +524,8 @@ services:
   realtime:
     profiles: ["apps"]
     build:
-      context: ../../services/realtime
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/realtime/Dockerfile
     container_name: glitch-realtime
     restart: unless-stopped
     environment:
@@ -208,8 +542,8 @@ services:
   notification:
     profiles: ["apps"]
     build:
-      context: ../../services/notification
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/notification/Dockerfile
     container_name: glitch-notification
     restart: unless-stopped
     environment:
@@ -222,8 +556,8 @@ services:
   subscription:
     profiles: ["apps"]
     build:
-      context: ../../services/subscription
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/subscription/Dockerfile
     container_name: glitch-subscription
     restart: unless-stopped
     environment:

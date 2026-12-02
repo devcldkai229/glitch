@@ -29,7 +29,22 @@ const (
 	BitViewAuditLog    = 22
 	BitStartLive       = 23
 	BitAdministrator   = 24
+	// Voice (GL-ADR-032). Meaningful on VOICE channels only (see effective.go).
+	BitConnectVoice  = 25
+	BitSpeak         = 26
+	BitMuteMembers   = 27
+	BitDeafenMembers = 28
+	BitMoveMembers   = 29 // disconnect / move members out of a voice channel
+	BitStream        = 30 // camera / live video in a voice channel
+	BitShareScreen   = 31 // share the screen (and its audio) in a voice channel
+	// Glints (GL-ADR-038): publish a Glint into a community / channel, and
+	// manage (pin, feature, remove) Glints of others there.
+	BitPublishGlints = 32
+	BitManageGlints  = 33
 )
+
+// VoiceBits are the bits that only apply to VOICE channels.
+var VoiceBits = PermissionSet{}.With(BitConnectVoice, BitSpeak, BitMuteMembers, BitDeafenMembers, BitMoveMembers, BitStream, BitShareScreen)
 
 // AllBits is every defined permission bit set.
 var AllBits = PermissionSet{}.With(
@@ -38,12 +53,16 @@ var AllBits = PermissionSet{}.With(
 	BitManageThreads, BitCreateInvite, BitManageInvites, BitChangeNickname, BitManageNicknames,
 	BitModerateMembers, BitKickMembers, BitBanMembers, BitManageMembers, BitManageChannels,
 	BitManageRoles, BitManageCommunity, BitViewAuditLog, BitStartLive, BitAdministrator,
+	BitConnectVoice, BitSpeak, BitMuteMembers, BitDeafenMembers, BitMoveMembers, BitStream, BitShareScreen,
+	BitPublishGlints, BitManageGlints,
 )
 
 // EveryoneDefaultAllow is the @everyone allow mask (plan §6 checkmarks).
 var EveryoneDefaultAllow = PermissionSet{}.With(
 	BitViewChannel, BitReadHistory, BitSendMessages, BitSendInThreads, BitCreateThreads,
 	BitAddReactions, BitAttachFiles, BitEmbedLinks, BitCreateInvite, BitChangeNickname,
+	BitConnectVoice, BitSpeak, BitStream, BitShareScreen,
+	BitPublishGlints,
 )
 
 // With returns a copy of p with the given bit indices set.

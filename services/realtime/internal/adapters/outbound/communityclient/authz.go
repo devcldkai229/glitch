@@ -5,14 +5,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"sync"
 	"time"
 
+	communityv1 "github.com/devcldkai229/glitch/services/realtime/internal/gen/community/v1"
 	"github.com/devcldkai229/glitch/services/realtime/internal/ports"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // subscribeNeed: receiving channel events is reading the channel's history.
@@ -31,6 +35,11 @@ type BatchAuthz struct {
 	Client      *http.Client
 	DefaultTTL  time.Duration
 	Now         func() time.Time
+	// GRPC, when set, checks over gRPC (GL-ADR-027) instead of REST.
+	GRPC communityv1.AuthzServiceClient
+	// Breaker (optional) fails fast while Community is down (GL-ADR-049):
+	// subscriptions are refused at once instead of each waiting the timeout.
+	Breaker *obs.Breaker
 
 	mu    sync.Mutex
 	cache map[cacheKey]cacheEntry
@@ -82,7 +91,12 @@ func (a *BatchAuthz) CheckBatch(ctx context.Context, userID uuid.UUID, channelID
 		return out, nil
 	}
 
-	resp, err := a.fetch(ctx, userID, misses)
+	var resp batchResponse
+	err := a.guard(ctx, func(ctx context.Context) error {
+		var ferr error
+		resp, ferr = a.fetch(ctx, userID, misses)
+		return ferr
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +124,22 @@ func (a *BatchAuthz) CheckBatch(ctx context.Context, userID uuid.UUID, channelID
 	return out, nil
 }
 
+// guard runs fn through the breaker when one is set; an open breaker is ErrUnavailable.
+func (a *BatchAuthz) guard(ctx context.Context, fn func(context.Context) error) error {
+	if a.Breaker == nil {
+		return fn(ctx)
+	}
+	err := a.Breaker.Do(ctx, fn)
+	if errors.Is(err, obs.ErrOpen) {
+		return fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
+	}
+	return err
+}
+
 func (a *BatchAuthz) fetch(ctx context.Context, userID uuid.UUID, ids []uuid.UUID) (batchResponse, error) {
+	if a.GRPC != nil {
+		return a.fetchGRPC(ctx, userID, ids)
+	}
 	if a.BaseURL == "" || a.InternalKey == "" {
 		return batchResponse{}, fmt.Errorf("%w: community internal not configured", ports.ErrUnavailable)
 	}
@@ -208,6 +237,13 @@ func (a *BatchAuthz) Invalidate(userID uuid.UUID) {
 // CommunityMember implements ports.Authorizer via #65 (not cached: it gates
 // one subscription per community and runs again on every permission change).
 func (a *BatchAuthz) CommunityMember(ctx context.Context, userID, communityID uuid.UUID) (bool, error) {
+	if a.GRPC != nil {
+		r, err := a.GRPC.CommunityCheck(ctx, &communityv1.CommunityCheckRequest{UserId: userID.String(), CommunityId: communityID.String()})
+		if err != nil {
+			return false, fmt.Errorf("%w: grpc: %v", ports.ErrUnavailable, err)
+		}
+		return r.GetAllowed(), nil
+	}
 	if a.BaseURL == "" || a.InternalKey == "" {
 		return false, fmt.Errorf("%w: community internal not configured", ports.ErrUnavailable)
 	}
@@ -269,4 +305,24 @@ func (m *MemoryAuthz) SetMember(communityID uuid.UUID, member bool) {
 		m.Members = map[uuid.UUID]bool{}
 	}
 	m.Members[communityID] = member
+}
+
+// fetchGRPC is #58 over gRPC; any RPC error is ErrUnavailable (callers deny).
+func (a *BatchAuthz) fetchGRPC(ctx context.Context, userID uuid.UUID, ids []uuid.UUID) (batchResponse, error) {
+	req := &communityv1.CheckBatchRequest{UserId: userID.String(), Need: subscribeNeed, ChannelIds: make([]string, len(ids))}
+	for i, id := range ids {
+		req.ChannelIds[i] = id.String()
+	}
+	r, err := a.GRPC.CheckBatch(ctx, req)
+	if err != nil {
+		return batchResponse{}, fmt.Errorf("%w: grpc: %v", ports.ErrUnavailable, err)
+	}
+	out := batchResponse{TTLMS: int(r.GetTtlMs())}
+	for _, it := range r.GetItems() {
+		out.Items = append(out.Items, struct {
+			ChannelID string `json:"channel_id"`
+			Allowed   bool   `json:"allowed"`
+		}{ChannelID: it.GetChannelId(), Allowed: it.GetAllowed()})
+	}
+	return out, nil
 }

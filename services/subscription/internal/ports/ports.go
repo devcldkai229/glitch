@@ -290,3 +290,105 @@ type UsageStore interface {
 	Release(ctx context.Context, operationKey uuid.UUID, now time.Time) (Reservation, error)
 	ExpireReservations(ctx context.Context, now time.Time, limit int) (int, error)
 }
+
+// ---- Payments (GL-ADR-028) ----
+
+// LinkRequest creates a PayOS payment link.
+type LinkRequest struct {
+	OrderCode   int64
+	Amount      int64 // VND
+	Description string
+	ReturnURL   string
+	CancelURL   string
+	ExpiresAt   time.Time
+}
+
+// Link is a created payment link.
+type Link struct {
+	CheckoutURL string
+	QRCode      string
+	ProviderRef string
+}
+
+// WebhookEvent is a verified provider notification.
+type WebhookEvent struct {
+	OrderCode int64
+	Amount    int64
+	Paid      bool
+}
+
+// PaymentLinks is the PayOS channel (real or local mock).
+type PaymentLinks interface {
+	CreateLink(ctx context.Context, in LinkRequest) (Link, error)
+	// GetLink returns the provider status: PAID, PENDING, PROCESSING, CANCELLED, EXPIRED.
+	GetLink(ctx context.Context, orderCode int64) (string, error)
+	VerifyWebhook(body []byte) (WebhookEvent, error)
+}
+
+// PaymentMethod is a saved card (never the number or the CVC).
+type PaymentMethod struct {
+	ID             uuid.UUID
+	SubscriberType string
+	SubscriberID   uuid.UUID
+	Brand          string
+	Last4          string
+	ExpMonth       int
+	ExpYear        int
+	Holder         string
+	Fingerprint    []byte
+	ChargeBehavior string
+	IsDefault      bool
+	CreatedAt      time.Time
+}
+
+// PaymentAttempt is one try to pay an invoice.
+type PaymentAttempt struct {
+	ID              uuid.UUID
+	InvoiceID       uuid.UUID
+	Provider        string // PAYOS | CARD
+	OrderCode       int64
+	PaymentMethodID *uuid.UUID
+	AmountMinor     int64
+	Currency        string
+	Status          string // PENDING | SUCCEEDED | FAILED | EXPIRED | CANCELLED
+	CheckoutURL     string
+	QRCode          string
+	FailureCode     string
+	IdempotencyKey  uuid.UUID
+	ActorUserID     *uuid.UUID
+	ExpiresAt       *time.Time
+	SettledAt       *time.Time
+	CreatedAt       time.Time
+}
+
+// AutoCharge is an open invoice to charge on the subscriber's default card.
+type AutoCharge struct {
+	InvoiceID       uuid.UUID
+	PaymentMethodID uuid.UUID
+}
+
+// ErrDuplicateCard: the card is already saved for this subscriber.
+var ErrDuplicateCard = errors.New("subscription: card already saved")
+
+// PaymentStore persists payment methods and attempts.
+type PaymentStore interface {
+	AddCard(ctx context.Context, m PaymentMethod) (PaymentMethod, error)
+	ListCards(ctx context.Context, subscriberType string, subscriberID uuid.UUID) ([]PaymentMethod, error)
+	GetCard(ctx context.Context, id uuid.UUID) (PaymentMethod, error)
+	RemoveCard(ctx context.Context, id uuid.UUID, now time.Time) error
+	SetDefaultCard(ctx context.Context, id uuid.UUID, now time.Time) error
+	RemoveAllCards(ctx context.Context, subscriberType string, subscriberID uuid.UUID, now time.Time) (int64, error)
+
+	// CreateAttempt is idempotent on (invoice, key): created=false returns the earlier attempt.
+	CreateAttempt(ctx context.Context, a PaymentAttempt) (PaymentAttempt, bool, error)
+	SetAttemptLink(ctx context.Context, id uuid.UUID, l Link, now time.Time) error
+	GetAttempt(ctx context.Context, id uuid.UUID) (PaymentAttempt, error)
+	GetAttemptByOrderCode(ctx context.Context, orderCode int64) (PaymentAttempt, error)
+	// FindAttempt is the idempotent replay lookup (uq_payment_attempts_idempotency).
+	FindAttempt(ctx context.Context, invoiceID, idempotencyKey uuid.UUID) (PaymentAttempt, error)
+	// OpenLink returns an unexpired PENDING PayOS attempt of the invoice, if any.
+	OpenLink(ctx context.Context, invoiceID uuid.UUID, now time.Time) (*PaymentAttempt, error)
+	// SettleAttempt moves a PENDING attempt to status; changed=false if it was already settled.
+	SettleAttempt(ctx context.Context, id uuid.UUID, status, failureCode string, now time.Time) (bool, error)
+	DueAutoCharges(ctx context.Context, now time.Time, limit int) ([]AutoCharge, error)
+}

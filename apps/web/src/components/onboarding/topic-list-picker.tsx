@@ -11,16 +11,7 @@ import {
 } from "@/data/onboarding/topics";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
-
-const CATEGORY_LABELS: Record<TopicCategory, string> = {
-  technology: "Technology & Engineering",
-  gaming: "Gaming",
-  design: "Design & Creativity",
-  entertainment: "Music & Entertainment",
-  learning: "Science & Learning",
-  lifestyle: "Lifestyle & Community",
-  building: "Building & Business",
-};
+import { useT } from "@/i18n/provider";
 
 const CATEGORY_ORDER: TopicCategory[] = [
   "technology",
@@ -39,6 +30,8 @@ export function TopicListPicker({
   selectedTopicKeys: TopicKey[];
   onToggle: (key: TopicKey) => void;
 }) {
+  const t = useT();
+  const tr = t;
   const [query, setQuery] = useState("");
   const selected = useMemo(
     () => new Set(selectedTopicKeys),
@@ -50,19 +43,20 @@ export function TopicListPicker({
     if (!q) return ONBOARDING_TOPICS;
     return ONBOARDING_TOPICS.filter(
       (t) =>
+        tr(`topics.labels.${t.key}`).toLowerCase().includes(q) ||
         t.label.toLowerCase().includes(q) ||
         t.key.toLowerCase().includes(q) ||
         t.category.toLowerCase().includes(q),
     );
-  }, [query]);
+  }, [query, tr]);
 
   const grouped = useMemo(() => {
     return CATEGORY_ORDER.map((category) => ({
       category,
-      label: CATEGORY_LABELS[category],
+      label: t(`topics.groups.${category}`),
       topics: filtered.filter((t) => t.category === category),
     })).filter((g) => g.topics.length > 0);
-  }, [filtered]);
+  }, [filtered, t]);
 
   return (
     <div className="flex h-[min(62vh,36rem)] flex-col gap-3 sm:h-[min(68vh,40rem)]">
@@ -70,20 +64,20 @@ export function TopicListPicker({
         type="search"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search all topics…"
-        aria-label="Search topics"
+        placeholder={t("onboarding.searchTopics")}
+        aria-label={t("onboarding.searchTopicsLabel")}
         className="h-10 border-glitch-border bg-glitch-surface text-glitch-text"
       />
 
       <div
         className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-glitch-border/50 bg-glitch-surface/40 px-2 py-3 sm:px-3"
         role="listbox"
-        aria-label="All interest topics"
+        aria-label={t("onboarding.allTopics")}
         aria-multiselectable
       >
         {grouped.length === 0 ? (
           <p className="px-2 py-6 text-center text-sm text-glitch-muted">
-            No topics match “{query.trim()}”.
+            {t("onboarding.noTopicMatch", { query: query.trim() })}
           </p>
         ) : (
           grouped.map((group) => (
@@ -120,7 +114,7 @@ export function TopicListPicker({
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium text-glitch-text">
-                            {topic.label}
+                            {t(`topics.labels.${topic.key}`)}
                           </span>
                           <span className="block truncate font-mono text-[10px] text-glitch-muted">
                             {topic.key}

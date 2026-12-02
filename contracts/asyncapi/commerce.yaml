@@ -1,0 +1,125 @@
+asyncapi: 3.0.0
+info:
+  title: GLITCH Commerce (Flares) events
+  version: 1.0.0
+  description: |
+    Written to commerce.outbox_events with the ledger change (one
+    transaction) and delivered by cmd/outbox-relay. Today these feed the
+    live lane over Redis pub/sub (frames to viewers) and the leaderboard read
+    model; the relay continues the producing request's trace from the stored
+    `trace_parent` (GL-ADR-051). Delivery is at least once (the lane drops
+    repeats by gift_send_id); after 10 failed deliveries an event is a dead
+    letter until replayed (GL-ADR-049).
+defaultContentType: application/json
+servers:
+  live-lane:
+    host: localhost:6380
+    protocol: redis
+    description: redis-live pub/sub (rt:live:{broadcast_id}, rt:live:global)
+channels:
+  liveLane:
+    address: "rt:live:{broadcastId}"
+    parameters:
+      broadcastId: { description: broadcast id }
+    messages:
+      giftSent: { $ref: "#/components/messages/giftSent" }
+      goalChanged: { $ref: "#/components/messages/goalChanged" }
+  liveGlobal:
+    address: rt:live:global
+    messages:
+      giftSent: { $ref: "#/components/messages/giftSent" }
+  packOrders:
+    address: commerce outbox (internal)
+    description: Pack purchases (GL-ADR-057); recorded for audit and future consumers (no subscriber yet).
+    messages:
+      packPurchased: { $ref: "#/components/messages/packPurchased" }
+      packRefunded: { $ref: "#/components/messages/packRefunded" }
+  leaderboards:
+    address: commerce outbox (internal)
+    description: gift.sent / gift.refunded invalidate the leaderboard boards of the send's windows.
+    messages:
+      giftSent: { $ref: "#/components/messages/giftSent" }
+      giftRefunded: { $ref: "#/components/messages/giftRefunded" }
+operations:
+  deliverGift:
+    action: send
+    channel: { $ref: "#/channels/liveLane" }
+    messages: [{ $ref: "#/channels/liveLane/messages/giftSent" }, { $ref: "#/channels/liveLane/messages/goalChanged" }]
+  announceLegendary:
+    action: send
+    channel: { $ref: "#/channels/liveGlobal" }
+    messages: [{ $ref: "#/channels/liveGlobal/messages/giftSent" }]
+  refreshLeaderboards:
+    action: send
+    channel: { $ref: "#/channels/leaderboards" }
+    messages: [{ $ref: "#/channels/leaderboards/messages/giftSent" }, { $ref: "#/channels/leaderboards/messages/giftRefunded" }]
+components:
+  messages:
+    giftSent:
+      name: gift.sent
+      x-event-type: gift.sent
+      summary: A gift was sent (Coins moved). Lane frame type "gift" (LEGENDARY also "legendary" on rt:live:global).
+      payload:
+        type: object
+        required: [gift_send_id, broadcast_id, sender_id, recipient_id, sku, quantity, sent_at]
+        properties:
+          gift_send_id: { type: string, format: uuid }
+          broadcast_id: { type: string, format: uuid }
+          generation: { type: integer }
+          sender_id: { type: string, format: uuid }
+          recipient_id: { type: string, format: uuid }
+          gift_id: { type: string, format: uuid }
+          sku: { type: string }
+          tier: { type: string }
+          rarity: { type: string, enum: [COMMON, RARE, EPIC, LEGENDARY] }
+          quantity: { type: integer }
+          name_en: { type: string }
+          name_vi: { type: string }
+          effect_item_id: { type: string, format: uuid }
+          effect_revision: { type: integer }
+          sent_at: { type: string, format: date-time }
+    giftRefunded:
+      name: gift.refunded
+      x-event-type: gift.refunded
+      summary: A gift was refunded by a compensating entry; sent_at names the windows it leaves.
+      payload:
+        type: object
+        properties:
+          gift_send_id: { type: string, format: uuid }
+          broadcast_id: { type: string, format: uuid }
+          sender_id: { type: string, format: uuid }
+          total_units: { type: integer }
+          refunded_at: { type: string, format: date-time }
+          sent_at: { type: string, format: date-time }
+    packPurchased:
+      name: pack.purchased
+      x-event-type: pack.purchased
+      summary: Coins moved from the buyer to the sales account for a pack order.
+      payload:
+        type: object
+        properties:
+          order_id: { type: string, format: uuid }
+          user_id: { type: string, format: uuid }
+          pack: { type: string }
+          price_coins: { type: integer }
+          paid_at: { type: string, format: date-time }
+    packRefunded:
+      name: pack.refunded
+      x-event-type: pack.refunded
+      summary: Cosmetics refused the grant; the debit was reversed.
+      payload:
+        type: object
+        properties:
+          order_id: { type: string, format: uuid }
+          user_id: { type: string, format: uuid }
+          pack: { type: string }
+          price_coins: { type: integer }
+          refunded_at: { type: string, format: date-time }
+    goalChanged:
+      name: live.goal_changed
+      x-event-type: live.goal_changed
+      summary: The host set or ended a live goal; viewers refetch the board (frame {"type":"goal"}, no numbers).
+      payload:
+        type: object
+        properties:
+          broadcast_id: { type: string, format: uuid }

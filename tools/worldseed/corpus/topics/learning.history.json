@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "learning.history",
+  "label_vi": "Lịch sử",
+  "label_en": "History",
+  "group": "learning",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "ký ức",
+      "lịch sử địa phương",
+      "tư liệu"
+    ],
+    "en": [
+      "archives",
+      "local history",
+      "family stories"
+    ]
+  }
+}

@@ -4,13 +4,17 @@
   "projectType": "application",
   "root": "services/messaging",
   "sourceRoot": "services/messaging",
-  "tags": ["type:service", "lang:go", "scope:messaging"],
+  "tags": [
+    "type:service",
+    "lang:go",
+    "scope:messaging"
+  ],
   "targets": {
     "lint": {
       "executor": "nx:run-commands",
       "options": {
         "cwd": "services/messaging",
-        "command": "node ../../tools/gofmt-check.mjs"
+        "command": "node ../../tools/gofmt-check.mjs && node ../../tools/check-cachex-sync.mjs"
       }
     },
     "vet": {
@@ -36,7 +40,9 @@
     },
     "build": {
       "executor": "nx:run-commands",
-      "outputs": ["{projectRoot}/bin"],
+      "outputs": [
+        "{projectRoot}/bin"
+      ],
       "options": {
         "cwd": "services/messaging",
         "command": "go build -o bin/api ./cmd/api"
@@ -44,7 +50,9 @@
     },
     "build-relay": {
       "executor": "nx:run-commands",
-      "outputs": ["{projectRoot}/bin"],
+      "outputs": [
+        "{projectRoot}/bin"
+      ],
       "options": {
         "cwd": "services/messaging",
         "command": "go build -o bin/outbox-relay ./cmd/outbox-relay"
@@ -52,11 +60,16 @@
     },
     "build-scanner": {
       "executor": "nx:run-commands",
-      "outputs": ["{projectRoot}/bin"],
+      "outputs": [
+        "{projectRoot}/bin"
+      ],
       "options": {
         "cwd": "services/messaging",
         "command": "go build -o bin/asset-scanner ./cmd/asset-scanner"
       }
     }
-  }
+  },
+  "implicitDependencies": [
+    "go-platform"
+  ]
 }

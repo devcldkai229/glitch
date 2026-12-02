@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useReducedMotion } from "motion/react";
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 
@@ -21,10 +21,12 @@ import {
 } from "@/lib/validations/onboarding";
 import { useOnboardingStore } from "@/stores/onboarding-store";
 import { sessionCredential } from "@/lib/bff/session-shape";
+import { useT } from "@/i18n/provider";
 
 export function IdentityStep() {
+  const t = useT();
   const reduced = useReducedMotion();
-  const { data: session } = useSession();
+  const { data: session } = useAppSession();
   const {
     displayName,
     username,
@@ -50,7 +52,7 @@ export function IdentityStep() {
     defaultValues: { displayName, username },
   });
 
-  const handlePreview = displayName.trim() || "Your name";
+  const handlePreview = displayName.trim() || t("onboarding.yourName");
   const normalizedHandle = useMemo(
     () => normalizeUsername(username || ""),
     [username],
@@ -74,7 +76,7 @@ export function IdentityStep() {
             clearErrors("username");
           } else {
             setHandleStatus("taken");
-            setError("username", { message: "That username is taken." });
+            setError("username", { message: t("onboarding.usernameTaken") });
           }
         })
         .catch(() => {
@@ -86,6 +88,7 @@ export function IdentityStep() {
       window.clearTimeout(timer);
     };
   }, [
+    t,
     canCheckHandle,
     normalizedHandle,
     session,
@@ -114,10 +117,10 @@ export function IdentityStep() {
   return (
     <form onSubmit={onContinue} className="space-y-8" noValidate>
       <div>
-        <h1 className="sr-only">What should we call you?</h1>
+        <h1 className="sr-only">{t("onboarding.identityTitle")}</h1>
         {reduced ? (
           <p className="font-display text-2xl font-semibold tracking-tight text-glitch-text sm:text-3xl md:text-4xl">
-            What should we call you?
+            {t("onboarding.identityTitle")}
           </p>
         ) : (
           <TypewriterEffectSmooth
@@ -127,7 +130,7 @@ export function IdentityStep() {
           />
         )}
         <p className="mt-3 max-w-xl text-sm leading-relaxed text-glitch-muted sm:text-base">
-          Give your profile a name and a face. You can always change them later.
+          {t("onboarding.identitySubtitle")}
         </p>
       </div>
 
@@ -176,12 +179,12 @@ export function IdentityStep() {
         <div className="space-y-5">
           <div className="space-y-2">
             <Label htmlFor="displayName" className="text-glitch-text">
-              Display name
+              {t("onboarding.displayName")}
             </Label>
             <Input
               id="displayName"
               autoComplete="nickname"
-              placeholder="What should we call you?"
+              placeholder={t("onboarding.identityTitle")}
               aria-invalid={!!errors.displayName}
               className="h-11 border-glitch-border bg-glitch-surface text-glitch-text"
               {...register("displayName", {
@@ -189,7 +192,7 @@ export function IdentityStep() {
               })}
             />
             <p className="text-xs text-glitch-muted">
-              This is how others will see your name in GLITCH.
+              {t("onboarding.displayNameHint")}
             </p>
             {errors.displayName && (
               <p className="text-sm text-destructive" role="alert">
@@ -200,12 +203,12 @@ export function IdentityStep() {
 
           <div className="space-y-2">
             <Label htmlFor="username" className="text-glitch-text">
-              Username
+              {t("onboarding.username")}
             </Label>
             <Input
               id="username"
               autoComplete="username"
-              placeholder="your_username"
+              placeholder={t("onboarding.usernamePlaceholder")}
               aria-invalid={!!errors.username}
               className="h-11 border-glitch-border bg-glitch-surface font-mono text-glitch-text"
               {...register("username", {
@@ -218,8 +221,7 @@ export function IdentityStep() {
             />
             <p className="font-mono text-sm text-glitch-accent">{handleAt}</p>
             <p className="text-xs text-glitch-muted">
-              Your unique handle across GLITCH.
-              {effectiveHandleStatus === "checking"
+              {t("onboarding.usernameHint")} {effectiveHandleStatus === "checking"
                 ? " Checking availability…"
                 : effectiveHandleStatus === "available"
                   ? " Available."
@@ -238,7 +240,7 @@ export function IdentityStep() {
 
       <div className="flex justify-end pt-2">
         <Button type="submit" className="h-11 px-6">
-          Continue →
+          {t("onboarding.continue")}
         </Button>
       </div>
     </form>

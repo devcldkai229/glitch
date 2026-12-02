@@ -5,18 +5,12 @@ import { useEffect, useRef, useState } from "react";
 
 import { MessageGroup } from "@/components/community/workspace/message-group";
 import { Button } from "@/components/ui/button";
-import type {
-  CommunityWorkspaceBundle,
-  SampleMessage,
-} from "@/data/community/types";
-import { connectionBlocksHistory } from "@/lib/community/messaging-connection";
-import {
-  buildMessageListItems,
-  findUnreadBoundaryMessageId,
-} from "@/lib/community/message-layout";
+import type { CommunityWorkspaceBundle, SampleMessage } from "@/data/community/types";
+import { usePresence } from "@/hooks/use-presence";
+import { buildMessageListItems, findUnreadBoundaryMessageId } from "@/lib/community/message-layout";
 import { cn } from "@/lib/utils";
-import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
 
 export function ChannelMessageList({
   communityId,
@@ -31,19 +25,18 @@ export function ChannelMessageList({
   messages: SampleMessage[];
   announcement?: boolean;
 }) {
+  const t = useT();
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const prependOlder = useCommunityWorkspaceStore((s) => s.prependOlderPage);
   const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
-  const connectionState = useCommunityWorkspaceStore((s) => s.connectionState);
-  const messagingLive = isMessagingLive();
-  // Live mode has no simulated connection: history is never blocked here.
-  const historyBlocked = !messagingLive && connectionBlocksHistory(connectionState);
   const hasMoreBefore = useCommunityWorkspaceStore(
     (s) => s.bundles[communityId]?.hasMoreBefore?.[channelId],
   );
   const [showJump, setShowJump] = useState(false);
   const items = buildMessageListItems(messages);
+  // Presence for the authors on screen (capped server-side at 100 ids).
+  const presence = usePresence(messages.map((m) => m.authorId));
   const unreadId = findUnreadBoundaryMessageId(messages);
   const hasUnread = items.some((i) => i.kind === "unread");
 
@@ -75,12 +68,10 @@ export function ChannelMessageList({
       <div className="flex flex-1 flex-col items-center justify-center px-4 py-16 text-center">
         <MessageSquare className="mb-3 size-8 text-glitch-muted" aria-hidden />
         <p className="font-display text-base font-medium text-glitch-text">
-          No messages yet
+          {t("workspace.emptyTitle")}
         </p>
         <p className="mt-1 max-w-sm text-sm text-glitch-muted">
-          {messagingLive
-            ? "This channel is quiet. Say hello to start the conversation."
-            : "This channel is quiet. Composer drafts stay local until Messaging is wired."}
+          {t("workspace.emptyBody")}
         </p>
       </div>
     );
@@ -91,13 +82,12 @@ export function ChannelMessageList({
       <div
         ref={scrollerRef}
         className={cn(
-          "flex-1 space-y-0.5 overflow-y-auto px-2 py-3 [scrollbar-width:none] sm:px-3 [&::-webkit-scrollbar]:hidden",
-          announcement && "space-y-4 px-3 sm:px-5",
+          "flex-1 overflow-y-auto pt-2 pb-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
         )}
       >
-        {messagingLive && hasMoreBefore === false ? (
+        {hasMoreBefore === false ? (
           <p className="px-3 pb-2 text-center text-[11px] text-glitch-muted">
-            Beginning of the channel
+            {t("workspace.beginning")}
           </p>
         ) : (
         <div className="flex justify-center px-3 pb-2">
@@ -106,37 +96,22 @@ export function ChannelMessageList({
             size="sm"
             variant="outline"
             className="h-7 text-[11px] text-glitch-muted"
-            disabled={historyBlocked}
-            title={
-              historyBlocked
-                ? `Simulated ${connectionState} — gap/backfill blocked`
-                : messagingLive
-                  ? "Load the previous 50 messages"
-                  : "Prepend older fixture page (in-memory)"
-            }
+            title={t("workspace.loadOlderHint")}
             onClick={() => prependOlder(communityId, channelId)}
           >
-            {historyBlocked
-              ? "Gap — reconnect to backfill (sim)"
-              : messagingLive
-                ? "Load older messages"
-                : "Load older (local)"}
+            {t("workspace.loadOlder")}
           </Button>
         </div>
         )}
         {items.map((item) => {
           if (item.kind === "date") {
             return (
-              <div
-                key={item.id}
-                className="flex items-center gap-3 px-3 py-3"
-                role="separator"
-              >
-                <span className="h-px flex-1 bg-glitch-border/60" />
-                <span className="text-[11px] font-medium uppercase tracking-wide text-glitch-muted">
+              <div key={item.id} className="mt-5 mb-1 flex items-center gap-3 px-4 sm:px-5" role="separator">
+                <span className="h-px flex-1 bg-glitch-border/70" />
+                <span className="rounded-full border border-glitch-border/70 px-2.5 py-0.5 text-[11px] font-semibold text-glitch-muted">
                   {item.label}
                 </span>
-                <span className="h-px flex-1 bg-glitch-border/60" />
+                <span className="h-px flex-1 bg-glitch-border/70" />
               </div>
             );
           }
@@ -150,7 +125,7 @@ export function ChannelMessageList({
               >
                 <span className="h-px flex-1 bg-glitch-accent/55" />
                 <span className="text-[11px] font-semibold uppercase tracking-wide text-glitch-accent">
-                  New messages
+                  {t("workspace.newMessages")}
                 </span>
                 <span className="h-px flex-1 bg-glitch-accent/55" />
               </div>
@@ -163,6 +138,7 @@ export function ChannelMessageList({
               message={item.message}
               showHeader={item.showHeader}
               announcement={announcement}
+              online={presence[item.message.authorId]}
             />
           );
         })}
@@ -184,7 +160,7 @@ export function ChannelMessageList({
               }}
             >
               <Bookmark className="size-3.5" aria-hidden />
-              Last read
+              {t("workspace.lastRead")}
             </Button>
           ) : null}
           {showJump ? (
@@ -200,7 +176,7 @@ export function ChannelMessageList({
               }
             >
               <ArrowDown className="size-3.5" aria-hidden />
-              Jump to latest
+              {t("workspace.jumpLatest")}
             </Button>
           ) : null}
         </div>

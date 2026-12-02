@@ -361,7 +361,7 @@ func (m *memRepo) CreateCommunity(_ context.Context, in ports.CreateCommunityInp
 	m.slugs[in.SlugNormalized] = struct{}{}
 	h := ports.CommunityHeader{
 		ID: in.ID, OwnerUserID: in.OwnerUserID, Slug: in.Slug, Name: in.Name,
-		Visibility: in.Visibility, JoinPolicy: in.JoinPolicy, MemberCount: 1,
+		Visibility: in.Visibility, JoinPolicy: in.JoinPolicy, MemberCount: 1, MemberLimit: in.MemberLimit,
 		State: "ACTIVE", Version: 1, CreatedAt: in.Now, UpdatedAt: in.Now,
 	}
 	m.headers[in.ID] = h
@@ -512,6 +512,9 @@ func (m *memRepo) PatchCommunity(_ context.Context, in ports.PatchCommunityInput
 	if in.Rules != nil {
 		h.Rules = append([]string(nil), (*in.Rules)...)
 		h.RulesVersion++
+	}
+	if in.AI != nil {
+		h.AI = *in.AI
 	}
 	h.Version++
 	h.UpdatedAt = in.Now

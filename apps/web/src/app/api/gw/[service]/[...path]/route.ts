@@ -7,7 +7,9 @@ import {
   FORWARD_REQUEST_HEADERS,
   FORWARD_RESPONSE_HEADERS,
   matchGatewayRoute,
+  validateParams,
 } from "@/lib/bff/gateway-routes";
+import { BUCKETS, rateLimit, rateLimitAnonymous } from "@/lib/bff/rate-limit";
 import { appOriginFrom, BodyTooLarge, checkSameOrigin, readBoundedBody } from "@/lib/bff/request-guard";
 import { upstreamRaw, UpstreamError } from "@/lib/bff/upstream";
 
@@ -35,10 +37,21 @@ async function handle(req: Request, ctx: RouteCtx): Promise<Response> {
   const { service, path } = await ctx.params;
   const route = matchGatewayRoute(service, req.method, path ?? []);
   if (!route) return json(404, "NOT_FOUND", "Unknown route");
+  // Layer 1: malformed ids never reach a cache or a database.
+  const bad = validateParams(route.service, path ?? []);
+  if (bad) return json(400, "invalid_input", `Malformed ${bad}`);
 
   const session = await getServerSession(authOptions);
   const token = session?.accessToken;
   if (!token && !route.public) return json(401, "unauthorized", "Sign in required");
+
+  // Layer 1: token bucket per signed-in user, or per IP for anonymous routes.
+  const retry = token && session?.userId
+    ? await rateLimit(`u:${session.userId}`, BUCKETS.user)
+    : await rateLimitAnonymous(req.headers);
+  if (retry !== null) {
+    return NextResponse.json({ error: "rate_limited", message: "Too many requests" }, { status: 429, headers: { "Retry-After": String(retry) } });
+  }
 
   const query = boundedQuery(new URL(req.url).searchParams);
   if (query === null) return json(400, "invalid_input", "Query too large");
@@ -56,6 +69,10 @@ async function handle(req: Request, ctx: RouteCtx): Promise<Response> {
   for (const h of FORWARD_REQUEST_HEADERS) {
     const v = req.headers.get(h);
     if (v) headers[h] = v;
+  }
+  // Device list / sign-out-others: Identity needs this device's session hash.
+  if (route.service === "identity" && route.servicePath.startsWith("/me/sessions") && session?.sessionHash) {
+    headers["X-Glitch-Session-Hash"] = session.sessionHash;
   }
 
   try {

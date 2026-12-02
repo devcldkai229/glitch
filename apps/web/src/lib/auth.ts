@@ -1,12 +1,14 @@
 import type { NextAuthOptions, User } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import CognitoProvider from "next-auth/providers/cognito";
+import { headers } from "next/headers";
 
 import {
   fetchMeSnapshot,
   refreshAccessToken,
 } from "@/lib/cognito-token";
 import { identityUrl } from "@/lib/identity-url";
+import { deviceLabel, newSessionId, sessionHash } from "@/lib/session-device";
 
 declare module "next-auth" {
   interface Session {
@@ -15,6 +17,8 @@ declare module "next-auth" {
     onboardingCompleted?: boolean;
     userId?: string;
     handle?: string;
+    /** SHA-256 of the app session id (not a secret; selects this device). */
+    sessionHash?: string;
   }
 
   interface User {
@@ -35,7 +39,73 @@ declare module "next-auth/jwt" {
     userId?: string;
     handle?: string;
     profileFetchedAt?: number;
+    /** Opaque app session id (SESSIONS.md); only its hash leaves the BFF. */
+    sid?: string;
+    sessionCheckedAt?: number;
   }
+}
+
+/** How often the BFF asks Identity whether this session was revoked. */
+const SESSION_CHECK_MS = 60_000;
+
+/**
+ * Ends the session when it was revoked from another device (or the account
+ * can no longer sign in). Fails open on errors: Identity still verifies
+ * every API call, this only shortens a revoked session's life.
+ */
+async function checkRevoked(token: { accessToken?: string; sid?: string; sessionCheckedAt?: number }): Promise<boolean> {
+  if (!token.accessToken || !token.sid) return false;
+  if (token.sessionCheckedAt && Date.now() - token.sessionCheckedAt < SESSION_CHECK_MS) return false;
+  token.sessionCheckedAt = Date.now();
+  try {
+    const res = await fetch(identityUrl("/me/sessions/touch"), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token.accessToken}`, "X-Glitch-Session-Hash": sessionHash(token.sid) },
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!res.ok) return false;
+    return ((await res.json()) as { revoked?: boolean }).revoked === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Registers a new app session with Identity (devices list, revoke from
+ * another device, logout marks it ended), as the password sign-in does.
+ * Best effort: signing in still works if Identity is slow.
+ */
+async function registerSession(accessToken: string, sid: string) {
+  let ua: string | null = null;
+  try {
+    ua = (await headers()).get("user-agent");
+  } catch {
+    /* outside a request scope */
+  }
+  try {
+    await fetch(identityUrl("/me/sessions"), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+        "X-Glitch-Session-Hash": sessionHash(sid),
+      },
+      body: JSON.stringify({ device_label: deviceLabel(ua) }),
+      signal: AbortSignal.timeout(5_000),
+    });
+  } catch {
+    /* the device just won't be listed */
+  }
+}
+
+/**
+ * Cognito answers 400 (invalid_grant) or 401 when the refresh token is
+ * revoked or expired: the session is over. Anything else (network, 5xx,
+ * timeout) is transient and the next request tries again.
+ */
+function refreshRejected(err: unknown): boolean {
+  const m = err instanceof Error ? /^cognito_refresh_failed:(\d+)$/.exec(err.message) : null;
+  return m !== null && (m[1] === "400" || m[1] === "401");
 }
 
 const cognitoClientId = process.env.COGNITO_CLIENT_ID ?? "";
@@ -189,11 +259,15 @@ export const authOptions: NextAuthOptions = {
         return token;
       }
 
-      // Hosted UI / OIDC sign-in
+      // Hosted UI / OIDC sign-in (Google through Cognito)
       if (account) {
         token.accessToken = account.access_token;
         token.refreshToken = account.refresh_token;
         token.error = undefined;
+        // One app session per sign-in, like the password sign-in.
+        token.sid = newSessionId();
+        token.sessionCheckedAt = Date.now();
+        if (account.access_token) await registerSession(account.access_token, token.sid);
         if (account.expires_at) {
           token.accessTokenExpires = account.expires_at * 1000;
         } else if (account.expires_in) {
@@ -201,6 +275,15 @@ export const authOptions: NextAuthOptions = {
             Date.now() + Number(account.expires_in) * 1000;
         }
         await enrichFromIdentity(token, true);
+        return token;
+      }
+
+      // Revoked from another device → end this session now.
+      if (await checkRevoked(token)) {
+        token.accessToken = undefined;
+        token.refreshToken = undefined;
+        token.accessTokenExpires = undefined;
+        token.error = "SessionRevoked";
         return token;
       }
 
@@ -231,7 +314,12 @@ export const authOptions: NextAuthOptions = {
           token.error = undefined;
           await enrichFromIdentity(token, true);
           return token;
-        } catch {
+        } catch (err) {
+          if (!refreshRejected(err)) {
+            // Transient: keep the refresh token and try again on the next request.
+            token.error = "RefreshRetry";
+            return token;
+          }
           token.accessToken = undefined;
           token.refreshToken = undefined;
           token.accessTokenExpires = undefined;
@@ -251,6 +339,7 @@ export const authOptions: NextAuthOptions = {
       session.onboardingCompleted = token.onboardingCompleted;
       session.userId = token.userId;
       session.handle = token.handle;
+      session.sessionHash = token.sid ? sessionHash(token.sid) : undefined;
       return session;
     },
     async redirect({ url, baseUrl }) {

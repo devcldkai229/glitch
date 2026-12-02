@@ -1,12 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { Reorder, useDragControls, useReducedMotion } from "motion/react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
-  ArrowDown,
-  ArrowUp,
+  GripVertical,
   Plus,
   RotateCcw,
   Trash2,
@@ -38,10 +38,14 @@ import {
   channelDetailToNode,
   channelTreeToView,
 } from "@/lib/community/mappers";
-import { channelTypeLabel } from "@/lib/community/permissions";
 import { communityQueryKeys } from "@/lib/community/query-keys";
 import { slugFromName } from "@/lib/community/slug";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
+import { quotaMessage } from "@/lib/messaging/quota";
+
+const HEAD = "category:";
+const NONE = "none";
 
 const emptyDraft = (categoryId: string | null): ChannelFormDraft => ({
   name: "",
@@ -56,6 +60,7 @@ const emptyDraft = (categoryId: string | null): ChannelFormDraft => ({
 });
 
 export function LiveManageView({ community }: { community: CommunityWorld }) {
+  const t = useT();
   const { accessToken } = useCommunityAccessToken();
   const { can } = useLiveCommunityGate();
   const queryClient = useQueryClient();
@@ -72,7 +77,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
   const treeQ = useQuery({
     queryKey: [...communityQueryKeys.workspace(community.id), "channels"],
     queryFn: async () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().listChannels(accessToken, community.id);
     },
     enabled: Boolean(accessToken) && allowed,
@@ -91,6 +96,101 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
     [channels],
   );
 
+  // One flat drag list: category headers are items too, so a channel dropped under another
+  // header moves to that category. The channel tree is cached in Community and only
+  // invalidated by the outbox relay, so a refetch right after a move can still return the old
+  // order: the local order is shown while the server still returns the order it was made from
+  // (`base`), and is dropped as soon as the server order changes.
+  const versions = useRef<Record<string, number>>({});
+  const byId = useMemo(() => new Map(sortedChannels.map((c) => [c.id, c])), [sortedChannels]);
+  const headers = useMemo(
+    () =>
+      new Map<string, { categoryId: string | null; name: string }>([
+        [HEAD + NONE, { categoryId: null, name: t("workspace.uncategorized") }],
+        ...categories.map((c) => [HEAD + c.id, { categoryId: c.id as string | null, name: c.name }] as const),
+      ]),
+    [categories, t],
+  );
+  const serverFlat = useMemo(() => {
+    const out: string[] = [];
+    for (const [key, h] of headers) {
+      out.push(key);
+      for (const c of sortedChannels) if ((c.categoryId ?? null) === h.categoryId) out.push(c.id);
+    }
+    return out;
+  }, [headers, sortedChannels]);
+  const [localFlat, setLocalFlat] = useState<{ ids: string[]; base: string } | null>(null);
+  const latestFlat = useRef<{ ids: string[]; base: string } | null>(null);
+  const flat = localFlat && localFlat.base === serverFlat.join() ? localFlat.ids : serverFlat;
+
+  function currentFlat() {
+    const l = latestFlat.current;
+    return l && l.base === serverFlat.join() ? l.ids : serverFlat;
+  }
+
+  function setFlat(ids: string[] | null) {
+    latestFlat.current = ids ? { ids, base: serverFlat.join() } : null;
+    setLocalFlat(latestFlat.current);
+  }
+
+  /** Category and neighbours of id in a flat list: the nearest header above decides the category. */
+  function placeOf(ids: string[], id: string) {
+    const i = ids.indexOf(id);
+    let categoryId: string | null = null;
+    for (let k = i - 1; k >= 0; k--) {
+      const h = headers.get(ids[k]);
+      if (h) {
+        categoryId = h.categoryId;
+        break;
+      }
+    }
+    const prev = i > 0 && !headers.has(ids[i - 1]) ? ids[i - 1] : null;
+    const next = i + 1 < ids.length && !headers.has(ids[i + 1]) ? ids[i + 1] : null;
+    return { categoryId, prev, next };
+  }
+
+  /** Persist ch's new place: the server puts it at the midpoint of its new neighbours. */
+  function commitMove(ch: ChannelNode, next?: string[]) {
+    const ids = next ?? currentFlat();
+    if (!accessToken || !ids.includes(ch.id)) return;
+    const to = placeOf(ids, ch.id);
+    const from = placeOf(serverFlat, ch.id);
+    if (to.categoryId === from.categoryId && to.prev === from.prev && to.next === from.next) {
+      setFlat(null);
+      return;
+    }
+    const token = accessToken;
+    const crossed = to.categoryId !== from.categoryId;
+    void run(async () => {
+      const ver = await channelVersion(ch.id, ch.version);
+      const moved = await getCommunityClient().moveChannel(
+        token,
+        ch.id,
+        { category_id: to.categoryId, before_id: to.prev, after_id: to.next },
+        ver,
+      );
+      versions.current[ch.id] = moved.version;
+    }, crossed ? t("manage.done.categoryUpdated") : t("manage.done.channelMoved")).then((ok) => {
+      if (!ok) {
+        setFlat(null);
+        return;
+      }
+      // The sidebar and this list refetched before the relay cleared the cache; ask again.
+      window.setTimeout(() => void invalidate(), 1500);
+    });
+  }
+
+  function stepMove(ch: ChannelNode, dir: -1 | 1) {
+    const ids = [...currentFlat()];
+    const i = ids.indexOf(ch.id);
+    const j = i + dir;
+    // Index 0 is the uncategorized header; nothing goes above it.
+    if (i < 0 || j < 1 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    setFlat(ids);
+    commitMove(ch, ids);
+  }
+
   async function invalidate() {
     void queryClient.invalidateQueries({
       queryKey: workspaceHydrateQueryKey(community.slug),
@@ -101,25 +201,37 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
     await treeQ.refetch();
   }
 
-  async function run(fn: () => Promise<void>, ok: string) {
-    if (!accessToken) return;
+  async function run(fn: () => Promise<void>, ok: string): Promise<boolean> {
+    if (!accessToken) return false;
     setBusy(true);
     setNotice(null);
     try {
       await fn();
       setNotice(ok);
       await invalidate();
+      return true;
     } catch (err) {
       const e = err instanceof IdentityApiError ? err : null;
-      setNotice(e?.message ?? "Action failed.");
+      setNotice(
+        e?.code === "QUOTA_EXCEEDED"
+          ? quotaMessage(t, e)
+          : e?.status === 503
+            ? t("quota.unavailable")
+            : e?.status === 409 || e?.status === 412
+              ? t("manage.conflict")
+              : t("manage.failed"),
+      );
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
   async function channelVersion(channelId: string, fallback: number) {
-    if (!accessToken) return fallback;
-    if (fallback > 0) return fallback;
+    // A move answers with the new version; the cached tree may still carry the old one.
+    const known = Math.max(versions.current[channelId] ?? 0, fallback);
+    if (!accessToken) return known;
+    if (known > 0) return known;
     const detail = await getCommunityClient().getChannel(
       accessToken,
       channelId,
@@ -130,7 +242,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
   if (!accessToken) {
     return (
       <div className="mx-auto max-w-md px-4 py-16 text-center text-sm text-glitch-muted">
-        Sign in to manage channels.
+        {t("manage.signIn")}
       </div>
     );
   }
@@ -138,16 +250,16 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
     return (
       <div className="mx-auto flex min-h-[50vh] max-w-md flex-col items-center justify-center px-4 text-center">
         <h1 className="font-display text-xl font-semibold text-glitch-text">
-          Manage channels
+          {t("manage.title")}
         </h1>
         <p className="mt-2 text-sm text-glitch-muted">
-          Requires MANAGE_CHANNELS from #15.
+          {t("manage.noAccess")}
         </p>
         <Link
           href={`/app/communities/${community.slug}/overview`}
           className={cn(buttonVariants({ variant: "link" }), "mt-4 text-glitch-accent")}
         >
-          Back to overview
+          {t("manage.backToOverview")}
         </Link>
       </div>
     );
@@ -156,7 +268,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
   if (treeQ.isLoading) {
     return (
       <div className="flex min-h-[40vh] items-center justify-center text-sm text-glitch-muted">
-        Loading channels…
+        {t("manage.loading")}
       </div>
     );
   }
@@ -164,11 +276,10 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
   return (
     <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
       <h1 className="font-display text-2xl font-semibold text-glitch-text">
-        Channel management
+        {t("manage.heading")}
       </h1>
       <p className="mt-1 text-sm text-glitch-muted">
-        Live #34–42 via Community Service. Category rename uses tree #33
-        version.
+        {t("manage.subtitle")}
       </p>
       {notice ? (
         <p className="mt-3 rounded-lg border border-glitch-border/70 px-3 py-2 text-xs text-glitch-muted">
@@ -178,13 +289,14 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
 
       <section className="mt-8">
         <h2 className="font-display text-lg font-semibold text-glitch-text">
-          Categories
+          {t("manage.categories")}
         </h2>
         <div className="mt-3 flex gap-2">
           <Input
             value={catName}
             onChange={(e) => setCatName(e.target.value)}
-            placeholder="New category name"
+            placeholder={t("manage.newCategory")}
+            aria-label={t("manage.newCategory")}
           />
           <Button
             type="button"
@@ -201,11 +313,11 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                   [created.id]: created.version,
                 }));
                 setCatName("");
-              }, "Category created.")
+              }, t("manage.done.categoryCreated"))
             }
           >
             <Plus className="size-4" />
-            Add
+            {t("manage.add")}
           </Button>
         </div>
         <ul className="mt-4 space-y-2">
@@ -223,9 +335,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                   if (!name || name === cat.name) return;
                   const ver = catVersions[cat.id] ?? cat.version;
                   if (ver == null) {
-                    setNotice(
-                      "Category version missing from tree — refresh and retry.",
-                    );
+                    setNotice(t("manage.staleCategory"));
                     return;
                   }
                   void run(async () => {
@@ -240,9 +350,9 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                       ...m,
                       [updated.id]: updated.version,
                     }));
-                  }, "Category renamed.");
+                  }, t("manage.done.categoryRenamed"));
                 }}
-                aria-label={`Rename ${cat.name}`}
+                aria-label={t("manage.rename", { name: cat.name })}
               />
               <Button
                 type="button"
@@ -256,7 +366,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                   setFormOpen(true);
                 }}
               >
-                Add channel
+                {t("manage.addChannel")}
               </Button>
               <Button
                 type="button"
@@ -271,11 +381,11 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                         community.id,
                         cat.id,
                       ),
-                    "Category archived.",
+                    t("manage.done.categoryArchived"),
                   )
                 }
               >
-                Archive
+                {t("manage.archive")}
               </Button>
             </li>
           ))}
@@ -285,7 +395,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
       <section className="mt-10">
         <div className="mb-3 flex items-center justify-between gap-2">
           <h2 className="font-display text-lg font-semibold text-glitch-text">
-            Channels
+            {t("manage.channels")}
           </h2>
           <Button
             type="button"
@@ -298,85 +408,65 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
             }}
           >
             <Plus className="size-4" />
-            Create channel
+            {t("manage.createChannel")}
           </Button>
         </div>
-        <ul className="space-y-2">
-          {sortedChannels.map((ch, idx) => (
-            <li
+        <p className="mb-3 text-xs text-glitch-muted">{t("manage.reorderHint")}</p>
+        <Reorder.Group
+          as="ul"
+          axis="y"
+          values={flat}
+          onReorder={(ids: string[]) => {
+            // The uncategorized header stays first.
+            if (ids[0] !== HEAD + NONE) return;
+            setFlat(ids);
+          }}
+          className="space-y-2"
+        >
+          {flat.map((id) => {
+            const header = headers.get(id);
+            if (header) {
+              return (
+                <Reorder.Item
+                  key={id}
+                  as="li"
+                  value={id}
+                  dragListener={false}
+                  className="px-1 pt-3 text-[11px] font-semibold tracking-wider text-glitch-muted uppercase first:pt-0"
+                >
+                  {header.name}
+                </Reorder.Item>
+              );
+            }
+            const ch = byId.get(id);
+            if (!ch) return null;
+            return (
+            <DraggableChannelRow
               key={ch.id}
-              className="flex flex-wrap items-center gap-2 rounded-xl border border-glitch-border/70 px-3 py-2.5"
+              value={ch.id}
+              disabled={busy}
+              label={t("manage.dragHandle", { name: ch.name })}
+              onDrop={() => commitMove(ch)}
+              onStep={(dir) => stepMove(ch, dir)}
             >
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium text-glitch-text">#{ch.name}</span>
-                  <StatusBadge>{channelTypeLabel(ch.channelType)}</StatusBadge>
-                  <StatusBadge>{ch.visibility}</StatusBadge>
+                  <StatusBadge>{t(`manage.types.${ch.channelType}`)}</StatusBadge>
+                  <StatusBadge>{t(`manage.visibilities.${ch.visibility}`)}</StatusBadge>
                   {ch.state === "ARCHIVED" ? (
-                    <StatusBadge tone="warn">Archived</StatusBadge>
+                    <StatusBadge tone="warn">{t("manage.archived")}</StatusBadge>
                   ) : null}
                 </div>
                 <p className="truncate text-xs text-glitch-muted">
-                  {ch.topic || "No topic"}
+                  {ch.topic || t("manage.noTopic")}
                 </p>
               </div>
               <div className="flex flex-wrap gap-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-sm"
-                  className="border-glitch-border"
-                  disabled={busy || idx === 0}
-                  aria-label="Move up"
-                  onClick={() =>
-                    void run(async () => {
-                      const ver = await channelVersion(ch.id, ch.version);
-                      const before = sortedChannels[idx - 1];
-                      await getCommunityClient().moveChannel(
-                        accessToken,
-                        ch.id,
-                        {
-                          category_id: ch.categoryId,
-                          before_id: before?.id ?? null,
-                          after_id: null,
-                        },
-                        ver,
-                      );
-                    }, "Channel moved.")
-                  }
-                >
-                  <ArrowUp className="size-3.5" />
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-sm"
-                  className="border-glitch-border"
-                  disabled={busy || idx >= sortedChannels.length - 1}
-                  aria-label="Move down"
-                  onClick={() =>
-                    void run(async () => {
-                      const ver = await channelVersion(ch.id, ch.version);
-                      const after = sortedChannels[idx + 1];
-                      await getCommunityClient().moveChannel(
-                        accessToken,
-                        ch.id,
-                        {
-                          category_id: ch.categoryId,
-                          before_id: null,
-                          after_id: after?.id ?? null,
-                        },
-                        ver,
-                      );
-                    }, "Channel moved.")
-                  }
-                >
-                  <ArrowDown className="size-3.5" />
-                </Button>
                 <select
                   className="h-7 rounded-md border border-glitch-border bg-glitch-bg px-1 text-xs text-glitch-text"
                   value={ch.categoryId ?? ""}
-                  aria-label="Move to category"
+                  aria-label={t("manage.moveToCategory")}
                   disabled={busy}
                   onChange={(e) => {
                     const categoryId = e.target.value || null;
@@ -388,10 +478,10 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                         { category_id: categoryId },
                         ver,
                       );
-                    }, "Category updated.");
+                    }, t("manage.done.categoryUpdated"));
                   }}
                 >
-                  <option value="">Uncategorized</option>
+                  <option value="">{t("workspace.uncategorized")}</option>
                   {categories.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -415,11 +505,12 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                       slowmodeSeconds: ch.slowmodeSeconds,
                       nsfw: ch.nsfw,
                       retentionDays: ch.retentionDays,
+                      userLimit: ch.userLimit ?? null,
                     });
                     setFormOpen(true);
                   }}
                 >
-                  Edit
+                  {t("manage.edit")}
                 </Button>
                 {ch.state === "ARCHIVED" ? (
                   <Button
@@ -428,7 +519,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                     size="icon-sm"
                     className="border-glitch-border"
                     disabled={busy}
-                    aria-label="Restore"
+                    aria-label={t("manage.restore")}
                     onClick={() =>
                       void run(async () => {
                         const ver = await channelVersion(ch.id, ch.version);
@@ -437,7 +528,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                           ch.id,
                           ver,
                         );
-                      }, "Channel restored.")
+                      }, t("manage.done.channelRestored"))
                     }
                   >
                     <RotateCcw className="size-3.5" />
@@ -449,7 +540,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                     size="icon-sm"
                     className="border-glitch-border"
                     disabled={busy}
-                    aria-label="Archive"
+                    aria-label={t("manage.archive")}
                     onClick={() =>
                       void run(async () => {
                         const ver = await channelVersion(ch.id, ch.version);
@@ -458,7 +549,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                           ch.id,
                           ver,
                         );
-                      }, "Channel archived.")
+                      }, t("manage.done.channelArchived"))
                     }
                   >
                     <Archive className="size-3.5" />
@@ -469,8 +560,9 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                   variant="ghost"
                   size="icon-sm"
                   disabled={busy}
-                  aria-label="Delete"
+                  aria-label={t("manage.delete")}
                   onClick={() =>
+                    window.confirm(t("manage.deleteConfirm", { name: ch.name })) &&
                     void run(async () => {
                       const ver = await channelVersion(ch.id, ch.version);
                       await getCommunityClient().deleteChannel(
@@ -478,26 +570,29 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                         ch.id,
                         ver,
                       );
-                    }, "Channel deleted.")
+                    }, t("manage.done.channelDeleted"))
                   }
                 >
                   <Trash2 className="size-3.5" />
                 </Button>
               </div>
-            </li>
-          ))}
-        </ul>
+            </DraggableChannelRow>
+            );
+          })}
+        </Reorder.Group>
       </section>
 
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {editing ? "Edit channel" : "Create channel"}
+              {editing ? t("manage.editChannel") : t("manage.createChannel")}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-3">
+            <label className="block text-xs font-medium text-glitch-muted" htmlFor="ch-name">{t("manage.name")}</label>
             <Input
+              id="ch-name"
               value={draft.name}
               onChange={(e) => {
                 const name = e.target.value;
@@ -507,9 +602,10 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                   slug: editing ? d.slug : slugFromName(name),
                 }));
               }}
-              placeholder="Name"
             />
+            <label className="block text-xs font-medium text-glitch-muted" htmlFor="ch-slug">{t("manage.slug")}</label>
             <Input
+              id="ch-slug"
               value={draft.slug}
               onChange={(e) =>
                 setDraft((d) => ({ ...d, slug: e.target.value }))
@@ -517,7 +613,9 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
               placeholder="slug"
               className="font-mono text-sm"
             />
+            <label className="block text-xs font-medium text-glitch-muted" htmlFor="ch-type">{t("manage.type")}</label>
             <select
+              id="ch-type"
               className="h-9 w-full rounded-lg border border-glitch-border bg-glitch-bg px-2 text-sm"
               value={draft.channelType}
               disabled={Boolean(editing)}
@@ -528,11 +626,39 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                 }))
               }
             >
-              <option value="TEXT">TEXT</option>
-              <option value="ANNOUNCEMENT">ANNOUNCEMENT</option>
-              <option value="LIVE">LIVE</option>
+              <option value="TEXT">{t("manage.types.TEXT")}</option>
+              <option value="ANNOUNCEMENT">{t("manage.types.ANNOUNCEMENT")}</option>
+              <option value="LIVE">{t("manage.types.LIVE")}</option>
+              <option value="VOICE">{t("manage.types.VOICE")}</option>
             </select>
+            {draft.channelType === "VOICE" ? (
+              <>
+                <label className="block text-xs font-medium text-glitch-muted" htmlFor="ch-user-limit">
+                  {t("manage.userLimit")}
+                </label>
+                <Input
+                  id="ch-user-limit"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={25}
+                  value={draft.userLimit ?? ""}
+                  placeholder="25"
+                  onChange={(e) => {
+                    const raw = e.target.value.trim();
+                    const n = Math.round(Number(raw));
+                    setDraft((d) => ({
+                      ...d,
+                      userLimit: raw === "" || !Number.isFinite(n) ? null : Math.min(25, Math.max(1, n)),
+                    }));
+                  }}
+                />
+                <p className="text-xs text-glitch-muted">{t("manage.userLimitHint")}</p>
+              </>
+            ) : null}
+            <label className="block text-xs font-medium text-glitch-muted" htmlFor="ch-visibility">{t("manage.visibility")}</label>
             <select
+              id="ch-visibility"
               className="h-9 w-full rounded-lg border border-glitch-border bg-glitch-bg px-2 text-sm"
               value={draft.visibility}
               onChange={(e) =>
@@ -542,16 +668,17 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                 }))
               }
             >
-              <option value="INHERIT">INHERIT</option>
-              <option value="PUBLIC">PUBLIC</option>
-              <option value="PRIVATE">PRIVATE</option>
+              <option value="INHERIT">{t("manage.visibilities.INHERIT")}</option>
+              <option value="PUBLIC">{t("manage.visibilities.PUBLIC")}</option>
+              <option value="PRIVATE">{t("manage.visibilities.PRIVATE")}</option>
             </select>
+            <label className="block text-xs font-medium text-glitch-muted" htmlFor="ch-topic">{t("manage.topic")}</label>
             <Input
+              id="ch-topic"
               value={draft.topic}
               onChange={(e) =>
                 setDraft((d) => ({ ...d, topic: e.target.value }))
               }
-              placeholder="Topic"
             />
           </div>
           <DialogFooter>
@@ -560,7 +687,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
               variant="ghost"
               onClick={() => setFormOpen(false)}
             >
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button
               type="button"
@@ -583,6 +710,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                         nsfw: draft.nsfw,
                         slowmode_seconds: draft.slowmodeSeconds,
                         retention_days: draft.retentionDays,
+                        ...(editing.channelType === "VOICE" ? { user_limit: draft.userLimit ?? null } : {}),
                       },
                       ver,
                     );
@@ -599,19 +727,74 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                         topic: draft.topic || null,
                         nsfw: draft.nsfw,
                         slowmode_seconds: draft.slowmodeSeconds,
+                        ...(draft.channelType === "VOICE" && draft.userLimit ? { user_limit: draft.userLimit } : {}),
                       },
                     );
                     channelDetailToNode(created);
                   }
                   setFormOpen(false);
-                }, editing ? "Channel updated." : "Channel created.")
+                }, editing ? t("manage.done.channelUpdated") : t("manage.done.channelCreated"))
               }
             >
-              Save
+              {t("common.save")}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/** One channel row; only the grip starts a drag, so buttons and selects keep working. */
+function DraggableChannelRow({
+  value,
+  disabled,
+  label,
+  onDrop,
+  onStep,
+  children,
+}: {
+  value: string;
+  disabled: boolean;
+  label: string;
+  onDrop: () => void;
+  onStep: (dir: -1 | 1) => void;
+  children: React.ReactNode;
+}) {
+  const controls = useDragControls();
+  const reduce = useReducedMotion();
+  return (
+    <Reorder.Item
+      as="li"
+      value={value}
+      dragListener={false}
+      dragControls={controls}
+      onDragEnd={onDrop}
+      layout={reduce ? undefined : "position"}
+      whileDrag={{ scale: 1.01, boxShadow: "0 14px 36px rgb(0 0 0 / 0.4)", zIndex: 20 }}
+      className="relative flex flex-wrap items-center gap-2 rounded-xl border border-glitch-border/70 bg-glitch-bg px-2 py-2.5"
+    >
+      <button
+        type="button"
+        aria-label={label}
+        title={label}
+        disabled={disabled}
+        onPointerDown={(e) => {
+          if (disabled) return;
+          e.preventDefault();
+          controls.start(e);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            onStep(e.key === "ArrowUp" ? -1 : 1);
+          }
+        }}
+        className="grid h-9 w-6 shrink-0 cursor-grab touch-none place-items-center rounded-md text-glitch-muted outline-none hover:bg-glitch-surface hover:text-glitch-text focus-visible:ring-2 focus-visible:ring-glitch-accent active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-40"
+      >
+        <GripVertical className="size-4" />
+      </button>
+      {children}
+    </Reorder.Item>
   );
 }

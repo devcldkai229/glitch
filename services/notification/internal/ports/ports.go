@@ -44,6 +44,12 @@ type Blocks interface {
 	Blocked(ctx context.Context, actor uuid.UUID, userIDs []uuid.UUID) (map[uuid.UUID]bool, error)
 }
 
+// Friends lists a user's accepted friends (Identity internal read).
+type Friends interface {
+	// FriendIDs returns one page of accepted friend ids and the next cursor ("" at the end).
+	FriendIDs(ctx context.Context, userID uuid.UUID, cursor string) ([]uuid.UUID, string, error)
+}
+
 // NewNotification is one row to insert.
 type NewNotification struct {
 	ID            uuid.UUID
@@ -110,6 +116,9 @@ type Store interface {
 	OnMessageChanged(ctx context.Context, messageID uuid.UUID, revision int64, preview *string, deleted bool, now time.Time) (int64, error)
 	// CancelMemberMessages hides a removed member's message notifications of a community.
 	CancelMemberMessages(ctx context.Context, userID, communityID uuid.UUID, now time.Time) (int64, error)
+	// EraseUserStep runs one batch of account erasure; done=true once the
+	// notification.user_erasure_completed answer is written.
+	EraseUserStep(ctx context.Context, userID, requestID uuid.UUID, now time.Time) (bool, error)
 
 	List(ctx context.Context, userID uuid.UUID, unreadOnly bool, after *Cursor, limit int) ([]Item, error)
 	// UnreadCount counts at most capAt unread rows.

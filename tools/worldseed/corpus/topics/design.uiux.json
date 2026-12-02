@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "design.uiux",
+  "label_vi": "Thiết kế UI/UX",
+  "label_en": "UI/UX Design",
+  "group": "design",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "thiết kế dễ dùng",
+      "nghiên cứu",
+      "feedback"
+    ],
+    "en": [
+      "usability",
+      "accessibility",
+      "design feedback"
+    ]
+  }
+}

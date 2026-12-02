@@ -1,29 +1,15 @@
 "use client";
 
-import { useMemo } from "react";
-import { useSearchParams } from "next/navigation";
-
 import { AppShell } from "@/components/app-shell/app-shell";
-import { HomePage } from "@/components/home/home-page";
-import { getHomeDataset } from "@/data/home/home-fixtures";
-import { useHomeDatasetLive } from "@/hooks/use-home-dataset-live";
-import { useHomeUserLive } from "@/hooks/use-home-user-live";
+import { HomeView } from "@/components/home/home-view";
+import { useT } from "@/i18n/provider";
 
-/**
- * Client Home entry so `?view=new` can switch fixtures without blocking
- * static prerender of the /app segment.
- * Live overlays: Identity /me user + Community #6 rail.
- */
+/** Home (GL-ADR-033): live rooms, unread, people, highlights and recommendations. */
 export function HomeApp() {
-  const searchParams = useSearchParams();
-  const view = searchParams.get("view") === "new" ? "new" : "returning";
-  const base = useMemo(() => getHomeDataset(view), [view]);
-  const withUser = useHomeUserLive(base);
-  const dataset = useHomeDatasetLive(withUser);
-
+  const t = useT();
   return (
-    <AppShell dataset={dataset} title="Home">
-      <HomePage dataset={dataset} />
+    <AppShell title={t("nav.home")}>
+      <HomeView />
     </AppShell>
   );
 }

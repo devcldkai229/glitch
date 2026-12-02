@@ -1,10 +1,12 @@
 # syntax=docker/dockerfile:1
 
 FROM golang:1.25-alpine AS build
-WORKDIR /src
-COPY go.mod go.sum* ./
+# Built from the repository root (GL-ADR-050): the shared module is a local replace.
+WORKDIR /src/services/community
+COPY libs/go/platform /src/libs/go/platform
+COPY services/community/go.mod services/community/go.sum* ./
 RUN go mod download
-COPY . .
+COPY services/community/ ./
 RUN CGO_ENABLED=0 go build -o /out/api ./cmd/api
 
 FROM gcr.io/distroless/static-debian12:nonroot

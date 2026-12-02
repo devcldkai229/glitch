@@ -51,11 +51,14 @@ async function call<T>(
     /* empty body */
   }
   if (!res.ok) {
-    const e = (data ?? {}) as { error?: string; message?: string };
-    throw new MessagingError(res.status, e.error ?? "http_error", e.message ?? res.statusText);
+    const e = (data ?? {}) as { error?: string; message?: string } & Record<string, unknown>;
+    throw new MessagingError(res.status, e.error ?? "http_error", e.message ?? res.statusText, e);
   }
   return data as T;
 }
+
+/** Shared with sibling client modules (stickers) so every call keeps one error shape. */
+export const messagingCall = call;
 
 const enc = encodeURIComponent;
 
@@ -64,6 +67,54 @@ export type SendBody = {
   body: string;
   format?: "PLAIN" | "MARKDOWN";
   reply_to_id?: string | null;
+  /** Completed uploads (#23/#24) to attach, at most 10. */
+  attachment_ids?: string[];
+  /** A catalog sticker (never with attachments). */
+  sticker_id?: string;
+};
+
+export type UploadIntentWire = {
+  asset_id: string;
+  upload_url: string;
+  method: "PUT";
+  headers: { "Content-Type": string; "Content-Length": number };
+  expires_at: string;
+};
+
+export const REPORT_REASONS = ["SPAM", "HARASSMENT", "HATE", "SEXUAL", "VIOLENCE", "SELF_HARM", "MISINFORMATION", "OTHER"] as const;
+export type ReportReason = (typeof REPORT_REASONS)[number];
+export type ReportState = "OPEN" | "ACTIONED" | "DISMISSED";
+
+export type ReportWire = {
+  id: string;
+  community_id: string;
+  channel_id: string;
+  message_id: string;
+  reason: ReportReason;
+  note: string | null;
+  state: ReportState;
+  created_at: string;
+  resolved_at?: string;
+  resolved_by?: string;
+  /** True when the caller had reported this message before (nothing changed). */
+  already_reported?: boolean;
+};
+
+export type ReportQueueItemWire = Omit<ReportWire, "note"> & {
+  latest_note: string | null;
+  reports: number;
+  reasons: ReportReason[];
+  message?: MessageWire;
+};
+
+export type ReportQueueWire = { items: ReportQueueItemWire[]; next_cursor: string | null; profiles?: ProfilesWire };
+
+export type ReadStateWire = {
+  channel_id: string;
+  last_seq: number;
+  last_read_seq: number;
+  unread: number;
+  last_activity_at: string | null;
 };
 
 export const messagingApi = {
@@ -99,7 +150,30 @@ export const messagingApi = {
   pin: (channelId: string, messageId: string, pinned: boolean) =>
     call<void>(pinned ? "PUT" : "DELETE", `channels/${enc(channelId)}/pins/${enc(messageId)}`),
   pins: (channelId: string) => call<PinsWire>("GET", `channels/${enc(channelId)}/pins`),
+  /** Report a message to the channel's moderators (GL-ADR-056): 201 new, 200 already reported. */
+  report: (channelId: string, messageId: string, reason: ReportReason, note?: string) =>
+    call<ReportWire>("POST", `channels/${enc(channelId)}/messages/${enc(messageId)}/reports`, {
+      body: note ? { reason, note } : { reason },
+    }),
+  /** Moderation queue of the channels the caller moderates (empty when none). */
+  reportQueue: (communityId: string, state: ReportState, cursor?: string) =>
+    call<ReportQueueWire>("GET", `communities/${enc(communityId)}/reports`, { query: { state, cursor, limit: 20 } }),
+  /** One decision closes every open report of the message. */
+  resolveReport: (reportId: string, action: "DISMISS" | "DELETE_MESSAGE") =>
+    call<{ closed: number }>("POST", `reports/${enc(reportId)}/resolve`, { body: { action } }),
   markRead: (channelId: string, seq: number) => call<void>("PUT", `channels/${enc(channelId)}/read`, { body: { seq } }),
+  /** #22: unread counters for the channel list (≤ 100 ids per call). */
+  readStates: (channelIds: string[]) =>
+    call<{ items: ReadStateWire[] }>("POST", "read-states/query", { body: { channel_ids: channelIds } }),
+  /** #23: upload intent → a presigned PUT bound to Content-Type and Content-Length. */
+  uploadIntent: (channelId: string, file: { name: string; type: string; size: number }) =>
+    call<UploadIntentWire>("POST", `channels/${enc(channelId)}/uploads`, {
+      body: { filename: file.name, content_type: file.type, size: file.size },
+    }),
+  /** #24: the server verifies the stored object before it can be attached. */
+  completeUpload: (assetId: string) => call<void>("POST", `uploads/${enc(assetId)}/complete`),
+  /** #25: short-lived download/preview URL (scan-checked server-side). */
+  attachmentUrl: (assetId: string) => call<{ url: string; expires_at: string }>("GET", `attachments/${enc(assetId)}/url`),
 };
 
 export function newClientMessageId(): string {

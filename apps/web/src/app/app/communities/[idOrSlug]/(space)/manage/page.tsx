@@ -2,15 +2,16 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { ManagePageClient } from "./manage-client";
+import { getT } from "@/i18n/server";
+import { PageSkeleton } from "@/components/common/states";
 
 type Props = { params: Promise<{ idOrSlug: string }> };
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { idOrSlug } = await params;
-  return {
-    title: `Manage · ${idOrSlug}`,
-    description: "Channel and category management — local preview.",
-  };
+// No params here: a URL-dependent title keeps the route out of the shared prefetch shell
+// (Next 16.4 "URL data in generateMetadata()"). The page heading shows the community name.
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t("meta.manage") };
 }
 
 async function Body({ params }: Props) {
@@ -22,9 +23,7 @@ export default function ManagePage({ params }: Props) {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-[40vh] items-center justify-center text-sm text-glitch-muted">
-          Loading manage…
-        </div>
+        <PageSkeleton />
       }
     >
       <Body params={params} />

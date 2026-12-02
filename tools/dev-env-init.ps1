@@ -1,0 +1,381 @@
+<#
+.SYNOPSIS
+  Creates/updates the local .env files every service needs to run together
+  (Windows PowerShell 5.1). Run it yourself: it reads secrets, and agents
+  must not.
+
+.DESCRIPTION
+  - Reads services/identity/.env for the Cognito pool (COGNITO_ISSUER or
+    COGNITO_REGION + COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID) and the Identity
+    internal key (generated and added to identity/.env when missing).
+  - For community, messaging, notification, realtime, subscription, search: copies
+    .env.example to .env when missing, then sets DB URLs (local Compose
+    passwords), Cognito, internal keys (one per caller class, reused when
+    already present, generated otherwise), Redis, cache cluster, gRPC,
+    LocalStack SNS/SQS.
+  - Updates apps/web/.env.local with the BFF upstream URLs, the Identity
+    internal key, live data sources and the cache cluster.
+  Prints only key NAMES it changed, never values. Idempotent.
+
+.PARAMETER PostgresPort
+  Moves the compose Postgres host port (writes POSTGRES_PORT in
+  deploy/docker's env file). Recreate the container afterwards with
+  "docker compose up -d postgres" (same volume, data kept), then run
+  this script again so every DATABASE_URL follows the new port.
+
+.EXAMPLE
+  pnpm services:env
+.EXAMPLE
+  pnpm services:env -PostgresPort 5434
+#>
+param([string]$PostgresPort = "")
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+
+function Read-DotEnv([string]$Path) {
+  $map = @{}
+  if (-not (Test-Path -LiteralPath $Path)) { return $map }
+  foreach ($raw in Get-Content -LiteralPath $Path) {
+    $line = $raw.Trim()
+    if ($line -eq "" -or $line.StartsWith("#")) { continue }
+    $eq = $line.IndexOf("=")
+    if ($eq -lt 1) { continue }
+    $map[$line.Substring(0, $eq).Trim()] = $line.Substring($eq + 1).Trim().Trim('"').Trim("'")
+  }
+  return $map
+}
+
+function Test-Placeholder([string]$Value) {
+  return [string]::IsNullOrWhiteSpace($Value) -or $Value.Contains("<")
+}
+
+function Set-DotEnv([string]$Path, [hashtable]$Values, [string]$Label) {
+  $lines = @()
+  if (Test-Path -LiteralPath $Path) { $lines = @(Get-Content -LiteralPath $Path) }
+  $changed = @()
+  foreach ($key in $Values.Keys) {
+    $val = $Values[$key]
+    $idx = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+      if ($lines[$i] -match "^\s*#?\s*$([regex]::Escape($key))\s*=") { $idx = $i; break }
+    }
+    $new = "$key=$val"
+    if ($idx -ge 0) {
+      if ($lines[$idx] -ne $new) { $lines[$idx] = $new; $changed += $key }
+    } else {
+      $lines += $new; $changed += $key
+    }
+  }
+  Set-Content -LiteralPath $Path -Value $lines -Encoding ascii
+  if ($changed.Count -gt 0) { Write-Host "  $Label : set $($changed -join ', ')" }
+}
+
+function New-InternalKey {
+  $bytes = New-Object byte[] 32
+  [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+  return -join ($bytes | ForEach-Object { $_.ToString("x2") })
+}
+
+function Get-Or-NewKey([string]$Name, [hashtable[]]$Sources) {
+  foreach ($s in $Sources) {
+    if ($s.ContainsKey($Name) -and -not (Test-Placeholder $s[$Name]) -and $s[$Name].Length -ge 32) { return $s[$Name] }
+  }
+  return New-InternalKey
+}
+
+$svcDir = { param($n) Join-Path $root "services\$n" }
+$identityEnvPath = Join-Path (& $svcDir "identity") ".env"
+if (-not (Test-Path -LiteralPath $identityEnvPath)) {
+  throw "services/identity/.env is missing: create it from .env.example with your Cognito pool first."
+}
+$idEnv = Read-DotEnv $identityEnvPath
+
+$issuer = $idEnv["COGNITO_ISSUER"]
+if (Test-Placeholder $issuer) {
+  if ((Test-Placeholder $idEnv["COGNITO_REGION"]) -or (Test-Placeholder $idEnv["COGNITO_USER_POOL_ID"])) {
+    throw "identity/.env needs COGNITO_ISSUER or COGNITO_REGION + COGNITO_USER_POOL_ID."
+  }
+  $issuer = "https://cognito-idp.$($idEnv["COGNITO_REGION"]).amazonaws.com/$($idEnv["COGNITO_USER_POOL_ID"])"
+}
+$clientId = $idEnv["COGNITO_CLIENT_ID"]
+if (Test-Placeholder $clientId) { throw "identity/.env needs COGNITO_CLIENT_ID." }
+$jwks = "$issuer/.well-known/jwks.json"
+
+# Local role password: every <svc>_app/_migrate role shares the one Identity
+# already connects with (deploy/docker/postgres/init), so reuse it from
+# Identity's DATABASE_URL instead of hard-coding it here.
+$dbPw = $null
+if (-not (Test-Placeholder $idEnv["DATABASE_URL"])) {
+  try {
+    $info = ([System.Uri]$idEnv["DATABASE_URL"]).UserInfo
+    if ($info -match '^[^:]+:(.+)$') { $dbPw = [System.Uri]::UnescapeDataString($Matches[1]) }
+  } catch { }
+}
+if (-not $dbPw) { throw "Identity DATABASE_URL must carry the local Postgres role password." }
+$dbPwEnc = [System.Uri]::EscapeDataString($dbPw)
+
+$existing = @{}
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment")) {
+  $existing[$n] = Read-DotEnv (Join-Path (& $svcDir $n) ".env")
+}
+$all = @($idEnv) + @($existing.Values)
+$keys = @{
+  IDENTITY_INTERNAL_API_KEY       = Get-Or-NewKey "IDENTITY_INTERNAL_API_KEY" @($idEnv)
+  COMMUNITY_INTERNAL_API_KEY      = Get-Or-NewKey "COMMUNITY_INTERNAL_API_KEY" $all
+  MESSAGING_INTERNAL_API_KEY      = Get-Or-NewKey "MESSAGING_INTERNAL_API_KEY" @($existing["messaging"])
+  MESSAGING_CONTENT_DELETION_KEY  = Get-Or-NewKey "MESSAGING_CONTENT_DELETION_KEY" @($existing["messaging"])
+  MESSAGING_RETENTION_KEY         = Get-Or-NewKey "MESSAGING_RETENTION_KEY" @($existing["messaging"])
+  SUBSCRIPTION_INTERNAL_API_KEY   = Get-Or-NewKey "SUBSCRIPTION_INTERNAL_API_KEY" @($existing["subscription"])
+  SUBSCRIPTION_QUOTA_KEY          = Get-Or-NewKey "SUBSCRIPTION_QUOTA_KEY" @($existing["subscription"])
+  # Payments (GL-ADR-028): card fingerprint HMAC key and the local PayOS mock's merchant keys.
+  PAYMENT_CARD_FINGERPRINT_KEY    = Get-Or-NewKey "PAYMENT_CARD_FINGERPRINT_KEY" @($existing["subscription"])
+  PAYOS_API_KEY                   = Get-Or-NewKey "PAYOS_API_KEY" @($existing["subscription"])
+  PAYOS_CHECKSUM_KEY              = Get-Or-NewKey "PAYOS_CHECKSUM_KEY" @($existing["subscription"])
+  # Search (GL-ADR-029): internal key for QA/Catch-up/BFF callers.
+  SEARCH_INTERNAL_API_KEY         = Get-Or-NewKey "SEARCH_INTERNAL_API_KEY" @($existing["search"])
+  # LiveKit (GL-ADR-032): one secret shared by the SFU container and Media Control.
+  LIVEKIT_API_SECRET              = Get-Or-NewKey "LIVEKIT_API_SECRET" @($existing["media"], (Read-DotEnv (Join-Path $root "deploy\docker\.env")))
+  # Media internal reads (GL-ADR-036): Cosmetics asks who is in which voice room.
+  MEDIA_INTERNAL_API_KEY          = Get-Or-NewKey "MEDIA_INTERNAL_API_KEY" @($existing["media"], $existing["cosmetics"])
+  # GLINT & LIVE (GL-ADR-038/040/042): each new service's own internal key.
+  PUBLISHING_INTERNAL_API_KEY     = Get-Or-NewKey "PUBLISHING_INTERNAL_API_KEY" @($existing["publishing"])
+  BROADCAST_INTERNAL_API_KEY      = Get-Or-NewKey "BROADCAST_INTERNAL_API_KEY" @($existing["broadcast"], $existing["commerce"])
+  COMMERCE_INTERNAL_API_KEY       = Get-Or-NewKey "COMMERCE_INTERNAL_API_KEY" @($existing["commerce"])
+  COSMETICS_INTERNAL_API_KEY      = Get-Or-NewKey "COSMETICS_INTERNAL_API_KEY" @($existing["cosmetics"], $existing["commerce"])
+  # Payment Service (GL-ADR-053): owners (Commerce) call it with this key.
+  PAYMENT_INTERNAL_API_KEY        = Get-Or-NewKey "PAYMENT_INTERNAL_API_KEY" @($existing["payment"], $existing["commerce"])
+  # GLITCH Live (GL-ADR-040/041): signs playback grants and live-lane tickets;
+  # shared by Broadcast Control (issues) and the Realtime live lane (verifies).
+  LIVE_GRANT_SECRET               = Get-Or-NewKey "LIVE_GRANT_SECRET" @($existing["broadcast"], $existing["realtime"])
+}
+
+# Elasticsearch password: shared by Compose (deploy/docker/.env) and Search.
+$dockerEnvPath = Join-Path $root "deploy\docker\.env"
+$dockerEnv = Read-DotEnv $dockerEnvPath
+$esPw = $null
+foreach ($src in @(@{ v = $dockerEnv["ELASTIC_PASSWORD"] }, @{ v = $existing["search"]["ES_PASSWORD"] })) {
+  if (-not (Test-Placeholder $src.v)) { $esPw = $src.v; break }
+}
+if (-not $esPw) { $esPw = (New-InternalKey).Substring(0, 32) }
+
+$cache = "127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003,127.0.0.1:7004,127.0.0.1:7005,127.0.0.1:7006"
+$common = @{
+  COGNITO_ISSUER = $issuer; COGNITO_CLIENT_ID = $clientId; JWKS_URL = $jwks
+  IDENTITY_INTERNAL_URL = "http://127.0.0.1:8081"; COMMUNITY_INTERNAL_URL = "http://127.0.0.1:8082"
+  IDENTITY_INTERNAL_API_KEY = $keys.IDENTITY_INTERNAL_API_KEY; COMMUNITY_INTERNAL_API_KEY = $keys.COMMUNITY_INTERNAL_API_KEY
+  REDIS_URL = "redis://127.0.0.1:6379"
+  CACHE_REDIS_ADDRS = $cache; CACHE_REDIS_HOST_REMAP = "1"
+  IDENTITY_GRPC_ADDR = "127.0.0.1:9081"; COMMUNITY_GRPC_ADDR = "127.0.0.1:9082"
+}
+$sns = @{
+  SNS_ENDPOINT = "http://127.0.0.1:4566"; SNS_REGION = "ap-southeast-1"
+  SNS_TOPIC_ARN = "arn:aws:sns:ap-southeast-1:000000000000:glitch-local-domain-events"
+  SNS_ACCESS_KEY_ID = "test"; SNS_SECRET_ACCESS_KEY = "test"
+}
+# LocalStack SQS for the account erasure saga consumers (queue per service).
+function Get-SqsEnv([string]$Queue, [string]$UrlKey = "SQS_QUEUE_URL") {
+  return @{
+    SQS_ENDPOINT = "http://127.0.0.1:4566"; SQS_REGION = "ap-southeast-1"
+    $UrlKey = "http://127.0.0.1:4566/000000000000/glitch-local-$Queue"
+    SQS_ACCESS_KEY_ID = "test"; SQS_SECRET_ACCESS_KEY = "test"
+  }
+}
+
+# Host port of the compose Postgres (POSTGRES_PORT may move it off 5432 when
+# another local Postgres owns that port).
+$pgPort = "5432"
+try {
+  $mapped = (docker port glitch-postgres 5432/tcp 2>$null | Select-Object -First 1)
+  if ($mapped -match ':(\d+)$') { $pgPort = $Matches[1] }
+} catch { }
+if ($PostgresPort) {
+  if ($PostgresPort -notmatch '^\d{4,5}$') { throw "PostgresPort must be a port number." }
+  # An explicit port wins (the container may be stopped because its old port is taken).
+  $pgPort = $PostgresPort
+  Set-DotEnv $dockerEnvPath @{ POSTGRES_PORT = $PostgresPort } "deploy/docker"
+}
+Write-Host "Updating local env files (values are never printed):"
+$idVals = @{
+  IDENTITY_INTERNAL_API_KEY = $keys.IDENTITY_INTERNAL_API_KEY; GRPC_PORT = "9081"
+  CACHE_REDIS_ADDRS = $cache; CACHE_REDIS_HOST_REMAP = "1"; REDIS_URL = "redis://127.0.0.1:6379"
+  # Deletion guard (#61) and the erasure saga (outbox-relay, deletion-worker).
+  COMMUNITY_INTERNAL_URL = "http://127.0.0.1:8082"; COMMUNITY_INTERNAL_API_KEY = $keys.COMMUNITY_INTERNAL_API_KEY
+}
+foreach ($k in $sns.Keys) { $idVals[$k] = $sns[$k] }
+$idSqs = Get-SqsEnv "identity"
+foreach ($k in $idSqs.Keys) { $idVals[$k] = $idSqs[$k] }
+# Identity's DB URLs are owner-maintained (they carry the role password):
+# only their host port follows the compose Postgres, nothing else changes.
+foreach ($k in @("DATABASE_URL", "MIGRATION_DATABASE_URL")) {
+  $u = $idEnv[$k]
+  if ($u -and -not (Test-Placeholder $u)) {
+    $moved = $u -replace '@(127\.0\.0\.1|localhost):\d+/', ('@$1:' + $pgPort + '/')
+    if ($moved -ne $u) { $idVals[$k] = $moved }
+  }
+}
+Set-DotEnv $identityEnvPath $idVals "identity"
+
+Set-DotEnv $dockerEnvPath @{ ELASTIC_PASSWORD = $esPw; LIVEKIT_API_SECRET = $keys.LIVEKIT_API_SECRET } "deploy/docker"
+
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment")) {
+  $dir = & $svcDir $n
+  $envPath = Join-Path $dir ".env"
+  if (-not (Test-Path -LiteralPath $envPath)) {
+    Copy-Item -LiteralPath (Join-Path $dir ".env.example") -Destination $envPath
+    Write-Host "  $n : created .env from .env.example"
+  }
+  $v = @{}
+  foreach ($k in $common.Keys) { $v[$k] = $common[$k] }
+  if ($n -ne "realtime") {
+    $v["DATABASE_URL"] = "postgres://$($n)_app:$($dbPwEnc)@127.0.0.1:$($pgPort)/glitch?sslmode=disable&search_path=$n"
+    $v["MIGRATION_DATABASE_URL"] = "postgres://$($n)_migrate:$($dbPwEnc)@127.0.0.1:$($pgPort)/glitch?sslmode=disable&search_path=$n"
+  }
+  switch ($n) {
+    "community" {
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }; $v["GRPC_PORT"] = "9082"; $v.Remove("COMMUNITY_GRPC_ADDR")
+      # Plan limits (Subscription #13) for creates and member_limit sync.
+      $v["SUBSCRIPTION_INTERNAL_URL"] = "http://127.0.0.1:8086"; $v["SUBSCRIPTION_INTERNAL_API_KEY"] = $keys.SUBSCRIPTION_INTERNAL_API_KEY
+      $q = Get-SqsEnv "community"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
+    }
+    "messaging" {
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+      foreach ($k in @("MESSAGING_INTERNAL_API_KEY", "MESSAGING_CONTENT_DELETION_KEY", "MESSAGING_RETENTION_KEY")) { $v[$k] = $keys[$k] }
+      $q = Get-SqsEnv "messaging" "ERASURE_SQS_QUEUE_URL"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
+      # Upload plan limits (#13) and monthly storage quota (#14–#16).
+      $v["SUBSCRIPTION_INTERNAL_URL"] = "http://127.0.0.1:8086"; $v["SUBSCRIPTION_INTERNAL_API_KEY"] = $keys.SUBSCRIPTION_INTERNAL_API_KEY
+      $v["SUBSCRIPTION_QUOTA_KEY"] = $keys.SUBSCRIPTION_QUOTA_KEY
+    }
+    "subscription" {
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+      foreach ($k in @("SUBSCRIPTION_INTERNAL_API_KEY", "SUBSCRIPTION_QUOTA_KEY")) { $v[$k] = $keys[$k] }
+      # PayOS: the local mock (cmd/payos-mock) unless real merchant keys are already set.
+      $sub = $existing["subscription"]
+      if (-not $sub.ContainsKey("PAYOS_BASE_URL") -or (Test-Placeholder $sub["PAYOS_BASE_URL"]) -or $sub["PAYOS_BASE_URL"] -like "http://127.0.0.1:*") {
+        $v["PAYOS_BASE_URL"] = "http://127.0.0.1:8099"; $v["PAYOS_CLIENT_ID"] = "glitch-local-mock"
+        $v["PAYOS_API_KEY"] = $keys.PAYOS_API_KEY; $v["PAYOS_CHECKSUM_KEY"] = $keys.PAYOS_CHECKSUM_KEY
+      }
+      $v["PAYMENT_CARD_FINGERPRINT_KEY"] = $keys.PAYMENT_CARD_FINGERPRINT_KEY
+      $v["PAYMENT_RETURN_URL"] = "http://localhost:3000/app/billing/return"
+      $q = Get-SqsEnv "subscription"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
+    }
+    "notification" {
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+      $v["SQS_ENDPOINT"] = "http://127.0.0.1:4566"; $v["SQS_REGION"] = "ap-southeast-1"
+      $v["SQS_QUEUE_URL"] = "http://127.0.0.1:4566/000000000000/glitch-local-notification"
+      $v["SQS_ACCESS_KEY_ID"] = "test"; $v["SQS_SECRET_ACCESS_KEY"] = "test"
+    }
+    "search" {
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_INTERNAL_URL", "COMMUNITY_INTERNAL_URL")) { $v.Remove($k) }
+      $v["PORT"] = "8090"
+      $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"; $v["MESSAGING_INTERNAL_API_KEY"] = $keys.MESSAGING_INTERNAL_API_KEY
+      $v["SEARCH_INTERNAL_API_KEY"] = $keys.SEARCH_INTERNAL_API_KEY
+      $v["ES_URL"] = "http://127.0.0.1:9200"; $v["ES_USERNAME"] = "elastic"; $v["ES_PASSWORD"] = $esPw
+      $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
+      $q = Get-SqsEnv "search"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
+    }
+    "media" {
+      # Media Control (GL-ADR-032): LiveKit admin API on loopback, browser
+      # signaling through Traefik's RTC edge (ForwardAuth back to Media).
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_GRPC_ADDR", "COMMUNITY_GRPC_ADDR")) { $v.Remove($k) }
+      $v["PORT"] = "8087"; $v["HTTP_BIND"] = "127.0.0.1"
+      $v["LIVEKIT_API_URL"] = "http://127.0.0.1:7880"; $v["LIVEKIT_PUBLIC_URL"] = "ws://rtc.localhost"
+      $v["LIVEKIT_API_KEY"] = "glitch-local"; $v["LIVEKIT_API_SECRET"] = $keys.LIVEKIT_API_SECRET
+      $v["MEDIA_INTERNAL_API_KEY"] = $keys.MEDIA_INTERNAL_API_KEY
+    }
+    "cosmetics" {
+      # Cosmetics (GL-ADR-034): Community + Messaging internal reads for the effect triggers.
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_GRPC_ADDR", "COMMUNITY_GRPC_ADDR")) { $v.Remove($k) }
+      $v["PORT"] = "8091"; $v["HTTP_BIND"] = "127.0.0.1"
+      $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"; $v["MESSAGING_INTERNAL_API_KEY"] = $keys.MESSAGING_INTERNAL_API_KEY
+      # Designer Studio asset library (GL-ADR-035): LocalStack S3, shared assets bucket.
+      $v["S3_ENDPOINT"] = "http://127.0.0.1:4566"; $v["S3_REGION"] = "ap-southeast-1"; $v["S3_BUCKET"] = "glitch-local-assets"
+      $v["S3_ACCESS_KEY_ID"] = "test"; $v["S3_SECRET_ACCESS_KEY"] = "test"
+      # Voice-join entrance (GL-ADR-036): Media internal read.
+      $v["MEDIA_INTERNAL_URL"] = "http://127.0.0.1:8087"; $v["MEDIA_INTERNAL_API_KEY"] = $keys.MEDIA_INTERNAL_API_KEY
+      # Live gift effects (GL-ADR-042): Commerce reads them over /internal.
+      $v["COSMETICS_INTERNAL_API_KEY"] = $keys.COSMETICS_INTERNAL_API_KEY
+    }
+    "publishing" {
+      # Publishing (GL-ADR-038): Glints; LocalStack S3 quarantine + assets buckets, SNS events.
+      # Keeps CACHE_REDIS_ADDRS: hot Glint reads go through cachex (M7).
+      foreach ($k in @("IDENTITY_GRPC_ADDR", "COMMUNITY_GRPC_ADDR")) { $v.Remove($k) }
+      $v["PORT"] = "8092"; $v["HTTP_BIND"] = "127.0.0.1"
+      $v["PUBLISHING_INTERNAL_API_KEY"] = $keys.PUBLISHING_INTERNAL_API_KEY
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+      $v["S3_ENDPOINT"] = "http://127.0.0.1:4566"; $v["S3_REGION"] = "ap-southeast-1"
+      $v["S3_QUARANTINE_BUCKET"] = "glitch-local-uploads"; $v["S3_BUCKET"] = "glitch-local-assets"
+      $v["S3_ACCESS_KEY_ID"] = "test"; $v["S3_SECRET_ACCESS_KEY"] = "test"
+    }
+    "broadcast" {
+      # Broadcast Control (GL-ADR-040): Media stage, LiveKit Egress, MediaMTX auth callback.
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_GRPC_ADDR", "COMMUNITY_GRPC_ADDR")) { $v.Remove($k) }
+      $v["PORT"] = "8093"; $v["HTTP_BIND"] = "127.0.0.1"
+      $v["BROADCAST_INTERNAL_API_KEY"] = $keys.BROADCAST_INTERNAL_API_KEY
+      $v["MEDIA_INTERNAL_URL"] = "http://127.0.0.1:8087"; $v["MEDIA_INTERNAL_API_KEY"] = $keys.MEDIA_INTERNAL_API_KEY
+      $v["LIVEKIT_API_URL"] = "http://127.0.0.1:7880"; $v["LIVEKIT_API_KEY"] = "glitch-local"; $v["LIVEKIT_API_SECRET"] = $keys.LIVEKIT_API_SECRET
+      $v["LIVE_GRANT_SECRET"] = $keys.LIVE_GRANT_SECRET; $v["REDIS_LIVE_URL"] = "redis://127.0.0.1:6380/0"
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+    }
+    "commerce" {
+      # Commerce (GL-ADR-042): Flares simulator; asks Broadcast Control who may receive gifts.
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_GRPC_ADDR", "COMMUNITY_GRPC_ADDR")) { $v.Remove($k) }
+      $v["PORT"] = "8094"; $v["HTTP_BIND"] = "127.0.0.1"
+      $v["COMMERCE_INTERNAL_API_KEY"] = $keys.COMMERCE_INTERNAL_API_KEY
+      $v["BROADCAST_INTERNAL_URL"] = "http://127.0.0.1:8093"; $v["BROADCAST_INTERNAL_API_KEY"] = $keys.BROADCAST_INTERNAL_API_KEY
+      # Gift effects are Cosmetics GIFT_EFFECT items (pinned by revision); gift frames go to the live lane Redis.
+      $v["COSMETICS_INTERNAL_URL"] = "http://127.0.0.1:8091"; $v["COSMETICS_INTERNAL_API_KEY"] = $keys.COSMETICS_INTERNAL_API_KEY
+      $v["REDIS_LIVE_URL"] = "redis://127.0.0.1:6380/0"
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+      # Coin top-ups (GL-ADR-043): the same local PayOS mock as Subscription (merchant keys shared).
+      $com = $existing["commerce"]
+      if (-not $com.ContainsKey("PAYOS_BASE_URL") -or (Test-Placeholder $com["PAYOS_BASE_URL"]) -or $com["PAYOS_BASE_URL"] -like "http://127.0.0.1:*") {
+        $v["PAYOS_BASE_URL"] = "http://127.0.0.1:8099"; $v["PAYOS_CLIENT_ID"] = "glitch-local-mock"
+        $v["PAYOS_API_KEY"] = $keys.PAYOS_API_KEY; $v["PAYOS_CHECKSUM_KEY"] = $keys.PAYOS_CHECKSUM_KEY
+      }
+      $v["TOPUP_RETURN_URL"] = "http://localhost:3000/app/wallet/topup/return"
+      # Payments go through the Payment Service (GL-ADR-053).
+      $v["PAYMENT_INTERNAL_URL"] = "http://127.0.0.1:8096"; $v["PAYMENT_INTERNAL_API_KEY"] = $keys.PAYMENT_INTERNAL_API_KEY
+    }
+    "payment" {
+      # Payment Service (GL-ADR-053): intents, card simulator, PayOS (local mock), owner callbacks.
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_GRPC_ADDR", "COMMUNITY_GRPC_ADDR", "REDIS_URL")) { $v.Remove($k) }
+      $v["PORT"] = "8096"; $v["HTTP_BIND"] = "127.0.0.1"
+      $v["PAYMENT_INTERNAL_API_KEY"] = $keys.PAYMENT_INTERNAL_API_KEY
+      $v["PAYOS_BASE_URL"] = "http://127.0.0.1:8099"; $v["PAYOS_CLIENT_ID"] = "glitch-local-mock"
+      $v["PAYOS_API_KEY"] = $keys.PAYOS_API_KEY; $v["PAYOS_CHECKSUM_KEY"] = $keys.PAYOS_CHECKSUM_KEY
+      $v["COMMERCE_CALLBACK_URL"] = "http://127.0.0.1:8094/internal/v1/payment-events"
+      $v["COMMERCE_INTERNAL_API_KEY"] = $keys.COMMERCE_INTERNAL_API_KEY
+    }
+    "realtime" {
+      $v["WS_PUBLIC_URL"] = "ws://127.0.0.1:8084/ws"; $v["WS_ALLOWED_ORIGINS"] = "localhost:3000"
+      # Live lane (GL-ADR-041, cmd/live on :8095): verifies Broadcast's tickets, own Redis.
+      $v["LIVE_GRANT_SECRET"] = $keys.LIVE_GRANT_SECRET; $v["REDIS_LIVE_URL"] = "redis://127.0.0.1:6380/0"; $v["LIVE_PORT"] = "8095"
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP")) { $v.Remove($k) }
+    }
+  }
+  Set-DotEnv $envPath $v $n
+}
+
+$webEnv = Join-Path $root "apps\web\.env.local"
+if (-not (Test-Path -LiteralPath $webEnv)) {
+  Copy-Item -LiteralPath (Join-Path $root "apps\web\.env.example") -Destination $webEnv
+  Write-Host "  web : created .env.local from .env.example (set NEXTAUTH_SECRET yourself)"
+}
+Set-DotEnv $webEnv @{
+  IDENTITY_INTERNAL_URL = "http://127.0.0.1:8081"; COMMUNITY_INTERNAL_URL = "http://127.0.0.1:8082"
+  MESSAGING_INTERNAL_URL = "http://127.0.0.1:8083"; REALTIME_INTERNAL_URL = "http://127.0.0.1:8084"
+  NOTIFICATION_INTERNAL_URL = "http://127.0.0.1:8085"; SUBSCRIPTION_INTERNAL_URL = "http://127.0.0.1:8086"
+  SEARCH_INTERNAL_URL = "http://127.0.0.1:8090"; MEDIA_INTERNAL_URL = "http://127.0.0.1:8087"
+  COSMETICS_INTERNAL_URL = "http://127.0.0.1:8091"
+  PUBLISHING_INTERNAL_URL = "http://127.0.0.1:8092"; BROADCAST_INTERNAL_URL = "http://127.0.0.1:8093"
+  COMMERCE_INTERNAL_URL = "http://127.0.0.1:8094"
+  NEXT_PUBLIC_REALTIME_WS_URL = "ws://127.0.0.1:8084/ws"; NEXT_PUBLIC_LIVE_BOARD_WS_URL = "ws://127.0.0.1:8095/live/board"
+  IDENTITY_INTERNAL_KEY = $keys.IDENTITY_INTERNAL_API_KEY
+  NEXT_PUBLIC_COMMUNITY_DATA_SOURCE = "live"; NEXT_PUBLIC_MESSAGING_DATA_SOURCE = "live"
+  NEXT_PUBLIC_IDENTITY_PROFILE_MODE = "live"
+  CACHE_REDIS_ADDRS = $cache; CACHE_REDIS_HOST_REMAP = "1"
+  COGNITO_ISSUER = $issuer; COGNITO_CLIENT_ID = $clientId
+} "web"
+Write-Host "Done. Next: pnpm services:db-ensure ; pnpm services:migrate ; pnpm search:es-init ; pnpm services:run ; pnpm --filter web dev"
+# Success: do not leak the exit code of a probe command run above (dev-up reads it).
+exit 0

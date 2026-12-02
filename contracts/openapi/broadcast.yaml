@@ -1,0 +1,190 @@
+openapi: 3.1.0
+info:
+  title: GLITCH Broadcast Control API
+  version: 1.0.0
+  description: |
+    GLITCH Live (GL-ADR-040/044/045/048): broadcast lifecycle, stage, viewer
+    admission (playback grant + live-lane ticket), cohosts, moderation.
+    Prose contract: contracts/broadcast-live-api.md. Route coverage is
+    checked against the Go code by `node tools/contracts-check.mjs` (CI).
+servers:
+  - url: http://127.0.0.1:8093
+security:
+  - cognitoAccess: []
+paths:
+  /v1/broadcasts:
+    post:
+      summary: Create a DRAFT broadcast (personal, community or channel origin).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [origin_type, title, audience, orientation]
+              properties:
+                origin_type: { type: string, enum: [PERSONAL, COMMUNITY, CHANNEL] }
+                community_id: { type: string, format: uuid }
+                channel_id: { type: string, format: uuid }
+                title: { type: string, maxLength: 120 }
+                audience: { type: string, enum: [PUBLIC, FOLLOWERS, COMMUNITY, CHANNEL] }
+                discoverable: { type: boolean }
+                orientation: { type: string, enum: [PORTRAIT, LANDSCAPE] }
+                topic_key: { type: string }
+      responses:
+        "201": { $ref: "#/components/responses/Broadcast" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "403": { description: Missing START_LIVE in the community or channel }
+        "409": { description: The host already has an open broadcast }
+  /v1/broadcasts/live:
+    get:
+      summary: Discoverable lives (Discovery).
+      responses: { "200": { $ref: "#/components/responses/BroadcastList" } }
+  /v1/communities/{id}/broadcasts/live:
+    get:
+      summary: Lives of one community the caller may watch.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { $ref: "#/components/responses/BroadcastList" }, "404": { $ref: "#/components/responses/NotFound" } }
+  /v1/me/broadcasts:
+    get:
+      summary: The caller's own broadcasts.
+      responses: { "200": { $ref: "#/components/responses/BroadcastList" } }
+  /v1/broadcasts/{id}:
+    get:
+      summary: One broadcast (404 when the caller may not watch).
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { $ref: "#/components/responses/Broadcast" }, "404": { $ref: "#/components/responses/NotFound" } }
+  /v1/broadcasts/{id}/thumbnail:
+    get:
+      summary: Latest thumbnail JPEG of a live.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: JPEG, content: { image/jpeg: { schema: { type: string, format: binary } } } }, "404": { $ref: "#/components/responses/NotFound" } }
+  /v1/broadcasts/{id}/stage:
+    post:
+      summary: Host / cohost takes a stage seat (LiveKit token).
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: Stage seat, content: { application/json: { schema: { type: object, additionalProperties: true } } } }, "403": { description: Not on the stage } }
+  /v1/broadcasts/{id}/start:
+    post:
+      summary: Go live (version-checked); LIVE only once the first playlist plays.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { version: { type: integer } } } } } }
+      responses: { "200": { $ref: "#/components/responses/Broadcast" }, "409": { description: Stale version or wrong state } }
+  /v1/broadcasts/{id}/end:
+    post:
+      summary: End the broadcast (host).
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { $ref: "#/components/responses/Broadcast" }, "404": { $ref: "#/components/responses/NotFound" } }
+  /v1/broadcasts/{id}/playback:
+    post:
+      summary: Short-lived playback grant (HLS URL) for a viewer who may watch.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: Grant, content: { application/json: { schema: { type: object, properties: { url: { type: string }, grant: { type: string }, expires_at: { type: string, format: date-time } } } } } }, "404": { $ref: "#/components/responses/NotFound" } }
+  /v1/broadcasts/{id}/ticket:
+    post:
+      summary: Live-lane ticket (chat, reactions, gifts frames); carries role HOST, COHOST or MODERATOR.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: Ticket, content: { application/json: { schema: { type: object, properties: { ticket: { type: string }, ws_url: { type: string } } } } } }, "404": { $ref: "#/components/responses/NotFound" } }
+  /v1/broadcasts/{id}/shares:
+    post:
+      summary: Count a share (copy link / native share).
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { channel: { type: string, enum: [COPY_LINK, NATIVE] } } } } } }
+      responses: { "204": { description: Counted } }
+  /v1/broadcasts/{id}/cohost-invitation:
+    post:
+      summary: Host invites a cohost.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody: { content: { application/json: { schema: { type: object, required: [user_id], properties: { user_id: { type: string, format: uuid } } } } } }
+      responses: { "204": { description: Invited }, "404": { $ref: "#/components/responses/NotFound" } }
+  /v1/broadcasts/{id}/cohosts:
+    post:
+      summary: The invitee accepts or declines.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody: { content: { application/json: { schema: { type: object, required: [accept], properties: { accept: { type: boolean } } } } } }
+      responses: { "204": { description: Answered } }
+  /v1/broadcasts/{id}/moderation:
+    get:
+      summary: Moderation panel (host or moderator; else 404).
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: Panel
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  slow_mode_seconds: { type: integer }
+                  gifts_enabled: { type: boolean }
+                  gifts_allowed: { type: boolean }
+                  moderators: { type: array, items: { type: string, format: uuid } }
+                  restricted: { type: array, items: { $ref: "#/components/schemas/Restriction" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      summary: A moderation action (host or moderator).
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [BAN_CHAT, UNBAN_CHAT, TIMEOUT_CHAT, BAN_WATCH, UNBAN_WATCH, SLOW_MODE, DISABLE_GIFTS, ENABLE_GIFTS] }
+                user_id: { type: string, format: uuid }
+                seconds: { type: integer, minimum: 0, maximum: 300 }
+                duration_seconds: { type: integer, minimum: 60, maximum: 86400 }
+      responses: { "204": { description: Done }, "400": { $ref: "#/components/responses/Invalid" }, "404": { $ref: "#/components/responses/NotFound" } }
+  /v1/broadcasts/{id}/moderators:
+    post:
+      summary: Host appoints or removes a moderator (max 20).
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [user_id, active], properties: { user_id: { type: string, format: uuid }, active: { type: boolean } } } } } }
+      responses: { "204": { description: Done }, "400": { $ref: "#/components/responses/Invalid" }, "404": { $ref: "#/components/responses/NotFound" } }
+components:
+  securitySchemes:
+    cognitoAccess: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+  responses:
+    Broadcast: { description: Broadcast, content: { application/json: { schema: { $ref: "#/components/schemas/Broadcast" } } } }
+    BroadcastList: { description: Broadcasts, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Broadcast" } } } } } } }
+    NotFound: { description: Not found or not visible, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Invalid: { description: Invalid input, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  schemas:
+    Error: { type: object, required: [error], properties: { error: { type: string }, message: { type: string } } }
+    Broadcast:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        host_user_id: { type: string, format: uuid }
+        origin_type: { type: string, enum: [PERSONAL, COMMUNITY, CHANNEL] }
+        community_id: { type: [string, "null"], format: uuid }
+        channel_id: { type: [string, "null"], format: uuid }
+        title: { type: string }
+        orientation: { type: string, enum: [PORTRAIT, LANDSCAPE] }
+        audience: { type: string }
+        discoverable: { type: boolean }
+        gifts_enabled: { type: boolean }
+        chat_mode: { type: string }
+        slow_mode_seconds: { type: integer }
+        state: { type: string, enum: [DRAFT, STARTING, LIVE, RECONNECTING, ENDING, ENDED, FAILED, CANCELLED] }
+        generation: { type: integer }
+        live_at: { type: [string, "null"], format: date-time }
+        ended_at: { type: [string, "null"], format: date-time }
+        viewers: { type: integer }
+        role: { type: string, description: "caller's role: HOST, COHOST, INVITED or empty" }
+        topic_key: { type: [string, "null"] }
+        version: { type: integer }
+      additionalProperties: true
+    Restriction:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        kind: { type: string, enum: [CHAT, WATCH] }
+        action: { type: string, enum: [BAN_CHAT, TIMEOUT_CHAT, BAN_WATCH] }
+        until: { type: string, format: date-time }
+        by: { type: string, format: uuid }
+        at: { type: string, format: date-time }

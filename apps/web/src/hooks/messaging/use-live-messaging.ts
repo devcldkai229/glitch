@@ -1,13 +1,13 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
+import { onCommunityOpened } from "@/lib/cosmetics/triggers";
 import { isUnauthorized, messagingErrorText } from "@/lib/messaging/errors";
 import { messagingApi } from "@/lib/messaging/live-client";
-import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { messagingQueryKeys } from "@/lib/messaging/query-keys";
 import { useRealtimeChannel, useRealtimeRevoked, useRealtimeState } from "@/providers/realtime-provider";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
@@ -43,13 +43,17 @@ function useRedirectOn401(error: unknown) {
 
 /** Loads and keeps fresh one channel's newest page and pins (live mode only). */
 export function useLiveChannel(communityId: string, channelId: string | undefined) {
-  const enabled = isMessagingLive() && Boolean(channelId);
+  const enabled = Boolean(channelId);
   const live = useCommunityWorkspaceStore((s) => s.live);
-  const { data: session } = useSession();
+  const { data: session } = useAppSession();
   const visible = useTabVisible();
   const rt = useRealtimeState();
   const poll = visible && rt !== "open" ? FALLBACK_POLL_MS : false;
   useRealtimeChannel(enabled ? communityId : undefined, enabled ? channelId : undefined);
+  // Entrance effect (GL-ADR-034): asked once per community per tab session; the server dedups.
+  useEffect(() => {
+    if (communityId) onCommunityOpened(communityId);
+  }, [communityId]);
 
   useEffect(() => {
     if (live && session?.userId) live.setActor(communityId, session.userId);
@@ -118,7 +122,7 @@ export function useLiveThread(communityId: string, rootMessageId: string | null)
   );
   const visible = useTabVisible();
   const rt = useRealtimeState();
-  const enabled = isMessagingLive() && Boolean(threadId);
+  const enabled = Boolean(threadId);
   const replies = useQuery({
     queryKey: messagingQueryKeys.thread(threadId ?? ""),
     queryFn: () => messagingApi.threadReplies(threadId!),

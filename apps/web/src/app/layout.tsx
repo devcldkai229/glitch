@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
-import { Geist_Mono, Manrope, Syne } from "next/font/google";
-import type { ReactNode } from "react";
+import { Be_Vietnam_Pro, Geist_Mono, Manrope, Syne } from "next/font/google";
+import { Suspense, type ReactNode } from "react";
 
+import { LocaleRoot } from "@/i18n/locale-root";
 import { AppProviders } from "@/providers/app-providers";
 
 import "./globals.css";
@@ -12,9 +13,16 @@ const syne = Syne({
   weight: ["500", "600", "700", "800"],
 });
 
+/** Headings: Syne has no Vietnamese glyphs, so it is kept for the wordmark only. */
+const beVietnam = Be_Vietnam_Pro({
+  variable: "--font-be-vietnam",
+  subsets: ["latin", "vietnamese"],
+  weight: ["500", "600", "700", "800"],
+});
+
 const manrope = Manrope({
   variable: "--font-manrope",
-  subsets: ["latin"],
+  subsets: ["latin", "vietnamese"],
   weight: ["400", "500", "600", "700"],
 });
 
@@ -51,10 +59,15 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       lang="en"
       // next-themes sets the theme class before paint (dark by default).
       suppressHydrationWarning
-      className={`${syne.variable} ${manrope.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${syne.variable} ${beVietnam.variable} ${manrope.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="flex min-h-full flex-col bg-glitch-bg text-glitch-text">
-        <AppProviders>{children}</AppProviders>
+        <AppProviders>
+          {/* The locale is per request (cookie); everything below streams after it. */}
+          <Suspense fallback={null}>
+            <LocaleRoot>{children}</LocaleRoot>
+          </Suspense>
+        </AppProviders>
       </body>
     </html>
   );

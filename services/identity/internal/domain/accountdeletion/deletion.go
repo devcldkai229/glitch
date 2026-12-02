@@ -16,13 +16,15 @@ const (
 	StatePausedLegalHold State = "PAUSED_LEGAL_HOLD"
 	StateCompleted       State = "COMPLETED"
 	StateFailed          State = "FAILED"
+	// StateCancelled: the user withdrew the request during the grace period.
+	StateCancelled State = "CANCELLED"
 )
 
 // Valid reports whether s is an allowed State.
 func (s State) Valid() bool {
 	switch s {
 	case StateRequested, StateScheduled, StateProcessing,
-		StatePausedLegalHold, StateCompleted, StateFailed:
+		StatePausedLegalHold, StateCompleted, StateFailed, StateCancelled:
 		return true
 	default:
 		return false
@@ -46,9 +48,9 @@ func CanTransition(from, to State) bool {
 	}
 	switch from {
 	case StateRequested:
-		return to == StateScheduled || to == StatePausedLegalHold || to == StateFailed
+		return to == StateScheduled || to == StatePausedLegalHold || to == StateFailed || to == StateCancelled
 	case StateScheduled:
-		return to == StateProcessing || to == StatePausedLegalHold || to == StateFailed
+		return to == StateProcessing || to == StatePausedLegalHold || to == StateFailed || to == StateCancelled
 	case StateProcessing:
 		return to == StateCompleted || to == StatePausedLegalHold || to == StateFailed
 	case StatePausedLegalHold:

@@ -26,11 +26,13 @@ type Message struct {
 	DeleteReason        *DeleteReason
 	PinnedAt            *time.Time
 	AttachmentsCount    int16
-	ExpiresAt           *time.Time
-	ModerationState     ModerationState
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
-	Version             int64
+	// StickerID is set for a sticker message (then no body text and no attachments).
+	StickerID       *uuid.UUID
+	ExpiresAt       *time.Time
+	ModerationState ModerationState
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	Version         int64
 }
 
 // Revision is an append-only edit history entry for a message.

@@ -22,7 +22,12 @@ import {
   type PlanWire,
   type StatusView,
 } from "@/lib/subscription/live";
+import { CheckoutDialog } from "@/components/subscription/checkout-dialog";
+import { PaymentMethods } from "@/components/subscription/payment-methods";
+import { useFormat, useT } from "@/i18n/provider";
 import { cn } from "@/lib/utils";
+import { useState } from "react";
+import type { InvoiceWire } from "@/lib/subscription/live";
 
 const TONE: Record<StatusView["tone"], string> = {
   success: "bg-glitch-success/15 text-glitch-success",
@@ -39,21 +44,19 @@ const INVOICE_TONE: Record<string, string> = {
   DRAFT: "bg-glitch-surface-2 text-glitch-muted",
 };
 
-const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "—");
-
-function errorText(err: unknown): string {
-  if (!(err instanceof BffError)) return "Something went wrong.";
+function errorText(t: (k: string) => string, err: unknown): string {
+  if (!(err instanceof BffError)) return t("common.somethingWrong");
   switch (err.code) {
     case "ALREADY_SUBSCRIBED":
-      return "You already have a subscription.";
+      return t("billing.errAlreadySubscribed");
     case "VERSION_CONFLICT":
-      return "Your plan changed in another tab — refreshed.";
+      return t("billing.errVersion");
     case "CONFLICT":
-      return "That isn't possible right now (pay the open invoice first?).";
+      return t("billing.errConflict");
     case "FORBIDDEN":
-      return "Only the community owner can change its plan.";
+      return t("billing.errOwnerOnly");
     default:
-      return err.message;
+      return t("common.somethingWrong");
   }
 }
 
@@ -65,6 +68,12 @@ function errorText(err: unknown): string {
 export function LiveBillingView({ scope, communityId, title }: { scope: "USER" | "COMMUNITY"; communityId?: string; title?: string }) {
   const qc = useQueryClient();
   const meId = useShell().data?.me?.id;
+  const tv = useT();
+  const t = (k: string) => tv(k);
+  const fmt = useFormat();
+  const date = (iso: string | null) => (iso ? fmt.date(iso) : "—");
+  const [paying, setPaying] = useState<InvoiceWire | null>(null);
+  const subscriberId = scope === "COMMUNITY" ? communityId : meId;
   const key = bffKeys.billing(scope, communityId);
   const q = useQuery({
     queryKey: key,
@@ -94,12 +103,18 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
     },
     onSuccess: (_d, v) => {
       toast.success(
-        v.kind === "subscribe" ? `Welcome to ${v.plan!.name}!` : v.kind === "change" ? "Plan updated." : v.kind === "cancel" ? "Your plan will end at the period end." : "Your plan will continue.",
+        v.kind === "subscribe"
+          ? tv("billing.welcome", { name: v.plan!.name })
+          : v.kind === "change"
+            ? t("billing.planUpdated")
+            : v.kind === "cancel"
+              ? t("billing.willEnd")
+              : t("billing.willContinue"),
       );
       refresh();
     },
     onError: (err) => {
-      toast.error(errorText(err));
+      toast.error(errorText(t, err));
       refresh();
     },
   });
@@ -112,7 +127,7 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
       </div>
     );
   }
-  if (q.isError) return <ErrorState title="Billing is unavailable" description={errorText(q.error)} onRetry={() => void q.refetch()} />;
+  if (q.isError) return <ErrorState title={t("billing.unavailableTitle")} description={errorText(t, q.error)} onRetry={() => void q.refetch()} />;
 
   const data = q.data;
   const current = sub?.plan ?? data.overview.plan;
@@ -128,26 +143,30 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
         <div aria-hidden className="pointer-events-none absolute -top-16 -right-16 size-56 rounded-full bg-glitch-accent/20 blur-3xl" />
         <div className="relative flex flex-wrap items-start justify-between gap-6">
           <div className="space-y-3">
-            <p className="text-xs font-semibold tracking-wider text-glitch-muted uppercase">{title ?? (scope === "USER" ? "Your plan" : "Community plan")}</p>
+            <p className="text-xs font-semibold tracking-wider text-glitch-muted uppercase">{title ?? (scope === "USER" ? t("billing.yourPlan") : t("billing.communityPlan"))}</p>
             <div className="flex flex-wrap items-center gap-3">
               <h2 className="font-display text-3xl font-semibold text-glitch-text">{current.name}</h2>
-              <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-semibold", TONE[status.tone])}>{status.label}</span>
+              {/* The free plan's name already says it: no badge or price line repeating "Free". */}
+              {status.label !== current.name ? (
+                <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-semibold", TONE[status.tone])}>{status.label}</span>
+              ) : null}
             </div>
-            <p className="text-sm text-glitch-muted">
-              {money(current.price_minor, current.currency)}
-              {current.price_minor > 0 ? ` / ${current.billing_period === "YEARLY" ? "year" : "month"}` : ""}
-            </p>
+            {current.price_minor > 0 ? (
+              <p className="text-sm text-glitch-muted">
+                {money(current.price_minor, current.currency)} {current.billing_period === "YEARLY" ? t("billing.perYear") : t("billing.perMonth")}
+              </p>
+            ) : null}
             {status.detail ? <p className="max-w-lg text-sm text-glitch-text/90">{status.detail}</p> : null}
           </div>
           {sub && ["TRIALING", "ACTIVE"].includes(sub.status) ? (
             <div className="flex gap-2">
               {sub.cancel_at_period_end ? (
                 <Button onClick={() => act.mutate({ kind: "resume" })} disabled={act.isPending}>
-                  <Sparkles /> Keep my plan
+                  <Sparkles /> {t("billing.keepPlan")}
                 </Button>
               ) : (
                 <Button variant="outline" onClick={() => act.mutate({ kind: "cancel" })} disabled={act.isPending}>
-                  Cancel plan
+                  {t("billing.cancelPlan")}
                 </Button>
               )}
             </div>
@@ -158,10 +177,10 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
       {/* Plans */}
       <section aria-labelledby="plans-h" className="space-y-4">
         <h3 id="plans-h" className="flex items-center gap-2 font-display text-lg font-semibold text-glitch-text">
-          <Star className="size-4 text-glitch-accent" aria-hidden /> Plans
+          <Star className="size-4 text-glitch-accent" aria-hidden /> {t("billing.plans")}
         </h3>
         {plans.length === 0 ? (
-          <EmptyState compact icon={Star} title="No plans available" />
+          <EmptyState compact icon={Star} title={t("billing.noPlans")} />
         ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {plans.map((p) => {
@@ -177,13 +196,13 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
                 >
                   <div className="flex items-center justify-between gap-2">
                     <h4 className="font-display text-lg font-semibold text-glitch-text">{p.name}</h4>
-                    {action === "current" ? <Badge>Current</Badge> : featured ? <Badge variant="secondary">Popular</Badge> : null}
+                    {action === "current" ? <Badge>{t("billing.badgeCurrent")}</Badge> : featured ? <Badge variant="secondary">{t("billing.badgePopular")}</Badge> : null}
                   </div>
                   <p className="mt-2">
-                    <span className="font-display text-3xl font-semibold text-glitch-text">{p.price_minor === 0 ? "$0" : money(p.price_minor, p.currency)}</span>
-                    {p.price_minor > 0 ? <span className="text-sm text-glitch-muted"> / {p.billing_period === "YEARLY" ? "year" : "month"}</span> : null}
+                    <span className="font-display text-3xl font-semibold text-glitch-text">{money(p.price_minor, p.currency)}</span>
+                    {p.price_minor > 0 ? <span className="text-sm text-glitch-muted"> {p.billing_period === "YEARLY" ? t("billing.perYear") : t("billing.perMonth")}</span> : null}
                   </p>
-                  {p.trial_days ? <p className="mt-1 text-xs font-medium text-glitch-success">{p.trial_days}-day free trial</p> : <p className="mt-1 text-xs text-transparent">.</p>}
+                  {p.trial_days ? <p className="mt-1 text-xs font-medium text-glitch-success">{tv("billing.trialDays", { days: p.trial_days })}</p> : <p className="mt-1 text-xs text-transparent">.</p>}
                   <ul className="mt-4 flex-1 space-y-2 text-sm">
                     {p.entitlements.map((e) => {
                       const f = featureLine(e);
@@ -198,15 +217,15 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
                   <div className="mt-5">
                     {action === "current" ? (
                       <Button className="w-full" variant="secondary" disabled>
-                        Your current plan
+                        {t("billing.yourCurrentPlan")}
                       </Button>
                     ) : action === "scheduled" ? (
                       <Button className="w-full" variant="secondary" disabled>
-                        Starts next period
+                        {t("billing.startsNextPeriod")}
                       </Button>
                     ) : action === "none" ? (
                       <Button className="w-full" variant="ghost" disabled>
-                        Cancel your plan to return here
+                        {t("billing.cancelToReturn")}
                       </Button>
                     ) : (
                       <Button
@@ -215,10 +234,10 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
                         disabled={act.isPending}
                         onClick={() => act.mutate({ kind: action === "subscribe" ? "subscribe" : "change", plan: p })}
                       >
-                        {action === "subscribe" ? (p.trial_days ? "Start free trial" : `Choose ${p.name}`) : action === "upgrade" ? `Upgrade to ${p.name}` : `Switch to ${p.name}`}
+                        {action === "subscribe" ? (p.trial_days ? t("billing.startTrial") : tv("billing.choose", { name: p.name })) : action === "upgrade" ? tv("billing.upgradeTo", { name: p.name }) : tv("billing.switchTo", { name: p.name })}
                       </Button>
                     )}
-                    {action === "downgrade" ? <p className="mt-2 text-center text-xs text-glitch-muted">Takes effect at the end of this period.</p> : null}
+                    {action === "downgrade" ? <p className="mt-2 text-center text-xs text-glitch-muted">{t("billing.downgradeNote")}</p> : null}
                   </div>
                 </article>
               );
@@ -230,11 +249,11 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
       {/* Usage */}
       <section aria-labelledby="usage-h" className="space-y-4">
         <h3 id="usage-h" className="flex items-center gap-2 font-display text-lg font-semibold text-glitch-text">
-          <Gauge className="size-4 text-glitch-accent" aria-hidden /> Usage this period
+          <Gauge className="size-4 text-glitch-accent" aria-hidden /> {t("billing.usageTitle")}
         </h3>
         <div className="rounded-2xl border border-glitch-border/70 bg-glitch-surface p-5">
           {usage.length === 0 ? (
-            <EmptyState compact icon={Gauge} title="Nothing used yet" description="Metered features show up here once you use them." />
+            <EmptyState compact icon={Gauge} title={t("billing.usageEmptyTitle")} description={t("billing.usageEmptyBody")} />
           ) : (
             <div className="grid gap-5 md:grid-cols-2">
               {usage.map((u) => (
@@ -248,19 +267,20 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
       {/* Invoices */}
       <section aria-labelledby="inv-h" className="space-y-4">
         <h3 id="inv-h" className="flex items-center gap-2 font-display text-lg font-semibold text-glitch-text">
-          <ReceiptText className="size-4 text-glitch-accent" aria-hidden /> Invoices
+          <ReceiptText className="size-4 text-glitch-accent" aria-hidden /> {t("billing.invoices")}
         </h3>
         <div className="overflow-hidden rounded-2xl border border-glitch-border/70 bg-glitch-surface">
           {invoices.length === 0 ? (
-            <EmptyState compact icon={CreditCard} title="No invoices yet" description="Invoices appear when a paid plan bills." />
+            <EmptyState compact icon={CreditCard} title={t("billing.noInvoices")} description={t("billing.invoicesEmptyBody")} />
           ) : (
             <table className="w-full text-sm">
               <thead className="bg-glitch-surface-2/60 text-left text-xs text-glitch-muted">
                 <tr>
-                  <th className="px-5 py-2.5 font-medium">Invoice</th>
-                  <th className="px-5 py-2.5 font-medium max-sm:hidden">Period</th>
-                  <th className="px-5 py-2.5 font-medium">Amount</th>
-                  <th className="px-5 py-2.5 font-medium">Status</th>
+                  <th className="px-5 py-2.5 font-medium">{t("billing.colInvoice")}</th>
+                  <th className="px-5 py-2.5 font-medium max-sm:hidden">{t("billing.colPeriod")}</th>
+                  <th className="px-5 py-2.5 font-medium">{t("billing.colAmount")}</th>
+                  <th className="px-5 py-2.5 font-medium">{t("billing.colStatus")}</th>
+                  <th className="px-5 py-2.5"><span className="sr-only">{t("billing.pay")}</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-glitch-border/50">
@@ -273,8 +293,15 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
                     <td className="px-5 py-3 tabular-nums text-glitch-text">{money(i.total_minor, i.currency)}</td>
                     <td className="px-5 py-3">
                       <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", INVOICE_TONE[i.status] ?? INVOICE_TONE.DRAFT)}>
-                        {i.status === "ISSUED" ? "Due" : i.status === "PAID" ? "Paid" : i.status === "VOID" ? "Void" : "Draft"}
+                        {t(`billing.invoiceStatus.${i.status}`)}
                       </span>
+                    </td>
+                    <td className="px-5 py-3 text-right">
+                      {i.status === "ISSUED" && subscriberId ? (
+                        <Button size="sm" onClick={() => setPaying(i)}>
+                          <CreditCard aria-hidden /> {t("billing.pay")}
+                        </Button>
+                      ) : null}
                     </td>
                   </tr>
                 ))}
@@ -283,6 +310,17 @@ export function LiveBillingView({ scope, communityId, title }: { scope: "USER" |
           )}
         </div>
       </section>
+
+      {subscriberId ? <PaymentMethods subscriber={{ type: scope, id: subscriberId }} /> : null}
+      {paying && subscriberId ? (
+        <CheckoutDialog
+          invoice={paying}
+          subscriber={{ type: scope, id: subscriberId }}
+          open
+          onOpenChange={(o) => !o && setPaying(null)}
+          onPaid={refresh}
+        />
+      ) : null}
     </div>
   );
 }

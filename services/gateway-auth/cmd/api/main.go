@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"log"
 	"net/http"
 	"os"
@@ -16,6 +17,16 @@ import (
 )
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set, /metrics on loopback (METRICS_ADDR overrides).
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "gateway-auth", "api")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
+	obs.ServeMetrics(obsCtx, "127.0.0.1:9080")
 	cfg, err := config.Load(config.DefaultPort)
 	if err != nil {
 		log.Fatalf("config: %v", err)
@@ -56,8 +67,8 @@ func main() {
 
 	mux := httpadapter.NewMux(httpadapter.Deps{Verifier: verifier, Fixture: fixKeys})
 	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
-		Handler:           mux,
+		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
+		Handler:           obs.HTTP("gateway-auth", mux),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

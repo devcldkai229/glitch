@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "learning.education",
+  "label_vi": "Giáo dục",
+  "label_en": "Education",
+  "group": "learning",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "học tập",
+      "dạy học",
+      "thi cử"
+    ],
+    "en": [
+      "study",
+      "teaching",
+      "exams"
+    ]
+  }
+}

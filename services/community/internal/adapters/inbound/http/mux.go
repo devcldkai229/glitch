@@ -1,7 +1,10 @@
 package httpapi
 
 import (
+	"context"
+	"github.com/devcldkai229/glitch/services/community/internal/application/discovery"
 	"net/http"
+	"time"
 
 	"github.com/devcldkai229/glitch/services/community/internal/application/acceptownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/archivecategory"
@@ -45,6 +48,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/listroles"
 	"github.com/devcldkai229/glitch/services/community/internal/application/movechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/mypermissions"
+	"github.com/devcldkai229/glitch/services/community/internal/application/ownedcommunities"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchcategory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchmember"
@@ -70,15 +74,25 @@ import (
 
 // Deps wires Community HTTP handlers.
 type Deps struct {
-	Verifier                    auth.Verifier
-	InternalKey                 string
-	InternalAuthz               *internalauthz.Handler
-	InternalAuthzBatch          *internalauthz.BatchHandler
-	InternalAuthzUsers          *internalauthz.UsersHandler
-	InternalAuthzCommunity      *internalauthz.CommunityHandler
+	// Ready probes the dependencies a request needs (the database); nil → 503.
+	Ready func(ctx context.Context) error
+	// Discovery is Home & Discover (GL-ADR-033); Assets streams community images.
+	Discovery              *discovery.Query
+	Assets                 AssetReader
+	Verifier               auth.Verifier
+	InternalKey            string
+	InternalAuthz          *internalauthz.Handler
+	InternalAuthzBatch     *internalauthz.BatchHandler
+	InternalAuthzUsers     *internalauthz.UsersHandler
+	InternalAuthzCommunity *internalauthz.CommunityHandler
+	// Publishing reads (GL-ADR-038).
+	InternalReadable            *internalauthz.ReadableHandler
+	PublicCommunities           PublicCommunityReader
+	TrendingGlints              TrendingGlintReader
 	InternalRoleMembers         *internalauthz.RoleMembersHandler
 	InternalChannel             *internalchannel.Handler
 	InternalMemberships         *internalmemberships.Handler
+	InternalOwnedCommunities    *ownedcommunities.Handler
 	Create                      *createcommunity.Handler
 	SlugAvailability            *slugavailability.Handler
 	Discover                    *discovercommunities.Handler
@@ -143,13 +157,27 @@ type Deps struct {
 func NewMux(deps Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", handleLive)
+	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if deps.Ready == nil || deps.Ready(ctx) != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("not ready"))
+			return
+		}
+		_, _ = w.Write([]byte("ready"))
+	})
 
 	internalMW := RequireInternalKey(deps.InternalKey)
 	mux.Handle("POST /internal/v1/authz/check", internalMW(http.HandlerFunc(handleInternalAuthzCheck(deps.InternalAuthz))))
 	mux.Handle("POST /internal/v1/authz/check-batch", internalMW(http.HandlerFunc(handleInternalAuthzCheckBatch(deps.InternalAuthzBatch))))
 	mux.Handle("GET /internal/v1/channels/{id}", internalMW(http.HandlerFunc(handleInternalGetChannel(deps.InternalChannel))))
 	mux.Handle("GET /internal/v1/users/{id}/memberships", internalMW(http.HandlerFunc(handleInternalMemberships(deps.InternalMemberships))))
+	mux.Handle("GET /internal/v1/users/{id}/owned-communities", internalMW(http.HandlerFunc(handleInternalOwnedCommunities(deps.InternalOwnedCommunities))))
 	mux.Handle("POST /internal/v1/authz/check-users", internalMW(http.HandlerFunc(handleInternalAuthzCheckUsers(deps.InternalAuthzUsers))))
+	mux.Handle("POST /internal/v1/channels/readable", internalMW(http.HandlerFunc(handleInternalReadable(deps.InternalReadable))))
+	mux.Handle("POST /internal/v1/communities/public", internalMW(http.HandlerFunc(handleInternalPublicCommunities(deps.PublicCommunities))))
+	mux.Handle("GET /internal/v1/discovery/trending-glints", internalMW(http.HandlerFunc(handleInternalTrendingGlints(deps.TrendingGlints))))
 	mux.Handle("POST /internal/v1/authz/community-check", internalMW(http.HandlerFunc(handleInternalAuthzCommunityCheck(deps.InternalAuthzCommunity))))
 	mux.Handle("GET /internal/v1/communities/{cid}/roles/{rid}/members", internalMW(http.HandlerFunc(handleInternalRoleMembers(deps.InternalRoleMembers))))
 
@@ -216,6 +244,7 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("PATCH /v1/communities/{id}", authMW(http.HandlerFunc(handlePatchCommunity(deps.Patch))))
 	mux.Handle("POST /v1/communities/{id}/assets/upload-url", authMW(http.HandlerFunc(handleUploadURL(deps.UploadURL))))
 	mux.Handle("GET /v1/me/communities", authMW(http.HandlerFunc(handleMyCommunities(deps.MyCommunities))))
+	registerDiscovery(mux, deps, authMW, optAuthMW, internalMW)
 	return mux
 }
 

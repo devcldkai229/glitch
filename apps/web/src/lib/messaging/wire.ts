@@ -25,6 +25,26 @@ export type AttachmentWire = {
   scan_state: string;
 };
 
+export type StickerWire = {
+  id: string;
+  pack_id: string;
+  pack_name?: string;
+  name: string;
+  name_vi?: string;
+  emoji?: string | null;
+  animated: boolean;
+  width: number;
+  height: number;
+};
+
+export function wireToSticker(s: StickerWire | null | undefined) {
+  if (!s) return null;
+  return {
+    id: s.id, packId: s.pack_id, packName: s.pack_name, name: s.name, nameVi: s.name_vi,
+    emoji: s.emoji ?? null, animated: s.animated, width: s.width, height: s.height,
+  };
+}
+
 export type MessageWire = {
   id: string;
   channel_id: string;
@@ -36,6 +56,7 @@ export type MessageWire = {
   reply_to: { id: string; seq: number; author_id: string | null; snippet?: string } | null;
   thread: { id: string; reply_count: number; last_reply_seq: number | null } | null;
   attachments: AttachmentWire[];
+  sticker?: StickerWire | null;
   reactions: Array<{ emoji: string; count: number; me: boolean }>;
   edited_at: string | null;
   deleted: boolean;

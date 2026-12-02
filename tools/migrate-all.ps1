@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Run goose up for every Go service that has cmd/migrate (loads each .env).
+  Run goose up for every service: Go via cmd/migrate, Python via the goose CLI (loads each .env).
 
 .EXAMPLE
   .\tools\migrate-all.ps1
@@ -26,8 +26,16 @@ $failed = 0
 foreach ($svc in $script:GlitchServices) {
   $dir = Join-Path $repo $svc.RelPath
   $migrateCmd = Join-Path $dir "cmd\migrate"
-  if (-not (Test-Path $migrateCmd)) {
+  # Python services have no cmd/migrate: run the same goose version as the Go
+  # services on their migrations/ folder (GL-ADR-020/029).
+  $isPy = $svc.Lang -eq "py"
+  if (-not $isPy -and -not (Test-Path $migrateCmd)) {
     continue
+  }
+  $migrateLine = if ($isPy) {
+    "& go run github.com/pressly/goose/v3/cmd/goose@v3.24.1 -dir migrations -table $($svc.Name).goose_db_version postgres `$env:MIGRATION_DATABASE_URL up"
+  } else {
+    "& go run ./cmd/migrate up"
   }
 
   $envPath = Join-Path $dir ".env"
@@ -49,7 +57,7 @@ if (-not `$env:MIGRATION_DATABASE_URL -and `$env:DATABASE_URL) {
   `$env:MIGRATION_DATABASE_URL = `$env:DATABASE_URL
 }
 Write-Host '[migrate] $($svc.Name)' -ForegroundColor Cyan
-& go run ./cmd/migrate up
+$migrateLine
 if (`$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
 "@
 
@@ -62,6 +70,9 @@ if (`$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
 
   if ($p.ExitCode -ne 0) {
     Write-Host "[fail] $($svc.Name) migrate exit $($p.ExitCode)" -ForegroundColor Red
+    if ($isPy) {
+      Write-Host "       hint: run 'pnpm services:db-ensure' first (adds the $($svc.Name) schema and roles to an existing database)" -ForegroundColor DarkYellow
+    }
     $failed++
   } else {
     Write-Host "[ok]   $($svc.Name)" -ForegroundColor Green

@@ -2,6 +2,7 @@
 
 import { ShieldOff } from "lucide-react";
 
+import { useT } from "@/i18n/provider";
 import { cn } from "@/lib/utils";
 
 /** Hides protected channel content when ACCESS_REVOKED (promptui4 Scenario E). */
@@ -12,6 +13,7 @@ export function AccessRevokedState({
   channelName?: string;
   className?: string;
 }) {
+  const t = useT();
   return (
     <div
       className={cn(
@@ -26,13 +28,10 @@ export function AccessRevokedState({
         aria-hidden
       />
       <h2 className="font-display text-xl font-semibold text-glitch-text">
-        You no longer have access to this channel.
+        {t("connection.revokedTitle")}
       </h2>
       <p className="mt-3 max-w-sm text-sm text-glitch-muted">
-        {channelName
-          ? `Protected messages in #${channelName} are hidden in this local preview.`
-          : "Protected messages are hidden in this local preview."}{" "}
-        This is a fixture permission state — not a live ACL check.
+        {channelName ? t("connection.revokedBody", { name: channelName }) : t("connection.revokedBodyGeneric")}
       </p>
     </div>
   );

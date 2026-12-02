@@ -1,22 +1,25 @@
+import { getT } from "@/i18n/server";
+
 const capabilities = [
   {
-    title: "Search with context",
-    body: "Find relevant discussions and information without losing the surrounding conversation.",
-    status: "In development",
+    title: "landing.next.searchTitle",
+    body: "landing.next.searchBody",
+    status: "landing.next.inDevelopment",
   },
   {
-    title: "Moderation assistance",
-    body: "Give community teams better tools to review and respond to harmful activity.",
-    status: "Planned",
+    title: "landing.next.modTitle",
+    body: "landing.next.modBody",
+    status: "landing.next.planned",
   },
   {
-    title: "Live moments",
-    body: "Bring broadcasts and shared live experiences into community spaces.",
-    status: "Planned",
+    title: "landing.next.liveTitle",
+    body: "landing.next.liveBody",
+    status: "landing.next.planned",
   },
 ];
 
-export function FutureCapabilitiesSection() {
+export async function FutureCapabilitiesSection() {
+  const t = await getT();
   return (
     <section
       id="next"
@@ -29,11 +32,10 @@ export function FutureCapabilitiesSection() {
             id="next-heading"
             className="font-display text-3xl font-semibold tracking-tight text-glitch-text sm:text-4xl md:text-5xl"
           >
-            A little more signal. A lot less noise.
+            {t("landing.next.title")}
           </h2>
           <p className="mt-5 text-base leading-relaxed text-glitch-muted sm:text-lg">
-            As communities grow, better tools can help people find context, keep
-            conversations healthy, and make more of the moments that matter.
+            {t("landing.next.body")}
           </p>
         </div>
 
@@ -48,14 +50,14 @@ export function FutureCapabilitiesSection() {
               </p>
               <div>
                 <h3 className="font-display text-2xl font-semibold text-glitch-text">
-                  {item.title}
+                  {t(item.title)}
                 </h3>
                 <p className="mt-3 max-w-xl text-sm leading-relaxed text-glitch-muted sm:text-base">
-                  {item.body}
+                  {t(item.body)}
                 </p>
               </div>
               <p className="justify-self-start rounded-md border border-glitch-border px-2.5 py-1 text-xs text-glitch-muted md:justify-self-end">
-                {item.status}
+                {t(item.status)}
               </p>
             </article>
           ))}

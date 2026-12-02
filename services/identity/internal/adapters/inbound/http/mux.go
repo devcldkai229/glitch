@@ -1,14 +1,18 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
+	"time"
 
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/canceldeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/checkblocks"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/createblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getpreferences"
@@ -19,6 +23,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listsessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/managesessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/requestdeletion"
@@ -35,6 +40,8 @@ import (
 
 // Deps wires Identity HTTP handlers.
 type Deps struct {
+	// Ready probes the dependencies a request needs (the database); nil → 503.
+	Ready              func(ctx context.Context) error
 	Verifier           auth.Verifier
 	InternalKey        string
 	GetMe              *getme.Handler
@@ -55,7 +62,10 @@ type Deps struct {
 	ListBlocks         *listblocks.Handler
 	Unblock            *unblock.Handler
 	ListSessions       *listsessions.Handler
+	ManageSessions     *managesessions.Handler
 	RequestDeletion    *requestdeletion.Handler
+	GetDeletion        *getdeletion.Handler
+	CancelDeletion     *canceldeletion.Handler
 	ResolveBatch       *resolvebatch.Handler
 	CheckBlocks        *checkblocks.Handler
 	ResolveByOIDC      *resolvebyoidc.Handler
@@ -69,12 +79,26 @@ type Deps struct {
 	AvatarComplete     *avatar.CompleteHandler
 	AvatarDiceBear     *avatar.DiceBearHandler
 	AvatarAccess       *avatar.AccessHandler
+	// Friends (GL-ADR-031).
+	Friends FriendDeps
+	// Follows (GL-ADR-039).
+	Follows FollowDeps
 }
 
 // NewMux returns the HTTP handler for Identity.
 func NewMux(deps Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", handleLive)
+	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if deps.Ready == nil || deps.Ready(ctx) != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("not ready"))
+			return
+		}
+		_, _ = w.Write([]byte("ready"))
+	})
 
 	mux.HandleFunc("POST /auth/register", handleRegister(deps.Register))
 	mux.HandleFunc("POST /auth/verify-email", handleVerifyEmail(deps.Verify))
@@ -88,6 +112,10 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("POST /internal/users/resolve-batch", internalMW(http.HandlerFunc(handleResolveBatch(deps.ResolveBatch))))
 	mux.Handle("POST /internal/users/blocks/check", internalMW(http.HandlerFunc(handleCheckBlocks(deps.CheckBlocks))))
 	mux.Handle("GET /internal/users/by-oidc", internalMW(http.HandlerFunc(handleResolveByOIDC(deps.ResolveByOIDC))))
+	mux.Handle("POST /internal/users/dm-eligibility", internalMW(http.HandlerFunc(handleDMEligibility(deps.Friends))))
+	mux.Handle("POST /internal/users/follows/check", internalMW(http.HandlerFunc(handleFollowsCheck(deps.Follows))))
+	mux.Handle("GET /internal/users/{id}/following", internalMW(http.HandlerFunc(handleFollowingPage(deps.Follows))))
+	mux.Handle("GET /internal/users/{id}/friends", internalMW(http.HandlerFunc(handleInternalFriendIDs(deps.Friends))))
 	mux.Handle("GET /internal/users/{id}/status", internalMW(http.HandlerFunc(handleGetUserStatus(deps.GetUserStatus))))
 
 	authMW := RequireAccessToken(deps.Verifier)
@@ -99,8 +127,28 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("GET /me/blocks", authMW(http.HandlerFunc(handleListBlocks(deps.ListBlocks))))
 	mux.Handle("POST /me/blocks", authMW(http.HandlerFunc(handlePostBlock(deps.CreateBlock))))
 	mux.Handle("DELETE /me/blocks/{userId}", authMW(http.HandlerFunc(handleDeleteBlock(deps.Unblock))))
-	mux.Handle("GET /me/sessions", authMW(http.HandlerFunc(handleListSessions(deps.ListSessions))))
+	mux.Handle("GET /me/friends", authMW(http.HandlerFunc(handleListFriends(deps.Friends))))
+	mux.Handle("POST /me/friends", authMW(http.HandlerFunc(handleRequestFriend(deps.Friends))))
+	mux.Handle("GET /me/friends/summary", authMW(http.HandlerFunc(handleFriendSummary(deps.Friends))))
+	mux.Handle("GET /me/friends/{userId}", authMW(http.HandlerFunc(handleFriendRelation(deps.Friends))))
+	mux.Handle("POST /me/friends/{userId}/accept", authMW(http.HandlerFunc(handleAcceptFriend(deps.Friends))))
+	mux.Handle("DELETE /me/friends/{userId}", authMW(http.HandlerFunc(handleRemoveFriend(deps.Friends))))
+	mux.Handle("GET /me/follows", authMW(http.HandlerFunc(handleListFollows(deps.Follows))))
+	mux.Handle("POST /me/follows", authMW(http.HandlerFunc(handleFollow(deps.Follows))))
+	mux.Handle("GET /me/follow-stats", authMW(http.HandlerFunc(handleFollowRelation(deps.Follows, true))))
+	mux.Handle("GET /me/follows/{userId}", authMW(http.HandlerFunc(handleFollowRelation(deps.Follows, false))))
+	mux.Handle("DELETE /me/follows/{userId}", authMW(http.HandlerFunc(handleRemoveFollow(deps.Follows, true))))
+	mux.Handle("POST /me/followers/{userId}/accept", authMW(http.HandlerFunc(handleAcceptFollow(deps.Follows))))
+	mux.Handle("DELETE /me/followers/{userId}", authMW(http.HandlerFunc(handleRemoveFollow(deps.Follows, false))))
+	mux.Handle("GET /me/sessions", authMW(http.HandlerFunc(handleListSessions(deps.ListSessions, deps.ManageSessions))))
+	mux.Handle("POST /me/sessions", authMW(http.HandlerFunc(handleRegisterSession(deps.ManageSessions))))
+	mux.Handle("POST /me/sessions/touch", authMW(http.HandlerFunc(handleTouchSession(deps.ManageSessions))))
+	mux.Handle("POST /me/sessions/revoke-others", authMW(http.HandlerFunc(handleRevokeOtherSessions(deps.ManageSessions))))
+	mux.Handle("DELETE /me/sessions/current", authMW(http.HandlerFunc(handleSignOutSession(deps.ManageSessions))))
+	mux.Handle("DELETE /me/sessions/{id}", authMW(http.HandlerFunc(handleRevokeSession(deps.ManageSessions))))
 	mux.Handle("POST /me/deletion-requests", authMW(http.HandlerFunc(handlePostDeletionRequest(deps.RequestDeletion))))
+	mux.Handle("GET /me/deletion-request", authMW(http.HandlerFunc(handleGetDeletionRequest(deps.GetDeletion))))
+	mux.Handle("DELETE /me/deletion-request", authMW(http.HandlerFunc(handleCancelDeletionRequest(deps.CancelDeletion))))
 	mux.Handle("GET /users/handle-availability", authMW(http.HandlerFunc(handleHandleAvailability(deps.HandleAvailability))))
 	mux.Handle("GET /users/by-handle/{handle}", authMW(http.HandlerFunc(handleGetByHandle(deps.GetProfile))))
 	mux.Handle("GET /users/{id}", authMW(http.HandlerFunc(handleGetByID(deps.GetProfile))))

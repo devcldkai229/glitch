@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"log"
 	"net/http"
 	"os"
@@ -11,17 +12,32 @@ import (
 	"time"
 
 	httpapi "github.com/devcldkai229/glitch/services/notification/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/cachedstore"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/communityclient"
+	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/grpcx"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/notification/internal/application/inbox"
 	"github.com/devcldkai229/glitch/services/notification/internal/application/prefs"
 	"github.com/devcldkai229/glitch/services/notification/internal/auth"
 	"github.com/devcldkai229/glitch/services/notification/internal/config"
+	communityv1 "github.com/devcldkai229/glitch/services/notification/internal/gen/community/v1"
+	identityv1 "github.com/devcldkai229/glitch/services/notification/internal/gen/identity/v1"
+	"github.com/devcldkai229/glitch/services/notification/internal/platform/cachex"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set, /metrics on loopback (METRICS_ADDR overrides).
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "notification", "api")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
+	obs.ServeMetrics(obsCtx, "127.0.0.1:9085")
 	cfg, err := config.Load(config.DefaultPort, true)
 	if err != nil {
 		log.Fatalf("config: %v", err)
@@ -38,21 +54,39 @@ func main() {
 	if cfg.IdentityInternalKey == "" || cfg.CommunityInternalKey == "" {
 		log.Printf("internal keys unset: requests needing Identity/Community answer 503")
 	}
-	store := postgres.NewStore(pool)
+	pg := postgres.NewStore(pool)
+	cache := cachex.FromEnv(ctx, "notification:")
+	defer func() { _ = cache.Close() }()
+	if cache != nil {
+		go cache.LogStats(ctx, time.Minute)
+	}
+	store := &cachedstore.Store{Store: pg, Cache: cache}
 	users := &identityclient.Resolver{BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
 		Client: &http.Client{Timeout: 5 * time.Second}, TTL: 10 * time.Second}
+	if conn, err := grpcx.Dial(os.Getenv("IDENTITY_GRPC_ADDR"), cfg.IdentityInternalKey); err != nil {
+		log.Fatalf("grpc identity: %v", err)
+	} else if conn != nil {
+		users.GRPC = identityv1.NewUsersServiceClient(conn)
+		log.Printf("notification: identity over gRPC at %s", os.Getenv("IDENTITY_GRPC_ADDR"))
+	}
 	community := &communityclient.Client{BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey,
 		HTTP: &http.Client{Timeout: 5 * time.Second}}
+	if conn, err := grpcx.Dial(os.Getenv("COMMUNITY_GRPC_ADDR"), cfg.CommunityInternalKey); err != nil {
+		log.Fatalf("grpc community: %v", err)
+	} else if conn != nil {
+		community.GRPC = communityv1.NewAuthzServiceClient(conn)
+		log.Printf("notification: community over gRPC at %s", os.Getenv("COMMUNITY_GRPC_ADDR"))
+	}
 	verifier := &auth.JWKSVerifier{Issuer: cfg.Issuer, ClientID: cfg.ClientID, JWKSURL: cfg.JWKSURL, TTL: cfg.JWKSCacheTTL,
 		MinRefresh: time.Minute, Client: &http.Client{Timeout: 10 * time.Second}}
 
 	srv := &http.Server{
-		Addr: ":" + cfg.Port,
-		Handler: httpapi.NewMux(httpapi.Deps{
+		Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
+		Handler: obs.HTTP("notification", httpapi.NewMux(httpapi.Deps{
 			Verifier: verifier,
 			Inbox:    &inbox.Handler{Users: users, Store: store, Community: community},
-			Prefs:    &prefs.Handler{Users: users, Store: store},
-		}),
+			Prefs:    &prefs.Handler{Users: users, Store: pg},
+		})),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second,
 	}

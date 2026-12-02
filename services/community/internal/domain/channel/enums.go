@@ -25,11 +25,17 @@ const (
 	ChannelTypeText         ChannelType = "TEXT"
 	ChannelTypeAnnouncement ChannelType = "ANNOUNCEMENT"
 	ChannelTypeLive         ChannelType = "LIVE"
+	// ChannelTypeVoice is a persistent voice room (GL-ADR-032); its text chat
+	// shares the channel id.
+	ChannelTypeVoice ChannelType = "VOICE"
 )
+
+// DefaultVoiceUserLimit applies when a VOICE channel has no user_limit.
+const DefaultVoiceUserLimit = 25
 
 func (t ChannelType) Valid() bool {
 	switch t {
-	case ChannelTypeText, ChannelTypeAnnouncement, ChannelTypeLive:
+	case ChannelTypeText, ChannelTypeAnnouncement, ChannelTypeLive, ChannelTypeVoice:
 		return true
 	default:
 		return false

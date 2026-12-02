@@ -1,0 +1,14 @@
+# LiveKit Egress for GLITCH Live (GL-ADR-040): composites a broadcast's stage
+# room (RoomComposite) and pushes RTMP to the local MediaMTX origin. Talks to
+# the SFU over the shared Redis bus (redis-live db 1). The API key and secret
+# come from the LIVEKIT_API_KEY / LIVEKIT_API_SECRET env (compose, from
+# deploy/docker/.env); never put a secret in this file.
+log_level: info
+ws_url: ws://127.0.0.1:7880 # same netns as the SFU (compose network_mode)
+redis:
+  address: redis-live:6379
+  db: 1
+health_port: 9090
+# One machine: cap concurrent composites so Chrome cannot starve voice.
+cpu_cost:
+  room_composite_cpu_cost: 2

@@ -96,6 +96,13 @@ type SessionListCursor struct {
 // SessionAuditRepository reads identity.user_sessions_audit (write lifecycle not wired yet).
 type SessionAuditRepository interface {
 	ListByUser(ctx context.Context, userID uuid.UUID, cursor *SessionListCursor, limit int) ([]session.Audit, error)
+	// Write lifecycle (SESSIONS.md): hash = SHA-256 of the BFF's app session id.
+	RegisterSession(ctx context.Context, userID uuid.UUID, hash []byte, deviceLabel *string, now time.Time) error
+	TouchSession(ctx context.Context, userID uuid.UUID, hash []byte, now time.Time, minGap time.Duration) (revoked, found bool, err error)
+	RevokeSession(ctx context.Context, userID, id uuid.UUID, reason string, now time.Time) (bool, error)
+	RevokeSessionByHash(ctx context.Context, userID uuid.UUID, hash []byte, reason string, now time.Time) error
+	RevokeOtherSessions(ctx context.Context, userID uuid.UUID, keep []byte, now time.Time) (int64, error)
+	CurrentSessionID(ctx context.Context, userID uuid.UUID, hash []byte) (uuid.UUID, error)
 }
 
 // DeletionRequestedPayload is written to outbox when a deletion request is accepted.
@@ -113,6 +120,22 @@ type DeletionRequestRepository interface {
 	CreateOrGet(ctx context.Context, req accountdeletion.Request, event *DeletionRequestedPayload) (out accountdeletion.Request, created bool, err error)
 	FindByUserAndKey(ctx context.Context, userID, idempotencyKey uuid.UUID) (accountdeletion.Request, error)
 	FindOpenByUser(ctx context.Context, userID uuid.UUID) (accountdeletion.Request, error)
+	// Cancel withdraws the open request during its grace period and restores
+	// the profile to ACTIVE (+ outbox) in one TX.
+	Cancel(ctx context.Context, userID uuid.UUID, now time.Time) (accountdeletion.Request, error)
+}
+
+// OwnedCommunity is a community the user still owns (Community #61).
+type OwnedCommunity struct {
+	ID   uuid.UUID `json:"id"`
+	Slug string    `json:"slug"`
+	Name string    `json:"name"`
+}
+
+// CommunityOwnership asks Community (the authority) which communities a
+// user owns; a deletion request is refused while the list is not empty.
+type CommunityOwnership interface {
+	OwnedCommunities(ctx context.Context, userID uuid.UUID) ([]OwnedCommunity, error)
 }
 
 // ObjectStore issues LocalStack-only presigned URLs and verifies uploaded objects.

@@ -7,7 +7,8 @@ import { useState } from "react";
 import { SettingsSideNav } from "@/components/profile/profile-nav";
 import { ProfileShell } from "@/components/profile/profile-shell";
 import { Button } from "@/components/ui/button";
-import { useProfileDemoStore } from "@/stores/profile-demo-store";
+import { useT } from "@/i18n/provider";
+import { useProfileStore } from "@/stores/profile-store";
 
 export function SettingsLayout({
   title,
@@ -17,20 +18,21 @@ export function SettingsLayout({
   children: ReactNode;
 }) {
   const pathname = usePathname();
-  const commitPreferences = useProfileDemoStore((s) => s.commitPreferences);
-  const discardDraft = useProfileDemoStore((s) => s.discardDraft);
-  const saving = useProfileDemoStore((s) => s.saving);
-  const dirty = useProfileDemoStore(
+  const commitPreferences = useProfileStore((s) => s.commitPreferences);
+  const discardDraft = useProfileStore((s) => s.discardDraft);
+  const saving = useProfileStore((s) => s.saving);
+  const dirty = useProfileStore(
     (s) => JSON.stringify(s.baseline) !== JSON.stringify(s.draft),
   );
   const [error, setError] = useState<string | null>(null);
+  const t = useT();
 
   // Notification settings use notification-preview-store (not Identity draft).
   const prefsPages = pathname.includes("/settings/privacy");
 
   async function onSave() {
     if (!prefsPages) {
-      // Blocks/sessions/account mutate via their own mock calls
+      // Blocks, sessions and account save through their own calls
       discardDraft();
       return;
     }
@@ -38,7 +40,7 @@ export function SettingsLayout({
     try {
       await commitPreferences();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed");
+      setError(err instanceof Error ? err.message : t("common.saveFailed"));
     }
   }
 
@@ -60,7 +62,7 @@ export function SettingsLayout({
                 disabled={!dirty || saving}
                 onClick={() => void onSave()}
               >
-                {saving ? "Saving…" : "Save changes"}
+                {saving ? t("common.saving") : t("common.saveChanges")}
               </Button>
               <Button
                 type="button"
@@ -68,7 +70,7 @@ export function SettingsLayout({
                 disabled={!dirty || saving}
                 onClick={() => discardDraft()}
               >
-                Cancel
+                {t("common.cancel")}
               </Button>
             </div>
           ) : null}

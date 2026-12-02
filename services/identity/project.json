@@ -4,13 +4,17 @@
   "projectType": "application",
   "root": "services/identity",
   "sourceRoot": "services/identity",
-  "tags": ["type:service", "lang:go", "scope:identity"],
+  "tags": [
+    "type:service",
+    "lang:go",
+    "scope:identity"
+  ],
   "targets": {
     "lint": {
       "executor": "nx:run-commands",
       "options": {
         "cwd": "services/identity",
-        "command": "node ../../tools/gofmt-check.mjs"
+        "command": "node ../../tools/gofmt-check.mjs && node ../../tools/check-cachex-sync.mjs"
       }
     },
     "vet": {
@@ -36,11 +40,16 @@
     },
     "build": {
       "executor": "nx:run-commands",
-      "outputs": ["{projectRoot}/bin"],
+      "outputs": [
+        "{projectRoot}/bin"
+      ],
       "options": {
         "cwd": "services/identity",
         "command": "go build -o bin/api ./cmd/api"
       }
     }
-  }
+  },
+  "implicitDependencies": [
+    "go-platform"
+  ]
 }

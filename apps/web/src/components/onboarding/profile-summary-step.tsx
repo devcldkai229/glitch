@@ -9,8 +9,10 @@ import { normalizeApiError } from "@/lib/api/errors";
 import { runCompleteOnboarding } from "@/lib/onboarding/complete";
 import { useAuthPreviewStore } from "@/stores/auth-preview-store";
 import { useOnboardingStore } from "@/stores/onboarding-store";
+import { useT } from "@/i18n/provider";
 
 export function ProfileSummaryStep() {
+  const t = useT();
   const router = useRouter();
   const previewEmail = useAuthPreviewStore((s) => s.previewEmail);
   const {
@@ -38,13 +40,13 @@ export function ProfileSummaryStep() {
     } catch (err) {
       const apiErr = normalizeApiError(err);
       if (apiErr.code === "handle_taken") {
-        setError("That username is taken. Go back and choose another.");
+        setError(t("onboarding.summaryHandleTaken"));
       } else if (apiErr.code === "unknown_topic") {
-        setError("One or more interests are not supported. Reselect topics.");
+        setError(t("onboarding.summaryBadTopics"));
       } else if (apiErr.status === 401 || apiErr.message.includes("Session")) {
-        setError("Session expired. Sign in again, then retry Go →.");
+        setError(t("onboarding.summarySession"));
       } else {
-        setError(apiErr.message || "Could not save onboarding. Try again.");
+        setError(apiErr.message || t("onboarding.summaryFailed"));
       }
     } finally {
       setSubmitting(false);
@@ -55,7 +57,7 @@ export function ProfileSummaryStep() {
     <div className="space-y-8">
       <div>
         <h1 className="font-display text-2xl font-semibold tracking-tight text-glitch-text sm:text-3xl md:text-4xl">
-          This looks like you.
+          {t("onboarding.summaryTitle")}
         </h1>
         <p className="mt-3 max-w-xl text-sm leading-relaxed text-glitch-muted sm:text-base">
           Your profile is ready to take shape. Here&apos;s a first look at your
@@ -86,7 +88,7 @@ export function ProfileSummaryStep() {
             disabled={submitting}
             onClick={() => setStep(2, -1)}
           >
-            Back
+            {t("onboarding.back2")}
           </Button>
           <button
             type="button"
@@ -94,7 +96,7 @@ export function ProfileSummaryStep() {
             onClick={() => setStep(1, -1)}
             className="text-sm text-glitch-muted underline-offset-4 hover:text-glitch-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent disabled:opacity-50"
           >
-            Edit details
+            {t("onboarding.editDetails")}
           </button>
         </div>
 
@@ -104,7 +106,7 @@ export function ProfileSummaryStep() {
           disabled={submitting}
           onClick={onGo}
         >
-          {submitting ? "Saving…" : "Go"}
+          {submitting ? t("onboarding.saving") : "Go"}
           {!submitting && (
             <span
               className="ml-1 inline-block transition-transform group-hover:translate-x-0.5"

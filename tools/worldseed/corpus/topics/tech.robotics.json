@@ -1,0 +1,20 @@
+{
+  "topic_key_proposed": "tech.robotics",
+  "label_vi": "Robot",
+  "label_en": "Robotics",
+  "group": "tech",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "lắp ráp",
+      "pin",
+      "cơ khí",
+      "robot"
+    ],
+    "en": [
+      "workshop",
+      "parts",
+      "prototypes"
+    ]
+  }
+}

@@ -10,8 +10,9 @@ paths:
 - Server-side calls to Identity use `identityUrl()` from `src/lib/identity-url.ts` (`IDENTITY_INTERNAL_URL` → direct :8081, else Traefik). Browser calls go through `src/lib/axios.ts` (`NEXT_PUBLIC_API_URL`) only for public auth endpoints or with the session access token.
 - Client state: TanStack Query for server data (provider in `src/providers/app-providers.tsx`; `staleTime` 60s default), zustand stores in `src/stores/` for UI-only state. Never cache permissions as truth.
 - Forms: react-hook-form + zod 4 schemas in `src/lib/validations/`. Server errors map to user messages in one place (see `src/lib/api/login.ts`, `errors.ts`).
-- Mock vs live: profile screens use `fakeIdentityClient` unless `NEXT_PUBLIC_IDENTITY_PROFILE_MODE=live`; home uses `src/data/home/*` fixtures. Keep fake clients behind the `IdentityClient` interface; never ship fake auth, fake tokens or a client-side "logged in" flag as authentication.
-- `/app/*` is not gated by `src/middleware.ts` today (DRIFT-14). A screen that loads real user data must be session-gated and handle 401 by redirecting to `/login`.
+- Live only: every screen reads the services through the BFF; there is no fixture/mock mode (removed 2026-11-20). Running the web needs the local stack (`deploy/docker` Compose + `pnpm services:run`). Never ship fake auth, fake tokens or a client-side "logged in" flag as authentication.
+- Copy: every user-visible string goes through `useT()` / `getT()` / `tNow()` with keys in `src/i18n/messages/{en,vi}.ts` (parity checked by `messages.test.ts`); format dates and numbers with `useFormat()`.
+- `/app/*` and onboarding are gated by `src/middleware.ts`; a client call that gets 401 sends the user to `/login` (`bffFetch`).
 
 ## Design system
 
@@ -24,4 +25,4 @@ paths:
 
 ## Verify
 
-`pnpm exec nx run web:lint`, `web:typecheck`, `web:build` (build uses placeholder env from `apps/web/project.json`). Unit tests: `cd apps/web && node --test --experimental-strip-types src/lib/<file>.test.ts`. For visual checks, `.cursor/skills/webapp-testing` documents a Playwright flow.
+`pnpm exec nx run web:lint`, `web:typecheck`, `web:test-unit`, `web:build` (build uses placeholder env from `apps/web/project.json`). One test file: `cd apps/web && node --test --experimental-strip-types src/lib/<file>.test.ts` (imports need explicit `.ts`, no `@/` aliases). For visual checks, `.cursor/skills/webapp-testing` documents a Playwright flow.

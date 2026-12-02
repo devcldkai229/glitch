@@ -24,6 +24,8 @@ type Input struct {
 	Description *string
 	Visibility  string
 	JoinPolicy  string
+	// TopicKeys are up to community.MaxTopicKeys catalog keys, primary first.
+	TopicKeys []string
 }
 
 // Result is the created community summary.
@@ -44,6 +46,9 @@ type Result struct {
 type Handler struct {
 	Users ports.UserResolver
 	Repo  ports.CommunityRepository
+	// Plans is Subscription #13 (community.owned_max for the owner,
+	// community.member_limit for the new community). nil = hard caps only.
+	Plans ports.Entitlements
 }
 
 // Handle resolves the actor then creates the community outside Identity network-in-TX (P10).
@@ -70,6 +75,10 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	if join != "OPEN" && join != "APPROVAL" && join != "INVITE_ONLY" {
 		return Result{}, apperrors.ErrInvalidInput
 	}
+	topics, err := community.NormalizeTopicKeys(in.TopicKeys)
+	if err != nil {
+		return Result{}, apperrors.ErrInvalidInput
+	}
 
 	userID, _, err := h.Users.Resolve(ctx, in.Issuer, in.Subject)
 	if err != nil {
@@ -83,10 +92,31 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	if owned >= apperrors.MaxOwnedCommunities {
 		return Result{}, apperrors.ErrQuotaExceeded
 	}
+	communityID := uuid.Must(uuid.NewV7())
+	var memberLimit *int
+	if h.Plans != nil {
+		// Fail closed: an unknown plan never lets the create through.
+		e, err := h.Plans.Feature(ctx, "USER", userID, "community.owned_max")
+		if err != nil {
+			return Result{}, apperrors.ErrUnavailable
+		}
+		if !e.Allowed || (e.Limit != nil && int64(owned) >= *e.Limit) {
+			return Result{}, quota("community.owned_max", e)
+		}
+		m, err := h.Plans.Feature(ctx, "COMMUNITY", communityID, "community.member_limit")
+		if err != nil {
+			return Result{}, apperrors.ErrUnavailable
+		}
+		if m.Limit != nil {
+			n := int(*m.Limit)
+			memberLimit = &n
+		}
+	}
 
 	now := time.Now().UTC()
 	out, err := h.Repo.CreateCommunity(ctx, ports.CreateCommunityInput{
-		ID:              uuid.Must(uuid.NewV7()),
+		ID:              communityID,
+		MemberLimit:     memberLimit,
 		OwnerUserID:     userID,
 		Slug:            slug,
 		SlugNormalized:  slug,
@@ -94,6 +124,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		Description:     in.Description,
 		Visibility:      vis,
 		JoinPolicy:      join,
+		TopicKeys:       topics,
 		EveryoneAllow:   role.EveryoneDefaultAllow,
 		RoleID:          uuid.Must(uuid.NewV7()),
 		MembershipID:    uuid.Must(uuid.NewV7()),
@@ -128,4 +159,12 @@ func mapResolveErr(err error) error {
 	default:
 		return err
 	}
+}
+
+func quota(feature string, e ports.Entitlement) error {
+	var limit int64
+	if e.Limit != nil {
+		limit = *e.Limit
+	}
+	return &apperrors.QuotaError{Feature: feature, Limit: limit}
 }

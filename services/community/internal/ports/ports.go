@@ -21,15 +21,17 @@ type ObjectStore interface {
 
 // CreateCommunityInput is the write set for the create transaction (§5.1).
 type CreateCommunityInput struct {
-	ID              uuid.UUID
-	OwnerUserID     uuid.UUID
-	Slug            string
-	SlugNormalized  string
-	Name            string
-	Description     *string
-	Visibility      string
-	JoinPolicy      string
-	MemberLimit     *int
+	ID             uuid.UUID
+	OwnerUserID    uuid.UUID
+	Slug           string
+	SlugNormalized string
+	Name           string
+	Description    *string
+	Visibility     string
+	JoinPolicy     string
+	MemberLimit    *int
+	// TopicKeys seeds settings.topic_keys (validated, at most 3; nil = none).
+	TopicKeys       []string
 	EveryoneAllow   role.PermissionSet
 	RoleID          uuid.UUID
 	MembershipID    uuid.UUID
@@ -85,9 +87,22 @@ type CommunityHeader struct {
 	PolicyVersion   int64
 	Rules           []string
 	RulesVersion    int
+	// AI is settings.ai (consent for AI features; zero value = disabled).
+	AI AISettings
+	// TopicKeys is settings.topic_keys: the community's topic identity, primary first.
+	TopicKeys []string
+	// PrimaryLanguage is the community's main language (ISO 639-1 / "mul"); nil = not set.
+	PrimaryLanguage *string
 	Version         int64
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+}
+
+// AISettings is communities.settings.ai: community-level consent for AI
+// features (GL-ADR-029, default off) plus channels opted out of AI indexing.
+type AISettings struct {
+	Enabled            bool
+	DisabledChannelIDs []uuid.UUID
 }
 
 // MembershipProbe is the caller's membership row (if any).
@@ -99,12 +114,15 @@ type MembershipProbe struct {
 
 // DiscoverRow is one public discover entry.
 type DiscoverRow struct {
-	ID            uuid.UUID
-	Slug          string
-	Name          string
-	IconObjectKey *string
-	MemberCount   int
-	CreatedAt     time.Time
+	ID              uuid.UUID
+	Slug            string
+	Name            string
+	Description     *string
+	IconObjectKey   *string
+	BannerObjectKey *string
+	TopicKeys       []string
+	MemberCount     int
+	CreatedAt       time.Time
 }
 
 // DiscoverCursor is keyset position (created_at, id).
@@ -144,6 +162,7 @@ type ChannelRow struct {
 	Version           int64
 	SlowmodeSeconds   *int
 	RetentionDays     *int
+	UserLimit         *int
 }
 
 // ChannelOverrideRow is a ROLE principal override (guest: @everyone only).
@@ -216,6 +235,8 @@ type ArchiveCategoryInput struct {
 
 // CreateChannelInput creates a live channel (#37).
 type CreateChannelInput struct {
+	// MaxChannels is the plan limit (community.channel_max); 0 = hard cap only.
+	MaxChannels     int
 	CommunityID     uuid.UUID
 	ChannelID       uuid.UUID
 	CategoryID      *uuid.UUID
@@ -226,6 +247,7 @@ type CreateChannelInput struct {
 	Topic           *string
 	NSFW            bool
 	SlowmodeSeconds *int
+	UserLimit       *int
 	ActorUserID     uuid.UUID
 	AuditID         uuid.UUID
 	OutboxID        uuid.UUID
@@ -245,6 +267,8 @@ type PatchChannelInput struct {
 	Visibility      *string
 	RetentionDays   *int
 	ClearRetention  bool
+	UserLimit       *int
+	ClearUserLimit  bool
 	ActorUserID     uuid.UUID
 	AuditID         uuid.UUID
 	OutboxID        uuid.UUID
@@ -285,6 +309,7 @@ type ChannelDetail struct {
 	State             string
 	Version           int64
 	UpdatedAt         time.Time
+	UserLimit         *int
 }
 
 // ChannelLifecycleInput drives archive / restore / soft-delete (#41–#42).
@@ -356,10 +381,17 @@ type PatchCommunityInput struct {
 	IconObjectKey   *string
 	BannerObjectKey *string
 	// Rules when non-nil replaces settings.rules and bumps rules_version.
-	Rules       *[]string
+	Rules *[]string
+	// AI when non-nil replaces settings.ai and emits community.ai_settings_changed.
+	AI *AISettings
+	// PrimaryLanguage when non-nil sets the main language ("" clears it).
+	PrimaryLanguage *string
+	// TopicKeys when non-nil replaces settings.topic_keys.
+	TopicKeys   *[]string
 	ActorUserID uuid.UUID
 	AuditID     uuid.UUID
 	OutboxID    uuid.UUID
+	AIOutboxID  uuid.UUID
 	Now         time.Time
 }
 
@@ -937,4 +969,53 @@ type CommunityRepository interface {
 	AcceptOwnershipTransfer(ctx context.Context, in AcceptOwnershipTransferInput) (AcceptOwnershipTransferResult, error)
 	CancelOwnershipTransfer(ctx context.Context, in CancelOwnershipTransferInput) (OwnershipTransferRow, error)
 	ListAuditLog(ctx context.Context, communityID uuid.UUID, resourceType *string, cursor *AuditLogCursor, limit int) ([]AuditLogRow, error)
+}
+
+// OwnedCommunity is one row of #61 (Identity's deletion guard).
+type OwnedCommunity struct {
+	ID   uuid.UUID `json:"id"`
+	Slug string    `json:"slug"`
+	Name string    `json:"name"`
+}
+
+// ErasureRepository serves the account erasure saga.
+type ErasureRepository interface {
+	OwnedActive(ctx context.Context, userID uuid.UUID) ([]OwnedCommunity, error)
+	// EraseUserStep runs one short transaction; done=true after the completion event.
+	EraseUserStep(ctx context.Context, userID, requestID uuid.UUID, now time.Time) (bool, error)
+}
+
+// Entitlement is one plan feature of a subscriber (Subscription #13).
+type Entitlement struct {
+	Allowed bool
+	Limit   *int64 // nil = unlimited
+}
+
+// Entitlements resolves plan limits; errors mean "unknown" (fail closed).
+type Entitlements interface {
+	Feature(ctx context.Context, subscriberType string, subscriberID uuid.UUID, feature string) (Entitlement, error)
+}
+
+// ChannelRef is a channel id with its lifecycle state.
+type ChannelRef struct {
+	ID    uuid.UUID
+	State string
+	// CategoryID is nil for a channel outside any category.
+	CategoryID *uuid.UUID
+}
+
+// CommunityChannels is a community's live channels plus its AI settings
+// (ReadableChannels / ListChannels for Search, GL-ADR-029).
+type CommunityChannels struct {
+	CommunityState string
+	AI             AISettings
+	Channels       []ChannelRef
+}
+
+// ChannelDirectory lists the non-deleted channels of one community.
+// Separate from CommunityRepository so existing fakes stay small.
+type ChannelDirectory interface {
+	// LoadCommunityChannels returns ErrNotFound-equivalent (found=false) when the
+	// community does not exist or is deleted.
+	LoadCommunityChannels(ctx context.Context, communityID uuid.UUID) (CommunityChannels, bool, error)
 }

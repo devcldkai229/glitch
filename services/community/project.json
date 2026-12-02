@@ -4,13 +4,17 @@
   "projectType": "application",
   "root": "services/community",
   "sourceRoot": "services/community",
-  "tags": ["type:service", "lang:go", "scope:community"],
+  "tags": [
+    "type:service",
+    "lang:go",
+    "scope:community"
+  ],
   "targets": {
     "lint": {
       "executor": "nx:run-commands",
       "options": {
         "cwd": "services/community",
-        "command": "node ../../tools/gofmt-check.mjs"
+        "command": "node ../../tools/gofmt-check.mjs && node ../../tools/check-cachex-sync.mjs"
       }
     },
     "vet": {
@@ -36,11 +40,16 @@
     },
     "build": {
       "executor": "nx:run-commands",
-      "outputs": ["{projectRoot}/bin"],
+      "outputs": [
+        "{projectRoot}/bin"
+      ],
       "options": {
         "cwd": "services/community",
         "command": "go build -o bin/api ./cmd/api"
       }
     }
-  }
+  },
+  "implicitDependencies": [
+    "go-platform"
+  ]
 }

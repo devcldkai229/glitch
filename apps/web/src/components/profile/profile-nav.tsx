@@ -4,15 +4,17 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSyncExternalStore } from "react";
 
+import { useT } from "@/i18n/provider";
 import { cn } from "@/lib/utils";
 
 const PRIMARY = [
-  { href: "/app/profile", label: "Overview", exact: true },
-  { href: "/app/profile/edit", label: "Edit", exact: false },
-  { href: "/app/profile/interests", label: "Interests", exact: false },
+  { href: "/app/profile", label: "profile.nav.overview", exact: true },
+  { href: "/app/profile/edit", label: "profile.nav.edit", exact: false },
+  { href: "/app/profile/interests", label: "profile.nav.interests", exact: false },
+  { href: "/app/profile/glints", label: "profile.nav.glints", exact: false },
   {
-    href: "/app/profile/settings/privacy",
-    label: "Settings",
+    href: "/app/profile/settings",
+    label: "profile.nav.settings",
     exact: false,
     matchPrefix: "/app/profile/settings",
   },
@@ -39,11 +41,12 @@ function useIsClient() {
 
 export function ProfileNav() {
   const pathname = usePathname();
+  const t = useT();
   const ready = useIsClient();
 
   return (
     <nav
-      aria-label="Profile sections"
+      aria-label={t("profile.sections")}
       className="flex gap-1 overflow-x-auto border-b border-glitch-border/80 pb-px"
     >
       {PRIMARY.map((item) => {
@@ -60,7 +63,7 @@ export function ProfileNav() {
             )}
             aria-current={active ? "page" : undefined}
           >
-            {item.label}
+            {t(item.label)}
           </Link>
         );
       })}
@@ -69,21 +72,21 @@ export function ProfileNav() {
 }
 
 const SETTINGS = [
-  { href: "/app/profile/settings/privacy", label: "Privacy" },
-  { href: "/app/profile/settings/notifications", label: "Notifications" },
-  { href: "/app/profile/settings/membership", label: "Membership" },
-  { href: "/app/profile/settings/blocked", label: "Blocked" },
-  { href: "/app/profile/settings/sessions", label: "Sessions" },
-  { href: "/app/profile/settings/account", label: "Account" },
+  { href: "/app/profile/settings/account", label: "settings.nav.account" },
+  { href: "/app/profile/settings/appearance", label: "settings.nav.appearance" },
+  { href: "/app/profile/settings/privacy", label: "settings.nav.privacy" },
+  { href: "/app/profile/settings/sessions", label: "settings.nav.sessions" },
+  { href: "/app/profile/settings/blocked", label: "settings.nav.blocked" },
 ] as const;
 
 export function SettingsSideNav() {
   const pathname = usePathname();
+  const t = useT();
   const ready = useIsClient();
 
   return (
     <nav
-      aria-label="Account settings"
+      aria-label={t("settings.navLabel")}
       className="flex gap-1 overflow-x-auto lg:flex-col lg:gap-0.5 lg:overflow-visible"
     >
       {SETTINGS.map((item) => {
@@ -100,7 +103,7 @@ export function SettingsSideNav() {
             )}
             aria-current={active ? "page" : undefined}
           >
-            {item.label}
+            {t(item.label)}
           </Link>
         );
       })}

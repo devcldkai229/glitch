@@ -8,9 +8,10 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-manrope);
-  --font-display: var(--font-syne);
+  --font-display: var(--font-be-vietnam);
+  --font-brand: var(--font-syne);
   --font-mono: var(--font-geist-mono);
-  --font-heading: var(--font-syne);
+  --font-heading: var(--font-be-vietnam);
   --animate-spotlight: spotlight 2s ease 0.75s 1 forwards;
   --color-glitch-bg: var(--glitch-bg);
   --color-glitch-surface: var(--glitch-surface);
@@ -64,6 +65,16 @@
 
 :root {
   /* Dark is the default theme (next-themes adds .dark; .light overrides below). */
+  /* Topic categories (Home & Discover, GL-ADR-033): decorative identity only;
+     text always uses the --glitch-* inks next to them. */
+  --cat-technology: #5aa9ff;
+  --cat-gaming: #a78bfa;
+  --cat-design: #f5a524;
+  --cat-entertainment: #f472b6;
+  --cat-learning: #34d399;
+  --cat-lifestyle: #22d3ee;
+  --cat-building: #fb7185;
+  --cat-none: var(--glitch-accent);
   --glitch-bg: #0b0d10;
   --glitch-surface: #14181f;
   --glitch-surface-2: #1a1f28;
@@ -200,6 +211,50 @@
   }
 }
 
+/* Voice (GL-ADR-032): rings radiating from a speaking avatar. */
+@keyframes voice-ripple {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+.voice-ripple {
+  animation: voice-ripple 1.4s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-ripple {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+/* Speaker icon of a voice channel while someone in it talks. */
+@keyframes voice-icon-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.voice-icon-pulse {
+  animation: voice-icon-pulse 0.9s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-icon-pulse {
+    animation: none;
+  }
+}
+
 @keyframes cta-dust-float {
   0%,
   100% {
@@ -239,4 +294,140 @@
   html {
     scroll-behavior: auto;
   }
+}
+
+/* Home & Discover shelves: horizontal scroll without a visible bar. */
+.shelf-scroll {
+  scrollbar-width: none;
+}
+.shelf-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* LEGENDARY gift banner (components/live/legendary-banner.tsx): the line runs
+   across the banner, vertically centred; the sender's name is plain and the
+   gift is lightly emphasised. */
+/* (the running line itself is driven by the Web Animations API) */
+@keyframes legendary-in {
+  from { opacity: 0; transform: translateY(-14px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.legendary-name {
+  font-weight: 500;
+  color: #fff5cc;
+}
+.legendary-gift {
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow: 0 0 8px rgba(255, 80, 175, 0.9), 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+@keyframes live-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+.live-dot {
+  animation: live-pulse 1.8s ease-in-out infinite;
+}
+[data-motion="minimal"] .live-dot {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-dot { animation: none; }
+}
+
+/* Cosmetic scene layers (GL-ADR-037): whitelisted light and shape motion. */
+@keyframes glitch-fx-pulse {
+  0%, 100% { transform: translate(-50%, -50%) rotate(var(--fx-rot, 0deg)) scale(1); opacity: var(--fx-op, 1); }
+  50% { transform: translate(-50%, -50%) rotate(var(--fx-rot, 0deg)) scale(1.12); opacity: calc(var(--fx-op, 1) * 0.65); }
+}
+@keyframes glitch-fx-spin {
+  from { transform: translate(-50%, -50%) rotate(var(--fx-rot, 0deg)); }
+  to { transform: translate(-50%, -50%) rotate(calc(var(--fx-rot, 0deg) + 360deg)); }
+}
+@keyframes glitch-fx-float {
+  0%, 100% { transform: translate(-50%, -50%) rotate(var(--fx-rot, 0deg)); }
+  50% { transform: translate(-50%, calc(-50% - 6px)) rotate(var(--fx-rot, 0deg)); }
+}
+@keyframes glitch-fx-flicker {
+  0%, 100% { opacity: var(--fx-op, 1); }
+  42% { opacity: calc(var(--fx-op, 1) * 0.55); }
+  48% { opacity: calc(var(--fx-op, 1) * 0.9); }
+  70% { opacity: calc(var(--fx-op, 1) * 0.7); }
+}
+@keyframes glitch-fx-sweep {
+  0% { transform: translate(-150%, -50%) rotate(var(--fx-rot, 0deg)); opacity: 0; }
+  20% { opacity: var(--fx-op, 1); }
+  80% { opacity: var(--fx-op, 1); }
+  100% { transform: translate(150%, -50%) rotate(var(--fx-rot, 0deg)); opacity: 0; }
+}
+@keyframes glitch-fx-twinkle {
+  0%, 100% { opacity: 0.15; transform: translate(-50%, -50%) scale(0.6); }
+  50% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-fx-anim] {
+    animation: none !important;
+  }
+}
+
+/* GLITCH Live: reactions float up from the chat (reduced motion: no animation, see motion-safe). */
+@keyframes live-float {
+  from { transform: translateY(0) scale(1); opacity: 1; }
+  to { transform: translateY(-150px) scale(1.4); opacity: 0; }
+}
+
+/* Sign-in "Living Universe" (components/auth/living-universe.tsx). Every
+   motion here is decorative: reduced motion and a hidden tab still it. */
+@keyframes uv-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes uv-drift { from { transform: scale(1.06) translate3d(-1%, 0, 0); } to { transform: scale(1.14) translate3d(1.5%, -1.5%, 0); } }
+@keyframes uv-float { from { translate: 0 -6px; } to { translate: 0 8px; } }
+@keyframes uv-twinkle { 0%, 100% { opacity: 0.25; transform: scale(0.7); } 50% { opacity: 1; transform: scale(1.15); } }
+@keyframes uv-fall { from { transform: translate3d(-4vw, -70vh, 0) rotate(0deg); } to { transform: translate3d(10vw, 70vh, 0) rotate(540deg); } }
+@keyframes uv-rise { from { transform: translate3d(0, 40vh, 0); opacity: 0; } 15% { opacity: 0.85; } 85% { opacity: 0.6; } to { transform: translate3d(2vw, -60vh, 0); opacity: 0; } }
+@keyframes uv-rain { from { transform: translate3d(0, -60vh, 0) rotate(14deg); } to { transform: translate3d(-12vh, 70vh, 0) rotate(14deg); } }
+@keyframes uv-mote { 0%, 100% { transform: translate3d(0, 0, 0); opacity: 0.2; } 50% { transform: translate3d(14px, -22px, 0); opacity: 0.85; } }
+@keyframes uv-ember { from { transform: translate3d(0, 30vh, 0) scale(1); opacity: 0; } 20% { opacity: 1; } to { transform: translate3d(3vw, -50vh, 0) scale(0.4); opacity: 0; } }
+@keyframes uv-wave { from { transform: translateX(0); } to { transform: translateX(-32px); } }
+@keyframes uv-shimmer { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+
+.uv-drift { animation: uv-drift 38s ease-in-out infinite alternate; will-change: transform; }
+.uv-float { animation: uv-float 6.5s ease-in-out infinite alternate; }
+.uv-particle {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  animation-iteration-count: infinite;
+  animation-timing-function: linear;
+  will-change: transform, opacity;
+}
+.uv-star { width: calc(2px * var(--uv-s)); height: calc(2px * var(--uv-s)); border-radius: 9999px; background: #fff; box-shadow: 0 0 6px 1px color-mix(in oklab, var(--uv-tint) 70%, transparent); animation-name: uv-twinkle; animation-timing-function: ease-in-out; }
+.uv-petal { width: calc(9px * var(--uv-s)); height: calc(6px * var(--uv-s)); border-radius: 80% 0 80% 0; background: linear-gradient(135deg, #ffd6e6, #ff9cc2); opacity: 0.85; animation-name: uv-fall; }
+.uv-bubble { width: calc(7px * var(--uv-s)); height: calc(7px * var(--uv-s)); border-radius: 9999px; border: 1px solid color-mix(in oklab, var(--uv-tint) 80%, white); background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.55), transparent 60%); animation-name: uv-rise; }
+.uv-rain { width: 1px; height: calc(26px * var(--uv-s)); background: linear-gradient(to bottom, transparent, color-mix(in oklab, var(--uv-tint) 70%, white)); opacity: 0.55; animation-name: uv-rain; }
+.uv-mote { width: calc(3px * var(--uv-s)); height: calc(3px * var(--uv-s)); border-radius: 9999px; background: #ffe2b0; box-shadow: 0 0 8px 2px rgba(255, 196, 120, 0.45); animation-name: uv-mote; animation-timing-function: ease-in-out; }
+.uv-ember { width: calc(3px * var(--uv-s)); height: calc(3px * var(--uv-s)); border-radius: 9999px; background: var(--uv-tint); box-shadow: 0 0 10px 2px color-mix(in oklab, var(--uv-tint) 60%, transparent); animation-name: uv-ember; }
+.uv-wave { animation: uv-wave 1.6s linear infinite; }
+.uv-shimmer {
+  background: linear-gradient(100deg, #fff 10%, var(--uv-tint) 45%, #fff 80%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: uv-shimmer 9s ease-in-out infinite;
+}
+.uv-still .uv-drift, .uv-still .uv-float, .uv-still .uv-particle, .uv-still .uv-wave, .uv-still .uv-shimmer { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .uv-drift, .uv-float, .uv-particle, .uv-wave, .uv-shimmer { animation: none !important; }
+  .uv-rain { display: none; }
+}
+
+/* Inner scroll areas (chat, comments, side lists): scroll with the wheel or
+   touch, no second visible bar next to the page's own. Keyboard scrolling
+   still works on focusable lists. */
+.scroll-quiet {
+  scrollbar-width: none;
+}
+.scroll-quiet::-webkit-scrollbar {
+  display: none;
 }

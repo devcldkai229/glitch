@@ -1,3 +1,5 @@
+import { INTL_TAG } from "../../i18n/config.ts";
+import { currentLocale, tNow } from "../../i18n/now.ts";
 /**
  * Live Subscription view model (subscription-api-plan #1–#11). Pure.
  */
@@ -14,18 +16,42 @@ export type PlanWire = {
   entitlements: { feature: string; enabled: boolean; limit: number | null; period: string | null }[];
 };
 
+export type InvoiceLineWire = {
+  feature: string;
+  description: string;
+  quantity: number;
+  unit_price_minor: number;
+  amount_minor: number;
+};
+
 export type InvoiceWire = {
   id: string;
+  subscription_id?: string;
   number: string;
   status: "DRAFT" | "ISSUED" | "PAID" | "VOID";
   period_start: string;
   period_end: string;
+  subtotal_minor?: number;
+  tax_minor?: number;
   total_minor: number;
   currency: string;
   issued_at: string | null;
   due_at: string | null;
   paid_at: string | null;
+  /** Only on GET /v1/invoices/{id}. */
+  lines?: InvoiceLineWire[];
 };
+
+export type TransitionWire = {
+  id: string;
+  from_status: string | null;
+  to_status: string;
+  cause: string;
+  effective_at: string;
+  actor_id: string | null;
+};
+
+export type Page<T> = { items: T[]; next_cursor: string | null };
 
 export type SubscriptionWire = {
   id: string;
@@ -42,6 +68,8 @@ export type SubscriptionWire = {
 
 export type UsageWire = { feature: string; consumed: number; reserved: number; limit: number | null; period_end: string };
 
+export type UsagePageWire = { period_start: string; reset_at: string; items: UsageWire[] };
+
 export type BillingWire = {
   scope: "USER" | "COMMUNITY";
   overview: { subscription: SubscriptionWire | null; plan: PlanWire; usage: UsageWire[] };
@@ -51,12 +79,18 @@ export type BillingWire = {
 };
 
 /** "$9.99" / "Free". Amounts are minor units. */
+/**
+ * Amounts are in the currency's minor unit; zero-decimal currencies (VND)
+ * have none, so the divisor comes from Intl, not a fixed 100.
+ */
 export function money(minor: number, currency: string): string {
-  if (minor === 0) return "Free";
+  if (minor === 0) return tNow("billing.free");
   try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(minor / 100);
+    const nf = new Intl.NumberFormat(INTL_TAG[currentLocale()], { style: "currency", currency });
+    const digits = nf.resolvedOptions().maximumFractionDigits ?? 2;
+    return nf.format(minor / 10 ** digits);
   } catch {
-    return `${(minor / 100).toFixed(2)} ${currency}`;
+    return `${minor} ${currency}`;
   }
 }
 
@@ -71,40 +105,56 @@ const FEATURE_LABELS: Record<string, string> = {
 };
 
 export function featureLabel(key: string): string {
-  return FEATURE_LABELS[key] ?? key.replace(/[._]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  if (key in FEATURE_LABELS) return tNow(`billing.features.${key}`);
+  return key.replace(/[._]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-/** One line for a plan feature: "50 communities you can own", "Unlimited members", "No AI tokens". */
+/** One line for a plan feature: "50 · Communities you can own", "Unlimited members". */
 export function featureLine(e: PlanWire["entitlements"][number]): { text: string; included: boolean } {
   const label = featureLabel(e.feature);
   if (!e.enabled || e.limit === 0) return { text: label, included: false };
-  if (e.limit === null) return { text: `Unlimited ${label.toLowerCase()}`, included: true };
-  return { text: `${e.limit.toLocaleString()} · ${label}`, included: true };
+  if (e.limit === null) return { text: tNow("billing.features.unlimited", { label: label.toLowerCase() }), included: true };
+  return {
+    text: tNow("billing.features.amount", { amount: new Intl.NumberFormat(INTL_TAG[currentLocale()]).format(e.limit), label }),
+    included: true,
+  };
 }
 
 export type StatusView = { label: string; tone: "success" | "info" | "warning" | "danger" | "muted"; detail: string | null };
 
-const fmtDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
+const fmtDate = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleDateString(INTL_TAG[currentLocale()], { month: "short", day: "numeric", year: "numeric" }) : "";
 
 /** Status chip and a plain sentence about what happens next. */
 export function statusView(s: SubscriptionWire | null): StatusView {
-  if (!s) return { label: "Free", tone: "muted", detail: "You're on the free plan." };
+  const t = (k: string, v?: Record<string, string>) => tNow(`billing.status.${k}`, v);
+  if (!s) return { label: t("free"), tone: "muted", detail: t("freeDetail") };
   switch (s.status) {
     case "TRIALING":
-      return { label: "Trial", tone: "info", detail: s.cancel_at_period_end ? `Trial ends ${fmtDate(s.trial_end)} and won't renew.` : `Trial ends ${fmtDate(s.trial_end)}, then billing starts.` };
+      return {
+        label: t("trial"),
+        tone: "info",
+        detail: t(s.cancel_at_period_end ? "trialNoRenew" : "trialThenBilling", { date: fmtDate(s.trial_end) }),
+      };
     case "ACTIVE":
-      if (s.cancel_at_period_end) return { label: "Ending", tone: "warning", detail: `Ends ${fmtDate(s.current_period_end)}. You can resume before then.` };
-      if (s.open_invoice) return { label: "Payment due", tone: "warning", detail: `Invoice ${s.open_invoice.number} is due ${fmtDate(s.open_invoice.due_at)}. Benefits start once it's paid.` };
-      if (s.scheduled_plan) return { label: "Active", tone: "success", detail: `Switches to ${s.scheduled_plan.name} on ${fmtDate(s.current_period_end)}.` };
-      return { label: "Active", tone: "success", detail: `Renews ${fmtDate(s.current_period_end)}.` };
+      if (s.cancel_at_period_end) return { label: t("ending"), tone: "warning", detail: t("endingDetail", { date: fmtDate(s.current_period_end) }) };
+      if (s.open_invoice)
+        return {
+          label: t("paymentDue"),
+          tone: "warning",
+          detail: t("paymentDueDetail", { number: s.open_invoice.number, date: fmtDate(s.open_invoice.due_at) }),
+        };
+      if (s.scheduled_plan)
+        return { label: t("active"), tone: "success", detail: t("switches", { plan: s.scheduled_plan.name, date: fmtDate(s.current_period_end) }) };
+      return { label: t("active"), tone: "success", detail: t("renews", { date: fmtDate(s.current_period_end) }) };
     case "PAST_DUE":
-      return { label: "Past due", tone: "danger", detail: "A payment failed. Pay the open invoice to keep your benefits." };
+      return { label: t("pastDue"), tone: "danger", detail: t("pastDueDetail") };
     case "GRACE":
-      return { label: "Grace period", tone: "danger", detail: `Benefits end ${fmtDate(s.grace_until)} unless the invoice is paid.` };
+      return { label: t("grace"), tone: "danger", detail: t("graceDetail", { date: fmtDate(s.grace_until) }) };
     case "CANCELED":
-      return { label: "Canceled", tone: "muted", detail: null };
+      return { label: t("canceled"), tone: "muted", detail: t("canceledDetail") };
     case "EXPIRED":
-      return { label: "Expired", tone: "muted", detail: null };
+      return { label: t("expired"), tone: "muted", detail: t("expiredDetail") };
   }
 }
 

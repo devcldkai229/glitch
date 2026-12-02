@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { boundedQuery, FORWARD_REQUEST_HEADERS, matchGatewayRoute } from "./gateway-routes.ts";
+import { boundedQuery, FORWARD_REQUEST_HEADERS, matchGatewayRoute, validateParams } from "./gateway-routes.ts";
 import { serviceUrl } from "./services.ts";
 
 const ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
@@ -56,4 +56,59 @@ test("service URLs prefer the direct internal URL", () => {
   assert.equal(serviceUrl("notification", "/v1/notifications", { NOTIFICATION_INTERNAL_URL: "http://127.0.0.1:8085/" }),
     "http://127.0.0.1:8085/v1/notifications");
   assert.equal(serviceUrl("subscription", "v1/plans", {}), "http://api.localhost/subscription/v1/plans");
+});
+
+test("layer 1: malformed ids are rejected before any lookup", async () => {
+  const { validateParams } = await import("./gateway-routes.ts");
+  const ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+  assert.equal(validateParams("community", ["v1", "communities", "pixel-forge"]), null);
+  assert.equal(validateParams("community", ["v1", "communities", ID, "channels"]), null);
+  assert.equal(validateParams("community", ["v1", "communities", "slug-availability"]), null);
+  assert.notEqual(validateParams("community", ["v1", "communities", "-5"]), null);
+  assert.notEqual(validateParams("community", ["v1", "communities", "Has_Upper"]), null);
+  assert.equal(validateParams("notification", ["v1", "notifications", "unread-count"]), null);
+  assert.equal(validateParams("notification", ["v1", "notifications", ID, "read"]), null);
+  assert.notEqual(validateParams("notification", ["v1", "notifications", "99999999999999", "read"]), null);
+  assert.notEqual(validateParams("community", ["v1", "channels", "abc123"]), null);
+  assert.equal(validateParams("identity", ["users", "by-handle", "kai_ng"]), null);
+  assert.equal(validateParams("identity", ["users", "by-handle", "Linh"]), null);
+  assert.notEqual(validateParams("identity", ["users", "by-handle", "a"]), null);
+  assert.notEqual(validateParams("identity", ["users", "by-handle", "x".repeat(40)]), null);
+});
+
+test("search: lexical search and ask follow-ups pass, the ask stream and internal routes do not", () => {
+  assert.equal(matchGatewayRoute("search", "GET", ["v1", "search"])?.servicePath, "/v1/search");
+  const id = "0197a0b2-1c3d-7e4f-8a9b-0c1d2e3f4a5b";
+  assert.notEqual(matchGatewayRoute("search", "POST", ["v1", "ask", id, "feedback"]), null);
+  assert.equal(matchGatewayRoute("search", "POST", ["v1", "ask"]), null);
+  assert.equal(matchGatewayRoute("search", "POST", ["internal", "v1", "retrieve"]), null);
+  assert.equal(matchGatewayRoute("search", "DELETE", ["v1", "search"]), null);
+  assert.equal(validateParams("search", ["v1", "ask", "1234", "cancel"]), "ask id");
+});
+
+test("subscription webhooks are never reachable through the browser gateway", () => {
+  assert.equal(matchGatewayRoute("subscription", "POST", ["v1", "webhooks", "payos"]), null);
+  assert.notEqual(matchGatewayRoute("subscription", "POST", ["v1", "payment-methods"]), null);
+});
+
+test("media gateway (GL-ADR-032): only /v1/voice, never internal routes", () => {
+  const id = "01a30000-0000-7000-8000-0000000000d1";
+  assert.equal(matchGatewayRoute("media", "POST", ["v1", "voice", "channels", id, "join"])?.servicePath, `/v1/voice/channels/${id}/join`);
+  assert.equal(matchGatewayRoute("media", "POST", ["v1", "voice", "rosters"])?.public, false);
+  assert.equal(matchGatewayRoute("media", "GET", ["internal", "rtc", "admit"]), null);
+  assert.equal(matchGatewayRoute("media", "POST", ["v1", "other"]), null);
+  assert.equal(matchGatewayRoute("media", "DELETE", ["v1", "voice", "leave"]), null);
+});
+
+test("GLINT & LIVE gateways: v1 only, never internal routes; commerce writes are POST, PUT and DELETE (live goal)", () => {
+  for (const svc of ["publishing", "broadcast", "commerce"] as const) {
+    assert.equal(matchGatewayRoute(svc, "GET", ["v1", "x"])?.servicePath, "/v1/x");
+    assert.equal(matchGatewayRoute(svc, "GET", ["v1", "x"])?.public, false);
+    assert.equal(matchGatewayRoute(svc, "POST", ["internal", "v1", "x"]), null);
+    assert.equal(matchGatewayRoute(svc, "GET", ["health", "ready"]), null);
+  }
+  assert.equal(matchGatewayRoute("commerce", "PATCH", ["v1", "wallet"]), null);
+  assert.notEqual(matchGatewayRoute("commerce", "PUT", ["v1", "broadcasts", "01a30000-0000-7000-8000-0000000000d1", "goal"]), null);
+  assert.notEqual(matchGatewayRoute("commerce", "DELETE", ["v1", "broadcasts", "01a30000-0000-7000-8000-0000000000d1", "goal"]), null);
+  assert.notEqual(matchGatewayRoute("publishing", "PATCH", ["v1", "glints", "01a30000-0000-7000-8000-0000000000d1"]), null);
 });

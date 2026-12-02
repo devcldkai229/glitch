@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/services/community/internal/application/discovery"
 	"log"
 	"net/http"
 	"os"
@@ -10,10 +12,14 @@ import (
 	"syscall"
 	"time"
 
+	grpcapi "github.com/devcldkai229/glitch/services/community/internal/adapters/inbound/grpcapi"
 	httpapi "github.com/devcldkai229/glitch/services/community/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/cachedrepo"
+	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/grpcx"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/s3store"
+	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/subscriptionclient"
 	"github.com/devcldkai229/glitch/services/community/internal/application/acceptownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/archivecategory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/archivechannel"
@@ -56,6 +62,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/listroles"
 	"github.com/devcldkai229/glitch/services/community/internal/application/movechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/mypermissions"
+	"github.com/devcldkai229/glitch/services/community/internal/application/ownedcommunities"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchcategory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchmember"
@@ -77,9 +84,22 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/uploadurl"
 	"github.com/devcldkai229/glitch/services/community/internal/auth"
 	"github.com/devcldkai229/glitch/services/community/internal/config"
+	identityv1 "github.com/devcldkai229/glitch/services/community/internal/gen/identity/v1"
+	"github.com/devcldkai229/glitch/services/community/internal/platform/cachex"
+	"github.com/devcldkai229/glitch/services/community/internal/ports"
 )
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set, /metrics on loopback (METRICS_ADDR overrides).
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "community", "api")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
+	obs.ServeMetrics(obsCtx, "127.0.0.1:9182") // 9082 is the gRPC port
 	cfg, err := config.Load(config.DefaultPort)
 	if err != nil {
 		log.Fatalf("config: %v", err)
@@ -93,11 +113,34 @@ func main() {
 	defer db.Close()
 
 	repo := postgres.NewCommunityRepo(db)
+	// Plan limits (Subscription #13), fail closed when configured.
+	var plans ports.Entitlements
+	if cfg.SubscriptionInternalURL != "" {
+		plans = &subscriptionclient.Client{BaseURL: cfg.SubscriptionInternalURL, InternalKey: cfg.SubscriptionInternalKey}
+		log.Printf("community: plan limits from %s", cfg.SubscriptionInternalURL)
+	} else {
+		log.Printf("community: SUBSCRIPTION_INTERNAL_URL unset; plan limits not enforced (hard caps only)")
+	}
+	// Cache tier (cache-aside, epoch-invalidated by the outbox relay). Only
+	// read handlers get cached; mutations check PostgreSQL directly.
+	cache := cachex.FromEnv(ctx, "community:")
+	defer func() { _ = cache.Close() }()
+	readRepo := &cachedrepo.Repo{CommunityRepository: repo, Cache: cache, Members: repo}
+	if cache != nil {
+		go cache.LogStats(ctx, time.Minute)
+		go rebuildBloom(ctx, cache, repo)
+	}
 	users := &identityclient.Resolver{
 		BaseURL:     cfg.IdentityBaseURL,
 		InternalKey: cfg.IdentityInternalKey,
 		Client:      &http.Client{Timeout: 5 * time.Second},
 		TTL:         60 * time.Second,
+	}
+	if conn, err := grpcx.Dial(os.Getenv("IDENTITY_GRPC_ADDR"), cfg.IdentityInternalKey); err != nil {
+		log.Fatalf("grpc identity: %v", err)
+	} else if conn != nil {
+		users.GRPC = identityv1.NewUsersServiceClient(conn)
+		log.Printf("community: identity over gRPC at %s", os.Getenv("IDENTITY_GRPC_ADDR"))
 	}
 
 	var store *s3store.Client
@@ -132,20 +175,57 @@ func main() {
 		Client:     &http.Client{Timeout: 10 * time.Second},
 	}
 
+	// Internal authz use cases, shared by REST (/internal/v1/authz/*) and gRPC.
+	authzCheck := &internalauthz.Handler{Repo: readRepo}
+	authzBatch := &internalauthz.BatchHandler{Repo: readRepo}
+	authzUsers := &internalauthz.UsersHandler{Repo: readRepo}
+	authzCommunity := &internalauthz.CommunityHandler{Repo: readRepo}
+	grpcSrv := grpcapi.NewGRPCServer(cfg.InternalAPIKey, &grpcapi.Server{
+		Single: authzCheck, Batch: authzBatch, Users: authzUsers, Community: authzCommunity,
+		Readable: &internalauthz.ReadableHandler{Repo: readRepo, Directory: repo},
+		Channels: &internalauthz.ListChannelsHandler{Directory: repo},
+	})
+	go func() {
+		// Loopback by default; containers set GRPC_BIND=0.0.0.0.
+		addr := envOr("GRPC_BIND", "127.0.0.1") + ":" + envOr("GRPC_PORT", "9082")
+		log.Printf("community gRPC (internal authz) listening on %s", addr)
+		if err := grpcapi.Serve(grpcSrv, addr); err != nil {
+			log.Printf("grpc: %v", err)
+		}
+	}()
+	defer grpcSrv.GracefulStop()
+
+	// Home & Discover (GL-ADR-033): reads over the discovery read models.
+	discoveryRepo := postgres.NewDiscoveryRepo(db)
+	discoveryQuery := &discovery.Query{
+		Repo: discoveryRepo, Community: readRepo, Users: users,
+		Guest: &discovery.GuestCatalog{Repo: repo, TTL: time.Minute},
+	}
+	var assets httpapi.AssetReader
+	if store != nil {
+		assets = store
+	}
 	mux := httpapi.NewMux(httpapi.Deps{
+		Ready:                       func(ctx context.Context) error { return db.Pool.Ping(ctx) },
+		Discovery:                   discoveryQuery,
+		Assets:                      assets,
 		Verifier:                    verifier,
 		InternalKey:                 cfg.InternalAPIKey,
-		InternalAuthz:               &internalauthz.Handler{Repo: repo},
-		InternalAuthzBatch:          &internalauthz.BatchHandler{Repo: repo},
-		InternalAuthzUsers:          &internalauthz.UsersHandler{Repo: repo},
-		InternalAuthzCommunity:      &internalauthz.CommunityHandler{Repo: repo},
+		InternalAuthz:               authzCheck,
+		InternalAuthzBatch:          authzBatch,
+		InternalAuthzUsers:          authzUsers,
+		InternalAuthzCommunity:      authzCommunity,
+		InternalReadable:            &internalauthz.ReadableHandler{Repo: readRepo, Directory: repo},
+		PublicCommunities:           repo,
+		TrendingGlints:              discoveryRepo,
 		InternalRoleMembers:         &internalauthz.RoleMembersHandler{Repo: repo},
 		InternalChannel:             &internalchannel.Handler{Repo: repo},
 		InternalMemberships:         &internalmemberships.Handler{Repo: repo},
-		Create:                      &createcommunity.Handler{Users: users, Repo: repo},
+		InternalOwnedCommunities:    &ownedcommunities.Handler{Repo: repo},
+		Create:                      &createcommunity.Handler{Users: users, Repo: readRepo, Plans: plans}, // adds the id to the Bloom filter
 		SlugAvailability:            &slugavailability.Handler{Users: users, Repo: repo},
 		Discover:                    &discovercommunities.Handler{Users: users, Repo: repo},
-		Get:                         &getcommunity.Handler{Users: users, Repo: repo},
+		Get:                         &getcommunity.Handler{Users: users, Repo: readRepo},
 		Preview:                     &previewcommunity.Handler{Users: users, Repo: repo},
 		Patch:                       &updatecommunity.Handler{Users: users, Repo: repo},
 		Archive:                     &archivecommunity.Handler{Users: users, Repo: repo},
@@ -173,14 +253,14 @@ func main() {
 		RevokeRole:                  &revokerole.Handler{Users: users, Repo: repo},
 		ListRoleMembers:             &listrolemembers.Handler{Users: users, Repo: repo},
 		MyPermissions:               &mypermissions.Handler{Users: users, Repo: repo},
-		MyCommunities:               &listmycommunities.Handler{Users: users, Repo: repo},
+		MyCommunities:               &listmycommunities.Handler{Users: users, Repo: readRepo},
 		UploadURL:                   uploadH,
-		ListChannels:                &listchannels.Handler{Users: users, Repo: repo},
+		ListChannels:                &listchannels.Handler{Users: users, Repo: readRepo},
 		CreateCategory:              &createcategory.Handler{Users: users, Repo: repo},
 		PatchCategory:               &patchcategory.Handler{Users: users, Repo: repo},
 		ArchiveCategory:             &archivecategory.Handler{Users: users, Repo: repo},
-		CreateChannel:               &createchannel.Handler{Users: users, Repo: repo},
-		GetChannel:                  &getchannel.Handler{Users: users, Repo: repo},
+		CreateChannel:               &createchannel.Handler{Users: users, Repo: repo, Plans: plans},
+		GetChannel:                  &getchannel.Handler{Users: users, Repo: readRepo},
 		PatchChannel:                &patchchannel.Handler{Users: users, Repo: repo},
 		MoveChannel:                 &movechannel.Handler{Users: users, Repo: repo},
 		ArchiveChannel:              &archivechannel.Handler{Users: users, Repo: repo},
@@ -203,8 +283,8 @@ func main() {
 	})
 
 	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
-		Handler:           mux,
+		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
+		Handler:           obs.HTTP("community", mux),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -224,4 +304,34 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
+}
+
+// rebuildBloom builds the community-id filter once per cluster (a lock keeps
+// replicas from rebuilding together). Until it is ready, nothing is rejected.
+func rebuildBloom(ctx context.Context, cache *cachex.Cache, repo *postgres.CommunityRepo) {
+	if cache.BloomReady(ctx, cachedrepo.BloomCommunityIDs) {
+		return
+	}
+	lock := cache.Client().SetNX(ctx, "community:bloom-rebuild:lock", "1", 5*time.Minute)
+	if ok, err := lock.Result(); err != nil || !ok {
+		return
+	}
+	n, err := repo.CountCommunities(ctx)
+	if err != nil {
+		log.Printf("bloom: count: %v", err)
+		return
+	}
+	added, err := cache.BloomRebuild(ctx, cachedrepo.BloomCommunityIDs, max(n*2, 10_000), func(yield func(string) error) error { return repo.EachCommunityID(ctx, yield) })
+	if err != nil {
+		log.Printf("bloom: rebuild: %v", err)
+		return
+	}
+	log.Printf("bloom: community ids ready (%d)", added)
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }

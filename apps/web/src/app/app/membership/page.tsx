@@ -1,17 +1,6 @@
-import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 
-import { MembershipGatewayView } from "@/components/subscription/gateway-view";
-import { MembershipShell } from "@/components/subscription/membership-shell";
-
-export const metadata: Metadata = {
-  title: "Membership Studio",
-  description: "Local preview of personal and community membership.",
-};
-
-export default function MembershipGatewayPage() {
-  return (
-    <MembershipShell title="Membership">
-      <MembershipGatewayView />
-    </MembershipShell>
-  );
+/** Plans & billing live on the personal page. */
+export default function MembershipIndexPage() {
+  redirect("/app/membership/personal");
 }

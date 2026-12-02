@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "design.animation",
+  "label_vi": "Hoạt hình",
+  "label_en": "Animation",
+  "group": "design",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "storyboard",
+      "chuyển động",
+      "timing"
+    ],
+    "en": [
+      "storyboards",
+      "timing",
+      "character animation"
+    ]
+  }
+}

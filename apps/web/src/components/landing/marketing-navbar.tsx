@@ -6,15 +6,17 @@ import { Menu, X } from "lucide-react";
 
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 const navLinks = [
-  { href: "#product", label: "Product" },
-  { href: "#discover", label: "Discover" },
-  { href: "#community", label: "Community" },
-  { href: "#next", label: "What's Next" },
+  { href: "#product", label: "landing.nav.product" },
+  { href: "#discover", label: "landing.nav.discover" },
+  { href: "#community", label: "landing.nav.community" },
+  { href: "#next", label: "landing.nav.next" },
 ];
 
 export function MarketingNavbar() {
+  const t = useT();
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
 
@@ -46,19 +48,19 @@ export function MarketingNavbar() {
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-8">
         <Link
           href="/#hero"
-          className="font-display text-lg font-semibold tracking-tight text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
+          className="font-brand text-lg font-semibold tracking-tight text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
         >
           GLITCH
         </Link>
 
-        <nav className="hidden items-center gap-8 md:flex" aria-label="Primary">
+        <nav className="hidden items-center gap-8 md:flex" aria-label={t("landing.nav.primary")}>
           {navLinks.map((link) => (
             <a
               key={link.href}
               href={link.href}
               className="text-sm text-glitch-muted transition-colors hover:text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
             >
-              {link.label}
+              {t(link.label)}
             </a>
           ))}
         </nav>
@@ -68,10 +70,10 @@ export function MarketingNavbar() {
             href="/login"
             className={cn(buttonVariants({ variant: "ghost" }))}
           >
-            Sign In
+            {t("landing.nav.signIn")}
           </Link>
           <Link href="/register" className={cn(buttonVariants())}>
-            Get Started
+            {t("landing.nav.getStarted")}
           </Link>
         </div>
 
@@ -80,7 +82,7 @@ export function MarketingNavbar() {
           className="inline-flex size-9 items-center justify-center rounded-lg text-glitch-text md:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
           aria-expanded={open}
           aria-controls="mobile-nav"
-          aria-label={open ? "Close menu" : "Open menu"}
+          aria-label={open ? t("landing.nav.closeMenu") : t("landing.nav.openMenu")}
           onClick={() => setOpen((v) => !v)}
         >
           {open ? <X className="size-5" /> : <Menu className="size-5" />}
@@ -92,7 +94,7 @@ export function MarketingNavbar() {
           id="mobile-nav"
           className="border-t border-glitch-border bg-glitch-bg/95 px-4 py-4 md:hidden"
         >
-          <nav className="flex flex-col gap-3" aria-label="Mobile">
+          <nav className="flex flex-col gap-3" aria-label={t("landing.nav.mobile")}>
             {navLinks.map((link) => (
               <a
                 key={link.href}
@@ -100,7 +102,7 @@ export function MarketingNavbar() {
                 className="rounded-lg px-2 py-2 text-sm text-glitch-muted hover:bg-glitch-surface hover:text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
                 onClick={() => setOpen(false)}
               >
-                {link.label}
+                {t(link.label)}
               </a>
             ))}
             <div className="mt-2 flex flex-col gap-2 border-t border-glitch-border pt-3">
@@ -109,14 +111,14 @@ export function MarketingNavbar() {
                 className={cn(buttonVariants({ variant: "outline" }), "w-full")}
                 onClick={() => setOpen(false)}
               >
-                Sign In
+                {t("landing.nav.signIn")}
               </Link>
               <Link
                 href="/register"
                 className={cn(buttonVariants(), "w-full")}
                 onClick={() => setOpen(false)}
               >
-                Get Started
+                {t("landing.nav.getStarted")}
               </Link>
             </div>
           </nav>

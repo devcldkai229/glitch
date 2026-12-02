@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "entertainment.tv",
+  "label_vi": "Phim truyền hình",
+  "label_en": "TV Series",
+  "group": "entertainment",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "series",
+      "xem chung",
+      "gia đình"
+    ],
+    "en": [
+      "tv series",
+      "watch nights",
+      "endings"
+    ]
+  }
+}

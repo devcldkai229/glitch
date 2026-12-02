@@ -24,11 +24,12 @@ import (
 )
 
 type createRequest struct {
-	Name        string  `json:"name"`
-	Slug        string  `json:"slug"`
-	Description *string `json:"description"`
-	Visibility  string  `json:"visibility"`
-	JoinPolicy  string  `json:"join_policy"`
+	Name        string   `json:"name"`
+	Slug        string   `json:"slug"`
+	Description *string  `json:"description"`
+	Visibility  string   `json:"visibility"`
+	JoinPolicy  string   `json:"join_policy"`
+	TopicKeys   []string `json:"topic_keys"`
 }
 
 func handleCreateCommunity(h *createcommunity.Handler) http.HandlerFunc {
@@ -51,6 +52,7 @@ func handleCreateCommunity(h *createcommunity.Handler) http.HandlerFunc {
 			Issuer: p.Issuer, Subject: p.Subject,
 			Name: req.Name, Slug: req.Slug, Description: req.Description,
 			Visibility: req.Visibility, JoinPolicy: req.JoinPolicy,
+			TopicKeys: req.TopicKeys,
 		})
 		if err != nil {
 			writeAppError(w, err)
@@ -123,9 +125,16 @@ func handleDiscover(h *discovercommunities.Handler) http.HandlerFunc {
 				"name":         row.Name,
 				"member_count": row.MemberCount,
 				"created_at":   row.CreatedAt.UTC().Format(time.RFC3339),
+				"topic_keys":   topicsJSON(row.TopicKeys),
 			}
 			if row.IconObjectKey != nil {
 				item["icon_object_key"] = *row.IconObjectKey
+			}
+			if row.BannerObjectKey != nil {
+				item["banner_object_key"] = *row.BannerObjectKey
+			}
+			if row.Description != nil {
+				item["description"] = *row.Description
 			}
 			items = append(items, item)
 		}
@@ -194,17 +203,20 @@ func handlePreviewCommunity(h *previewcommunity.Handler) http.HandlerFunc {
 			rules = []string{}
 		}
 		body := map[string]any{
-			"id":             hdr.ID.String(),
-			"slug":           hdr.Slug,
-			"name":           hdr.Name,
-			"visibility":     hdr.Visibility,
-			"join_policy":    hdr.JoinPolicy,
-			"member_count":   hdr.MemberCount,
-			"state":          hdr.State,
-			"policy_version": hdr.PolicyVersion,
-			"rules":          rules,
-			"rules_version":  hdr.RulesVersion,
-			"categories":     cats,
+			"id":               hdr.ID.String(),
+			"slug":             hdr.Slug,
+			"name":             hdr.Name,
+			"visibility":       hdr.Visibility,
+			"join_policy":      hdr.JoinPolicy,
+			"member_count":     hdr.MemberCount,
+			"state":            hdr.State,
+			"policy_version":   hdr.PolicyVersion,
+			"rules":            rules,
+			"rules_version":    hdr.RulesVersion,
+			"ai":               aiToJSON(hdr.AI),
+			"topic_keys":       topicsJSON(hdr.TopicKeys),
+			"primary_language": hdr.PrimaryLanguage,
+			"categories":       cats,
 		}
 		if hdr.Description != nil {
 			body["description"] = *hdr.Description
@@ -243,20 +255,22 @@ func handleGetCommunity(h *getcommunity.Handler) http.HandlerFunc {
 		}
 		hdr := out.Header
 		body := map[string]any{
-			"id":             hdr.ID.String(),
-			"owner_user_id":  hdr.OwnerUserID.String(),
-			"slug":           hdr.Slug,
-			"name":           hdr.Name,
-			"visibility":     hdr.Visibility,
-			"join_policy":    hdr.JoinPolicy,
-			"member_count":   hdr.MemberCount,
-			"state":          hdr.State,
-			"policy_version": hdr.PolicyVersion,
-			"version":        hdr.Version,
-			"created_at":     hdr.CreatedAt.UTC().Format(time.RFC3339),
-			"updated_at":     hdr.UpdatedAt.UTC().Format(time.RFC3339),
-			"is_member":      out.IsMember,
-			"is_owner":       out.IsOwner,
+			"id":               hdr.ID.String(),
+			"owner_user_id":    hdr.OwnerUserID.String(),
+			"slug":             hdr.Slug,
+			"name":             hdr.Name,
+			"visibility":       hdr.Visibility,
+			"join_policy":      hdr.JoinPolicy,
+			"member_count":     hdr.MemberCount,
+			"state":            hdr.State,
+			"policy_version":   hdr.PolicyVersion,
+			"topic_keys":       topicsJSON(hdr.TopicKeys),
+			"primary_language": hdr.PrimaryLanguage,
+			"version":          hdr.Version,
+			"created_at":       hdr.CreatedAt.UTC().Format(time.RFC3339),
+			"updated_at":       hdr.UpdatedAt.UTC().Format(time.RFC3339),
+			"is_member":        out.IsMember,
+			"is_owner":         out.IsOwner,
 		}
 		if hdr.Description != nil {
 			body["description"] = *hdr.Description
@@ -285,6 +299,46 @@ type patchRequest struct {
 	IconObjectKey   *string   `json:"icon_object_key"`
 	BannerObjectKey *string   `json:"banner_object_key"`
 	Rules           *[]string `json:"rules"`
+	AI              *aiJSON   `json:"ai"`
+	TopicKeys       *[]string `json:"topic_keys"`
+	PrimaryLanguage *string   `json:"primary_language"`
+}
+
+// topicsJSON never renders null: clients get [] when a community has no topics.
+func topicsJSON(keys []string) []string {
+	if keys == nil {
+		return []string{}
+	}
+	return keys
+}
+
+// aiJSON is settings.ai on the wire.
+type aiJSON struct {
+	Enabled            bool     `json:"enabled"`
+	DisabledChannelIDs []string `json:"disabled_channel_ids"`
+}
+
+func aiToJSON(a ports.AISettings) aiJSON {
+	ids := make([]string, len(a.DisabledChannelIDs))
+	for i, id := range a.DisabledChannelIDs {
+		ids[i] = id.String()
+	}
+	return aiJSON{Enabled: a.Enabled, DisabledChannelIDs: ids}
+}
+
+func aiFromJSON(a *aiJSON) (*ports.AISettings, bool) {
+	if a == nil {
+		return nil, true
+	}
+	out := &ports.AISettings{Enabled: a.Enabled}
+	for _, s := range a.DisabledChannelIDs {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			return nil, false
+		}
+		out.DisabledChannelIDs = append(out.DisabledChannelIDs, id)
+	}
+	return out, true
 }
 
 func handlePatchCommunity(h *updatecommunity.Handler) http.HandlerFunc {
@@ -315,6 +369,11 @@ func handlePatchCommunity(h *updatecommunity.Handler) http.HandlerFunc {
 				expected = n
 			}
 		}
+		ai, ok := aiFromJSON(req.AI)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid_input", "ai.disabled_channel_ids must be UUIDs")
+			return
+		}
 		out, err := h.Handle(r.Context(), updatecommunity.Input{
 			Issuer: p.Issuer, Subject: p.Subject, CommunityID: id,
 			ExpectedVersion: expected,
@@ -325,6 +384,9 @@ func handlePatchCommunity(h *updatecommunity.Handler) http.HandlerFunc {
 			IconObjectKey:   req.IconObjectKey,
 			BannerObjectKey: req.BannerObjectKey,
 			Rules:           req.Rules,
+			AI:              ai,
+			TopicKeys:       req.TopicKeys,
+			PrimaryLanguage: req.PrimaryLanguage,
 		})
 		if err != nil {
 			writeAppError(w, err)
@@ -528,20 +590,23 @@ func headerJSON(h ports.CommunityHeader) map[string]any {
 		rules = []string{}
 	}
 	body := map[string]any{
-		"id":             h.ID.String(),
-		"owner_user_id":  h.OwnerUserID.String(),
-		"slug":           h.Slug,
-		"name":           h.Name,
-		"visibility":     h.Visibility,
-		"join_policy":    h.JoinPolicy,
-		"member_count":   h.MemberCount,
-		"state":          h.State,
-		"policy_version": h.PolicyVersion,
-		"rules":          rules,
-		"rules_version":  h.RulesVersion,
-		"version":        h.Version,
-		"created_at":     h.CreatedAt.UTC().Format(time.RFC3339),
-		"updated_at":     h.UpdatedAt.UTC().Format(time.RFC3339),
+		"id":               h.ID.String(),
+		"owner_user_id":    h.OwnerUserID.String(),
+		"slug":             h.Slug,
+		"name":             h.Name,
+		"visibility":       h.Visibility,
+		"join_policy":      h.JoinPolicy,
+		"member_count":     h.MemberCount,
+		"state":            h.State,
+		"policy_version":   h.PolicyVersion,
+		"rules":            rules,
+		"rules_version":    h.RulesVersion,
+		"ai":               aiToJSON(h.AI),
+		"topic_keys":       topicsJSON(h.TopicKeys),
+		"primary_language": h.PrimaryLanguage,
+		"version":          h.Version,
+		"created_at":       h.CreatedAt.UTC().Format(time.RFC3339),
+		"updated_at":       h.UpdatedAt.UTC().Format(time.RFC3339),
 	}
 	if h.Description != nil {
 		body["description"] = *h.Description

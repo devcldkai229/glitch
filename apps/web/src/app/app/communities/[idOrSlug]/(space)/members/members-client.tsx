@@ -3,54 +3,28 @@
 import { useMemo, useState } from "react";
 import { Search, Users } from "lucide-react";
 
+import { ErrorState, ListSkeleton } from "@/components/common/states";
 import { MemberDetailSheet } from "@/components/community/people/member-detail-sheet";
-import { MemberDirectory } from "@/components/community/people/member-directory";
 import { useCommunityFromSlug } from "@/components/community/people/use-community-from-slug";
 import { StatusBadge } from "@/components/community/status-badge";
 import { Input } from "@/components/ui/input";
 import type { MemberRecord } from "@/data/community/types";
-import { useWorkspaceHydrate } from "@/hooks/use-workspace-hydrate";
+import { usePresence } from "@/hooks/use-presence";
 import { useWorkspaceMembers } from "@/hooks/use-workspace-members";
-import { isCommunityLive } from "@/lib/community/community-data-source";
-import { navToCommunityWorld } from "@/lib/community/nav-to-world";
+import { useFormat, useT } from "@/i18n/provider";
+import { cn } from "@/lib/utils";
 
 export function MembersClient({ idOrSlug }: { idOrSlug: string }) {
-  const live = isCommunityLive();
-  const fixtureCommunity = useCommunityFromSlug(idOrSlug);
-  const hydrate = useWorkspaceHydrate(idOrSlug, live);
-  const membersQ = useWorkspaceMembers(idOrSlug, live);
-
-  if (!live) {
-    if (!fixtureCommunity) return null;
-    return <MemberDirectory community={fixtureCommunity} />;
-  }
-
-  return (
-    <LiveMembersDirectory
-      idOrSlug={idOrSlug}
-      hydrate={hydrate}
-      membersQ={membersQ}
-    />
-  );
-}
-
-function LiveMembersDirectory({
-  hydrate,
-  membersQ,
-}: {
-  idOrSlug: string;
-  hydrate: ReturnType<typeof useWorkspaceHydrate>;
-  membersQ: ReturnType<typeof useWorkspaceMembers>;
-}) {
+  const community = useCommunityFromSlug(idOrSlug);
+  const membersQ = useWorkspaceMembers(idOrSlug, true);
   const [q, setQ] = useState("");
   const [selected, setSelected] = useState<MemberRecord | null>(null);
-
-  const community = hydrate.data ? navToCommunityWorld(hydrate.data.nav) : null;
+  const t = useT();
+  const fmt = useFormat();
 
   const members: MemberRecord[] = useMemo(() => {
     if (!community) return [];
-    const items = membersQ.data?.items ?? [];
-    return items.map((m) => ({
+    return (membersQ.data?.items ?? []).map((m) => ({
       id: m.id,
       communityId: community.id,
       displayName: m.displayName,
@@ -76,22 +50,24 @@ function LiveMembersDirectory({
     );
   }, [members, q]);
 
-  if (hydrate.isLoading || membersQ.isLoading) {
+  const online = usePresence(filtered.slice(0, 100).map((m) => m.id));
+
+  if (!community || membersQ.isLoading) {
     return (
-      <div className="flex min-h-[40vh] items-center justify-center text-sm text-glitch-muted">
-        Loading members…
+      <div className="mx-auto max-w-4xl px-4 py-6 sm:px-6">
+        <ListSkeleton rows={6} />
       </div>
     );
   }
 
-  if (hydrate.isError || membersQ.isError || !community) {
+  if (membersQ.isError) {
     return (
-      <div className="mx-auto max-w-md px-4 py-10 text-center text-sm text-glitch-muted">
-        {membersQ.error instanceof Error
-          ? membersQ.error.message
-          : hydrate.error instanceof Error
-            ? hydrate.error.message
-            : "Could not load members."}
+      <div className="mx-auto max-w-md px-4 py-10">
+        <ErrorState
+          title={t("members.loadFailed")}
+          description={t("states.errorBody")}
+          onRetry={() => void membersQ.refetch()}
+        />
       </div>
     );
   }
@@ -102,28 +78,25 @@ function LiveMembersDirectory({
         <p className="text-xs text-glitch-muted">{community.name}</p>
         <h1 className="mt-1 flex items-center gap-2 font-display text-2xl font-semibold text-glitch-text">
           <Users className="size-6 text-glitch-accent" aria-hidden />
-          Members
+          {t("members.title")}
         </h1>
         <p className="mt-2 text-sm text-glitch-muted">
-          {community.memberCount.toLocaleString()} members · live from Community
-          #13 (+ Identity labels when configured).
+          {t("members.summary", { count: community.memberCount })}
         </p>
       </header>
 
-      <div className="mb-4">
-        <div className="relative min-w-0 flex-1">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-glitch-muted"
-            aria-hidden
-          />
-          <Input
-            className="pl-8"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Filter members…"
-            aria-label="Filter members"
-          />
-        </div>
+      <div className="relative mb-4 min-w-0">
+        <Search
+          className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-glitch-muted"
+          aria-hidden
+        />
+        <Input
+          className="pl-8"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder={t("members.filter")}
+          aria-label={t("members.filter")}
+        />
       </div>
 
       <ul className="divide-y divide-glitch-border/60 rounded-lg border border-glitch-border/80">
@@ -135,28 +108,39 @@ function LiveMembersDirectory({
               onClick={() => setSelected(m)}
             >
               <span
-                className="flex size-8 shrink-0 items-center justify-center rounded-full bg-glitch-surface text-xs font-semibold text-glitch-text"
+                className="relative flex size-8 shrink-0 items-center justify-center rounded-full bg-glitch-surface text-xs font-semibold text-glitch-text"
                 aria-hidden
               >
                 {m.lettermark}
+                {online[m.id] !== undefined ? (
+                  <span
+                    className={cn(
+                      "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-glitch-bg",
+                      online[m.id] ? "bg-emerald-500" : "bg-glitch-muted/60",
+                    )}
+                  />
+                ) : null}
               </span>
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium text-glitch-text">
                   {m.nickname || m.displayName}
                   {m.isOwner ? (
-                    <span className="ml-2 text-xs text-glitch-muted">owner</span>
+                    <span className="ml-2 text-xs text-glitch-muted">{t("members.owner_tag")}</span>
                   ) : null}
                 </p>
-                <p className="truncate text-xs text-glitch-muted">@{m.handle}</p>
+                <p className="truncate text-xs text-glitch-muted">
+                  @{m.handle} · {t("members.joined", { date: fmt.date(m.joinedAt) })}
+                  {online[m.id] ? ` · ${t("common.online")}` : ""}
+                </p>
               </div>
-              <StatusBadge tone="ok">{m.status}</StatusBadge>
+              <StatusBadge tone={m.status === "ACTIVE" ? "ok" : "warn"}>
+                {t(`members.status.${m.status}`)}
+              </StatusBadge>
             </button>
           </li>
         ))}
         {filtered.length === 0 ? (
-          <li className="px-3 py-6 text-center text-sm text-glitch-muted">
-            No members match.
-          </li>
+          <li className="px-3 py-6 text-center text-sm text-glitch-muted">{t("members.empty")}</li>
         ) : null}
       </ul>
 

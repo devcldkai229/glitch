@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "entertainment.movies",
+  "label_vi": "Phim ảnh",
+  "label_en": "Movies",
+  "group": "entertainment",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "phim",
+      "nhạc phim",
+      "điện ảnh"
+    ],
+    "en": [
+      "films",
+      "cinema",
+      "soundtracks"
+    ]
+  }
+}

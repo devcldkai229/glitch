@@ -7,13 +7,16 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"log"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/inbound/sqsconsumer"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/erasure"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/retention"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -21,6 +24,15 @@ import (
 const idlePoll = 10 * time.Second
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "messaging", "retention-worker")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		log.Fatal("DATABASE_URL is required")
@@ -45,6 +57,33 @@ func main() {
 		Window:      postgres.MaxTombstoneBatch,
 		MaxAttempts: 10,
 	}
+	// Account erasure (identity.user.deletion_started): same binary, its own
+	// job table and loop, so retention and erasure never block each other.
+	ew := &erasure.Worker{
+		Repo:        postgres.NewErasureRepo(postgres.NewInternalRepo(pool)),
+		Owner:       w.Owner,
+		Lease:       2 * time.Minute,
+		Batch:       postgres.MaxTombstoneBatch,
+		Pause:       100 * time.Millisecond,
+		MaxAttempts: 10,
+	}
+	go runErasure(ctx, ew)
+	if q := os.Getenv("ERASURE_SQS_QUEUE_URL"); q != "" {
+		c, err := sqsconsumer.New(sqsconsumer.Config{
+			Endpoint: os.Getenv("SQS_ENDPOINT"), Region: os.Getenv("SQS_REGION"), QueueURL: q,
+			AccessKeyID: os.Getenv("SQS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("SQS_SECRET_ACCESS_KEY"),
+		})
+		if err != nil {
+			log.Fatalf("sqs: %v", err)
+		}
+		consumer := &erasure.Consumer{Repo: ew.Repo}
+		go func() {
+			log.Printf("erasure: consuming deletion_started from %s", q)
+			_ = c.Run(ctx, consumer.HandleMessage, 30*time.Second)
+		}()
+	} else {
+		log.Printf("erasure: ERASURE_SQS_QUEUE_URL unset; no account erasure jobs will be queued")
+	}
 	log.Printf("messaging retention-worker starting (owner=%s)", w.Owner)
 	for {
 		ran, err := w.RunOnce(ctx)
@@ -57,6 +96,23 @@ func main() {
 		select {
 		case <-ctx.Done():
 			log.Printf("messaging retention-worker stopped")
+			return
+		case <-time.After(idlePoll):
+		}
+	}
+}
+
+func runErasure(ctx context.Context, w *erasure.Worker) {
+	for {
+		ran, err := w.RunOnce(ctx)
+		if err != nil && ctx.Err() == nil {
+			log.Printf("erasure-worker: %v", err)
+		}
+		if ran && err == nil {
+			continue
+		}
+		select {
+		case <-ctx.Done():
 			return
 		case <-time.After(idlePoll):
 		}

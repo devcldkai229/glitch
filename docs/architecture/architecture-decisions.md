@@ -43,6 +43,37 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-023 | **Accepted — updated** | `live/dev`: Cognito-first (`enable_cognito=true`); messaging/storage modules gated off by default; Google Hosted UI + email/password SRP | Apply needs explicit per-plan approval |
 | GL-ADR-024 | **Accepted** | Onboarding Identity-owned: PATCH/me, interests, complete; DiceBear vs LocalStack `glitch-local-assets`; NextAuth Cognito PKCE after verify | No AWS S3; no Terraform apply in onboarding slice |
 | GL-ADR-025 | **Accepted** | First-party Login UI + Identity `POST /auth/login` (`USER_PASSWORD_AUTH`) via NextAuth Credentials BFF; refresh never to browser | Cognito App Client flag PLAN_ONLY until apply approved |
+| GL-ADR-028 | **Accepted** (2026-11-19, owner decision) | Payments: **PayOS** payment links (VietQR / bank app) are the real channel; prices are VND (PLUS 99.000 ₫, COMMUNITY_PRO 399.000 ₫/month). Cards are a **simulated vault**: validated locally (Luhn, expiry, CVC shape), only brand/last4/expiry/holder + an HMAC fingerprint are stored (never the number or CVC), and charges follow test-card rules (…0002 declined, …9995 insufficient funds). Every outcome goes through the one `Store.PaymentEvent` path with event_key = attempt id (applied once). PayOS webhooks are public and trusted only after the checksum signature verifies; the return page also polls the link so local dev works without a public webhook URL. `cmd/payos-mock` (loopback only) speaks the PayOS API for development | No card processor and no PCI scope: real card acquiring needs its own ADR (tokenisation by a PSP, never raw PANs here). Renewals charge the default saved card (worker). Real PayOS keys go only in local `.env` / a secret store |
+| GL-ADR-027 | **Accepted** (2026-11-19) | Synchronous internal calls on per-request hot paths use gRPC (protobuf, HTTP/2, persistent connections): Community authz #57/#58/#64/#65 and Identity by-oidc + blocks/check. Contracts in `contracts/proto`, code generated per module by `tools/proto-gen.mjs` (buf + pinned plugins, committed). Auth = per-caller internal key in metadata `x-glitch-internal-key` (constant-time), empty server key refuses all; deadlines propagated; clients prefer gRPC when `*_GRPC_ADDR` is set and fall back to REST | REST `/internal/*` stays (fallback, tooling, BFF). Events stay on SNS/SQS (GL-ADR-011). Plaintext inside the service network like internal REST; TLS/mTLS is a deployment decision before any shared environment |
+| GL-ADR-029 | **Accepted** (2026-11-22) | AI phase 1 = 3 Python services riêng: `services/search` (AI-2 Search & Ask), `services/qa` (AI-3 Q&A Agent), `services/catchup` (AI-5 Catch-up & Radio); mỗi service sở hữu schema/index riêng, dùng chung thư viện `libs/py/glitch_ai` (không phải service). Stack: FastAPI, asyncpg, goose SQL migrations, grpcio (contracts/proto), OTel GenAI. Thiết kế: [ai/](ai/) | Thay hàng `services/search` (Go) và `services/intelligence` (Python gộp) trong service-boundaries khi Accepted; RAG là pipeline tất định (không tool calling) |
+| GL-ADR-030 | **Accepted** (2026-11-22) | Model access qua 3 port theo năng lực (`ChatModel`, `EmbeddingModel`, `SpeechSynthesizer`) với adapter **Ollama (mặc định dev)**, **AWS Bedrock**, **Meta Llama API** (chỉ chat — không có embedding), **Piper** (TTS local; Polly chưa có tiếng Việt) và Fake (test); định tuyến theo task profile + fallback chain + budget guard | Provider trả phí bị khoá bởi `AI_ALLOW_PAID_PROVIDERS=false` tới khi owner duyệt (GL-ADR-006); đổi embedding model = index mới + reindex |
+| GL-ADR-031 | **Accepted** (2026-11-27) | Bạn bè do **Identity** sở hữu (`identity.friendships`, một dòng cho mỗi cặp không thứ tự); tin nhắn riêng **1-1** do **Messaging** sở hữu (`messaging.direct_conversations`, id = `channel_id` của tin; `messages.community_id` NULL). Người lạ nhắn được (trừ khi bị chặn hoặc `allow_dm=false`); không có nhóm chat riêng; DM không vào Search/AI | Messaging tự cấp quyền DM (không hỏi Community); consumer Search/AI phải bỏ qua tin có `community_id` NULL |
+| GL-ADR-032 | **Accepted** (2026-11-27) | Kênh **Đàm thoại** (`channel_type=VOICE`) trong community, voice Phase 1: deployable mới **Media Control** (Go, :8087, schema `media`) giữ lease có fence, phiên phòng, roster; **LiveKit self-hosted** làm SFU; Traefik ForwardAuth trước `/rtc`; roster qua `rt:ch:{channel}` (`voice.state`) | Community thêm bit 25–30 và `channels.user_limit`; Realtime không đổi; camera/share màn hình để Phase 2 (bit `STREAM` đã có) |
+| GL-ADR-033 | **Accepted** (2026-11-28) | Home & Discover "Living Social Universe": **module Discovery trong Community** (không thêm deployable). Hoạt động công khai đếm qua queue SQS riêng vào bucket theo giờ + HyperLogLog ẩn danh theo ngày; scorer 10 phút tính trending/rising/gem; Messaging `POST /v1/feed/channels`, Media occupancy/live; BFF `/api/bff/{home,discover}` ghép từng phần, chịu lỗi từng phần | `communities.primary_language`; Discover chỉ hiện tiêu đề thread của kênh khách xem được (không NSFW); không bao giờ quét tin khi mở trang |
+| GL-ADR-034 | **Accepted** (2026-11-28) | Trang trí hồ sơ: deployable mới **Cosmetics** (Go, :8091, schema `cosmetics`) sở hữu catalog (revision bất biến), grant/inventory, loadout GLOBAL có version, Decorated set áp dụng nguyên khối, projection loadout công khai, và hai trigger hiệu ứng (xuất hiện trong community, tin nhắn đầu tiên trong kênh) qua Redis claim + Realtime. Artwork: sprite sheet PVFX Foundry CC0, nhập có kiểm checksum | Commerce/thanh toán chưa làm: giai đoạn ra mắt mọi vật phẩm là quà miễn phí (`LAUNCH_GIFT`); trigger không chặn gửi tin hay presence |
+| GL-ADR-035 | **Accepted** (2026-11-28) | Designer Studio trong **Cosmetics** (không thêm deployable): role `designer` do Cosmetics sở hữu (`cosmetics.designers`, cấp bằng `pnpm cosmetics:designer`), thư viện asset (sprite sheet trên LocalStack S3 bucket `glitch-local-assets`, metadata + manifest khung trong Postgres), hiệu ứng/bộ sưu tập/gói do designer tạo với vị trí tuỳ chỉnh (`anchor` + `offset`) và giá niêm yết trên gói; phát hành nguyên khối | Mua bán chưa mở: gói có giá hiện “Sắp mở bán”, không claim được; asset trên LocalStack mất khi restart LocalStack (chủ dự án chọn S3) |
+| GL-ADR-036 | **Accepted** (2026-11-28) | Hiệu ứng xuất hiện cao cấp và xuất hiện khi vào kênh thoại: render spec thêm `shake` (soft/strong) và `cinematic`, chỉ cho hiệu ứng xuất hiện LEGENDARY; `POST /v1/effects/voice-join` phát hiệu ứng xuất hiện khi Media xác nhận người dùng đang ở phòng thoại đó (route nội bộ mới `GET /internal/v1/voice/users/{id}`); mọi gói phải có hiệu ứng xuất hiện | Rung tắt được theo người xem và không bao giờ rung khi giảm chuyển động; không nháy sáng |
+| GL-ADR-037 | **Accepted** (2026-11-28) | Scene layers cho Designer Studio: render spec thêm `scene` (≤16 lớp whitelist: sprite, glow, vignette, gradient, rays, sparkles, beam, ring; vị trí −1..2, kích thước, xoay, độ đậm, blend, hoạt cảnh, chuyển động A→B); item có thể chỉ gồm cảnh; độ lệch sprite chính ±1,5; lớp của khung hồ sơ vẽ được ngoài thẻ; studio kéo-thả có tay nắm A/B, xoá/hoàn tác | Chỉ dữ liệu whitelist (không URL/CSS/script); avatar, bảng tên, thẻ, khung thẻ nhận cảnh; xuất hiện và tin nhắn đầu tiên vẫn một sprite |
+| GL-ADR-038 | **Accepted** (2026-11-29) | Publishing service (Go, :8092, schema `publishing`) sở hữu Glints: origin PERSONAL/COMMUNITY/CHANNEL bất biến, audience theo origin, media pipeline (quarantine → scan → transcode → READY), pin/feature, reactions, bookmarks, poll, comments; Community thêm bit 32 PUBLISH_GLINTS, 33 MANAGE_GLINTS | Comments thuộc Publishing (thread Messaging gắn channel); category là phép gộp, không phải origin; pin không mở rộng quyền xem |
+| GL-ADR-039 | **Accepted** (2026-11-29) | Follow một chiều trong Identity (`user_follows`): tài khoản PRIVATE phải duyệt; block thắng (xoá cả hai chiều, mọi đọc lọc block); bộ đếm bằng trigger; internal `follows/check`, `following` | Không suy ra bạn bè từ follow; Following feed chỉ dùng edge ACCEPTED |
+| GL-ADR-040 | **Accepted** (2026-11-29) | Broadcast Control (Go, :8093, schema `broadcast`) + đường video: stage = Media `BROADCAST_STAGE` (≤ 8), LiveKit Egress RoomComposite → RTMP → MediaMTX → LL-HLS (`hls.localhost`), LIVE chỉ sau manifest phát được đầu tiên, playback grant ngắn hạn qua callback auth của MediaMTX | Không đưa người xem vào phòng SFU; generation + fence cho encoder; local không giả lập CDN |
+| GL-ADR-041 | **Accepted** (2026-11-29) | Live lane: cùng binary Realtime chạy `--mode=live` (:8095) với Redis riêng `redis-live`; chat có rate limit/slow mode, reaction và hiệu ứng quà gộp theo bucket 250 ms, số người xem gần đúng | Tách tài nguyên khỏi chat/voice; không có roster người xem; quà tài chính không bao giờ bị lấy mẫu |
+| GL-ADR-042 | **Accepted** (2026-11-29) | Commerce (Go, :8094, schema `commerce`): Flares là **simulator** credits trên sổ cái kép bất biến (tổng delta = 0 kiểm khi COMMIT, entry không sửa/xoá, số dư user ≥ 0), gửi quà idempotent, hoàn bằng bút toán bù, trần chi tiêu, đối soát | Không tiền thật, không nạp, không rút, không trả creator; tiền thật cần review pháp lý riêng |
+| GL-ADR-043 | **Accepted** (2026-12-01) | Nạp Coin (tên hiển thị của `FLARE_CREDIT`): gói cố định 380 đ/Coin; thẻ tín dụng **giả lập** (Luhn, CVC, tên, MM/YY; cộng ngay, chỉ lưu brand + 4 số cuối) hoặc PayOS (local = mock loopback; Commerce tự hỏi trạng thái, không tin URL trả về); nạp đầu +20% và 1 lượt tặng miễn phí quà chào mừng; quà chỉ có trên live dọc | Sửa một phần GL-ADR-042 ("không nạp"): vẫn không có tiền thật, không rút, không trả creator |
+| GL-ADR-044 | **Accepted** (2026-12-01) | GLITCH Live phase 1: Live Discovery (BFF aggregate `discover`, ranking baseline on the web, categories on the topic taxonomy), live `topic_key`, discovery thumbnails grabbed by the Broadcast watcher (ffmpeg through the grant-checked origin, one row per live), adaptive watch page | No new service; one muted LL-HLS preview per page, never a WebRTC seat; ML ranking later behind the same seam |
+| GL-ADR-045 | **Accepted** (2026-12-01) | GLITCH Live phase 2: Live Chat — the lane keeps the recent history (capped Redis list) and one pinned message, quotes replies from its own copy, stamps the author's stage role from the ticket; the stage pins | No viewer roster (GL-ADR-041 stands): "chatting now" is built from chat; no chat persistence beyond 12 h |
+| GL-ADR-046 | **Accepted** (2026-12-01) | Live engagement in Commerce: one gift goal per live (host only, progress = committed gift Coins since it started), top supporters per live, daily / weekly leaderboards (Vietnam calendar) of creators and supporters, all from `gift_sends`; goal changes reach the lane as a frame | No stored counters yet: aggregate queries on covering indexes + 30 s cache; rollups when volume needs them |
+| GL-ADR-047 | **Accepted** (2026-12-01) | Leaderboards made whole: day / week / month / all time, a Redis sorted-set read model rebuilt from `gift_sends` (Postgres stays the truth), the caller's place and place changes, closed windows' top 3 recorded once with Coin rewards (double-entry `LEADERBOARD_REWARD`), Hall of Fame and titles | Read model capped at 10 000 places; all-time rebuild is a full aggregate (rollup table when volume needs it); the standalone page refreshes every 5 s rather than over a socket |
+| GL-ADR-048 | **Accepted** (2026-12-01) | Live moderation completed: hosts appoint moderators (role MODERATOR in Broadcast, in the lane ticket, applied to open sockets at once); host, co-hosts and moderators delete messages in the lane (deleted ids kept beside the history, never replayed or quoted); a panel API lists active chat bans, timeouts and removals with lift; timeouts reach the muted viewer live | Message deletion is a lane action without a Broadcast audit row (the lane is a delivery boundary, chat is ephemeral 12 h history) |
+| GL-ADR-049 | **Accepted** (2026-12-01) | Observability and resilience baseline: shared `internal/platform/obs` (slog JSON logs with trace ids, OpenTelemetry traces over OTLP, Prometheus RED metrics on a loopback port, traced HTTP clients, circuit breakers), outbox dead letters with replay, SLOs with burn-rate alerts, local Jaeger + Prometheus + Grafana (compose profile `obs`) | Rolled out to Commerce and Broadcast first; other services, BFF trace start, outbox trace propagation and DB spans are next (docs/architecture/slo.md §6) |
+| GL-ADR-050 | **Accepted** (2026-12-02) | Shared Go module `libs/go/platform` (`obs`, `events`, `saga`): technical infrastructure only, no domain; services use it through a local `replace`; Nx project `go-platform` is an implicit dependency of every Go service | Replaces the `internal/platform/obs` copies of GL-ADR-049; one fix, CI re-runs every service |
+| GL-ADR-051 | **Accepted** (2026-12-02) | Outbox events are CloudEvents 1.0 (binary mode on SNS/SQS attributes, structured mode over HTTP) carrying the `traceparent` stored on the outbox row; relays and consumers continue the trace | One trace from the request through outbox, SNS/SQS and the consumer |
+| GL-ADR-052 | **Accepted** (2026-12-02) | Contracts are checked code: OpenAPI for public routes, AsyncAPI for events; `tools/contracts-check.mjs` and the `tools/arch-check.mjs` fitness functions run in CI | Contract drift or a boundary violation fails CI |
+| GL-ADR-053 | **Accepted** (2026-12-02) | Payment Service (Go, :8096, schema `payment`) is the only place money is collected: payment intents idempotent on `(owner, owner_ref)`, simulated card, PayOS; outcomes reach the owner through outbox → CloudEvent callback | Commerce no longer holds a PayOS client or card checks; Subscription moves in phase 2 |
+| GL-ADR-054 | **Accepted** (2026-12-02) | Durable saga orchestration (`libs/go/platform/saga`): state in the owner's schema, leases with `FOR UPDATE SKIP LOCKED`, steps Done/Wait/Retry/Fail, reverse compensation; first saga is the Coin top-up `topup.v1` | No "paid but never credited" order is left behind |
+| GL-ADR-055 | **Accepted** (2026-12-02) | Leaderboard push: Commerce's relay publishes a data-free hint on `rt:live:board` (redis-live) after it marks the boards stale; the live lane's `GET /live/board` socket (no ticket, origin allowlist, ≤ 10 000 per node) coalesces hints to one per second; open leaderboard pages refetch through the BFF | Gifts show on open leaderboards in ~2 s instead of 5–60 s of polling |
+| GL-ADR-056 | **Accepted** (2026-12-02) | Message reports in Messaging (`messaging.message_reports`, migration 00019): members report others' messages in community channels once each (8 reasons, OTHER needs a note, 20/h); the moderation queue of a community shows only channels where Community grants the caller MANAGE_MESSAGES, grouped per message; one decision (dismiss, or the normal moderator delete) closes every open report of the message; reporters are never exposed | Replaces the "Reporting is coming soon" menu item; web report dialog + Settings → Moderation queue |
+| GL-ADR-057 | **Accepted** (2026-12-02) | Cosmetic packs bought with Coins: Cosmetics owns the pack and its list price (Coin price = VND / 380, USD at 25,000 đ, rounded up) and grants by order (`source_type ORDER`, idempotent); Commerce owns the order (`pack_orders`, migration 00010) and runs saga `packbuy.v1`: debit buyer → `SALES_SINK` (compensate: reversing PACK_REFUND), grant through Cosmetics' internal API, complete | Replaces "Coming soon" on priced packs in the Shop and Studio |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -293,6 +324,533 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 - **Sources:** Owner guidance 2026-10-23; `docs/architecture/nextjs-bff.md`.
 - **Extends:** GL-ADR-025 auth BFF role.
 
+## 3.11 GL-ADR-029 — AI phase 1: ba service Python riêng + thư viện chung (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-22 (owner duyệt khi yêu cầu triển khai AI-2)
+- **Owner decisions (2026-11-22):** Ollama chạy native trên máy dev (`http://127.0.0.1:11434`, không nằm trong Compose); AI consent theo community **mặc định tắt**, owner/admin bật trong cài đặt (giải quyết GL-ADR-P03 cho AI-2/3/5 ở mức community + opt-out theo channel); ACL lịch sử theo đúng bit `READ_HISTORY` mà Community trả về (GL-ADR-P01 vẫn do Community quyết, search không tự diễn giải).
+- **Context:** Owner chọn 3 use case AI đầu tiên (AI-2, AI-3, AI-5 trong [ai-usecases.md](ai-usecases.md)) và yêu cầu mỗi use case là một service riêng, không gộp. Service-boundaries cũ dự kiến `services/search` (Go) + `services/intelligence` (Python gộp).
+- **Decision:** `services/search` (Python, owner index ES `glitch-messages*`/`glitch-chunks*` + schema `search`, nguồn retrieval duy nhất qua `/internal/v1/retrieve`), `services/qa` (schema `qa`, index `glitch-qa-cards*`), `services/catchup` (schema `catchup`, audio S3). Chung `libs/py/glitch_ai` (providers, guardrails, budget, telemetry, gRPC clients) — thư viện, không có state/endpoint.
+- **Alternatives considered:** Một `services/intelligence` gộp (owner từ chối); search bằng Go + AI Python riêng (2 ngôn ngữ cho cùng pipeline retrieval, tăng độ phức tạp).
+- **Consequences:** +3 deployable; cần Python toolchain trong CI (uv, ruff, pytest), plugin python cho `tools/proto-gen.mjs`; queue `glitch-local-qa` cần Terraform apply LocalStack (approval).
+- **Validation:** thiết kế + DoD trong [ai/ai-search-ask-service.md](ai/ai-search-ask-service.md), [ai/ai-qa-agent-service.md](ai/ai-qa-agent-service.md), [ai/ai-catchup-service.md](ai/ai-catchup-service.md).
+- **Sources:** GL-ADR-001/003/008/010/013/020/027; FR-069…082; owner 2026-11-22.
+
+## 3.12 GL-ADR-030 — Model provider abstraction (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-22 (phase A chỉ làm adapter Ollama + Fake; Bedrock/Meta/Piper chờ owner duyệt chi phí)
+- **Context:** Owner muốn dùng AWS Bedrock hoặc Ollama local (Ollama trước) và Meta API, đủ 3 interface.
+- **Decision:** Ports theo năng lực trong [ai/ai-platform-foundation.md](ai/ai-platform-foundation.md) §3; adapter Ollama/Bedrock/Meta/Piper/Fake; `ProviderRegistry` theo task profile (YAML) bọc timeout, retry, circuit breaker, budget, telemetry. Use case không gọi SDK provider trực tiếp.
+- **Consequences:** Meta không thể làm embedding provider (fail-fast khi cấu hình); tiếng Việt TTS dùng Piper; Bedrock tốn phí → khoá mặc định.
+- **Validation:** contract test chung cho mọi adapter (cùng bộ test, adapter thật chạy thủ công); Fake trong CI.
+- **Revisit trigger:** provider bổ sung embedding/TTS tiếng Việt; chi phí/latency đo được.
+
+## 3.13 GL-ADR-031 — Bạn bè và tin nhắn riêng 1-1 (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-27 (schema, API, realtime và UI đã làm; xem repo map)
+- **Context:** Owner muốn kết bạn và nhắn riêng. Đã chốt: người lạ nhắn được; chỉ DM 1-1, không nhóm chat riêng; DM không đưa vào tìm kiếm và AI.
+- **Decision:**
+  - Identity sở hữu `identity.friendships` (00009): `(user_low_id < user_high_id)` UNIQUE, `status PENDING|ACCEPTED`; từ chối/huỷ/huỷ kết bạn = xoá dòng (kèm outbox event). Mặc định `allow_dm` cho tài khoản mới đổi thành `true`.
+  - Messaging sở hữu `messaging.direct_conversations` (00014): cặp có thứ tự, UNIQUE, trạng thái từng phía (ẩn, tắt tiếng) nằm trên dòng. Tin DM dùng chung `messages`: `community_id` NULL, `direct_conversation_id = channel_id`, không có thread (`chk_messages_scope`). Sequence, read cursor, idempotency, reaction, pin, sticker dùng lại nguyên.
+  - Quyền DM: người gửi là một trong hai phía, không bị chặn (hai chiều), người nhận `allow_dm`; Messaging hỏi Identity, không hỏi Community. Fail closed khi Identity không trả lời.
+  - Notification thêm loại `DIRECT_MESSAGE`, `FRIEND_REQUEST`, `FRIEND_ACCEPTED` (00007).
+- **Alternatives considered:** "community ẩn" cho mỗi cặp (giả DM bằng kênh, trái `promptui1.md` và làm bẩn quyền Community); bảng tin nhắn riêng cho DM (nhân đôi pipeline gửi, cursor, reaction); bảng thành viên hội thoại (cần cho nhóm chat, thừa với 1-1); giữ dòng DECLINED (phải xử lý gửi lại, không cần cho sản phẩm).
+- **Consequences:** Mọi chỗ đọc `community_id` của tin phải chấp nhận NULL; Search/AI consumer bỏ qua tin DM; retention theo community không áp dụng cho DM. Model GORM đã đổi `community_id` sang con trỏ, domain dùng `uuid.Nil` nghĩa là "không có community".
+- **Implementation notes (2026-11-27):**
+  - `allow_dm=false` nghĩa là "chỉ bạn bè nhắn được": bạn bè vẫn nhắn. Người chặn nhận lý do `BLOCKING`; người bị chặn và tài khoản không ACTIVE cùng nhận `UNAVAILABLE`, để không lộ ai chặn ai.
+  - Gửi lời mời theo đúng tên người dùng được phép với mọi chế độ hiển thị hồ sơ; phản hồi không chứa hồ sơ.
+  - Chỉ tạo DM mới khi quy tắc cho phép. DM đã có vẫn mở được để đọc lịch sử, còn ô soạn tin thì bị khoá kèm lý do.
+  - Realtime: relay tra participant theo lô (một truy vấn `= ANY` cho mỗi batch) rồi gửi vào `rt:user` của hai người, không dùng `rt:ch`. Realtime gateway không cần thay đổi.
+  - Tin DM không tạo thông báo trong chuông; badge chưa đọc của DM (`GET /v1/dms/unread`) thay cho thông báo.
+  - DM có đủ: đính kèm (không có gói của community, nên chỉ giới hạn theo `MaxBytes` và quota upload mỗi giờ; tệp DM chỉ gắn được vào chính DM đó), ghim (cả hai người đều ghim được, không cần `MANAGE_MESSAGES`), thread (Messaging 00016–00017 thay `chk_messages_scope` và thêm `threads.direct_conversation_id`), "đang nhập" (`POST /v1/channels/{id}/typing`, gửi tạm thời vào `rt:user` của người kia; DM không có subscription kênh trên Realtime).
+  - Không ai có quyền kiểm duyệt trong DM: không xoá tin của người kia, không khoá thread.
+  - Hồ sơ `PRIVATE`: chủ hồ sơ và bạn bè xem đầy đủ. Người khác thấy bản khoá (ảnh đại diện, tên, handle, `restricted: true`), không có bio và không có community chung.
+- **Validation:** integration schema test (ràng buộc, cột nullable, constraint đã validate); khi làm API: test âm (người thứ ba đọc DM, người bị chặn gửi, `allow_dm=false`, token thiếu, tài khoản không ACTIVE).
+- **Revisit trigger:** cần nhóm chat riêng (thêm bảng thành viên), cần "hộp thư chờ" cho người lạ, hoặc cần đưa DM vào tìm kiếm cá nhân.
+
+## 3.14 GL-ADR-032 — Kênh Đàm thoại: Media Control + LiveKit (voice Phase 1) (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-27. Code, test và E2E hai tài khoản (micro giả của Chromium) đã chạy đạt 22/22 ngày 2026-11-28.
+- **Context:** Owner muốn kênh Đàm thoại (icon loa) như Discord: bấm vào là nói chuyện realtime liên tục, thấy ai đang ở trong phòng ngay dưới tên kênh, cuộc gọi không rớt khi chuyển trang. Camera và chia sẻ màn hình sau này cũng chạy trong loại kênh này. Thiết kế nguồn: `docs/GLITCH_Realtime_Media_Master_Design_Rev3.md`.
+- **Decision:**
+  - **Community:**
+    - Thêm `VOICE` vào `chk_channels_channel_type` (00009 NOT VALID, 00010 VALIDATE).
+    - `channels.user_limit smallint` (NULL = 25, CHECK 1..25), do người có `MANAGE_CHANNELS` của community đặt.
+    - Bit 25 `CONNECT_VOICE`, 26 `SPEAK`, 27 `MUTE_MEMBERS`, 28 `DEAFEN_MEMBERS`, 29 `MOVE_MEMBERS`, 30 `STREAM`.
+    - @everyone mặc định có CONNECT_VOICE và SPEAK; role mặc định đã có được bổ sung trong 00009.
+    - Bit voice bị bỏ ở kênh không phải VOICE, ở kênh ARCHIVED và khi thành viên bị timeout.
+    - Kênh VOICE vẫn có chat text theo ACL kênh như cũ.
+  - **Media Control** (`services/media`, deployable mới):
+    - Bảng `media_sessions`, `media_user_leases`, `media_participants`, `media_moderation_actions`, `media_webhook_inbox`.
+    - **Lease theo user có fence:** mỗi lần join tăng fence. Một user chỉ có một kết nối thoại; join kênh khác thì kết nối cũ bị REVOKED và LiveKit `RemoveParticipant`.
+    - **Join:** một transaction, khoá lease rồi tới session, đếm chỗ theo `user_limit`. Sau commit mới gọi LiveKit và ký token (TTL 2 phút, chỉ micro, `canPublishData=false`).
+    - **Identity LiveKit** `u:{userId}:f:{fence}`. ForwardAuth `/internal/rtc/admit` kiểm token rồi kiểm lease/participant trên PG; lỗi thì từ chối (fail closed).
+    - **Webhook LiveKit** có chữ ký, chống trùng bằng inbox.
+    - **Reconciler 10s:** CONNECTING quá 30s, mất quyền thì REVOKED, phòng rỗng quá 60s thì đóng; mở lại dùng generation mới.
+    - Roster được gửi qua Redis `rt:ch:{channel}` với `event_type=voice.state`, payload có `fence` để client bỏ qua sự kiện muộn của kết nối cũ.
+  - **LiveKit:** self-hosted trong Compose (`livekit/livekit-server:v1.8.4`, UDP mux 7882, TCP 7881, signaling 7880 chỉ bind loopback). Secret do `pnpm services:env` sinh vào `.env` (gitignored).
+  - **Web:**
+    - `Room` sống ở module scope (`lib/voice/controller.ts`), provider gắn trong `AppProviders` ngoài `AppShell`, nên chuyển trang không cắt cuộc gọi.
+    - livekit-client chỉ được tải khi join lần đầu.
+    - Nhận diện giọng nói hoặc nhấn để nói (phím mặc định V, chỉ khi tab có focus, tự nhả khi mất focus); tắt mic/tắt nghe, chọn thiết bị, khử ồn/vọng.
+    - Moderator: tắt mic, tắt nghe, ngắt kết nối.
+    - BFF `/api/bff/voice/{join,rosters}` gắn thêm hồ sơ; các route khác qua gateway `media`.
+- **Alternatives considered:**
+  - Đặt voice trong Realtime: trộn đường dữ liệu WebSocket với điều phối SFU, và Realtime vốn không giữ trạng thái.
+  - Dùng LiveKit Cloud: trả phí và dữ liệu ra ngoài, trái quy tắc local-first.
+  - Mesh WebRTC P2P: không mở rộng được quá ~4 người.
+  - Không dùng lease (chỉ dựa vào LiveKit identity): không chặn được hai tab hay kết nối lại bằng token cũ.
+- **Consequences:**
+  - Thêm một deployable, một schema và một container hạ tầng.
+  - Thu hồi quyền có độ trễ tối đa ~15s ở Phase 1, vì reconciler chạy theo chu kỳ; ForwardAuth chặn kết nối lại ngay.
+  - Media không nhận sự kiện SQS ở Phase 1; consumer để thu hồi tức thì là việc Phase 2.
+- **Validation:**
+  - `services/media`: integration test với testcontainers (30 người tranh 2 chỗ → đúng 2, idempotency, chuyển phòng làm admit cũ bị từ chối, webhook trùng, moderation, reconciler, generation mới).
+  - Community: unit test quyền voice.
+  - Web: unit test reducer roster/prefs.
+  - E2E Playwright (hai tài khoản, fake media, 2026-11-28) đạt 22/22:
+    - tạo kênh VOICE; phòng đầy (409); admin tăng giới hạn và có hiệu lực ngay;
+    - âm thanh hai chiều (~24 KB/2,5s mỗi phía); tắt mic thì 0 byte; nhấn để nói (thả phím ~0, giữ phím ~20 KB/2s);
+    - chuyển trang vẫn giữ cùng PeerConnection; kiểm duyệt viên ngắt kết nối có hiệu lực sau ~300 ms.
+  - Đo trên máy local (`next dev`):
+    - API join ~125–195 ms khi phòng đã mở, ~500 ms khi phải tạo phòng mới;
+    - sự kiện roster tới client khác 2–40 ms sau khi API trả về;
+    - từ lúc bấm đến khi kết nối RTC ~2,0 s, trong đó ~1,1 s là ICE/DTLS.
+  - Next `Permissions-Policy` đổi `microphone=()` thành `microphone=(self)`; nếu không đổi thì trình duyệt chặn micro.
+  - Giới hạn người bị cache 5s ở Media: khi gặp ROOM_FULL thì đọc lại giới hạn một lần. Trần ở SFU luôn là 25, Media mới là nơi đếm chỗ.
+- **Phase 2 — camera và chia sẻ màn hình (2026-11-28, owner chốt):**
+  - Hai quyền riêng: bit 30 `STREAM` = camera/phát trực tiếp, bit 31 `SHARE_SCREEN` = chia sẻ màn hình (kèm âm thanh). Mặc định mọi thành viên có cả hai (Community 00011 OR vào role mặc định); admin tắt được theo role hoặc theo kênh.
+  - **Publish slot** (Media 00002 `media_publish_slots`, PK `(participant_id, source)`) là quyền gửi một nguồn video trong phòng:
+    - `POST /v1/voice/publish|unpublish {source}`;
+    - trần mỗi phòng 8 camera / 2 màn hình (`MEDIA_MAX_CAMERA`/`MEDIA_MAX_SCREEN`), đếm dưới khoá session;
+    - sau đó Media cập nhật `canPublishSources` ở LiveKit, nên SFU từ chối mọi nguồn chưa được cấp (không chỉ chặn ở UI);
+    - token join vẫn chỉ có micro.
+  - Slot được giải phóng khi: người dùng dừng, webhook `track_unpublished` (nút "Stop sharing" của OS), kiểm duyệt viên `stop-camera`/`stop-screen` (cần `MUTE_MEMBERS`, có audit), rời phòng/bị thu hồi (xoá trong cùng transaction), hoặc reconciler thấy slot quá 30s mà không có track.
+  - Web:
+    - client tự quản lý subscription (`autoSubscribe:false`): micro và camera của mọi người, còn màn hình chỉ khi bấm **Xem**, nên không tải và không phát tiếng stream chưa xem;
+    - chế độ focus, fullscreen, PiP, nhãn chất lượng thực nhận;
+    - cửa sổ nổi trong app khi rời trang kênh;
+    - camera 720p simulcast (180/360/720), màn hình 1080p15 (chữ) hoặc 720p30 (chuyển động).
+  - Gia cố voice:
+    - join không còn kẹt trạng thái (`try/finally`); tự thử lại một lần khi 502/503/504 (cùng idempotency key); timeout kết nối 15s kèm lỗi `RTC_UNREACHABLE` và nút Thử lại;
+    - loa đã lưu mà không còn thì quay về mặc định;
+    - phân loại lỗi micro/camera (`denied`/`busy`/`none`/`insecure`) kèm "Thử lại micro";
+    - sau khi bỏ server-deafen thì subscribe lại;
+    - tab Chẩn đoán (secure context, quyền, kiểu ICE, RTT, mất gói, bitrate).
+  - Môi trường: Redis cache cluster mất kết nối khi Docker đổi IP container; `pnpm infra:redis-heal` (`CLUSTER MEET`, idempotent) sửa lại. Join API giảm từ ~500 ms xuống ~110 ms sau khi sửa.
+  - Kiểm chứng:
+    - Media integration: 12 người tranh 8 slot camera → đúng 8; cap màn hình 2; idempotent; 403; webhook; moderation + audit; reconciler; leave xoá slot.
+    - E2E Playwright hai tài khoản, fake media, 33/33 (hai lần liên tiếp):
+      - âm thanh có tín hiệu thật (RMS); deafen → 0 byte, undeafen → nghe lại;
+      - camera hiển thị (`videoWidth>0`);
+      - màn hình: chưa Xem thì chỉ 1 track video, Xem thì 2 track (~180 KB/2,5s);
+      - mini-player trên trang khác; stop-camera; LIVE biến mất khi dừng chia sẻ.
+    - Thiết bị thật trên hai máy: chưa chạy.
+  - Giới hạn: mic/camera trên IP LAN qua HTTP bị trình duyệt chặn (chỉ localhost/HTTPS); dựng HTTPS cho LAN chưa làm. Bắt tay ICE local qua cổng Docker trên Windows mất ~2–3s.
+- **Bổ sung 2026-11-28 (theo phản hồi owner):**
+  - Sóng âm và vòng sóng lan tỏa quanh avatar người đang nói (WebAudio analyser trên trình duyệt, một vòng rAF ~30 fps, ghi thẳng vào DOM); icon loa của kênh chuyển xanh khi có người nói. Âm báo chỉ còn khi chính mình vào hoặc rời phòng.
+  - Bộ đếm thời gian cuộc gọi: Media 00004 `media_sessions.active_since`, đặt khi mở phòng và khi có người vào một phòng đang trống; đi kèm mỗi participant và sự kiện (`room_active_since`).
+  - F5 khi đang gọi: tab tự vào lại phòng (`sessionStorage`, trong 30s), không vào lại sau khi đã chủ động ngắt hoặc bị ngắt. Lần bấm hoặc gõ phím đầu tiên mở khoá âm thanh mà trình duyệt chặn sau khi tải lại.
+  - Kiểm tra micro (thanh mức âm, nghe lại giọng mình) và sóng của chính mình trên thanh cuộc gọi. Sidebar community kéo giãn được 200–440 px và được nhớ.
+- **Revisit trigger:** gọi trong DM, reaction/VFX trên video, nhiều vùng/nhiều node LiveKit, chất lượng video theo gói Subscription, hoặc cần thu hồi quyền tức thì.
+
+## 3.15 GL-ADR-033 — Home & Discover: module Discovery trong Community (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-28 (owner chốt 5 câu hỏi trong plan).
+- **Context:** Home và Discover cũ chỉ là lưới community mới nhất, không có dữ liệu xếp hạng, ảnh upload không hiển thị, không có ngôn ngữ, không liệt kê được phòng thoại đang mở. Owner muốn một "thế giới đang sống" dùng **dữ liệu thật** (không số giả, không placeholder), tôn trọng ACL/chặn/consent, không quét tin nhắn khi mở trang, và chịu lỗi từng phần.
+- **Decision:**
+  - **Discovery là module trong Community** (`internal/{domain,application}/discovery`, adapter `postgres/discovery_repo.go`), chạy trong `cmd/worker` hiện có. Không thêm deployable.
+  - **Ingest:** queue mới `glitch-local-community-discovery` (bootstrap LocalStack + Terraform `live/local`), filter `message.created|deleted|author_purged`, `thread.created|updated`, `member.joined|left`. Idempotent qua `community.consumer_inbox` (`consumer_name=discovery`). Bỏ DM. Không lưu nội dung tin.
+  - **Dữ liệu (00012–00014):**
+    - `communities.primary_language` (`^[a-z]{2,3}$`, NOT VALID → VALIDATE; danh sách cho phép trong `domain/community/language.go`, `mul` = đa ngôn ngữ); PATCH cần `MANAGE_COMMUNITY`.
+    - GIN trên `settings->'topic_keys'` (thay cho bảng `community_topics` trong plan: không phải ghi song song).
+    - `discovery_activity_hourly` (giữ 35 ngày), `discovery_authors_daily` (HLL p=8, 256 byte, giữ 15 ngày), `discovery_scores`, `discovery_topic_hourly`, `discovery_threads` (chỉ kênh khách xem được, không NSFW, chỉ tiêu đề + số trả lời; thread không tên bị bỏ; giữ 30 ngày).
+  - **Đếm người khác nhau bằng HyperLogLog trong Postgres** (FNV-1a 64 + splitmix64, salt cố định), không lưu danh sách user. Bản Python trong WorldSeed khớp từng bit (test ghim).
+  - **Scorer** mỗi 10 phút dưới `pg_try_advisory_lock`: `a = msg + 2·reply + 3·thread + 1.5·attachment`; trending = Σ72h a·2^(−tuổi/12h)·min(1, authors24h/3); rising = (joins7d + 0.5·authors7d)/(members − joins7d + 10) · (act7d+5)/(actPrev7d+5) khi authors7d ≥ 3 và act7d ≥ 20; gem = authors7d/(members+5)·ln(1+act7d) với members ≤ trung vị, không thuộc top 20 trending. Rollup theo 49 topic; purge mỗi ngày.
+  - **Endpoint Community:** `GET /v1/discovery/{communities,pulse,discussions,languages}`, `POST /v1/discovery/channels`, `GET /v1/me/home-index`, `GET /v1/communities/{id}/assets/{icon|banner}` (stream S3, ETag; community riêng tư chỉ thành viên), internal `POST /internal/v1/channels/guest-visible`. Số `authors_7d` dưới 3 trả `null`, không trả 0.
+  - **Messaging:** `POST /v1/feed/channels` (≤300 kênh, VIEW_CHANNEL + READ_HISTORY qua Community #58): latest/media (ảnh CLEAN có kích thước)/threads, mỗi loại là LATERAL theo kênh; index `idx_messages_channel_media` (00018, `CREATE INDEX CONCURRENTLY`, migration NO TRANSACTION đầu tiên của repo).
+  - **Media:** `POST /v1/voice/occupancy` (lọc VIEW_CHANNEL) và `GET /v1/voice/live` (phòng công khai khách xem được, cache 15s). Chỉ trả số, không trả danh tính.
+  - **BFF:** `/api/bff/home` (pha 1: interests, home-index, bạn bè, chặn; pha 2 song song: read-states, feed, occupancy → rosters, presence, discovery), `/api/bff/discover`, `/api/bff/discover/topics/[key]`, `/api/community-assets/[id]/[kind]`. Mỗi phần có timeout riêng; phần lỗi chỉ ẩn mục của nó (`degraded`); mục rỗng không xuất hiện. Lọc tác giả bị chặn.
+  - **Web:** Home mới, Discover hub (Radar, Featured, For You, Live now/Drop In, Pulse, thảo luận, Rising, Hidden gems, Around the world, Collections, Topic worlds, Newest), thư mục có lọc topic/ngôn ngữ/sort, Topic World. Ảnh: banner thật → ảnh topic có giấy phép (crop theo id) → gradient theo nhóm; ảnh lỗi tự lùi một bậc. Font tiêu đề Be Vietnam Pro (Syne không có dấu tiếng Việt, chỉ còn cho wordmark). `useMotionBudget` giảm chuyển động khi reduced-motion, khi đang gọi hoặc tab ẩn.
+  - **Intent** (Radar/Drop In) chỉ là ánh xạ sang nhóm topic, ghi rõ trên UI; không suy đoán hành vi.
+- **Alternatives considered:**
+  - Service Recommendation riêng: thêm deployable và một bản sao dữ liệu community; ADR mới không đáng ở giai đoạn local-first.
+  - Đếm khi mở trang bằng truy vấn trên `messaging.messages`: quét tin, chậm và vượt ranh giới schema.
+  - Redis HLL theo giờ (plan ban đầu): mất khi Redis bị dọn, không backfill được; HLL trong Postgres bền và dễ backfill.
+  - Bảng `community_topics`: phải ghi song song với `settings.topic_keys`; GIN trên JSONB đủ cho 49 topic.
+- **Consequences:**
+  - Thêm một queue và một consumer trong worker Community; tạo queue cần restart LocalStack (mất file S3 local → `pnpm stickers:restore`; ảnh community có fallback).
+  - HLL là thống kê ẩn danh: không xoá được riêng một user khi xoá tài khoản; sketch tự hết hạn sau 15 ngày.
+  - Dữ liệu seed cũ hơn 7 ngày làm trending/rising trống: đúng hành vi, mục bị ẩn.
+  - `allow_behavior_tracking` chưa dùng: chỉ xếp hạng theo tín hiệu rõ ràng (interests, membership, ngôn ngữ). Không gợi ý người.
+- **Validation:**
+  - Go unit: HLL (sai số, merge, khớp bản Python), công thức điểm, intent. Media integration `TestOccupancyAndLive`.
+  - Web unit: `lib/discovery/{shape,home-shape,discover-shape}.test.ts` (mục rỗng bị bỏ, lỗi từng phần, lọc người bị chặn, phòng cần tên kênh, collection ≥ 3).
+  - Backfill local (WorldSeed `discovery-backfill`, 14 ngày): 805 bucket giờ, 177 sketch, 168 thread công khai.
+  - BFF local (warm): `/api/bff/home` ~70–120 ms, `/api/bff/discover` ~80 ms, Topic World ~80 ms; cold 0,3–2 s (biên dịch dev).
+  - Ảnh trước/sau ở 1440/1024/390: `docs/screenshots/home-discover/{before,after}/`.
+- **Rollback / migration:** đặt `DISCOVERY_DISABLED=1` cho worker để dừng ingest và scorer; các bảng discovery độc lập, BFF tự ẩn mục khi endpoint lỗi.
+- **Revisit trigger:** cần gợi ý người, dùng hành vi duyệt trang để xếp hạng, hoặc lưu lượng đủ lớn để tách Discovery thành service riêng.
+
+## 3.16 GL-ADR-034 — Cosmetics: trang trí hồ sơ và hiệu ứng xuất hiện (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-28 (owner yêu cầu: "tạo service mới… decorate profile như Discord, tự chọn hướng, tự triển khai"). Thiết kế đích: `docs/GLITCH_Store_Cosmetics_Master_Design.md`.
+- **Context:** Owner muốn người dùng thể hiện cá tính ngay trong chat, member list và profile: khung avatar, bảng tên, hiệu ứng hồ sơ, hiệu ứng xuất hiện và tin nhắn đầu tiên, cùng các bộ phối sẵn. Owner cung cấp gói PVFX Foundry 1.2 (253 hiệu ứng pixel art, CC0 cho `effects/**/sprite-sheet.png` và manifest).
+- **Decision:**
+  - **Deployable mới `services/cosmetics`** (Go, :8091 vì :8088 là dashboard Traefik, schema `cosmetics`, role `cosmetics_migrate`/`cosmetics_app`). Không FK/JOIN sang schema khác; `user_id` là id Identity theo hợp đồng.
+  - **Dữ liệu (00001):**
+    - Catalog: `collections`, `items`, `item_revisions` (bất biến), `item_slots`, `decorated_sets`, `decorated_set_slots`.
+    - Quyền sở hữu: `grants` (`grant_key` duy nhất, nguồn `LAUNCH_GIFT|ADMIN|ORDER`), `inventory` suy ra trong cùng transaction.
+    - Trang bị: `loadouts` (một GLOBAL mỗi user, `version`), `equipped_slots` ghim `(item_id, item_revision)`.
+    - `audit`.
+  - **Slot:** `avatar.frame`, `avatar.aura`, `nameplate.base`, `profile.frame`, `profile.effect`, `community.entrance`, `message.first`. Mỗi slot một item, đúng kind; item REVOKED không bao giờ hiển thị.
+  - **Catalog ra mắt:** 9 bộ sưu tập × 7 slot = 63 vật phẩm + 9 Decorated set, nhúng trong `internal/catalog/catalog.json` và sync khi khởi động (advisory lock; render spec đổi thì tạo revision mới, slot đang dùng giữ revision cũ).
+  - **Render spec** chỉ là whitelist: asset key `pvfx/<family>/<effect>[@variant]`, tối đa 2 màu hex, scale/opacity có biên. Không URL, CSS hay script. Server kiểm, web kiểm lại.
+  - **Asset:** `tools/cosmetics-import.mjs` đọc catalog, kiểm SHA-256 với `CHECKSUMS.sha256` của gói, chặn path thoát khỏi gói, chỉ chép `lit/grid/sprite-sheet.png` và tạo `sheet.json` gọn vào `apps/web/public/cosmetics/pvfx` (62 sheet, 2,5 MB, kèm LICENSE/NOTICE). Không chép `recipe.json` hay tooling.
+  - **API** (`/v1`, qua gateway BFF `/api/gw/cosmetics`): `GET catalog` (ETag), `GET me/inventory`, `POST me/claims` (item hoặc set, idempotent), `GET|PUT me/loadout` (`expected_version`, 409 khi lệch), `POST me/loadout/apply-set` (đủ quyền mới áp, không thì 409 `NOT_OWNED` kèm danh sách), `POST loadouts/batch` (≤100 user, projection công khai), `POST effects/entrance`, `POST effects/first-message`.
+  - **Hiệu ứng realtime:**
+    - Xuất hiện: client gọi khi mở workspace. Server kiểm thành viên ACTIVE (Community internal community-check), item đang trang bị, Redis `SET NX fx:enter:{user}:{community}` 5 phút, rồi `PUBLISH rt:comm:{community}` sự kiện `cosmetic.trigger`. Realtime chỉ giao cho socket đã được ủy quyền theo dõi community đó.
+    - Tin nhắn đầu tiên: client gọi sau khi gửi xong. Server đọc tin qua Messaging internal #27 (đúng tác giả, đúng kênh, chưa xoá, ≤ 2 phút), kênh phải là kênh community ACTIVE (DM không bao giờ), claim `fx:first:{user}:{channel}` 1 giờ + cooldown `fx:firstcd:{user}:{community}` 30s, rồi `PUBLISH rt:ch:{channel}`. Cơ hội bị từ chối là mất luôn, không phát bù.
+    - Redis lỗi thì không phát (fail closed). Trigger có `expires_at` 8s; client bỏ sự kiện cũ, trùng hoặc khi tab ẩn.
+  - **Thương mại:** chưa có Commerce. Giai đoạn ra mắt mọi vật phẩm là quà miễn phí, ghi rõ trên UI. Không giá giả, không tiền ảo, không loot box.
+  - **Web:**
+    - `/app/shop`: bộ sưu tập nổi bật, lọc theo loại, xem trước trên avatar của chính mình, nhận và dùng cả bộ.
+    - `/app/profile/decorate` (Studio): tự phối theo slot có draft, áp bộ GLITCH, xem trước profile/member list/chat, phát thử hiệu ứng, tuỳ chọn người xem.
+    - Decoration hiển thị ở avatar trong chat, member list (bảng tên) và popover hồ sơ (khung + hiệu ứng).
+    - Sprite vẽ bằng canvas, scale nguyên cho pixel art, một vòng rAF dùng chung, tạm dừng ngoài viewport; đứng yên khi giảm chuyển động, đang gọi hoặc tab ẩn. Chat và member list chỉ chuyển động khi rê chuột.
+- **Alternatives considered:**
+  - Thêm vào Identity: trộn quyền sở hữu vật phẩm với hồ sơ, Identity nằm trên đường xác thực nóng.
+  - Làm luôn Commerce + Asset pipeline + Effects worker như thiết kế đích: quá lớn cho một lượt; Effects nằm trong Cosmetics cho tới khi tải đủ lớn.
+  - Lưu asset trên S3/LocalStack: mỗi lần restart LocalStack mất file. Sprite CC0 nhỏ, ổn định nên đóng gói tĩnh; DB chỉ lưu asset key.
+  - Phát hiệu ứng từ consumer SQS `message.created`: SQS Standard có thể đảo thứ tự và cần queue mới (phải restart LocalStack). Cách gọi sau khi gửi, server kiểm lại tin đã commit, cho cùng bảo đảm mà không chạm hot path của Messaging.
+- **Consequences:**
+  - Thêm một deployable, một schema, một route Traefik, một cổng (8091).
+  - "Online epoch" được xấp xỉ bằng cửa sổ 1 giờ cho mỗi kênh. Presence epoch thật là việc sau.
+  - Tuỳ chọn người xem ("hiện trang trí của người khác", "phát hiệu ứng") lưu trên trình duyệt, chưa lưu ở Identity.
+  - Community chưa có policy bật/tắt hiệu ứng. Cooldown cứng phía server là giới hạn hiện tại.
+- **Validation:**
+  - Go unit: catalog nhúng hợp lệ và từ chối tài liệu sai; whitelist render spec; plan loadout toàn bộ hoặc không gì; luật entrance (thành viên, cooldown, không item) và first-message (tin người khác, tin cũ, tin đã xoá, DM, kênh lưu trữ, chỉ một lần).
+  - Integration (testcontainers): sync idempotent + revision mới; trang bị khi chưa sở hữu bị từ chối; set thiếu không đổi gì; claim set idempotent; version cũ → conflict; projection batch; 3 lượt sửa song song chỉ một thắng.
+  - Web unit: `lib/cosmetics/sprite-math.test.ts`.
+  - E2E hai tài khoản trên dev server :3000 (2026-11-28): 12/12 đạt. Gồm: catalog 9/63/9; claim + apply set; version cũ → 409; trang bị khi chưa sở hữu → 409 `NOT_OWNED`; sai slot → 400; dùng bộ nổi bật từ UI cửa hàng; Studio vẽ sprite; batch loadout; B thấy hiệu ứng xuất hiện của A (2,7s sau khi A mở trang); B thấy hiệu ứng tin nhắn đầu tiên trên tin của A (0,56s sau khi gửi); tin thứ hai không phát lại; decoration hiển thị trong chat và member list. Phía server kiểm thêm bằng `SUBSCRIBE` Redis: lần hai `not_eligible`/`cooldown`, người ngoài community 403.
+- **Rollback:** dừng process `cosmetics`; web tự ẩn decoration khi API lỗi (loadout trả lỗi thì coi như không trang trí). Bảng độc lập, không ảnh hưởng service khác.
+- **Revisit trigger:** bán vật phẩm có giá (Commerce + thanh toán), override theo community, presence epoch thật, policy hiệu ứng theo community, Admin Cosmetic Studio.
+
+## 3.17 GL-ADR-035 — Designer Studio: role designer, thư viện asset, gói có giá (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-28. Owner yêu cầu: trang cho role Designer để import thư mục asset, tự tạo gói hiệu ứng, căn vị trí hiệu ứng trên profile, tạo bộ theo chủ đề và nhập giá, để người dùng sau này mua cả gói rồi áp dụng.
+- **Owner chốt (2026-11-28):**
+  - Role do Cosmetics tự quản lý, cấp bằng CLI local (không dùng Cognito group).
+  - Phát hành lên Shop ngay, không qua duyệt.
+  - Chỉ niêm yết giá; việc mua làm sau.
+  - Asset lưu trên LocalStack S3.
+- **Decision:**
+  - **Không thêm deployable.** Designer Studio là một phần của Cosmetics vì cùng sở hữu catalog. Use case nằm trong `internal/application/designer`, quy tắc thuần trong `internal/domain/cosmetics/designer.go`.
+  - **Role:** bảng `cosmetics.designers (user_id, granted_by, revoked_at)`. Mọi route `/v1/designer/*` resolve actor từ access token, rồi kiểm grant còn hiệu lực; không có thì 403 `NOT_DESIGNER`. Web chỉ ẩn mục điều hướng, không phải lớp phân quyền. Cấp và thu hồi bằng `pnpm cosmetics:designer grant|revoke|list <handle>`: tool đọc `identity.user_profiles` (chỉ đọc, để đổi handle sang id) và ghi qua `psql` trong container `glitch-postgres` local.
+  - **Thư viện asset (migration 00002):**
+    - Bảng `assets` có `png_sha256`, `content_hash` UNIQUE (PNG + manifest), `object_key` `cosmetics/assets/<sha256>.png`, kích thước, số khung, `sheet` jsonb `{w,h,pivot,loop,frames:[[x,y,ms]]}`, `license` (CC0 | CC-BY | OWN | LICENSED, hai loại sau bắt buộc ghi công), `state`.
+    - Upload qua route BFF nhị phân `/api/cosmetics/designer/assets` (multipart, ≤ 4 MB). Cosmetics kiểm magic bytes PNG, `png.DecodeConfig` (≤ 4096 px), khung nằm trong ảnh, 1–512 khung, 16–5000 ms. Bytes được đưa lên S3 trước, rồi mới ghi row; không có transaction nào bao quanh lệnh gọi S3.
+    - Import lại cùng sheet trả về asset cũ (idempotent).
+  - **Import thư mục (web, `lib/cosmetics/import-parse.ts`):**
+    - Định dạng nhận: PVFX Foundry (`manifest.json` + `sprite-sheet.png`; mặc định chỉ lit/grid; không bao giờ đọc `recipe.json`), GLITCH `sheet.json` + `sheet.png`, sprite sheet xuất từ Aseprite, chuỗi PNG đánh số (ghép lưới bằng canvas), PNG đơn.
+    - Có thể chọn thư mục hoặc kéo thả, thấy tiến độ, dừng giữa chừng; upload song song 3 sheet.
+  - **Import file ZIP (bổ sung 2026-11-28):**
+    - `lib/cosmetics/zip.ts` chỉ đọc central directory, rồi giải nén từng file khi cần bằng `DecompressionStream("deflate-raw")` có sẵn trong trình duyệt. Không thêm thư viện.
+    - Chặn: ZIP64, file mã hoá, phương thức nén ngoài stored/deflate, đường dẫn thoát khỏi archive (zip-slip), `__MACOSX`. Giới hạn 20.000 file và 16 MB mỗi file; dừng ngay khi dữ liệu giải nén vượt kích thước khai báo (zip bomb).
+    - Sau khi đọc, giao diện hiện toàn bộ hiệu ứng tìm thấy, gom theo nhóm, có ô chọn cho từng nhóm và từng hiệu ứng.
+    - Nhận nhiều cặp `<tên>.json` + `<tên>.png` trong một thư mục (Aseprite, hoặc manifest dạng dải/lưới `frames`/`frame_width`/`frame_height`/`frame_duration_ms` như Fantasy Spell Effects). Dải rộng hơn 4096 px được xếp lại thành lưới bằng canvas. Ảnh preview tổng hợp bị bỏ qua.
+    - Upload tự thử lại khi gặp 429/503 (theo `Retry-After`).
+    - Kiểm chứng: gói Fantasy Spell Effects (CC0, 20 MB zip) nhận đủ 241 hiệu ứng / 15 nhóm trong 0,2 s; import 0 lỗi (gói có 2 file trùng nội dung nên thư viện gộp thành 240 asset). Test unit `zip.test.ts`, `import-parse.test.ts`.
+  - **Trình thiết kế bộ (bổ sung 2026-11-28, tab mặc định):**
+    - Designer kéo hoạt hoạ từ thư viện (asset đã tải lên hoặc có sẵn của GLITCH) thả lên một profile mẫu dựng bằng chính các renderer thật: thẻ hồ sơ, avatar, bảng tên, tin nhắn chat, banner xuất hiện.
+    - Vùng thả tự gắn vào thành phần tương ứng:
+      - avatar → khung avatar (đổi được sang hào quang);
+      - nền thẻ → hiệu ứng hồ sơ; mép thẻ (16 px) → khung hồ sơ;
+      - tên → bảng tên; tin nhắn → tin nhắn đầu tiên; banner → hiệu ứng xuất hiện.
+    - Điểm thả thành `offset` theo đúng cách mỗi bề mặt hiển thị. Chọn lớp rồi kéo trên profile (hoặc dùng thanh trượt điểm neo, lệch, kích thước, độ đậm, màu, hiệu ứng cao cấp) để chỉnh tay.
+    - Bàn phím và màn hình cảm ứng: chọn hoạt hoạ rồi bấm vào vị trí trên profile.
+    - "Lưu gói" lưu cả bộ trong một thao tác: tạo bộ sưu tập (nếu chọn mới), tạo/sửa từng item (item đã phát hành giữ ô; dời sang ô khác thì tạo item mới; item GLITCH dùng nguyên thì tham chiếu), rồi tạo/sửa gói với giá.
+    - Mở lại gói đã có để sửa. Tab "Hiệu ứng lẻ" vẫn giữ cho chỉnh từng item.
+  - **Upload có ngân sách riêng:** `designerUpload` 30 dồn một lúc, 5/s, tách khỏi ngân sách chung của người dùng. Trình duyệt giãn nhịp khoảng 4 upload/s, 2 luồng, tối đa 10 lần thử lại theo `Retry-After`. Import lại 241 sheet: 0 lỗi. "Nhập thư mục" và "Nhập file" bỏ qua ZIP; ZIP chỉ đi qua nút "Nhập file .zip" hoặc kéo thả.
+  - **Kiểm chứng:** E2E trình thiết kế bộ 10/10:
+    - thả vào avatar, nền thẻ, tên, tin nhắn, banner (5 lớp); vị trí thả được lưu; kéo chỉnh tay trên avatar;
+    - lưu thành một gói 5 lớp, giá 499 USD; tạo gói mới thì sân khấu trống; mở lại gói khôi phục 5 lớp.
+  - **Phục vụ asset:**
+    - Route: `GET /v1/assets/{id}/sheet.json|sheet.png`, qua BFF `/api/cosmetics/assets/{id}/{file}`. Asset key mới `asset/<uuid>` nằm trong whitelist render spec, cùng với `pvfx/...`.
+    - Ai được xem: designer; người dùng khác chỉ khi một revision của item PUBLISHED/RETIRED dùng asset đó (index trên `render_spec->>'asset'`). Asset nháp trả 404.
+    - Cache: `private, immutable`, có ETag.
+  - **Render spec mở rộng (tương thích ngược, vẫn schema version 1):** thêm `anchor` (center | top | bottom | left | right) và `offset` [x, y] trong khoảng −0.5..0.5 (tỉ lệ theo hộp chứa). Server kiểm whitelist; renderer web (`placement`, `anchorTranslate`) áp dụng cho avatar, profile, hiệu ứng xuất hiện và tin nhắn đầu tiên. Nameplate và khung hồ sơ có bố cục cố định.
+  - **Hiệu ứng / bộ sưu tập / gói:**
+    - Tái dùng các bảng của GL-ADR-034, thêm `origin` (CATALOG | DESIGNER) và `created_by`. Slug của designer luôn bắt đầu bằng `dz-`; catalog sync không bao giờ chạm tới các dòng này.
+    - Item nháp sửa trực tiếp revision 1. Item đã phát hành sinh revision mới khi đổi hình, nên người đang dùng vẫn giữ revision cũ. Item đã phát hành không đổi được ô.
+    - Gói (`decorated_sets`) cần 2–7 ô, đúng loại cho từng ô, có `price_minor` + `currency` (USD | VND, NULL hoặc 0 là miễn phí).
+    - Optimistic `version` trên mọi lần sửa (409 `VERSION_CONFLICT`).
+  - **Phát hành** (`POST /v1/designer/collections/{slug}/publish`): một transaction khoá bộ sưu tập, kiểm có ít nhất một gói, mọi gói ≥ 2 ô, mọi asset dùng tới còn READY; sau đó chuyển item nháp (của bộ sưu tập hoặc nằm trong gói), các gói và bộ sưu tập sang PUBLISHED; ghi audit; xoá cache catalog.
+  - **Ngừng bán** (`retire`): bộ sưu tập, gói và item rời Shop; người đã sở hữu vẫn giữ grant và loadout.
+  - **Bán:**
+    - Catalog trả `price` và `acquire` cho gói (`PRICE` | `LAUNCH_GIFT`) và item (`PACK_ONLY` cho item của designer).
+    - Claim một gói có giá, hoặc một item lẻ của designer, trả 409 `NOT_FOR_SALE`. Gói miễn phí vẫn claim cả gói được.
+    - Shop hiện giá thật và nhãn “Sắp mở bán”. Không có tiền ảo, không giả thanh toán.
+  - **Cache catalog:** in-process, TTL 60 s; instance phát hành xoá cache ngay.
+  - **Web:**
+    - `/app/designer`, ba tab: Thư viện asset, Hiệu ứng, Bộ sưu tập & gói.
+    - Trình sửa hiệu ứng có khung xem trước kéo-thả để căn vị trí, chỉnh điểm neo, độ lệch, kích thước, độ đậm và màu.
+    - Trình sửa gói có ô nhập giá và xem trước cả gói trên thẻ hồ sơ.
+    - Rail hiện mục “Designer Studio” cho designer; người khác vào trang thấy trạng thái khoá.
+- **Alternatives considered:**
+  - Cognito group `designer`: đúng chuẩn IdP, nhưng phải sửa Cognito thật (Terraform `live/dev`) để cấp một role chỉ Cosmetics dùng. Owner chọn để Cosmetics tự quản lý.
+  - Lưu bytes asset trong Postgres: bền hơn ở local, nhưng owner chọn S3 cho khớp mô hình object storage.
+  - Hàng đợi duyệt (admin review): owner chọn phát hành ngay. Audit và retire là đường lùi.
+  - Làm Commerce ngay: lớn và cần chốt chính sách giá, thuế, hoàn tiền; owner chọn “chỉ niêm yết giá”.
+- **Consequences:**
+  - LocalStack Community không persist S3: sau khi restart LocalStack, sheet đã upload mất bytes (row vẫn còn; sprite không hiện; Cosmetics trả 404). Designer import lại cùng thư mục là khôi phục, vì key là hash nội dung và import idempotent.
+  - Mọi designer thấy và sửa được toàn bộ nội dung của designer (một nhóm chung); `created_by` và audit ghi người làm.
+  - Chưa có xoá asset, xoá nháp hay khôi phục revision cũ.
+- **Validation:**
+  - Go unit: whitelist render spec mới; manifest sheet; license và ghi công; giá; luật gói; designer bắt buộc; import kiểm PNG; asset nháp ẩn với người khác; claim gói có giá hoặc item lẻ bị từ chối, gói miễn phí vẫn claim được.
+  - Integration (testcontainers):
+    - role; import idempotent; tìm kiếm thư viện; asset lạ bị từ chối;
+    - gói 1 ô bị từ chối; phát hành không có gói bị từ chối; `version` cũ trả conflict;
+    - phát hành → catalog có giá; claim gói có giá bị từ chối;
+    - sửa item đã phát hành tạo revision 2; item đã phát hành không đổi được ô; retire.
+  - Web unit: `import-parse.test.ts` (PVFX lit/grid, biến thể, chọn thẳng thư mục family, GLITCH, Aseprite, chuỗi PNG, layout packed bị từ chối, lưới), `sprite-math.test.ts` (asset key `asset/`, placement).
+  - E2E Playwright (designer `ly_kim_hanh` + người mua `pham_an`, 2026-11-28) đạt 22/22:
+    - người thường bị 403 ở API Designer;
+    - import thư mục PVFX `holy` qua UI (14 sheet, import lại: 14 đã có, 0 lỗi);
+    - kéo để căn vị trí (offset lưu −0.36);
+    - tạo bộ sưu tập, gói $4.99, phát hành;
+    - người mua thấy giá và “Sắp mở bán”; claim trả 409; sheet đã phát hành tải được, sheet nháp trả 404;
+    - người thường vào `/app/designer` thấy trang khoá.
+  - E2E cosmetics cũ (GL-ADR-034) vẫn đạt 12/12.
+- **Rollback:** tắt route bằng cách bỏ `S3_ENDPOINT` (upload tắt) hoặc thu hồi role; retire bộ sưu tập. Migration 00002 chỉ thêm bảng, cột và index.
+- **Revisit trigger:** Commerce (mua gói, hoàn tiền), hàng đợi duyệt, xoá asset hoặc nháp, persist S3 hay object storage thật, quyền theo từng designer.
+
+## 3.18 GL-ADR-036 — Hiệu ứng xuất hiện cao cấp và xuất hiện khi vào kênh thoại (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-28. Owner yêu cầu: một số bộ hiệu ứng đắt tiền được rung màn hình và có màn xuất hiện đẹp; bộ hiệu ứng nào khi vào kênh thoại cũng phải có hiệu ứng xuất hiện.
+- **Decision:**
+  - **Render spec (schema version 1, thêm trường, tương thích ngược):**
+    - Thêm `shake` (`soft` | `strong`) và `cinematic` (bool).
+    - Quy tắc `ValidatePremium`: chỉ item ô `community.entrance` có độ hiếm `LEGENDARY` mới được dùng hai trường này. Server kiểm ở catalog nhúng và ở Designer Studio; trường hợp khác trả 400.
+    - Catalog ra mắt: Phoenix Rise và Thunderstrike (`strong`); Heavens Open, Shadow Step và Beam Down (`soft`). Cả năm đều có `cinematic`.
+    - Sync tạo revision mới cho các item này. Người đang trang bị giữ revision cũ cho tới khi áp lại bộ (nguyên tắc ghim revision của GL-ADR-034).
+  - **Màn xuất hiện (web `components/cosmetics/cinematic.tsx`):**
+    - Lớp toàn màn hình 3,4 s, `pointer-events: none` nên không chặn thao tác.
+    - Nền tối theo màu chủ đề, tia sáng xoay chậm, sprite lớn quanh avatar, thẻ tên trượt vào.
+    - Một lần mờ dần, không nhấp nháy (an toàn cho người nhạy cảm ánh sáng).
+    - Khi bật giảm chuyển động: khung tĩnh, không xoay.
+  - **Rung màn hình:**
+    - Dùng Web Animations trên `document.body`, tự trở về vị trí cũ, biên độ giảm dần: `soft` 4 px / 450 ms, `strong` 9 px / 700 ms.
+    - Không rung khi bật `prefers-reduced-motion`, hoặc khi người xem tắt "Cho phép rung màn hình" (tuỳ chọn mới, lưu trên trình duyệt).
+  - **Xuất hiện khi vào kênh thoại** (`POST /v1/effects/voice-join {channel_id}`):
+    - Server kiểm: người gọi có trang bị hiệu ứng xuất hiện (không có thì `no_item`). Media xác nhận người gọi đang có admission CONNECTING/CONNECTED ở đúng kênh đó (sai kênh hoặc chưa vào thì `not_eligible`). Kênh phải là kênh community (cuộc gọi DM không bao giờ phát). Claim Redis `fx:voice:{user}:{channel}` 2 phút.
+    - Sau đó `PUBLISH rt:comm:{community}` một `cosmetic.trigger` `kind=voice_join`, `channel_id` nằm trong payload. Media không trả lời được thì fail closed (503).
+    - Web gọi API này sau khi LiveKit kết nối xong, mỗi kênh một lần trong một phiên tab. Người xem community thấy banner, hoặc màn xuất hiện nếu item có `cinematic`, ghi "vừa vào kênh thoại #kênh", cộng burst trên tile của người đó ở voice stage (`data-voice-user`).
+  - **Hợp đồng nội bộ mới của Media:**
+    - `GET /internal/v1/voice/users/{id}` → `{connected, channel_id, state}`.
+    - Bảo vệ bằng `X-Glitch-Internal-Key` (`MEDIA_INTERNAL_API_KEY`, so sánh thời gian hằng); thiếu cấu hình trả 503.
+    - Traefik đã chặn `/media/internal` từ edge.
+    - Cosmetics gọi với timeout 3 s.
+  - **Gói:** mọi gói (Designer Studio) phải có hiệu ứng xuất hiện, để bộ nào cũng có hiệu ứng khi vào kênh thoại. Catalog ra mắt đã đủ 7 ô.
+  - **Xem thử:**
+    - Studio và hộp xem trước ở Shop phát màn xuất hiện thật của item cao cấp, chỉ ở máy người xem (`previewTrigger`), không gửi lên server.
+    - Designer Studio có mục "Hiệu ứng xuất hiện cao cấp" (rung, màn toàn màn hình, xem thử). Mục này chỉ mở khi ô là hiệu ứng xuất hiện và độ hiếm là Huyền thoại.
+- **Alternatives considered:**
+  - Phát voice-join từ webhook LiveKit (`participant_joined`) phía Media: chính xác hơn, nhưng Media sẽ phải biết loadout cosmetics, hoặc phải có thêm một event mới cho Cosmetics tiêu thụ. Cách client gọi sau khi kết nối, server kiểm admission qua Media, cho cùng bảo đảm mà ít phụ thuộc hơn.
+  - Gắn “cao cấp” theo giá gói thay vì độ hiếm: giá thay đổi theo gói, trong khi một item nằm được ở nhiều gói. Độ hiếm là thuộc tính của chính item.
+- **Consequences:** thêm một route nội bộ ở Media và một key nội bộ (`pnpm services:env` sinh và ghi cho Media lẫn Cosmetics). Người đã trang bị bộ trước khi có tính năng này phải áp lại bộ mới thấy màn xuất hiện.
+- **Validation:**
+  - Go unit:
+    - rule premium (LEGENDARY entrance được; EPIC hoặc ô khác bị từ chối; `shake` lạ bị từ chối); gói thiếu hiệu ứng xuất hiện bị từ chối;
+    - voice-join: phát một lần, lần sau cooldown; kênh khác `not_eligible`; chưa vào phòng `not_eligible`; DM không phát; Media lỗi → `ErrUnavailable`; không có item → `no_item`;
+    - route nội bộ Media: thiếu key hoặc sai key trả 401, chưa cấu hình trả 503, đang ở phòng hoặc không.
+  - Integration: gói thiếu hiệu ứng xuất hiện bị từ chối; gói có hiệu ứng xuất hiện premium thì phát hành được.
+  - E2E Playwright (2026-11-28):
+    - premium + voice 16/16: chưa vào phòng `not_eligible`; vào phòng (Media) rồi `played`; người xem thấy màn xuất hiện sau 0,84 s, có tên kênh; trang người xem rung đúng 1 lần; lần hai cooldown; tự biến mất; xem thử trong Studio chỉ ở máy mình; designer API trả 400 cho premium sai chỗ;
+    - vào kênh thoại qua UI (mic giả, LiveKit thật): client tự gọi một lần, người xem thấy màn xuất hiện;
+    - Designer 23/23, cosmetics 12/12.
+- **Rollback:** bỏ `MEDIA_INTERNAL_URL/KEY` ở Cosmetics (voice-join tắt). Bỏ `shake`/`cinematic` khỏi catalog thì sync tạo revision thường.
+- **Revisit trigger:** hiệu ứng theo webhook LiveKit, policy hiệu ứng theo community, giới hạn số màn xuất hiện mỗi phút trong phòng đông người.
+
+## 3.19 GL-ADR-037 — Scene layers: studio thiết kế profile nhiều lớp (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-28.
+- **Context:** Owner yêu cầu:
+  - xoá hiệu ứng thêm nhầm;
+  - bỏ khoá vị trí (bảng tên, tin nhắn đầu tiên không kéo xa được);
+  - thêm hình và ánh sáng (đánh sáng, góc tối, hiệu ứng ánh sáng);
+  - chuyển động từ điểm A sang B;
+  - hiệu ứng ngoài khung profile và màu bảng tên đẹp như Discord (ví dụ Gói Nhật Thực, Gói Cerberus).
+- **Decision:**
+  - **Render spec (thêm trường, schema version 1):** `scene: SceneLayer[]` (tối đa 16 lớp).
+    - Mỗi lớp có `type` (sprite | glow | vignette | gradient | rays | sparkles | beam | ring), `x`/`y` là tâm lớp theo tỉ lệ khung chứa, trong khoảng −1..2 (đặt được ra ngoài khung).
+    - Thuộc tính có biên: `w`/`h` 0..3, `scale` 0..6, `rotate`/`angle` ±360, `opacity`/`softness` 0..1, `speed` 0..5, `count` ≤ 80, ≤ 3 màu hex.
+    - Enum: `blend` (normal, screen, lighten, multiply, overlay, soft-light, color-dodge), `anim` (none, pulse, spin, float, flicker, sweep, twinkle), `z` (front | back), `flip`.
+    - `motion` {from, to, duration_ms 200..20000, delay_ms ≤ 10000, easing, repeat loop | pingpong | once}.
+    - Chỉ lớp sprite mang asset, và asset phải nằm trong whitelist key. Không URL, CSS hay script.
+  - Một spec vẽ sprite chính, cảnh, hoặc cả hai. `asset` rỗng được phép nếu có cảnh.
+  - Độ lệch sprite chính nới từ ±0,5 lên **±1,5**.
+  - **Store:** kiểm READY cho mọi asset trong cảnh (khi lưu và khi phát hành). Quyền xem asset đã phát hành gồm cả asset chỉ nằm trong cảnh (`render_spec -> 'scene' @> [{"asset": …}]`).
+  - **Bộ vẽ web (`components/cosmetics/scene.tsx`):** dùng CSS/SVG và sprite canvas, đơn vị `cqw`/`cqh` theo khung chứa. Keyframes `glitch-fx-*` tắt khi bật `prefers-reduced-motion`. Chuyển động A→B dùng Web Animations. Mọi thứ đứng yên khi motion budget ở mức tối thiểu.
+  - **Vị trí của cảnh:**
+
+    | Bề mặt | Phạm vi | Ghi chú |
+    |---|---|---|
+    | Avatar (khung, hào quang) | Quanh avatar | Không cắt, nên tràn được ra ngoài |
+    | Bảng tên | Trong dải | Gradient đậm hơn khi có màu |
+    | Hiệu ứng hồ sơ | Trong thẻ | Lớp `back` nằm sau nội dung |
+    | Khung hồ sơ | Quanh và **ngoài** thẻ | Không cắt |
+
+    Xuất hiện và tin nhắn đầu tiên giữ một sprite.
+  - **Studio (tab Thiết kế bộ):**
+    - Cột trái có ba tab: Hoạt hoạ, Ánh sáng & hình (7 preset kéo-thả), Màu bảng tên (12 bảng phối gradient, kèm vệt sáng tuỳ chọn).
+    - Thả vào avatar (lần 3 trở đi thành lớp thêm), bảng tên (luôn là lớp tự do), thẻ (sprite chính, rồi lớp thêm), mép hoặc **ngoài thẻ** (lớp của khung hồ sơ), tin nhắn hoặc banner (sprite chính).
+    - Chọn lớp bằng cách bấm gần nó. Kéo tay nắm A, hoặc B khi có chuyển động; đường A→B vẽ nét đứt.
+    - Danh sách lớp lồng nhau. Đưa lên/xuống, nhân bản, gỡ lớp (nút hoặc phím Delete/Backspace), hoàn tác/làm lại (Ctrl+Z / Ctrl+Y, 50 bước), Esc bỏ chọn.
+- **Alternatives considered:**
+  - Thêm slot mới (ví dụ `profile.banner`): đụng CHECK của bảng, loadout và Shop. Cảnh trên các slot sẵn có cho cùng sức biểu đạt.
+  - Cho CSS hoặc SVG tự do: rủi ro XSS, CSS injection, tracking pixel. Primitive whitelist đủ đẹp và an toàn.
+  - Vẽ cảnh bằng WebGL: nặng, khó giữ ngân sách chuyển động.
+- **Consequences:**
+  - Item cũ không đổi (không có `scene`).
+  - Bề mặt chứa cảnh có thể nặng hơn: giới hạn 16 lớp mỗi item, tối đa 80 hạt lấp lánh; cảnh tạm dừng theo motion budget.
+  - Hiệu ứng ngoài thẻ có thể bị cắt nếu chỗ hiển thị có `overflow: hidden`.
+- **Validation:**
+  - Go unit: lớp hợp lệ; loại lạ, asset ở lớp không phải sprite, URL, vị trí ngoài −1..2, blend chèn CSS, màu sai, quá 80 hạt, thời lượng chuyển động sai đều bị từ chối; quá 16 lớp bị từ chối; spec rỗng bị từ chối; độ lệch ±1,5 được chấp nhận.
+  - Integration: bảng tên chỉ có cảnh; asset chỉ dùng trong cảnh hiện được sau khi phát hành.
+  - E2E studio 11/11: lớp thêm trên avatar; lớp tự do trên bảng tên kéo quá mép (x = 1,02); quầng sáng trong thẻ và tia sáng ngoài thẻ (x = −0,08); bảng màu; chuyển động A→B kéo bằng tay nắm; Delete rồi Ctrl+Z; tin nhắn đầu tiên lệch tới 1,5; lưu một gói 7 thành phần, 269.000 VND.
+  - Hồi quy: trình thiết kế bộ 10/10, Designer 23/23, hiệu ứng cao cấp 16/16, cosmetics 12/12.
+
+## 3.20 GL-ADR-038 — Publishing: Glints (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-29.
+- **Context:** `docs/GLITCH_GLINT_Live_Master_Design.md` thêm nội dung cá nhân, community và channel (Glints), Glint Flow, pin/feature, Relay/Collab/Trails, Signals. Khảo sát repo: chưa có publishing, rendition hay transcode; thread của Messaging gắn cứng với channel nên không chứa được bình luận của Glint cá nhân.
+- **Decision:**
+  - Deployable mới **Publishing** (Go, cổng 8092, schema `publishing`, role `publishing_migrate`/`publishing_app`). Một authority cho Glint, media pipeline, placements, reactions, bookmarks, poll và **comments** (không dual-write với Messaging).
+  - Origin bất biến sau publish: `PERSONAL` (không community/channel), `COMMUNITY` (community), `CHANNEL` (community + channel), CHECK trong DB. Audience theo origin: PERSONAL `ONLY_ME | FOLLOWERS | FRIENDS | PUBLIC`; COMMUNITY `MEMBERS | PUBLIC`; CHANNEL chỉ `CHANNEL` (kế thừa ACL hiện hành, không thể rộng hơn).
+  - Category không phải origin: danh sách category gộp các channel mà viewer đọc được (Community trả danh sách) rồi merge keyset.
+  - Server tự resolve ancestry và quyền: client không gửi origin, community hay author. Quyền: Community bit 32 `PUBLISH_GLINTS` (mặc định bật cho @everyone, migration 00015; bị gỡ khi community ARCHIVED hoặc thành viên bị timeout), bit 33 `MANAGE_GLINTS` (pin/feature/gỡ, cấp theo role); Live dùng lại bit 23 `START_LIVE`.
+  - Pin/feature là `glint_placements` (một placement ACTIVE cho mỗi (surface, glint), trần 10 qua dòng `placement_surfaces` khoá theo surface), hiển thị nhãn "Từ #channel" và **không** mở rộng quyền xem: viewer không đọc được nguồn thì không thấy cả tiêu đề, tác giả lẫn số đếm.
+  - Media: upload presign vào `glitch-local-uploads` (quarantine), worker `cmd/transcoder` (container có ffmpeg) chạy job `SCAN` → `TRANSCODE` có lease + fence, rendition 360p/720p H.264/AAC + poster vào `glitch-local-assets`; chỉ rendition READY mới publish được.
+  - Lifecycle: DRAFT → PROCESSING → (REVIEW_PENDING) → PUBLISHED → ARCHIVED/REMOVED/EXPIRED/DELETED; FAILED_PROCESSING retry được.
+  - Hàng tổng hợp WorldSeed đánh dấu `synthetic = true`.
+- **Alternatives considered:** đặt Glint trong Community (Community phình to, Glint cá nhân không thuộc community nào); bình luận qua thread Messaging (thread gắn channel, phải bịa channel cho Glint cá nhân); một service "Content + Streaming + Wallet" (design §5 cấm).
+- **Consequences:** thêm một deployable và một schema; BFF gọi Publishing qua `/api/gw/publishing/v1/*`; Discovery ingest `glint.*` (M3). Chi tiết route và event trong `contracts/` khi M2 xong.
+- **Validation:** integration: CHECK scope/audience, placement unique + trần 10, comment depth ≤ 1 và reply cùng Glint, một phiếu poll mỗi người, list channel dùng partial index. M2 thêm test ACL không lộ.
+
+## 3.21 GL-ADR-039 — Follow một chiều trong Identity (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-29.
+- **Context:** audience FOLLOWERS và Following feed cần social graph một chiều; Identity đã sở hữu friendships và blocks (GL-ADR-031).
+- **Decision:**
+  - `identity.user_follows` (PK follower/followee, CHECK khác nhau, `PENDING | ACCEPTED`). Tài khoản `PRIVATE` phải duyệt (PENDING), PUBLIC/UNLISTED được follow ngay.
+  - Bỏ follow, từ chối, gỡ follower: xoá dòng.
+  - **Block thắng:** follow mới bị từ chối (một lỗi `follow_unavailable` cho cả hai chiều để không lộ ai chặn ai), block xoá cả hai chiều trong transaction của block, mọi đọc (list, relation, check) lọc block còn hiệu lực. Xoá tài khoản xoá các edge của user.
+  - Bộ đếm `user_follow_stats` do trigger duy trì (chỉ ACCEPTED), lấy dòng theo thứ tự user_id nên follow chéo đồng thời không deadlock.
+  - Routes: `GET/POST /me/follows`, `GET/DELETE /me/follows/{id}`, `GET /me/follow-stats`, `POST /me/followers/{id}/accept`, `DELETE /me/followers/{id}`; internal `POST /internal/users/follows/check` (≤ 500 id), `GET /internal/users/{id}/following` (keyset, ≤ 1000/trang).
+  - Outbox: `identity.follow.created | requested | accepted | removed`.
+- **Consequences:** Notification có thể báo follow (chưa nối); Publishing dùng `follows/check` cho audience FOLLOWERS.
+- **Validation:** integration `TestFollows` (follow public/idempotent, private duyệt, sai bên duyệt → 404, list hai phía, keyset, gỡ follower/unfollow, block xoá edge + chặn follow + check ẩn cả dòng ghi lén, 20 cặp follow chéo đồng thời đếm đúng).
+
+## 3.22 GL-ADR-040 — Broadcast Control và đường video Live (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-29.
+- **Context:** LiveKit (GL-ADR-032) là SFU tương tác, một phòng ở một node; không thể đưa cả khán giả vào một phòng. Design §7 yêu cầu tách stage (≤ 8) khỏi phân phối một-nhiều.
+- **Decision:**
+  - Deployable mới **Broadcast Control** (Go, cổng 8093, schema `broadcast`): máy trạng thái DRAFT → STARTING → LIVE ↔ RECONNECTING → ENDING → ENDED (FAILED/CANCELLED), một broadcast hoạt động mỗi host (partial unique), `generation` tăng mỗi lần encoder khởi động lại, outputs unique theo (broadcast, generation, profile, provider), roles host/cohost/moderator, consent ghi hình, audit moderation.
+  - Stage = Media session `BROADCAST_STAGE` (Media migration 00005, tối đa 8 người phát) dùng lại lease/fence của Media; người xem không bao giờ nhận token publish.
+  - Đường video local: LiveKit Egress (RoomComposite, Chrome headless) → RTMP → **MediaMTX** → LL-HLS (HLS thường vẫn đọc được) qua Traefik `hls.localhost`. Egress và LiveKit trao đổi qua Redis `redis-live` db 1. Cả hai container nằm sau profile `live`.
+  - MediaMTX gọi `POST /internal/v1/origin/auth` của Broadcast Control cho **mọi** publish/read: publish phải là encoder của generation hiện tại, read phải có playback grant ngắn hạn. Broadcast Control chết thì từ chối (fail closed).
+  - Chỉ công bố LIVE sau khi manifest đầu tiên phát được; stage khoẻ không có nghĩa là broadcast phát được.
+- **Alternatives considered:** OvenMediaEngine (nặng hơn cho local, license edition cần rà); AWS MediaLive/MediaPackage (tốn tiền, không local-first); đưa khán giả vào phòng LiveKit (không scale).
+- **Consequences:** Egress tốn CPU (mỗi composite ≈ 2 core); trên Docker Desktop đi qua mạng `glitch`. Không có CDN local nên số đo chỉ cho môi trường local. Replay mặc định tắt.
+- **Validation:** integration: CHECK scope/audience, một broadcast hoạt động mỗi host, stream key unique, output unique theo generation. M5 thêm test máy trạng thái, fence và E2E host → HLS.
+- **Ghi chú triển khai (M5, 2026-11-30):** LiveKit local chỉ quảng bá ICE `127.0.0.1` (`--node-ip`), nên container Egress chạy `network_mode: service:livekit` (cùng netns, `ws_url ws://127.0.0.1:7880`) và LiveKit bật TURN nhúng (UDP 3478, relay 30000–30020). Reconciler của Media bỏ qua ghế stage (id là broadcast, không phải channel) và participant `EG_*` của Egress. Playback grant/ticket là JWT HS256 dùng chung `LIVE_GRANT_SECRET` giữa Broadcast và live lane.
+- **Sửa đổi độ trễ (owner yêu cầu 2026-11-30): người xem nhỏ đi WebRTC.** Quyết định gốc "người xem không vào phòng SFU" được nới: khi số người xem (đếm gần đúng của live lane) < `LIVE_WEBRTC_MAX_VIEWERS` (mặc định 100, 0 = tắt), `/playback` trả thêm `webrtc{url, token}` — token LiveKit **ẩn, chỉ subscribe** cho phòng stage (Media `POST /internal/v1/stage/{id}/watch`, identity `vw:<broadcast>:<user>:<nonce>`); RTC edge chỉ admit khi stage của broadcast đó đang mở; reconciler bỏ qua; phòng stage cap = 8 ghế + 100 viewer + 4. Player thử WebRTC trước, không có video trong 8 s hoặc bị ngắt thì rơi về LL-HLS. Đường LL-HLS cũng được rút ngắn: Egress key frame 1 s, hls.js theo PART-HOLD-BACK. Đo bằng đồng hồ camera giả: 9,9 s → 2,3 s (LL-HLS) → < 0,2 s (WebRTC). Đánh đổi: tối đa 100 người xem tải lên SFU của stage (CPU/băng thông LiveKit), quá ngưỡng là HLS; chặn/ban giữa chừng không đá viewer WebRTC đang kết nối cho tới khi token hết hạn (2 phút) hoặc stage đóng.
+
+## 3.23 GL-ADR-041 — Live lane của Realtime (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-29.
+- **Context:** chat, reaction và hiệu ứng quà của Live có thể bùng nổ; không được làm chậm chat thường, ticket hay điều khiển voice.
+- **Decision:**
+  - Cùng binary Realtime, chạy `--mode=live` trên cổng 8095 với Redis riêng `redis-live` (db 0, khoá `rt:live:{broadcast}`).
+  - Ticket xem cấp theo broadcast; chat có rate limit, slow mode, cấm/timeout từ Broadcast Control.
+  - Reaction và hiệu ứng quà gộp theo bucket 250 ms (lấy mẫu hạt hiệu ứng, số đếm vẫn đúng gần đúng); sự kiện tài chính (biên lai quà) không bao giờ bị lấy mẫu hay bỏ.
+  - Số người xem gần đúng: heartbeat từng node có TTL, gộp định kỳ; không có dòng Postgres cho mỗi heartbeat, không có roster người xem.
+- **Consequences:** thêm một tiến trình; scale ngang độc lập với chat. Triển khai ở M5.
+- **Ghi chú triển khai (M5, 2026-11-30):** thay vì cờ `--mode=live`, live lane là command riêng `services/realtime/cmd/live` trong cùng module (dùng chung code, binary riêng, `tools/services.ps1` chạy như worker của realtime); ticket do Broadcast Control ký, lane chỉ verify; moderation (cấm/timeout/slow mode) và `ended` đến qua Redis `redis-live` (Broadcast publish), lane không gọi ngược Broadcast trên đường nóng.
+- **Bổ sung (2026-11-30):** Broadcast có `cmd/outbox-relay` → SNS (`broadcast.started/ended`); Notification báo bạn bè (`LIVE_STARTED`, chỉ broadcast PUBLIC, bỏ qua block/tắt in-app/sự kiện cũ hơn 15 phút) qua Identity `GET /internal/users/{id}/friends`. Lượt chia sẻ đếm theo (người chia sẻ, kênh) trong `broadcast_shares`. Trang xem: nút mời bạn bè, nút quà mở khay trên player, toàn màn hình giữ chat realtime bên phải.
+- **Validation:** k6 WS live chat (M7), test gộp bucket và rate limit.
+
+## 3.24 GL-ADR-042 — Commerce: Flares simulator (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-29.
+- **Context:** design §8 thêm quà tặng có ví và sổ cái. Owner chọn credits giả lập. Store/Cosmetics trước đây loại trừ tiền ảo, nên đây là mở rộng phạm vi rõ ràng.
+- **Decision:**
+  - Deployable mới **Commerce** (Go, cổng 8094, schema `commerce`), độc lập với video và cosmetics.
+  - **Chỉ simulator:** đơn vị `FLARE_CREDIT` (số nguyên), cấp miễn phí theo ngày (trần mỗi ngày), không mua, không rút, không quy đổi, không trả creator.
+  - Sổ cái kép: `ledger_transactions` (unique theo nghiệp vụ và theo (actor, idempotency key)) + `ledger_entries` bất biến (trigger từ chối UPDATE/DELETE); tổng delta mỗi đơn vị = 0 kiểm bằng constraint trigger hoãn tới COMMIT; số dư USER ≥ 0 (CHECK trên cache cập nhật cùng transaction); tài khoản PLATFORM (nguồn cấp, nơi nhận quà) cố định.
+  - Gửi quà: khoá tài khoản theo thứ tự cố định, kiểm số dư, ghi entries + `gift_sends` + outbox trong một transaction, rồi mới ACK; cùng key + cùng request trả lại biên lai cũ, khác request → conflict; không gọi mạng trong transaction.
+  - Hoàn tiền bằng bút toán bù (`reversal_of`, tối đa một lần). Host tắt được quà; người xem ẩn được hiệu ứng.
+  - Không quà ngẫu nhiên trả phí, không tự tặng, không xếp hạng theo chi tiêu mặc định.
+  - **Hiệu ứng quà là file hiệu ứng của Cosmetics** (owner chốt 2026-11-29). Cosmetics sở hữu file và cách render: sprite sheet hoặc PVFX trong thư viện `cosmetics.assets` (S3, manifest khung hình, license, hash) cùng `render_spec` có phiên bản. Cosmetics thêm một item kind `GIFT_EFFECT`, tạo bằng Designer Studio hoặc import PVFX như các cosmetic khác.
+    - `gift_definitions` của Commerce chỉ ghim `(effect_item_id, effect_revision)`. Nó không chứa URL, file hay script.
+    - Overlay lấy render spec công khai của đúng revision đó từ Cosmetics rồi dùng chung renderer với cosmetic.
+    - M6 thêm migration bù: thay `asset_key`/`animation_profile` bằng cặp ghim này. Migration theo hướng tiến, không sửa migration đã chạy.
+    - Một item `GIFT_EFFECT` không bao giờ được bán hoặc trang bị như cosmetic. Giá và quyền gửi do Commerce quyết.
+- **Consequences:** tiền thật, payout, thuế, tuổi, AML cần review pháp lý riêng trước khi bật (ngoài phạm vi). Overlay đi qua live lane, dedup theo `gift_send_id`. Retire hoặc revoke một hiệu ứng ở Cosmetics sẽ ẩn overlay. Biên lai và sổ cái vẫn giữ nguyên.
+- **Validation:** integration `TestLedgerInvariants` (giao dịch lệch bị từ chối khi COMMIT, entry không sửa/xoá được, số dư user âm bị chặn, trùng key/nghiệp vụ bị chặn, một reversal, không tự tặng, tổng = đơn giá × số lượng). M6 thêm test gửi đồng thời vượt số dư và retry trùng.
+- **Ghi chú triển khai (M6, 2026-11-30):** tài khoản PLATFORM không giữ `balance_cache` (số dư = tổng entries) để mỗi lần gửi chỉ khoá đúng một hàng tài khoản người gửi, không có hot row toàn hệ thống; nhận quà ngày dùng key `daily:<ngày UTC>` trên `UNIQUE (actor, key)`; gửi quà kiểm replay trước khi hỏi Broadcast (retry sau khi buổi phát kết thúc vẫn trả biên lai cũ). Hiệu ứng là item Cosmetics `GIFT_EFFECT` (migration Cosmetics 00003, Commerce 00002 bỏ `asset_key`/`animation_profile`); Commerce đồng bộ catalog mỗi 10 phút qua internal API của Cosmetics. Outbox relay riêng (`cmd/outbox-relay`, 250 ms) đẩy frame `gift` lên `redis-live`; lane khử trùng theo `gift_send_id`. Validation: `TestFlaresLedger` (20 nhận quà đồng thời → 1, 25 gửi đồng thời trên 100 credit → đúng 10, 10 retry đồng thời → trừ 1 lần, refund đồng thời → 1, đối soát 0 lệch, relay 1 frame/lần gửi), `TestGiftEffects`, `TestLiveLane` (gift frame một lần), E2E Flares 23/23.
+- **Mở rộng (owner yêu cầu 2026-11-30): quà do Designer tạo.** Role designer của Cosmetics tạo hiệu ứng quà (item `GIFT_EFFECT` origin `DESIGNER`) và đặt giá bằng Flares credit trong `cosmetics.gift_effect_listings` (Cosmetics 00004). Listing là lời chào bán; Commerce vẫn là authority của sổ cái. Commerce đồng bộ mỗi phút: hiệu ứng designer đã PUBLISHED thành quà `sku = slug` với giá của designer, đổi giá thì tăng `price_revision`, quà không còn được bán thì RETIRED (gửi → 404). Biên lai cũ giữ giá và revision đã ghim. Validation: `TestDesignerGiftEffects`, `TestFlaresLedger` (thêm/retire quà designer), E2E designer→Live 18/18.
+- **Bổ sung SVGA (owner yêu cầu 2026-11-30):** Designer tải movie SVGA 2.x (≤ 16 MB) làm hiệu ứng quà (`cosmetics.animation_assets`, migration 00005, key `svga/<uuid>`, chỉ dùng cho GIFT_EFFECT). Server kiểm cấu trúc (giới hạn inflate 64 MB, protobuf có kiểm biên, PNG) và bỏ audio nhúng vì player web `svga` 2.1.1 (MIT) chỉ vẽ frame. File chỉ lộ cho người không phải designer khi đã có item phát hành dùng nó. Kiểm bằng `white_pegasus_entry.svga` (750×1624, 10 fps, 8 s) trên live thật.
+
+## 3.25 GL-ADR-043 — Nạp Coin, quà nạp đầu và quà chỉ trên live dọc (Accepted)
+- **Status:** Accepted · **Date:** 2026-12-01 · sửa một phần GL-ADR-042.
+- **Context:** owner yêu cầu (2026-12-01) màn nạp xu kiểu ứng dụng live phổ biến: đơn vị gọi là **Coin**; nạp bằng PayOS hoặc thẻ tín dụng; thẻ chỉ cần số thẻ, mã bảo mật, tên, hạn `MM/YY` và được cộng Coin ngay; lần nạp đầu thưởng 20% và một lượt tặng miễn phí quà "Khỉ Nhà Giàu". Tặng quà chỉ có trên live dọc.
+- **Decision:**
+  - Đơn vị sổ cái giữ nguyên `FLARE_CREDIT`; chỉ đổi tên hiển thị thành Coin (en/vi).
+  - Gói cố định trong code Commerce (`domain/coins`), 380 đ/Coin; client không gửi giá.
+  - **Thẻ là giả lập**: kiểm Luhn, CVC 3–4 số, tên, hạn còn hiệu lực tới hết tháng; không gọi mạng thẻ; chỉ lưu brand + 4 số cuối (CHECK trong DB); số thẻ và CVC không bao giờ được lưu hoặc ghi log.
+  - **PayOS**: tạo đơn (PENDING) → tạo link ngoài transaction → lưu checkout URL; trang trả về gọi `confirm`, Commerce hỏi PayOS rồi settle idempotent. Local dùng mock loopback của Subscription.
+  - Settle trong một transaction: khoá đơn rồi khoá tài khoản; giao dịch `TOP_UP` từ tài khoản PLATFORM mới `TOPUP_SOURCE`; nạp đầu (quyết dưới khoá: chưa có đơn PAID) cộng thêm thưởng từ tài khoản cấp và tạo `gift_vouchers` (1 lượt, unique theo đơn nguồn). Cấu hình ưu đãi ở `commerce.topup_offer`.
+  - Gửi bằng voucher: số lượng 1, tài khoản cấp trả cho nơi nhận quà, ví người gửi không đổi; `gift_sends.voucher_id` ghi lại.
+  - Broadcast: `GiftsAllowed(orientation)`; live ngang luôn tắt quà (tạo, moderation, gift-policy).
+  - Banner huyền thoại do designer thiết kế nằm trong render spec Cosmetics (`banner{asset, box, text, font}`), chỉ cho quà LEGENDARY; frame `legendary` mang `effect` đã ghim để mọi người xem vẽ đúng bố cục.
+- **Consequences:** vẫn không có tiền thật, không rút, không quy đổi, không trả creator. Bật PayOS thật hoặc thẻ thật cần review pháp lý/PCI riêng và ADR mới; khi đó đường thẻ giả lập phải bị gỡ.
+- **Validation:** unit `TestCoinRules`, `TestGiftsVerticalOnly`, `TestGiftBanner`; integration `TestCoinTopups` (thưởng và voucher chỉ ở lần nạp đầu, voucher dùng một lần, replay cùng key, thẻ sai/hết hạn bị từ chối, PayOS chỉ settle sau khi PayOS báo PAID, một lần, chỉ người mua thấy; chưa có test nạp đầu đồng thời); E2E coin 33/33 (thẻ +1400+280 và voucher, gửi miễn phí, PayOS qua mock, banner thiết kế, live ngang không có quà).
+
+## 3.26 GL-ADR-044 — GLITCH Live giai đoạn 1: Live Discovery, thumbnail, trang xem thích nghi (Accepted)
+- **Status:** Accepted · **Date:** 2026-12-01.
+- **Context:** owner yêu cầu redesign toàn diện GLITCH Live (Discovery, Watching, Creator Studio, chat, quà, tương tác). Owner chốt: làm theo giai đoạn, giai đoạn 1 trước; thumbnail là snapshot tự động.
+- **Audit (2026-12-01):**
+  - IMPLEMENTED: vòng đời broadcast, dọc/ngang, camera hoặc chia sẻ màn hình, cohost ≤ 8, chat lane (chat, reaction gộp, đếm người xem, slow mode), moderation (timeout/ban chat, ban xem, tắt quà), share, quà/Coin/banner.
+  - PARTIAL trước giai đoạn này: `topic_key` có cột nhưng API không nhận/trả; Discovery của Community không ingest `broadcast.*`.
+  - PLANNED: pinned message, poll, Q&A, viewer list, top supporters/leaderboard, live goals, gift combo, raid, highlight/Magic Moments (cần recording), chọn chất lượng, lịch live (Upcoming).
+- **Decision:**
+  - Broadcast nhận `topic_key` (khoá taxonomy `category[.topic]`, kiểm định dạng) và trả `topic_key`, `thumbnail_at`, `cohosts` (chỉ là số đếm).
+  - **Thumbnail:** watcher của Broadcast giành quyền chụp (`broadcast.broadcast_thumbnails.claimed_at`, cũ hơn 30 s mới giành lại được, nên nhiều replica không chụp trùng). Ffmpeg lấy 1 khung từ HLS qua đúng grant mà probe dùng, ra JPEG 480 px ≤ 200 KiB, lưu một dòng mỗi live (xoá theo broadcast). `GET /v1/broadcasts/{id}/thumbnail` dùng chung quy tắc với việc xem (ai xem được mới thấy), có ETag. BFF `/api/live/thumbnail/{id}` stream byte. Không có ffmpeg thì tắt thumbnail và thẻ dùng ảnh chủ đề.
+  - **Discovery:** BFF `GET /api/bff/live/discover` gọi song song: danh sách live (Broadcast đã lọc quyền), sở thích và following (Identity). Phần cá nhân hoá lỗi thì vẫn trả trang không cá nhân hoá. Xếp hạng baseline ở web (`lib/live/discovery.ts`: người xem, sở thích, follow, độ mới); `rank` là điểm thay bằng ML sau này.
+  - **Media:** cả trang Discovery chỉ có tối đa 1 preview tắt tiếng, LL-HLS, `capLevelToPlayerSize`, không bao giờ lấy ghế WebRTC. Preview chỉ chạy khi hiện trên màn hình, tab đang mở, không reduced motion, không data saver.
+  - **Trang xem:** sidebar thu gọn được, khung theo đúng tỉ lệ video (dọc 9:16 cover, ngang/màn hình 16:9 contain, không crop), nền ambient, thông tin streamer (avatar + decoration, nameplate, follow, chủ đề, cộng đồng, người xem, thời lượng), theater, PiP, live trước/sau, trạng thái reconnecting/offline. Tab Live của Glints mở Discovery thay vì vào thẳng một live.
+- **Consequences:** ảnh thumbnail nằm trong Postgres vì nhỏ và số live đồng thời bị giới hạn (`LIVE_MAX_CONCURRENT`). Ở quy mô lớn chuyển sang S3 + CDN, giữ nguyên endpoint. Ffmpeg chạy trong process API: tuần tự, mỗi live tối đa 1 lần/30 s, timeout 12 s.
+- **Giai đoạn sau (PLANNED, mỗi giai đoạn có ADR/addendum riêng):**
+  - 2: Live Chat (badge/decoration/nameplate trong chat, thẻ quà có artwork, pinned message, reply/mention, viewer list, auto-scroll thông minh, danh sách ảo hoá).
+  - 3: Gift Experience (danh mục, combo, yêu thích, lịch phát hiệu ứng, âm lượng quà, tắt cinematic).
+  - 4: Engagement (top supporters từ read model Commerce, goals, polls, Q&A, raid, highlight cần recording).
+  - 5: Creator Studio (stream health, thống kê, ảnh bìa).
+- **Validation:** unit `TestDiscoveryThumbnailsAndTopics`, integration `TestThumbnailsStore`, web `discovery.test.ts`, E2E 27/27 trên live thật (dọc + cohost, ngang chia sẻ màn hình, Discovery, xem, Glints, mobile).
+
+## 3.27 GL-ADR-045 — GLITCH Live giai đoạn 2: Live Chat (Accepted)
+- **Status:** Accepted · **Date:** 2026-12-01.
+- **Context:** chat live trước đây chỉ là pub/sub. Người vào sau không thấy gì, không có trả lời, ghim, badge, nhắc tên, và quà chỉ là một dòng chữ vàng.
+- **Decision:**
+  - Chat chỉ sống trong lane, nên quá khứ gần của nó cũng ở lane. Mỗi broadcast có một list Redis có giới hạn (100 frame, 12 h) trên `redis-live`, dùng chung cho mọi node; `LPUSH + LTRIM + EXPIRE + PUBLISH` chạy trong một pipeline. `hello` gửi 50 tin gần nhất và tin đang ghim.
+  - Trả lời: client gửi `reply_to`; lane tra trong history và tự trích (≤ 80 ký tự). Client không gửi được nội dung trích dẫn, nên không ai giả được lời người khác.
+  - Ghim: ticket do Broadcast cấp thêm `role` (HOST/COHOST, giá trị khác bị bỏ). Chỉ stage mới ghim/bỏ ghim được; nội dung ghim lấy từ history của lane. Mỗi broadcast giữ 1 khoá ghim (12 h).
+  - Badge Host/Co-host là `role` của người gửi, lane đóng dấu từ ticket.
+  - Web: avatar có decoration, nameplate, badge; @mention (gợi ý từ người đang chat, tô sáng, dòng nhắc tới mình nổi bật); bảng emoji; thẻ quà có artwork theo tier (LEGENDARY viền vàng); "Đang trò chuyện" dựng từ chat; tự cuộn chỉ khi đang ở đáy, nếu không thì hiện nút "N tin nhắn mới"; giữ tối đa 200 dòng với `content-visibility: auto`.
+- **Không làm (giữ quyết định cũ / PLANNED):** danh sách mọi người xem (GL-ADR-041 không có roster; muốn có cần sửa ADR đó); sticker trong live (sticker hiện thuộc community); báo cáo tin nhắn (chưa có API báo cáo); vai trò moderator riêng (moderation vẫn là host qua Broadcast).
+- **Validation:** integration `TestLiveChatHistoryRepliesPins` (2 node, Redis thật: role giả bị bỏ, trích dẫn từ bản của lane, chỉ stage ghim được, người vào muộn ở node khác nhận history + ghim, bỏ ghim), web `chat.test.ts`, E2E 13/13 trên live thật.
+
+## 3.28 GL-ADR-046 — Live engagement: goal, top tặng quà, bảng xếp hạng (Accepted)
+- **Status:** Accepted · **Date:** 2026-12-01.
+- **Context:** owner yêu cầu top tặng quà của phiên live, goal của phiên, và bảng xếp hạng live theo ngày/tuần dựa trên coin quà tặng.
+- **Decision:**
+  - Đặt ở **Commerce**, vì Commerce sở hữu sổ cái và `gift_sends`. Không có service mới, không đọc schema khác. Quyền xem và quyền host hỏi Broadcast qua internal gift-policy đã có (`may_watch`, `host_user_id`, `live`).
+  - **Goal:** bảng `commerce.live_goals`, mỗi broadcast chỉ có một goal ACTIVE (partial unique). Chỉ host đặt hoặc kết thúc (người khác nhận 404), chỉ khi đang live. Tiến độ không lưu: tổng `total_units` của các gift COMMITTED từ `started_at`, đọc qua `idx_gift_sends_broadcast`. Đổi goal ghi outbox `live.goal_changed`; relay bắn `{"type":"goal"}` (không kèm số) lên lane, client tự refetch.
+  - **Top tặng quà:** GROUP BY sender trên gift của broadcast, top 10.
+  - **Bảng xếp hạng:** creator theo coin nhận, người ủng hộ theo coin tặng; ngày tính từ 00:00 giờ Việt Nam, tuần từ thứ Hai. Index một phần có INCLUDE `idx_gift_sends_committed_created`, quét chỉ trên index. Cache trong process 30 s mỗi cửa sổ.
+  - Quà bị hoàn không bao giờ được tính. Quà voucher (miễn phí) được tính theo giá của quà.
+  - BFF gateway cho Commerce thêm PUT/DELETE (cho goal). Commerce vẫn quyết định ai được làm.
+- **Consequences:** ở quy mô lớn, truy vấn gộp trên cửa sổ tuần sẽ chậm dần. Khi đó chuyển sang bảng rollup do một consumer outbox idempotent cập nhật (không làm trong transaction gửi quà để tránh hot row của host nổi tiếng), giữ nguyên API.
+- **Addendum (owner, 2026-12-01): goal theo quà.** Host đặt goal bằng các món quà cụ thể và số lượng mỗi món (tối đa 5 món, mỗi món 1 lần), bằng Coin, hoặc cả hai. Goal chỉ đạt khi mọi phần đều đạt. Migration 00006 cho `target_coins` được NULL và thêm `commerce.live_goal_items` (PK `(goal_id, gift_id)`, `target_qty`, `position`). Quà phải đang ACTIVE lúc đặt. Tiến độ mỗi món là tổng `quantity` của gift COMMITTED từ khi goal bắt đầu. Web: studio có hai chế độ "Theo quà"/"Theo Coin" với bộ chọn quà; thanh goal hiện hình mỗi món kèm n/mục tiêu và dấu ✓, đặt dưới vùng banner huyền thoại để hai thứ không đè nhau.
+- **Validation:** integration `TestLiveEngagement` (Postgres thật: chỉ host đặt goal, tiến độ chỉ tính từ lúc đặt, hoàn tiền bị loại, người không được xem nhận 404, một goal ACTIVE, cửa sổ ngày/tuần theo giờ VN, 3 frame goal), E2E 14/14 trên live thật.
+
 ## 4. Cách thêm/sửa ADR
 
 Mỗi thay đổi quan trọng, tạo PR chứa:
@@ -312,3 +870,344 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
 ```
 
 **Agent instruction:** Nếu nhiệm vụ đòi quyết định thuộc `Open`, đưa 2–3 phương án kèm trade-offs và hỏi user trước khi implement hành vi khó đảo ngược. Không coi quyết định của model là ADR được approve.
+
+
+## 3.29 GL-ADR-047 — Bảng xếp hạng đầy đủ: read model Redis, Bảng vàng, phần thưởng (Accepted)
+
+**Bối cảnh.** GL-ADR-046 chỉ có bảng ngày/tuần, truy vấn trực tiếp Postgres và cache 30 s trong process. Người xem không biết hạng của mình, không có lịch sử, không có phần thưởng.
+
+**Quyết định.**
+- **Kỳ:** ngày, tuần (từ thứ Hai), tháng theo giờ Việt Nam, và mọi thời điểm (từ `Epoch` 2025-01-01).
+- **Read model:** mỗi kỳ và mỗi phía là một Redis ZSET `cm:lb:{SIDE:fromUnix}` (giữ tối đa 10 000 hạng), kèm HASH số quà, cờ đã dựng và cờ còn mới (TTL 60 s cho kỳ đang mở, 7 ngày cho kỳ đã đóng).
+  - Relay của Commerce xoá cờ "còn mới" của các kỳ bị ảnh hưởng khi có `gift.sent` / `gift.refunded`. `gift.refunded` nay mang `sent_at` của lượt tặng gốc.
+  - Lần đọc tiếp theo dựng lại bảng từ Postgres dưới khoá `SET NX PX 3000`, nên tối đa một lần dựng mỗi 3 s cho mỗi bảng trên mọi replica. Người khác vẫn được phục vụ dữ liệu cũ trong lúc đó.
+  - Redis lỗi thì hạ cấp: đọc thẳng Postgres (cache 30 s), không có "hạng của tôi".
+- **API:** `GET /v1/leaderboards` trả thêm `me {rank, coins, gifts, to_next, beyond}` và `prev_rank` từng dòng (hạng ở kỳ trước). Thêm `GET /v1/leaderboards/hall` (top 3 các kỳ đã đóng, kèm mức thưởng) và `GET /v1/leaderboards/titles?user_ids=` (danh hiệu gần nhất, tối đa 50 người).
+- **Đóng kỳ:** `cmd/outbox-relay` chạy `CloseDue` mỗi phút, nhìn lại 3 kỳ mỗi loại. Mỗi kỳ và mỗi phía được đóng trong **một transaction**:
+  - chèn `leaderboard_closures` (PK là chốt idempotent);
+  - lấy top 3 từ `gift_sends`;
+  - trả thưởng bằng bút toán kép từ `GrantSource` (`LEADERBOARD_REWARD`, unique theo `business_id` = id người thắng), khoá ví theo thứ tự id;
+  - ghi `leaderboard_winners`.
+- **Phần thưởng** (`flares.Rewards`, cho cả nhà sáng tạo và người ủng hộ): tuần 300/200/100 Coin, tháng 1000/600/300 Coin, ngày không thưởng. Đây là credits giả lập, không phải tiền thật.
+
+**Hệ quả.**
+- Bảng luôn đúng theo Postgres. Redis mất dữ liệu chỉ tốn một truy vấn dựng lại.
+- Lần chạy đầu tiên đóng bù 3 kỳ gần nhất mỗi loại và trả thưởng cho các kỳ đó.
+- Trang bảng xếp hạng tự làm mới mỗi 5 s, nên quà mới hiện sau khoảng 3–8 s. Đẩy qua socket cần một topic công khai trong hub realtime, ghi trong mục việc tiếp theo.
+- Tổng hợp all-time quét toàn bộ `gift_sends` đã COMMITTED qua index covering. Khi khối lượng lớn sẽ cần bảng rollup.
+
+
+## 3.30 GL-ADR-048 — Moderation live đầy đủ (Accepted)
+
+**Quyết định.**
+- **Moderator:** host chỉ định bằng `POST /v1/broadcasts/{id}/moderators {user_id, active}` (tối đa 20; host không tự chỉ định mình).
+  - Vai trò lưu ở `broadcast_roles` (`MODERATOR`, ACTIVE hoặc REMOVED). Ticket mang `role: MODERATOR`.
+  - Broadcast phát frame `moderation/MODERATOR` lên lane; lane đổi vai trò của các socket đang mở ngay lập tức (không ghi đè HOST hay COHOST).
+  - Moderator được ban, timeout, mời ra và gỡ các hạn chế đó (`Moderate` đã cho phép từ trước), ghim và xoá tin.
+- **Bảng kiểm duyệt:** `GET /v1/broadcasts/{id}/moderation`, chỉ host và moderator gọi được, người khác nhận 404. Trả về `{slow_mode_seconds, gifts_enabled, gifts_allowed, moderators[], restricted[{user_id, kind CHAT|WATCH, action, until?, by, at}]}`. Hạn chế được tính từ hành động mới nhất của mỗi người theo từng loại (DISTINCT ON); timeout đã hết hạn thì bị loại.
+- **Xoá tin:** frame client `{"type":"delete","id"}` (host, cohost, moderator). Lane:
+  - thêm id vào `rt:live-del:{id}` (SET, TTL bằng lịch sử);
+  - phát `{"type":"deleted","id","by"}` cho mọi người;
+  - bỏ ghim nếu tin đó đang được ghim;
+  - không phát lại tin đó trong lịch sử, không cho trích dẫn hay ghim nó nữa.
+- **Web:**
+  - Menu trên từng dòng chat: xoá, khoá chat 1 phút/10 phút/1 giờ, tắt chat, mời ra, đặt hoặc gỡ moderator (chỉ host). Menu có cả trên trang xem live cho moderator.
+  - Người bị timeout hoặc ban thấy ngay trạng thái và giờ hết hạn, rồi tự chat lại được khi hết.
+  - Bảng Moderation trong studio: chế độ chậm, danh sách moderator, danh sách hạn chế kèm nút "Gỡ".
+
+**Hệ quả.** Việc xoá tin không có dòng audit trong Broadcast. Nếu cần audit, lane sẽ gửi sự kiện tới Broadcast; đây là đề xuất, chưa làm.
+
+
+## 3.31 GL-ADR-049 — Nền observability và resilience (Accepted)
+
+**Bối cảnh.** Trước ADR này không service nào có trace, metric hay log có cấu trúc. Lỗi phụ thuộc làm mỗi request treo tới hết timeout. Sự kiện outbox lỗi được retry mãi.
+
+**Quyết định.**
+- **Package `internal/platform/obs`** (nguồn ở Commerce, các service khác copy và CI kiểm lệch):
+  - `Setup`: slog JSON có `trace_id`; OTLP/HTTP trace khi có `OTEL_EXPORTER_OTLP_ENDPOINT`, lấy mẫu ParentBased.
+  - `HTTP`: server span và metric RED theo route pattern.
+  - `ServeMetrics`: `/metrics` trên loopback, không route qua Traefik.
+  - `Client`: truyền `traceparent`.
+  - `Breaker` (gobreaker): mở sau 5 lỗi liên tiếp, hoặc ≥ 50 % của ≥ 20 lời gọi trong 30 s; mở 10 s; `Benign` cho các câu trả lời hợp lệ.
+- **Outbox Commerce:** sau 10 lần gửi lỗi, sự kiện thành `dead_letter` (`next_attempt_at = infinity`). Có metric `outbox_dead_letters` và `outbox_oldest_pending_seconds`, API nội bộ để liệt kê và phát lại.
+- **SLO và luật:** `docs/architecture/slo.md` và `deploy/docker/observability/rules/slo.yml`. Profile compose `obs` (Jaeger, Prometheus 2 ngày, Grafana; đều giới hạn RAM); `pnpm dev:up -- -WithObs`.
+
+**Hệ quả.**
+- Commerce và Broadcast đã có log, trace và metric. Lỗi Broadcast làm gửi quà fail nhanh thay vì treo.
+- Mỗi service mới phải gắn `obs` theo §5 của `slo.md`.
+- Phần còn lại ghi ở §6: các service khác, BFF, trace qua outbox, span DB.
+
+
+## 3.32 GL-ADR-050 — Module Go dùng chung cho hạ tầng kỹ thuật (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:** GL-ADR-049 đặt `obs` trong `services/commerce/internal/platform/obs` và cho các service khác copy, kèm script kiểm lệch. Khi 13 deployable cần cùng logging, trace, metric, CloudEvents và saga, cách copy tạo ra 13 bản phải sửa cùng lúc. GL-ADR-003 cấm gộp *domain* vào module chung, nhưng không cấm hạ tầng kỹ thuật.
+- **Quyết định:**
+  - Tạo module `github.com/devcldkai229/glitch/libs/go/platform` (go 1.25) gồm ba package:
+    - `obs`: log slog JSON có `trace_id`; trace OTLP khi có `OTEL_EXPORTER_OTLP_ENDPOINT`; metric RED theo route pattern; `/metrics` trên loopback; `Client` truyền `traceparent`; `NewBreaker` cùng `Benign`.
+    - `events`: CloudEvents và trace qua outbox (GL-ADR-051).
+    - `saga`: orchestrator (GL-ADR-054).
+  - Mỗi service khai `require … v0.0.0` và `replace => ../../libs/go/platform`.
+  - Dockerfile build từ gốc repo, dùng `.dockerignore` ở gốc.
+  - Nx project `go-platform` có các target lint/vet/test-unit và nằm trong `implicitDependencies` của mọi Go service: đổi module thì CI chạy lại mọi service.
+- **Quy tắc:** module không import service nào và không chứa kiểu nghiệp vụ. `tools/arch-check.mjs` kiểm cả hai điều này.
+- **Phương án đã cân nhắc:**
+  - Tiếp tục copy: các bản lệch dần.
+  - Publish module có version: thừa trong một monorepo.
+  - `go.work`: build của từng service sẽ phụ thuộc trạng thái workspace.
+- **Hệ quả:**
+  - Mọi service cùng lên mức tối thiểu của module (otel v1.38, prometheus v1.23, pgx v5.7).
+  - Đổi API của module là breaking change cho cả repo, nên giữ API nhỏ.
+- **Kiểm chứng:**
+  - `nx run go-platform:test-unit`.
+  - Build Docker của Commerce và Payment từ gốc repo.
+  - 13/13 service dùng `obs`.
+- **Thay thế:** phần "copy package" của GL-ADR-049.
+
+## 3.33 GL-ADR-051 — CloudEvents và trace xuyên outbox (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:** sự kiện chỉ mang attribute `event_type` tự đặt. Trace dừng ở transaction ghi outbox, nên không thấy được đường đi request → relay → consumer.
+- **Quyết định:**
+  - Khi ghi outbox, service lưu `traceparent` của span hiện tại vào cột `trace_parent` (các migration `*_outbox_trace`).
+  - Relay publish theo **CloudEvents 1.0 binary mode**, tổng cộng ≤ 10 attribute (giới hạn của SNS/SQS):
+    - `ce_specversion`;
+    - `ce_id` (bằng id outbox);
+    - `ce_source` (`glitch/<service>`);
+    - `ce_type`, `ce_time`;
+    - `traceparent`;
+    - `event_type` cũ.
+  - Consumer gọi `events.Extract` để mở span con.
+  - Callback HTTP (Payment gọi service chủ) dùng **structured mode** (`application/cloudevents+json`).
+  - Hành động hoàn tất sau một bước bất đồng bộ (Broadcast chuyển LIVE sau watcher) lưu `start_trace_parent`, để `broadcast.started` nối vào trace của người bấm Go live.
+- **Phương án đã cân nhắc:**
+  - EventBridge schema registry: cần AWS thật.
+  - Envelope tự chế: không theo chuẩn.
+- **Hệ quả:**
+  - Filter policy cũ vẫn chạy vì `event_type` được giữ.
+  - Consumer chưa đọc `ce_*` vẫn hoạt động.
+- **Kiểm chứng:**
+  - `events_test.go`.
+  - Trace thật trên Jaeger: web-bff → commerce → broadcast, và broadcast `/start` → relay → notification consumer.
+
+## 3.34 GL-ADR-052 — Contract và fitness function trong CI (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Quyết định:**
+  - `contracts/openapi/<service>.yaml` ghi các route public (`/v1/*`). `tools/contracts-check.mjs` so với các pattern `"METHOD /v1/..."` trong code và báo:
+    - route chưa có trong tài liệu;
+    - route trong tài liệu đã không còn trong code.
+  - `contracts/asyncapi/<service>.yaml` ghi `x-event-type`. Mỗi loại sự kiện phải có trong code của chính service đó.
+  - `tools/arch-check.mjs` kiểm:
+    - bounded context: không import `internal/` của service khác;
+    - `domain` không import GORM, HTTP, AWS hay pgx;
+    - layering theo baseline 140 import cũ (`tools/arch-baseline.json`); baseline chỉ được giảm, không được tăng;
+    - không SQL nào chạm schema của service khác;
+    - wiring chỉ nằm trong `cmd/`;
+    - `libs/go/platform` không phụ thuộc service nào.
+  - Cả hai script chạy trong CI, không cần dependency và chạy được trên Linux.
+- **Phương án đã cân nhắc:** sinh code từ OpenAPI (oapi-codegen) chặt hơn, nhưng phải viết lại các handler đang có. Có thể áp dụng dần cho từng service khi service đó thay đổi.
+- **Hệ quả:**
+  - Hiện mới có:
+    - OpenAPI cho Commerce và Broadcast;
+    - AsyncAPI cho Broadcast, Commerce và Payment.
+  - Các service khác bổ sung khi sửa route.
+  - Script đọc YAML theo dòng (thụt lề 2 dấu cách), không phải parser đầy đủ.
+- **Kiểm chứng:**
+  - `node tools/contracts-check.mjs` cho ra: broadcast 17 route, commerce 15 route, broadcast 2 sự kiện, commerce 3 sự kiện, payment 5 sự kiện.
+  - `node tools/arch-check.mjs` sạch.
+
+## 3.35 GL-ADR-053 — Payment Service (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:** Commerce (Coin) và Subscription (gói) đều tự gọi PayOS và tự kiểm thẻ. Có hai nơi thu tiền thì cả hai nơi phải tự lo idempotency, hết hạn và hoàn tiền với nhà cung cấp.
+- **Quyết định:** tạo `services/payment` (:8096, schema `payment`). Service chỉ có route internal và không đi qua Traefik.
+  - **Payment intent:**
+    - idempotent theo `(owner, owner_ref)`;
+    - trạng thái: PENDING → SUCCEEDED, FAILED, CANCELLED hoặc EXPIRED; từ SUCCEEDED có thể sang REFUNDED.
+  - **Phương thức:**
+    - Thẻ giả lập: kiểm Luhn, CVC, tên, MM/YY; chỉ lưu hãng thẻ và 4 số cuối.
+    - PayOS (mock ở local). `GET …?refresh=1` hỏi lại PayOS.
+  - **API:**
+    - `POST /internal/v1/intents`;
+    - `GET /internal/v1/intents/{id}`;
+    - `POST …/cancel`;
+    - `POST …/refund`.
+
+    Mọi route xác thực bằng `X-Glitch-Internal-Key`.
+  - **Báo cho service chủ:**
+    - Mỗi lần đổi trạng thái được ghi outbox trong cùng transaction.
+    - Relay POST một CloudEvent structured tới callback của owner, kèm key và `traceparent`, có backoff.
+    - Sau 12 lần lỗi, sự kiện thành dead letter.
+    - Một job quét chuyển intent PENDING quá hạn sang EXPIRED.
+  - **Sự kiện:** `payment.succeeded`, `payment.failed`, `payment.cancelled`, `payment.expired`, `payment.refunded` (`contracts/asyncapi/payment.yaml`).
+- **Phạm vi phase 1:** chỉ nạp Coin của Commerce. Subscription vẫn dùng PayOS và kho thẻ riêng của nó (GL-ADR-028) cho tới phase 2.
+- **Phương án đã cân nhắc:**
+  - Mỗi service tự thu tiền: logic bị trùng lặp.
+  - Thu tiền trong Commerce: Subscription sẽ phải phụ thuộc domain Coin.
+- **Hệ quả:**
+  - Thêm một deployable và một bước gọi mạng. Client trong Commerce có breaker và timeout 8 s.
+  - Không có tiền thật. Dùng PayOS thật cần duyệt riêng.
+- **Kiểm chứng:**
+  - Unit và integration test của Payment.
+  - Integration test của Commerce dùng Payment giả.
+  - E2E `tools/e2e/scenarios/e2e_payment_saga.py` đạt 15/15.
+
+## 3.36 GL-ADR-054 — Saga orchestration bền vững (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:** nạp Coin là một giao dịch phân tán: thu tiền ở Payment và cộng Coin ở Commerce. Nếu request chết giữa hai bước, người dùng đã trả tiền nhưng không nhận được Coin. Không dùng được 2PC giữa các schema độc lập.
+- **Quyết định:** dùng orchestration (không dùng choreography), trong package `libs/go/platform/saga`.
+  - **Trạng thái** nằm ở `<schema>.saga_instances` và `saga_steps` của service chủ (DDL `saga.Schema`, đặt trong migration của service).
+  - **Bước:**
+    - `Do` trả về một trong bốn kết quả:
+      - `Done`;
+      - `Wait(deadline)`;
+      - `Retry(err)`: backoff có jitter, `MaxAttempts` mặc định 8;
+      - `Fail`.
+    - Khi `Fail` hoặc quá hạn, các `Compensate` chạy theo thứ tự ngược và saga thành COMPENSATED.
+    - Nếu bù trừ lỗi quá 20 lần, saga thành FAILED và cần người xử lý.
+  - **Lease:**
+    - Mỗi instance được claim bằng `FOR UPDATE SKIP LOCKED`, lease 30 s. Một tiến trình chết thì tiến trình khác tiếp tục khi lease hết hạn.
+    - Instance đang `Wait` sẽ nhả lease, để `Signal` claim được ngay.
+  - **Kích hoạt:**
+    - Request gọi `Start`, chạy đồng bộ tới bước chờ đầu tiên.
+    - `Signal` từ callback.
+    - `Tick` mỗi 2 s trong `cmd/outbox-relay`: retry, xử lý deadline, phục hồi sau crash.
+  - **Metric:** `saga_transitions_total{service,saga,step,phase,outcome}`.
+- **Saga `topup.v1` (Commerce):**
+  1. `attach_intent`: tạo intent ở Payment và gắn vào đơn. Bù trừ: huỷ intent còn PENDING và đóng đơn.
+  2. `await_payment`: chờ tối đa 20 phút, mỗi lần chạy thì đọc lại Payment. Bù trừ: hoàn tiền nếu intent đã SUCCEEDED.
+  3. `credit_coins`: ghi bút toán ledger, idempotent theo đơn, `MaxAttempts` 20.
+
+  Callback `POST /internal/v1/payment-events` khởi động saga nếu saga chưa có (request gốc chết sau khi tạo intent), nếu không thì signal saga đó.
+- **Phương án đã cân nhắc:**
+  - Choreography thuần sự kiện: khó thấy trạng thái tổng và khó bù trừ.
+  - Temporal hoặc Step Functions: thêm hạ tầng nặng, hoặc cần AWS thật.
+- **Hệ quả:**
+  - Mọi bước phải idempotent, vì bước có thể chạy lại sau crash.
+  - Orchestrator và các bước phải dùng chung một đồng hồ (`o.Now = svc.Now`); test đã bắt được lỗi lệch đồng hồ.
+  - Saga thứ hai đã lên kế hoạch: mua gói cosmetic bằng Coin.
+- **Kiểm chứng:**
+  - `saga_test.go` chạy trên Postgres thật: các bước, retry, wait/signal, deadline, bù trừ, lease.
+  - Integration test nạp Coin:
+    - thẻ;
+    - PayOS;
+    - sự kiện đến hai lần nhưng chỉ cộng một lần;
+    - quá hạn thì bù trừ và huỷ intent.
+  - E2E 15/15.
+
+## 3.37 GL-ADR-055 — Đẩy cập nhật bảng xếp hạng qua socket (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:** GL-ADR-047 làm trang bảng xếp hạng tự poll mỗi 5 s (widget ở Discovery thì 60 s). Cách này tốn request khi không có gì thay đổi, và người xem vẫn thấy quà trễ.
+- **Quyết định:** dùng mẫu "tín hiệu, không kèm dữ liệu".
+  - Relay của Commerce, sau khi đánh dấu các bảng bị ảnh hưởng là cũ (`gift.sent`, `gift.refunded`) hoặc sau khi đóng kỳ, publish `{"type":"board"}` lên `rt:live:board` trên redis-live.
+  - Live lane (`cmd/live`) mở `GET /live/board`:
+    - mỗi node subscribe một lần, gộp tín hiệu thành tối đa một tín hiệu mỗi giây;
+    - socket chỉ một chiều: client gửi frame nào thì socket bị đóng;
+    - tối đa 10 000 socket mỗi node, quá thì trả 503;
+    - chỉ nhận origin trong `WS_ALLOWED_ORIGINS`.
+  - Socket không cần ticket vì frame không chứa hạng, id hay số Coin. Dữ liệu vẫn đọc qua API có xác thực của Commerce (BFF).
+  - Web (`src/lib/live/board-socket.ts`): mỗi trang dùng chung một socket khi có bảng xếp hạng đang hiển thị, reconnect theo backoff có jitter (tối đa 30 s). Mỗi tín hiệu làm mới query `leaderboard` và `leaderboard-hall`. Khi socket mở, timer giãn ra 60 s và chỉ còn vai trò dự phòng.
+- **Phương án đã cân nhắc:**
+  - Topic công khai trong hub realtime chính: hub đánh khoá theo UUID và kiểm quyền Community cho mỗi lần sub, còn Commerce lại không dùng Redis của hub.
+  - Đẩy luôn dữ liệu bảng qua socket: mỗi người xem có "hạng của tôi" riêng, nên dữ liệu không dùng chung được và dễ lộ thông tin.
+- **Hệ quả:**
+  - Một đợt tặng quà dồn dập chỉ làm mỗi trang refetch tối đa một lần mỗi giây. Lần dựng lại read model vẫn bị khoá 3 s như GL-ADR-047.
+  - Lane hỏng thì trang tự quay về poll.
+- **Kiểm chứng:**
+  - Integration `TestLiveBoard`: hai node; 20 tín hiệu gộp lại thành 1; frame không có dữ liệu.
+  - E2E `tools/e2e/scenarios/e2e_board_push.py` đạt 7/7: tín hiệu tới khoảng 2 s sau khi tặng quà, trang refetch nhờ tín hiệu chứ không phải nhờ timer.
+
+## 3.38 GL-ADR-056 — Báo cáo tin nhắn và hàng đợi kiểm duyệt (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:** menu tin nhắn có mục "Báo cáo" bị khoá với dòng "sắp ra mắt". Người kiểm duyệt không có chỗ nào để nhận báo cáo từ thành viên.
+- **Quyết định:**
+  - **Chủ sở hữu:** Messaging, vì tin nhắn là aggregate của Messaging.
+    - Bảng `messaging.message_reports` (migration 00019), FK tới `messages` trong cùng schema.
+    - `community_id` được copy từ tin nhắn, nên hàng đợi không phải hỏi schema khác.
+    - Ràng buộc: UNIQUE `(message_id, reporter_id)`; lý do kiểu `text + CHECK` (SPAM, HARASSMENT, HATE, SEXUAL, VIOLENCE, SELF_HARM, MISINFORMATION, OTHER); ghi chú ≤ 500 ký tự; trạng thái OPEN, DISMISSED hoặc ACTIONED; `resolved_at` có khi và chỉ khi trạng thái khác OPEN.
+  - **Người báo cáo:**
+    - Phải đọc được kênh (VIEW_CHANNEL, READ_HISTORY).
+    - Không báo cáo được tin của chính mình (422 `OWN_MESSAGE`).
+    - Không báo cáo được DM hay tin đã xoá (422 `NOT_REPORTABLE`).
+    - Lý do OTHER bắt buộc có ghi chú.
+    - Tối đa 20 báo cáo mỗi giờ.
+    - Báo cáo lại cùng tin trả 200 kèm `already_reported`; báo cáo đầu tiên được giữ nguyên.
+  - **Người kiểm duyệt:** là người được Community cấp MANAGE_MESSAGES trên kênh của tin nhắn. Community vẫn là nơi quyết định quyền (GL-ADR-002/010).
+    - `GET /v1/communities/{id}/reports?state=OPEN|ACTIONED|DISMISSED`:
+      - lấy các kênh có báo cáo, gọi CheckBatch và chỉ giữ kênh người gọi kiểm duyệt;
+      - gộp theo tin nhắn: báo cáo mới nhất, số báo cáo và các lý do;
+      - kèm tin nhắn đã enrich; keyset theo `(created_at, id)`.
+      - Ai không kiểm duyệt kênh nào thì nhận danh sách rỗng.
+    - `POST /v1/reports/{id}/resolve {action: DISMISS | DELETE_MESSAGE}`:
+      - người không có quyền nhận 404;
+      - DELETE_MESSAGE chạy đúng luồng xoá của moderator (tombstone, outbox `message.deleted`);
+      - một quyết định đóng mọi báo cáo OPEN của tin nhắn đó.
+    - Danh tính người báo cáo không bao giờ được trả về.
+  - **Web:**
+    - Menu tin nhắn mở hộp thoại báo cáo: 8 lý do, ghi chú, đoạn trích tin nhắn.
+    - Settings → Moderation được thiết kế lại: phần đầu trang, thẻ "Tin nhắn bị báo cáo" có ba tab, xoá xác nhận bằng hai lần bấm, trạng thái hiện inline. Thẻ "Xử lý thành viên" bỏ dòng chữ kỹ thuật cũ.
+    - Mục Moderation hiện cho cả người chỉ có MANAGE_MESSAGES.
+- **Lỗi tìm ra khi kiểm thử thật** (sửa cùng đợt):
+  - Client authz của Messaging dùng chung cache cho `CheckBatch` và `Check`. Kết quả batch chỉ có `allowed`, không có community, trạng thái kênh, slow mode hay mute. Vì vậy một `Check` chạy sau batch có thể:
+    - trả 404 cho kênh mà người gọi đang kiểm duyệt (pin và resolve của chủ community đều lỗi);
+    - về lý thuyết bỏ qua trạng thái bị mute.
+
+    Cách sửa: tách khoá cache (`b|…`), kèm unit test hồi quy.
+  - Cổng metrics của Identity (9081) và Community (9082) trùng với cổng gRPC của chính chúng (lỗi từ commit observability 5c76cd7). gRPC không bind được, nên Community và Subscription trả 503 khi resolve người dùng. Metrics chuyển sang 9181 và 9182, và `tools/arch-check.mjs` thêm luật 7: mỗi cổng loopback mặc định chỉ được một binary bind.
+- **Phương án đã cân nhắc:**
+  - Đặt báo cáo trong Community: Community sẽ phải đọc nội dung tin nhắn.
+  - Tạo service Moderation riêng: chưa đủ lý do để thêm một deployable (AGENTS.md).
+- **Hệ quả:**
+  - Chưa có thông báo realtime cho người kiểm duyệt; hàng đợi tự làm mới mỗi 30 s.
+  - Báo cáo DM chưa có người xử lý (cần một nhóm kiểm duyệt của nền tảng).
+- **Kiểm chứng:**
+  - Integration `TestMessageReports` (Postgres thật): các ca phủ định gồm tin của mình, người ngoài, kênh không đọc được, kênh khác, tài khoản không active, DM, lý do sai; phạm vi kiểm duyệt theo kênh; một quyết định đóng mọi báo cáo; xoá với tư cách moderator.
+  - Unit `TestAuthzClientOverGRPC` (cache).
+  - E2E `tools/e2e/scenarios/e2e_message_report.py` đạt 16/16, hai tài khoản.
+
+## 3.39 GL-ADR-057 — Mua gói cosmetic bằng Coin (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:** gói có giá do designer tạo (GL-ADR-035) chỉ hiện chữ "Sắp mở bán". Ví Coin (GL-ADR-042/043) và saga (GL-ADR-054) đều đã có sẵn.
+- **Quyết định:**
+  - **Giá:** Cosmetics giữ giá niêm yết (VND hoặc USD). Giá Coin tính theo `Price.Coins()`: VND chia cho 380 (giá một Coin, GL-ADR-043); USD quy đổi theo tỉ giá cố định 25.000 đ; luôn làm tròn lên. Catalog trả thêm `price_coins`. Đây là credits giả lập, không phải tiền thật.
+  - **API nội bộ của Cosmetics** (internal key):
+    - `GET /internal/v1/packs/{slug}/offer?user_id=`: giá, trạng thái, số món, số món người dùng đã có.
+    - `POST /internal/v1/packs/{slug}/grants {user_id, order_id}`:
+      - cấp mọi món với `source_type ORDER` và `grant_key order:{order}:{item}`, nên idempotent; inventory được cập nhật trong cùng transaction;
+      - gói đã retire hay chưa có giá thì trả 409, trừ khi đơn đó đã được cấp trước đó.
+  - **Commerce:**
+    - `commerce.pack_orders` (migration 00010): UNIQUE `(user_id, idempotency_key)`; giá chốt lúc đặt; trạng thái PENDING, PAID, COMPLETED, REFUNDED hoặc FAILED; ràng buộc giữa trạng thái và các giao dịch sổ cái liên quan.
+    - Thêm tài khoản platform `SALES_SINK` và hai loại giao dịch `PACK_PURCHASE`, `PACK_REFUND`.
+    - `POST /v1/pack-orders {pack}` (bắt buộc `Idempotency-Key`) và `GET /v1/pack-orders/{id}`.
+    - Từ chối trước khi trừ tiền: `already_owned`, `not_for_sale`, 404 cho gói không tồn tại.
+  - **Saga `packbuy.v1`:**
+    1. `debit_coins`: khoá đơn rồi khoá ví người mua; số dư được kiểm khi đang giữ khoá. Thiếu Coin thì đơn FAILED với mã `INSUFFICIENT_COINS` và không có gì phải hoàn. Bù trừ: hoàn Coin bằng một giao dịch đảo chiều mới.
+    2. `grant_items`: Cosmetics cấp vật phẩm. Lỗi tạm thời thì retry (tối đa 12 lần, relay chạy tiếp). Cosmetics từ chối thì Fail, dẫn tới hoàn Coin; đơn thành REFUNDED với mã `GRANT_FAILED`.
+    3. `complete`.
+  - **Web:**
+    - Thẻ gói hiện giá Coin. Hộp thoại gói và Studio có nút "Mua".
+    - Hộp thoại xác nhận hiện giá, số dư trước và sau khi mua. Thiếu Coin thì mở hộp thoại nạp Coin.
+    - Mỗi lần mua dùng một key, được giữ lại khi retry. Mua xong thì mặc gói ngay.
+- **Phương án đã cân nhắc:**
+  - Cosmetics tự trừ Coin: Cosmetics sẽ phải ghi vào sổ cái của Commerce.
+  - Choreography qua sự kiện: khó hoàn tiền khi không cấp được vật phẩm.
+- **Hệ quả:**
+  - Tỉ giá USD là chính sách giả lập. Đổi tỉ giá thì giá Coin của gói USD đổi theo, nhưng đơn đã đặt vẫn giữ giá cũ.
+  - Chưa có thu nhập cho designer: Coin nằm ở `SALES_SINK`.
+- **Kiểm chứng:**
+  - Commerce `TestPackPurchases` (Postgres thật):
+    - mua và retry cùng key;
+    - key dùng cho gói khác;
+    - thiếu Coin;
+    - 4 lượt mua đồng thời, đúng 1 lượt thành công;
+    - Cosmetics từ chối thì hoàn Coin (saga COMPENSATED, có giao dịch đảo chiều);
+    - Cosmetics chậm thì Tick xử lý tiếp;
+    - các trường hợp từ chối;
+    - đối soát sổ cái ra 0.
+  - Cosmetics: `TestDesignerStudioFlow` (offer, grant idempotent, retire) và unit `TestPackCoinPrice`.
+  - E2E `tools/e2e/scenarios/e2e_pack_buy.py` đạt 17/17: designer phát hành gói 49.000 đ (129 Coin), người mua mua qua giao diện, bị trừ Coin một lần, nhận đủ 3 món và mặc gói; mua lại thì nhận 409; gói đã retire thì nhận 409; loadout của người mua được khôi phục sau test.

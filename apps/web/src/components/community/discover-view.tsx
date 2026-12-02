@@ -1,284 +1,202 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Compass, Plus, Search } from "lucide-react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowLeft, Compass, Plus, Search, X } from "lucide-react";
 
-import { StatusBadge } from "@/components/community/status-badge";
+import { CommunityTile } from "@/components/discovery/community-cards";
+import { useLanguageName } from "@/components/discovery/discover-hub";
+import { EmptyState, ErrorState } from "@/components/common/states";
+import { InviteCodeForm } from "@/components/community/invite-code-form";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Spotlight } from "@/components/ui/spotlight";
-import type { CommunityWorld } from "@/data/community/types";
-import type { TopicCategory } from "@/data/onboarding/topics";
-import { ONBOARDING_TOPICS } from "@/data/onboarding/topics";
-import { useCommunityAccessToken } from "@/hooks/use-community-access-token";
-import { getCommunityClient } from "@/lib/community/community-client";
-import { isCommunityLive } from "@/lib/community/community-data-source";
-import { featuredCommunities, filterCommunities } from "@/lib/community/discover";
-import { discoverItemToWorld } from "@/lib/community/discover-live";
-import { joinCtaFor } from "@/lib/community/membership";
-import { communityQueryKeys } from "@/lib/community/query-keys";
-import { communityAccentClass } from "@/lib/home/community-accent";
+import { useShell } from "@/hooks/bff/use-shell";
+import { useT } from "@/i18n/provider";
+import { bffFetch } from "@/lib/bff/client";
+import { toCard, type CardWire } from "@/lib/discovery/shape";
+import { CATEGORIES, topicsByCategory } from "@/lib/discovery/visual";
 import { cn } from "@/lib/utils";
-import { useCommunityPreviewStore } from "@/stores/community-preview-store";
 
-const CATEGORIES: { id: TopicCategory | "all"; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "technology", label: "Technology" },
-  { id: "gaming", label: "Gaming" },
-  { id: "design", label: "Design" },
-  { id: "learning", label: "Science" },
-  { id: "entertainment", label: "Music" },
-  { id: "building", label: "Creative" },
-];
+const PAGE = 24;
+const SORTS = ["members", "trending", "rising", "gems", "new"] as const;
 
+const selectClass =
+  "h-10 rounded-lg border border-glitch-border bg-glitch-surface px-3 text-sm text-glitch-text focus-visible:ring-2 focus-visible:ring-glitch-accent focus-visible:outline-none";
+
+/**
+ * Community directory (GL-ADR-033): server-side search, topic, language and
+ * sort over every public community, paged. Filters live in the URL so a
+ * filtered view can be shared or reloaded.
+ */
 export function DiscoverView() {
-  const live = isCommunityLive();
-  const { accessToken, status: authStatus } = useCommunityAccessToken();
-  const fixtureWorlds = useCommunityPreviewStore((s) => s.worlds);
-  const membershipOf = useCommunityPreviewStore((s) => s.membershipOf);
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState<TopicCategory | "all">("all");
-  const [topicKey, setTopicKey] = useState<string | null>(null);
+  const t = useT();
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const langName = useLanguageName();
+  const sortParam = params.get("sort") ?? "";
+  const sort = (SORTS as readonly string[]).includes(sortParam) ? sortParam : "members";
+  const topic = params.get("topic") ?? "";
+  const lang = params.get("lang") ?? "";
+  const qParam = params.get("q") ?? "";
+  const [query, setQuery] = useState(qParam);
+  // Follow the URL when it changes elsewhere (back button, "clear").
+  const [seenQ, setSeenQ] = useState(qParam);
+  if (seenQ !== qParam) {
+    setSeenQ(qParam);
+    setQuery(qParam);
+  }
 
-  const discoverQ = useQuery({
-    queryKey: communityQueryKeys.discover(),
-    queryFn: async () =>
-      getCommunityClient().discover(accessToken ?? "", { limit: 50 }),
-    enabled: live && authStatus !== "loading",
-    staleTime: 60_000,
+  const mine = useShell().data?.communities;
+  const joined = useMemo(() => new Set((mine ?? []).map((c) => c.id)), [mine]);
+  const groups = useMemo(() => topicsByCategory(), []);
+
+  const setParam = (k: string, v: string) => {
+    const next = new URLSearchParams(params.toString());
+    if (v) next.set(k, v);
+    else next.delete(k);
+    router.replace(`${pathname}${next.toString() ? `?${next}` : ""}`, { scroll: false });
+  };
+
+  // Debounced search into the URL (server-side ILIKE over public communities).
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      if (query.trim() !== qParam) setParam("q", query.trim());
+    }, 350);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- setParam reads the latest params
+  }, [query]);
+
+  const languages = useQuery({
+    queryKey: ["discovery", "languages"],
+    queryFn: ({ signal }) => bffFetch<{ items: { language: string; communities: number }[] }>("/api/gw/community/v1/discovery/languages", { signal }),
+    staleTime: 5 * 60_000,
   });
 
-  const worlds: CommunityWorld[] = useMemo(() => {
-    if (!live) return fixtureWorlds;
-    return (discoverQ.data?.items ?? []).map(discoverItemToWorld);
-  }, [live, fixtureWorlds, discoverQ.data?.items]);
-
-  const filtered = useMemo(
-    () =>
-      live
-        ? worlds.filter((c) => {
-            const q = query.trim().toLowerCase();
-            if (!q) return true;
-            return (
-              c.name.toLowerCase().includes(q) ||
-              c.slug.toLowerCase().includes(q)
-            );
-          })
-        : filterCommunities(worlds, { query, category, topicKey }),
-    [live, worlds, query, category, topicKey],
-  );
-  const featured = useMemo(() => featuredCommunities(filtered), [filtered]);
-  const hero = featured[0] ?? filtered[0];
-  const rest = filtered.filter((c) => c.id !== hero?.id);
-
-  const topicChips = useMemo(() => {
-    if (category === "all") return ONBOARDING_TOPICS.slice(0, 8);
-    return ONBOARDING_TOPICS.filter((t) => t.category === category).slice(0, 10);
-  }, [category]);
-
-  if (live && (discoverQ.isLoading || authStatus === "loading")) {
-    return (
-      <div className="flex min-h-[40vh] items-center justify-center text-sm text-glitch-muted">
-        Loading discover…
-      </div>
-    );
-  }
-
-  if (live && discoverQ.isError) {
-    return (
-      <div className="mx-auto max-w-md px-4 py-16 text-center text-sm text-glitch-muted">
-        {discoverQ.error instanceof Error
-          ? discoverQ.error.message
-          : "Discover failed."}
-      </div>
-    );
-  }
+  // Trending/rising/gems only list communities with enough recent activity;
+  // "members" (default) lists every public community.
+  const effectiveSort = sort;
+  const list = useInfiniteQuery({
+    queryKey: ["discovery", "directory", effectiveSort, topic, lang, qParam],
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) => {
+      const u = new URLSearchParams({ sort: effectiveSort, limit: String(PAGE), offset: String(pageParam) });
+      if (topic) u.set("topic", topic);
+      if (lang) u.set("lang", lang);
+      if (qParam) u.set("q", qParam);
+      return bffFetch<{ items: CardWire[] }>(`/api/gw/community/v1/discovery/communities?${u}`, { signal });
+    },
+    getNextPageParam: (last, all) => (last.items.length < PAGE || all.length * PAGE >= 1000 ? undefined : all.length * PAGE),
+    staleTime: 60_000,
+  });
+  const items = useMemo(() => (list.data?.pages ?? []).flatMap((p) => p.items).map(toCard), [list.data]);
+  const filtered = Boolean(qParam || topic || lang || sortParam);
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-      <header className="mb-10 max-w-2xl">
-        <p className="mb-2 flex items-center gap-2 text-sm text-glitch-muted">
-          <Compass className="size-4 text-glitch-accent" aria-hidden />
-          Discover{live ? " · live" : ""}
-        </p>
-        <h1 className="font-display text-3xl font-semibold tracking-tight text-glitch-text sm:text-4xl">
-          Find your next corner of GLITCH.
-        </h1>
-        <p className="mt-3 text-base text-glitch-muted sm:text-lg">
-          Explore spaces built around the things you love.
-        </p>
-        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="relative min-w-0 flex-1">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-glitch-muted"
-              aria-hidden
-            />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search communities"
-              className="h-10 border-glitch-border bg-glitch-surface/60 pl-9"
-              aria-label="Search communities"
-            />
-          </div>
-          <Link
-            href="/app/discover/create"
-            className={cn(
-              buttonVariants(),
-              "inline-flex h-10 items-center gap-1.5 bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90",
-            )}
-          >
-            <Plus className="size-4" aria-hidden />
-            Create community
-          </Link>
+    <div className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
+      <Link href="/app/discover" className="inline-flex items-center gap-1.5 text-sm text-glitch-muted hover:text-glitch-text">
+        <ArrowLeft className="size-4" aria-hidden /> {t("discovery.backToDiscover")}
+      </Link>
+      <header className="mt-4 mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div className="max-w-2xl">
+          <h1 className="font-display text-3xl font-bold tracking-tight text-glitch-text sm:text-4xl">{t("discovery.directoryTitle")}</h1>
+          <p className="mt-2 text-glitch-muted">{t("discovery.directorySub")}</p>
+          <InviteCodeForm />
         </div>
+        <Link href="/app/discover/create" className={cn(buttonVariants(), "h-10 gap-1.5 self-start bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90 lg:self-auto")}>
+          <Plus className="size-4" aria-hidden /> {t("discover.create")}
+        </Link>
       </header>
 
-      {!live ? (
-        <>
-          <div className="mb-4 flex flex-wrap gap-2">
+      <div className="sticky top-0 z-10 -mx-4 mb-6 flex flex-col gap-2 border-b border-glitch-border/50 bg-glitch-bg/90 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-10 lg:flex-row lg:items-center lg:px-10">
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-glitch-muted" aria-hidden />
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("discover.search")}
+            aria-label={t("discover.search")}
+            className="h-10 border-glitch-border bg-glitch-surface pl-9"
+          />
+        </div>
+        <div className="grid grid-cols-3 gap-2 lg:flex">
+          <label className="sr-only" htmlFor="dir-topic">{t("discovery.filterTopic")}</label>
+          <select id="dir-topic" className={cn(selectClass, "min-w-0 lg:w-52")} value={topic} onChange={(e) => setParam("topic", e.target.value)}>
+            <option value="">{t("discovery.allTopics")}</option>
             {CATEGORIES.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => {
-                  setCategory(c.id);
-                  setTopicKey(null);
-                }}
-                className={cn(
-                  "rounded-full px-3 py-1 text-xs font-medium transition-colors",
-                  category === c.id
-                    ? "bg-glitch-accent/20 text-glitch-accent ring-1 ring-glitch-accent/40"
-                    : "bg-glitch-surface text-glitch-muted ring-1 ring-glitch-border hover:text-glitch-text",
-                )}
-              >
-                {c.label}
-              </button>
+              <optgroup key={c} label={t(`topics.groups.${c}`)}>
+                {(groups[c] ?? []).map((k) => (
+                  <option key={k} value={k}>
+                    {t(`topics.labels.${k}`)}
+                  </option>
+                ))}
+              </optgroup>
             ))}
-          </div>
-
-          <div className="mb-8 flex flex-wrap gap-2">
-            {topicChips.map((t) => (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setTopicKey(topicKey === t.key ? null : t.key)}
-                className={cn(
-                  "rounded-md px-2.5 py-1 text-[11px] transition-colors",
-                  topicKey === t.key
-                    ? "bg-glitch-surface text-glitch-text ring-1 ring-glitch-accent/50"
-                    : "text-glitch-muted hover:bg-glitch-surface/80 hover:text-glitch-text",
-                )}
-              >
-                {t.label}
-              </button>
+          </select>
+          <label className="sr-only" htmlFor="dir-lang">{t("discovery.filterLanguage")}</label>
+          <select id="dir-lang" className={cn(selectClass, "min-w-0 lg:w-44")} value={lang} onChange={(e) => setParam("lang", e.target.value)}>
+            <option value="">{t("discovery.allLanguages")}</option>
+            {(languages.data?.items ?? []).map((l) => (
+              <option key={l.language} value={l.language}>
+                {langName(l.language)} ({l.communities})
+              </option>
             ))}
-          </div>
-        </>
-      ) : (
-        <p className="mb-8 text-xs text-glitch-muted">
-          Live discover lists public communities from Community #7 (topic filters
-          are fixture-only).
-        </p>
-      )}
-
-      {hero ? (
-        <Link
-          href={`/app/communities/${hero.slug}`}
-          className="group relative mb-10 block overflow-hidden rounded-2xl ring-1 ring-glitch-border"
-        >
-          <div className="relative aspect-[21/9] min-h-[220px] w-full sm:aspect-[2.4/1]">
-            <Image
-              src={hero.coverImage}
-              alt=""
-              fill
-              priority
-              className="object-cover transition duration-500 group-hover:scale-[1.02]"
-              sizes="(max-width: 1024px) 100vw, 1100px"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-glitch-bg via-glitch-bg/55 to-transparent" />
-            <Spotlight className="-top-40 left-0 md:-top-20 md:left-60" fill="white" />
-            <div className="absolute inset-x-0 bottom-0 p-5 sm:p-8">
-              <div className="mb-2 flex flex-wrap gap-2">
-                <StatusBadge tone="accent">Featured</StatusBadge>
-                <StatusBadge>{hero.visibility}</StatusBadge>
-                <StatusBadge tone="neutral">{hero.joinPolicy.replaceAll("_", " ")}</StatusBadge>
-                {membershipOf(hero.id) === "ACTIVE" ? (
-                  <StatusBadge tone="ok">Joined</StatusBadge>
-                ) : null}
-              </div>
-              <h2 className="font-display text-2xl font-semibold text-glitch-text sm:text-3xl">
-                {hero.name}
-              </h2>
-              <p className="mt-2 max-w-xl text-sm text-glitch-muted sm:text-base">
-                {hero.description}
-              </p>
-              <p className="mt-3 text-xs text-glitch-muted">
-                {hero.memberCount.toLocaleString()} members · Open preview
-              </p>
-            </div>
-          </div>
-        </Link>
-      ) : (
-        <p className="mb-10 text-sm text-glitch-muted">No communities match this filter.</p>
-      )}
-
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {rest.map((c, i) => {
-          const membership = membershipOf(c.id);
-          const cta = joinCtaFor(c, membership);
-          const tall = i % 5 === 0;
-          return (
-            <Link
-              key={c.id}
-              href={`/app/communities/${c.slug}`}
-              className={cn(
-                "group relative overflow-hidden rounded-xl ring-1 ring-glitch-border transition hover:ring-glitch-accent/40",
-                tall ? "sm:row-span-2" : "",
-              )}
-            >
-              <div className={cn("relative w-full", tall ? "aspect-[3/4] min-h-[280px]" : "aspect-[16/10]")}>
-                <Image
-                  src={c.coverImage}
-                  alt=""
-                  fill
-                  className="object-cover transition duration-500 group-hover:scale-[1.03]"
-                  sizes="(max-width: 640px) 100vw, 33vw"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-glitch-bg via-glitch-bg/40 to-transparent" />
-              </div>
-              <div className="absolute inset-x-0 bottom-0 p-4">
-                <div className="mb-2 flex items-center gap-2">
-                  <span
-                    className={cn(
-                      "flex size-8 items-center justify-center rounded-lg font-display text-xs font-semibold",
-                      communityAccentClass(c.accent),
-                    )}
-                  >
-                    {c.lettermark}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate font-display text-sm font-semibold text-glitch-text">
-                      {c.name}
-                    </p>
-                    <p className="truncate text-[11px] text-glitch-muted">
-                      {c.memberCount.toLocaleString()} · {cta.label}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <StatusBadge>{c.visibility}</StatusBadge>
-                  {membership === "ACTIVE" ? <StatusBadge tone="ok">Joined</StatusBadge> : null}
-                  {membership === "PENDING" ? <StatusBadge tone="warn">Pending</StatusBadge> : null}
-                </div>
-              </div>
-            </Link>
-          );
-        })}
+          </select>
+          <label className="sr-only" htmlFor="dir-sort">{t("discovery.sortBy")}</label>
+          <select id="dir-sort" className={cn(selectClass, "min-w-0 lg:w-44")} value={sort} onChange={(e) => setParam("sort", e.target.value === "members" ? "" : e.target.value)}>
+            {SORTS.map((s) => (
+              <option key={s} value={s}>
+                {t(`discovery.sort.${s}`)}
+              </option>
+            ))}
+          </select>
+        </div>
+        {filtered ? (
+          <button
+            type="button"
+            onClick={() => router.replace(pathname, { scroll: false })}
+            className="inline-flex h-10 items-center justify-center gap-1 rounded-lg px-3 text-sm text-glitch-muted hover:text-glitch-text focus-visible:ring-2 focus-visible:ring-glitch-accent focus-visible:outline-none"
+          >
+            <X className="size-4" aria-hidden /> {t("discovery.clearFilters")}
+          </button>
+        ) : null}
       </div>
+
+      {list.isPending ? (
+        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-hidden>
+          {Array.from({ length: 8 }, (_, i) => (
+            <li key={i} className="h-64 animate-pulse rounded-2xl bg-glitch-surface motion-reduce:animate-none" />
+          ))}
+        </ul>
+      ) : list.isError ? (
+        <ErrorState title={t("discover.loadFailed")} description={t("states.errorBody")} onRetry={() => void list.refetch()} />
+      ) : items.length === 0 ? (
+        <EmptyState icon={Compass} title={filtered ? t("discover.empty") : t("discover.emptyAll")} />
+      ) : (
+        <>
+          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {items.map((c) => (
+              <li key={c.id}>
+                <CommunityTile c={c} joined={joined.has(c.id)} />
+              </li>
+            ))}
+          </ul>
+          {list.hasNextPage ? (
+            <div className="mt-8 flex justify-center">
+              <button
+                type="button"
+                onClick={() => void list.fetchNextPage()}
+                disabled={list.isFetchingNextPage}
+                className={buttonVariants({ variant: "outline" })}
+              >
+                {list.isFetchingNextPage ? t("common.loading") : t("discovery.loadMore")}
+              </button>
+            </div>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

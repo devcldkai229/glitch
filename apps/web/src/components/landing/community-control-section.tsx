@@ -2,8 +2,10 @@
 
 import { permissionsPreview } from "@/data/landing/global-connections";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 export function CommunityControlSection() {
+  const t = useT();
   return (
     <section
       id="community"
@@ -16,39 +18,35 @@ export function CommunityControlSection() {
             id="community-heading"
             className="font-display text-3xl font-semibold tracking-tight text-glitch-text sm:text-4xl md:text-5xl"
           >
-            Your space. Your rules.
+            {t("landing.control.title")}
           </h2>
           <p className="mt-5 max-w-md text-base leading-relaxed text-glitch-muted sm:text-lg">
-            Set the tone, define access, and give every conversation the right
-            level of visibility.
+            {t("landing.control.body")}
           </p>
 
           <dl className="mt-10 space-y-6">
             <div>
               <dt className="font-display text-lg font-semibold text-glitch-text">
-                Roles that make sense
+                {t("landing.control.rolesTitle")}
               </dt>
               <dd className="mt-1 text-sm leading-relaxed text-glitch-muted">
-                Give members the right responsibilities without handing over
-                unnecessary access.
+                {t("landing.control.rolesBody")}
               </dd>
             </div>
             <div>
               <dt className="font-display text-lg font-semibold text-glitch-text">
-                Channels with boundaries
+                {t("landing.control.channelsTitle")}
               </dt>
               <dd className="mt-1 text-sm leading-relaxed text-glitch-muted">
-                Organize public and private conversations with clear visibility
-                rules.
+                {t("landing.control.channelsBody")}
               </dd>
             </div>
             <div>
               <dt className="font-display text-lg font-semibold text-glitch-text">
-                Tools for healthier spaces
+                {t("landing.control.toolsTitle")}
               </dt>
               <dd className="mt-1 text-sm leading-relaxed text-glitch-muted">
-                Build the foundation for moderation and community safety —
-                without claiming AI solves abuse on its own.
+                {t("landing.control.toolsBody")}
               </dd>
             </div>
           </dl>
@@ -56,15 +54,15 @@ export function CommunityControlSection() {
 
         <div
           className="rounded-xl border border-glitch-border bg-glitch-surface p-5 shadow-[0_24px_80px_-40px_rgba(0,0,0,0.7)]"
-          aria-label="Illustrative community settings preview"
+          aria-label={t("landing.control.illustration")}
         >
           <p className="mb-4 text-xs tracking-wide text-glitch-muted uppercase">
-            Settings preview
+            {t("landing.control.settingsPreview")}
           </p>
 
           <div className="space-y-5">
             <div>
-              <h3 className="mb-2 text-sm font-medium text-glitch-text">Roles</h3>
+              <h3 className="mb-2 text-sm font-medium text-glitch-text">{t("landing.control.roles")}</h3>
               <ul className="space-y-2">
                 {permissionsPreview.roles.map((role) => (
                   <li
@@ -77,10 +75,10 @@ export function CommunityControlSection() {
                     )}
                   >
                     <span className="font-medium text-glitch-text">
-                      {role.name}
+                      {t(`landingDemo.roles.${role.name}`)}
                     </span>
                     <span className="text-xs text-glitch-muted">
-                      {role.access}
+                      {t(`landingDemo.access.${role.access}`)}
                     </span>
                   </li>
                 ))}
@@ -89,7 +87,7 @@ export function CommunityControlSection() {
 
             <div>
               <h3 className="mb-2 text-sm font-medium text-glitch-text">
-                Channel visibility
+                {t("landing.control.channelVisibility")}
               </h3>
               <ul className="space-y-2">
                 {permissionsPreview.channels.map((ch) => (
@@ -99,7 +97,7 @@ export function CommunityControlSection() {
                   >
                     <span className="text-glitch-text">{ch.name}</span>
                     <span className="rounded-md bg-white/5 px-2 py-0.5 text-xs text-glitch-muted">
-                      {ch.visibility}
+                      {t(`landingDemo.visibility.${ch.visibility}`)}
                     </span>
                   </li>
                 ))}
@@ -108,7 +106,7 @@ export function CommunityControlSection() {
 
             <div>
               <h3 className="mb-2 text-sm font-medium text-glitch-text">
-                Moderator · permissions
+                {t("landing.control.moderatorPerms")}
               </h3>
               <ul className="space-y-2">
                 {permissionsPreview.toggles.map((toggle) => (
@@ -116,7 +114,7 @@ export function CommunityControlSection() {
                     key={toggle.label}
                     className="flex items-center justify-between rounded-lg border border-glitch-border px-3 py-2 text-sm"
                   >
-                    <span className="text-glitch-muted">{toggle.label}</span>
+                    <span className="text-glitch-muted">{t(`landingDemo.toggles.${toggle.label}`)}</span>
                     <span
                       className={cn(
                         "relative h-5 w-9 rounded-full transition-colors",
@@ -132,7 +130,7 @@ export function CommunityControlSection() {
                       />
                     </span>
                     <span className="sr-only">
-                      {toggle.label}: {toggle.enabled ? "on" : "off"}
+                      {t(`landingDemo.toggles.${toggle.label}`)}: {toggle.enabled ? t("landingDemo.on") : t("landingDemo.off")}
                     </span>
                   </li>
                 ))}

@@ -1,0 +1,95 @@
+{
+  "scope": "generator only; adults only in starter; never physical user columns",
+  "rules": [
+    "Age band is not a language style. Sample independent individual preferences.",
+    "Never infer age from spelling, nationality or interests. Avoid stereotypes and sensitive profiling.",
+    "Do not assign kinship pronouns without relationship context.",
+    "Include older adults who code/game and younger adults who write formally.",
+    "Keep user voice stable but allow contextual variation."
+  ],
+  "age_bands": [
+    {
+      "id": "18-24",
+      "weight": 0.28
+    },
+    {
+      "id": "25-34",
+      "weight": 0.3
+    },
+    {
+      "id": "35-44",
+      "weight": 0.21
+    },
+    {
+      "id": "45-59",
+      "weight": 0.15
+    },
+    {
+      "id": "60-plus",
+      "weight": 0.06
+    }
+  ],
+  "voice_dimensions": {
+    "formality": [
+      "casual",
+      "neutral",
+      "careful"
+    ],
+    "length": [
+      "fragmented",
+      "short",
+      "mixed",
+      "detailed"
+    ],
+    "punctuation": [
+      "minimal",
+      "standard",
+      "expressive"
+    ],
+    "emoji": [
+      "rare",
+      "occasional",
+      "frequent"
+    ],
+    "diacritics": [
+      "standard",
+      "occasional_omission",
+      "frequent_omission"
+    ],
+    "code_switching": [
+      "rare",
+      "contextual",
+      "frequent"
+    ]
+  },
+  "examples": [
+    {
+      "id": "p-vn-01",
+      "age_band": "18-24",
+      "locale": "vi",
+      "style": "careful",
+      "description": "Sinh viên thích lịch sử, viết có dấu, ít emoji"
+    },
+    {
+      "id": "p-vn-02",
+      "age_band": "45-59",
+      "locale": "vi",
+      "style": "casual",
+      "description": "Người thích game co-op, câu ngắn, thỉnh thoảng dùng =))"
+    },
+    {
+      "id": "p-en-01",
+      "age_band": "60-plus",
+      "locale": "en",
+      "style": "casual",
+      "description": "Retired hobbyist learning programming, short friendly replies"
+    },
+    {
+      "id": "p-en-02",
+      "age_band": "25-34",
+      "locale": "en",
+      "style": "neutral",
+      "description": "Photographer, lower-case informal chat, no forced slang"
+    }
+  ]
+}

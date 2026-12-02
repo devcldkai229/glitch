@@ -20,6 +20,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/channelactivity"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/contentdeletion"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/messagerange"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/purgeassets"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/retention"
@@ -72,6 +73,16 @@ func (m *memInternal) BatchGet(_ context.Context, ids []uuid.UUID) ([]message.Me
 	return out, nil
 }
 
+func (m *memInternal) Range(_ context.Context, channelID uuid.UUID, after int64, before *int64, limit int) ([]message.Message, error) {
+	var out []message.Message
+	for _, r := range m.rows {
+		if r.ChannelID == channelID && r.ChannelSeq > after && (before == nil || r.ChannelSeq < *before) && len(out) < limit {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
 func (m *memInternal) DeleteAuthorContent(_ context.Context, in ports.ContentDeletionInput) (ports.ContentDeletionResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -112,6 +123,7 @@ func newM3Env(t *testing.T, key string) *m3Env {
 		RetentionKey:       retentionKey,
 		LastSeqs:           &channelactivity.Handler{Repo: e.internal},
 		BatchGet:           &batchget.Handler{Repo: e.internal, Messages: base.repo},
+		Range:              &messagerange.Handler{Repo: e.internal},
 		ContentDeletion:    &contentdeletion.Handler{Repo: e.internal},
 		Retention:          &retention.Enqueue{Repo: e.retRepo},
 	})
@@ -584,5 +596,57 @@ func TestConfigRejectsWeakInternalKeys(t *testing.T) {
 	t.Setenv("MESSAGING_CONTENT_DELETION_KEY", "")
 	if _, err := config.Load(config.DefaultPort); err != nil {
 		t.Fatalf("valid keys: %v", err)
+	}
+}
+
+func TestRangePagesInSeqOrderAndHidesDeletedBodies(t *testing.T) {
+	t.Parallel()
+	e := newM3Env(t, internalKey)
+	body := "hello"
+	for seq := int64(1); seq <= 5; seq++ {
+		st := message.StatusActive
+		if seq == 3 {
+			st = message.StatusDeleted
+		}
+		e.internal.rows = append(e.internal.rows, message.Message{
+			ID: uuid.Must(uuid.NewV7()), CommunityID: e.channel, ChannelID: e.channel, ChannelSeq: seq,
+			AuthorUserID: &e.user, BodyText: &body, Status: st, ModerationState: message.ModerationVisible,
+			ContentRevision: 1, CreatedAt: time.Now(),
+		})
+	}
+	call := func(body string) (int, map[string]any) {
+		return e.internalCall(internalKey, http.MethodPost, "/internal/v1/messages/range", body)
+	}
+	code, out := call(`{"channel_id":"` + e.channel.String() + `","after_seq":0,"limit":2}`)
+	if code != http.StatusOK {
+		t.Fatalf("code %d", code)
+	}
+	items := out["items"].([]any)
+	if len(items) != 2 || out["next_after_seq"].(float64) != 2 {
+		t.Fatalf("page 1: %v", out)
+	}
+	code, out = call(`{"channel_id":"` + e.channel.String() + `","after_seq":2,"limit":2}`)
+	items = out["items"].([]any)
+	third := items[0].(map[string]any)
+	if code != http.StatusOK || third["seq"].(float64) != 3 || third["deleted"] != true || third["body"] != nil {
+		t.Fatalf("deleted row must carry no body: %v", third)
+	}
+	code, out = call(`{"channel_id":"` + e.channel.String() + `","after_seq":4}`)
+	if code != http.StatusOK || len(out["items"].([]any)) != 1 || out["next_after_seq"] != nil {
+		t.Fatalf("last page: %d %v", code, out)
+	}
+	for name, body := range map[string]string{
+		"bad-id":        `{"channel_id":"x","after_seq":0}`,
+		"neg-after":     `{"channel_id":"` + e.channel.String() + `","after_seq":-1}`,
+		"over-limit":    `{"channel_id":"` + e.channel.String() + `","after_seq":0,"limit":501}`,
+		"before<=after": `{"channel_id":"` + e.channel.String() + `","after_seq":4,"before_seq":4}`,
+	} {
+		if code, _ := call(body); code != http.StatusBadRequest {
+			t.Fatalf("%s: want 400, got %d", name, code)
+		}
+	}
+	if code, _ := e.internalCall(retentionKey, http.MethodPost, "/internal/v1/messages/range",
+		`{"channel_id":"`+e.channel.String()+`","after_seq":0}`); code != http.StatusUnauthorized {
+		t.Fatalf("retention key must not read range: %d", code)
 	}
 }

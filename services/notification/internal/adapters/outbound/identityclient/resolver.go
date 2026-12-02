@@ -10,18 +10,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/devcldkai229/glitch/services/notification/internal/ports"
+	identityv1 "github.com/devcldkai229/glitch/services/notification/internal/gen/identity/v1"
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
-)
-
-var (
-	// ErrUnavailable means Identity could not be reached or returned a non-success status.
-	ErrUnavailable = fmt.Errorf("identityclient: %w", ports.ErrUnavailable)
-	// ErrNotFound means no profile for the OIDC pair.
-	ErrNotFound = fmt.Errorf("identityclient: %w", ports.ErrNotFound)
-	// ErrInactive means the account exists but status ≠ ACTIVE.
-	ErrInactive = fmt.Errorf("identityclient: %w", ports.ErrInactive)
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // Resolver resolves (issuer, subject) via Identity GET /internal/users/by-oidc
@@ -31,6 +24,8 @@ type Resolver struct {
 	InternalKey string
 	Client      *http.Client
 	TTL         time.Duration
+	// GRPC, when set, resolves over gRPC (GL-ADR-027) instead of REST.
+	GRPC identityv1.UsersServiceClient
 
 	group singleflight.Group
 	mu    sync.Mutex
@@ -72,7 +67,8 @@ func (r *Resolver) Resolve(ctx context.Context, issuer, subject string) (uuid.UU
 	}
 	e := v.(cacheEntry)
 	r.mu.Lock()
-	if r.cache == nil {
+	// Bounded: past maxResolverEntries the map restarts empty (entries are short-lived).
+	if r.cache == nil || len(r.cache) >= maxResolverEntries {
 		r.cache = make(map[string]cacheEntry)
 	}
 	r.cache[key] = e
@@ -91,6 +87,9 @@ func (r *Resolver) fetch(ctx context.Context, issuer, subject string) (cacheEntr
 	ttl := r.TTL
 	if ttl <= 0 {
 		ttl = 60 * time.Second
+	}
+	if r.GRPC != nil {
+		return r.fetchGRPC(ctx, issuer, subject, ttl)
 	}
 	u, err := url.Parse(r.BaseURL)
 	if err != nil {
@@ -163,4 +162,26 @@ func (m *MemoryResolver) Resolve(_ context.Context, issuer, subject string) (uui
 // Key builds the cache/map key for tests.
 func Key(issuer, subject string) string {
 	return issuer + "\x00" + subject
+}
+
+// maxResolverEntries caps the in-process resolver cache.
+const maxResolverEntries = 50_000
+
+// fetchGRPC is fetch over gRPC: NotFound maps to ErrNotFound, anything else
+// is ErrUnavailable (fail closed).
+func (r *Resolver) fetchGRPC(ctx context.Context, issuer, subject string, ttl time.Duration) (cacheEntry, error) {
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, err := r.GRPC.ResolveByOIDC(cctx, &identityv1.ResolveByOIDCRequest{Issuer: issuer, Subject: subject})
+	if status.Code(err) == codes.NotFound {
+		return cacheEntry{}, ErrNotFound
+	}
+	if err != nil {
+		return cacheEntry{}, fmt.Errorf("%w: grpc: %v", ErrUnavailable, status.Code(err))
+	}
+	id, perr := uuid.Parse(out.GetId())
+	if perr != nil {
+		return cacheEntry{}, fmt.Errorf("%w: bad payload", ErrUnavailable)
+	}
+	return cacheEntry{UserID: id, Status: out.GetStatus(), ExpiresAt: time.Now().Add(ttl)}, nil
 }

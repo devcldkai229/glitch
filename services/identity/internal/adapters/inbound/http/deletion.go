@@ -2,10 +2,13 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"time"
 
+	"github.com/devcldkai229/glitch/services/identity/internal/application/canceldeletion"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/requestdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/accountdeletion"
@@ -65,6 +68,11 @@ func handlePostDeletionRequest(h *requestdeletion.Handler) http.HandlerFunc {
 			Subject:        p.Subject,
 			IdempotencyKey: key,
 		})
+		var owns *requestdeletion.OwnsCommunitiesError
+		if errors.As(err, &owns) {
+			writeOwnsCommunities(w, owns)
+			return
+		}
 		if err != nil {
 			writeAppError(w, err)
 			return
@@ -91,4 +99,58 @@ func toDeletionResponse(req accountdeletion.Request) deletionRequestResponse {
 		LegalHold:    req.LegalHold,
 		Version:      req.Version,
 	}
+}
+
+func handleGetDeletionRequest(h *getdeletion.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		p, ok := auth.PrincipalFrom(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing principal")
+			return
+		}
+		out, err := h.Handle(r.Context(), getdeletion.Input{Issuer: p.Issuer, Subject: p.Subject})
+		if errors.Is(err, getdeletion.ErrNotFound) {
+			// No open request is a normal state, not a missing resource: 200 null.
+			writeJSON(w, http.StatusOK, nil)
+			return
+		}
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toDeletionResponse(out))
+	}
+}
+
+func handleCancelDeletionRequest(h *canceldeletion.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		p, ok := auth.PrincipalFrom(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing principal")
+			return
+		}
+		out, err := h.Handle(r.Context(), canceldeletion.Input{Issuer: p.Issuer, Subject: p.Subject})
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toDeletionResponse(out))
+	}
+}
+
+// writeOwnsCommunities answers 409 with the communities to hand over first.
+func writeOwnsCommunities(w http.ResponseWriter, e *requestdeletion.OwnsCommunitiesError) {
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"error":       "owns_communities",
+		"message":     "transfer ownership or archive these communities before deleting the account",
+		"communities": e.Communities,
+	})
 }

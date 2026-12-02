@@ -5,8 +5,10 @@ import { useEffect } from "react";
 import { X } from "lucide-react";
 
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
 
 export function MediaLightbox() {
+  const t = useT();
   const src = useCommunityWorkspaceStore((s) => s.lightboxSrc);
   const setSrc = useCommunityWorkspaceStore((s) => s.setLightboxSrc);
 
@@ -26,7 +28,7 @@ export function MediaLightbox() {
       type="button"
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-4 motion-safe:animate-in motion-safe:fade-in-0"
       onClick={() => setSrc(null)}
-      aria-label="Close image"
+      aria-label={t("workspace.closeImage")}
     >
       <span
         className="absolute right-4 top-4 rounded-lg border border-white/20 bg-black/40 p-2 text-white"

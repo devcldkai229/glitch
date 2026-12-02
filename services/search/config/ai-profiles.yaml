@@ -1,0 +1,27 @@
+# Model routing for services/search (GL-ADR-030). Use cases name a task
+# profile; the registry wraps the chain with timeout, retry before the first
+# token, circuit breaker, concurrency gate and fallback.
+# Ollama runs natively on the dev machine (owner decision 2026-11-22).
+# Pull once: ollama pull qwen2.5:7b-instruct ; ollama pull bge-m3
+providers:
+  ollama:
+    base_url: http://127.0.0.1:11434   # OLLAMA_BASE_URL overrides
+    max_concurrency: 2                 # concurrent generations on one GPU
+    queue_wait_s: 2                    # then shed load → lexical fallback
+    embed_concurrency: 4
+    embed_queue_wait_s: 10
+    num_ctx: 4096                      # 3000 evidence + prompt + answer
+    keep_alive: 30m
+
+profiles:
+  search.ask.answer:
+    chain: [ollama:qwen2.5:7b-instruct]
+    max_out: 400
+    timeout_s: 25
+    temperature: 0.1
+
+embeddings:
+  # Changing the model or dimensions = new chunk index + backfill (search §3.3).
+  messages:
+    model: ollama:bge-m3
+    dimensions: 1024

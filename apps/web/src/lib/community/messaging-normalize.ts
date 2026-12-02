@@ -1,5 +1,5 @@
 /**
- * Normalize fixture messages for Messaging UI preview:
+ * Normalize workspace messages for the Messaging UI:
  * assign seq, client ids, versions; build threads + lastReadSeq.
  */
 

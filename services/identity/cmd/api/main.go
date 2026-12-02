@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"log"
 	"net/http"
 	"os"
@@ -10,17 +11,26 @@ import (
 	"syscall"
 	"time"
 
+	grpcapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/grpcapi"
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cachedrepo"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/communityclient"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/resendmail"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/s3store"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/acceptfriend"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/canceldeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/checkblocks"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/createblock"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/dmeligibility"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/follows"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/friendrelation"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getpreferences"
@@ -29,11 +39,15 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/handleavailability"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/interests"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/listfriends"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listsessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/managesessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/removefriend"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/requestdeletion"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/requestfriend"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebatch"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resolvebyoidc"
@@ -44,9 +58,20 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
 	"github.com/devcldkai229/glitch/services/identity/internal/config"
+	"github.com/devcldkai229/glitch/services/identity/internal/platform/cachex"
 )
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set, /metrics on loopback (METRICS_ADDR overrides).
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "identity", "api")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
+	obs.ServeMetrics(obsCtx, "127.0.0.1:9181") // 9081 is the gRPC port
 	cfg, err := config.Load(config.DefaultPort)
 	if err != nil {
 		log.Fatalf("config: %v", err)
@@ -82,16 +107,27 @@ func main() {
 		log.Printf("s3: not configured (avatar upload disabled until S3_ENDPOINT+S3_BUCKET set)")
 	}
 
-	repo := postgres.NewProfileRepo(db)
+	pgProfiles := postgres.NewProfileRepo(db)
+	// Cache tier: profile reads are cached, every profile write evicts.
+	cache := cachex.FromEnv(ctx, "identity:")
+	defer func() { _ = cache.Close() }()
+	repo := &cachedrepo.Profiles{ProfileRepository: pgProfiles, Cache: cache}
+	if cache != nil {
+		go cache.LogStats(ctx, time.Minute)
+		go rebuildHandleBloom(ctx, cache, pgProfiles)
+	}
 	interestRepo := postgres.NewInterestRepo(db)
 	prefRepo := postgres.NewPreferenceRepo(db)
 	blockRepo := postgres.NewBlockRepo(db)
+	friendRepo := postgres.NewFriendshipRepo(db)
+	followRepo := postgres.NewFollowRepo(db)
+	followDeps := follows.Deps{Profiles: repo, Follows: followRepo}
 	sessionRepo := postgres.NewSessionRepo(db)
-	deletionRepo := postgres.NewDeletionRepo(db)
+	deletionRepo := &cachedrepo.Deletions{DeletionRequestRepository: postgres.NewDeletionRepo(db), Profiles: repo}
 	syncH := &syncprofile.Handler{Repo: repo, Preferences: prefRepo}
 	getMeH := &getme.Handler{Repo: repo, Sync: syncH}
 	provisionH := &provision.Handler{Sync: syncH}
-	getProfileH := &getprofile.Handler{Repo: repo}
+	getProfileH := &getprofile.Handler{Repo: repo, Friends: friendRepo}
 	handleAvailH := &handleavailability.Handler{Repo: repo}
 	getPrefsH := &getpreferences.Handler{Profiles: repo, Preferences: prefRepo}
 	updatePrefsH := &updatepreferences.Handler{
@@ -103,9 +139,25 @@ func main() {
 	listSessionsH := &listsessions.Handler{Profiles: repo, Sessions: sessionRepo}
 	requestDeletionH := &requestdeletion.Handler{
 		Profiles: repo, Deletions: deletionRepo, GraceDays: cfg.AccountDeletionGraceDays,
+		// Fail closed: without Community the guard answers 503, never "no communities".
+		Ownership: &communityclient.Client{BaseURL: cfg.CommunityInternalURL, InternalKey: cfg.CommunityInternalKey},
 	}
+	getDeletionH := &getdeletion.Handler{Profiles: repo, Deletions: deletionRepo}
+	cancelDeletionH := &canceldeletion.Handler{Profiles: repo, Deletions: deletionRepo}
 	resolveBatchH := &resolvebatch.Handler{Profiles: repo}
 	resolveByOIDCH := &resolvebyoidc.Handler{Profiles: repo}
+	checkBlocksH := &checkblocks.Handler{Blocks: blockRepo}
+	// Internal lookups over gRPC (GL-ADR-027), same use cases as REST.
+	grpcSrv := grpcapi.NewGRPCServer(cfg.InternalAPIKey, &grpcapi.Server{Resolve: resolveByOIDCH, Blocks: checkBlocksH})
+	go func() {
+		// Loopback by default; containers set GRPC_BIND=0.0.0.0.
+		addr := envOr("GRPC_BIND", "127.0.0.1") + ":" + envOr("GRPC_PORT", "9081")
+		log.Printf("identity gRPC (internal users) listening on %s", addr)
+		if err := grpcapi.Serve(grpcSrv, addr); err != nil {
+			log.Printf("grpc: %v", err)
+		}
+	}()
+	defer grpcSrv.GracefulStop()
 	getUserStatusH := &getuserstatus.Handler{Profiles: repo}
 	registerH := &register.Handler{Pool: cognitoClient}
 	verifyH := &verifyemail.Handler{Pool: cognitoClient}
@@ -149,6 +201,7 @@ func main() {
 	}
 
 	mux := httpapi.NewMux(httpapi.Deps{
+		Ready:              func(ctx context.Context) error { return db.Pool.Ping(ctx) },
 		Verifier:           verifier,
 		InternalKey:        cfg.InternalAPIKey,
 		GetMe:              getMeH,
@@ -169,9 +222,12 @@ func main() {
 		ListBlocks:         listBlocksH,
 		Unblock:            unblockH,
 		ListSessions:       listSessionsH,
+		ManageSessions:     &managesessions.Handler{Profiles: repo, Sessions: sessionRepo},
+		GetDeletion:        getDeletionH,
+		CancelDeletion:     cancelDeletionH,
 		RequestDeletion:    requestDeletionH,
 		ResolveBatch:       resolveBatchH,
-		CheckBlocks:        &checkblocks.Handler{Blocks: blockRepo},
+		CheckBlocks:        checkBlocksH,
 		ResolveByOIDC:      resolveByOIDCH,
 		GetUserStatus:      getUserStatusH,
 		ListTopics:         listTopicsH,
@@ -183,11 +239,28 @@ func main() {
 		AvatarComplete:     avatarComplete,
 		AvatarDiceBear:     avatarDiceBear,
 		AvatarAccess:       avatarAccess,
+		Friends: httpapi.FriendDeps{
+			Request:  &requestfriend.Handler{Profiles: repo, Friends: friendRepo},
+			Accept:   &acceptfriend.Handler{Profiles: repo, Friends: friendRepo},
+			Remove:   &removefriend.Handler{Profiles: repo, Friends: friendRepo},
+			List:     &listfriends.Handler{Profiles: repo, Friends: friendRepo},
+			Relation: &friendrelation.Handler{Profiles: repo, Friends: friendRepo},
+			DM:       &dmeligibility.Handler{Friends: friendRepo},
+		},
+		Follows: httpapi.FollowDeps{
+			Follow:    &follows.FollowHandler{Deps: followDeps},
+			Accept:    &follows.AcceptHandler{Deps: followDeps},
+			Remove:    &follows.RemoveHandler{Deps: followDeps},
+			List:      &follows.ListHandler{Deps: followDeps},
+			Relation:  &follows.RelationHandler{Deps: followDeps},
+			Check:     &follows.CheckHandler{Follows: followRepo},
+			Following: &follows.FollowingHandler{Follows: followRepo},
+		},
 	})
 
 	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
-		Handler:           mux,
+		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
+		Handler:           obs.HTTP("identity", mux),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -207,4 +280,34 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
+}
+
+// rebuildHandleBloom builds the handle filter once per cluster.
+func rebuildHandleBloom(ctx context.Context, cache *cachex.Cache, src *postgres.ProfileRepo) {
+	if cache.BloomReady(ctx, cachedrepo.BloomHandles) {
+		return
+	}
+	if ok, err := cache.Client().SetNX(ctx, "identity:bloom-rebuild:lock", "1", 5*time.Minute).Result(); err != nil || !ok {
+		return
+	}
+	n, err := src.CountProfiles(ctx)
+	if err != nil {
+		log.Printf("bloom: count: %v", err)
+		return
+	}
+	added, err := cache.BloomRebuild(ctx, cachedrepo.BloomHandles, max(n*2, 10_000), func(yield func(string) error) error {
+		return src.EachHandle(ctx, yield)
+	})
+	if err != nil {
+		log.Printf("bloom: rebuild: %v", err)
+		return
+	}
+	log.Printf("bloom: handles ready (%d)", added)
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }

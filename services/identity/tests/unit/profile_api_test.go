@@ -91,9 +91,12 @@ func TestGetProfile_VisibilityPrivate(t *testing.T) {
 
 	h := &getprofile.Handler{Repo: repo}
 	viewerOther := getprofile.Viewer{Issuer: "https://cognito-idp.example.com/pool", Subject: "other"}
-	_, err := h.ByID(context.Background(), viewerOther, owner.ID)
-	if err != getprofile.ErrNotFound {
-		t.Fatalf("private to other: err=%v", err)
+	// A stranger sees a locked profile: basics only, no bio.
+	owner.Bio = strPtr("secret bio")
+	_ = repo.Update(context.Background(), owner)
+	v, err := h.ByID(context.Background(), viewerOther, owner.ID)
+	if err != nil || !v.Restricted || v.Bio != nil || v.Handle != "alice" {
+		t.Fatalf("private to other: %+v err=%v", v, err)
 	}
 
 	viewerOwner := getprofile.Viewer{Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1"}
@@ -196,13 +199,15 @@ func TestHTTP_GetUserPrivateVisibility(t *testing.T) {
 	ir := &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}, byUser: map[uuid.UUID][]userprofile.TopicInterest{}}
 	mux := onboardingMux(repo, ir)
 
-	// okVerifier is sub-1 (owner of alice); private bob → 404
+	// okVerifier is sub-1 (owner of alice); private bob → locked view (basics only)
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/users/"+other.ID.String(), nil)
 	req.Header.Set("Authorization", "Bearer tok")
 	mux.ServeHTTP(rr, req)
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("private other status=%d body=%s", rr.Code, rr.Body.String())
+	body := rr.Body.String()
+	if rr.Code != http.StatusOK || !strings.Contains(body, `"restricted":true`) || strings.Contains(body, `"bio"`) ||
+		strings.Contains(body, `"locale"`) || strings.Contains(body, `"last_seen_at"`) {
+		t.Fatalf("private other status=%d body=%s", rr.Code, body)
 	}
 
 	// owner can read own private profile
@@ -299,6 +304,31 @@ func TestHTTP_PatchMeBioLocaleTimezone(t *testing.T) {
 	_ = json.Unmarshal(rr.Body.Bytes(), &body)
 	if body["bio"] != "hello" || body["locale"] != "en-US" || body["timezone"] != "Asia/Ho_Chi_Minh" {
 		t.Fatalf("body=%v", body)
+	}
+}
+
+func TestHTTP_PatchMeProfileVisibility(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	putProfile(repo, "sub-1", "vivian")
+	ir := &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}, byUser: map[uuid.UUID][]userprofile.TopicInterest{}}
+
+	patch := func(body string) (int, map[string]any) {
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPatch, "/me", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer tok")
+		onboardingMux(repo, ir).ServeHTTP(rr, req)
+		var out map[string]any
+		_ = json.Unmarshal(rr.Body.Bytes(), &out)
+		return rr.Code, out
+	}
+
+	code, body := patch(`{"profile_visibility":"private"}`)
+	if code != http.StatusOK || body["profile_visibility"] != "PRIVATE" {
+		t.Fatalf("status=%d body=%v", code, body)
+	}
+	if code, _ := patch(`{"profile_visibility":"EVERYONE"}`); code != http.StatusBadRequest {
+		t.Fatalf("invalid visibility status=%d want 400", code)
 	}
 }
 

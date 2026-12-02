@@ -1,82 +1,32 @@
-import Link from "next/link";
+import { cacheLife } from "next/cache";
 import type { ReactNode } from "react";
 
+import { LivingUniverse } from "@/components/auth/living-universe";
+import { seasonalTheme } from "@/lib/auth/universe-themes";
 import { cn } from "@/lib/utils";
 
-export function AuthShell({
-  children,
-  brandTitle = "Find your people. Build your space.",
-  brandSupport = "Your community starts with you.",
-  className,
-}: {
-  children: ReactNode;
-  brandTitle?: string;
-  brandSupport?: string;
-  className?: string;
-}) {
+/** The season's theme, prerendered and refreshed daily (no per-request clock). */
+async function seasonTheme() {
+  "use cache";
+  cacheLife("days");
+  return seasonalTheme(new Date(), process.env.AUTH_UNIVERSE_THEME);
+}
+
+/**
+ * Sign-in, sign-up, verification and password reset: the Living Universe
+ * on the left (a short band on small screens), the form on the right. The
+ * scene follows the season; `AUTH_UNIVERSE_THEME` pins one for a cosmetic
+ * collection launch. The universe carries the brand, the form carries the
+ * task, so the two sides never repeat each other.
+ */
+export async function AuthShell({ children, className }: { children: ReactNode; className?: string }) {
+  const initial = await seasonTheme();
   return (
-    <div
-      className={cn(
-        "relative min-h-svh overflow-hidden bg-glitch-bg text-glitch-text",
-        className,
-      )}
-    >
-      {/* Atmosphere — restrained geometry, not a second landing hero */}
-      <div
-        className="pointer-events-none absolute inset-0 opacity-40"
-        aria-hidden
-      >
-        <div className="absolute -top-32 -left-24 h-96 w-96 rounded-full bg-glitch-accent/10 blur-3xl" />
-        <div className="absolute right-0 bottom-0 h-[28rem] w-[28rem] translate-x-1/3 translate-y-1/3 rounded-full bg-glitch-accent/5 blur-3xl" />
-        <div
-          className="absolute inset-0 opacity-[0.07]"
-          style={{
-            backgroundImage:
-              "linear-gradient(to right, var(--glitch-border) 1px, transparent 1px), linear-gradient(to bottom, var(--glitch-border) 1px, transparent 1px)",
-            backgroundSize: "48px 48px",
-            maskImage:
-              "radial-gradient(ellipse 70% 60% at 20% 40%, black, transparent)",
-          }}
-        />
-      </div>
-
-      <div className="relative z-10 mx-auto grid min-h-svh w-full max-w-6xl lg:grid-cols-2">
-        {/* Brand panel */}
-        <aside className="hidden flex-col justify-between border-r border-glitch-border/50 p-10 lg:flex lg:p-14">
-          <Link
-            href="/"
-            className="font-display text-2xl font-semibold tracking-tight text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
-          >
-            GLITCH
-          </Link>
-          <div className="max-w-sm space-y-4 pb-8">
-            <p className="font-display text-3xl font-semibold leading-tight tracking-tight text-glitch-text">
-              {brandTitle}
-            </p>
-            <p className="text-base leading-relaxed text-glitch-muted">
-              {brandSupport}
-            </p>
-          </div>
-          <p className="text-xs text-glitch-muted/70">
-            Secured by AWS Cognito. Passwords never touch GLITCH servers.
-          </p>
-        </aside>
-
-        {/* Form column */}
-        <main className="flex flex-col px-5 py-10 sm:px-10 sm:py-14 lg:px-14">
-          <div className="mb-10 flex items-center justify-between lg:hidden">
-            <Link
-              href="/"
-              className="font-display text-xl font-semibold text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
-            >
-              GLITCH
-            </Link>
-          </div>
-          <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center">
-            {children}
-          </div>
-        </main>
-      </div>
+    <div className={cn("min-h-svh bg-glitch-bg text-glitch-text lg:grid lg:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)]", className)}>
+      <LivingUniverse initial={initial} className="h-56 sm:h-64 lg:sticky lg:top-0 lg:h-svh" />
+      <main className="flex flex-col px-5 py-10 sm:px-10 sm:py-14 lg:px-14">
+        <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center">{children}</div>
+      </main>
     </div>
   );
 }

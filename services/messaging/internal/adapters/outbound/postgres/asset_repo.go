@@ -19,8 +19,8 @@ const (
 	// stops at $9 rows (bounded), never a full count.
 	CreateAssetSQL = `
 		INSERT INTO messaging.uploaded_assets (id, owner_user_id, community_id, object_key, storage_bucket,
-		    original_filename, content_type, size_bytes, scan_state, upload_state)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', 'INITIATED'
+		    original_filename, content_type, size_bytes, scan_state, upload_state, direct_conversation_id)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', 'INITIATED', $10
 		WHERE (SELECT count(*) FROM (
 		          SELECT 1 FROM messaging.uploaded_assets
 		          WHERE owner_user_id = $2 AND created_at > now() - interval '1 hour'
@@ -105,7 +105,9 @@ const (
 		WITH f AS (
 		    UPDATE messaging.uploaded_assets
 		       SET upload_state = 'FINALIZED', version = version + 1, updated_at = $5
-		     WHERE id = ANY($1) AND owner_user_id = $2 AND community_id = $3
+		     WHERE id = ANY($1) AND owner_user_id = $2
+		       -- Same scope as the message: the community, or the DM ($8).
+		       AND community_id IS NOT DISTINCT FROM $3 AND direct_conversation_id IS NOT DISTINCT FROM $8
 		       AND upload_state = 'UPLOADED' AND deleted_at IS NULL
 		    RETURNING id, original_filename, content_type, scan_state)
 		, ins AS (
@@ -165,7 +167,8 @@ var _ ports.AssetRepository = (*AssetRepo)(nil)
 func (r *AssetRepo) CreateAsset(ctx context.Context, a ports.NewAsset) (bool, error) {
 	var id uuid.UUID
 	err := r.pool.QueryRow(ctx, CreateAssetSQL,
-		a.ID, a.OwnerUserID, a.CommunityID, a.ObjectKey, a.Bucket, a.OriginalFilename, a.ContentType, a.SizeBytes, a.QuotaPerHour,
+		a.ID, a.OwnerUserID, communityPtr(a.CommunityID), a.ObjectKey, a.Bucket, a.OriginalFilename, a.ContentType, a.SizeBytes, a.QuotaPerHour,
+		communityPtr(a.DirectConversationID),
 	).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -177,10 +180,11 @@ func (r *AssetRepo) CreateAsset(ctx context.Context, a ports.NewAsset) (bool, er
 func (r *AssetRepo) GetForComplete(ctx context.Context, assetID, ownerID uuid.UUID) (ports.AssetForComplete, error) {
 	var out ports.AssetForComplete
 	err := r.pool.QueryRow(ctx, `
-		SELECT object_key, COALESCE(content_type, ''), COALESCE(size_bytes, 0), upload_state
+		SELECT object_key, COALESCE(content_type, ''), COALESCE(size_bytes, 0), upload_state,
+		       direct_conversation_id IS NOT NULL
 		FROM messaging.uploaded_assets
 		WHERE id = $1 AND owner_user_id = $2 AND deleted_at IS NULL`, assetID, ownerID,
-	).Scan(&out.ObjectKey, &out.ContentType, &out.SizeBytes, &out.UploadState)
+	).Scan(&out.ObjectKey, &out.ContentType, &out.SizeBytes, &out.UploadState, &out.Direct)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.AssetForComplete{}, ports.ErrNotFound
 	}

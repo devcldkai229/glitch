@@ -29,6 +29,14 @@ type Config struct {
 
 	// SimulatorEnabled exposes #12 (SUBSCRIPTION_SIMULATOR=enabled). Off by default.
 	SimulatorEnabled bool
+
+	// Payments (GL-ADR-028). PayOS is enabled when all four PAYOS_* are set
+	// (PAYOS_BASE_URL points at the local mock in development).
+	PayOSBaseURL, PayOSClientID, PayOSAPIKey, PayOSChecksumKey string
+	// CardFingerprintKey keys the saved-card fingerprint HMAC (≥ 32 chars).
+	CardFingerprintKey string
+	// PaymentReturnURL / PaymentCancelURL are the web pages PayOS returns to.
+	PaymentReturnURL, PaymentCancelURL string
 }
 
 // MinInternalKeyLen is the shortest accepted internal key.
@@ -64,6 +72,19 @@ func Load(defaultPort string) (Config, error) {
 		CommunityBaseURL: env("COMMUNITY_INTERNAL_URL"), CommunityInternalKey: env("COMMUNITY_INTERNAL_API_KEY"),
 		EntitlementsKey: env("SUBSCRIPTION_INTERNAL_API_KEY"), QuotaKey: env("SUBSCRIPTION_QUOTA_KEY"),
 		SimulatorEnabled: env("SUBSCRIPTION_SIMULATOR") == "enabled",
+		PayOSBaseURL:     env("PAYOS_BASE_URL"), PayOSClientID: env("PAYOS_CLIENT_ID"),
+		PayOSAPIKey: env("PAYOS_API_KEY"), PayOSChecksumKey: env("PAYOS_CHECKSUM_KEY"),
+		CardFingerprintKey: env("PAYMENT_CARD_FINGERPRINT_KEY"),
+		PaymentReturnURL:   env("PAYMENT_RETURN_URL"), PaymentCancelURL: env("PAYMENT_CANCEL_URL"),
+	}
+	if err := validateInternalKey("PAYMENT_CARD_FINGERPRINT_KEY", cfg.CardFingerprintKey); err != nil {
+		return Config{}, err
+	}
+	if cfg.PaymentReturnURL == "" {
+		cfg.PaymentReturnURL = "http://localhost:3000/app/billing/return"
+	}
+	if cfg.PaymentCancelURL == "" {
+		cfg.PaymentCancelURL = cfg.PaymentReturnURL
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")

@@ -623,9 +623,9 @@ func writeOutbox(ctx context.Context, tx pgx.Tx, st *ports.SubState, ch ports.Su
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO subscription.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-			    event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
-			VALUES ($1, 'subscription', $2, $3, $4, 1, $5, $5, $6, $5)`,
-			uuid.Must(uuid.NewV7()), st.Sub.ID, st.Sub.BillingEpoch, e.typ, ch.Now, raw); err != nil {
+			    event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
+			VALUES ($1, 'subscription', $2, $3, $4, 1, $5, $5, $6, $5, $7)`,
+			uuid.Must(uuid.NewV7()), st.Sub.ID, st.Sub.BillingEpoch, e.typ, ch.Now, raw, traceOf(ctx)); err != nil {
 			return err
 		}
 	}

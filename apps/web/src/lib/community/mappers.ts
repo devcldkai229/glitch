@@ -4,6 +4,7 @@
  * bitstring.ts / permissions.ts / Go bits.go.
  */
 
+import { communityTheme } from "./community-theme.ts";
 import type {
   AuditEvent,
   BanRecord,
@@ -19,7 +20,6 @@ import type {
   CommunityVisibility,
   CreateCommunityDraft,
   CommunityWorld,
-  InvitePreview,
   InviteRedemption,
   JoinPolicy,
   JoinRequest,
@@ -47,7 +47,6 @@ import type {
   CreateOwnershipTransferBodyDto,
   DiscoverCommunityItemDto,
   InviteDto,
-  InvitePreviewDto,
   InviteRedemptionItemDto,
   JoinRequestItemDto,
   MemberCardDto,
@@ -88,6 +87,13 @@ const PERMISSION_BIT_ORDER: readonly PermissionBit[] = [
   "VIEW_AUDIT_LOG",
   "START_LIVE",
   "ADMINISTRATOR",
+  "CONNECT_VOICE",
+  "SPEAK",
+  "MUTE_MEMBERS",
+  "DEAFEN_MEMBERS",
+  "MOVE_MEMBERS",
+  "STREAM",
+  "SHARE_SCREEN",
 ];
 
 function normalizeBitString(raw: string): string {
@@ -168,6 +174,7 @@ export function createCommunityBodyFromDraft(
     description: draft.description || null,
     visibility: draft.visibility,
     join_policy: draft.joinPolicy,
+    topic_keys: draft.topicKeys,
   };
 }
 
@@ -185,6 +192,7 @@ export function communityHeaderToAdminMeta(
     rules: opts?.rules ?? h.rules ?? [],
     coverImage: opts?.coverImage ?? "",
     iconImage: opts?.iconImage,
+    primaryLanguage: h.primary_language ?? "",
     ownerUserId: h.owner_user_id,
     version: h.version,
     lifecycleState: lifecycleFromState(h.state),
@@ -208,6 +216,7 @@ export function patchCommunityBodyFromDraft(
     visibility: draft.visibility,
     join_policy: draft.joinPolicy,
     rules: draft.rules,
+    primary_language: draft.primaryLanguage,
   };
 }
 
@@ -264,6 +273,8 @@ export function previewToPublicChannels(
         name: ch.name,
         slug: ch.slug,
         channelType: ch.channel_type as ChannelType,
+        topic: ch.topic ?? undefined,
+        categoryName: cat.name,
       });
     }
   }
@@ -280,20 +291,22 @@ export function communityPreviewToWorld(
     .slice(0, 2)
     .map((w) => w[0]?.toUpperCase() ?? "")
     .join("") || preview.slug.slice(0, 2).toUpperCase();
+  const theme = communityTheme(preview.topic_keys, preview.name);
   return {
     id: preview.id,
     slug: preview.slug,
     name: preview.name,
     description: preview.description ?? "",
     lettermark,
-    accent: "workshop",
+    accent: theme.accent,
     visibility: preview.visibility as CommunityVisibility,
     joinPolicy: preview.join_policy as JoinPolicy,
     memberCount: preview.member_count,
     memberLimit: null,
-    topicKeys: [],
-    topicCategory: "technology",
+    topicKeys: theme.topicKeys,
+    topicCategory: theme.category,
     coverImage: "",
+    artwork: theme.artwork,
     rules: preview.rules ?? [],
     publicChannels: previewToPublicChannels(preview),
   };
@@ -453,6 +466,7 @@ export function treeChannelToNode(
     slowmodeSeconds: 0,
     nsfw: ch.nsfw,
     retentionDays: null,
+    userLimit: ch.user_limit ?? null,
     state: ch.state as ChannelNode["state"],
     position: ch.position,
     unread: false,
@@ -474,6 +488,7 @@ export function channelDetailToNode(d: ChannelDetailDto): ChannelNode {
     slowmodeSeconds: d.slowmode_seconds ?? 0,
     nsfw: d.nsfw,
     retentionDays: d.retention_days ?? null,
+    userLimit: d.user_limit ?? null,
     state: d.state as ChannelNode["state"],
     position: d.position,
     unread: false,
@@ -585,20 +600,6 @@ export function createInviteBodyFromView(input: CreateInviteViewInput): CreateIn
     expires_in,
     channel_id: input.channelId ?? null,
     require_approval: input.requireApproval,
-  };
-}
-
-export function invitePreviewDtoToView(dto: InvitePreviewDto): InvitePreview {
-  const max = dto.max_uses ?? null;
-  const used = dto.used_count ?? 0;
-  return {
-    code: "",
-    communityId: dto.community_id,
-    status: "VALID",
-    requireApproval: dto.require_approval,
-    expiresAt: dto.expires_at ?? null,
-    usesRemaining: max == null ? null : Math.max(0, max - used),
-    maxUses: max,
   };
 }
 

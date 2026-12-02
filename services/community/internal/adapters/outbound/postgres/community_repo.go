@@ -71,12 +71,12 @@ func (r *CommunityRepo) CreateCommunity(ctx context.Context, in ports.CreateComm
 		INSERT INTO community.communities (
 			id, owner_user_id, slug, slug_normalized, name, description,
 			visibility, join_policy, member_limit, member_count, state,
-			created_at, updated_at, version
+			settings, created_at, updated_at, version
 		) VALUES (
-			$1,$2,$3,$4,$5,$6,$7,$8,$9,1,'ACTIVE',$10,$10,1
+			$1,$2,$3,$4,$5,$6,$7,$8,$9,1,'ACTIVE',$11,$10,$10,1
 		)`,
 		in.ID, in.OwnerUserID, in.Slug, in.SlugNormalized, in.Name, in.Description,
-		in.Visibility, in.JoinPolicy, in.MemberLimit, now,
+		in.Visibility, in.JoinPolicy, in.MemberLimit, now, createSettings(in.TopicKeys),
 	)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -213,7 +213,7 @@ func (r *CommunityRepo) ListSidebar(ctx context.Context, userID uuid.UUID) ([]po
 const communityHeaderSelect = `
 		SELECT id, owner_user_id, slug, name, description, icon_object_key, banner_object_key,
 		       visibility, join_policy, member_count, member_limit, state, policy_version,
-		       rules_version, settings, version, created_at, updated_at
+		       rules_version, settings, version, created_at, updated_at, primary_language
 		FROM community.communities`
 
 // GetHeaderByID loads a community by PK.
@@ -234,7 +234,7 @@ func (r *CommunityRepo) scanHeader(ctx context.Context, sql string, arg any) (po
 	err := r.pool.QueryRow(ctx, sql, arg).Scan(
 		&h.ID, &h.OwnerUserID, &h.Slug, &h.Name, &h.Description, &h.IconObjectKey, &h.BannerObjectKey,
 		&h.Visibility, &h.JoinPolicy, &h.MemberCount, &h.MemberLimit, &h.State, &h.PolicyVersion,
-		&h.RulesVersion, &settings, &h.Version, &h.CreatedAt, &h.UpdatedAt,
+		&h.RulesVersion, &settings, &h.Version, &h.CreatedAt, &h.UpdatedAt, &h.PrimaryLanguage,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.CommunityHeader{}, ErrNotFound
@@ -242,11 +242,9 @@ func (r *CommunityRepo) scanHeader(ctx context.Context, sql string, arg any) (po
 	if err != nil {
 		return ports.CommunityHeader{}, err
 	}
-	rules, err := rulesFromSettings(settings)
-	if err != nil {
+	if err := headerSettings(&h, settings); err != nil {
 		return ports.CommunityHeader{}, err
 	}
-	h.Rules = rules
 	return h, nil
 }
 
@@ -323,7 +321,7 @@ func scanHeaderRow(br pgx.BatchResults) (ports.CommunityHeader, error) {
 	err := br.QueryRow().Scan(
 		&h.ID, &h.OwnerUserID, &h.Slug, &h.Name, &h.Description, &h.IconObjectKey, &h.BannerObjectKey,
 		&h.Visibility, &h.JoinPolicy, &h.MemberCount, &h.MemberLimit, &h.State, &h.PolicyVersion,
-		&h.RulesVersion, &settings, &h.Version, &h.CreatedAt, &h.UpdatedAt,
+		&h.RulesVersion, &settings, &h.Version, &h.CreatedAt, &h.UpdatedAt, &h.PrimaryLanguage,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.CommunityHeader{}, ErrNotFound
@@ -331,11 +329,9 @@ func scanHeaderRow(br pgx.BatchResults) (ports.CommunityHeader, error) {
 	if err != nil {
 		return ports.CommunityHeader{}, err
 	}
-	rules, err := rulesFromSettings(settings)
-	if err != nil {
+	if err := headerSettings(&h, settings); err != nil {
 		return ports.CommunityHeader{}, err
 	}
-	h.Rules = rules
 	return h, nil
 }
 
@@ -533,14 +529,16 @@ func (r *CommunityRepo) Discover(ctx context.Context, limit int, cursor *ports.D
 	var err error
 	if cursor == nil {
 		rows, err = r.pool.Query(ctx, `
-			SELECT id, slug, name, icon_object_key, member_count, created_at
+			SELECT id, slug, name, description, icon_object_key, banner_object_key,
+			       settings->'topic_keys', member_count, created_at
 			FROM community.communities
 			WHERE visibility = 'PUBLIC' AND state = 'ACTIVE' AND deleted_at IS NULL
 			ORDER BY created_at DESC, id DESC
 			LIMIT $1`, limit)
 	} else {
 		rows, err = r.pool.Query(ctx, `
-			SELECT id, slug, name, icon_object_key, member_count, created_at
+			SELECT id, slug, name, description, icon_object_key, banner_object_key,
+			       settings->'topic_keys', member_count, created_at
 			FROM community.communities
 			WHERE visibility = 'PUBLIC' AND state = 'ACTIVE' AND deleted_at IS NULL
 			  AND (created_at, id) < ($1, $2)
@@ -554,8 +552,13 @@ func (r *CommunityRepo) Discover(ctx context.Context, limit int, cursor *ports.D
 	out := make([]ports.DiscoverRow, 0, limit)
 	for rows.Next() {
 		var row ports.DiscoverRow
-		if err := rows.Scan(&row.ID, &row.Slug, &row.Name, &row.IconObjectKey, &row.MemberCount, &row.CreatedAt); err != nil {
+		var topics []byte
+		if err := rows.Scan(&row.ID, &row.Slug, &row.Name, &row.Description, &row.IconObjectKey,
+			&row.BannerObjectKey, &topics, &row.MemberCount, &row.CreatedAt); err != nil {
 			return nil, err
+		}
+		if len(topics) > 0 {
+			_ = json.Unmarshal(topics, &row.TopicKeys) // malformed → no topics, never a failed listing
 		}
 		out = append(out, row)
 	}
@@ -588,7 +591,14 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 		if in.BannerObjectKey != nil {
 			updates["banner_object_key"] = *in.BannerObjectKey
 		}
-		if in.Rules != nil {
+		if in.PrimaryLanguage != nil {
+			if *in.PrimaryLanguage == "" {
+				updates["primary_language"] = nil
+			} else {
+				updates["primary_language"] = *in.PrimaryLanguage
+			}
+		}
+		if in.Rules != nil || in.AI != nil || in.TopicKeys != nil {
 			var cur struct {
 				Settings []byte `gorm:"column:settings"`
 			}
@@ -601,12 +611,25 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 				}
 				return err
 			}
-			merged, err := mergeSettingsRules(cur.Settings, *in.Rules)
-			if err != nil {
-				return err
+			merged := cur.Settings
+			var err error
+			if in.Rules != nil {
+				if merged, err = mergeSettingsRules(merged, *in.Rules); err != nil {
+					return err
+				}
+				updates["rules_version"] = gorm.Expr("rules_version + 1")
+			}
+			if in.AI != nil {
+				if merged, err = mergeSettingsAI(merged, *in.AI); err != nil {
+					return err
+				}
+			}
+			if in.TopicKeys != nil {
+				if merged, err = mergeSettingsTopics(merged, *in.TopicKeys); err != nil {
+					return err
+				}
 			}
 			updates["settings"] = merged
-			updates["rules_version"] = gorm.Expr("rules_version + 1")
 		}
 		res := tx.Table("community.communities").
 			Where("id = ? AND version = ? AND deleted_at IS NULL", in.ID, in.ExpectedVersion).
@@ -626,6 +649,7 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			Description     *string
 			IconObjectKey   *string
 			BannerObjectKey *string
+			PrimaryLanguage *string `gorm:"column:primary_language"`
 			Visibility      string
 			JoinPolicy      string
 			MemberCount     int
@@ -639,7 +663,7 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			UpdatedAt       time.Time
 		}
 		if err := tx.Table("community.communities").
-			Select("id, owner_user_id, slug, name, description, icon_object_key, banner_object_key, visibility, join_policy, member_count, member_limit, state, policy_version, rules_version, settings, version, created_at, updated_at").
+			Select("id, owner_user_id, slug, name, description, icon_object_key, banner_object_key, visibility, join_policy, member_count, member_limit, state, policy_version, rules_version, settings, version, created_at, updated_at, primary_language").
 			Where("id = ?", in.ID).
 			Take(&row).Error; err != nil {
 			return err
@@ -668,6 +692,28 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			return err
 		}
 
+		if in.AI != nil {
+			ids := make([]string, 0, len(in.AI.DisabledChannelIDs))
+			for _, id := range in.AI.DisabledChannelIDs {
+				ids = append(ids, id.String())
+			}
+			aiPayload, _ := json.Marshal(map[string]any{
+				"community_id":         in.ID.String(),
+				"enabled":              in.AI.Enabled,
+				"disabled_channel_ids": ids,
+				"version":              row.Version,
+			})
+			if err := tx.Exec(`
+				INSERT INTO community.outbox_events (
+					event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
+					schema_version, occurred_at, created_at, payload, next_attempt_at
+				) VALUES (?, 'community', ?, ?, 'community.ai_settings_changed', 1, ?, ?, ?::jsonb, ?)`,
+				in.AIOutboxID, in.ID, row.Version, in.Now, in.Now, string(aiPayload), in.Now,
+			).Error; err != nil {
+				return err
+			}
+		}
+
 		rules, err := rulesFromSettings(row.Settings)
 		if err != nil {
 			return err
@@ -677,7 +723,8 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			Description: row.Description, IconObjectKey: row.IconObjectKey, BannerObjectKey: row.BannerObjectKey,
 			Visibility: row.Visibility, JoinPolicy: row.JoinPolicy, MemberCount: row.MemberCount,
 			MemberLimit: row.MemberLimit, State: row.State, PolicyVersion: row.PolicyVersion,
-			Rules: rules, RulesVersion: row.RulesVersion,
+			Rules: rules, RulesVersion: row.RulesVersion, AI: aiFromSettings(row.Settings),
+			TopicKeys: topicsFromSettings(row.Settings), PrimaryLanguage: row.PrimaryLanguage,
 			Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		}
 		return nil
@@ -948,6 +995,15 @@ func (r *CommunityRepo) JoinCommunity(ctx context.Context, in ports.JoinInput) (
 		}
 		if in.IdempotencyKey != nil {
 			payload["idempotency_key"] = in.IdempotencyKey.String()
+		}
+		// A PENDING membership is a join request: name who can resolve it so
+		// Notification can tell them without asking Community for permissions.
+		if status == "PENDING" {
+			approvers, err := joinApprovers(ctx, tx, in.CommunityID, now)
+			if err != nil {
+				return ports.JoinResult{}, err
+			}
+			payload["approver_user_ids"] = approvers
 		}
 		raw, _ := json.Marshal(payload)
 		_, err = tx.Exec(ctx, `
@@ -1510,6 +1566,7 @@ func (r *CommunityRepo) ResolveJoinRequest(ctx context.Context, in ports.Resolve
 		payload, _ := json.Marshal(map[string]any{
 			"community_id": in.CommunityID.String(), "user_id": in.UserID.String(),
 			"membership_id": mid.String(), "status": "ACTIVE", "via": "approve",
+			"actor_user_id": in.ActorUserID.String(),
 		})
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.outbox_events (
@@ -1548,6 +1605,7 @@ func (r *CommunityRepo) ResolveJoinRequest(ctx context.Context, in ports.Resolve
 		payload, _ := json.Marshal(map[string]any{
 			"community_id": in.CommunityID.String(), "user_id": in.UserID.String(),
 			"membership_id": mid.String(), "reason": "rejected",
+			"actor_user_id": in.ActorUserID.String(),
 		})
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.outbox_events (

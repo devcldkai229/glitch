@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "tech",
+  "label_vi": "Công nghệ",
+  "label_en": "Technology",
+  "group": "tech",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "đồ điện tử",
+      "quyền sửa chữa",
+      "thiết bị cũ"
+    ],
+    "en": [
+      "bought tech",
+      "repair culture",
+      "digital life"
+    ]
+  }
+}

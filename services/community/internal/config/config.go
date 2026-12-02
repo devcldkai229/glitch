@@ -24,6 +24,10 @@ type Config struct {
 	// InternalAPIKey authenticates service-to-service calls into Community (#57/#59).
 	InternalAPIKey string
 
+	// Subscription #13 (plan limits). Empty URL = hard caps only (logged).
+	SubscriptionInternalURL string
+	SubscriptionInternalKey string
+
 	S3Endpoint        string
 	S3PresignEndpoint string
 	S3Bucket          string
@@ -54,22 +58,24 @@ func Load(defaultPort string) (Config, error) {
 		}
 	}
 	cfg := Config{
-		Port:                port,
-		DatabaseURL:         strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		Issuer:              strings.TrimSpace(os.Getenv("COGNITO_ISSUER")),
-		ClientID:            strings.TrimSpace(os.Getenv("COGNITO_CLIENT_ID")),
-		JWKSURL:             strings.TrimSpace(os.Getenv("JWKS_URL")),
-		JWKSCacheTTL:        ttl,
-		IdentityBaseURL:     strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_URL")),
-		IdentityInternalKey: strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_API_KEY")),
-		InternalAPIKey:      strings.TrimSpace(os.Getenv("COMMUNITY_INTERNAL_API_KEY")),
-		S3Endpoint:          strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
-		S3PresignEndpoint:   strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
-		S3Bucket:            strings.TrimSpace(os.Getenv("S3_BUCKET")),
-		S3Region:            strings.TrimSpace(os.Getenv("S3_REGION")),
-		S3AccessKeyID:       strings.TrimSpace(os.Getenv("S3_ACCESS_KEY_ID")),
-		S3SecretAccessKey:   strings.TrimSpace(os.Getenv("S3_SECRET_ACCESS_KEY")),
-		S3PresignTTL:        s3TTL,
+		Port:                    port,
+		DatabaseURL:             strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		Issuer:                  strings.TrimSpace(os.Getenv("COGNITO_ISSUER")),
+		ClientID:                strings.TrimSpace(os.Getenv("COGNITO_CLIENT_ID")),
+		JWKSURL:                 strings.TrimSpace(os.Getenv("JWKS_URL")),
+		JWKSCacheTTL:            ttl,
+		IdentityBaseURL:         strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_URL")),
+		IdentityInternalKey:     strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_API_KEY")),
+		SubscriptionInternalURL: strings.TrimRight(strings.TrimSpace(os.Getenv("SUBSCRIPTION_INTERNAL_URL")), "/"),
+		SubscriptionInternalKey: strings.TrimSpace(os.Getenv("SUBSCRIPTION_INTERNAL_API_KEY")),
+		InternalAPIKey:          strings.TrimSpace(os.Getenv("COMMUNITY_INTERNAL_API_KEY")),
+		S3Endpoint:              strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
+		S3PresignEndpoint:       strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
+		S3Bucket:                strings.TrimSpace(os.Getenv("S3_BUCKET")),
+		S3Region:                strings.TrimSpace(os.Getenv("S3_REGION")),
+		S3AccessKeyID:           strings.TrimSpace(os.Getenv("S3_ACCESS_KEY_ID")),
+		S3SecretAccessKey:       strings.TrimSpace(os.Getenv("S3_SECRET_ACCESS_KEY")),
+		S3PresignTTL:            s3TTL,
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")

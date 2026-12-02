@@ -15,6 +15,11 @@ const defaultClaimLimit = 100
 type Claimer struct {
 	Pool  *pgxpool.Pool
 	Limit int
+	// BeforePublish runs for every event before it is published (cache
+	// invalidation: a client refetching after the realtime event must not
+	// read a stale cache entry). An error leaves the event unpublished, so it
+	// is retried with backoff. Optional.
+	BeforePublish func(ctx context.Context, env Envelope) error
 }
 
 func (c *Claimer) limit() int {
@@ -133,6 +138,13 @@ func (c *Claimer) ProcessOnce(ctx context.Context, pub Publisher) (int, error) {
 			failIDs = append(failIDs, e.EventID)
 			failCode = "bad_envelope"
 			continue
+		}
+		if c.BeforePublish != nil {
+			if err := c.BeforePublish(ctx, env); err != nil {
+				failIDs = append(failIDs, e.EventID)
+				failCode = "invalidate_failed"
+				continue
+			}
 		}
 		if err := pub.Publish(ctx, ch, env); err != nil {
 			failIDs = append(failIDs, e.EventID)

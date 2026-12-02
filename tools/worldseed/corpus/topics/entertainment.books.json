@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "entertainment.books",
+  "label_vi": "Sách & văn học",
+  "label_en": "Books & Literature",
+  "group": "entertainment",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "sách",
+      "thư viện",
+      "đọc chung"
+    ],
+    "en": [
+      "reading habits",
+      "book clubs",
+      "libraries"
+    ]
+  }
+}

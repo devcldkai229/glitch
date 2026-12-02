@@ -1,14 +1,16 @@
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 const STEPS = [
-  { n: 1, label: "Identity" },
-  { n: 2, label: "Interests" },
-  { n: 3, label: "Your space" },
+  { n: 1, label: "onboarding.steps.identity" },
+  { n: 2, label: "onboarding.steps.interests" },
+  { n: 3, label: "onboarding.steps.space" },
 ] as const;
 
 export function OnboardingProgress({ current }: { current: 1 | 2 | 3 }) {
+  const t = useT();
   return (
-    <nav aria-label="Onboarding progress" className="w-full">
+    <nav aria-label={t("onboarding.progress")} className="w-full">
       <ol className="flex items-center gap-2 sm:gap-3">
         {STEPS.map((step, i) => {
           const active = step.n === current;
@@ -37,7 +39,7 @@ export function OnboardingProgress({ current }: { current: 1 | 2 | 3 }) {
                     active ? "text-glitch-text" : "text-glitch-muted",
                   )}
                 >
-                  {step.label}
+                  {t(step.label)}
                 </span>
               </div>
               {i < STEPS.length - 1 && (
@@ -54,7 +56,7 @@ export function OnboardingProgress({ current }: { current: 1 | 2 | 3 }) {
         })}
       </ol>
       <p className="mt-2 text-xs text-glitch-muted sm:hidden">
-        Step {current} of 3 — {STEPS[current - 1].label}
+        {t("onboarding.stepOf", { current, label: t(STEPS[current - 1].label) })}
       </p>
     </nav>
   );

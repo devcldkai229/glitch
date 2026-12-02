@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WorldSeed conversation source (not a database record)",
+  "type": "object",
+  "required": ["session_id", "community_concept_id", "topic_key_proposed", "language", "intent", "source", "review_status", "speaker_slots", "turns"],
+  "properties": {
+    "session_id": {"type":"string", "minLength":1},
+    "community_concept_id": {"type":["string","null"]},
+    "topic_key_proposed": {"type":"string"},
+    "language": {"type":"string"},
+    "intent": {"type":"string"},
+    "source": {"type":"string"},
+    "review_status": {"enum":["UNREVIEWED","REVIEWED","REJECTED"]},
+    "speaker_slots": {"type":"array","minItems":2,"uniqueItems":true,"items":{"type":"string"}},
+    "turns": {"type":"array","minItems":2,"items":{"type":"object","required":["speaker","body","delay_seconds"],"properties":{"speaker":{"type":"string"},"body":{"type":"string","minLength":1,"maxLength":4000},"delay_seconds":{"type":"integer","minimum":0}},"additionalProperties":false}}
+  },
+  "additionalProperties":false
+}

@@ -43,8 +43,23 @@ type Create struct {
 	Store    ports.ObjectStore
 	Bucket   string
 	MaxBytes int64
-	Now      func() time.Time
+	// Plans is Subscription (message.attachment_max_mb, upload.storage_mb_month
+	// for the channel's community). nil = environment limit only.
+	Plans ports.PlanQuota
+	Now   func() time.Time
 }
+
+// Plan features enforced on uploads.
+const (
+	FeatureAttachmentMaxMB = "message.attachment_max_mb"
+	FeatureStorageMBMonth  = "upload.storage_mb_month"
+)
+
+// mib rounds a byte size up to whole MiB (quota units).
+func mib(size int64) int64 { return (size + (1 << 20) - 1) >> 20 }
+
+// reserveLease outlives the presigned PUT; Subscription expires leases on its own.
+const reserveLease = asset.PresignTTLSeconds*time.Second + 10*time.Minute
 
 // Handle validates before any I/O, signs locally (no network), then inserts with
 // the hourly quota in one statement. The object key is server-generated.
@@ -76,19 +91,59 @@ func (h *Create) Handle(ctx context.Context, in CreateInput) (CreateResult, erro
 		return CreateResult{}, err
 	}
 	id := uuid.Must(uuid.NewV7())
+	reserved := false
+	direct := az.DirectConversationID != uuid.Nil
+	// A DM has no community plan: its uploads are bounded by MaxBytes and the
+	// hourly upload quota only (GL-ADR-031).
+	if h.Plans != nil && !direct {
+		e, err := h.Plans.Feature(ctx, "COMMUNITY", az.CommunityID, FeatureAttachmentMaxMB)
+		if err != nil {
+			return CreateResult{}, apperrors.ErrUnavailable
+		}
+		if !e.Allowed || (e.Limit != nil && in.Size > *e.Limit<<20) {
+			var limit int64
+			if e.Limit != nil {
+				limit = *e.Limit
+			}
+			return CreateResult{}, &apperrors.QuotaError{Feature: FeatureAttachmentMaxMB, Limit: limit}
+		}
+		// The asset id is the idempotent operation key; #24 commits it.
+		switch err := h.Plans.Reserve(ctx, id, "COMMUNITY", az.CommunityID, FeatureStorageMBMonth, mib(in.Size), reserveLease); {
+		case errors.Is(err, ports.ErrQuotaExceeded):
+			return CreateResult{}, &apperrors.QuotaError{Feature: FeatureStorageMBMonth}
+		case err != nil:
+			return CreateResult{}, apperrors.ErrUnavailable
+		}
+		reserved = true
+	}
+	release := func() {
+		if reserved {
+			// Best effort: an unreleased lease expires in Subscription anyway.
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			defer cancel()
+			_ = h.Plans.Release(rctx, id)
+		}
+	}
 	key := fmt.Sprintf("messaging/%s/%s", az.CommunityID, id)
+	if direct {
+		key = fmt.Sprintf("messaging/dm/%s/%s", az.DirectConversationID, id)
+	}
 	url, err := h.Store.PresignPut(ctx, key, ct, in.Size)
 	if err != nil {
+		release()
 		return CreateResult{}, apperrors.ErrUnavailable
 	}
 	ok, err := h.Repo.CreateAsset(ctx, ports.NewAsset{
-		ID: id, OwnerUserID: userID, CommunityID: az.CommunityID, ObjectKey: key, Bucket: h.Bucket,
+		ID: id, OwnerUserID: userID, CommunityID: az.CommunityID, DirectConversationID: az.DirectConversationID,
+		ObjectKey: key, Bucket: h.Bucket,
 		OriginalFilename: name, ContentType: ct, SizeBytes: in.Size, QuotaPerHour: asset.UploadQuotaPerHr,
 	})
 	if err != nil {
+		release()
 		return CreateResult{}, err
 	}
 	if !ok {
+		release()
 		return CreateResult{}, apperrors.ErrRateLimited
 	}
 	return CreateResult{
@@ -109,6 +164,8 @@ type Complete struct {
 	Users ports.UserResolver
 	Repo  ports.AssetRepository
 	Store ports.ObjectStore
+	// Plans commits the storage reservation made by #23 (nil = no quota).
+	Plans ports.PlanQuota
 }
 
 // Handle checks the stored object matches what the intent declared (the presign
@@ -145,7 +202,17 @@ func (h *Complete) Handle(ctx context.Context, in CompleteInput) error {
 		return apperrors.ErrUnavailable
 	}
 	if size != a.SizeBytes || asset.NormalizeContentType(ct) != a.ContentType {
+		if h.Plans != nil && !a.Direct {
+			_ = h.Plans.Release(ctx, in.AssetID)
+		}
 		return apperrors.ErrAttachmentInvalid
+	}
+	if h.Plans != nil && !a.Direct {
+		// Commit before the state change: a failed commit leaves the asset
+		// INITIATED, so the client's retry of #24 commits again (idempotent).
+		if err := h.Plans.Commit(ctx, in.AssetID, mib(size)); err != nil {
+			return apperrors.ErrUnavailable
+		}
 	}
 	// false = a concurrent complete won the transition; the outcome is the same.
 	if _, err := h.Repo.MarkUploaded(ctx, in.AssetID, userID); err != nil {

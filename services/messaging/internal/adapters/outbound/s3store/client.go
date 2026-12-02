@@ -223,6 +223,22 @@ func (c *Client) GetObjectHeadBytes(ctx context.Context, objectKey string, n int
 	return buf, nil
 }
 
+// GetObject streams a whole object (sticker files: a few hundred KB, immutable).
+func (c *Client) GetObject(ctx context.Context, objectKey string) (io.ReadCloser, int64, error) {
+	out, err := c.api.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(objectKey)})
+	if err != nil {
+		if isNotFound(err) {
+			return nil, 0, ErrNotFound
+		}
+		return nil, 0, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	var size int64
+	if out.ContentLength != nil {
+		size = *out.ContentLength
+	}
+	return out.Body, size, nil
+}
+
 func isNotFound(err error) bool {
 	if err == nil {
 		return false

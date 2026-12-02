@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/canceldeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/checkblocks"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/createblock"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getpreferences"
@@ -95,6 +97,7 @@ type patchMeRequest struct {
 	Bio         *string `json:"bio"`
 	Locale      *string `json:"locale"`
 	Timezone    *string `json:"timezone"`
+	Visibility  *string `json:"profile_visibility"`
 	AvatarKind  *string `json:"avatar_kind"`
 	AvatarStyle *string `json:"avatar_style"`
 	AvatarSeed  *string `json:"avatar_seed"`
@@ -120,6 +123,7 @@ func handlePatchMe(h *updateprofile.Handler) http.HandlerFunc {
 			Bio:         req.Bio,
 			Locale:      req.Locale,
 			Timezone:    req.Timezone,
+			Visibility:  req.Visibility,
 			AvatarKind:  req.AvatarKind,
 			AvatarStyle: req.AvatarStyle,
 			AvatarSeed:  req.AvatarSeed,
@@ -168,7 +172,7 @@ func handleGetByID(h *getprofile.Handler) http.HandlerFunc {
 			writeAppError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, toMeResponse(profile))
+		writeJSON(w, http.StatusOK, toProfileView(profile))
 	}
 }
 
@@ -188,7 +192,7 @@ func handleGetByHandle(h *getprofile.Handler) http.HandlerFunc {
 			writeAppError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, toMeResponse(profile))
+		writeJSON(w, http.StatusOK, toProfileView(profile))
 	}
 }
 
@@ -619,6 +623,10 @@ func writeAppError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "version_conflict", "resource was updated concurrently; reload and retry")
 	case errors.Is(err, requestdeletion.ErrConflict):
 		writeError(w, http.StatusConflict, "deletion_conflict", "an open deletion request already exists")
+	case errors.Is(err, canceldeletion.ErrNotCancellable):
+		writeError(w, http.StatusConflict, "deletion_in_progress", "account erasure already started")
+	case errors.Is(err, requestdeletion.ErrUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "ownership check unavailable, try again")
 	case errors.Is(err, requestdeletion.ErrIneligible):
 		writeError(w, http.StatusConflict, "deletion_ineligible", "account is not eligible to request deletion")
 	case errors.Is(err, updateprofile.ErrHandleTaken):
@@ -635,6 +643,8 @@ func writeAppError(w http.ResponseWriter, err error) {
 		errors.Is(err, listblocks.ErrInvalidInput),
 		errors.Is(err, listsessions.ErrInvalidInput),
 		errors.Is(err, requestdeletion.ErrInvalidInput),
+		errors.Is(err, canceldeletion.ErrInvalidInput),
+		errors.Is(err, getdeletion.ErrInvalidInput),
 		errors.Is(err, resolvebatch.ErrInvalidInput),
 		errors.Is(err, checkblocks.ErrInvalidInput),
 		errors.Is(err, resolvebyoidc.ErrInvalidInput),
@@ -653,6 +663,8 @@ func writeAppError(w http.ResponseWriter, err error) {
 		errors.Is(err, listblocks.ErrNotFound),
 		errors.Is(err, listsessions.ErrNotFound),
 		errors.Is(err, requestdeletion.ErrNotFound),
+		errors.Is(err, canceldeletion.ErrNotFound),
+		errors.Is(err, getdeletion.ErrNotFound),
 		errors.Is(err, getuserstatus.ErrNotFound),
 		errors.Is(err, resolvebyoidc.ErrNotFound),
 		errors.Is(err, unblock.ErrNotFound),
@@ -665,6 +677,24 @@ func writeAppError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "object storage temporarily unavailable")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "unexpected error")
+	}
+}
+
+// toProfileView is another user's profile. A restricted (private, not a
+// friend) view carries only the basics plus "restricted": true.
+func toProfileView(v getprofile.View) any {
+	if !v.Restricted {
+		return toMeResponse(v.Profile)
+	}
+	kind := string(v.AvatarKind)
+	if kind == "" {
+		kind = string(userprofile.AvatarKindNone)
+	}
+	return map[string]any{
+		"id": v.ID.String(), "handle": v.Handle, "display_name": v.DisplayName, "status": string(v.Status),
+		"profile_visibility": string(v.ProfileVisibility), "avatar_kind": kind, "avatar_style": v.AvatarStyle,
+		"avatar_seed": v.AvatarSeed, "avatar_object_key": v.AvatarObjectKey, "restricted": true,
+		"created_at": v.CreatedAt.UTC().Format(time.RFC3339),
 	}
 }
 

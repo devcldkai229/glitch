@@ -8,6 +8,10 @@
  * - Subscriptions are reference counted: several components can follow the
  *   same channel; the socket sends `sub`/`unsub` only on the first/last.
  * - Reconnect with full-jitter backoff; 4401 refreshes the session first.
+ * - `reauth_required` (a minute before the token expires): refresh the
+ *   session, fetch a fresh ticket and send `reauth`, so the socket survives
+ *   token renewal without a reconnect.
+ * - `typing(channelId)` announces typing (throttled to one frame per 3s).
  * - Frames are handed to `onFrame`; the provider turns them into cache work.
  */
 
@@ -38,6 +42,7 @@ export class RealtimeConnection {
   private ping: ReturnType<typeof setInterval> | null = null;
   private stopped = true;
   private refCounter = 0;
+  private typedAt = new Map<string, number>();
 
   constructor(private readonly opts: Options) {}
 
@@ -97,6 +102,14 @@ export class RealtimeConnection {
     };
   }
 
+  /** Tell the channel this user is typing (server throttles too). */
+  typing(channelId: string) {
+    const now = Date.now();
+    if (now - (this.typedAt.get(channelId) ?? 0) < 3_000) return;
+    this.typedAt.set(channelId, now);
+    this.send("typing", { channel_id: channelId });
+  }
+
   /** Drop ids the server revoked (it already unsubscribed them). */
   forget(channelIds: string[], communityIds: string[]) {
     channelIds.forEach((id) => this.channels.delete(id));
@@ -153,17 +166,15 @@ export class RealtimeConnection {
     this.setState(this.attempt === 0 ? "connecting" : "reconnecting");
     let url: string;
     try {
-      const res = await fetch("/api/realtime/ticket", { method: "POST", credentials: "same-origin", cache: "no-store" });
-      if (res.status === 401) {
+      const t = await this.fetchTicket();
+      if (t === "signed-out") {
         this.stopped = true;
         this.setState("idle");
         return;
       }
-      if (!res.ok) throw new Error(`ticket ${res.status}`);
-      const body = (await res.json()) as { ticket: string; wsUrl: string | null };
-      const base = body.wsUrl || this.opts.defaultUrl;
+      const base = t.wsUrl || this.opts.defaultUrl;
       if (!base) throw new Error("no realtime url");
-      url = `${base}${base.includes("?") ? "&" : "?"}ticket=${encodeURIComponent(body.ticket)}`;
+      url = `${base}${base.includes("?") ? "&" : "?"}ticket=${encodeURIComponent(t.ticket)}`;
     } catch {
       this.scheduleReconnect();
       return;
@@ -186,6 +197,7 @@ export class RealtimeConnection {
         this.ping = setInterval(() => this.send("ping", {}), hb);
         this.resubscribe();
       }
+      if (frame.op === "reauth_required") void this.reauth();
       if (frame.op === "reconnect") {
         const after = Number((frame.d as { after_ms?: number } | undefined)?.after_ms) || 0;
         ws.close(4000, "server asked to reconnect");
@@ -212,6 +224,24 @@ export class RealtimeConnection {
       }
       this.scheduleReconnect();
     };
+  }
+
+  private async fetchTicket(): Promise<{ ticket: string; wsUrl: string | null } | "signed-out"> {
+    const res = await fetch("/api/realtime/ticket", { method: "POST", credentials: "same-origin", cache: "no-store" });
+    if (res.status === 401) return "signed-out";
+    if (!res.ok) throw new Error(`ticket ${res.status}`);
+    return (await res.json()) as { ticket: string; wsUrl: string | null };
+  }
+
+  /** Renew the socket's authorization in place (no reconnect, no resubscribe). */
+  private async reauth() {
+    try {
+      await this.opts.refreshSession();
+      const t = await this.fetchTicket();
+      if (t !== "signed-out") this.send("reauth", { ticket: t.ticket });
+    } catch {
+      // The server closes with 4401 at expiry; the reconnect path takes over.
+    }
   }
 
   private scheduleReconnect() {

@@ -1,0 +1,47 @@
+{
+  "name": "search",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "root": "services/search",
+  "sourceRoot": "services/search/src",
+  "tags": ["type:service", "lang:py", "scope:search"],
+  "implicitDependencies": ["glitch-ai"],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/search",
+        "command": "uv run --frozen ruff check . && uv run --frozen ruff format --check ."
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/search",
+        "command": "uv run --frozen mypy src"
+      }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/search",
+        "command": "uv run --frozen pytest tests/unit -q"
+      }
+    },
+    "test-integration": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/search",
+        "command": "uv run --frozen pytest tests/integration -q -rs"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": ["{workspaceRoot}/dist/py/search"],
+      "options": {
+        "cwd": "services/search",
+        "command": "uv build --package glitch-search --out-dir ../../dist/py/search"
+      }
+    }
+  }
+}

@@ -2,20 +2,34 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"log"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/cachedstore"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/redisx"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/snspub"
+	"github.com/devcldkai229/glitch/services/subscription/internal/platform/cachex"
 	"github.com/devcldkai229/glitch/services/subscription/internal/relay"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "subscription", "outbox-relay")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		log.Fatal("DATABASE_URL is required")
@@ -43,6 +57,12 @@ func main() {
 	}
 	defer func() { _ = rdb.Close() }()
 
+	cache, err := cachex.FromEnvStrict(ctx, "subscription:")
+	if err != nil {
+		log.Fatalf("cache: %v", err)
+	}
+	defer func() { _ = cache.Close() }()
+
 	pub := &relay.MultiPublisher{Redis: &relay.RedisPublisher{Client: rdb}, SNS: relay.NoopSNS{}}
 	if topic := os.Getenv("SNS_TOPIC_ARN"); topic != "" {
 		sp, err := snspub.New(snspub.Config{
@@ -60,7 +80,7 @@ func main() {
 	runner := &relay.Runner{
 		Pool:         pool,
 		Publisher:    pub,
-		Claimer:      &relay.Claimer{Pool: pool, Limit: 100},
+		Claimer:      &relay.Claimer{Pool: pool, Limit: 100, BeforePublish: invalidator(cache)},
 		PollInterval: 500 * time.Millisecond,
 		CleanupEvery: time.Minute,
 		ListenChan:   "subscription_outbox",
@@ -71,4 +91,23 @@ func main() {
 		log.Fatalf("relay: %v", err)
 	}
 	log.Printf("subscription outbox-relay stopped")
+}
+
+// invalidator bumps the subscriber's entitlement epoch before publishing.
+func invalidator(cache *cachex.Cache) func(context.Context, relay.Envelope) error {
+	if cache == nil {
+		return nil
+	}
+	return func(ctx context.Context, env relay.Envelope) error {
+		var p struct {
+			SubscriberType string `json:"subscriber_type"`
+			SubscriberID   string `json:"subscriber_id"`
+		}
+		_ = json.Unmarshal(env.Payload, &p)
+		id, err := uuid.Parse(p.SubscriberID)
+		if err != nil {
+			return nil
+		}
+		return cachedstore.Invalidate(ctx, cache, env.EventType, p.SubscriberType, id)
+	}
 }

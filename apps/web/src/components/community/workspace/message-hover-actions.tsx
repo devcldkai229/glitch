@@ -1,7 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import {
   Copy,
+  Flag,
   History,
   Link2,
   MessageSquare,
@@ -23,15 +25,14 @@ import {
 import type { SampleMessage } from "@/data/community/types";
 import { REACTION_EMOJI_PICKER } from "@/lib/community/messaging-connection";
 import {
-  canAddReactions,
-  hasCapability,
 } from "@/lib/community/permissions";
 import { actorMemberId } from "@/lib/community/messaging-mutations";
 import { cn } from "@/lib/utils";
 import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
-import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useShell } from "@/components/app-shell/shell-context";
+import { useT } from "@/i18n/provider";
+import { ReportMessageDialog } from "@/components/community/workspace/report-message-dialog";
 
 export function MessageHoverActions({
   communityId,
@@ -42,7 +43,7 @@ export function MessageHoverActions({
   message: SampleMessage;
   hasThread?: boolean;
 }) {
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
+  const t = useT();
   const toggle = useCommunityWorkspaceStore((s) => s.toggleReaction);
   const setThread = useCommunityWorkspaceStore((s) => s.setOpenThreadId);
   const openThreadOnMessage = useCommunityWorkspaceStore(
@@ -58,18 +59,16 @@ export function MessageHoverActions({
     (s) => s.setRevisionsMessageId,
   );
   const { showNotice } = useShell();
+  const [reporting, setReporting] = useState(false);
 
   const can = useMessagingCan();
-  const messagingLive = isMessagingLive();
-  const canReact = messagingLive ? can("ADD_REACTIONS") : canAddReactions(persona);
-  const canManage = messagingLive ? can("MANAGE_MESSAGES") : hasCapability(persona, "MANAGE_MESSAGES");
+  const canReact = can("ADD_REACTIONS");
+  const canManage = can("MANAGE_MESSAGES");
   const bundle = ensureBundle(communityId);
-  const isOwn = message.authorId === actorMemberId(bundle, persona);
+  const isOwn = message.authorId === actorMemberId(bundle);
   const deleted = message.status === "DELETED";
-  // Live revisions load on demand (#8), so any edited message offers them.
-  const hasRevisions = messagingLive
-    ? Boolean(message.editedAt) && !message.sendState
-    : (message.revisions?.length ?? 0) > 0;
+  // Revisions load on demand (#8), so any edited message offers them.
+  const hasRevisions = Boolean(message.editedAt) && !message.sendState;
 
   return (
     <div
@@ -89,7 +88,7 @@ export function MessageHoverActions({
                 variant="ghost"
                 size="sm"
                 className="h-7 w-7 p-0 text-glitch-muted"
-                aria-label="Add reaction"
+                aria-label={t("workspace.addReaction")}
               />
             }
           >
@@ -104,7 +103,7 @@ export function MessageHoverActions({
                 key={emoji}
                 type="button"
                 className="rounded-md p-1.5 text-base hover:bg-glitch-surface"
-                aria-label={`React ${emoji}`}
+                aria-label={t("workspace.react", { emoji })}
                 onClick={() => toggle(communityId, message.id, emoji)}
               >
                 {emoji}
@@ -118,7 +117,7 @@ export function MessageHoverActions({
         variant="ghost"
         size="sm"
         className="h-7 w-7 p-0 text-glitch-muted"
-        aria-label="Reply"
+        aria-label={t("workspace.reply")}
         disabled={deleted}
         onClick={() => setReplyTargetId(message.id)}
       >
@@ -129,7 +128,7 @@ export function MessageHoverActions({
         variant="ghost"
         size="sm"
         className="h-7 w-7 p-0 text-glitch-muted"
-        aria-label={hasThread ? "View thread" : "Open thread"}
+        aria-label={hasThread ? t("workspace.viewThread") : t("workspace.openThread")}
         disabled={deleted}
         onClick={() => {
           openThreadOnMessage(communityId, message.id);
@@ -146,7 +145,7 @@ export function MessageHoverActions({
               variant="ghost"
               size="sm"
               className="h-7 w-7 p-0 text-glitch-muted"
-              aria-label="More actions"
+              aria-label={t("workspace.moreActions")}
             />
           }
         >
@@ -156,22 +155,22 @@ export function MessageHoverActions({
           <DropdownMenuItem
             onClick={() => {
               void navigator.clipboard.writeText(message.body);
-              showNotice("Copied", "Message text copied (local).");
+              showNotice(t("workspace.copied"), t("workspace.textCopied"));
             }}
             disabled={deleted || !message.body}
           >
             <Copy className="mr-2 size-3.5" />
-            Copy text
+            {t("workspace.copyText")}
           </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() => {
               const url = `${window.location.pathname}#msg-${message.id}`;
               void navigator.clipboard.writeText(url);
-              showNotice("Copied", "Message link copied (local).");
+              showNotice(t("workspace.copied"), t("workspace.linkCopied"));
             }}
           >
             <Link2 className="mr-2 size-3.5" />
-            Copy link
+            {t("workspace.copyLink")}
           </DropdownMenuItem>
           {isOwn && !deleted ? (
             <DropdownMenuItem
@@ -181,7 +180,7 @@ export function MessageHoverActions({
               }}
             >
               <Pencil className="mr-2 size-3.5" />
-              Edit
+              {t("workspace.edit")}
             </DropdownMenuItem>
           ) : null}
           {(isOwn || canManage) && !deleted ? (
@@ -189,16 +188,14 @@ export function MessageHoverActions({
               className="text-red-300"
               onClick={() => {
                 if (
-                  window.confirm(
-                    "Delete this message? It becomes a tombstone in the timeline (local preview).",
-                  )
+                  window.confirm(t("workspace.deleteConfirm"))
                 ) {
                   deleteMessage(communityId, message.id);
                 }
               }}
             >
               <Trash2 className="mr-2 size-3.5" />
-              Delete
+              {t("workspace.delete")}
             </DropdownMenuItem>
           ) : null}
           {canManage ? (
@@ -211,31 +208,46 @@ export function MessageHoverActions({
                 disabled={deleted}
               >
                 <Pin className="mr-2 size-3.5" />
-                {message.pinned ? "Unpin" : "Pin"}
+                {message.pinned ? t("workspace.unpin") : t("workspace.pin")}
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => setRevisionsMessageId(message.id)}
                 disabled={!hasRevisions && !deleted}
                 title={
                   hasRevisions || deleted
-                    ? "Local revision history"
-                    : "No local revisions yet"
+                    ? t("workspace.revisionsHint")
+                    : t("workspace.noRevisions")
                 }
               >
                 <History className="mr-2 size-3.5" />
-                View revisions
+                {t("workspace.revisions")}
               </DropdownMenuItem>
             </>
           ) : null}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            disabled
-            title="Report requires moderation integration"
-          >
-            Report (preview only)
-          </DropdownMenuItem>
+          {!isOwn && !deleted && !message.sendState ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                data-testid="message-report"
+                className="text-rose-300 focus:text-rose-200"
+                onClick={() => setReporting(true)}
+              >
+                <Flag className="mr-2 size-3.5" />
+                {t("workspace.report")}
+              </DropdownMenuItem>
+            </>
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
+      {reporting ? (
+        <ReportMessageDialog
+          open={reporting}
+          onOpenChange={setReporting}
+          channelId={message.channelId}
+          messageId={message.id}
+          preview={message.body ?? null}
+        />
+      ) : null}
     </div>
   );
 }

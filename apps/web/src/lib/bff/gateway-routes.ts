@@ -12,7 +12,8 @@
  * Leaf module (no imports) so node --test runs it directly.
  */
 
-export type GatewayService = "identity" | "community" | "subscription" | "notification";
+export type GatewayService = "identity" | "community" | "subscription" | "notification" | "search" | "media" | "cosmetics"
+  | "publishing" | "broadcast" | "commerce";
 
 export type GatewayMatch = {
   service: GatewayService;
@@ -30,6 +31,8 @@ type ServiceRule = {
   /** Paths (joined) that need no session. */
   publicPaths: RegExp[];
   methods: Set<string>;
+  /** Joined paths refused even though the prefix matches. */
+  deny?: RegExp[];
 };
 
 const ALL = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
@@ -44,8 +47,28 @@ const RULES: Record<GatewayService, ServiceRule> = {
     methods: ALL,
   },
   community: { prefixes: ["v1"], publicPaths: [], methods: ALL },
-  subscription: { prefixes: ["v1"], publicPaths: [/^v1\/plans$/], methods: ALL },
+  // Webhooks are server-to-server (PayOS → Traefik), never via a browser session.
+  subscription: { prefixes: ["v1"], publicPaths: [/^v1\/plans$/], methods: ALL, deny: [/^v1\/webhooks(\/|$)/] },
   notification: { prefixes: ["v1"], publicPaths: [], methods: ALL },
+  // Search & Ask (AI-2). POST v1/ask is an SSE stream: it goes through
+  // /api/bff/ask, which streams instead of buffering the whole answer.
+  search: {
+    prefixes: ["v1/search", "v1/ask"],
+    publicPaths: [],
+    methods: new Set(["GET", "POST"]),
+    deny: [/^v1\/ask$/],
+  },
+  // Voice (GL-ADR-032): join/leave/state/rosters/moderation. Media Control's
+  // /internal routes (RTC admit, LiveKit webhook) are never reachable here.
+  media: { prefixes: ["v1/voice"], publicPaths: [], methods: new Set(["GET", "POST"]) },
+  // Profile cosmetics (GL-ADR-034): catalog, inventory, claims, loadout, effect triggers.
+  cosmetics: { prefixes: ["v1"], publicPaths: [], methods: new Set(["GET", "POST", "PUT"]) },
+  // GLINT & LIVE. Each service's /internal routes are never reachable here
+  // (only the v1 prefix is allowed).
+  publishing: { prefixes: ["v1"], publicPaths: [], methods: ALL },
+  broadcast: { prefixes: ["v1"], publicPaths: [], methods: ALL },
+  // PUT / DELETE: the host's live goal (GL-ADR-046); Commerce decides who may.
+  commerce: { prefixes: ["v1"], publicPaths: [], methods: new Set(["GET", "POST", "PUT", "DELETE"]) },
 };
 
 export function isGatewayService(s: string): s is GatewayService {
@@ -67,7 +90,7 @@ export function matchGatewayRoute(service: string, method: string, segments: rea
   }
   const joined = segments.join("/");
   const ok = rule.prefixes.some((p) => joined === p || joined.startsWith(p + "/"));
-  if (!ok) return null;
+  if (!ok || rule.deny?.some((re) => re.test(joined))) return null;
   return {
     service,
     servicePath: "/" + segments.map((s) => (s.startsWith("@") ? s : encodeURIComponent(s))).join("/"),
@@ -91,4 +114,40 @@ export function boundedQuery(search: URLSearchParams): string | null {
   }
   const s = out.toString();
   return s ? `?${s}` : "";
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const HANDLE_RE = /^[\p{L}\p{N}_]{3,32}$/u;
+const ACTION_RE = /^[a-z][a-z-]{0,40}$/;
+
+/** Collections whose next segment is a resource id (or an action word such as "read"). */
+const ID_COLLECTIONS = new Set([
+  "channels", "categories", "roles", "members", "bans", "notifications", "subscriptions", "invoices",
+  "ownership-transfers", "join-requests", "overrides", "blocks", "sessions", "threads", "messages", "pins",
+  "ask", "friends",
+]);
+
+/**
+ * Penetration layer 1: reject malformed ids before any cache or database work
+ * (400). An id position must hold a UUID or a lowercase action word; community
+ * ids may also be slugs; handles follow Identity's rule.
+ */
+export function validateParams(service: GatewayService, segments: readonly string[]): string | null {
+  for (let i = 0; i + 1 < segments.length; i++) {
+    const coll = segments[i];
+    const next = segments[i + 1];
+    if (service === "identity" && coll === "by-handle") {
+      if (!HANDLE_RE.test(next)) return "handle";
+      continue;
+    }
+    if (coll === "communities") {
+      if (UUID_RE.test(next) || ACTION_RE.test(next) || (next.length >= 2 && next.length <= 80 && SLUG_RE.test(next))) continue;
+      return "community id or slug";
+    }
+    if (ID_COLLECTIONS.has(coll) && !UUID_RE.test(next) && !ACTION_RE.test(next) && next !== "@me") {
+      return `${coll} id`;
+    }
+  }
+  return null;
 }

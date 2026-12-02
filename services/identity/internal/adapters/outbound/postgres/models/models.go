@@ -99,6 +99,23 @@ type UserBlock struct {
 
 func (UserBlock) TableName() string { return "identity.user_blocks" }
 
+// Friendship maps identity.friendships (00009): one row per unordered pair,
+// UserLowID < UserHighID. Status PENDING|ACCEPTED; decline/cancel/unfriend delete the row.
+type Friendship struct {
+	ID              uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
+	UserLowID       uuid.UUID  `gorm:"column:user_low_id;type:uuid"`
+	UserHighID      uuid.UUID  `gorm:"column:user_high_id;type:uuid"`
+	RequesterUserID uuid.UUID  `gorm:"column:requester_user_id;type:uuid"`
+	Status          string     `gorm:"column:status"`
+	RequestedAt     time.Time  `gorm:"column:requested_at"`
+	AcceptedAt      *time.Time `gorm:"column:accepted_at"`
+	CreatedAt       time.Time  `gorm:"column:created_at"`
+	UpdatedAt       time.Time  `gorm:"column:updated_at"`
+	Version         int64      `gorm:"column:version"`
+}
+
+func (Friendship) TableName() string { return "identity.friendships" }
+
 // UserSessionAudit maps identity.user_sessions_audit.
 type UserSessionAudit struct {
 	ID               uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
@@ -132,7 +149,25 @@ type AccountDeletionRequest struct {
 	CreatedAt      time.Time  `gorm:"column:created_at"`
 	UpdatedAt      time.Time  `gorm:"column:updated_at"`
 	Version        int64      `gorm:"column:version"`
+	LeaseOwner     *string    `gorm:"column:lease_owner"`
+	LeaseUntil     *time.Time `gorm:"column:lease_until"`
+	Attempts       int        `gorm:"column:attempts"`
+	StartedAt      *time.Time `gorm:"column:started_at"`
+	LastEmittedAt  *time.Time `gorm:"column:last_emitted_at"`
+	CancelledAt    *time.Time `gorm:"column:cancelled_at"`
 }
+
+// AccountDeletionStep maps identity.account_deletion_steps (one row per
+// service that must confirm erasure).
+type AccountDeletionStep struct {
+	RequestID   uuid.UUID  `gorm:"column:request_id;type:uuid;primaryKey"`
+	Service     string     `gorm:"column:service;primaryKey"`
+	Status      string     `gorm:"column:status"`
+	CompletedAt *time.Time `gorm:"column:completed_at"`
+	UpdatedAt   time.Time  `gorm:"column:updated_at"`
+}
+
+func (AccountDeletionStep) TableName() string { return "identity.account_deletion_steps" }
 
 func (AccountDeletionRequest) TableName() string { return "identity.account_deletion_requests" }
 

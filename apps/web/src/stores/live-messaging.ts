@@ -23,6 +23,7 @@ import {
   toggleReactionCap,
 } from "@/lib/community/messaging-mutations";
 import { isUnauthorized, messagingErrorText } from "@/lib/messaging/errors";
+import { onMessageSent } from "@/lib/cosmetics/triggers";
 import { messagingApi, newClientMessageId } from "@/lib/messaging/live-client";
 import {
   mergeChannelMessages,
@@ -142,16 +143,27 @@ export function createLiveMessaging(set: Set, get: Get) {
     }));
   }
 
+  // Attachment ids per optimistic message (kept for retries of the same send).
+  const attachmentsFor = new Map<string, string[]>();
+
   async function deliver(communityId: string, local: SampleMessage) {
     const threadRoot = local.threadRootId ?? null;
     try {
-      const body = { client_message_id: local.clientMessageId!, body: local.body, reply_to_id: local.replyTo?.id ?? null };
+      const ids = attachmentsFor.get(local.id);
+      const body = {
+        client_message_id: local.clientMessageId!,
+        body: local.body,
+        reply_to_id: local.replyTo?.id ?? null,
+        ...(ids && ids.length > 0 ? { attachment_ids: ids } : {}),
+        ...(local.sticker ? { sticker_id: local.sticker.id } : {}),
+      };
       let res: MessageWire & { profiles?: ProfilesWire };
       if (threadRoot) {
         const threadId = await ensureThreadId(communityId, local.channelId, threadRoot);
         res = await messagingApi.replyInThread(threadId, body);
       } else {
         res = await messagingApi.send(local.channelId, body);
+        onMessageSent(local.channelId, res.id);
       }
       update(communityId, (b) => withProfiles(b, res.profiles));
       replaceLocal(communityId, local.id, wireToSampleMessage(res, threadRoot));
@@ -271,7 +283,12 @@ export function createLiveMessaging(set: Set, get: Get) {
       communityId: string,
       channelId: string,
       body: string,
-      opts?: { replyToId?: string | null; threadRootId?: string | null },
+      opts?: {
+        replyToId?: string | null;
+        threadRootId?: string | null;
+        attachments?: Array<{ assetId: string; fileName: string; sizeBytes: number }>;
+        sticker?: SampleMessage["sticker"];
+      },
     ): { ok: boolean; message: string; messageId?: string } {
       const bundle = get().ensureBundle(communityId);
       if (!bundle.actorId) return { ok: false, message: "Signing in… try again in a moment." };
@@ -282,13 +299,23 @@ export function createLiveMessaging(set: Set, get: Get) {
         clientMessageId: newClientMessageId(),
         replyToId: opts?.replyToId,
         threadRootId: opts?.threadRootId,
+        sticker: opts?.sticker ?? null,
         pending: true,
+        // Shown while sending; the server's message replaces them on ACK.
+        attachments: opts?.attachments?.map((a) => ({
+          kind: "file" as const,
+          filename: a.fileName,
+          sizeLabel: `${Math.max(1, Math.round(a.sizeBytes / 1024))} KB`,
+          scanState: "PENDING" as const,
+        })),
       });
       if (error || !message) return { ok: false, message: error ?? "Send failed." };
+      if (opts?.attachments?.length) attachmentsFor.set(message.id, opts.attachments.map((a) => a.assetId));
       // The optimistic seq is a guess; the server assigns the real one on ACK.
       set((s) => ({
         bundles: { ...s.bundles, [communityId]: next },
-        drafts: opts?.threadRootId ? s.drafts : { ...s.drafts, [channelId]: "" },
+        // A sticker is sent alongside whatever is being typed: keep the draft.
+        drafts: opts?.threadRootId || opts?.sticker ? s.drafts : { ...s.drafts, [channelId]: "" },
         replyTargetId: null,
       }));
       void deliver(communityId, message);
@@ -467,6 +494,16 @@ export function createLiveMessaging(set: Set, get: Get) {
           });
         }, 1000),
       );
+    },
+
+    /** Loads the page around `seq` (#4 around_seq) so a search hit can be shown in context. */
+    async loadAround(communityId: string, channelId: string, seq: number) {
+      try {
+        const page = await messagingApi.history(channelId, { around_seq: seq, limit: PAGE });
+        applyMessages(communityId, channelId, page.items, page.profiles);
+      } catch (err) {
+        fail(err);
+      }
     },
 
     async loadOlder(communityId: string, channelId: string) {
