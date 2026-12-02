@@ -71,6 +71,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-052 | **Accepted** (2026-12-02) | Contracts are checked code: OpenAPI for public routes, AsyncAPI for events; `tools/contracts-check.mjs` and the `tools/arch-check.mjs` fitness functions run in CI | Contract drift or a boundary violation fails CI |
 | GL-ADR-053 | **Accepted** (2026-12-02) | Payment Service (Go, :8096, schema `payment`) is the only place money is collected: payment intents idempotent on `(owner, owner_ref)`, simulated card, PayOS; outcomes reach the owner through outbox → CloudEvent callback | Commerce no longer holds a PayOS client or card checks; Subscription moves in phase 2 |
 | GL-ADR-054 | **Accepted** (2026-12-02) | Durable saga orchestration (`libs/go/platform/saga`): state in the owner's schema, leases with `FOR UPDATE SKIP LOCKED`, steps Done/Wait/Retry/Fail, reverse compensation; first saga is the Coin top-up `topup.v1` | No "paid but never credited" order is left behind |
+| GL-ADR-055 | **Accepted** (2026-12-02) | Leaderboard push: Commerce's relay publishes a data-free hint on `rt:live:board` (redis-live) after it marks the boards stale; the live lane's `GET /live/board` socket (no ticket, origin allowlist, ≤ 10 000 per node) coalesces hints to one per second; open leaderboard pages refetch through the BFF | Gifts show on open leaderboards in ~2 s instead of 5–60 s of polling |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -1093,3 +1094,26 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
     - sự kiện đến hai lần nhưng chỉ cộng một lần;
     - quá hạn thì bù trừ và huỷ intent.
   - E2E 15/15.
+
+## 3.37 GL-ADR-055 — Đẩy cập nhật bảng xếp hạng qua socket (Accepted)
+
+- **Ngày:** 2026-12-02
+- **Bối cảnh:** GL-ADR-047 làm trang bảng xếp hạng tự poll mỗi 5 s (widget ở Discovery thì 60 s). Cách này tốn request khi không có gì thay đổi, và người xem vẫn thấy quà trễ.
+- **Quyết định:** dùng mẫu "tín hiệu, không kèm dữ liệu".
+  - Relay của Commerce, sau khi đánh dấu các bảng bị ảnh hưởng là cũ (`gift.sent`, `gift.refunded`) hoặc sau khi đóng kỳ, publish `{"type":"board"}` lên `rt:live:board` trên redis-live.
+  - Live lane (`cmd/live`) mở `GET /live/board`:
+    - mỗi node subscribe một lần, gộp tín hiệu thành tối đa một tín hiệu mỗi giây;
+    - socket chỉ một chiều: client gửi frame nào thì socket bị đóng;
+    - tối đa 10 000 socket mỗi node, quá thì trả 503;
+    - chỉ nhận origin trong `WS_ALLOWED_ORIGINS`.
+  - Socket không cần ticket vì frame không chứa hạng, id hay số Coin. Dữ liệu vẫn đọc qua API có xác thực của Commerce (BFF).
+  - Web (`src/lib/live/board-socket.ts`): mỗi trang dùng chung một socket khi có bảng xếp hạng đang hiển thị, reconnect theo backoff có jitter (tối đa 30 s). Mỗi tín hiệu làm mới query `leaderboard` và `leaderboard-hall`. Khi socket mở, timer giãn ra 60 s và chỉ còn vai trò dự phòng.
+- **Phương án đã cân nhắc:**
+  - Topic công khai trong hub realtime chính: hub đánh khoá theo UUID và kiểm quyền Community cho mỗi lần sub, còn Commerce lại không dùng Redis của hub.
+  - Đẩy luôn dữ liệu bảng qua socket: mỗi người xem có "hạng của tôi" riêng, nên dữ liệu không dùng chung được và dễ lộ thông tin.
+- **Hệ quả:**
+  - Một đợt tặng quà dồn dập chỉ làm mỗi trang refetch tối đa một lần mỗi giây. Lần dựng lại read model vẫn bị khoá 3 s như GL-ADR-047.
+  - Lane hỏng thì trang tự quay về poll.
+- **Kiểm chứng:**
+  - Integration `TestLiveBoard`: hai node; 20 tín hiệu gộp lại thành 1; frame không có dữ liệu.
+  - E2E `tools/e2e/scenarios/e2e_board_push.py` đạt 7/7: tín hiệu tới khoảng 2 s sau khi tặng quà, trang refetch nhờ tín hiệu chứ không phải nhờ timer.

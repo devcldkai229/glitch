@@ -100,6 +100,8 @@ type Lane struct {
 
 	mu    sync.Mutex
 	rooms map[uuid.UUID]*room
+	// board holds the leaderboard sockets (GL-ADR-055).
+	board boardWatchers
 }
 
 // Chat history and the pinned message (GL-ADR-045). Chat lives only in the

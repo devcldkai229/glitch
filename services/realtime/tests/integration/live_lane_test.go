@@ -35,7 +35,15 @@ func liveNode(t *testing.T, rdb *redis.Client, name string) *httptest.Server {
 	gctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	go lane.RunGlobal(gctx)
+	go lane.RunBoard(gctx)
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /live/board", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		lane.ServeBoard(r.Context(), conn)
+	})
 	mux.HandleFunc("GET /live/ws", func(w http.ResponseWriter, r *http.Request) {
 		tk, err := live.Verify(liveSecret, r.URL.Query().Get("ticket"), time.Now())
 		if err != nil {
@@ -252,5 +260,44 @@ func TestLiveGlobal(t *testing.T) {
 	rdb.Publish(context.Background(), live.GlobalChannel, frame)
 	if a.waitFor("legendary", isIt, 800*time.Millisecond) != nil {
 		t.Fatal("a re-published gift is announced once")
+	}
+}
+
+// TestLiveBoard (GL-ADR-055): a leaderboard hint published once reaches the
+// board sockets of every node; a burst of hints is coalesced into one per
+// second; the frame carries no data.
+func TestLiveBoard(t *testing.T) {
+	url := startRedis(t)
+	opt, _ := redis.ParseURL(url)
+	rdb := redis.NewClient(opt)
+	t.Cleanup(func() { _ = rdb.Close() })
+	n1, n2 := liveNode(t, rdb, "b1"), liveNode(t, rdb, "b2")
+	dial := func(srv *httptest.Server) *liveClient {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/live/board", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.CloseNow() })
+		return &liveClient{t: t, conn: conn}
+	}
+	a, b := dial(n1), dial(n2)
+	if a.waitFor("hello", nil, 2*time.Second) == nil || b.waitFor("hello", nil, 2*time.Second) == nil {
+		t.Fatal("board hello")
+	}
+	time.Sleep(300 * time.Millisecond) // both nodes subscribed
+	for i := 0; i < 20; i++ {
+		rdb.Publish(context.Background(), live.BoardChannel, `{"type":"board"}`)
+	}
+	f := a.waitFor("board", nil, 3*time.Second)
+	if f == nil || b.waitFor("board", nil, 3*time.Second) == nil {
+		t.Fatal("both nodes' watchers get the hint")
+	}
+	if len(f) != 1 {
+		t.Fatalf("the hint carries no data: %v", f)
+	}
+	if a.waitFor("board", nil, 1500*time.Millisecond) != nil {
+		t.Fatal("a burst of 20 changes is one hint")
 	}
 }

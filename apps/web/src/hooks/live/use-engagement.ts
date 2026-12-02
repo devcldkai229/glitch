@@ -1,8 +1,10 @@
 "use client";
 
+import { useEffect, useSyncExternalStore } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { bffFetch } from "@/lib/bff/client";
+import { boardConnected, subscribeBoard, subscribeBoardStatus } from "@/lib/live/board-socket";
 import type { ProfileRef } from "@/lib/community/mappers";
 
 /** Live engagement (GL-ADR-046): goals, top supporters, leaderboards (Commerce). */
@@ -72,14 +74,35 @@ export function useEndGoal(broadcastId: string) {
  * a few seconds, so an open leaderboard page refreshes every `refreshMs`.
  */
 export function useLeaderboard(period: LeaderPeriod, side: LeaderSide, limit = 20, refreshMs = 60_000) {
+  // While the push socket is open, changes arrive as hints (GL-ADR-055); the
+  // timer only backs it up.
+  const pushed = useBoardPush();
   return useQuery({
     queryKey: engagementKeys.leaderboard(period, side, limit),
     queryFn: ({ signal }) => bffFetch<Leaderboard>(`${GW}/leaderboards?period=${period}&side=${side}&limit=${limit}`, { signal }),
     staleTime: Math.min(refreshMs, 30_000),
-    refetchInterval: refreshMs,
+    refetchInterval: pushed ? Math.max(refreshMs, 60_000) : refreshMs,
     refetchIntervalInBackground: false,
     placeholderData: (prev) => (prev && prev.period === period && prev.side === side ? prev : undefined),
   });
+}
+
+/**
+ * Leaderboard push (GL-ADR-055): while mounted, a change hint from the live
+ * lane refetches every open leaderboard and the Hall of Fame (one shared
+ * socket for the whole page). Returns whether the socket is open.
+ */
+export function useBoardPush(): boolean {
+  const qc = useQueryClient();
+  useEffect(
+    () =>
+      subscribeBoard(() => {
+        void qc.invalidateQueries({ queryKey: ["live", "leaderboard"] });
+        void qc.invalidateQueries({ queryKey: ["live", "leaderboard-hall"] });
+      }),
+    [qc],
+  );
+  return useSyncExternalStore(subscribeBoardStatus, boardConnected, () => false);
 }
 
 /** Hall of Fame: the top 3 of the latest closed windows (newest first). */

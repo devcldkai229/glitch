@@ -61,6 +61,7 @@ func main() {
 	host, _ := os.Hostname()
 	lane := live.New(rdb, host+"-"+uuid.NewString()[:8], secret)
 	go lane.RunGlobal(ctx) // LEGENDARY gifts on every live
+	go lane.RunBoard(ctx)  // leaderboard hints (GL-ADR-055)
 	origins := strings.Split(env("WS_ALLOWED_ORIGINS", "localhost:3000"), ",")
 
 	mux := http.NewServeMux()
@@ -77,6 +78,19 @@ func main() {
 			return
 		}
 		lane.Serve(r.Context(), conn, t)
+	})
+	// GET /live/board: leaderboard change hints (GL-ADR-055). No ticket: the
+	// frames carry no data, pages refetch through the authenticated BFF.
+	mux.HandleFunc("GET /live/board", func(w http.ResponseWriter, r *http.Request) {
+		if lane.BoardWatchers() >= live.MaxBoardWatchers {
+			http.Error(w, `{"error":"unavailable","message":"busy"}`, http.StatusServiceUnavailable)
+			return
+		}
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: origins, CompressionMode: websocket.CompressionDisabled})
+		if err != nil {
+			return
+		}
+		lane.ServeBoard(r.Context(), conn)
 	})
 	srv := &http.Server{Addr: env("HTTP_BIND", "") + ":" + env("LIVE_PORT", "8095"), Handler: obs.HTTP("realtime", mux), ReadHeaderTimeout: 5 * time.Second}
 	go func() {

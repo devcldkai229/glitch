@@ -29,6 +29,17 @@ func (p redisPublisher) Publish(ctx context.Context, channel string, frame []byt
 	return p.c.Publish(ctx, channel, frame).Err()
 }
 
+// boardChannel carries leaderboard change hints to the live lane's board
+// sockets (GL-ADR-055): no data, open pages refetch through the BFF. Sent
+// after the boards are marked stale, so the refetch rebuilds them.
+const boardChannel = "rt:live:board"
+
+func boardHint(ctx context.Context, rdb *redis.Client) {
+	if err := rdb.Publish(ctx, boardChannel, `{"type":"board"}`).Err(); err != nil {
+		log.Printf("relay: leaderboard hint: %v", err)
+	}
+}
+
 func main() {
 	cfg, err := config.Load()
 	if err != nil {
@@ -82,6 +93,7 @@ func main() {
 			if err := board.Invalidate(ctx, app.BoardKeys(t)...); err != nil {
 				log.Printf("relay: invalidate leaderboards: %v", err)
 			}
+			boardHint(ctx, rdb)
 		}
 	}
 	closeWindows := func() {
@@ -92,6 +104,7 @@ func main() {
 			log.Printf("leaderboards: close: %v", err)
 		} else if n > 0 {
 			relay.WindowsClosed.WithLabelValues("closed").Add(float64(n))
+			boardHint(cctx, rdb) // the Hall of Fame changed
 			log.Printf("leaderboards: closed %d windows", n)
 		}
 	}
