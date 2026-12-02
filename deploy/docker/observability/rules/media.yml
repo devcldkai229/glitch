@@ -1,8 +1,9 @@
 # Media and live alerts (GL-ADR-061), channel #alert-media. Server-side
 # sources: LiveKit's Prometheus endpoint (rooms, participants, packets,
-# quality) plus the broadcast, realtime and media services. Client-side
-# WebRTC stats (getStats: jitter, RTT and loss as seen by the viewer) are
-# PLANNED in docs/observability/alert-catalog.md.
+# quality) plus the broadcast, realtime and media services. Client-side:
+# webrtc_client_* histograms, from the browsers' getStats summaries posted to
+# Media (POST /v1/voice/quality), which is what listeners and viewers
+# actually receive.
 groups:
   - name: media
     rules:
@@ -76,3 +77,34 @@ groups:
           logs: '{service_name="broadcast"} | severity_text=~"ERROR|WARN"'
           traces: http://localhost:16686/search?service=broadcast&tags=%7B%22error%22%3A%22true%22%7D
           runbook: docs/observability/runbooks.md#broadcast-join
+      - alert: ClientPacketLossHigh
+        # Share of client reports (10 s intervals) with more than 5 % loss on
+        # received media, with enough reports to mean something.
+        expr: |
+          (
+            1 - sum by (context) (rate(webrtc_client_packet_loss_ratio_bucket{direction="inbound", le="0.05"}[10m]))
+              / clamp_min(sum by (context) (rate(webrtc_client_packet_loss_ratio_count{direction="inbound"}[10m])), 1e-9)
+          ) > 0.25
+          and sum by (context) (rate(webrtc_client_packet_loss_ratio_count{direction="inbound"}[10m])) > 0.02
+        for: 10m
+        labels: { priority: P2, severity: warning, channel: media, owner: team-media, service: media }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of {{ $labels.context }} client reports see more than 5 % packet loss."
+          impact: Listeners and viewers hear gaps and see frozen or blurry video, even if the SFU itself is healthy.
+          dashboard: http://localhost:3001/d/glitch-media
+          logs: '{service_name="media"} |= "quality"'
+          traces: http://localhost:16686/search?service=media
+          runbook: docs/observability/runbooks.md#media-client-quality
+      - alert: ClientRTTHigh
+        expr: |
+          histogram_quantile(0.9, sum by (context, le) (rate(webrtc_client_rtt_seconds_bucket[10m]))) > 0.4
+          and sum by (context) (rate(webrtc_client_rtt_seconds_count[10m])) > 0.02
+        for: 15m
+        labels: { priority: P3, severity: info, channel: media, owner: team-media, service: media }
+        annotations:
+          summary: "p90 round-trip time of {{ $labels.context }} clients to the SFU is {{ $value | humanizeDuration }}."
+          impact: Conversations lag (people talk over each other); interactive live features feel slow.
+          dashboard: http://localhost:3001/d/glitch-media
+          logs: '{service_name="media"}'
+          traces: http://localhost:16686/search?service=media
+          runbook: docs/observability/runbooks.md#media-client-quality

@@ -22,6 +22,7 @@ import { classifyMediaError, isMissingSavedDevice } from "@/lib/voice/media-erro
 import { loadPrefs, savePrefs, type VoicePrefs } from "@/lib/voice/prefs";
 import { userIdFromIdentity, type VoiceParticipantWire } from "@/lib/voice/roster";
 import { playCue, type Cue } from "@/lib/voice/sounds";
+import { startQualityReporting } from "@/lib/rtc/quality";
 import { useVoiceStore, type VoiceTarget } from "@/stores/voice-store";
 
 /**
@@ -649,6 +650,8 @@ export async function joinVoice(target: VoiceTarget, self: SelfInfo): Promise<bo
       toast.error(tNow("voice.notice.RTC_UNREACHABLE"));
       return false;
     }
+    // Client-side quality (GL-ADR-061): stops with the room.
+    r.once(mod.RoomEvent.Disconnected, startQualityReporting(r, "voice"));
     if (my !== attempt || room !== r) return false;
     autoRejoined = false;
     saveResume(target);

@@ -239,3 +239,28 @@ tests:
               logs: '{service_name="community"} |= "Unauthenticated"'
               traces: http://localhost:16686/search?service=community&tags=%7B%22rpc.grpc.status_code%22%3A%22Unauthenticated%22%7D
               runbook: docs/observability/runbooks.md#internal-auth-rejected
+
+  # Client WebRTC: 40 % of live viewer reports above 5 % loss for 10 min.
+  - name: client packet loss
+    interval: 1m
+    input_series:
+      - series: 'webrtc_client_packet_loss_ratio_bucket{context="live", kind="video", direction="inbound", le="0.05", job="media"}'
+        values: '0+3x25'
+      - series: 'webrtc_client_packet_loss_ratio_count{context="live", kind="video", direction="inbound", job="media"}'
+        values: '0+5x25'
+      - series: 'webrtc_client_packet_loss_ratio_bucket{context="voice", kind="audio", direction="inbound", le="0.05", job="media"}'
+        values: '0+5x25'
+      - series: 'webrtc_client_packet_loss_ratio_count{context="voice", kind="audio", direction="inbound", job="media"}'
+        values: '0+5x25'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: ClientPacketLossHigh
+        exp_alerts:
+          - exp_labels: { alertname: ClientPacketLossHigh, context: live, priority: P2, severity: warning, channel: media, owner: team-media, service: media }
+            exp_annotations:
+              summary: "40% of live client reports see more than 5 % packet loss."
+              impact: Listeners and viewers hear gaps and see frozen or blurry video, even if the SFU itself is healthy.
+              dashboard: http://localhost:3001/d/glitch-media
+              logs: '{service_name="media"} |= "quality"'
+              traces: http://localhost:16686/search?service=media
+              runbook: docs/observability/runbooks.md#media-client-quality

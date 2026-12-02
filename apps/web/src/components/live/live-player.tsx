@@ -5,6 +5,7 @@ import { Loader2, Volume2, VolumeX } from "lucide-react";
 
 import { playbackGrant } from "@/hooks/live/use-live";
 import { setLiveSound } from "@/lib/live/sound";
+import { startQualityReporting } from "@/lib/rtc/quality";
 import { useT } from "@/i18n/provider";
 import { cn } from "@/lib/utils";
 
@@ -110,6 +111,8 @@ export function LivePlayer({ broadcastId, preview = false, fit = "cover" }: { br
           retry = window.setTimeout(() => void start(true), 500);
         });
         await r.connect(seat.url, seat.token, { autoSubscribe: true });
+        // Viewer-side quality (GL-ADR-061): stops with the room.
+        r.once(lk.RoomEvent.Disconnected, startQualityReporting(r, "live"));
         if (render()) resolveVideo(true);
         const timer = window.setTimeout(() => resolveVideo(false), 8_000);
         const ok = await gotVideo;

@@ -31,6 +31,8 @@ type Deps struct {
 	Webhooks Webhooks
 	// InternalKey gates /internal/v1 (service-to-service, never routed from the edge).
 	InternalKey string
+	// Quality rate-limits client WebRTC quality reports (nil: one per 10 s per user).
+	Quality *QualityLimiter
 }
 
 // NewMux returns the Media Control HTTP handler.
@@ -53,6 +55,12 @@ func NewMux(d Deps) http.Handler {
 	mux.Handle("POST /v1/voice/publish", authMW(http.HandlerFunc(publish(d, true))))
 	mux.Handle("POST /v1/voice/unpublish", authMW(http.HandlerFunc(publish(d, false))))
 	mux.Handle("POST /v1/voice/channels/{id}/members/{uid}/{action}", authMW(http.HandlerFunc(moderate(d))))
+	lim := d.Quality
+	if lim == nil {
+		lim = &QualityLimiter{}
+	}
+	// Client WebRTC getStats summaries (GL-ADR-061): voice and live viewers.
+	mux.Handle("POST /v1/voice/quality", authMW(http.HandlerFunc(quality(lim))))
 	mux.HandleFunc("GET /internal/rtc/admit", admit(d))
 	mux.HandleFunc("POST /internal/livekit/webhook", webhook(d))
 	mux.Handle("GET /internal/v1/voice/users/{id}", RequireInternalKey(d.InternalKey)(http.HandlerFunc(voiceOfUser(d))))
