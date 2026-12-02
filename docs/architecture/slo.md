@@ -83,4 +83,4 @@ Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `pro
 
 1. Span cho truy vấn pgx và go-redis.
 2. Nối receiver `page` / `ticket` của Alertmanager (`deploy/docker/observability/alertmanager/alertmanager.yml`) vào một kênh thật. Alertmanager đã chạy trong profile `obs` (http://localhost:9097).
-3. Outbox của Identity, Community, Messaging, Notification, Subscription và Publishing chưa lưu `trace_parent`. Consumer vẫn mở span mới.
+3. Outbox của Community và Messaging chưa lưu `traceparent` (các service khác đã lưu từ 2026-12-02). Consumer vẫn mở span mới.

@@ -18,7 +18,7 @@
 | R-09 | Báo cáo DM chưa có người xử lý (không community nào sở hữu DM) | 2 | 2 | 4 | DM trả `NOT_REPORTABLE`; người dùng chặn được người kia | Nhóm kiểm duyệt nền tảng | OPEN |
 | R-10 | Subscription vẫn tự gọi PayOS và giữ vault thẻ riêng (hai luồng thu tiền) | 2 | 2 | 4 | Cả hai đều là mock hoặc giả lập | Payment phase 2: chuyển Subscription sang intent | OPEN |
 | R-11 | Tỉ giá USD → Coin cố định (25.000 đ) là chính sách giả lập | 1 | 1 | 1 | Giá chốt trên đơn; ghi trong ADR-057 | Chủ dự án quyết khi có tiền thật | ACCEPTED |
-| R-12 | Outbox của Identity, Community, Messaging, Notification, Subscription, Publishing chưa lưu `trace_parent` | 2 | 1 | 2 | Consumer vẫn mở span mới | Migration thêm cột, dùng `events.TraceParent` | OPEN |
+| R-12 | Trace dừng ở outbox của Community và Messaging: cột `traceparent` có sẵn nhưng chưa được ghi | 2 | 1 | 2 | Đã xong (2026-12-02): Identity, Notification, Subscription, Publishing, cùng Commerce, Broadcast, Payment trước đó. Consumer vẫn mở span mới | Messaging: 12 câu thuộc request (send pipeline, sửa/xoá, ghim, reaction, thread, read-state); làm riêng, có EXPLAIN và E2E vì nằm trên đường gửi tin. Community: 24 câu. Job nền giữ NULL | MITIGATED |
 | R-13 | Projection Elasticsearch có thể trễ so với nguồn | 2 | 1 | 2 | Kiểm quyền lần cuối khi trả kết quả (hai lớp); backfill | Đo độ trễ indexer | MITIGATED |
 | R-14 | Phụ thuộc Cognito thật: mất mạng thì không đăng nhập được | 1 | 3 | 3 | JWKS cache; fail closed 503 | Không có (chủ trương GL-ADR-019) | ACCEPTED |
 | R-16 | Dữ liệu test E2E tồn tại trong DB dùng chung (ledger append-only không xoá được) | 3 | 1 | 3 | Mỗi kịch bản archive hoặc retire dữ liệu của nó và khôi phục loadout | DB riêng cho E2E (testcontainers) khi chạy CI | MITIGATED |
