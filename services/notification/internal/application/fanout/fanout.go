@@ -101,8 +101,58 @@ func (h *Handler) Handle(ctx context.Context, env Envelope) (Result, error) {
 		return h.friend(ctx, env, notification.TypeFriendAccepted)
 	case "broadcast.started":
 		return h.liveStarted(ctx, env)
+	case "payment.succeeded", "payment.failed", "payment.refunded", "payment.refund_failed":
+		return h.payment(ctx, env)
 	}
 	return Result{Skipped: true}, nil
+}
+
+// payment tells the payer that their money moved (GL-ADR-058). It is
+// transactional: no preference silences it. A late success is not
+// announced (its refund is), and a refused card was already answered on
+// screen, so only asynchronous outcomes reach the bell. The preview is a
+// small JSON object the client renders (no card number, no body).
+func (h *Handler) payment(ctx context.Context, env Envelope) (Result, error) {
+	var p struct {
+		IntentID    string `json:"intent_id"`
+		PayerID     string `json:"payer_id"`
+		Purpose     string `json:"purpose"`
+		Method      string `json:"method"`
+		AmountMinor int64  `json:"amount_minor"`
+		Currency    string `json:"currency"`
+		FailureCode string `json:"failure_code"`
+		Late        bool   `json:"late"`
+		Refund      *struct {
+			Reason string `json:"reason"`
+		} `json:"refund"`
+	}
+	if err := json.Unmarshal(env.Payload, &p); err != nil {
+		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
+	}
+	recipient, intent := optID(p.PayerID), optID(p.IntentID)
+	if recipient == nil || intent == nil {
+		return Result{}, fmt.Errorf("%w: %s ids", ErrPoison, env.EventType)
+	}
+	if env.EventType == "payment.succeeded" && p.Late || env.EventType == "payment.failed" && p.Method == "CARD" {
+		return Result{Skipped: true}, nil
+	}
+	preview := map[string]any{"purpose": p.Purpose, "amount_minor": p.AmountMinor, "currency": p.Currency}
+	if p.FailureCode != "" {
+		preview["failure_code"] = p.FailureCode
+	}
+	if p.Refund != nil && p.Refund.Reason != "" {
+		preview["refund_reason"] = p.Refund.Reason
+	}
+	raw, _ := json.Marshal(preview)
+	body, objectType, title := string(raw), "payment", env.EventType // the client maps the code to localized copy
+	inserted, err := h.Store.Insert(ctx, []ports.NewNotification{{
+		ID: uuid.Must(uuid.NewV7()), RecipientID: *recipient, SourceEventID: uuid.MustParse(env.EventID),
+		Type: notification.TypePayment, ObjectType: &objectType, ObjectID: intent, Title: &title, BodyPreview: &body,
+	}}, h.now())
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Inserted: inserted}, nil
 }
 
 type mentionsPayload struct {

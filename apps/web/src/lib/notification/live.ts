@@ -8,7 +8,7 @@ import { currentLocale, tNow } from "../../i18n/now.ts";
 
 export type NotificationWire = {
   id: string;
-  type: "MENTION" | "REPLY" | "INVITE" | "SYSTEM" | "FRIEND_REQUEST" | "FRIEND_ACCEPTED" | "DIRECT_MESSAGE" | "LIVE_STARTED";
+  type: "MENTION" | "REPLY" | "INVITE" | "SYSTEM" | "FRIEND_REQUEST" | "FRIEND_ACCEPTED" | "DIRECT_MESSAGE" | "LIVE_STARTED" | "PAYMENT";
   community_id: string | null;
   channel_id: string | null;
   actor_user_id: string | null;
@@ -47,6 +47,8 @@ export type LiveNotification = {
   objectId: string | null;
   /** SYSTEM event code (e.g. "member.join_requested"); null for other types. */
   systemCode: string | null;
+  /** PAYMENT: where the money was for (TOPUP, SUBSCRIPTION); opens its page. */
+  paymentPurpose: string | null;
   read: boolean;
   createdAt: string;
 };
@@ -59,6 +61,56 @@ const SYSTEM_COPY: Record<string, (community: string, who: string) => string> = 
   "member.banned": (c) => tNow("notif.banned", { where: c }),
   "community.ownership_transferred": (c) => tNow("notif.ownership", { where: c }),
 };
+
+type PaymentPreview = { purpose?: string; amount_minor?: number; currency?: string; refund_reason?: string; failure_code?: string };
+
+/** Parses a PAYMENT row's preview (a small JSON object written by Notification). */
+export function paymentPreview(raw: string | null): PaymentPreview {
+  if (!raw) return {};
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return v && typeof v === "object" ? (v as PaymentPreview) : {};
+  } catch {
+    return {};
+  }
+}
+
+function money(p: PaymentPreview): string {
+  const amount = p.amount_minor ?? 0;
+  const currency = p.currency || "VND";
+  try {
+    return new Intl.NumberFormat(INTL_TAG[currentLocale()], { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
+  } catch {
+    return `${amount} ${currency}`;
+  }
+}
+
+const REFUND_REASON: Record<string, string> = {
+  SAGA_COMPENSATION: "notif.payment.reason.compensation",
+  LATE_PAYMENT: "notif.payment.reason.late",
+  DUPLICATE_PAYMENT: "notif.payment.reason.duplicate",
+  OPERATOR: "notif.payment.reason.operator",
+};
+
+/** Headline and detail line of a PAYMENT row (title = the payment event). */
+export function paymentCopy(event: string | null, raw: string | null): { headline: string; detail: string | null } {
+  const p = paymentPreview(raw);
+  const amount = money(p);
+  const what = p.purpose === "TOPUP" ? "Topup" : p.purpose === "SUBSCRIPTION" ? "Subscription" : "";
+  switch (event) {
+    case "payment.succeeded":
+      return { headline: tNow(`notif.payment.paid${what}`, { amount }), detail: null };
+    case "payment.refunded": {
+      const key = p.refund_reason ? REFUND_REASON[p.refund_reason] : undefined;
+      return { headline: tNow("notif.payment.refunded", { amount }), detail: key ? tNow(key) : null };
+    }
+    case "payment.refund_failed":
+      return { headline: tNow("notif.payment.refundDelayed", { amount }), detail: tNow("notif.payment.refundDelayedDetail") };
+    case "payment.failed":
+      return { headline: tNow("notif.payment.failed", { amount }), detail: tNow("notif.payment.failedDetail") };
+  }
+  return { headline: tNow("notif.accountUpdate"), detail: null };
+}
 
 export function toLive(
   w: NotificationWire,
@@ -89,13 +141,19 @@ export function toLive(
     case "LIVE_STARTED":
       headline = tNow("notif.liveStarted", v);
       break;
+    case "PAYMENT":
+      headline = paymentCopy(w.title, w.body_preview).headline;
+      break;
     default: {
       const copy = w.title ? SYSTEM_COPY[w.title] : undefined;
       headline = copy ? copy(community ?? tNow("notif.aCommunity"), who) : tNow("notif.accountUpdate");
     }
   }
   return {
-    id: w.id, type: w.type, headline, preview: w.type === "LIVE_STARTED" ? w.title : w.body_preview, actor, actorId: w.actor_user_id,
+    id: w.id, type: w.type, headline,
+    preview: w.type === "LIVE_STARTED" ? w.title : w.type === "PAYMENT" ? paymentCopy(w.title, w.body_preview).detail : w.body_preview,
+    actor, actorId: w.actor_user_id,
+    paymentPurpose: w.type === "PAYMENT" ? (paymentPreview(w.body_preview).purpose ?? null) : null,
     objectId: w.object_id,
     communityId: w.community_id, communityName: community, channelId: w.channel_id,
     systemCode: w.type === "SYSTEM" ? w.title : null,

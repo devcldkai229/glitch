@@ -23,6 +23,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/devcldkai229/glitch/libs/go/platform/events"
+	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/snspub"
 )
 
 // MaxAttempts before an event becomes a dead letter.
@@ -34,11 +35,18 @@ type Owner struct {
 	Key string // that service's internal key
 }
 
-// Relay claims due events (FOR UPDATE SKIP LOCKED) and posts them.
+// Bus publishes the event-bus copy of an event (GL-ADR-058: Notification).
+type Bus interface {
+	Publish(ctx context.Context, e snspub.Event) error
+}
+
+// Relay claims due events (FOR UPDATE SKIP LOCKED) and delivers each on its
+// channel: the owner's callback, or the event bus.
 type Relay struct {
 	Pool   *pgxpool.Pool
 	Owners map[string]Owner
 	HTTP   *http.Client
+	Bus    Bus // nil: bus rows fail (they are written only when the bus is configured)
 }
 
 type row struct {
@@ -49,6 +57,7 @@ type row struct {
 	at        time.Time
 	payload   json.RawMessage
 	trace     *string
+	channel   string
 }
 
 // ProcessOnce delivers one batch; returns how many it handled.
@@ -58,7 +67,7 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	rows, err := tx.Query(ctx, `SELECT event_id, aggregate_id, event_type, owner, occurred_at, payload, trace_parent
+	rows, err := tx.Query(ctx, `SELECT event_id, aggregate_id, event_type, owner, occurred_at, payload, trace_parent, channel
 		FROM payment.outbox_events WHERE published_at IS NULL AND next_attempt_at <= now()
 		ORDER BY next_attempt_at LIMIT 50 FOR UPDATE SKIP LOCKED`)
 	if err != nil {
@@ -66,7 +75,7 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 	}
 	batch, err := pgx.CollectRows(rows, func(rw pgx.CollectableRow) (row, error) {
 		var x row
-		err := rw.Scan(&x.id, &x.aggregate, &x.eventType, &x.owner, &x.at, &x.payload, &x.trace)
+		err := rw.Scan(&x.id, &x.aggregate, &x.eventType, &x.owner, &x.at, &x.payload, &x.trace, &x.channel)
 		return x, err
 	})
 	if err != nil || len(batch) == 0 {
@@ -107,8 +116,15 @@ func (r *Relay) ProcessOnce(ctx context.Context) (int, error) {
 	return len(batch), tx.Commit(ctx)
 }
 
-// deliver posts one structured CloudEvent with the trace context.
+// deliver posts one structured CloudEvent with the trace context to the
+// owner, or publishes the bus copy.
 func (r *Relay) deliver(ctx context.Context, e row) error {
+	if e.channel == "bus" {
+		if r.Bus == nil {
+			return fmt.Errorf("no event bus configured")
+		}
+		return r.Bus.Publish(ctx, snspub.Event{ID: e.id.String(), Type: e.eventType, Intent: e.aggregate.String(), OccurredAt: e.at, Payload: e.payload})
+	}
 	o, ok := r.Owners[e.owner]
 	if !ok || o.URL == "" || o.Key == "" {
 		return fmt.Errorf("no callback configured for %s", e.owner)

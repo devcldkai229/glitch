@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/snspub"
 	"github.com/devcldkai229/glitch/services/payment/internal/config"
 	"github.com/devcldkai229/glitch/services/payment/internal/metrics"
 	"github.com/devcldkai229/glitch/services/payment/internal/relay"
@@ -49,6 +50,15 @@ func main() {
 		"commerce":     {URL: cfg.CommerceCallbackURL, Key: cfg.CommerceInternalKey},
 		"subscription": {URL: cfg.SubscriptionCallbackURL, Key: cfg.SubscriptionInternalKey},
 	}}
+	if cfg.BusOn() {
+		bus, err := snspub.New(snspub.Config{Endpoint: cfg.SNSEndpoint, Region: cfg.AWSRegion, TopicARN: cfg.EventsTopicARN,
+			AccessKeyID: cfg.SNSAccessKeyID, SecretAccessKey: cfg.SNSSecretAccessKey})
+		if err != nil {
+			log.Fatalf("payment: event bus: %v", err)
+		}
+		r.Bus = bus
+		log.Printf("payment: payment.* events also go to the event bus")
+	}
 	svc, store, _ := wiring.Build(cfg, pool)
 	deliver := time.NewTicker(250 * time.Millisecond)
 	defer deliver.Stop()

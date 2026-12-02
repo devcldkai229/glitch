@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/snspub"
 	app "github.com/devcldkai229/glitch/services/payment/internal/application/intents"
 	"github.com/devcldkai229/glitch/services/payment/internal/domain/card"
 	"github.com/devcldkai229/glitch/services/payment/internal/domain/payment"
@@ -506,5 +507,52 @@ func TestCardVault(t *testing.T) {
 	}
 	if list, _ := svc.ListMethods(ctx, "USER", user); len(list) != 0 {
 		t.Fatal("no cards after erasure")
+	}
+}
+
+type bus struct {
+	mu     sync.Mutex
+	events []snspub.Event
+}
+
+func (b *bus) Publish(_ context.Context, e snspub.Event) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.events = append(b.events, e)
+	return nil
+}
+
+// TestEventBusChannel (GL-ADR-058): with the bus on, each state change is
+// written twice — the owner's callback and the bus copy for Notification —
+// and the relay delivers each on its own channel.
+func TestEventBusChannel(t *testing.T) {
+	pool := migrated(t)
+	ctx := context.Background()
+	svc, _, _, _ := service(pool)
+	svc.Store = &postgres.Store{Pool: pool, Bus: true}
+	it, _, err := svc.Create(ctx, app.CreateInput{Owner: "commerce", OwnerRef: "bus-1", Payer: uuid.Must(uuid.NewV7()), AmountMinor: 50_000,
+		Method: payment.MethodCard, Card: good, Purpose: "TOPUP"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM payment.outbox_events WHERE aggregate_id = $1`, it.ID).Scan(&n)
+	if n != 2 {
+		t.Fatalf("callback + bus rows: %d", n)
+	}
+	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	defer owner.Close()
+	b := &bus{}
+	rl := &relay.Relay{Pool: pool, HTTP: owner.Client(), Bus: b, Owners: map[string]relay.Owner{"commerce": {URL: owner.URL, Key: "k"}}}
+	if _, err := rl.ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM payment.outbox_events WHERE aggregate_id = $1 AND published_at IS NULL`, it.ID).Scan(&n)
+	if n != 0 || len(b.events) != 1 || b.events[0].Type != "payment.succeeded" || b.events[0].Intent != it.ID.String() {
+		t.Fatalf("both delivered: undelivered=%d bus=%+v", n, b.events)
+	}
+	var p map[string]any
+	if err := json.Unmarshal(b.events[0].Payload, &p); err != nil || p["payer_id"] == nil || p["purpose"] != "TOPUP" {
+		t.Fatalf("bus payload: %v %v", p, err)
 	}
 }

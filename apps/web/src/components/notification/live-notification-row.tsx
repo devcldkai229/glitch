@@ -1,6 +1,6 @@
 "use client";
 
-import { AtSign, Check, Crown, MailOpen, MessageCircle, Radio, Reply, ShieldAlert, Trash2, UserCheck, UserPlus, X } from "lucide-react";
+import { AtSign, Check, Crown, CreditCard, MailOpen, MessageCircle, Radio, Reply, ShieldAlert, Trash2, UserCheck, UserPlus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -24,6 +24,7 @@ const TYPE_ICON = {
   FRIEND_ACCEPTED: { icon: UserCheck, tone: "bg-glitch-success text-white" },
   DIRECT_MESSAGE: { icon: MessageCircle, tone: "bg-glitch-accent text-white" },
   LIVE_STARTED: { icon: Radio, tone: "bg-glitch-danger text-white" },
+  PAYMENT: { icon: CreditCard, tone: "bg-glitch-success text-white" },
 } as const;
 
 /**
@@ -56,6 +57,12 @@ export function LiveNotificationRow({ n, compact = false, onNavigate }: { n: Liv
     if (n.type === "LIVE_STARTED" && n.objectId) {
       onNavigate?.();
       router.push(`/app/live/${n.objectId}`);
+      return;
+    }
+    // Payments open where the money was for: the wallet (Live) or the plan.
+    if (n.type === "PAYMENT") {
+      onNavigate?.();
+      router.push(n.paymentPurpose === "SUBSCRIPTION" ? "/app/membership/personal" : "/app/live");
       return;
     }
     if (n.type === "FRIEND_ACCEPTED" && n.actorId) {

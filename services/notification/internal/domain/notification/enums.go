@@ -15,12 +15,15 @@ const (
 	TypeFriendAccepted Type = "FRIEND_ACCEPTED"
 	// TypeLiveStarted: a friend started a PUBLIC live broadcast (00009).
 	TypeLiveStarted Type = "LIVE_STARTED"
+	// TypePayment: the payer's money moved (GL-ADR-058, 00011): a payment
+	// succeeded, failed, was refunded, or its refund is delayed.
+	TypePayment Type = "PAYMENT"
 )
 
 // Valid reports whether t is an allowed Type.
 func (t Type) Valid() bool {
 	switch t {
-	case TypeMention, TypeReply, TypeInvite, TypeSystem, TypeDirectMessage, TypeFriendRequest, TypeFriendAccepted, TypeLiveStarted:
+	case TypeMention, TypeReply, TypeInvite, TypeSystem, TypeDirectMessage, TypeFriendRequest, TypeFriendAccepted, TypeLiveStarted, TypePayment:
 		return true
 	default:
 		return false

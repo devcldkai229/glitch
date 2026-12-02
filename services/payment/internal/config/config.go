@@ -27,9 +27,10 @@ type Config struct {
 	// CardFingerprintKey keys saved cards' HMAC fingerprint (GL-ADR-059).
 	CardFingerprintKey string
 	// Event bus (Notification): SNS topic of payment.* events; off when empty.
-	EventsTopicARN string
-	SNSEndpoint    string
-	AWSRegion      string
+	EventsTopicARN                     string
+	SNSEndpoint                        string
+	AWSRegion                          string
+	SNSAccessKeyID, SNSSecretAccessKey string
 }
 
 func env(k string) string { return strings.TrimSpace(os.Getenv(k)) }
@@ -43,7 +44,8 @@ func Load() (Config, error) {
 		CommerceCallbackURL: env("COMMERCE_CALLBACK_URL"), CommerceInternalKey: env("COMMERCE_INTERNAL_API_KEY"),
 		SubscriptionCallbackURL: env("SUBSCRIPTION_CALLBACK_URL"), SubscriptionInternalKey: env("SUBSCRIPTION_PAYMENT_EVENTS_KEY"),
 		CardFingerprintKey: env("PAYMENT_CARD_FINGERPRINT_KEY"),
-		EventsTopicARN:     env("PAYMENT_EVENTS_TOPIC_ARN"), SNSEndpoint: env("AWS_ENDPOINT_URL"), AWSRegion: env("AWS_REGION"),
+		EventsTopicARN:     env("SNS_TOPIC_ARN"), SNSEndpoint: env("SNS_ENDPOINT"), AWSRegion: env("SNS_REGION"),
+		SNSAccessKeyID: env("SNS_ACCESS_KEY_ID"), SNSSecretAccessKey: env("SNS_SECRET_ACCESS_KEY"),
 	}
 	if c.SubscriptionCallbackURL == "" {
 		c.SubscriptionCallbackURL = "http://127.0.0.1:8086/internal/v1/payment-events"

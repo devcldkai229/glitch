@@ -41,3 +41,22 @@ test("relative time", () => {
   assert.equal(relativeTime("2026-11-19T07:00:00Z", now), "5h");
   assert.equal(relativeTime("2026-11-16T12:00:00Z", now), "3d");
 });
+
+test("payment rows say what happened to the money and open its page", () => {
+  const pay = (title: string, preview: object) =>
+    toLive({ ...base, type: "PAYMENT", community_id: null, channel_id: null, actor_user_id: null, object_type: "payment",
+      title, body_preview: JSON.stringify(preview) }, {}, {});
+  const paid = pay("payment.succeeded", { purpose: "TOPUP", amount_minor: 50000, currency: "VND" });
+  assert.match(paid.headline, /^Your Coin top-up of .*50,000.* went through$/);
+  assert.equal(paid.preview, null);
+  assert.equal(paid.paymentPurpose, "TOPUP");
+  const refund = pay("payment.refunded", { purpose: "SUBSCRIPTION", amount_minor: 99000, currency: "VND", refund_reason: "DUPLICATE_PAYMENT" });
+  assert.match(refund.headline, /was refunded to you$/);
+  assert.equal(refund.preview, "This invoice had already been paid.");
+  assert.equal(refund.paymentPurpose, "SUBSCRIPTION");
+  assert.match(pay("payment.refund_failed", { amount_minor: 1000 }).headline, /is delayed$/);
+  assert.equal(pay("payment.failed", { amount_minor: 1000 }).preview, "No money was taken. You can try again.");
+  // A broken preview still renders.
+  const broken = toLive({ ...base, type: "PAYMENT", title: "payment.succeeded", body_preview: "{" }, {}, {});
+  assert.match(broken.headline, /^Payment of .* received$/);
+});

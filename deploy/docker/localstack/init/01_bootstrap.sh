@@ -32,7 +32,7 @@ echo "[glitch-localstack] topic $TOPIC_ARN"
 # what it handles. Queues without an entry (realtime, search, moderation)
 # receive every durable event.
 declare -A FILTERS=(
-  [glitch-local-notification]='{"event_type":["message.created","message.edited","message.deleted","message.author_purged","member.kicked","member.banned","member.joined","member.left","community.ownership_transferred","identity.user.deletion_started","identity.friend.requested","identity.friend.accepted","broadcast.started"]}'
+  [glitch-local-notification]='{"event_type":["message.created","message.edited","message.deleted","message.author_purged","member.kicked","member.banned","member.joined","member.left","community.ownership_transferred","identity.user.deletion_started","identity.friend.requested","identity.friend.accepted","broadcast.started","payment.succeeded","payment.failed","payment.refunded","payment.refund_failed"]}'
   # Account erasure saga: Identity collects each service's answer.
   [glitch-local-identity]='{"event_type":["messaging.user_erasure_completed","community.user_erasure_completed","notification.user_erasure_completed","subscription.user_erasure_completed"]}'
   [glitch-local-messaging]='{"event_type":["identity.user.deletion_started"]}'

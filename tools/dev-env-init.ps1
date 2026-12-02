@@ -349,6 +349,8 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["SUBSCRIPTION_CALLBACK_URL"] = "http://127.0.0.1:8086/internal/v1/payment-events"
       $v["SUBSCRIPTION_PAYMENT_EVENTS_KEY"] = $keys.SUBSCRIPTION_PAYMENT_EVENTS_KEY
       $v["PAYOS_MOCK_WEBHOOK_URL"] = "http://127.0.0.1:8096/v1/webhooks/payos"
+      # payment.* also go to the domain-events topic for Notification (GL-ADR-058).
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
       # The card vault lives here now (GL-ADR-059).
       $v["PAYMENT_CARD_FINGERPRINT_KEY"] = $keys.PAYMENT_CARD_FINGERPRINT_KEY
     }
