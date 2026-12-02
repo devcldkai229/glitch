@@ -487,6 +487,19 @@ func (s *Service) GrantPack(ctx context.Context, slug string, userID, orderID uu
 	return n, nil
 }
 
+// RevokeOrder undoes the grants of an order whose purchase is being rolled
+// back (GL-ADR-058, internal): idempotent; 0 when nothing was granted.
+func (s *Service) RevokeOrder(ctx context.Context, userID, orderID uuid.UUID, reason string) (int, error) {
+	if userID == uuid.Nil || orderID == uuid.Nil || reason == "" || len(reason) > 64 {
+		return 0, ErrInvalidInput
+	}
+	n, err := s.Store.RevokeOrder(ctx, userID, orderID, reason)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	return n, nil
+}
+
 func (s *Service) GiftEffects(ctx context.Context) ([]ports.GiftEffect, error) {
 	gs, err := s.Store.GiftEffects(ctx)
 	if err != nil {

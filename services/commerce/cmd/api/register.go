@@ -86,6 +86,10 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 					FailureCode string    `json:"failure_code"`
 					CardBrand   string    `json:"card_brand"`
 					CardLast4   string    `json:"card_last4"`
+					Late        bool      `json:"late"`
+					Refund      *struct {
+						State string `json:"state"`
+					} `json:"refund"`
 				} `json:"data"`
 			}
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&ev); err != nil {
@@ -97,7 +101,10 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 				return
 			}
 			it := ports.PaymentIntent{ID: ev.Data.IntentID, State: ev.Data.State, FailureCode: ev.Data.FailureCode,
-				CardBrand: ev.Data.CardBrand, CardLast4: ev.Data.CardLast4}
+				CardBrand: ev.Data.CardBrand, CardLast4: ev.Data.CardLast4, Late: ev.Data.Late}
+			if ev.Data.Refund != nil {
+				it.RefundState = ev.Data.Refund.State
+			}
 			if err := svc.PaymentEvent(r.Context(), ev.Data.OwnerRef, it); err != nil {
 				log.Printf("commerce: payment event %s: %v", ev.Data.OwnerRef, err)
 				http.Error(w, `{"error":"unavailable"}`, http.StatusServiceUnavailable) // Payment retries

@@ -94,6 +94,32 @@ func packOffer(d Deps) http.HandlerFunc {
 	}
 }
 
+// POST /internal/v1/orders/{id}/revoke {user_id, reason} → {revoked}
+// (saga compensation of a pack purchase, GL-ADR-058; idempotent).
+func revokeOrder(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		order, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "id is a uuid")
+			return
+		}
+		var body struct {
+			UserID uuid.UUID `json:"user_id"`
+			Reason string    `json:"reason"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON")
+			return
+		}
+		n, err := d.Service.RevokeOrder(r.Context(), body.UserID, order, body.Reason)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"revoked": n})
+	}
+}
+
 // POST /internal/v1/packs/{slug}/grants {user_id, order_id} → {granted}.
 func grantPack(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

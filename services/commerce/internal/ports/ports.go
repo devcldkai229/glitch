@@ -286,6 +286,14 @@ type Store interface {
 	SettleTopup(ctx context.Context, order uuid.UUID, now time.Time) (TopupOrder, error)
 	CloseTopup(ctx context.Context, order uuid.UUID, state string) (TopupOrder, error)
 	TopupOrder(ctx context.Context, user, order uuid.UUID) (TopupOrder, error)
+	// TopupOrderByID reads any order (sagas, callbacks).
+	TopupOrderByID(ctx context.Context, order uuid.UUID) (TopupOrder, error)
+	// RefundedTopup marks an unpaid (PENDING or closed) order REFUNDED once its
+	// money went back; a PAID order is never touched.
+	RefundedTopup(ctx context.Context, order uuid.UUID, reason string) (TopupOrder, error)
+	// OrphanTopups lists PENDING orders created before cutoff that have no
+	// saga (the request died between the order and the saga).
+	OrphanTopups(ctx context.Context, cutoff time.Time, limit int) ([]TopupOrder, error)
 	Vouchers(ctx context.Context, user uuid.UUID) ([]Voucher, error)
 }
 
@@ -322,6 +330,7 @@ type TopupOrder struct {
 	ProviderOrderCode    *int64
 	CheckoutURL          string
 	PaymentIntentID      *uuid.UUID
+	RefundReason         string
 	FirstTopup           bool
 	// WelcomeGiftSKU is set when this order granted the welcome gift.
 	WelcomeGiftSKU string
@@ -350,6 +359,7 @@ type PaymentRequest struct {
 	AmountVND   int64
 	Method      string // CARD | PAYOS
 	Description string
+	Purpose     string // TOPUP
 	ReturnURL   string
 	Card        *CardDetails
 }
@@ -364,6 +374,11 @@ type PaymentIntent struct {
 	CardLast4   string
 	FailureCode string
 	ExpiresAt   *time.Time
+	// Late: the provider confirmed the payment after the intent was closed
+	// (GL-ADR-058); the order is closed, so its money is refunded.
+	Late bool
+	// RefundState is the intent's refund (PENDING, SUCCEEDED, FAILED; "" none).
+	RefundState string
 }
 
 // Payments is the Payment Service (GL-ADR-053).
@@ -371,7 +386,11 @@ type Payments interface {
 	CreateIntent(ctx context.Context, r PaymentRequest) (PaymentIntent, error)
 	GetIntent(ctx context.Context, id uuid.UUID, refresh bool) (PaymentIntent, error)
 	CancelIntent(ctx context.Context, id uuid.UUID) (PaymentIntent, error)
-	RefundIntent(ctx context.Context, id uuid.UUID) (PaymentIntent, error)
+	// RefundIntent asks for the money back, idempotent on key (one live
+	// refund per intent); the intent comes back with its refund state.
+	RefundIntent(ctx context.Context, id uuid.UUID, key, reason string) (PaymentIntent, error)
+	// FindIntent is the intent of one of our orders (ErrNotFound: none).
+	FindIntent(ctx context.Context, orderID uuid.UUID) (PaymentIntent, error)
 }
 
 // ErrConflict: the Payment Service refused the request (bad input or an

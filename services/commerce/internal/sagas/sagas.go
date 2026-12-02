@@ -41,5 +41,6 @@ func New(pool *pgxpool.Pool, svc *app.Service, unit string) *saga.Orchestrator {
 	}
 	o.Register(svc.TopupDefinition())
 	o.Register(svc.PackDefinition())
+	o.Register(svc.LateRefundDefinition())
 	return o
 }

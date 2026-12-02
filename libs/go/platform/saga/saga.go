@@ -2,8 +2,8 @@
 // process that spans services runs as an ordered list of steps; the
 // orchestrator records where each instance is, retries a failing step with
 // jittered backoff, parks an instance that waits for an event (with a
-// deadline), and when a step fails for good it runs the compensations of
-// the steps already done, newest first.
+// deadline), and when a step fails for good it runs the compensation of
+// that step and then of the steps already done, newest first.
 //
 // No transaction is held across a step: an instance is claimed with a lease
 // (lease_owner, lease_until), the step runs, and the outcome is written back
@@ -97,6 +97,11 @@ type Step struct {
 	// idempotent and is retried until it succeeds (MaxCompensations).
 	Compensate  func(ctx context.Context, in *Instance) error
 	MaxAttempts int // default 8
+	// RetryForever: exhausting MaxAttempts does not compensate the saga (the
+	// step must not be undone, e.g. "complete" after goods were delivered);
+	// every further retry is reported as STUCK (alert) and backs off at most
+	// 5 min. An explicit Fail still compensates.
+	RetryForever bool
 }
 
 // Definition is a saga type.
@@ -282,9 +287,13 @@ func (o *Orchestrator) advance(ctx context.Context, in Instance) (Instance, erro
 			case kindRetry:
 				in.Attempts++
 				in.LastError = errText(out.err)
-				if in.Attempts < max {
-					_ = o.Store.Log(ctx, in.ID, st.Name, "DO", "RETRY", in.LastError, now)
-					o.note(in.Saga, st.Name, "DO", "RETRY")
+				if in.Attempts < max || st.RetryForever {
+					outcome := "RETRY"
+					if in.Attempts >= max {
+						outcome = "STUCK"
+					}
+					_ = o.Store.Log(ctx, in.ID, st.Name, "DO", outcome, in.LastError, now)
+					o.note(in.Saga, st.Name, "DO", outcome)
 					in.State, in.NextAt = Running, now.Add(Backoff(in.Attempts))
 					return in, o.Store.Save(ctx, in, o.Owner, true, now)
 				}
@@ -294,8 +303,11 @@ func (o *Orchestrator) advance(ctx context.Context, in Instance) (Instance, erro
 				in.LastError = errText(out.err)
 				_ = o.Store.Log(ctx, in.ID, st.Name, "DO", "FAILED", in.LastError, now)
 				o.note(in.Saga, st.Name, "DO", "FAILED")
-				// Compensate the steps already done, newest first.
-				in.State, in.Step, in.Attempts, in.Deadline, in.NextAt = Compensating, in.Step-1, 0, nil, now
+				// Compensate the failing step itself first (its Do may have had
+				// an effect: the payment it waited for succeeded meanwhile),
+				// then the steps already done, newest first. Compensations
+				// must therefore tolerate a Do that did nothing.
+				in.State, in.Attempts, in.Deadline, in.NextAt = Compensating, 0, nil, now
 				if err := o.Store.Save(ctx, in, o.Owner, false, now); err != nil {
 					return in, err
 				}

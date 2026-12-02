@@ -27,6 +27,10 @@ type fakePayment struct {
 	byOrder map[uuid.UUID]ports.PaymentIntent
 	byID    map[uuid.UUID]uuid.UUID
 	ref     int64
+	// paidAtPSP: the payer paid but no event reached anyone yet; Cancel
+	// (which asks PayOS first) answers SUCCEEDED (GL-ADR-058).
+	paidAtPSP map[uuid.UUID]bool
+	refunds   map[string]int // refund calls per idempotency key
 }
 
 func (f *fakePayment) CreateIntent(_ context.Context, r ports.PaymentRequest) (ports.PaymentIntent, error) {
@@ -44,6 +48,8 @@ func (f *fakePayment) CreateIntent(_ context.Context, r ports.PaymentRequest) (p
 		it.State, it.FailureCode = "FAILED", "CARD_EXPIRED"
 	case r.Method == coins.MethodCard && r.Card != nil && strings.HasSuffix(strings.ReplaceAll(r.Card.Number, " ", ""), "4242") && len(r.Card.CVC) >= 3 && r.Card.Name != "" && strings.Contains(r.Card.Expiry, "/"):
 		it.State, it.CardBrand, it.CardLast4 = "SUCCEEDED", "VISA", "4242"
+	case r.Method == coins.MethodCard && r.Card != nil && strings.HasSuffix(strings.ReplaceAll(r.Card.Number, " ", ""), "0002"):
+		it.State, it.FailureCode = "FAILED", "CARD_DECLINED"
 	case r.Method == coins.MethodCard:
 		it.State, it.FailureCode = "FAILED", "CARD_INVALID"
 	default:
@@ -82,6 +88,11 @@ func (f *fakePayment) CancelIntent(_ context.Context, id uuid.UUID) (ports.Payme
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	it, err := f.get(id)
+	if err == nil && it.State == "PENDING" && f.paidAtPSP[id] {
+		it.State = "SUCCEEDED"
+		f.byOrder[f.byID[id]] = it
+		return it, nil
+	}
 	if err == nil && it.State == "PENDING" {
 		it.State = "CANCELLED"
 		f.byOrder[f.byID[id]] = it
@@ -89,15 +100,54 @@ func (f *fakePayment) CancelIntent(_ context.Context, id uuid.UUID) (ports.Payme
 	return it, err
 }
 
-func (f *fakePayment) RefundIntent(_ context.Context, id uuid.UUID) (ports.PaymentIntent, error) {
+func (f *fakePayment) RefundIntent(_ context.Context, id uuid.UUID, idem, _ string) (ports.PaymentIntent, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	it, err := f.get(id)
-	if err == nil && it.State == "SUCCEEDED" {
-		it.State = "REFUNDED"
-		f.byOrder[f.byID[id]] = it
+	if err != nil {
+		return it, err
 	}
-	return it, err
+	switch it.State {
+	case "REFUNDED":
+		return it, nil // the live refund, whatever the key
+	case "SUCCEEDED":
+		if f.refunds == nil {
+			f.refunds = map[string]int{}
+		}
+		f.refunds[idem]++
+		it.State, it.RefundState = "REFUNDED", "SUCCEEDED"
+		f.byOrder[f.byID[id]] = it
+		return it, nil
+	}
+	return it, ports.ErrConflict
+}
+
+func (f *fakePayment) FindIntent(_ context.Context, order uuid.UUID) (ports.PaymentIntent, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if it, ok := f.byOrder[order]; ok {
+		return it, nil
+	}
+	return ports.PaymentIntent{}, ports.ErrNotFound
+}
+
+func (f *fakePayment) payAtPSP(id uuid.UUID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.paidAtPSP == nil {
+		f.paidAtPSP = map[uuid.UUID]bool{}
+	}
+	f.paidAtPSP[id] = true
+}
+
+func (f *fakePayment) refundCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.refunds {
+		n += c
+	}
+	return n
 }
 
 // TestCoinTopups (GL-ADR-043): a simulated card top-up credits at once and
@@ -293,6 +343,71 @@ func TestCoinTopups(t *testing.T) {
 	}
 	if it, _ := pay.GetIntent(ctx, *x.PaymentIntentID, false); it.State != "CANCELLED" {
 		t.Fatalf("its intent is cancelled: %+v", it)
+	}
+
+	balance := func() int64 { w, _ := svc.Wallet(ctx, B); return w.Balance }
+	before := balance()
+
+	// GL-ADR-058 (regression): the payer paid, but no event arrived before
+	// the deadline. The deadline compensation asks Payment to cancel, which
+	// answers SUCCEEDED: the money is refunded and the order REFUNDED
+	// (it used to close FAILED with the money kept).
+	y, _, _ := svc.Topup(ctx, app.TopupInput{Principal: B, Package: "coin-30", Method: coins.MethodPayOS, Key: "bob-payos-race"})
+	pay.payAtPSP(*y.PaymentIntentID)
+	now = now.Add(25 * time.Minute)
+	for i := 0; i < 3; i++ {
+		_, _ = svc.Sagas.Tick(ctx, 10)
+	}
+	if y, _ = svc.TopupOrder(ctx, B, y.ID); y.State != coins.StateRefunded || y.RefundReason != "SAGA_COMPENSATION" {
+		t.Fatalf("paid at the deadline → refunded: %+v", y)
+	}
+	if it, _ := pay.GetIntent(ctx, *y.PaymentIntentID, false); it.State != "REFUNDED" || balance() != before {
+		t.Fatalf("intent refunded, no Coins: %+v balance %d→%d", it, before, balance())
+	}
+
+	// Late success: the cancelled order x's payment is confirmed afterwards;
+	// a closed order never reopens, the money is refunded once.
+	late := pay.setState(x.ID, "SUCCEEDED")
+	late.Late = true
+	for i := 0; i < 2; i++ {
+		if err := svc.PaymentEvent(ctx, x.ID.String(), late); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _ = svc.Sagas.Tick(ctx, 10)
+	if x, _ = svc.TopupOrder(ctx, B, x.ID); x.State != coins.StateRefunded || x.RefundReason != "LATE_PAYMENT" {
+		t.Fatalf("late payment → order refunded: %+v", x)
+	}
+	if pay.refundCalls() != 2 || balance() != before {
+		t.Fatalf("one refund per order (race + late), no Coins: calls=%d balance=%d", pay.refundCalls(), balance())
+	}
+
+	// Orphans: the request died after the order was written. One never
+	// reached Payment (closed FAILED); one did (its saga starts and credits).
+	ghost, _, _ := store.CreateTopup(ctx, ports.TopupInput{User: bob, Package: "coin-30", Coins: 30, AmountVND: 10_000, Method: coins.MethodCard,
+		Key: "bob-orphan-1", Hash: coins.RequestHash("coin-30", coins.MethodCard), Now: now})
+	paidOrder, _, _ := store.CreateTopup(ctx, ports.TopupInput{User: bob, Package: "coin-30", Coins: 30, AmountVND: 10_000, Method: coins.MethodCard,
+		Key: "bob-orphan-2", Hash: coins.RequestHash("coin-30", coins.MethodCard), Now: now})
+	_, _ = pay.CreateIntent(ctx, ports.PaymentRequest{OrderID: paidOrder.ID, Method: coins.MethodCard,
+		Card: &ports.CardDetails{Number: "4242424242424242", CVC: "123", Name: "Bob", Expiry: "12/30"}})
+	if n, _ := svc.SweepOrphanTopups(ctx, 10); n != 0 {
+		t.Fatal("too young to be an orphan")
+	}
+	now = now.Add(3 * time.Minute)
+	if n, err := svc.SweepOrphanTopups(ctx, 10); n != 2 || err != nil {
+		t.Fatalf("two orphans handled: %d %v", n, err)
+	}
+	if g, _ := svc.TopupOrder(ctx, B, ghost.ID); g.State != coins.StateFailed {
+		t.Fatalf("orphan without payment → failed: %+v", g)
+	}
+	if p, _ := svc.TopupOrder(ctx, B, paidOrder.ID); p.State != coins.StatePaid || balance() != before+30 {
+		t.Fatalf("orphan with a payment → credited: %+v balance %d", p, balance())
+	}
+
+	// A declined test card is its own error (402 card_declined).
+	if _, _, err := svc.Topup(ctx, app.TopupInput{Principal: B, Package: "coin-30", Method: coins.MethodCard, Key: "bob-declined",
+		Card: coins.CardInput{Number: "4000000000000002", CVC: "123", Name: "Bob", Expiry: "12/30"}}); !errors.Is(err, app.ErrCardDeclined) {
+		t.Fatalf("declined: %v", err)
 	}
 
 	rep, err := svc.Reconcile(ctx)

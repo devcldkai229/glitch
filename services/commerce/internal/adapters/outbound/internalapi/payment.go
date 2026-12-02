@@ -39,6 +39,10 @@ type intentWire struct {
 	FailureCode *string    `json:"failure_code"`
 	ExpiresAt   *time.Time `json:"expires_at"`
 	ProviderRef *int64     `json:"provider_ref"`
+	Late        bool       `json:"late"`
+	Refund      *struct {
+		State string `json:"state"`
+	} `json:"refund"`
 }
 
 func (w intentWire) intent() ports.PaymentIntent {
@@ -48,12 +52,20 @@ func (w intentWire) intent() ports.PaymentIntent {
 		}
 		return *p
 	}
-	return ports.PaymentIntent{ID: w.ID, State: w.State, CheckoutURL: s(w.CheckoutURL), CardBrand: s(w.CardBrand),
-		CardLast4: s(w.CardLast4), FailureCode: s(w.FailureCode), ExpiresAt: w.ExpiresAt, ProviderRef: w.ProviderRef}
+	it := ports.PaymentIntent{ID: w.ID, State: w.State, CheckoutURL: s(w.CheckoutURL), CardBrand: s(w.CardBrand),
+		CardLast4: s(w.CardLast4), FailureCode: s(w.FailureCode), ExpiresAt: w.ExpiresAt, ProviderRef: w.ProviderRef, Late: w.Late}
+	if w.Refund != nil {
+		it.RefundState = w.Refund.State
+	}
+	return it
 }
 
 // call posts (body != nil) or gets one intent route through the breaker.
 func (p *Payment) call(ctx context.Context, method, path string, body any) (ports.PaymentIntent, error) {
+	return p.callKey(ctx, method, path, body, "")
+}
+
+func (p *Payment) callKey(ctx context.Context, method, path string, body any, idem string) (ports.PaymentIntent, error) {
 	if p.c.base == "" || p.c.key == "" {
 		return ports.PaymentIntent{}, ports.ErrUnavailable
 	}
@@ -73,6 +85,9 @@ func (p *Payment) call(ctx context.Context, method, path string, body any) (port
 		}
 		req.Header.Set("X-Glitch-Internal-Key", p.c.key)
 		req.Header.Set("Content-Type", "application/json")
+		if idem != "" {
+			req.Header.Set("Idempotency-Key", idem)
+		}
 		resp, err := p.c.http.Do(req)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ports.ErrUnavailable, err)
@@ -103,7 +118,7 @@ func (p *Payment) call(ctx context.Context, method, path string, body any) (port
 // CreateIntent implements ports.Payments.
 func (p *Payment) CreateIntent(ctx context.Context, r ports.PaymentRequest) (ports.PaymentIntent, error) {
 	body := map[string]any{"owner": "commerce", "owner_ref": r.OrderID.String(), "payer_id": r.Payer, "amount_minor": r.AmountVND,
-		"method": r.Method, "description": r.Description, "return_url": r.ReturnURL}
+		"method": r.Method, "description": r.Description, "purpose": r.Purpose, "return_url": r.ReturnURL}
 	if r.Card != nil {
 		body["card"] = map[string]string{"number": r.Card.Number, "cvc": r.Card.CVC, "name": r.Card.Name, "expiry": r.Card.Expiry}
 	}
@@ -124,7 +139,13 @@ func (p *Payment) CancelIntent(ctx context.Context, id uuid.UUID) (ports.Payment
 	return p.call(ctx, http.MethodPost, "/internal/v1/intents/"+id.String()+"/cancel", map[string]any{})
 }
 
-// RefundIntent implements ports.Payments.
-func (p *Payment) RefundIntent(ctx context.Context, id uuid.UUID) (ports.PaymentIntent, error) {
-	return p.call(ctx, http.MethodPost, "/internal/v1/intents/"+id.String()+"/refund", map[string]any{})
+// RefundIntent implements ports.Payments (GL-ADR-058).
+func (p *Payment) RefundIntent(ctx context.Context, id uuid.UUID, idem, reason string) (ports.PaymentIntent, error) {
+	return p.callKey(ctx, http.MethodPost, "/internal/v1/intents/"+id.String()+"/refunds",
+		map[string]any{"reason": reason, "requested_by": "owner:commerce"}, idem)
+}
+
+// FindIntent implements ports.Payments.
+func (p *Payment) FindIntent(ctx context.Context, order uuid.UUID) (ports.PaymentIntent, error) {
+	return p.call(ctx, http.MethodGet, "/internal/v1/intents?owner=commerce&owner_ref="+order.String(), nil)
 }

@@ -133,6 +133,9 @@ func main() {
 	defer reconcile.Stop()
 	cleanup := time.NewTicker(time.Hour)
 	defer cleanup.Stop()
+	// Orphan top-ups (GL-ADR-058): orders whose request died before the saga.
+	orphans := time.NewTicker(30 * time.Second)
+	defer orphans.Stop()
 	log.Printf("commerce outbox-relay started")
 	for {
 		select {
@@ -148,6 +151,12 @@ func main() {
 			if orch != nil {
 				if _, err := orch.Tick(ctx, 50); err != nil {
 					log.Printf("sagas: tick: %v", err)
+				}
+			}
+		case <-orphans.C:
+			if orch != nil {
+				if _, err := sagaSvc.SweepOrphanTopups(ctx, 50); err != nil {
+					log.Printf("sagas: orphan top-ups: %v", err)
 				}
 			}
 		case <-closer.C:

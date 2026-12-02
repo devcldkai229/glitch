@@ -54,6 +54,7 @@ func NewMux(d Deps) *http.ServeMux {
 	// paid, asks for the grant (idempotent per order).
 	mux.Handle("GET /internal/v1/packs/{slug}/offer", RequireInternalKey(d.InternalKey)(http.HandlerFunc(packOffer(d))))
 	mux.Handle("POST /internal/v1/packs/{slug}/grants", RequireInternalKey(d.InternalKey)(http.HandlerFunc(grantPack(d))))
+	mux.Handle("POST /internal/v1/orders/{id}/revoke", RequireInternalKey(d.InternalKey)(http.HandlerFunc(revokeOrder(d))))
 	return mux
 }
 

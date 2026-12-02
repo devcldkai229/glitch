@@ -231,3 +231,65 @@ func TestSagaLeaseLost(t *testing.T) {
 		t.Fatalf("old owner loses: %v", err)
 	}
 }
+
+// A step that fails (here: at its deadline) is compensated itself before
+// the earlier steps: its Do may have had an effect (the payment it waited
+// for succeeded in the meantime), so its Compensate decides (refund).
+func TestSagaFailingStepIsCompensated(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{t: time.Unix(1_000_000, 0)}
+	s := newMem()
+	o := orchestrator(s, c)
+	var undone []string
+	o.Register(saga.Definition{Name: "topup", Steps: []saga.Step{
+		{Name: "attach", Do: func(context.Context, *saga.Instance) saga.Outcome { return saga.Done() },
+			Compensate: func(context.Context, *saga.Instance) error { undone = append(undone, "attach"); return nil }},
+		{Name: "await", Do: func(context.Context, *saga.Instance) saga.Outcome { return saga.Wait(c.t.Add(time.Minute)) },
+			Compensate: func(context.Context, *saga.Instance) error { undone = append(undone, "await"); return nil }},
+	}})
+	id := uuid.New()
+	_, _ = o.Start(ctx, "topup", id, nil)
+	c.t = c.t.Add(2 * time.Minute)
+	_, _ = o.Tick(ctx, 10)
+	in, _ := s.Get(ctx, id)
+	if in.State != saga.Compensated || len(undone) != 2 || undone[0] != "await" || undone[1] != "attach" {
+		t.Fatalf("failing step compensated first: %+v undone=%v", in, undone)
+	}
+}
+
+// A RetryForever step (one that must not be undone, e.g. "complete" after
+// goods were delivered) never turns exhausted retries into compensation;
+// it reports STUCK for the alert and keeps retrying with capped backoff.
+func TestSagaRetryForeverNeverCompensates(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{t: time.Unix(1_000_000, 0)}
+	s := newMem()
+	o := orchestrator(s, c)
+	stuck, undone, calls := 0, 0, 0
+	o.Observe = func(_, _, _, outcome string) {
+		if outcome == "STUCK" {
+			stuck++
+		}
+	}
+	o.Register(saga.Definition{Name: "buy", Steps: []saga.Step{
+		{Name: "debit", Do: func(context.Context, *saga.Instance) saga.Outcome { return saga.Done() },
+			Compensate: func(context.Context, *saga.Instance) error { undone++; return nil }},
+		{Name: "complete", MaxAttempts: 2, RetryForever: true, Do: func(context.Context, *saga.Instance) saga.Outcome {
+			calls++
+			if calls < 6 {
+				return saga.Retry(errors.New("db down"))
+			}
+			return saga.Done()
+		}},
+	}})
+	id := uuid.New()
+	_, _ = o.Start(ctx, "buy", id, nil)
+	for i := 0; i < 8; i++ {
+		c.t = c.t.Add(10 * time.Minute)
+		_, _ = o.Tick(ctx, 10)
+	}
+	in, _ := s.Get(ctx, id)
+	if in.State != saga.Completed || undone != 0 || stuck == 0 {
+		t.Fatalf("retried until done, never compensated: %+v undone=%d stuck=%d", in, undone, stuck)
+	}
+}

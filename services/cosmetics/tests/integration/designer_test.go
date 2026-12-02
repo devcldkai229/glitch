@@ -164,6 +164,34 @@ func TestDesignerStudioFlow(t *testing.T) {
 	if orderGrants != 3 {
 		t.Fatalf("grants by order: %d", orderGrants)
 	}
+	// Saga compensation (GL-ADR-058): a rolled-back order's grants are
+	// revoked, idempotently; an item another order still covers stays owned.
+	order2 := uuid.New()
+	if n, _ := buyer.GrantPack(ctx, pack.Slug, customer, order2); n != 3 {
+		t.Fatalf("a second order grants again: %d", n)
+	}
+	if n, err := buyer.RevokeOrder(ctx, customer, order2, "PACK_REFUNDED"); err != nil || n != 3 {
+		t.Fatalf("revoke the second order: %d %v", n, err)
+	}
+	if inv, _ := store.Inventory(ctx, customer); len(inv) != 3 {
+		t.Fatalf("the first order still covers the items: %+v", inv)
+	}
+	other, order3 := uuid.New(), uuid.New()
+	if n, err := buyer.GrantPack(ctx, pack.Slug, other, order3); err != nil || n != 3 {
+		t.Fatalf("grant for the rolled-back buyer: %d %v", n, err)
+	}
+	for i := 0; i < 2; i++ {
+		n, err := buyer.RevokeOrder(ctx, other, order3, "PACK_REFUNDED")
+		if err != nil || n != map[int]int{0: 3, 1: 0}[i] {
+			t.Fatalf("revoke #%d: %d %v", i, n, err)
+		}
+	}
+	if inv, _ := store.Inventory(ctx, other); len(inv) != 0 {
+		t.Fatalf("revoked items leave the inventory: %+v", inv)
+	}
+	if n, _ := buyer.RevokeOrder(ctx, customer, uuid.New(), "PACK_REFUNDED"); n != 0 {
+		t.Fatal("an order with no grants revokes nothing")
+	}
 
 	// Editing a published item's art creates a new revision.
 	ws, _ := store.Workspace(ctx)

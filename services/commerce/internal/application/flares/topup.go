@@ -23,6 +23,7 @@ import (
 var (
 	ErrCard         = errors.New("flares: card details are invalid")
 	ErrCardExpired  = errors.New("flares: the card has expired")
+	ErrCardDeclined = errors.New("flares: the card was declined")
 	ErrPayOSOff     = errors.New("flares: PayOS is not configured")
 	ErrPaymentsOff  = errors.New("flares: payments are not configured")
 	ErrNoVoucher    = errors.New("flares: no free send of this gift left")
@@ -75,19 +76,57 @@ type topupData struct {
 // paymentTimeout waits for a PayOS payment past its link lifetime.
 const paymentTimeout = 20 * time.Minute
 
-func finalOrderState(intentState string) string {
-	switch intentState {
-	case "CANCELLED":
+// Refund reasons sent to the Payment Service (GL-ADR-058).
+const (
+	refundCompensation = "SAGA_COMPENSATION"
+	refundLate         = "LATE_PAYMENT"
+)
+
+// closedState is the order state for an intent the saga is giving up on:
+// money that was collected and is being returned makes the order REFUNDED.
+func closedState(it ports.PaymentIntent) string {
+	switch {
+	case it.State == "REFUNDED", it.RefundState == "PENDING", it.RefundState == "SUCCEEDED":
+		return coins.StateRefunded
+	case it.State == "CANCELLED":
 		return coins.StateCancelled
-	case "EXPIRED":
+	case it.State == "EXPIRED":
 		return coins.StateExpired
 	}
-	return "FAILED"
+	return coins.StateFailed
+}
+
+// unwind brings the order's intent to an end the order can close on: a
+// PENDING intent is cancelled (Payment asks PayOS first, so a payment that
+// already arrived comes back SUCCEEDED) and a SUCCEEDED one is refunded.
+// Idempotent: each call to Payment is.
+func (s *Service) unwind(ctx context.Context, d *topupData) error {
+	if d.Intent.ID == uuid.Nil {
+		return nil
+	}
+	if d.Intent.State == "PENDING" {
+		it, err := s.Payments.CancelIntent(ctx, d.Intent.ID)
+		if err != nil {
+			return err
+		}
+		d.Intent = it
+	}
+	if d.Intent.State == "SUCCEEDED" && d.Intent.RefundState != "PENDING" && d.Intent.RefundState != "SUCCEEDED" {
+		it, err := s.Payments.RefundIntent(ctx, d.Intent.ID, "topup:"+d.Order.String(), refundCompensation)
+		if err != nil {
+			return err
+		}
+		d.Intent = it
+	}
+	return nil
 }
 
 // TopupDefinition: attach the intent to the order → await the payment →
-// credit the Coins. Compensations: a payment that succeeded but could not be
-// credited is refunded; the order is closed (and a pending intent cancelled).
+// credit the Coins. When a step fails (a refused payment, the 20-minute
+// deadline), the failing step and then the earlier ones are compensated:
+// the intent is cancelled or, if the money arrived after all, refunded, and
+// the order is closed (CANCELLED, EXPIRED, FAILED or REFUNDED). Crediting
+// is never given up (RetryForever): the buyer paid, the Coins are owed.
 func (s *Service) TopupDefinition() saga.Definition {
 	return saga.Definition{Name: TopupSaga, Steps: []saga.Step{
 		{
@@ -110,16 +149,17 @@ func (s *Service) TopupDefinition() saga.Definition {
 				if err := in.Decode(&d); err != nil {
 					return err
 				}
-				state := d.Intent.State
-				if state == "PENDING" && d.Intent.ID != uuid.Nil {
-					it, err := s.Payments.CancelIntent(ctx, d.Intent.ID)
-					if err != nil {
-						return err
-					}
-					state = it.State
+				if err := s.unwind(ctx, &d); err != nil {
+					return err
 				}
-				_, err := s.Store.CloseTopup(ctx, d.Order, finalOrderState(state))
-				return err
+				_ = in.Encode(d)
+				if st := closedState(d.Intent); st == coins.StateRefunded {
+					_, err := s.Store.RefundedTopup(ctx, d.Order, refundCompensation)
+					return err
+				} else {
+					_, err := s.Store.CloseTopup(ctx, d.Order, st)
+					return err
+				}
 			},
 		},
 		{
@@ -144,31 +184,105 @@ func (s *Service) TopupDefinition() saga.Definition {
 				}
 				return saga.Fail(fmt.Errorf("payment %s", strings.ToLower(d.Intent.State)))
 			},
+			// Also runs when this step fails at its deadline: the payment may
+			// have arrived meanwhile (cancel answers SUCCEEDED) → refund.
 			Compensate: func(ctx context.Context, in *saga.Instance) error {
 				var d topupData
 				if err := in.Decode(&d); err != nil {
 					return err
 				}
-				if d.Intent.State != "SUCCEEDED" {
-					return nil
-				}
-				it, err := s.Payments.RefundIntent(ctx, d.Intent.ID)
-				if err == nil {
-					d.Intent = it
-					_ = in.Encode(d)
-				}
+				err := s.unwind(ctx, &d)
+				_ = in.Encode(d)
 				return err
 			},
 		},
 		{
-			Name:        "credit_coins",
-			MaxAttempts: 20,
+			Name:         "credit_coins",
+			MaxAttempts:  20,
+			RetryForever: true,
 			Do: func(ctx context.Context, in *saga.Instance) saga.Outcome {
 				var d topupData
 				if err := in.Decode(&d); err != nil {
 					return saga.Fail(err)
 				}
 				if _, err := s.Store.SettleTopup(ctx, d.Order, s.now()); err != nil {
+					return saga.Retry(err)
+				}
+				return saga.Done()
+			},
+		},
+	}, OnEnd: func(ctx context.Context, in *saga.Instance) {
+		if in.State == saga.Completed {
+			return
+		}
+		var d topupData
+		if err := in.Decode(&d); err != nil {
+			return
+		}
+		if in.State == saga.Failed {
+			log.Printf("flares: topup %s: saga FAILED (%s): operator needed", d.Order, in.LastError)
+			return
+		}
+		// Compensated: the first step's compensation closed the order; a
+		// closed order is left as it is.
+		_, _ = s.Store.CloseTopup(ctx, d.Order, coins.StateFailed)
+	}}
+}
+
+// LateRefundSaga returns a payment that arrived after its order was closed
+// (GL-ADR-058): the order never reopens; the money goes back.
+const LateRefundSaga = "payrefund.v1"
+
+type lateRefundData struct {
+	Order  uuid.UUID `json:"order"`
+	Intent uuid.UUID `json:"intent"`
+}
+
+// lateRefundID is the saga id of an intent's late refund (one per intent).
+func lateRefundID(intent uuid.UUID) uuid.UUID {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("glitch:commerce:payrefund:"+intent.String()))
+}
+
+// LateRefundDefinition: ask Payment to refund (idempotent key late:<intent>)
+// → mark the order REFUNDED. Neither step is ever given up: they retry with
+// capped backoff and report STUCK (alert) instead.
+func (s *Service) LateRefundDefinition() saga.Definition {
+	decode := func(in *saga.Instance) (lateRefundData, error) {
+		var d lateRefundData
+		return d, in.Decode(&d)
+	}
+	return saga.Definition{Name: LateRefundSaga, Steps: []saga.Step{
+		{
+			Name: "request_refund", MaxAttempts: 20, RetryForever: true,
+			Do: func(ctx context.Context, in *saga.Instance) saga.Outcome {
+				d, err := decode(in)
+				if err != nil {
+					return saga.Fail(err)
+				}
+				it, err := s.Payments.RefundIntent(ctx, d.Intent, "late:"+d.Intent.String(), refundLate)
+				if errors.Is(err, ports.ErrConflict) {
+					// Not SUCCEEDED any more: already refunded is done.
+					if it, gerr := s.Payments.GetIntent(ctx, d.Intent, false); gerr == nil && it.State == "REFUNDED" {
+						return saga.Done()
+					}
+				}
+				if err != nil {
+					return saga.Retry(err)
+				}
+				if it.State != "REFUNDED" && it.RefundState != "PENDING" && it.RefundState != "SUCCEEDED" {
+					return saga.Retry(fmt.Errorf("refund %s", strings.ToLower(it.RefundState)))
+				}
+				return saga.Done()
+			},
+		},
+		{
+			Name: "close_order", MaxAttempts: 20, RetryForever: true,
+			Do: func(ctx context.Context, in *saga.Instance) saga.Outcome {
+				d, err := decode(in)
+				if err != nil {
+					return saga.Fail(err)
+				}
+				if _, err := s.Store.RefundedTopup(ctx, d.Order, refundLate); err != nil {
 					return saga.Retry(err)
 				}
 				return saga.Done()
@@ -210,7 +324,7 @@ func (s *Service) Topup(ctx context.Context, in TopupInput) (ports.TopupOrder, b
 		return o, replay, nil
 	}
 	req := ports.PaymentRequest{OrderID: o.ID, Payer: me, AmountVND: o.AmountVND, Method: in.Method,
-		Description: topupDescPrefix + pkgShort(pkg), ReturnURL: s.TopupReturnURL + "?order=" + o.ID.String()}
+		Description: topupDescPrefix + pkgShort(pkg), Purpose: "TOPUP", ReturnURL: s.TopupReturnURL + "?order=" + o.ID.String()}
 	if in.Method == coins.MethodCard {
 		req.Card = &ports.CardDetails{Number: in.Card.Number, CVC: in.Card.CVC, Name: in.Card.Name, Expiry: in.Card.Expiry}
 	}
@@ -226,12 +340,20 @@ func (s *Service) Topup(ctx context.Context, in TopupInput) (ports.TopupOrder, b
 		return ports.TopupOrder{}, false, ErrUnavailable
 	}
 	if it.State == "FAILED" {
-		_, _ = s.Store.CloseTopup(ctx, o.ID, "FAILED")
-		if it.FailureCode == "CARD_EXPIRED" {
+		_, _ = s.Store.CloseTopup(ctx, o.ID, coins.StateFailed)
+		switch it.FailureCode {
+		case "CARD_EXPIRED":
 			return ports.TopupOrder{}, false, ErrCardExpired
+		case "CARD_DECLINED", "INSUFFICIENT_FUNDS":
+			return ports.TopupOrder{}, false, ErrCardDeclined
+		case "PROVIDER_UNAVAILABLE":
+			return ports.TopupOrder{}, false, ErrUnavailable
 		}
 		return ports.TopupOrder{}, false, ErrCard
 	}
+	// PENDING without a checkout link: PayOS did not answer in time; the
+	// order is returned PENDING (the buyer's screen polls) and the saga
+	// follows the intent the Payment Service is reconciling.
 	if _, err := s.Sagas.Start(ctx, TopupSaga, o.ID, topupData{Order: o.ID, Intent: it}); err != nil {
 		log.Printf("flares: topup %s: saga: %v", o.ID, err)
 	}
@@ -278,15 +400,25 @@ func (s *Service) Confirm(ctx context.Context, p Principal, order uuid.UUID) (po
 }
 
 // signal hands a payment state to the order's saga (starting it when the
-// request that created the intent never got that far).
+// request that created the intent never got that far). A payment that
+// succeeds after the saga ended without crediting is refunded (late
+// success, GL-ADR-058): a closed order never reopens.
 func (s *Service) signal(ctx context.Context, order uuid.UUID, it ports.PaymentIntent) error {
-	if _, err := s.Sagas.Store.Get(ctx, order); errors.Is(err, saga.ErrNotFound) {
+	cur, err := s.Sagas.Store.Get(ctx, order)
+	if errors.Is(err, saga.ErrNotFound) {
 		if _, err := s.Sagas.Start(ctx, TopupSaga, order, topupData{Order: order, Intent: it}); err != nil {
 			return err
 		}
 		return nil
 	}
-	_, err := s.Sagas.Signal(ctx, order, func(raw json.RawMessage) (json.RawMessage, error) {
+	if err != nil {
+		return err
+	}
+	switch cur.State {
+	case saga.Completed, saga.Compensated, saga.Failed:
+		return s.afterEnd(ctx, order, it)
+	}
+	_, err = s.Sagas.Signal(ctx, order, func(raw json.RawMessage) (json.RawMessage, error) {
 		var d topupData
 		if err := json.Unmarshal(raw, &d); err != nil {
 			return nil, err
@@ -297,6 +429,60 @@ func (s *Service) signal(ctx context.Context, order uuid.UUID, it ports.PaymentI
 		return json.Marshal(d)
 	})
 	return err
+}
+
+// afterEnd handles a payment event for an order whose saga has ended.
+func (s *Service) afterEnd(ctx context.Context, order uuid.UUID, it ports.PaymentIntent) error {
+	if it.State != "SUCCEEDED" || it.ID == uuid.Nil {
+		return nil // a repeat, a refund confirmation, …: nothing to do
+	}
+	o, err := s.Store.TopupOrderByID(ctx, order)
+	if err != nil {
+		return err
+	}
+	switch o.State {
+	case coins.StatePaid, coins.StateRefunded:
+		return nil // credited, or its refund is already under way
+	case coins.StatePending:
+		log.Printf("flares: topup %s: payment succeeded but the saga ended with the order pending: operator needed", order)
+		return nil
+	}
+	log.Printf("flares: topup %s: payment %s arrived after the order closed (%s): refunding", order, it.ID, o.State)
+	_, err = s.Sagas.Start(ctx, LateRefundSaga, lateRefundID(it.ID), lateRefundData{Order: order, Intent: it.ID})
+	return err
+}
+
+// SweepOrphanTopups finds PENDING orders whose request died before their
+// saga started (older than 2 minutes, no saga): the intent is looked up by
+// the order id and the saga started from it; an order Payment never heard
+// of is closed FAILED. Returns how many it handled.
+func (s *Service) SweepOrphanTopups(ctx context.Context, limit int) (int, error) {
+	if s.Payments == nil || s.Sagas == nil {
+		return 0, nil
+	}
+	orphans, err := s.Store.OrphanTopups(ctx, s.now().Add(-2*time.Minute), limit)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, o := range orphans {
+		it, err := s.Payments.FindIntent(ctx, o.ID)
+		switch {
+		case errors.Is(err, ports.ErrNotFound):
+			if _, err := s.Store.CloseTopup(ctx, o.ID, coins.StateFailed); err == nil {
+				log.Printf("flares: topup %s: orphan without a payment: closed FAILED", o.ID)
+				n++
+			}
+		case err != nil:
+			log.Printf("flares: topup %s: orphan sweep: %v", o.ID, err) // next sweep
+		default:
+			if err := s.signal(ctx, o.ID, it); err == nil {
+				log.Printf("flares: topup %s: orphan resumed from intent %s (%s)", o.ID, it.ID, it.State)
+				n++
+			}
+		}
+	}
+	return n, nil
 }
 
 // PaymentEvent is a Payment Service event for one of our orders (at least

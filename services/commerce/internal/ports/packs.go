@@ -47,6 +47,9 @@ type Packs interface {
 	// Grant gives the user the pack's items for order, idempotently;
 	// ErrNotForSale when Cosmetics refuses (retired / unpriced), ErrNotFound when unknown.
 	Grant(ctx context.Context, slug string, user, order uuid.UUID) error
+	// Revoke undoes an order's grants (saga compensation, GL-ADR-058),
+	// idempotently; nothing to revoke is not an error.
+	Revoke(ctx context.Context, user, order uuid.UUID, reason string) error
 }
 
 // ErrNotForSale: Cosmetics does not sell this pack (any more).

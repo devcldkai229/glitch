@@ -52,6 +52,10 @@ const (
 	StatePaid      = "PAID"
 	StateCancelled = "CANCELLED"
 	StateExpired   = "EXPIRED"
+	StateFailed    = "FAILED"
+	// StateRefunded: paid, then refunded (the order could not be, or was no
+	// longer, fulfilled: GL-ADR-058).
+	StateRefunded = "REFUNDED"
 )
 
 // Bonus is the first top-up bonus for a package (percent of its Coins, rounded down).

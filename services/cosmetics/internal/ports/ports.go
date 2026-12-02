@@ -113,6 +113,10 @@ type Store interface {
 	// idempotently (grant_key order:{order}:{item}); ErrNotFound for an unknown
 	// pack, ErrInvalid when it is not on sale. It returns the items newly granted.
 	GrantPack(ctx context.Context, slug string, userID, orderID uuid.UUID) (int, error)
+	// RevokeOrder undoes an order's grants (saga compensation, GL-ADR-058):
+	// its ACTIVE grants become REVOKED, an item no other grant covers leaves
+	// the inventory and any loadout. Idempotent; returns the items revoked.
+	RevokeOrder(ctx context.Context, userID, orderID uuid.UUID, reason string) (int, error)
 	// GrantLaunchGifts grants the items idempotently; it returns the slugs newly granted.
 	GrantLaunchGifts(ctx context.Context, userID uuid.UUID, itemSlugs []string) ([]string, error)
 	Loadout(ctx context.Context, userID uuid.UUID) (Loadout, error)

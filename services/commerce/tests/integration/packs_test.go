@@ -23,6 +23,22 @@ type fakePacks struct {
 	granted  map[uuid.UUID]int
 	refuse   map[string]bool
 	failures int
+	// lost: grants happen but their answers never arrive (GL-ADR-058).
+	lost    bool
+	revoked map[uuid.UUID]int
+}
+
+func (f *fakePacks) Revoke(_ context.Context, _, order uuid.UUID, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.revoked == nil {
+		f.revoked = map[uuid.UUID]int{}
+	}
+	if f.granted[order] > 0 {
+		f.revoked[order]++
+		f.granted[order] = 0
+	}
+	return nil
 }
 
 func (f *fakePacks) Offer(_ context.Context, slug string, _ uuid.UUID) (ports.PackOffer, error) {
@@ -46,6 +62,9 @@ func (f *fakePacks) Grant(_ context.Context, slug string, _, order uuid.UUID) er
 		return ports.ErrUnavailable
 	}
 	f.granted[order]++
+	if f.lost {
+		return ports.ErrUnavailable
+	}
 	return nil
 }
 
@@ -157,6 +176,24 @@ func TestPackPurchases(t *testing.T) {
 		t.Fatalf("retried grant: %+v grants %d", slow, packs.granted[slow.ID])
 	}
 
+	// 5b. Grants whose answers are lost until the step gives up: the grant
+	// is revoked, then the Coins are refunded (GL-ADR-058).
+	packs.lost = true
+	ghost, _, err := svc.BuyPack(ctx, app.BuyPackInput{Principal: C, Pack: "slow-pack", Key: "carol-lost"})
+	if err != nil || balance(C) != 80 {
+		t.Fatalf("lost grant: %+v %v balance %d", ghost, err, balance(C))
+	}
+	for i := 0; i < 20; i++ {
+		now = now.Add(10 * time.Minute)
+		if _, err := svc.Sagas.Tick(ctx, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	packs.lost = false
+	if ghost, _, _ = svc.PackOrder(ctx, C, ghost.ID, false); ghost.State != ports.PackRefunded || packs.revoked[ghost.ID] != 1 || balance(C) != 90 {
+		t.Fatalf("revoked then refunded: %+v revoked %d balance %d", ghost, packs.revoked[ghost.ID], balance(C))
+	}
+
 	// 6. Refusals before any charge.
 	if _, _, err := svc.BuyPack(ctx, app.BuyPackInput{Principal: C, Pack: "owned-pack", Key: "carol-owned"}); !errors.Is(err, app.ErrAlreadyOwned) {
 		t.Fatalf("owned: %v", err)
@@ -183,7 +220,7 @@ func TestPackPurchases(t *testing.T) {
 	}
 	var sales int64
 	_ = pool.QueryRow(ctx, `SELECT balance_cache FROM commerce.wallet_accounts WHERE id = $1`, postgres.SalesSink).Scan(&sales)
-	if sales != 60+60+10 {
+	if sales != 60+60+10 { // the lost-grant order was refunded
 		t.Fatalf("sales account holds what was kept: %d", sales)
 	}
 }

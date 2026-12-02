@@ -40,6 +40,43 @@ func (s *Store) PackOffer(ctx context.Context, slug string, userID uuid.UUID) (p
 // GrantPack implements ports.Store: one transaction, the pack row locked
 // (FOR SHARE) so it cannot be unpublished half way; every item granted once
 // per order (grant_key), inventory derived in the same transaction.
+// RevokeOrder implements ports.Store: REVOKED grants of the order, then
+// each item no other ACTIVE grant of the user covers leaves the inventory
+// and the user's loadout (one transaction, with an audit row).
+func (s *Store) RevokeOrder(ctx context.Context, userID, orderID uuid.UUID, reason string) (int, error) {
+	revoked := 0
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `UPDATE cosmetics.grants SET status = 'REVOKED', revoked_at = now(), reason = $3
+			WHERE grant_key LIKE $1 AND user_id = $2 AND status = 'ACTIVE' RETURNING item_id`,
+			"order:"+orderID.String()+":%", userID, reason)
+		if err != nil {
+			return err
+		}
+		items, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		if err != nil || len(items) == 0 {
+			return err
+		}
+		revoked = len(items)
+		// Items still covered by another ACTIVE grant (bought twice, a gift) stay.
+		if _, err := tx.Exec(ctx, `DELETE FROM cosmetics.equipped_slots e USING cosmetics.loadouts l
+			WHERE e.loadout_id = l.id AND l.user_id = $1 AND e.item_id = ANY($2)
+			  AND NOT EXISTS (SELECT 1 FROM cosmetics.grants g WHERE g.user_id = $1 AND g.item_id = e.item_id AND g.status = 'ACTIVE')`,
+			userID, items); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM cosmetics.inventory i WHERE i.user_id = $1 AND i.item_id = ANY($2)
+			AND NOT EXISTS (SELECT 1 FROM cosmetics.grants g WHERE g.user_id = $1 AND g.item_id = i.item_id AND g.status = 'ACTIVE')`,
+			userID, items); err != nil {
+			return err
+		}
+		diff, _ := json.Marshal(map[string]any{"order_id": orderID, "items": revoked, "reason": reason})
+		_, err = tx.Exec(ctx, `INSERT INTO cosmetics.audit (id, user_id, action, aggregate_id, diff) VALUES ($1, $2, 'revoke.order', $3, $4)`,
+			newID(), userID, orderID, diff)
+		return err
+	})
+	return revoked, err
+}
+
 func (s *Store) GrantPack(ctx context.Context, slug string, userID, orderID uuid.UUID) (int, error) {
 	granted := 0
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {

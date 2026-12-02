@@ -158,10 +158,22 @@ func (s *Service) PackDefinition() saga.Definition {
 				}
 				return saga.Done()
 			},
+			// Runs when granting gives up too: a grant whose answer was lost
+			// may have happened, so it is revoked before the Coins go back.
+			Compensate: func(ctx context.Context, in *saga.Instance) error {
+				d, err := decode(in)
+				if err != nil {
+					return err
+				}
+				return s.Packs.Revoke(ctx, d.User, d.Order, "PACK_REFUNDED")
+			},
 		},
 		{
-			Name:        "complete",
-			MaxAttempts: 20,
+			// Never undone: the items are granted and the Coins taken; only
+			// the order record is left to close (retried, STUCK alert).
+			Name:         "complete",
+			MaxAttempts:  20,
+			RetryForever: true,
 			Do: func(ctx context.Context, in *saga.Instance) saga.Outcome {
 				d, err := decode(in)
 				if err != nil {
@@ -173,5 +185,18 @@ func (s *Service) PackDefinition() saga.Definition {
 				return saga.Done()
 			},
 		},
+	}, OnEnd: func(ctx context.Context, in *saga.Instance) {
+		d, err := decode(in)
+		if err != nil {
+			return
+		}
+		switch in.State {
+		case saga.Compensated:
+			// A debit that never happened leaves the order PENDING: close it
+			// (a debited one is REFUNDED by the compensation already).
+			_ = s.Store.FailPack(ctx, d.Order, "ABORTED", s.now())
+		case saga.Failed:
+			log.Printf("flares: pack order %s: saga FAILED (%s): operator needed", d.Order, in.LastError)
+		}
 	}}
 }

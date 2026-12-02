@@ -363,6 +363,8 @@ func writeFlaresError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "already_owned", "you already own every item of this pack")
 	case errors.Is(err, app.ErrCard):
 		writeError(w, http.StatusUnprocessableEntity, "card_invalid", "check the card number, security code, name and expiry")
+	case errors.Is(err, app.ErrCardDeclined):
+		writeError(w, http.StatusPaymentRequired, "card_declined", "the card was declined; try another card")
 	case errors.Is(err, app.ErrCardExpired):
 		writeError(w, http.StatusUnprocessableEntity, "card_expired", "the card has expired")
 	case errors.Is(err, app.ErrPayOSOff):

@@ -20,13 +20,13 @@ var TopupSource = uuid.MustParse("01a2f000-0000-7000-8000-000000000003")
 const orderCols = `o.id, o.user_id, o.package_code, o.coins, o.bonus_coins, o.amount_vnd, o.method, o.state,
 	coalesce(o.card_brand, ''), coalesce(o.card_last4, ''), o.provider_order_code, coalesce(o.checkout_url, ''), o.first_topup,
 	coalesce((SELECT v.gift_sku FROM commerce.gift_vouchers v WHERE v.source_order_id = o.id), ''), o.paid_at, o.created_at,
-	o.payment_intent_id`
+	o.payment_intent_id, coalesce(o.refund_reason, '')`
 
 func scanOrder(row pgx.Row) (ports.TopupOrder, error) {
 	var o ports.TopupOrder
 	err := row.Scan(&o.ID, &o.UserID, &o.Package, &o.Coins, &o.BonusCoins, &o.AmountVND, &o.Method, &o.State,
 		&o.CardBrand, &o.CardLast4, &o.ProviderOrderCode, &o.CheckoutURL, &o.FirstTopup, &o.WelcomeGiftSKU, &o.PaidAt, &o.CreatedAt,
-		&o.PaymentIntentID)
+		&o.PaymentIntentID, &o.RefundReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return o, ports.ErrNotFound
 	}
@@ -187,6 +187,33 @@ func (s *Store) CloseTopup(ctx context.Context, order uuid.UUID, state string) (
 		return ports.TopupOrder{}, err
 	}
 	return scanOrder(s.Pool.QueryRow(ctx, `SELECT `+orderCols+` FROM commerce.topup_orders o WHERE o.id = $1`, order))
+}
+
+// TopupOrderByID reads any order (sagas, callbacks).
+func (s *Store) TopupOrderByID(ctx context.Context, order uuid.UUID) (ports.TopupOrder, error) {
+	return scanOrder(s.Pool.QueryRow(ctx, `SELECT `+orderCols+` FROM commerce.topup_orders o WHERE o.id = $1`, order))
+}
+
+// RefundedTopup marks an unpaid order REFUNDED (guarded: PAID never changes).
+func (s *Store) RefundedTopup(ctx context.Context, order uuid.UUID, reason string) (ports.TopupOrder, error) {
+	if _, err := s.Pool.Exec(ctx, `UPDATE commerce.topup_orders SET state = 'REFUNDED', refund_reason = $2, updated_at = now(), version = version + 1
+		WHERE id = $1 AND state IN ('PENDING', 'CANCELLED', 'EXPIRED', 'FAILED')`, order, reason); err != nil {
+		return ports.TopupOrder{}, err
+	}
+	return s.TopupOrderByID(ctx, order)
+}
+
+// OrphanTopups lists PENDING orders older than cutoff without a saga
+// (idx_topup_orders_pending; the saga id is the order id).
+func (s *Store) OrphanTopups(ctx context.Context, cutoff time.Time, limit int) ([]ports.TopupOrder, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT `+orderCols+` FROM commerce.topup_orders o
+		WHERE o.state = 'PENDING' AND o.created_at < $1
+		  AND NOT EXISTS (SELECT 1 FROM commerce.saga_instances si WHERE si.id = o.id)
+		ORDER BY o.created_at LIMIT $2`, cutoff, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (ports.TopupOrder, error) { return scanOrder(r) })
 }
 
 // TopupOrder reads one of user's orders (ErrNotFound for anyone else's).
