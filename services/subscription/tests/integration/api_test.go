@@ -43,6 +43,7 @@ func (c *clock) Advance(d time.Duration) {
 type env struct {
 	t         *testing.T
 	db        *sql.DB
+	pool      *pgxpool.Pool
 	store     *postgres.Store
 	clock     *clock
 	user      uuid.UUID
@@ -85,7 +86,7 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(pool.Close)
 
-	e := &env{t: t, db: db, store: postgres.NewStore(pool),
+	e := &env{t: t, db: db, pool: pool, store: postgres.NewStore(pool),
 		clock: &clock{t: time.Now().UTC().Truncate(time.Microsecond)},
 		user:  uuid.Must(uuid.NewV7()), owner: uuid.Must(uuid.NewV7()), mod: uuid.Must(uuid.NewV7()),
 		community: uuid.Must(uuid.NewV7())}

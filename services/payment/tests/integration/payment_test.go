@@ -16,6 +16,7 @@ import (
 
 	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/postgres"
 	app "github.com/devcldkai229/glitch/services/payment/internal/application/intents"
+	"github.com/devcldkai229/glitch/services/payment/internal/domain/card"
 	"github.com/devcldkai229/glitch/services/payment/internal/domain/payment"
 	"github.com/devcldkai229/glitch/services/payment/internal/ports"
 	"github.com/devcldkai229/glitch/services/payment/internal/relay"
@@ -444,5 +445,66 @@ func TestWebhookInbox(t *testing.T) {
 	}
 	if got, _ := svc.Get(ctx, other.ID, false); got.State != payment.StatePending {
 		t.Fatalf("wrong amount not applied: %+v", got)
+	}
+}
+
+// TestCardVault (GL-ADR-059): saving the same card twice returns the saved
+// one; the first card is the default; a saved card is charged by test-card
+// behaviour and only for its holder; erasure removes every card.
+func TestCardVault(t *testing.T) {
+	pool := migrated(t)
+	ctx := context.Background()
+	svc, _, _, _ := service(pool)
+	store := &postgres.Store{Pool: pool}
+	svc.Vault, svc.FingerprintKey = store, []byte("0123456789abcdef0123456789abcdef")
+	user := uuid.Must(uuid.NewV7())
+	visa := card.Input{Number: "4242 4242 4242 4242", ExpMonth: 12, ExpYear: 2030, CVC: "123", Holder: "Nguyen Van A"}
+
+	m, created, err := svc.AddMethod(ctx, app.AddMethodInput{HolderType: "USER", HolderID: user, Card: visa})
+	if err != nil || !created || !m.IsDefault || m.Last4 != "4242" {
+		t.Fatalf("saved: %+v %v %v", m, created, err)
+	}
+	again, created, err := svc.AddMethod(ctx, app.AddMethodInput{HolderType: "USER", HolderID: user, Card: visa})
+	if err != nil || created || again.ID != m.ID {
+		t.Fatalf("re-adding the same card returns it: %+v %v %v", again, created, err)
+	}
+	if _, _, err := svc.AddMethod(ctx, app.AddMethodInput{HolderType: "USER", HolderID: user,
+		Card: card.Input{Number: "4242 4242 4242 4241", ExpMonth: 12, ExpYear: 2030, CVC: "123", Holder: "A"}}); !errors.Is(err, app.ErrCardNumber) {
+		t.Fatalf("bad number: %v", err)
+	}
+	declining, _, _ := svc.AddMethod(ctx, app.AddMethodInput{HolderType: "USER", HolderID: user,
+		Card: card.Input{Number: "4000 0000 0000 0002", ExpMonth: 12, ExpYear: 2030, CVC: "123", Holder: "A"}})
+	if list, _ := svc.ListMethods(ctx, "USER", user); len(list) != 2 {
+		t.Fatalf("two cards: %d", len(list))
+	}
+
+	charge := func(ref string, method uuid.UUID, holder uuid.UUID) (ports.Intent, error) {
+		it, _, err := svc.Create(ctx, app.CreateInput{Owner: "subscription", OwnerRef: ref, Payer: user, AmountMinor: 99_000,
+			Method: payment.MethodCard, Purpose: "SUBSCRIPTION", PaymentMethodID: &method, HolderType: "USER", HolderID: holder})
+		return it, err
+	}
+	if it, err := charge("inv-1", m.ID, user); err != nil || it.State != payment.StateSucceeded || it.PaymentMethodID == nil || *it.PaymentMethodID != m.ID {
+		t.Fatalf("saved card charged: %+v %v", it, err)
+	}
+	if it, _ := charge("inv-2", declining.ID, user); it.State != payment.StateFailed || it.FailureCode != "CARD_DECLINED" {
+		t.Fatalf("declining card: %+v", it)
+	}
+	if _, err := charge("inv-3", m.ID, uuid.Must(uuid.NewV7())); !errors.Is(err, app.ErrInvalid) {
+		t.Fatalf("another holder's card is refused: %v", err)
+	}
+	if err := svc.SetDefaultMethod(ctx, declining.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RemoveMethod(ctx, declining.ID); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := svc.ListMethods(ctx, "USER", user); len(list) != 1 || !list[0].IsDefault {
+		t.Fatalf("removing the default promotes the other: %+v", list)
+	}
+	if n, _ := svc.EraseHolder(ctx, "USER", user); n != 1 {
+		t.Fatalf("erased: %d", n)
+	}
+	if list, _ := svc.ListMethods(ctx, "USER", user); len(list) != 0 {
+		t.Fatal("no cards after erasure")
 	}
 }

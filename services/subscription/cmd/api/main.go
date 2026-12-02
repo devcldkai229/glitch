@@ -16,7 +16,7 @@ import (
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/communityclient"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/grpcx"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/identityclient"
-	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/payos"
+	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/paymentclient"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/billing"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/entitlements"
@@ -29,6 +29,7 @@ import (
 	communityv1 "github.com/devcldkai229/glitch/services/subscription/internal/gen/community/v1"
 	identityv1 "github.com/devcldkai229/glitch/services/subscription/internal/gen/identity/v1"
 	"github.com/devcldkai229/glitch/services/subscription/internal/platform/cachex"
+	"github.com/devcldkai229/glitch/services/subscription/internal/sagas"
 )
 
 func main() {
@@ -99,32 +100,27 @@ func main() {
 		log.Printf("payment simulator: ENABLED (#12) — simulated billing only, no real payments")
 	}
 
-	pay := &payments.Handler{Users: users, Community: community, Subs: store, Store: store,
-		FingerprintKey: []byte(cfg.CardFingerprintKey), ReturnURL: cfg.PaymentReturnURL, CancelURL: cfg.PaymentCancelURL}
-	if cfg.PayOSBaseURL != "" {
-		links, err := payos.New(payos.Config{BaseURL: cfg.PayOSBaseURL, ClientID: cfg.PayOSClientID,
-			APIKey: cfg.PayOSAPIKey, ChecksumKey: cfg.PayOSChecksumKey})
-		if err != nil {
-			log.Fatalf("payos: %v", err)
-		}
-		pay.Links = links
-		log.Printf("payments: PayOS at %s", cfg.PayOSBaseURL)
+	// Invoices are paid through the Payment Service (GL-ADR-059); the saga
+	// runs in the request up to its first wait, the worker ticks the rest.
+	pay := &payments.Handler{Users: users, Community: community, Subs: store, Store: store, ReturnURL: cfg.PaymentReturnURL}
+	if pc := paymentclient.New(cfg.PaymentBaseURL, cfg.PaymentInternalKey); pc != nil {
+		pay.Payments = pc
+		sagas.New(store.Pool(), pay, "api")
+		log.Printf("payments: Payment Service at %s", cfg.PaymentBaseURL)
 	} else {
-		log.Printf("payments: PAYOS_BASE_URL unset; PayOS checkout disabled")
-	}
-	if cfg.CardFingerprintKey == "" {
-		log.Printf("payments: PAYMENT_CARD_FINGERPRINT_KEY unset; saving cards disabled")
+		log.Printf("payments: PAYMENT_INTERNAL_URL / PAYMENT_INTERNAL_API_KEY unset; checkout disabled")
 	}
 	mux := httpapi.NewMux(httpapi.Deps{
-		Pay:             pay,
-		Verifier:        verifier,
-		Billing:         &billing.Handler{Users: users, Community: community, Store: catalog, Usage: store, Resolver: resolver},
-		Manage:          &manage.Handler{Users: users, Community: community, Store: store},
-		Payments:        &paymentsim.Handler{Enabled: cfg.SimulatorEnabled, Users: users, Community: community, Store: store},
-		Entitlements:    resolver,
-		Quota:           &quota.Handler{Usage: store, Resolver: strictResolver},
-		EntitlementsKey: cfg.EntitlementsKey,
-		QuotaKey:        cfg.QuotaKey,
+		Pay:              pay,
+		Verifier:         verifier,
+		Billing:          &billing.Handler{Users: users, Community: community, Store: catalog, Usage: store, Resolver: resolver},
+		Manage:           &manage.Handler{Users: users, Community: community, Store: store},
+		Payments:         &paymentsim.Handler{Enabled: cfg.SimulatorEnabled, Users: users, Community: community, Store: store},
+		Entitlements:     resolver,
+		Quota:            &quota.Handler{Usage: store, Resolver: strictResolver},
+		EntitlementsKey:  cfg.EntitlementsKey,
+		QuotaKey:         cfg.QuotaKey,
+		PaymentEventsKey: cfg.PaymentEventsKey,
 	})
 	// HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers).
 	srv := &http.Server{Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port, Handler: obs.HTTP("subscription", mux), ReadHeaderTimeout: 5 * time.Second,

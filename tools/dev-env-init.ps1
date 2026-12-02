@@ -127,8 +127,10 @@ $keys = @{
   MESSAGING_RETENTION_KEY         = Get-Or-NewKey "MESSAGING_RETENTION_KEY" @($existing["messaging"])
   SUBSCRIPTION_INTERNAL_API_KEY   = Get-Or-NewKey "SUBSCRIPTION_INTERNAL_API_KEY" @($existing["subscription"])
   SUBSCRIPTION_QUOTA_KEY          = Get-Or-NewKey "SUBSCRIPTION_QUOTA_KEY" @($existing["subscription"])
+  # Payment Service → Subscription callback (GL-ADR-059), its own caller class.
+  SUBSCRIPTION_PAYMENT_EVENTS_KEY = Get-Or-NewKey "SUBSCRIPTION_PAYMENT_EVENTS_KEY" @($existing["subscription"], $existing["payment"])
   # Payments (GL-ADR-028): card fingerprint HMAC key and the local PayOS mock's merchant keys.
-  PAYMENT_CARD_FINGERPRINT_KEY    = Get-Or-NewKey "PAYMENT_CARD_FINGERPRINT_KEY" @($existing["subscription"])
+  PAYMENT_CARD_FINGERPRINT_KEY    = Get-Or-NewKey "PAYMENT_CARD_FINGERPRINT_KEY" @($existing["payment"], $existing["subscription"])
   PAYOS_API_KEY                   = Get-Or-NewKey "PAYOS_API_KEY" @($existing["subscription"])
   PAYOS_CHECKSUM_KEY              = Get-Or-NewKey "PAYOS_CHECKSUM_KEY" @($existing["subscription"])
   # Search (GL-ADR-029): internal key for QA/Catch-up/BFF callers.
@@ -248,13 +250,11 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
     "subscription" {
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
       foreach ($k in @("SUBSCRIPTION_INTERNAL_API_KEY", "SUBSCRIPTION_QUOTA_KEY")) { $v[$k] = $keys[$k] }
-      # PayOS: the local mock (cmd/payos-mock) unless real merchant keys are already set.
-      $sub = $existing["subscription"]
-      if (-not $sub.ContainsKey("PAYOS_BASE_URL") -or (Test-Placeholder $sub["PAYOS_BASE_URL"]) -or $sub["PAYOS_BASE_URL"] -like "http://127.0.0.1:*") {
-        $v["PAYOS_BASE_URL"] = "http://127.0.0.1:8099"; $v["PAYOS_CLIENT_ID"] = "glitch-local-mock"
-        $v["PAYOS_API_KEY"] = $keys.PAYOS_API_KEY; $v["PAYOS_CHECKSUM_KEY"] = $keys.PAYOS_CHECKSUM_KEY
-      }
-      $v["PAYMENT_CARD_FINGERPRINT_KEY"] = $keys.PAYMENT_CARD_FINGERPRINT_KEY
+      # Invoices are paid through the Payment Service (GL-ADR-059): no PayOS
+      # keys or card vault here any more; Payment calls back with its own key.
+      foreach ($k in @("PAYOS_BASE_URL", "PAYOS_CLIENT_ID", "PAYOS_API_KEY", "PAYOS_CHECKSUM_KEY", "PAYMENT_CARD_FINGERPRINT_KEY")) { $v.Remove($k) }
+      $v["PAYMENT_INTERNAL_URL"] = "http://127.0.0.1:8096"; $v["PAYMENT_INTERNAL_API_KEY"] = $keys.PAYMENT_INTERNAL_API_KEY
+      $v["SUBSCRIPTION_PAYMENT_EVENTS_KEY"] = $keys.SUBSCRIPTION_PAYMENT_EVENTS_KEY
       $v["PAYMENT_RETURN_URL"] = "http://localhost:3000/app/billing/return"
       $q = Get-SqsEnv "subscription"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
     }
@@ -347,8 +347,10 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["COMMERCE_INTERNAL_API_KEY"] = $keys.COMMERCE_INTERNAL_API_KEY
       # Subscription is an owner too (GL-ADR-059); the mock's webhooks land on Payment (GL-ADR-058).
       $v["SUBSCRIPTION_CALLBACK_URL"] = "http://127.0.0.1:8086/internal/v1/payment-events"
-      $v["SUBSCRIPTION_INTERNAL_API_KEY"] = $keys.SUBSCRIPTION_INTERNAL_API_KEY
+      $v["SUBSCRIPTION_PAYMENT_EVENTS_KEY"] = $keys.SUBSCRIPTION_PAYMENT_EVENTS_KEY
       $v["PAYOS_MOCK_WEBHOOK_URL"] = "http://127.0.0.1:8096/v1/webhooks/payos"
+      # The card vault lives here now (GL-ADR-059).
+      $v["PAYMENT_CARD_FINGERPRINT_KEY"] = $keys.PAYMENT_CARD_FINGERPRINT_KEY
     }
     "realtime" {
       $v["WS_PUBLIC_URL"] = "ws://127.0.0.1:8084/ws"; $v["WS_ALLOWED_ORIGINS"] = "localhost:3000"

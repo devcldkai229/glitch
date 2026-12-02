@@ -18,11 +18,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/saga"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/inbound/sqsconsumer"
+	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/paymentclient"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/erasure"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/lifecycle"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/payments"
+	"github.com/devcldkai229/glitch/services/subscription/internal/sagas"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -68,12 +71,25 @@ func main() {
 			log.Fatalf("sqs: %v", err)
 		}
 		erase := &erasure.Consumer{Store: store}
+		if pc := paymentclient.New(os.Getenv("PAYMENT_INTERNAL_URL"), os.Getenv("PAYMENT_INTERNAL_API_KEY")); pc != nil {
+			erase.Cards = pc
+		}
 		go func() {
 			log.Printf("subscription worker: consuming %s", q)
 			_ = c.Run(ctx, erase.HandleMessage, 30*time.Second)
 		}()
 	}
-	pay := &payments.Handler{Subs: store, Store: store}
+	// Payments (GL-ADR-059): renewals, saga ticks (retries, deadlines,
+	// crash recovery) and the orphan sweep.
+	pay := &payments.Handler{Subs: store, Store: store, ReturnURL: os.Getenv("PAYMENT_RETURN_URL")}
+	var orch *saga.Orchestrator
+	if pc := paymentclient.New(os.Getenv("PAYMENT_INTERNAL_URL"), os.Getenv("PAYMENT_INTERNAL_API_KEY")); pc != nil {
+		pay.Payments = pc
+		orch = sagas.New(pool, pay, "worker")
+	} else {
+		log.Printf("subscription worker: Payment Service not configured; renewals off")
+	}
+	lastSweep := time.Time{}
 	log.Printf("subscription worker starting (role=%s)", *role)
 	for {
 		busy := false
@@ -83,6 +99,19 @@ func main() {
 				log.Printf("worker: lifecycle: %v", err)
 			}
 			busy = busy || n > 0
+			if orch != nil {
+				if n, err := orch.Tick(ctx, 50); err != nil && ctx.Err() == nil {
+					log.Printf("worker: sagas: %v", err)
+				} else if n > 0 {
+					busy = true
+				}
+				if time.Since(lastSweep) > 30*time.Second {
+					lastSweep = time.Now()
+					if _, err := pay.SweepOrphans(ctx, 50); err != nil && ctx.Err() == nil {
+						log.Printf("worker: orphan attempts: %v", err)
+					}
+				}
+			}
 			// Renewals: open invoices are charged to the subscriber's default card.
 			if c, err := pay.AutoCharge(ctx, 50); err != nil && ctx.Err() == nil {
 				log.Printf("worker: auto-charge: %v", err)

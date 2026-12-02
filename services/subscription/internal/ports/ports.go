@@ -291,41 +291,10 @@ type UsageStore interface {
 	ExpireReservations(ctx context.Context, now time.Time, limit int) (int, error)
 }
 
-// ---- Payments (GL-ADR-028) ----
+// ---- Payments (GL-ADR-028, collected by the Payment Service: GL-ADR-059) ----
 
-// LinkRequest creates a PayOS payment link.
-type LinkRequest struct {
-	OrderCode   int64
-	Amount      int64 // VND
-	Description string
-	ReturnURL   string
-	CancelURL   string
-	ExpiresAt   time.Time
-}
-
-// Link is a created payment link.
-type Link struct {
-	CheckoutURL string
-	QRCode      string
-	ProviderRef string
-}
-
-// WebhookEvent is a verified provider notification.
-type WebhookEvent struct {
-	OrderCode int64
-	Amount    int64
-	Paid      bool
-}
-
-// PaymentLinks is the PayOS channel (real or local mock).
-type PaymentLinks interface {
-	CreateLink(ctx context.Context, in LinkRequest) (Link, error)
-	// GetLink returns the provider status: PAID, PENDING, PROCESSING, CANCELLED, EXPIRED.
-	GetLink(ctx context.Context, orderCode int64) (string, error)
-	VerifyWebhook(body []byte) (WebhookEvent, error)
-}
-
-// PaymentMethod is a saved card (never the number or the CVC).
+// PaymentMethod is a saved card in the Payment Service's vault (never the
+// number or the CVC). Subscriber* name its holder.
 type PaymentMethod struct {
 	ID             uuid.UUID
 	SubscriberType string
@@ -335,25 +304,93 @@ type PaymentMethod struct {
 	ExpMonth       int
 	ExpYear        int
 	Holder         string
-	Fingerprint    []byte
-	ChargeBehavior string
 	IsDefault      bool
 	CreatedAt      time.Time
 }
 
-// PaymentAttempt is one try to pay an invoice.
+// CardForm is the card form, passed through to the Payment Service once
+// and never stored or logged here.
+type CardForm struct {
+	Number   string
+	ExpMonth int
+	ExpYear  int
+	CVC      string
+	Holder   string
+}
+
+// CardFieldError: the Payment Service refused a card form field.
+type CardFieldError struct{ Field string }
+
+func (e CardFieldError) Error() string { return "subscription: invalid card " + e.Field }
+
+// PaymentIntent is the Payment Service's view of one payment.
+type PaymentIntent struct {
+	ID          uuid.UUID
+	State       string // PENDING, SUCCEEDED, FAILED, CANCELLED, EXPIRED, REFUNDED
+	CheckoutURL string
+	FailureCode string
+	CardBrand   string
+	CardLast4   string
+	ExpiresAt   *time.Time
+	// Late: confirmed after the intent was closed (the attempt is refunded).
+	Late bool
+	// RefundState is the intent's refund (PENDING, SUCCEEDED, FAILED; "" none).
+	RefundState string
+}
+
+// IntentRequest asks the Payment Service to collect one attempt.
+type IntentRequest struct {
+	AttemptID       uuid.UUID // owner_ref
+	Payer           uuid.UUID
+	AmountMinor     int64
+	Method          string // CARD | PAYOS
+	Description     string
+	ReturnURL       string
+	PaymentMethodID *uuid.UUID
+	HolderType      string
+	HolderID        uuid.UUID
+}
+
+// ErrPaymentConflict: the Payment Service refused the request (bad input,
+// an owner_ref used for another payment, or a refund of an unpaid intent).
+var ErrPaymentConflict = errors.New("subscription: payment conflict")
+
+// ErrPaymentUnavailable: the Payment Service did not answer (retry).
+var ErrPaymentUnavailable = errors.New("subscription: payment service unavailable")
+
+// Payments is the Payment Service (GL-ADR-053, 059): intents and the vault.
+type Payments interface {
+	CreateIntent(ctx context.Context, r IntentRequest) (PaymentIntent, error)
+	GetIntent(ctx context.Context, id uuid.UUID, refresh bool) (PaymentIntent, error)
+	CancelIntent(ctx context.Context, id uuid.UUID) (PaymentIntent, error)
+	RefundIntent(ctx context.Context, id uuid.UUID, idemKey, reason string) (PaymentIntent, error)
+	// FindIntent is the intent of one of our attempts (ErrNotFound: none).
+	FindIntent(ctx context.Context, attemptID uuid.UUID) (PaymentIntent, error)
+
+	ListMethods(ctx context.Context, subscriberType string, subscriberID uuid.UUID) ([]PaymentMethod, error)
+	// AddMethod saves a card; the same card again returns the saved one.
+	AddMethod(ctx context.Context, subscriberType string, subscriberID uuid.UUID, c CardForm) (PaymentMethod, error)
+	GetMethod(ctx context.Context, id uuid.UUID) (PaymentMethod, error)
+	RemoveMethod(ctx context.Context, id uuid.UUID) error
+	SetDefaultMethod(ctx context.Context, id uuid.UUID) error
+	EraseHolder(ctx context.Context, subscriberType string, subscriberID uuid.UUID) error
+}
+
+// PaymentAttempt is one try to pay an invoice (the order of its intent).
 type PaymentAttempt struct {
 	ID              uuid.UUID
 	InvoiceID       uuid.UUID
 	Provider        string // PAYOS | CARD
 	OrderCode       int64
 	PaymentMethodID *uuid.UUID
+	PaymentIntentID *uuid.UUID
 	AmountMinor     int64
 	Currency        string
-	Status          string // PENDING | SUCCEEDED | FAILED | EXPIRED | CANCELLED
+	Status          string // PENDING | SUCCEEDED | FAILED | EXPIRED | CANCELLED | REFUNDED
 	CheckoutURL     string
 	QRCode          string
 	FailureCode     string
+	RefundReason    string
 	IdempotencyKey  uuid.UUID
 	ActorUserID     *uuid.UUID
 	ExpiresAt       *time.Time
@@ -361,34 +398,36 @@ type PaymentAttempt struct {
 	CreatedAt       time.Time
 }
 
-// AutoCharge is an open invoice to charge on the subscriber's default card.
+// AutoCharge is an open invoice to charge on the subscriber's default card;
+// CardAttempts numbers the next renewal attempt (its idempotency key).
 type AutoCharge struct {
-	InvoiceID       uuid.UUID
-	PaymentMethodID uuid.UUID
+	InvoiceID      uuid.UUID
+	SubscriberType string
+	SubscriberID   uuid.UUID
+	CardAttempts   int
 }
 
-// ErrDuplicateCard: the card is already saved for this subscriber.
-var ErrDuplicateCard = errors.New("subscription: card already saved")
-
-// PaymentStore persists payment methods and attempts.
+// PaymentStore persists payment attempts.
 type PaymentStore interface {
-	AddCard(ctx context.Context, m PaymentMethod) (PaymentMethod, error)
-	ListCards(ctx context.Context, subscriberType string, subscriberID uuid.UUID) ([]PaymentMethod, error)
-	GetCard(ctx context.Context, id uuid.UUID) (PaymentMethod, error)
-	RemoveCard(ctx context.Context, id uuid.UUID, now time.Time) error
-	SetDefaultCard(ctx context.Context, id uuid.UUID, now time.Time) error
-	RemoveAllCards(ctx context.Context, subscriberType string, subscriberID uuid.UUID, now time.Time) (int64, error)
-
 	// CreateAttempt is idempotent on (invoice, key): created=false returns the earlier attempt.
 	CreateAttempt(ctx context.Context, a PaymentAttempt) (PaymentAttempt, bool, error)
-	SetAttemptLink(ctx context.Context, id uuid.UUID, l Link, now time.Time) error
 	GetAttempt(ctx context.Context, id uuid.UUID) (PaymentAttempt, error)
-	GetAttemptByOrderCode(ctx context.Context, orderCode int64) (PaymentAttempt, error)
 	// FindAttempt is the idempotent replay lookup (uq_payment_attempts_idempotency).
 	FindAttempt(ctx context.Context, invoiceID, idempotencyKey uuid.UUID) (PaymentAttempt, error)
 	// OpenLink returns an unexpired PENDING PayOS attempt of the invoice, if any.
 	OpenLink(ctx context.Context, invoiceID uuid.UUID, now time.Time) (*PaymentAttempt, error)
+	// SetAttemptIntent links a PENDING attempt to its intent (and checkout link).
+	SetAttemptIntent(ctx context.Context, id uuid.UUID, it PaymentIntent, now time.Time) error
 	// SettleAttempt moves a PENDING attempt to status; changed=false if it was already settled.
 	SettleAttempt(ctx context.Context, id uuid.UUID, status, failureCode string, now time.Time) (bool, error)
+	// ApplyAttempt applies a collected attempt to its invoice in one
+	// transaction (subscription and invoice locked, event recorded once,
+	// attempt SUCCEEDED). applied=false when the invoice is no longer open:
+	// nothing changes and the money must go back.
+	ApplyAttempt(ctx context.Context, a PaymentAttempt, now time.Time, decide func(SubState, Invoice) (SubChange, error)) (applied bool, err error)
+	// RefundedAttempt marks an attempt whose money went back (never a SUCCEEDED one).
+	RefundedAttempt(ctx context.Context, id uuid.UUID, reason string, now time.Time) error
 	DueAutoCharges(ctx context.Context, now time.Time, limit int) ([]AutoCharge, error)
+	// OrphanAttempts lists PENDING attempts created before cutoff without a saga.
+	OrphanAttempts(ctx context.Context, cutoff time.Time, limit int) ([]PaymentAttempt, error)
 }

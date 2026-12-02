@@ -1,22 +1,34 @@
-// Package payments pays invoices (GL-ADR-028): PayOS payment links (QR /
-// bank app, confirmed by a signed webhook or by polling the link) and a
-// simulated card vault (cards are validated and charged locally by test-card
-// rules; no card processor is involved). Every successful payment goes
-// through settle.Decide on Store.PaymentEvent with event_key = attempt id,
-// so an attempt is applied once however many webhooks or polls report it.
+// Package payments pays invoices (GL-ADR-028) through the Payment Service
+// (GL-ADR-059): Subscription decides who may pay which invoice and with
+// which saved card; the Payment Service collects the money (simulated
+// cards, PayOS links) and keeps the card vault.
+//
+// Each attempt is an order; its money is a payment intent (owner_ref =
+// attempt id) driven by the saga invoicepay.v1:
+//
+//	create_intent → await_payment → apply_invoice
+//
+// apply_invoice locks the subscription and the invoice and applies the
+// payment once. An invoice that is no longer open (another attempt paid it
+// first, it was voided) fails the step and the compensation refunds this
+// attempt's money: an invoice is paid at most once. A payment confirmed
+// after its attempt closed is refunded too (payrefund.v1): a closed attempt
+// never reopens.
 package payments
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/saga"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/access"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/apperrors"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/settle"
-	"github.com/devcldkai229/glitch/services/subscription/internal/domain/card"
 	"github.com/devcldkai229/glitch/services/subscription/internal/ports"
 	"github.com/google/uuid"
 )
@@ -27,8 +39,14 @@ const (
 	ProviderCard  = "CARD"
 )
 
-// LinkTTL is how long a PayOS link stays payable.
-const LinkTTL = 15 * time.Minute
+// Saga types (GL-ADR-054, 059).
+const (
+	InvoicePaySaga = "invoicepay.v1"
+	LateRefundSaga = "payrefund.v1"
+)
+
+// paymentTimeout waits for a PayOS payment past its link lifetime.
+const paymentTimeout = 20 * time.Minute
 
 // Errors surfaced to the client (field-level for the card form).
 var (
@@ -40,6 +58,8 @@ var (
 	ErrFunds      = errors.New("payments: insufficient funds")
 	ErrNotPayable = errors.New("payments: invoice is not open")
 	ErrNoProvider = errors.New("payments: provider not configured")
+	// ErrKeyReused: the same Idempotency-Key with another provider or card.
+	ErrKeyReused = errors.New("payments: idempotency key used for another payment")
 )
 
 // Handler owns payment use cases.
@@ -48,13 +68,10 @@ type Handler struct {
 	Community ports.CommunityAuthz
 	Subs      ports.SubscriptionStore
 	Store     ports.PaymentStore
-	Links     ports.PaymentLinks // nil = PayOS disabled
-	// FingerprintKey keys the card fingerprint HMAC (server secret).
-	FingerprintKey []byte
-	// ReturnURL / CancelURL are the web pages PayOS sends the payer back to
-	// (the attempt id is appended as ?payment=…).
+	Payments  ports.Payments // the Payment Service
+	Sagas     *saga.Orchestrator
+	// ReturnURL is the web page PayOS sends the payer back to (?payment=…).
 	ReturnURL string
-	CancelURL string
 	Now       func() time.Time
 }
 
@@ -63,6 +80,13 @@ func (h *Handler) now() time.Time {
 		return h.Now().UTC()
 	}
 	return time.Now().UTC()
+}
+
+func (h *Handler) ready() error {
+	if h.Payments == nil || h.Sagas == nil {
+		return ErrNoProvider
+	}
+	return nil
 }
 
 // Principal is the caller.
@@ -88,45 +112,48 @@ func (h *Handler) authorize(ctx context.Context, p Principal, s Subscriber, mode
 	return actor, nil
 }
 
-// ---- cards ----
+func paymentErr(err error) error {
+	var fe ports.CardFieldError
+	switch {
+	case errors.As(err, &fe):
+		switch fe.Field {
+		case "expiry":
+			return ErrCardExpiry
+		case "cvc":
+			return ErrCardCVC
+		case "holder_name":
+			return ErrCardHolder
+		}
+		return ErrCardNumber
+	case errors.Is(err, ports.ErrNotFound):
+		return apperrors.ErrNotFound
+	case errors.Is(err, ports.ErrPaymentConflict):
+		return apperrors.ErrConflict
+	case errors.Is(err, ports.ErrPaymentUnavailable):
+		return apperrors.ErrUnavailable
+	}
+	return err
+}
 
-// AddCardInput is the form (the number and CVC are used once, never stored).
+// ---- cards (the Payment Service's vault; Subscription authorises) ----
+
+// AddCardInput is the form (the number and CVC pass through once).
 type AddCardInput struct {
 	Principal
 	Subscriber
-	Card card.Input
+	Card ports.CardForm
 }
 
-// AddCard validates and saves a card.
+// AddCard saves a card; saving the same card again returns it.
 func (h *Handler) AddCard(ctx context.Context, in AddCardInput) (ports.PaymentMethod, error) {
 	if _, err := h.authorize(ctx, in.Principal, in.Subscriber, access.Manage); err != nil {
 		return ports.PaymentMethod{}, err
 	}
-	if len(h.FingerprintKey) < 16 {
+	if h.Payments == nil {
 		return ports.PaymentMethod{}, ErrNoProvider
 	}
-	c, err := card.Check(in.Card, h.FingerprintKey, h.now())
-	switch {
-	case errors.Is(err, card.ErrNumber):
-		return ports.PaymentMethod{}, ErrCardNumber
-	case errors.Is(err, card.ErrExpiry):
-		return ports.PaymentMethod{}, ErrCardExpiry
-	case errors.Is(err, card.ErrCVC):
-		return ports.PaymentMethod{}, ErrCardCVC
-	case errors.Is(err, card.ErrHolder):
-		return ports.PaymentMethod{}, ErrCardHolder
-	case err != nil:
-		return ports.PaymentMethod{}, err
-	}
-	m, err := h.Store.AddCard(ctx, ports.PaymentMethod{
-		ID: uuid.Must(uuid.NewV7()), SubscriberType: in.Type, SubscriberID: in.ID,
-		Brand: string(c.Brand), Last4: c.Last4, ExpMonth: c.ExpMonth, ExpYear: c.ExpYear, Holder: c.Holder,
-		Fingerprint: c.Fingerprint, ChargeBehavior: string(c.Behavior), CreatedAt: h.now(),
-	})
-	if errors.Is(err, ports.ErrDuplicateCard) {
-		return ports.PaymentMethod{}, apperrors.ErrConflict
-	}
-	return m, err
+	m, err := h.Payments.AddMethod(ctx, in.Type, in.ID, in.Card)
+	return m, paymentErr(err)
 }
 
 // ListCards lists the subscriber's saved cards.
@@ -134,16 +161,20 @@ func (h *Handler) ListCards(ctx context.Context, p Principal, s Subscriber) ([]p
 	if _, err := h.authorize(ctx, p, s, access.Manage); err != nil {
 		return nil, err
 	}
-	return h.Store.ListCards(ctx, s.Type, s.ID)
+	if h.Payments == nil {
+		return nil, ErrNoProvider
+	}
+	list, err := h.Payments.ListMethods(ctx, s.Type, s.ID)
+	return list, paymentErr(err)
 }
 
 func (h *Handler) ownCard(ctx context.Context, p Principal, id uuid.UUID) (ports.PaymentMethod, error) {
-	m, err := h.Store.GetCard(ctx, id)
-	if errors.Is(err, ports.ErrNotFound) {
-		return ports.PaymentMethod{}, apperrors.ErrNotFound
+	if h.Payments == nil {
+		return ports.PaymentMethod{}, ErrNoProvider
 	}
+	m, err := h.Payments.GetMethod(ctx, id)
 	if err != nil {
-		return ports.PaymentMethod{}, err
+		return ports.PaymentMethod{}, paymentErr(err)
 	}
 	if _, err := h.authorize(ctx, p, Subscriber{Type: m.SubscriberType, ID: m.SubscriberID}, access.Manage); err != nil {
 		if errors.Is(err, apperrors.ErrForbidden) {
@@ -159,7 +190,7 @@ func (h *Handler) RemoveCard(ctx context.Context, p Principal, id uuid.UUID) err
 	if _, err := h.ownCard(ctx, p, id); err != nil {
 		return err
 	}
-	return h.Store.RemoveCard(ctx, id, h.now())
+	return paymentErr(h.Payments.RemoveMethod(ctx, id))
 }
 
 // SetDefaultCard picks the card used for renewals.
@@ -167,7 +198,7 @@ func (h *Handler) SetDefaultCard(ctx context.Context, p Principal, id uuid.UUID)
 	if _, err := h.ownCard(ctx, p, id); err != nil {
 		return err
 	}
-	return h.Store.SetDefaultCard(ctx, id, h.now())
+	return paymentErr(h.Payments.SetDefaultMethod(ctx, id))
 }
 
 // ---- checkout ----
@@ -181,7 +212,10 @@ type CheckoutInput struct {
 	IdempotencyKey  uuid.UUID
 }
 
-// Checkout starts (PayOS) or performs (card) a payment.
+// Checkout starts an attempt and its saga: a saved card is charged within
+// the request; PayOS returns the checkout link (or, when PayOS is slow, a
+// PENDING attempt the payer's screen polls). A retried request returns the
+// attempt it made; the same key with another provider or card is refused.
 func (h *Handler) Checkout(ctx context.Context, in CheckoutInput) (ports.PaymentAttempt, error) {
 	if in.InvoiceID == uuid.Nil || in.IdempotencyKey == uuid.Nil || (in.Provider != ProviderPayOS && in.Provider != ProviderCard) {
 		return ports.PaymentAttempt{}, apperrors.ErrInvalidInput
@@ -200,8 +234,13 @@ func (h *Handler) Checkout(ctx context.Context, in CheckoutInput) (ports.Payment
 		}
 		return ports.PaymentAttempt{}, err
 	}
-	// A retried request returns the attempt it already made.
+	if err := h.ready(); err != nil {
+		return ports.PaymentAttempt{}, err
+	}
 	if prev, err := h.Store.FindAttempt(ctx, inv.ID, in.IdempotencyKey); err == nil {
+		if prev.Provider != in.Provider || !sameID(prev.PaymentMethodID, in.PaymentMethodID) {
+			return ports.PaymentAttempt{}, ErrKeyReused
+		}
 		return prev, outcomeErr(prev)
 	} else if !errors.Is(err, ports.ErrNotFound) {
 		return ports.PaymentAttempt{}, err
@@ -210,97 +249,71 @@ func (h *Handler) Checkout(ctx context.Context, in CheckoutInput) (ports.Payment
 		return ports.PaymentAttempt{}, ErrNotPayable
 	}
 	if in.Provider == ProviderPayOS {
-		return h.checkoutPayOS(ctx, inv, actor, in.IdempotencyKey)
+		if inv.Currency != "VND" {
+			return ports.PaymentAttempt{}, ErrNotPayable // PayOS settles VND only
+		}
+		if open, err := h.Store.OpenLink(ctx, inv.ID, h.now()); err != nil {
+			return ports.PaymentAttempt{}, err
+		} else if open != nil {
+			return *open, nil // one live link per invoice
+		}
+	} else {
+		if in.PaymentMethodID == nil {
+			return ports.PaymentAttempt{}, apperrors.ErrInvalidInput
+		}
+		m, err := h.Payments.GetMethod(ctx, *in.PaymentMethodID)
+		if err != nil || m.SubscriberType != inv.SubscriberType || m.SubscriberID != inv.SubscriberID {
+			if err != nil && !errors.Is(err, ports.ErrNotFound) {
+				return ports.PaymentAttempt{}, paymentErr(err)
+			}
+			return ports.PaymentAttempt{}, apperrors.ErrNotFound
+		}
 	}
-	if in.PaymentMethodID == nil {
-		return ports.PaymentAttempt{}, apperrors.ErrInvalidInput
-	}
-	m, err := h.Store.GetCard(ctx, *in.PaymentMethodID)
-	if err != nil || m.SubscriberType != inv.SubscriberType || m.SubscriberID != inv.SubscriberID {
-		return ports.PaymentAttempt{}, apperrors.ErrNotFound
-	}
-	return h.chargeCard(ctx, inv, m, &actor, in.IdempotencyKey)
+	return h.pay(ctx, inv, in.Provider, in.PaymentMethodID, &actor, in.IdempotencyKey)
 }
 
-func (h *Handler) checkoutPayOS(ctx context.Context, inv ports.Invoice, actor uuid.UUID, key uuid.UUID) (ports.PaymentAttempt, error) {
-	if h.Links == nil {
-		return ports.PaymentAttempt{}, ErrNoProvider
+func sameID(a, b *uuid.UUID) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
 	}
-	if inv.Currency != "VND" {
-		return ports.PaymentAttempt{}, ErrNotPayable // PayOS settles VND only
-	}
+	return *a == *b
+}
+
+// pay records the attempt and runs its saga as far as it goes now.
+func (h *Handler) pay(ctx context.Context, inv ports.Invoice, provider string, method *uuid.UUID, actor *uuid.UUID, key uuid.UUID) (ports.PaymentAttempt, error) {
 	now := h.now()
-	if open, err := h.Store.OpenLink(ctx, inv.ID, now); err != nil {
-		return ports.PaymentAttempt{}, err
-	} else if open != nil {
-		return *open, nil // one live link per invoice
-	}
-	exp := now.Add(LinkTTL)
-	a, created, err := h.Store.CreateAttempt(ctx, ports.PaymentAttempt{
-		ID: uuid.Must(uuid.NewV7()), InvoiceID: inv.ID, Provider: ProviderPayOS, AmountMinor: inv.TotalMinor,
-		Currency: inv.Currency, IdempotencyKey: key, ActorUserID: &actor, ExpiresAt: &exp, CreatedAt: now,
-	})
-	if err != nil {
-		return ports.PaymentAttempt{}, err
-	}
-	if !created && a.CheckoutURL != "" {
-		return a, nil
-	}
-	link, err := h.Links.CreateLink(ctx, ports.LinkRequest{
-		OrderCode: a.OrderCode, Amount: a.AmountMinor, Description: description(inv),
-		ReturnURL: h.ReturnURL + "?payment=" + a.ID.String(), CancelURL: h.CancelURL + "?payment=" + a.ID.String(),
-		ExpiresAt: exp,
-	})
-	if err != nil {
-		_, _ = h.Store.SettleAttempt(ctx, a.ID, "FAILED", "provider_unavailable", now)
-		return ports.PaymentAttempt{}, apperrors.ErrUnavailable
-	}
-	if err := h.Store.SetAttemptLink(ctx, a.ID, link, now); err != nil {
-		return ports.PaymentAttempt{}, err
-	}
-	a.CheckoutURL, a.QRCode = link.CheckoutURL, link.QRCode
-	return a, nil
-}
-
-// description is PayOS's 25-character transfer note.
-func description(inv ports.Invoice) string {
-	d := "GLITCH " + inv.Number
-	if len(d) > 25 {
-		d = d[:25]
-	}
-	return d
-}
-
-func (h *Handler) chargeCard(ctx context.Context, inv ports.Invoice, m ports.PaymentMethod, actor *uuid.UUID, key uuid.UUID) (ports.PaymentAttempt, error) {
-	now := h.now()
-	a, created, err := h.Store.CreateAttempt(ctx, ports.PaymentAttempt{
-		ID: uuid.Must(uuid.NewV7()), InvoiceID: inv.ID, Provider: ProviderCard, PaymentMethodID: &m.ID,
+	a, _, err := h.Store.CreateAttempt(ctx, ports.PaymentAttempt{
+		ID: uuid.Must(uuid.NewV7()), InvoiceID: inv.ID, Provider: provider, PaymentMethodID: method,
 		AmountMinor: inv.TotalMinor, Currency: inv.Currency, IdempotencyKey: key, ActorUserID: actor, CreatedAt: now,
 	})
 	if err != nil {
 		return ports.PaymentAttempt{}, err
 	}
-	if !created && a.Status != "PENDING" {
-		return a, outcomeErr(a)
-	}
-	// The simulated network: expiry, then the card's test behaviour.
-	status, code := "SUCCEEDED", ""
-	switch {
-	case card.Expired(m.ExpMonth, m.ExpYear, now):
-		status, code = "FAILED", "expired_card"
-	case m.ChargeBehavior == string(card.Decline):
-		status, code = "FAILED", "card_declined"
-	case m.ChargeBehavior == string(card.InsufficientFunds):
-		status, code = "FAILED", "insufficient_funds"
-	}
-	if err := h.apply(ctx, a, status, code); err != nil {
-		return ports.PaymentAttempt{}, err
-	}
-	a, err = h.Store.GetAttempt(ctx, a.ID)
-	if err != nil {
-		return ports.PaymentAttempt{}, err
+	if a.Status == "PENDING" {
+		if _, err := h.Sagas.Start(ctx, InvoicePaySaga, a.ID, h.sagaData(inv, a)); err != nil {
+			log.Printf("payments: attempt %s: saga: %v", a.ID, err) // the orphan sweep resumes it
+		}
+		if a, err = h.Store.GetAttempt(ctx, a.ID); err != nil {
+			return ports.PaymentAttempt{}, err
+		}
 	}
 	return a, outcomeErr(a)
+}
+
+// failureCode is the attempt's code for an intent's (the codes the web
+// client already knows).
+func failureCode(it ports.PaymentIntent) string {
+	switch it.FailureCode {
+	case "CARD_DECLINED":
+		return "card_declined"
+	case "CARD_EXPIRED":
+		return "expired_card"
+	case "INSUFFICIENT_FUNDS":
+		return "insufficient_funds"
+	case "":
+		return strings.ToLower(it.State)
+	}
+	return strings.ToLower(it.FailureCode)
 }
 
 func outcomeErr(a ports.PaymentAttempt) error {
@@ -313,26 +326,333 @@ func outcomeErr(a ports.PaymentAttempt) error {
 	return nil
 }
 
-// apply records the outcome on the invoice/subscription (once, keyed by the
-// attempt id) and settles the attempt.
-func (h *Handler) apply(ctx context.Context, a ports.PaymentAttempt, status, code string) error {
-	now := h.now()
-	outcome := settle.Succeeded
-	if status != "SUCCEEDED" {
-		outcome = settle.Failed
+func description(inv ports.Invoice) string {
+	d := "GLITCH " + inv.Number
+	if len(d) > 25 {
+		d = d[:25]
 	}
-	_, _, _, err := h.Subs.PaymentEvent(ctx, a.InvoiceID, a.ID, outcome, now, settle.Decide(outcome, now))
-	if err != nil && !errors.Is(err, ports.ErrNotFound) {
-		return fmt.Errorf("payments: apply %s: %w", a.ID, err)
+	return d
+}
+
+// payData is the saga state of one attempt (no card data).
+type payData struct {
+	Attempt      uuid.UUID           `json:"attempt"`
+	Invoice      uuid.UUID           `json:"invoice"`
+	Request      ports.IntentRequest `json:"request"`
+	Intent       ports.PaymentIntent `json:"intent"`
+	RefundReason string              `json:"refund_reason,omitempty"`
+}
+
+func (h *Handler) sagaData(inv ports.Invoice, a ports.PaymentAttempt) payData {
+	payer := inv.SubscriberID
+	if a.ActorUserID != nil {
+		payer = *a.ActorUserID
 	}
-	_, err = h.Store.SettleAttempt(ctx, a.ID, status, code, now)
+	return payData{Attempt: a.ID, Invoice: inv.ID, Request: ports.IntentRequest{
+		AttemptID: a.ID, Payer: payer, AmountMinor: a.AmountMinor, Method: a.Provider, Description: description(inv),
+		ReturnURL: h.ReturnURL + "?payment=" + a.ID.String(), PaymentMethodID: a.PaymentMethodID,
+		HolderType: inv.SubscriberType, HolderID: inv.SubscriberID,
+	}}
+}
+
+// closedStatus is the attempt status for an intent the saga gives up on.
+func closedStatus(it ports.PaymentIntent) string {
+	switch {
+	case it.State == "REFUNDED", it.RefundState == "PENDING", it.RefundState == "SUCCEEDED":
+		return "REFUNDED"
+	case it.State == "CANCELLED":
+		return "CANCELLED"
+	case it.State == "EXPIRED":
+		return "EXPIRED"
+	}
+	return "FAILED"
+}
+
+// unwind cancels a PENDING intent (a payment that already arrived comes back
+// SUCCEEDED) and refunds a SUCCEEDED one. Idempotent.
+func (h *Handler) unwind(ctx context.Context, d *payData) error {
+	if d.Intent.ID == uuid.Nil {
+		return nil
+	}
+	if d.Intent.State == "PENDING" {
+		it, err := h.Payments.CancelIntent(ctx, d.Intent.ID)
+		if err != nil {
+			return err
+		}
+		d.Intent = it
+	}
+	if d.Intent.State == "SUCCEEDED" && d.Intent.RefundState != "PENDING" && d.Intent.RefundState != "SUCCEEDED" {
+		reason := d.RefundReason
+		if reason == "" {
+			reason = "SAGA_COMPENSATION"
+		}
+		it, err := h.Payments.RefundIntent(ctx, d.Intent.ID, "invoice-attempt:"+d.Attempt.String(), reason)
+		if err != nil {
+			return err
+		}
+		d.Intent = it
+	}
+	return nil
+}
+
+// InvoicePayDefinition is the attempt's saga (see the package comment).
+func (h *Handler) InvoicePayDefinition() saga.Definition {
+	decode := func(in *saga.Instance) (payData, error) {
+		var d payData
+		return d, in.Decode(&d)
+	}
+	return saga.Definition{Name: InvoicePaySaga, Steps: []saga.Step{
+		{
+			Name: "create_intent",
+			Do: func(ctx context.Context, in *saga.Instance) saga.Outcome {
+				d, err := decode(in)
+				if err != nil {
+					return saga.Fail(err)
+				}
+				if d.Intent.ID == uuid.Nil {
+					it, err := h.Payments.CreateIntent(ctx, d.Request)
+					switch {
+					case errors.Is(err, ports.ErrPaymentConflict):
+						return saga.Fail(err)
+					case err != nil:
+						// Unknown outcome: the intent is idempotent on the attempt id.
+						return saga.Retry(err)
+					}
+					d.Intent = it
+					_ = in.Encode(d)
+				}
+				if err := h.Store.SetAttemptIntent(ctx, d.Attempt, d.Intent, h.now()); err != nil {
+					return saga.Retry(err)
+				}
+				if d.Intent.State == "FAILED" {
+					return saga.Fail(fmt.Errorf("payment failed: %s", d.Intent.FailureCode))
+				}
+				return saga.Done()
+			},
+			// Closes the attempt last: cancel or refund the intent, then the
+			// attempt's status follows where the money is.
+			Compensate: func(ctx context.Context, in *saga.Instance) error {
+				d, err := decode(in)
+				if err != nil {
+					return err
+				}
+				if err := h.unwind(ctx, &d); err != nil {
+					return err
+				}
+				_ = in.Encode(d)
+				now := h.now()
+				switch st := closedStatus(d.Intent); st {
+				case "REFUNDED":
+					reason := d.RefundReason
+					if reason == "" {
+						reason = "SAGA_COMPENSATION"
+					}
+					return h.Store.RefundedAttempt(ctx, d.Attempt, reason, now)
+				case "FAILED":
+					_, err := h.Store.SettleAttempt(ctx, d.Attempt, st, failureCode(d.Intent), now)
+					return err
+				default:
+					_, err := h.Store.SettleAttempt(ctx, d.Attempt, st, strings.ToLower(st), now)
+					return err
+				}
+			},
+		},
+		{
+			Name: "await_payment",
+			Do: func(ctx context.Context, in *saga.Instance) saga.Outcome {
+				d, err := decode(in)
+				if err != nil {
+					return saga.Fail(err)
+				}
+				if d.Intent.State == "PENDING" {
+					if it, err := h.Payments.GetIntent(ctx, d.Intent.ID, true); err == nil {
+						d.Intent = it
+						_ = in.Encode(d)
+						if it.CheckoutURL != "" {
+							_ = h.Store.SetAttemptIntent(ctx, d.Attempt, it, h.now())
+						}
+					}
+				}
+				switch d.Intent.State {
+				case "SUCCEEDED":
+					return saga.Done()
+				case "PENDING":
+					return saga.Wait(h.now().Add(paymentTimeout))
+				}
+				return saga.Fail(fmt.Errorf("payment %s", strings.ToLower(d.Intent.State)))
+			},
+			// Also at the deadline: a payment that arrived meanwhile is refunded.
+			Compensate: func(ctx context.Context, in *saga.Instance) error {
+				d, err := decode(in)
+				if err != nil {
+					return err
+				}
+				err = h.unwind(ctx, &d)
+				_ = in.Encode(d)
+				return err
+			},
+		},
+		{
+			Name: "apply_invoice", MaxAttempts: 20, RetryForever: true,
+			Do: func(ctx context.Context, in *saga.Instance) saga.Outcome {
+				d, err := decode(in)
+				if err != nil {
+					return saga.Fail(err)
+				}
+				a, err := h.Store.GetAttempt(ctx, d.Attempt)
+				if err != nil {
+					return saga.Retry(err)
+				}
+				now := h.now()
+				applied, err := h.Store.ApplyAttempt(ctx, a, now, settle.Decide(settle.Succeeded, now))
+				if err != nil {
+					return saga.Retry(err)
+				}
+				if !applied {
+					// The invoice was paid by another attempt or closed: this
+					// money goes back (an invoice is paid once).
+					d.RefundReason = "DUPLICATE_PAYMENT"
+					_ = in.Encode(d)
+					return saga.Fail(errors.New("invoice no longer open"))
+				}
+				return saga.Done()
+			},
+			// The failing step itself has nothing to undo (applied=false
+			// changed nothing); await_payment's compensation refunds.
+		},
+	}, OnEnd: func(ctx context.Context, in *saga.Instance) {
+		if in.State == saga.Failed {
+			d, _ := decode(in)
+			log.Printf("payments: attempt %s: saga FAILED (%s): operator needed", d.Attempt, in.LastError)
+		}
+	}}
+}
+
+type lateData struct {
+	Attempt uuid.UUID `json:"attempt"`
+	Intent  uuid.UUID `json:"intent"`
+}
+
+func lateRefundID(intent uuid.UUID) uuid.UUID {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("glitch:subscription:payrefund:"+intent.String()))
+}
+
+// LateRefundDefinition refunds a payment confirmed after its attempt closed
+// (key late:<intent>), then marks the attempt REFUNDED. Never given up.
+func (h *Handler) LateRefundDefinition() saga.Definition {
+	decode := func(in *saga.Instance) (lateData, error) {
+		var d lateData
+		return d, in.Decode(&d)
+	}
+	return saga.Definition{Name: LateRefundSaga, Steps: []saga.Step{
+		{
+			Name: "request_refund", MaxAttempts: 20, RetryForever: true,
+			Do: func(ctx context.Context, in *saga.Instance) saga.Outcome {
+				d, err := decode(in)
+				if err != nil {
+					return saga.Fail(err)
+				}
+				it, err := h.Payments.RefundIntent(ctx, d.Intent, "late:"+d.Intent.String(), "LATE_PAYMENT")
+				if errors.Is(err, ports.ErrPaymentConflict) {
+					if got, gerr := h.Payments.GetIntent(ctx, d.Intent, false); gerr == nil && got.State == "REFUNDED" {
+						return saga.Done()
+					}
+				}
+				if err != nil {
+					return saga.Retry(err)
+				}
+				if it.State != "REFUNDED" && it.RefundState != "PENDING" && it.RefundState != "SUCCEEDED" {
+					return saga.Retry(fmt.Errorf("refund %s", strings.ToLower(it.RefundState)))
+				}
+				return saga.Done()
+			},
+		},
+		{
+			Name: "close_attempt", MaxAttempts: 20, RetryForever: true,
+			Do: func(ctx context.Context, in *saga.Instance) saga.Outcome {
+				d, err := decode(in)
+				if err != nil {
+					return saga.Fail(err)
+				}
+				if err := h.Store.RefundedAttempt(ctx, d.Attempt, "LATE_PAYMENT", h.now()); err != nil {
+					return saga.Retry(err)
+				}
+				return saga.Done()
+			},
+		},
+	}}
+}
+
+// PaymentEvent is a Payment Service event for one of our attempts (at least
+// once; idempotent through the sagas).
+func (h *Handler) PaymentEvent(ctx context.Context, ownerRef string, it ports.PaymentIntent) error {
+	attempt, err := uuid.Parse(ownerRef)
+	if err != nil || h.Sagas == nil {
+		return nil // not ours to act on: acknowledge
+	}
+	return h.signal(ctx, attempt, it)
+}
+
+// signal hands an intent's state to the attempt's saga, starting it when the
+// request that created the attempt died first; a payment that succeeds
+// after the saga ended without applying it is refunded.
+func (h *Handler) signal(ctx context.Context, attempt uuid.UUID, it ports.PaymentIntent) error {
+	cur, err := h.Sagas.Store.Get(ctx, attempt)
+	if errors.Is(err, saga.ErrNotFound) {
+		a, err := h.Store.GetAttempt(ctx, attempt)
+		if err != nil {
+			return err
+		}
+		inv, err := h.Subs.GetInvoice(ctx, a.InvoiceID)
+		if err != nil {
+			return err
+		}
+		d := h.sagaData(inv, a)
+		d.Intent = it
+		_, err = h.Sagas.Start(ctx, InvoicePaySaga, attempt, d)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	switch cur.State {
+	case saga.Completed, saga.Compensated, saga.Failed:
+		if it.State != "SUCCEEDED" || it.ID == uuid.Nil {
+			return nil
+		}
+		a, err := h.Store.GetAttempt(ctx, attempt)
+		if err != nil {
+			return err
+		}
+		switch a.Status {
+		case "SUCCEEDED", "REFUNDED":
+			return nil
+		case "PENDING":
+			log.Printf("payments: attempt %s: payment succeeded but the saga ended with the attempt pending: operator needed", attempt)
+			return nil
+		}
+		log.Printf("payments: attempt %s: payment %s arrived after the attempt closed (%s): refunding", attempt, it.ID, a.Status)
+		_, err = h.Sagas.Start(ctx, LateRefundSaga, lateRefundID(it.ID), lateData{Attempt: attempt, Intent: it.ID})
+		return err
+	}
+	_, err = h.Sagas.Signal(ctx, attempt, func(raw json.RawMessage) (json.RawMessage, error) {
+		var d payData
+		if err := json.Unmarshal(raw, &d); err != nil {
+			return nil, err
+		}
+		if d.Intent.ID == uuid.Nil || d.Intent.ID == it.ID {
+			d.Intent = it
+		}
+		return json.Marshal(d)
+	})
 	return err
 }
 
-// ---- status, webhook, renewals ----
+// ---- status, renewals, orphans ----
 
-// GetPayment returns an attempt; a pending PayOS attempt is refreshed from
-// PayOS, so the return page works without a reachable webhook (local dev).
+// GetPayment returns an attempt; a pending one asks the Payment Service
+// (which asks PayOS) and moves its saga on, so the return page works
+// without the callback (local dev).
 func (h *Handler) GetPayment(ctx context.Context, p Principal, id uuid.UUID) (ports.PaymentAttempt, error) {
 	a, err := h.Store.GetAttempt(ctx, id)
 	if errors.Is(err, ports.ErrNotFound) {
@@ -351,81 +671,81 @@ func (h *Handler) GetPayment(ctx context.Context, p Principal, id uuid.UUID) (po
 		}
 		return ports.PaymentAttempt{}, err
 	}
-	if a.Status == "PENDING" && a.Provider == ProviderPayOS && h.Links != nil {
-		if err := h.refresh(ctx, a); err != nil {
-			log.Printf("payments: refresh %s: %v", a.ID, err) // keep the stored state
+	if a.Status == "PENDING" && a.PaymentIntentID != nil && h.ready() == nil {
+		if it, err := h.Payments.GetIntent(ctx, *a.PaymentIntentID, true); err == nil {
+			if err := h.signal(ctx, a.ID, it); err != nil {
+				log.Printf("payments: refresh %s: %v", a.ID, err) // keep the stored state
+			}
 		}
 		return h.Store.GetAttempt(ctx, id)
 	}
 	return a, nil
 }
 
-func (h *Handler) refresh(ctx context.Context, a ports.PaymentAttempt) error {
-	st, err := h.Links.GetLink(ctx, a.OrderCode)
-	if err != nil {
-		return err
-	}
-	switch st {
-	case "PAID":
-		return h.apply(ctx, a, "SUCCEEDED", "")
-	case "CANCELLED":
-		_, err = h.Store.SettleAttempt(ctx, a.ID, "CANCELLED", "cancelled_by_payer", h.now())
-	case "EXPIRED":
-		_, err = h.Store.SettleAttempt(ctx, a.ID, "EXPIRED", "link_expired", h.now())
-	}
-	return err
-}
-
-// Webhook verifies and applies a PayOS notification (idempotent). The amount
-// must match the attempt; anything else is ignored.
-func (h *Handler) Webhook(ctx context.Context, body []byte) error {
-	if h.Links == nil {
-		return ErrNoProvider
-	}
-	ev, err := h.Links.VerifyWebhook(body)
-	if err != nil {
-		return apperrors.ErrForbidden
-	}
-	a, err := h.Store.GetAttemptByOrderCode(ctx, ev.OrderCode)
-	if errors.Is(err, ports.ErrNotFound) {
-		return nil // e.g. PayOS's "confirm webhook" test call
-	}
-	if err != nil {
-		return err
-	}
-	if a.Status != "PENDING" || !ev.Paid {
-		return nil
-	}
-	if ev.Amount != a.AmountMinor {
-		log.Printf("payments: webhook amount mismatch for attempt %s", a.ID)
-		return nil
-	}
-	return h.apply(ctx, a, "SUCCEEDED", "")
-}
-
 // AutoCharge pays open invoices with the subscriber's default card
-// (renewals). Returns the number of attempts made.
+// (renewals). The attempt key is derived from the invoice and the attempt
+// number, so concurrent workers make one attempt. Returns attempts made.
 func (h *Handler) AutoCharge(ctx context.Context, limit int) (int, error) {
+	if h.ready() != nil {
+		return 0, nil
+	}
 	due, err := h.Store.DueAutoCharges(ctx, h.now(), limit)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, d := range due {
+		cards, err := h.Payments.ListMethods(ctx, d.SubscriberType, d.SubscriberID)
+		if err != nil {
+			log.Printf("payments: auto-charge %s: cards: %v", d.InvoiceID, err)
+			continue
+		}
+		var def *uuid.UUID
+		for _, c := range cards {
+			if c.IsDefault {
+				id := c.ID
+				def = &id
+			}
+		}
+		if def == nil {
+			continue
+		}
 		inv, err := h.Subs.GetInvoice(ctx, d.InvoiceID)
 		if err != nil {
 			continue
 		}
-		m, err := h.Store.GetCard(ctx, d.PaymentMethodID)
-		if err != nil {
-			continue
-		}
-		if _, err := h.chargeCard(ctx, inv, m, nil, uuid.Must(uuid.NewV7())); err != nil &&
+		key := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("glitch:renew:%s:%d", d.InvoiceID, d.CardAttempts+1)))
+		if _, err := h.pay(ctx, inv, ProviderCard, def, nil, key); err != nil &&
 			!errors.Is(err, ErrDeclined) && !errors.Is(err, ErrFunds) {
 			log.Printf("payments: auto-charge %s: %v", d.InvoiceID, err)
 			continue
 		}
 		n++
+	}
+	return n, nil
+}
+
+// SweepOrphans resumes PENDING attempts whose request died before their saga
+// started (older than 2 minutes): from their intent when the Payment
+// Service has one, otherwise the saga starts from scratch (the intent is
+// idempotent on the attempt id).
+func (h *Handler) SweepOrphans(ctx context.Context, limit int) (int, error) {
+	if h.ready() != nil {
+		return 0, nil
+	}
+	orphans, err := h.Store.OrphanAttempts(ctx, h.now().Add(-2*time.Minute), limit)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, a := range orphans {
+		it, err := h.Payments.FindIntent(ctx, a.ID)
+		if err != nil && !errors.Is(err, ports.ErrNotFound) {
+			continue // next sweep
+		}
+		if err := h.signal(ctx, a.ID, it); err == nil {
+			n++
+		}
 	}
 	return n, nil
 }

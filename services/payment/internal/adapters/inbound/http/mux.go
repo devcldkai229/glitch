@@ -109,6 +109,9 @@ func intentJSON(i ports.Intent) map[string]any {
 	if i.ProviderRef != nil {
 		out["provider_ref"] = *i.ProviderRef
 	}
+	if i.PaymentMethodID != nil {
+		out["payment_method_id"] = i.PaymentMethodID.String()
+	}
 	return out
 }
 
@@ -142,7 +145,11 @@ func NewMux(d Deps) *http.ServeMux {
 			Description string    `json:"description"`
 			Purpose     string    `json:"purpose"`
 			ReturnURL   string    `json:"return_url"`
-			Card        *struct {
+			// A saved card of the holder (GL-ADR-059) instead of a card form.
+			PaymentMethodID *uuid.UUID `json:"payment_method_id"`
+			HolderType      string     `json:"holder_type"`
+			HolderID        uuid.UUID  `json:"holder_id"`
+			Card            *struct {
 				Number, CVC, Name, Expiry string
 			} `json:"card"`
 		}
@@ -151,7 +158,8 @@ func NewMux(d Deps) *http.ServeMux {
 			return
 		}
 		in := app.CreateInput{Owner: b.Owner, OwnerRef: b.OwnerRef, Payer: b.PayerID, AmountMinor: b.AmountMinor,
-			Method: b.Method, Description: b.Description, Purpose: b.Purpose, ReturnURL: b.ReturnURL}
+			Method: b.Method, Description: b.Description, Purpose: b.Purpose, ReturnURL: b.ReturnURL,
+			PaymentMethodID: b.PaymentMethodID, HolderType: b.HolderType, HolderID: b.HolderID}
 		if b.Card != nil {
 			in.Card = payment.CardInput{Number: b.Card.Number, CVC: b.Card.CVC, Name: b.Card.Name, Expiry: b.Card.Expiry}
 		}
@@ -270,6 +278,7 @@ func NewMux(d Deps) *http.ServeMux {
 		}
 		writeJSON(w, http.StatusOK, map[string]int64{"replayed": n})
 	}))
+	registerVault(mux, d)
 	// PayOS webhook (public, behind Traefik): verify the signature, store
 	// the notification once, answer 200 at once; the worker applies it.
 	mux.HandleFunc("POST /v1/webhooks/payos", func(w http.ResponseWriter, r *http.Request) {

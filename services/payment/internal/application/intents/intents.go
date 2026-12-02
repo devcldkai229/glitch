@@ -23,6 +23,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/devcldkai229/glitch/services/payment/internal/domain/card"
 	"github.com/devcldkai229/glitch/services/payment/internal/domain/payment"
 	"github.com/devcldkai229/glitch/services/payment/internal/ports"
 )
@@ -37,11 +38,14 @@ var (
 
 // Service holds the ports.
 type Service struct {
-	Store   ports.Intents
-	Links   ports.PaymentLinks // nil: PayOS off
-	Refunds ports.Refunder
-	Metrics ports.Metrics // optional
-	Now     func() time.Time
+	Store ports.Intents
+	Vault ports.Vault
+	// FingerprintKey keys saved cards' HMAC fingerprint (server secret).
+	FingerprintKey []byte
+	Links          ports.PaymentLinks // nil: PayOS off
+	Refunds        ports.Refunder
+	Metrics        ports.Metrics // optional
+	Now            func() time.Time
 }
 
 func (s *Service) now() time.Time {
@@ -67,7 +71,11 @@ type CreateInput struct {
 	Description string
 	Purpose     string
 	Card        payment.CardInput
-	ReturnURL   string
+	// PaymentMethodID charges a saved card of the holder (GL-ADR-059).
+	PaymentMethodID *uuid.UUID
+	HolderType      string
+	HolderID        uuid.UUID
+	ReturnURL       string
 }
 
 // Create starts (or returns, for the same owner_ref) the payment of a
@@ -94,6 +102,12 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (ports.Intent, boo
 		Currency: "VND", Method: in.Method, Description: clip(in.Description, 25), Purpose: in.Purpose, State: payment.StatePending}
 	switch in.Method {
 	case payment.MethodCard:
+		if in.PaymentMethodID != nil {
+			if err := s.chargeSaved(ctx, &it, in, now); err != nil {
+				return ports.Intent{}, false, err
+			}
+			break
+		}
 		card, err := payment.CheckCard(in.Card, now)
 		switch {
 		case errors.Is(err, payment.ErrExpired):
@@ -157,6 +171,34 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (ports.Intent, boo
 		}
 		return moved, created, err
 	}
+}
+
+// chargeSaved charges a saved card on the simulated network: the card must
+// be ACTIVE and belong to the holder the owner names; expiry and the
+// card's test behaviour decide.
+func (s *Service) chargeSaved(ctx context.Context, it *ports.Intent, in CreateInput, now time.Time) error {
+	if s.Vault == nil {
+		return fmt.Errorf("%w: no card vault", ErrInvalid)
+	}
+	m, err := s.Vault.GetMethod(ctx, *in.PaymentMethodID)
+	if errors.Is(err, ports.ErrNotFound) || err == nil && (m.HolderType != in.HolderType || m.HolderID != in.HolderID) {
+		return fmt.Errorf("%w: unknown payment method", ErrInvalid)
+	}
+	if err != nil {
+		return err
+	}
+	it.PaymentMethodID, it.CardBrand, it.CardLast4 = &m.ID, m.Brand, m.Last4
+	switch {
+	case card.Expired(m.ExpMonth, m.ExpYear, now):
+		it.State, it.FailureCode = payment.StateFailed, "CARD_EXPIRED"
+	case m.ChargeBehavior == string(card.Decline):
+		it.State, it.FailureCode = payment.StateFailed, "CARD_DECLINED"
+	case m.ChargeBehavior == string(card.InsufficientFunds):
+		it.State, it.FailureCode = payment.StateFailed, "INSUFFICIENT_FUNDS"
+	default:
+		it.State = payment.StateSucceeded
+	}
+	return nil
 }
 
 // orderCode derives PayOS's numeric order code from the intent id (unique,

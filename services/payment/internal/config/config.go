@@ -24,6 +24,8 @@ type Config struct {
 	CommerceInternalKey     string
 	SubscriptionCallbackURL string
 	SubscriptionInternalKey string
+	// CardFingerprintKey keys saved cards' HMAC fingerprint (GL-ADR-059).
+	CardFingerprintKey string
 	// Event bus (Notification): SNS topic of payment.* events; off when empty.
 	EventsTopicARN string
 	SNSEndpoint    string
@@ -39,8 +41,9 @@ func Load() (Config, error) {
 		PayOSBaseURL: env("PAYOS_BASE_URL"), PayOSClientID: env("PAYOS_CLIENT_ID"), PayOSAPIKey: env("PAYOS_API_KEY"),
 		PayOSChecksumKey:    env("PAYOS_CHECKSUM_KEY"),
 		CommerceCallbackURL: env("COMMERCE_CALLBACK_URL"), CommerceInternalKey: env("COMMERCE_INTERNAL_API_KEY"),
-		SubscriptionCallbackURL: env("SUBSCRIPTION_CALLBACK_URL"), SubscriptionInternalKey: env("SUBSCRIPTION_INTERNAL_API_KEY"),
-		EventsTopicARN: env("PAYMENT_EVENTS_TOPIC_ARN"), SNSEndpoint: env("AWS_ENDPOINT_URL"), AWSRegion: env("AWS_REGION"),
+		SubscriptionCallbackURL: env("SUBSCRIPTION_CALLBACK_URL"), SubscriptionInternalKey: env("SUBSCRIPTION_PAYMENT_EVENTS_KEY"),
+		CardFingerprintKey: env("PAYMENT_CARD_FINGERPRINT_KEY"),
+		EventsTopicARN:     env("PAYMENT_EVENTS_TOPIC_ARN"), SNSEndpoint: env("AWS_ENDPOINT_URL"), AWSRegion: env("AWS_REGION"),
 	}
 	if c.SubscriptionCallbackURL == "" {
 		c.SubscriptionCallbackURL = "http://127.0.0.1:8086/internal/v1/payment-events"

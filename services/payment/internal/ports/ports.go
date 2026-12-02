@@ -38,6 +38,7 @@ type Intent struct {
 	LinkState       string
 	CardBrand       string
 	CardLast4       string
+	PaymentMethodID *uuid.UUID // a saved card that was charged
 	FailureCode     string
 	LateSuccess     bool
 	ExpiresAt       *time.Time
@@ -130,6 +131,36 @@ type Intents interface {
 	DueProviderEvents(ctx context.Context, now time.Time, limit int) ([]ProviderEvent, error)
 	FinishProviderEvent(ctx context.Context, id uuid.UUID, outcome string, now time.Time) error
 	RetryProviderEvent(ctx context.Context, id uuid.UUID, now time.Time) error
+}
+
+// PaymentMethod is a saved card (never the number or the CVC; GL-ADR-059).
+type PaymentMethod struct {
+	ID             uuid.UUID
+	HolderType     string // USER | COMMUNITY
+	HolderID       uuid.UUID
+	Brand          string
+	Last4          string
+	ExpMonth       int
+	ExpYear        int
+	Holder         string
+	Fingerprint    []byte
+	ChargeBehavior string
+	IsDefault      bool
+	CreatedAt      time.Time
+}
+
+// Vault persists saved cards.
+type Vault interface {
+	// AddMethod saves a card; the same card already saved for the holder is
+	// returned with created=false (an idempotent re-add).
+	AddMethod(ctx context.Context, m PaymentMethod) (PaymentMethod, bool, error)
+	ListMethods(ctx context.Context, holderType string, holderID uuid.UUID) ([]PaymentMethod, error)
+	// GetMethod loads an ACTIVE card (ErrNotFound otherwise).
+	GetMethod(ctx context.Context, id uuid.UUID) (PaymentMethod, error)
+	RemoveMethod(ctx context.Context, id uuid.UUID, now time.Time) error
+	SetDefaultMethod(ctx context.Context, id uuid.UUID, now time.Time) error
+	// EraseHolder removes every card of a holder (account erasure).
+	EraseHolder(ctx context.Context, holderType string, holderID uuid.UUID, now time.Time) (int64, error)
 }
 
 // PaymentLinks is a hosted-checkout provider (PayOS).

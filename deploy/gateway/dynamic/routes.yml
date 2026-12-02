@@ -116,14 +116,8 @@ http:
       service: subscription
       middlewares: [subscription-public]
       priority: 100
-    # PayOS server-to-server webhook (GL-ADR-028): no ForwardAuth, POST only;
-    # the service trusts it only after verifying the checksum signature.
-    subscription-payos-webhook:
-      rule: Host(`api.localhost`) && Method(`POST`) && Path(`/subscription/v1/webhooks/payos`)
-      entryPoints: [web]
-      service: subscription
-      middlewares: [subscription-public]
-      priority: 100
+    # The PayOS webhook moved to the Payment Service (GL-ADR-058/059):
+    # see payment-payos-webhook below.
     search-health:
       rule: Host(`api.localhost`) && PathPrefix(`/search/health`)
       entryPoints: [web]

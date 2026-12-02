@@ -28,6 +28,9 @@ type Store struct {
 // NewStore constructs a Store.
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
+// Pool is the store's pool (the saga store shares it).
+func (s *Store) Pool() *pgxpool.Pool { return s.pool }
+
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row

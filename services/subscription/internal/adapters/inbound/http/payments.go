@@ -1,12 +1,11 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/payments"
-	"github.com/devcldkai229/glitch/services/subscription/internal/domain/card"
 	"github.com/devcldkai229/glitch/services/subscription/internal/ports"
 	"github.com/google/uuid"
 )
@@ -24,7 +23,8 @@ func cardJSON(m ports.PaymentMethod) map[string]any {
 func paymentJSON(a ports.PaymentAttempt) map[string]any {
 	out := map[string]any{
 		"id": a.ID.String(), "invoice_id": a.InvoiceID.String(), "provider": a.Provider, "status": a.Status,
-		"amount_minor": a.AmountMinor, "currency": a.Currency, "order_code": a.OrderCode,
+		"refund_reason": nilIfEmpty(a.RefundReason),
+		"amount_minor":  a.AmountMinor, "currency": a.Currency, "order_code": a.OrderCode,
 		"created_at": ts(a.CreatedAt), "settled_at": tsPtr(a.SettledAt), "expires_at": tsPtr(a.ExpiresAt),
 	}
 	if a.CheckoutURL != "" {
@@ -37,6 +37,13 @@ func paymentJSON(a ports.PaymentAttempt) map[string]any {
 		out["failure_code"] = a.FailureCode
 	}
 	return out
+}
+
+func nilIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 func paymentPrincipal(w http.ResponseWriter, r *http.Request) (payments.Principal, bool) {
@@ -54,6 +61,8 @@ func writePaymentError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "CARD_INVALID", "field": "cvc", "message": "security code is invalid"})
 	case errors.Is(err, payments.ErrCardHolder):
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "CARD_INVALID", "field": "holder_name", "message": "holder name is required"})
+	case errors.Is(err, payments.ErrKeyReused):
+		writeError(w, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "this Idempotency-Key was used for another payment")
 	case errors.Is(err, payments.ErrNotPayable):
 		writeError(w, http.StatusConflict, "INVOICE_NOT_PAYABLE", "invoice is not open for payment")
 	case errors.Is(err, payments.ErrNoProvider):
@@ -131,7 +140,7 @@ func handleAddCard(h *payments.Handler) http.HandlerFunc {
 		m, err := h.AddCard(r.Context(), payments.AddCardInput{
 			Principal:  p,
 			Subscriber: payments.Subscriber{Type: body.SubscriberType, ID: sid},
-			Card:       card.Input{Number: body.Number, ExpMonth: body.ExpMonth, ExpYear: body.ExpYear, CVC: body.CVC, Holder: body.HolderName},
+			Card:       ports.CardForm{Number: body.Number, ExpMonth: body.ExpMonth, ExpYear: body.ExpYear, CVC: body.CVC, Holder: body.HolderName},
 		})
 		if err != nil {
 			writePaymentError(w, err)
@@ -238,7 +247,11 @@ func handleCheckout(h *payments.Handler) http.HandlerFunc {
 			writePaymentError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusCreated, paymentJSON(a))
+		status := http.StatusCreated
+		if a.Status == "PENDING" && a.CheckoutURL == "" {
+			status = http.StatusAccepted // the provider is slow: the client polls GET /v1/payments/{id}
+		}
+		writeJSON(w, status, paymentJSON(a))
 	}
 }
 
@@ -268,23 +281,47 @@ func handleGetPayment(h *payments.Handler) http.HandlerFunc {
 	}
 }
 
-// POST /v1/webhooks/payos — public; trust comes only from the signature.
-func handlePayOSWebhook(h *payments.Handler) http.HandlerFunc {
+// POST /internal/v1/payment-events — the Payment Service's callback
+// (GL-ADR-059): a structured CloudEvent; the sagas are idempotent, so a
+// repeat is a 204.
+func handlePaymentEvent(h *payments.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if h == nil {
 			unavailable(w)
 			return
 		}
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_input", "body too large")
+		var ev struct {
+			Data struct {
+				Owner       string    `json:"owner"`
+				OwnerRef    string    `json:"owner_ref"`
+				IntentID    uuid.UUID `json:"intent_id"`
+				State       string    `json:"state"`
+				FailureCode string    `json:"failure_code"`
+				CardBrand   string    `json:"card_brand"`
+				CardLast4   string    `json:"card_last4"`
+				Late        bool      `json:"late"`
+				Refund      *struct {
+					State string `json:"state"`
+				} `json:"refund"`
+			} `json:"data"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&ev); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON")
 			return
 		}
-		if err := h.Webhook(r.Context(), body); err != nil {
-			writePaymentError(w, err)
+		if ev.Data.Owner != "subscription" {
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		// PayOS expects a 2xx JSON acknowledgement.
-		writeJSON(w, http.StatusOK, map[string]any{"success": true})
+		it := ports.PaymentIntent{ID: ev.Data.IntentID, State: ev.Data.State, FailureCode: ev.Data.FailureCode,
+			CardBrand: ev.Data.CardBrand, CardLast4: ev.Data.CardLast4, Late: ev.Data.Late}
+		if ev.Data.Refund != nil {
+			it.RefundState = ev.Data.Refund.State
+		}
+		if err := h.PaymentEvent(r.Context(), ev.Data.OwnerRef, it); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "retry") // Payment retries
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}
 }

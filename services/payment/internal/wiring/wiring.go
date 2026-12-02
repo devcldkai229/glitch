@@ -20,7 +20,7 @@ import (
 // Build returns the service, its store and the PayOS client (nil when off).
 func Build(cfg config.Config, pool *pgxpool.Pool) (*app.Service, *postgres.Store, *payos.Client) {
 	store := &postgres.Store{Pool: pool, Bus: cfg.BusOn()}
-	svc := &app.Service{Store: store, Metrics: metrics.Recorder{}}
+	svc := &app.Service{Store: store, Vault: store, FingerprintKey: []byte(cfg.CardFingerprintKey), Metrics: metrics.Recorder{}}
 	var pc *payos.Client
 	if cfg.PayOSOn() {
 		var err error

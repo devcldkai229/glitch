@@ -33,13 +33,13 @@ var (
 
 const cols = `id, owner, owner_ref, payer_id, amount_minor, currency, method, description, purpose, state, provider_ref,
 	COALESCE(checkout_url, ''), link_state, COALESCE(card_brand, ''), COALESCE(card_last4, ''), COALESCE(failure_code, ''),
-	late_success, expires_at, next_reconcile_at, reconcile_attempts, created_at, updated_at, version`
+	late_success, expires_at, next_reconcile_at, reconcile_attempts, created_at, updated_at, version, payment_method_id`
 
 func scan(row pgx.Row) (ports.Intent, error) {
 	var i ports.Intent
 	err := row.Scan(&i.ID, &i.Owner, &i.OwnerRef, &i.Payer, &i.AmountMinor, &i.Currency, &i.Method, &i.Description, &i.Purpose, &i.State,
 		&i.ProviderRef, &i.CheckoutURL, &i.LinkState, &i.CardBrand, &i.CardLast4, &i.FailureCode, &i.LateSuccess, &i.ExpiresAt,
-		&i.NextReconcileAt, &i.ReconcileTries, &i.CreatedAt, &i.UpdatedAt, &i.Version)
+		&i.NextReconcileAt, &i.ReconcileTries, &i.CreatedAt, &i.UpdatedAt, &i.Version, &i.PaymentMethodID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return i, ports.ErrNotFound
 	}
@@ -103,11 +103,11 @@ func (s *Store) Create(ctx context.Context, in ports.Intent, now time.Time) (por
 	created := false
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		row := tx.QueryRow(ctx, `INSERT INTO payment.payment_intents (id, owner, owner_ref, payer_id, amount_minor, currency, method,
-				description, purpose, state, card_brand, card_last4, failure_code, expires_at, next_reconcile_at, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16, $16)
+				description, purpose, state, card_brand, card_last4, failure_code, expires_at, next_reconcile_at, created_at, updated_at, payment_method_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16, $16, $17)
 			ON CONFLICT (owner, owner_ref) DO NOTHING RETURNING `+cols,
 			in.ID, in.Owner, in.OwnerRef, in.Payer, in.AmountMinor, in.Currency, in.Method, in.Description, in.Purpose, in.State,
-			in.CardBrand, in.CardLast4, in.FailureCode, in.ExpiresAt, in.NextReconcileAt, now)
+			in.CardBrand, in.CardLast4, in.FailureCode, in.ExpiresAt, in.NextReconcileAt, now, in.PaymentMethodID)
 		var err error
 		out, err = scan(row)
 		if errors.Is(err, ports.ErrNotFound) {
