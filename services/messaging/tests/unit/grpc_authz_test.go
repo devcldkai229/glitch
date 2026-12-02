@@ -29,7 +29,7 @@ func (f *fakeAuthz) Check(_ context.Context, r *communityv1.CheckRequest) (*comm
 		return nil, status.Error(codes.Unavailable, "down")
 	}
 	slow := int32(5)
-	return &communityv1.Decision{ChannelId: r.GetChannelId(), Allowed: true, CommunityId: uuid.Nil.String(),
+	return &communityv1.Decision{ChannelId: r.GetChannelId(), Allowed: true, CommunityId: "01a08233-e564-7ae8-b2a1-000000000001",
 		ChannelType: "TEXT", ChannelState: "ACTIVE", SlowmodeSeconds: &slow, TtlMs: 60_000}, nil
 }
 
@@ -71,6 +71,14 @@ func TestAuthzClientOverGRPC(t *testing.T) {
 	got, err := c.CheckBatch(context.Background(), user, ids, []string{"VIEW_CHANNEL"})
 	if err != nil || !got[ids[0]] || got[ids[1]] {
 		t.Fatalf("batch: %v %v", got, err)
+	}
+	// A Check after a batch on the same channel and need asks Community again:
+	// a batch decision carries no community, state, slow mode or mute, so it
+	// must never answer a Check (it once made a moderator's channel a 404).
+	calls := fake.calls
+	full, err := c.Check(context.Background(), user, ids[0], []string{"VIEW_CHANNEL"})
+	if err != nil || fake.calls != calls+1 || full.ChannelType != "TEXT" || full.SlowmodeSeconds == nil || !full.Scoped() {
+		t.Fatalf("check after batch must not reuse the batch decision: %+v calls=%d %v", full, fake.calls-calls, err)
 	}
 	fake.fail = true
 	if _, err := c.Check(context.Background(), user, uuid.Must(uuid.NewV7()), []string{"SEND_MESSAGES"}); !errors.Is(err, communityclient.ErrUnavailable) {

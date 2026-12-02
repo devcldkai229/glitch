@@ -128,7 +128,7 @@ func (c *AuthzClient) CheckBatch(ctx context.Context, userID uuid.UUID, channelI
 	now := time.Now()
 	c.mu.Lock()
 	for _, id := range channelIDs {
-		if e, ok := c.cache[userID.String()+"|"+id.String()+"|"+needKey]; ok && now.Before(e.ExpiresAt) {
+		if e, ok := c.cache[batchKey(userID, id, needKey)]; ok && now.Before(e.ExpiresAt) {
 			out[id] = e.Result.Allowed
 		} else {
 			misses = append(misses, id)
@@ -161,7 +161,7 @@ func (c *AuthzClient) CheckBatch(ctx context.Context, userID uuid.UUID, channelI
 				if err != nil {
 					continue
 				}
-				c.cache[userID.String()+"|"+id.String()+"|"+needKey] = cacheEntry{
+				c.cache[batchKey(userID, id, needKey)] = cacheEntry{
 					Result: ports.AuthzResult{Allowed: it.Allowed, TTL: ttl}, ExpiresAt: exp,
 				}
 				out[id] = it.Allowed // guarded by c.mu
@@ -221,6 +221,15 @@ func (c *AuthzClient) InvalidateChannel(channelID uuid.UUID) {
 			delete(c.cache, k)
 		}
 	}
+}
+
+// batchKey keys batch decisions apart from Check's: a batch item carries only
+// allowed, while a Check result also carries the community, the channel state,
+// slow mode and the caller's mute. Sharing one key let a Check after a batch
+// return a result without them (no community: a 404 for a channel the caller
+// moderates; no mute: a muted member could post).
+func batchKey(userID, channelID uuid.UUID, needKey string) string {
+	return "b|" + userID.String() + "|" + channelID.String() + "|" + needKey
 }
 
 func normalizeNeed(need []string) string {
