@@ -424,6 +424,10 @@ services:
     restart: unless-stopped
     command: ["--config=/etc/otelcol/config.yaml"]
     user: "0:0"
+    environment:
+      # Tail sampling (GL-ADR-061): share of ordinary traces kept; errors, slow
+      # and money traces are always kept. 100 locally, e.g. 10 in production.
+      TRACE_SAMPLE_PERCENT: ${TRACE_SAMPLE_PERCENT:-100}
     volumes:
       - ./observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro
       - ../../tools/run-logs:/logs:ro

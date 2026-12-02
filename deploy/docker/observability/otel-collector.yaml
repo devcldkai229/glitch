@@ -4,7 +4,7 @@
 # never back-pressures a service (the SDK's batch queue drops when full, so a
 # Collector outage cannot slow a business request).
 #
-#   traces: OTLP  → memory_limiter → batch → Jaeger (OTLP gRPC), persistent queue
+#   traces: OTLP  → memory_limiter → tail_sampling → batch → Jaeger (OTLP gRPC), persistent queue
 #   logs:   files → JSON parse → trace/span ids → memory_limiter → batch → Loki (OTLP), persistent queue
 #
 # Logs are the services' stderr JSON (tools/run-logs/*.err.log, written by
@@ -80,6 +80,32 @@ processors:
         - IsMatch(body, "eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}")
         - IsMatch(body, "hooks\\.slack\\.com/services/")
         - IsMatch(body, "(?i)bearer\\s+[A-Za-z0-9._~+/=-]{16,}")
+  # Tail sampling: the decision is taken once the whole trace is seen (10 s
+  # after its first span), so a trace with an error anywhere, a slow trace,
+  # or one touching money is always kept, whatever the head sampler chose
+  # for ordinary traffic. Ordinary traces are kept at TRACE_SAMPLE_PERCENT
+  # (compose env, 100 locally). num_traces bounds memory under the limiter.
+  tail_sampling:
+    decision_wait: 10s
+    num_traces: 5000
+    expected_new_traces_per_sec: 50
+    policies:
+      - name: errors
+        type: status_code
+        status_code: { status_codes: [ERROR] }
+      - name: slow
+        type: latency
+        latency: { threshold_ms: 500 }
+      - name: money
+        type: string_attribute
+        string_attribute:
+          key: http.route
+          values: ['.*/(topups|top-ups|gifts|webhooks|checkout|refunds|intents|invoices|pack-orders|payment-methods).*']
+          enabled_regex_matching: true
+      - name: ordinary
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: ${env:TRACE_SAMPLE_PERCENT}
   resource:
     attributes:
       - key: deployment.environment
@@ -122,7 +148,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, resource, batch]
+      processors: [memory_limiter, tail_sampling, resource, batch]
       exporters: [otlp/jaeger]
     logs:
       receivers: [filelog/services, otlp]
