@@ -45,7 +45,7 @@ CREATE TABLE %[1]s.saga_steps (
     error      text,
     created_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT chk_saga_steps_phase CHECK (phase IN ('DO', 'COMPENSATE')),
-    CONSTRAINT chk_saga_steps_outcome CHECK (outcome IN ('OK', 'WAIT', 'RETRY', 'FAILED'))
+    CONSTRAINT chk_saga_steps_outcome CHECK (outcome IN ('OK', 'WAIT', 'RETRY', 'STUCK', 'FAILED'))
 );
 -- Query: an instance's history (WHERE saga_id = $1 ORDER BY id).
 CREATE INDEX idx_saga_steps_saga ON %[1]s.saga_steps (saga_id, id);
