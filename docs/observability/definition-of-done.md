@@ -52,4 +52,7 @@
 | Jaeger tắt | Queue bền vững giữ dữ liệu rồi xả khi Jaeger bật lại |
 | Alertmanager tắt | Watchdog ngoài post P0 lên Slack, rồi RESOLVED |
 | Overhead | p50 +6 µs, p95 +14 µs, p99 +98 µs mỗi request ([pipeline.md](pipeline.md) §5) |
-| **Chưa kiểm** | Nhận tin Slack ở từng kênh riêng (cả 6 file đang dùng cùng một webhook); Tempo/Elastic (không dùng); production sampling (PLANNED) |
+| Tail sampling | Với 0 %: trace lỗi và `POST /v1/topups` được giữ, trace thường bị bỏ |
+| Log BFF qua OTLP | Bản ghi do `otlpBody` tạo vào Loki với `service_name=web-bff` và `trace_id` |
+| Outbox trace (R-12) | Integration test Community và Messaging: traceparent được ghi trong request có span, NULL khi không có |
+| **Chưa kiểm** | Nhận tin Slack ở từng kênh riêng (cả 6 file đang dùng cùng một webhook); `POST /v1/voice/quality` từ trình duyệt thật với phiên đăng nhập (unit test và typecheck có, E2E cần `WS_PASSWORD`); Tempo/Elastic (không dùng) |

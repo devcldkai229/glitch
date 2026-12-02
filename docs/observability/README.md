@@ -51,12 +51,12 @@ Tài liệu này là điểm vào. Các tài liệu chi tiết:
 | Log JSON có cấu trúc (Go) | **IMPLEMENTED** | `libs/go/platform/obs/obs.go`: slog JSON, `service`, `unit`, `trace_id`, `span_id`, `request_id`, `correlation_id`, `causation_id` |
 | Redaction log (Go) | **IMPLEMENTED** | `obs/redact.go` lọc theo tên key và theo giá trị (JWT, bearer, Slack hook, AWS key, số thẻ hợp lệ Luhn). Test: `obs/telemetry_test.go` |
 | Lưới redaction thứ hai | **IMPLEMENTED** | Collector `filter/secrets` bỏ cả bản ghi nếu vẫn khớp mẫu secret |
-| Log `log.Printf` cũ mang trace_id | **PARTIAL** | Vẫn đi qua handler JSON nhưng không có context nên không có `trace_id`. Còn khoảng 36 lời gọi ở inbound adapter (realtime 14) |
-| Log Next.js BFF | **PARTIAL** | Có trace (`instrumentation.ts`). Log vẫn là `console.*`, chưa theo contract |
-| Log Python (search) | **PARTIAL** | `glitch_ai.telemetry.JsonFormatter`: JSON, không có body và prompt. Khác contract: key `ts` thay cho `time`, level viết thường, chưa có `trace_id` |
+| Log `log.Printf` cũ mang trace_id | **IMPLEMENTED** (nơi có ctx) | 161 lời gọi trong hàm có `ctx` đã chuyển sang `obs.Logf(ctx, …)`: có trace_id, request_id, `log_template`. 175 lời gọi không có ctx (chủ yếu lúc khởi động trong `cmd/*`) vẫn ra JSON nhưng không có trace_id |
+| Log Next.js BFF | **IMPLEMENTED** | `apps/web/src/lib/log.ts`: JSON theo contract, có trace_id của span đang chạy, redaction; gửi OTLP tới Collector bằng hàng đợi giới hạn (không chặn request). Upstream timeout, unreachable và 5xx đều được log |
+| Log Python (search) | **IMPLEMENTED** | `glitch_ai.telemetry`: contract đầy đủ trên stderr, `trace_id`/`request_id` lấy từ `traceparent`/`X-Request-Id` (middleware), redaction. Span Python: PLANNED (chưa có OTel SDK) |
 | Trace HTTP (Go) | **IMPLEMENTED** | `obs.HTTP`: span tên theo route pattern; `obs.Client` truyền `traceparent` |
 | Trace gRPC | **IMPLEMENTED** | `obs/obsgrpc`: interceptor client và server, propagation qua metadata (traceparent cùng baggage). Test bufconn |
-| Trace qua outbox, SNS/SQS | **PARTIAL** | Cột outbox `trace_parent` có ở Broadcast, Commerce, Payment và Publishing. Identity, Notification và Subscription gọi `events.TraceParent(ctx)` khi publish. Community và Messaging chưa có (R-12) |
+| Trace qua outbox, SNS/SQS | **IMPLEMENTED** | Mọi service ghi traceparent khi tạo event trên đường request; relay mở span producer từ đó. Community (21 câu) và Messaging (13 câu) xong ngày 2026-12-02 (R-12). Job nền giữ NULL |
 | Trace BFF → service | **IMPLEMENTED** | `@vercel/otel` với `propagateContextUrls` chỉ cho host nội bộ |
 | Trace realtime (WebSocket) | **PARTIAL** | Có span cho handshake HTTP. Từng frame thì không có span (chủ ý, vì cardinality và chi phí) |
 | Request ID và Correlation ID | **IMPLEMENTED** | `obs/correlation.go`: header `X-Request-Id` (hoặc tự sinh UUIDv7), mang qua baggage tới mọi hop |
@@ -71,8 +71,8 @@ Tài liệu này là điểm vào. Các tài liệu chi tiết:
 | Self-monitoring | **IMPLEMENTED** | Scrape Prometheus, Alertmanager, Collector, Loki, Jaeger, Grafana; alert trong `observability.yml` |
 | External watchdog | **IMPLEMENTED** | `tools/obs-watchdog.py` (dead man's switch). Đã chạy thử với Alertmanager tắt, rồi bật lại |
 | Audit trail bảo mật | **PARTIAL** | Có bảng audit theo domain (`identity.user_sessions_audit`, `community.access_policy_audit`, `cosmetics.audit`, `search.rag_query_audit`, `payment.intent_transitions`). Chưa có kho audit tập trung bất biến ([security-audit.md](security-audit.md)) |
-| Client WebRTC stats | **PLANNED** | Chưa có `getStats` từ trình duyệt; media alert hiện chỉ dựa vào phía SFU |
-| Tail sampling | **PLANNED** | Local lấy mẫu 100 % (head-based `ParentBased(TraceIDRatio)`) |
+| Client WebRTC stats | **IMPLEMENTED** | `apps/web/src/lib/rtc/quality.ts` (getStats 10 s, gửi 30 s) → Media `POST /v1/voice/quality` → `webrtc_client_*` (nhãn context/kind/direction). Alert `ClientPacketLossHigh`, `ClientRTTHigh` |
+| Tail sampling | **IMPLEMENTED** | Collector `tail_sampling`: luôn giữ trace lỗi, chậm > 500 ms, route tiền; trace thường theo `TRACE_SAMPLE_PERCENT` (100 local). Đã kiểm với 0 % |
 | Pager và on-call | **PLANNED** | Chỉ có Slack; P0 lặp lại mỗi 15 phút thay cho escalation sang pager |
 
 ## 3. Nguyên tắc bất biến

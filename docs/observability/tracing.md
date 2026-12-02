@@ -21,11 +21,11 @@
 | BFF → Go service (HTTP) | `fetch` instrumentation gắn `traceparent` chỉ cho host nội bộ (`propagateContextUrls`); không gửi sang Cognito hay Google | **IMPLEMENTED** |
 | Go → Go (HTTP) | `obs.Client(timeout)` = `otelhttp.NewTransport`, gắn traceparent và baggage | **IMPLEMENTED** |
 | Go → Go (gRPC) | `obsgrpc.UnaryClient` / `UnaryServer`: inject và extract qua metadata (TraceContext + Baggage); span client và server; metric `grpc_*` | **IMPLEMENTED** (Community, Identity server; 5 client) |
-| Outbox → relay → SNS/SQS hoặc Redis | `events.TraceParent(ctx)` ghi vào cột `trace_parent`; relay publish thuộc tính `traceparent` (CloudEvents binary); consumer gọi `events.Extract` | **PARTIAL**: thiếu ở Community và Messaging (R-12) |
+| Outbox → relay → SNS/SQS hoặc Redis | `events.TraceParent(ctx)` / `traceOf(ctx)` ghi vào cột traceparent cùng transaction; relay mở span producer từ đó và mang traceparent (thuộc tính CloudEvents hoặc trường envelope); consumer gọi `events.Extract` | **IMPLEMENTED** (Community, Messaging từ 2026-12-02, R-12) |
 | Saga (nhiều bước, nhiều lần tick) | Mỗi bước là một span con của tick worker. Correlation giữ bằng `saga_instances.id` trong log và thuộc tính span | **PARTIAL**: chưa nối trace của request khởi tạo với các tick sau (span link: PLANNED) |
 | Webhook PSP → Payment | Span mới (PSP không gửi traceparent). Request id tự sinh; `intent_id` có trong log | **IMPLEMENTED** |
 | Realtime WebSocket | Span cho handshake. Frame không có span; sự kiện fan-out mang `ce_id` | **PARTIAL** (chủ ý) |
-| Python (search) | Consumer SQS đọc thuộc tính; chưa có OTel SDK | **PLANNED** |
+| Python (search) | HTTP: log mang trace_id/request_id của caller (middleware). Chưa có span riêng (chưa có OTel SDK); consumer SQS chưa gắn trace từng message | **PARTIAL** |
 
 ## 3. Span: tên và thuộc tính
 
@@ -39,7 +39,7 @@
 | Môi trường | Chiến lược | Ghi chú |
 |---|---|---|
 | local | `ParentBased(TraceIDRatioBased(1.0))` (`OTEL_TRACES_SAMPLER_ARG`, mặc định 1) | Mọi trace |
-| production (PLANNED) | Head 10 % ở biên; **tail sampling** ở Collector giữ 100 % trace có lỗi, có latency > p99, hoặc chạm route tiền | Cần một tầng Collector có `tailsamplingprocessor` (loadbalancing theo trace id) |
+| Collector (IMPLEMENTED) | **Tail sampling**: luôn giữ trace có lỗi, trace > 500 ms, trace chạm route tiền; trace thường giữ `TRACE_SAMPLE_PERCENT` % | Một Collector nên chưa cần loadbalancing theo trace id; khi chạy nhiều Collector phải thêm tầng `loadbalancingexporter` |
 
 `ParentBased` bảo đảm cả chuỗi hop cùng quyết định: nếu hop đầu không lấy mẫu thì không hop nào lấy mẫu, nên không có trace bị cụt giữa đường.
 

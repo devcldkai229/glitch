@@ -24,7 +24,7 @@ Cấu hình: `deploy/docker/observability/{otel-collector.yaml, loki.yaml, prome
 
 | | local | production (PLANNED) |
 |---|---|---|
-| Trace sampling | 100 % head (`ParentBased(TraceIDRatio(1))`) | 10 % head + tail sampling giữ mọi lỗi, mọi request chậm, mọi route tiền |
+| Trace sampling | Head 100 %; tail sampling ở Collector với `TRACE_SAMPLE_PERCENT=100` (lỗi, > 500 ms, route tiền luôn giữ) | `TRACE_SAMPLE_PERCENT=10`; nhiều Collector thì thêm loadbalancing theo trace id |
 | Log | INFO trở lên; request thành công ở DEBUG (tắt) | Như local; DEBUG bật theo service khi điều tra |
 | Retention log | 48 h (Loki compactor) | 14 ngày nóng, 90 ngày lạnh (S3) |
 | Retention trace | Jaeger in-memory (mất khi restart) | 7 ngày |

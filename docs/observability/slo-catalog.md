@@ -29,7 +29,7 @@ Tỉ lệ lỗi được ghi là 0, không phải rỗng, khi có traffic mà kh
 | Overlay quà và bảng xếp hạng | outbox chờ lâu nhất | < 5 s | `OutboxLagging`, `OutboxStalled` | **IMPLEMENTED** |
 | **Vào xem live** | `ticket` / `playback` không 5xx | 99,5 % | `BroadcastJoinFailing` (ngưỡng 5 %) | **PARTIAL**: ngưỡng tĩnh, chưa có burn-rate |
 | Vào xem live: latency | p95 `ticket` / `playback` | < 250 ms | `KeyRouteSlow` | **IMPLEMENTED** |
-| **Chất lượng voice/video** | rating không "poor" (SFU) | 95 % | `MediaQualityPoor` | **PARTIAL**: phía viewer (getStats) là PLANNED |
+| **Chất lượng voice/video** | báo cáo client có loss ≤ 5 % (getStats); rating SFU không "poor" | 95 % | `ClientPacketLossHigh`, `ClientRTTHigh`, `MediaQualityPoor` | **PARTIAL**: ngưỡng tĩnh, chưa có burn-rate |
 | **Nạp Coin** | top-up đã trả được cộng Coin trong 2 phút | 99,9 % | `TopupPaidNotCredited` | **PARTIAL**: alert theo tuổi đơn chờ; SLI tỉ lệ cần `saga_transitions_total` theo `topup.v1` |
 | **Thanh toán invoice** | invoice đã trả được áp trong 5 phút | 99,9 % | `InvoicePaidNotActivated` | **PARTIAL** (như trên) |
 | **Hoàn tiền** | refund đúng hạn, không FAILED | 100 % (không có budget) | `PaymentRefundFailed`, `PaymentLateSuccessUnrefunded`, `RefundInFlightTooLong` | **IMPLEMENTED** |

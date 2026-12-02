@@ -21,7 +21,7 @@ Mọi process của GLITCH ghi log một dòng JSON cho mỗi sự kiện, ra st
 | `correlation_id` | Như trên; mặc định bằng request_id | Baggage `glitch.correlation_id`. Một luồng nghiệp vụ dài (saga) có thể giữ cùng một correlation id qua nhiều request |
 | `causation_id` | Consumer của event | `ce_id` của CloudEvent đã gây ra việc này (`events.Extract`) |
 
-**Quy tắc:** muốn có các trường này thì gọi `slog.InfoContext(ctx, …)`, `WarnContext` hoặc `ErrorContext`. `slog.Info` không có ctx và `log.Printf` vẫn ra JSON, nhưng **không** có trace_id. Code mới phải dùng biến thể `Context`.
+**Quy tắc:** muốn có các trường này thì gọi `slog.InfoContext(ctx, …)`, `WarnContext` hoặc `ErrorContext`. Code cũ dạng printf dùng `obs.Logf(ctx, format, args…)`: msg giữ chuỗi đã format, trường `log_template` giữ format để gom nhóm, level WARN nếu format nói về lỗi. `slog.Info` không có ctx và `log.Printf` vẫn ra JSON, nhưng **không** có trace_id. Code mới phải dùng biến thể `Context`.
 
 ## 3. Trường theo ngữ cảnh
 
@@ -52,10 +52,10 @@ Test: `TestLogRedaction` (`libs/go/platform/obs/telemetry_test.go`). Bản live:
 
 | Runtime | Trạng thái | Việc còn lại |
 |---|---|---|
-| Go (13 deployable) | **IMPLEMENTED** | Chuyển dần `log.Printf` (khoảng 36 lời gọi ở inbound adapter) sang `slog.*Context` |
+| Go (13 deployable) | **IMPLEMENTED** | 161 `log.Printf` có ctx đã thành `obs.Logf`; 175 lời gọi lúc khởi động (không có ctx) giữ nguyên |
 | Worker Go (relay, worker, scanner) | **IMPLEMENTED** | Cùng handler; consumer có `causation_id` |
-| Python `services/search` (`glitch_ai.telemetry`) | **PARTIAL** | Key `ts` → `time`, level viết hoa, thêm `service`/`unit`; thêm `trace_id` khi có OTel. Đã không log prompt/answer (chỉ `fingerprint`) |
-| Next.js BFF | **PARTIAL** | Có trace qua `@vercel/otel`, nhưng log còn là `console.*`. Cần một logger JSON server-side theo cùng schema, và không log cookie hay session |
+| Python `services/search` (`glitch_ai.telemetry`) | **IMPLEMENTED** | Contract trên stderr; `bind_context` từ `traceparent`/`X-Request-Id` (middleware HTTP), unit `api`/`indexer`/`chunker`; redaction key và giá trị; không log prompt/answer. Consumer SQS chưa gắn trace từng message (PLANNED) |
+| Next.js BFF | **IMPLEMENTED** | `src/lib/log.ts` (`service=web-bff`, `unit=bff`): stderr + OTLP/HTTP tới Collector (hàng đợi 1000, 2 s, drop khi đầy); redaction cookie/session/email/token |
 
 ## 7. Truy vấn mẫu (Loki)
 

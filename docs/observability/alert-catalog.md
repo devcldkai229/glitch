@@ -138,15 +138,17 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P3 | `OutboxPublishFailing` | team-platform | `label_replace(sum by (job) (increase(outbox_publish_failures_total[10m])), "service", "$1", "job", "(.*)") …` | — | None yet, because deliveries retry. Lag or dead letters follow if this continues. | [#outbox](runbooks.md#outbox) |
 | P3 | `ServiceLatencyHigh` | registry (`glitch:service_owner`) | `(service:http_latency:p99_5m > 2 and service:http_requests:rate5m > 0.2) * on (service) group_left (owner) …` | 10m | … features feel slow. | [#latency](runbooks.md#latency) |
 
-### #alert-media (5)
+### #alert-media (7)
 
 | Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
 |---|---|---|---|---|---|---|
 | P1 | `BroadcastJoinFailing` | team-live | `sum(rate(http_server_requests_total{service="broadcast", route=~"POST /v1/broadcasts/\\{id\\}/(ticket\|playb…` | 5m | Viewers cannot join live broadcasts. | [#broadcast-join](runbooks.md#broadcast-join) |
 | P1 | `LiveKitDown` | team-media | `up{job="livekit"} == 0` | 2m | Voice channels and live broadcasts cannot be joined; rooms in progress drop. | [#livekit-down](runbooks.md#livekit-down) |
+| P2 | `ClientPacketLossHigh` | team-media | `( 1 - sum by (context) (rate(webrtc_client_packet_loss_ratio_bucket{direction="inbound", le="0.05"}[10m])) …` | 10m | Listeners and viewers hear gaps and see frozen or blurry video, even if the SFU itself is healthy. | [#media-client-quality](runbooks.md#media-client-quality) |
 | P2 | `MediaPacketsDropped` | team-media | `sum(rate(livekit_node_dropped_packets[5m])) > 10` | 5m | The SFU itself is overloaded (CPU or memory limit); every room on it degrades. | [#media-quality](runbooks.md#media-quality) |
 | P2 | `MediaQualityPoor` | team-media | `sum(rate(livekit_quality_rating_bucket{le="1"}[10m])) / clamp_min(sum(rate(livekit_quality_rating_count[10m…` | 10m | Many participants hear and see degraded media. | [#media-quality](runbooks.md#media-quality) |
 | P2 | `MediaRetransmitRatioHigh` | team-media | `sum(rate(livekit_packet_total{transmission="retransmit"}[5m])) / clamp_min(sum(rate(livekit_packet_total{tr…` | 5m | Choppy audio and frozen video for participants. | [#media-quality](runbooks.md#media-quality) |
+| P3 | `ClientRTTHigh` | team-media | `histogram_quantile(0.9, sum by (context, le) (rate(webrtc_client_rtt_seconds_bucket[10m]))) > 0.4 and sum b…` | 15m | Conversations lag (people talk over each other); interactive live features feel slow. | [#media-client-quality](runbooks.md#media-client-quality) |
 
 ### (null receiver: Watchdog) (1)
 
@@ -154,17 +156,16 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 |---|---|---|---|---|---|---|
 | P3 | `Watchdog` | team-platform | `vector(1)` | — | None. Its absence is the alert (tools/obs-watchdog.py). | [#watchdog](runbooks.md#watchdog) |
 
-
 ## 5. PLANNED: alert chưa có vì thiếu metric
 
 Không có metric giả. Những alert dưới đây chỉ làm được khi nguồn tín hiệu tồn tại.
 
 | Kênh | Alert | Cần metric hoặc nguồn |
 |---|---|---|
-| media | Viewer bị giật hoặc mất gói (phía client) | Client WebRTC `getStats` → BFF → metric (`webrtc_client_jitter_seconds`, `…_packet_loss_ratio`) |
+| media | Log/trace phía client cho phiên voice/live (ai bị ảnh hưởng) | Chưa có; metric client cố ý không mang id |
+| services | Outbox Messaging/Community trễ | Relay của hai service này phơi `outbox_oldest_pending_seconds` (trace qua outbox đã có từ R-12) |
 | media | TURN/egress lỗi | Metric của LiveKit egress, `mediamtx` |
 | services | Tin realtime tới chậm | `realtime_delivery_lag_seconds` |
-| services | Outbox Messaging/Community trễ | Relay của hai service này phơi `outbox_oldest_pending_seconds` (R-12) |
 | services | Search/Ask lỗi hoặc chậm | Rule trên `ai_requests_total`, `ai_latency_seconds` (đã có metric, chưa có rule) |
 | services | Notification không tạo thông báo cho `payment.*` | `notification_created_total{type}` |
 | infrastructure | LocalStack SNS/SQS backlog, S3 mất dữ liệu | Exporter LocalStack hoặc `aws_sqs_approximate_number_of_messages` |

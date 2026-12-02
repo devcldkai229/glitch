@@ -163,6 +163,16 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 - Drop ở node nghĩa là SFU quá tải (CPU hoặc `mem_limit`): giảm số phòng hoặc tăng tài nguyên.
 - Retransmit cao mà không drop thì vấn đề nằm ở mạng của người dùng; theo dõi tiếp, vì phía viewer (getStats) là PLANNED.
 
+### <a id="media-client-quality"></a>Người nghe/xem nhận media kém (`ClientPacketLossHigh`, `ClientRTTHigh`)
+- Số liệu này đến từ trình duyệt (getStats, mỗi 10 s, gửi 30 s một lần về Media). Đây là thứ người dùng thật sự nhận được.
+- **Kiểm:** panel *Client packet loss p90* theo `context` (voice hoặc live) và `kind`.
+  - Nếu cùng lúc có `MediaRetransmitRatioHigh` hoặc `MediaPacketsDropped`: SFU là nguyên nhân. Xem [#media-quality](#media-quality).
+  - Nếu SFU khoẻ mà client vẫn mất gói hoặc RTT cao: mạng của người dùng, hoặc đường tới SFU (TURN, NAT, Wi-Fi).
+- **Xử lý:**
+  - Local: kiểm `livekit.yaml` (`rtc.use_external_ip`, dải UDP), và xem có service nào đang chiếm băng thông không.
+  - Thật: bật hoặc kiểm TURN/TLS 443, và simulcast/dynacast để giảm bitrate cho người mạng yếu.
+- Nhãn không chứa người dùng hay phòng: muốn biết ai bị ảnh hưởng thì xem log phía client (PLANNED), không tìm trong metric.
+
 ### <a id="broadcast-join"></a>Không vào xem được live (`BroadcastJoinFailing`)
 - Trace của `POST /v1/broadcasts/{id}/ticket|playback`; thường do Broadcast → LiveKit (token) hoặc Redis live.
 

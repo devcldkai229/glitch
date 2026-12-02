@@ -24,7 +24,7 @@ Telemetry không bao giờ là nguồn sự thật tài chính. Gauge nghiệp v
 |---|---|---|
 | Gửi tin có thành công không? | SLO trên `POST /v1/channels/{cid}/messages` | — |
 | Tin có tới người nhận đang online không? | — | `messaging_fanout_delivered_total` / `realtime_frames_sent_total`, độ trễ gửi tới lúc nhận (`realtime_delivery_lag_seconds`) |
-| Outbox của Messaging có trễ không? | — | `outbox_oldest_pending_seconds{service="messaging"}`. Cần relay của Messaging phơi gauge này (R-12) |
+| Outbox của Messaging có trễ không? | Trace xuyên outbox (R-12, IMPLEMENTED) | `outbox_oldest_pending_seconds{service="messaging"}`: relay của Messaging cần phơi gauge này |
 
 ## 3. Community (PLANNED)
 
@@ -39,7 +39,7 @@ Telemetry không bao giờ là nguồn sự thật tài chính. Gauge nghiệp v
 
 - Viewer có vào xem được không: alert `BroadcastJoinFailing` (ticket/playback 5xx). IMPLEMENTED.
 - Chất lượng media phía SFU: retransmit, drop, quality rating. IMPLEMENTED.
-- Chất lượng phía viewer (getStats: jitter, RTT, packet loss, freeze): PLANNED. Đây là tín hiệu nghiệp vụ thật, vì SFU khoẻ vẫn có thể đi cùng viewer bị giật.
+- Chất lượng phía người nghe/xem (getStats: loss, jitter, RTT, freeze): IMPLEMENTED (`webrtc_client_*`, `ClientPacketLossHigh`, `ClientRTTHigh`). Đây là tín hiệu nghiệp vụ thật, vì SFU khoẻ vẫn có thể đi cùng viewer bị giật.
 
 ## 6. Quy tắc
 
