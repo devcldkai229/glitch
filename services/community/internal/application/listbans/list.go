@@ -26,6 +26,8 @@ type Input struct {
 
 // Item is one active ban.
 type Item struct {
+	ID          uuid.UUID
+	Status      string
 	UserID      uuid.UUID
 	ActorUserID uuid.UUID
 	Reason      *string
@@ -91,7 +93,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	items := make([]Item, 0, len(rows))
 	for _, r := range rows {
 		items = append(items, Item{
-			UserID: r.UserID, ActorUserID: r.ActorUserID, Reason: r.Reason,
+			ID: r.ID, Status: r.Status, UserID: r.UserID, ActorUserID: r.ActorUserID, Reason: r.Reason,
 			StartsAt: r.StartsAt, EndsAt: r.EndsAt, Version: r.Version,
 		})
 	}
