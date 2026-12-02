@@ -11,6 +11,7 @@ package events
 
 import (
 	"context"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -76,9 +77,12 @@ func FromTraceParent(ctx context.Context, tp string) context.Context {
 	return propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier{"traceparent": tp})
 }
 
-// Extract returns ctx carrying the trace context of received attributes.
+// Extract returns ctx carrying the trace context of received attributes,
+// with the event id as causation_id (GL-ADR-061): every log line and call
+// made while handling the event names the event that caused it.
 func Extract(ctx context.Context, attrs map[string]string) context.Context {
-	return propagator().Extract(ctx, propagation.MapCarrier(attrs))
+	ctx = propagator().Extract(ctx, propagation.MapCarrier(attrs))
+	return obs.WithCorrelation(ctx, "", "", attrs["ce_id"])
 }
 
 // Start opens a producer (publishing) or consumer (handling) span named

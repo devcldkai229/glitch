@@ -7,6 +7,7 @@ package grpcx
 import (
 	"context"
 	"errors"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/obsgrpc"
 	"time"
 
 	"google.golang.org/grpc"
@@ -40,6 +41,8 @@ func Dial(addr, internalKey string) (*grpc.ClientConn, error) {
 	}
 	return grpc.NewClient(addr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		// Trace context, baggage and RED metrics on every call (GL-ADR-061).
+		grpc.WithChainUnaryInterceptor(obsgrpc.UnaryClient("messaging", addr)),
 		grpc.WithPerRPCCredentials(keyCreds{key: internalKey}),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 30 * time.Second, Timeout: 10 * time.Second, PermitWithoutStream: true}),
 	)

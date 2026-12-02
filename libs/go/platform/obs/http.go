@@ -36,6 +36,23 @@ func init() {
 	Registry.MustRegister(httpRequests, httpDuration, breakerState, outboundCalls)
 }
 
+// observe records v and, when the request's span is sampled, attaches its
+// trace_id as an exemplar: a latency spike on a Grafana panel links to one
+// real trace of that spike (GL-ADR-061, metrics §6). Exemplars carry the
+// trace id only, never a user or request id.
+func observe(o prometheus.Observer, ctx context.Context, v float64) {
+	if sc := trace.SpanContextFromContext(ctx); sc.IsSampled() {
+		if eo, ok := o.(prometheus.ExemplarObserver); ok {
+			eo.ObserveWithExemplar(v, prometheus.Labels{"trace_id": sc.TraceID().String()})
+			return
+		}
+	}
+	o.Observe(v)
+}
+
+// Observe is observe for other packages' histograms (obsgrpc, workers).
+func Observe(o prometheus.Observer, ctx context.Context, v float64) { observe(o, ctx, v) }
+
 type recorder struct {
 	http.ResponseWriter
 	code int
@@ -78,6 +95,7 @@ func HTTP(service string, mux http.Handler) http.Handler {
 func serve(service string, mux http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		r = correlate(w, r)
 		rec := &recorder{ResponseWriter: w, code: http.StatusOK}
 		mux.ServeHTTP(rec, r)
 		route := r.Pattern // set by ServeMux on this request
@@ -86,7 +104,7 @@ func serve(service string, mux http.Handler) http.Handler {
 		}
 		elapsed := time.Since(start)
 		httpRequests.WithLabelValues(service, route, r.Method, strconv.Itoa(rec.code)).Inc()
-		httpDuration.WithLabelValues(service, route, r.Method).Observe(elapsed.Seconds())
+		observe(httpDuration.WithLabelValues(service, route, r.Method), r.Context(), elapsed.Seconds())
 		span := trace.SpanFromContext(r.Context())
 		span.SetName(route)
 		span.SetAttributes(attribute.String("http.route", route))
@@ -94,8 +112,9 @@ func serve(service string, mux http.Handler) http.Handler {
 		if rec.code >= 500 {
 			lvl = slog.LevelWarn
 		}
+		span.SetAttributes(attribute.String("glitch.request_id", RequestID(r.Context())))
 		slog.Log(r.Context(), lvl, "http", "route", route, "method", r.Method, "status", rec.code,
-			"duration_ms", elapsed.Milliseconds(), "request_id", r.Header.Get("X-Request-Id"))
+			"duration_ms", elapsed.Milliseconds())
 	})
 }
 

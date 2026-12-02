@@ -64,7 +64,8 @@ func Setup(ctx context.Context, service, unit string) func(context.Context) erro
 		h = slog.NewTextHandler(os.Stderr, opts)
 	}
 	// SetDefault also routes the stdlib log.Printf calls through this handler.
-	slog.SetDefault(slog.New(traceHandler{h}).With("service", service, "unit", unit))
+	// Redaction under everything: no secret reaches stderr (logging contract §5).
+	slog.SetDefault(slog.New(traceHandler{redactHandler{h}}).With("service", service, "unit", unit))
 
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
 	endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
@@ -105,6 +106,13 @@ func (t traceHandler) Handle(ctx context.Context, r slog.Record) error {
 	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
 		r.AddAttrs(slog.String("trace_id", sc.TraceID().String()), slog.String("span_id", sc.SpanID().String()))
 	}
+	if ctx != nil {
+		for k, v := range map[string]string{"request_id": RequestID(ctx), "correlation_id": CorrelationID(ctx), "causation_id": CausationID(ctx)} {
+			if v != "" {
+				r.AddAttrs(slog.String(k, v))
+			}
+		}
+	}
 	return t.Handler.Handle(ctx, r)
 }
 
@@ -124,7 +132,8 @@ func ServeMetrics(ctx context.Context, fallback string) {
 		return
 	}
 	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", promhttp.HandlerFor(Registry, promhttp.HandlerOpts{Registry: Registry}))
+	// OpenMetrics so exemplars (trace ids on histogram buckets) are exposed.
+	mux.Handle("GET /metrics", promhttp.HandlerFor(Registry, promhttp.HandlerOpts{Registry: Registry, EnableOpenMetrics: true}))
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
