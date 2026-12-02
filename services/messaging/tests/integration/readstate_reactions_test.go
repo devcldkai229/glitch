@@ -261,11 +261,11 @@ func TestExplainReadStateAndReactions(t *testing.T) {
 		sql  string
 		args []any
 	}{
-		{"advance_read_cursor", postgres.AdvanceReadCursorSQL, []any{uuid.Must(uuid.NewV7()), user, channel, int64(2), uuid.Must(uuid.NewV7()), now}},
+		{"advance_read_cursor", postgres.AdvanceReadCursorSQL, []any{uuid.Must(uuid.NewV7()), user, channel, int64(2), uuid.Must(uuid.NewV7()), now, nil}},
 		{"read_states_sequences", postgres.ReadStatesSequencesSQL, []any{ids}},
 		{"read_states_cursors", postgres.ReadStatesCursorsSQL, []any{ids, user}},
-		{"add_reaction", postgres.AddReactionSQL, []any{msg.ID, channel, user, "u:👍", uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), now, 20, uuid.Must(uuid.NewV7())}},
-		{"remove_reaction", postgres.RemoveReactionSQL, []any{msg.ID, channel, user, "u:👍", now, uuid.Must(uuid.NewV7())}},
+		{"add_reaction", postgres.AddReactionSQL, []any{msg.ID, channel, user, "u:👍", uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), now, 20, uuid.Must(uuid.NewV7()), nil}},
+		{"remove_reaction", postgres.RemoveReactionSQL, []any{msg.ID, channel, user, "u:👍", now, uuid.Must(uuid.NewV7()), nil}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

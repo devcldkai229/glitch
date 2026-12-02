@@ -155,9 +155,9 @@ func (r *CommunityRepo) CreateRole(ctx context.Context, in ports.CreateRoleInput
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1, 'role', $2, 1, 'role.created', 1, $3, $3, $4::jsonb, $3)`,
-		in.OutboxID, roleID, now, string(payload),
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+		) VALUES ($1, 'role', $2, 1, 'role.created', 1, $3, $3, $4::jsonb, $3, $5)`,
+		in.OutboxID, roleID, now, string(payload), traceOf(ctx),
 	)
 	if err != nil {
 		return ports.RoleRow{}, fmt.Errorf("postgres: create role outbox: %w", err)
@@ -278,9 +278,9 @@ func (r *CommunityRepo) PatchRole(ctx context.Context, in ports.PatchRoleInput) 
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1, 'role', $2, 1, 'role.updated', 1, $3, $3, $4::jsonb, $3)`,
-		in.OutboxID, in.RoleID, now, string(payload),
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+		) VALUES ($1, 'role', $2, 1, 'role.updated', 1, $3, $3, $4::jsonb, $3, $5)`,
+		in.OutboxID, in.RoleID, now, string(payload), traceOf(ctx),
 	)
 	if err != nil {
 		return ports.RoleRow{}, fmt.Errorf("postgres: patch role outbox: %w", err)
@@ -375,9 +375,9 @@ func (r *CommunityRepo) DeleteRole(ctx context.Context, in ports.DeleteRoleInput
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1, 'role', $2, 1, 'role.deleted', 1, $3, $3, $4::jsonb, $3)`,
-		in.OutboxID, in.RoleID, now, string(payload),
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+		) VALUES ($1, 'role', $2, 1, 'role.deleted', 1, $3, $3, $4::jsonb, $3, $5)`,
+		in.OutboxID, in.RoleID, now, string(payload), traceOf(ctx),
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: delete role outbox: %w", err)
@@ -455,9 +455,9 @@ func (r *CommunityRepo) ReorderRoles(ctx context.Context, in ports.ReorderRolesI
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1, 'community', $2, 1, 'role.reordered', 1, $3, $3, $4::jsonb, $3)`,
-		in.OutboxID, in.CommunityID, now, string(payload),
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+		) VALUES ($1, 'community', $2, 1, 'role.reordered', 1, $3, $3, $4::jsonb, $3, $5)`,
+		in.OutboxID, in.CommunityID, now, string(payload), traceOf(ctx),
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: reorder outbox: %w", err)
@@ -551,9 +551,9 @@ func (r *CommunityRepo) GrantRole(ctx context.Context, in ports.GrantRoleInput) 
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.outbox_events (
 				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-				schema_version, occurred_at, created_at, payload, next_attempt_at
-			) VALUES ($1, 'membership', $2, 1, 'member.roles_changed', 1, $3, $3, $4::jsonb, $3)`,
-			in.OutboxID, mid, now, string(payload),
+				schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+			) VALUES ($1, 'membership', $2, 1, 'member.roles_changed', 1, $3, $3, $4::jsonb, $3, $5)`,
+			in.OutboxID, mid, now, string(payload), traceOf(ctx),
 		)
 		if err != nil {
 			return false, fmt.Errorf("postgres: grant outbox: %w", err)
@@ -630,9 +630,9 @@ func (r *CommunityRepo) RevokeRole(ctx context.Context, in ports.RevokeRoleInput
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1, 'membership', $2, 1, 'member.roles_changed', 1, $3, $3, $4::jsonb, $3)`,
-		in.OutboxID, mid, now, string(payload),
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+		) VALUES ($1, 'membership', $2, 1, 'member.roles_changed', 1, $3, $3, $4::jsonb, $3, $5)`,
+		in.OutboxID, mid, now, string(payload), traceOf(ctx),
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: revoke outbox: %w", err)

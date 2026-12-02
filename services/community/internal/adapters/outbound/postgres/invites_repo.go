@@ -428,9 +428,9 @@ func (r *CommunityRepo) RedeemInvite(ctx context.Context, in ports.RedeemInviteI
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.outbox_events (
 				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-				schema_version, occurred_at, created_at, payload, next_attempt_at
-			) VALUES ($1, 'membership', $2, 1, 'member.joined', 1, $3, $3, $4::jsonb, $3)`,
-			in.OutboxID, mid, now, string(raw),
+				schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+			) VALUES ($1, 'membership', $2, 1, 'member.joined', 1, $3, $3, $4::jsonb, $3, $5)`,
+			in.OutboxID, mid, now, string(raw), traceOf(ctx),
 		)
 		if err != nil {
 			return ports.RedeemInviteResult{}, fmt.Errorf("postgres: redeem outbox: %w", err)

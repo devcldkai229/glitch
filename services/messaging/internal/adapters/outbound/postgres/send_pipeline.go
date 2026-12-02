@@ -75,13 +75,13 @@ const (
 		    RETURNING id, community_id, channel_id, root_message_id, reply_count, last_reply_seq, state, version
 		), ob AS (
 		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
 		    SELECT $5, 'thread', u.id, u.version, 'thread.updated', 1, $4, $4,
 		           jsonb_build_object('thread_id', u.id, 'channel_id', u.channel_id, 'community_id', u.community_id,
 		               'root_message_id', u.root_message_id, 'reply_count', u.reply_count,
 		               'last_reply_seq', u.last_reply_seq, 'state', u.state, 'version', u.version,
 		               'reopened', COALESCE((SELECT state FROM prev) = 'ARCHIVED', false)),
-		           $4
+		           $4, $6::text
 		    FROM u
 		    RETURNING 1
 		)
@@ -94,13 +94,13 @@ const (
 	SendOutboxSQL = `
 		WITH ob AS (
 		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
 		    SELECT $1, 'message', m.id, 1, 'message.created', 1, $3, $3,
 		           $4::jsonb || jsonb_build_object('seq', m.channel_seq,
 		               'sticker_id', m.sticker_id,
 		               'sticker_name', (SELECT st.name_en FROM messaging.stickers st WHERE st.id = m.sticker_id),
 		               'reply_to_author_id', (SELECT r.author_user_id FROM messaging.messages r WHERE r.id = m.reply_to_message_id),
-		               'thread_root_author_id', (SELECT t.author_user_id FROM messaging.messages t WHERE t.id = m.thread_root_message_id)), $3
+		               'thread_root_author_id', (SELECT t.author_user_id FROM messaging.messages t WHERE t.id = m.thread_root_message_id)), $3, $5::text
 		    FROM messaging.messages m WHERE m.id = $2
 		    RETURNING 1
 		)
@@ -225,12 +225,12 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 		batch.Queue(SendStickerRecentSQL, in.AuthorUserID, *in.StickerID, now)
 	}
 	if in.ThreadID != nil {
-		batch.Queue(SendThreadReplySQL, *in.ThreadID, in.MessageID, in.ChannelID, now, uuid.Must(uuid.NewV7()))
+		batch.Queue(SendThreadReplySQL, *in.ThreadID, in.MessageID, in.ChannelID, now, uuid.Must(uuid.NewV7()), traceOf(ctx))
 	}
 	if in.Direct != nil {
 		batch.Queue(SendDirectTouchSQL, in.Direct.ID, in.MessageID, now, uuid.Must(uuid.NewV7()), in.AuthorUserID)
 	}
-	batch.Queue(SendOutboxSQL, in.OutboxEventID, in.MessageID, now, payloadJSON)
+	batch.Queue(SendOutboxSQL, in.OutboxEventID, in.MessageID, now, payloadJSON, traceOf(ctx))
 
 	br := r.pool.SendBatch(ctx, batch)
 	var seq int64

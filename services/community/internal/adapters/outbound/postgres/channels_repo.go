@@ -766,9 +766,9 @@ func insertOutbox(ctx context.Context, tx pgx.Tx, eventID uuid.UUID, aggType str
 	_, err := tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1,$2,$3,$4,$5,1,$6,$6,$7,$6)`,
-		eventID, aggType, aggID, aggVer, eventType, now, payload)
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+		) VALUES ($1,$2,$3,$4,$5,1,$6,$6,$7,$6, $8)`,
+		eventID, aggType, aggID, aggVer, eventType, now, payload, traceOf(ctx))
 	return err
 }
 

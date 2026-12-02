@@ -156,14 +156,14 @@ func (r *CommunityRepo) CreateCommunity(ctx context.Context, in ports.CreateComm
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
 		) VALUES
-			($1,'community',$4,1,'community.created',1,$7,$7,$8,$7),
-			($2,'channel',$5,1,'channel.created',1,$7,$7,$9,$7),
-			($3,'channel',$6,1,'channel.created',1,$7,$7,$10,$7)`,
+			($1,'community',$4,1,'community.created',1,$7,$7,$8,$7, $11),
+			($2,'channel',$5,1,'channel.created',1,$7,$7,$9,$7, $11),
+			($3,'channel',$6,1,'channel.created',1,$7,$7,$10,$7, $11)`,
 		in.OutboxCommunity, in.OutboxGeneral, in.OutboxAnnounce,
 		in.ID, in.GeneralID, in.AnnouncementsID, now,
-		communityPayload, generalPayload, announcePayload,
+		communityPayload, generalPayload, announcePayload, traceOf(ctx),
 	)
 	if err != nil {
 		return ports.CreateCommunityResult{}, fmt.Errorf("postgres: insert outbox: %w", err)
@@ -685,9 +685,9 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 		if err := tx.Exec(`
 			INSERT INTO community.outbox_events (
 				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-				schema_version, occurred_at, created_at, payload, next_attempt_at
-			) VALUES (?, 'community', ?, ?, 'community.updated', 1, ?, ?, ?::jsonb, ?)`,
-			in.OutboxID, in.ID, row.Version, in.Now, in.Now, string(payload), in.Now,
+				schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+			) VALUES (?, 'community', ?, ?, 'community.updated', 1, ?, ?, ?::jsonb, ?, ?)`,
+			in.OutboxID, in.ID, row.Version, in.Now, in.Now, string(payload), in.Now, traceOf(ctx),
 		).Error; err != nil {
 			return err
 		}
@@ -706,9 +706,9 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			if err := tx.Exec(`
 				INSERT INTO community.outbox_events (
 					event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-					schema_version, occurred_at, created_at, payload, next_attempt_at
-				) VALUES (?, 'community', ?, ?, 'community.ai_settings_changed', 1, ?, ?, ?::jsonb, ?)`,
-				in.AIOutboxID, in.ID, row.Version, in.Now, in.Now, string(aiPayload), in.Now,
+					schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+				) VALUES (?, 'community', ?, ?, 'community.ai_settings_changed', 1, ?, ?, ?::jsonb, ?, ?)`,
+				in.AIOutboxID, in.ID, row.Version, in.Now, in.Now, string(aiPayload), in.Now, traceOf(ctx),
 			).Error; err != nil {
 				return err
 			}
@@ -861,9 +861,9 @@ func (r *CommunityRepo) TransitionLifecycle(ctx context.Context, in ports.Lifecy
 		if err := tx.Exec(`
 			INSERT INTO community.outbox_events (
 				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-				schema_version, occurred_at, created_at, payload, next_attempt_at
-			) VALUES (?, 'community', ?, ?, ?, 1, ?, ?, ?::jsonb, ?)`,
-			in.OutboxID, in.ID, row.Version, eventType, in.Now, in.Now, string(payload), in.Now,
+				schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+			) VALUES (?, 'community', ?, ?, ?, 1, ?, ?, ?::jsonb, ?, ?)`,
+			in.OutboxID, in.ID, row.Version, eventType, in.Now, in.Now, string(payload), in.Now, traceOf(ctx),
 		).Error; err != nil {
 			return err
 		}
@@ -1009,9 +1009,9 @@ func (r *CommunityRepo) JoinCommunity(ctx context.Context, in ports.JoinInput) (
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.outbox_events (
 				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-				schema_version, occurred_at, created_at, payload, next_attempt_at
-			) VALUES ($1, 'membership', $2, 1, 'member.joined', 1, $3, $3, $4::jsonb, $3)`,
-			in.OutboxID, mid, now, string(raw),
+				schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+			) VALUES ($1, 'membership', $2, 1, 'member.joined', 1, $3, $3, $4::jsonb, $3, $5)`,
+			in.OutboxID, mid, now, string(raw), traceOf(ctx),
 		)
 		if err != nil {
 			return ports.JoinResult{}, fmt.Errorf("postgres: join outbox: %w", err)
@@ -1105,9 +1105,9 @@ func (r *CommunityRepo) LeaveCommunity(ctx context.Context, in ports.LeaveInput)
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1, 'membership', $2, 1, 'member.left', 1, $3, $3, $4::jsonb, $3)`,
-		in.OutboxID, mid, now, string(payload),
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+		) VALUES ($1, 'membership', $2, 1, 'member.left', 1, $3, $3, $4::jsonb, $3, $5)`,
+		in.OutboxID, mid, now, string(payload), traceOf(ctx),
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: leave outbox: %w", err)
@@ -1426,9 +1426,9 @@ func (r *CommunityRepo) PatchMembership(ctx context.Context, in ports.PatchMembe
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.outbox_events (
 				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-				schema_version, occurred_at, created_at, payload, next_attempt_at
-			) VALUES ($1, 'membership', $2, 1, 'member.timed_out', 1, $3, $3, $4::jsonb, $3)`,
-			in.OutboxID, mid, now, string(raw),
+				schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+			) VALUES ($1, 'membership', $2, 1, 'member.timed_out', 1, $3, $3, $4::jsonb, $3, $5)`,
+			in.OutboxID, mid, now, string(raw), traceOf(ctx),
 		)
 		if err != nil {
 			return ports.MemberCard{}, fmt.Errorf("postgres: mute outbox: %w", err)
@@ -1571,9 +1571,9 @@ func (r *CommunityRepo) ResolveJoinRequest(ctx context.Context, in ports.Resolve
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.outbox_events (
 				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-				schema_version, occurred_at, created_at, payload, next_attempt_at
-			) VALUES ($1, 'membership', $2, 1, 'member.joined', 1, $3, $3, $4::jsonb, $3)`,
-			in.OutboxID, mid, now, string(payload),
+				schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+			) VALUES ($1, 'membership', $2, 1, 'member.joined', 1, $3, $3, $4::jsonb, $3, $5)`,
+			in.OutboxID, mid, now, string(payload), traceOf(ctx),
 		)
 		if err != nil {
 			return ports.ResolveJoinResult{}, err
@@ -1610,9 +1610,9 @@ func (r *CommunityRepo) ResolveJoinRequest(ctx context.Context, in ports.Resolve
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.outbox_events (
 				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-				schema_version, occurred_at, created_at, payload, next_attempt_at
-			) VALUES ($1, 'membership', $2, 1, 'member.left', 1, $3, $3, $4::jsonb, $3)`,
-			in.OutboxID, mid, now, string(payload),
+				schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+			) VALUES ($1, 'membership', $2, 1, 'member.left', 1, $3, $3, $4::jsonb, $3, $5)`,
+			in.OutboxID, mid, now, string(payload), traceOf(ctx),
 		)
 		if err != nil {
 			return ports.ResolveJoinResult{}, err
@@ -1698,9 +1698,9 @@ func (r *CommunityRepo) KickMember(ctx context.Context, in ports.KickMemberInput
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1, 'membership', $2, 1, 'member.kicked', 1, $3, $3, $4::jsonb, $3)`,
-		in.OutboxID, mid, now, string(payload),
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+		) VALUES ($1, 'membership', $2, 1, 'member.kicked', 1, $3, $3, $4::jsonb, $3, $5)`,
+		in.OutboxID, mid, now, string(payload), traceOf(ctx),
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: kick outbox: %w", err)
@@ -1857,9 +1857,9 @@ func (r *CommunityRepo) BanMember(ctx context.Context, in ports.BanMemberInput) 
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1, 'membership', $2, 1, 'member.banned', 1, $3, $3, $4::jsonb, $3)`,
-		in.OutboxID, mid, now, string(raw),
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+		) VALUES ($1, 'membership', $2, 1, 'member.banned', 1, $3, $3, $4::jsonb, $3, $5)`,
+		in.OutboxID, mid, now, string(raw), traceOf(ctx),
 	)
 	if err != nil {
 		return ports.BanRecordRow{}, fmt.Errorf("postgres: ban outbox: %w", err)
@@ -1959,9 +1959,9 @@ func (r *CommunityRepo) UnbanMember(ctx context.Context, in ports.UnbanMemberInp
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1, 'membership', $2, 1, 'member.unbanned', 1, $3, $3, $4::jsonb, $3)`,
-		in.OutboxID, mid, now, string(payload),
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+		) VALUES ($1, 'membership', $2, 1, 'member.unbanned', 1, $3, $3, $4::jsonb, $3, $5)`,
+		in.OutboxID, mid, now, string(payload), traceOf(ctx),
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: unban outbox: %w", err)

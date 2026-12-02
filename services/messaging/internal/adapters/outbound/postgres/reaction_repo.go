@@ -41,11 +41,11 @@ WITH m AS (
     RETURNING count
 ), ob AS (
     INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, event_type,
-        schema_version, occurred_at, created_at, payload, next_attempt_at)
+        schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
     SELECT $9, 'message', $1, 'reaction.changed', 1, $7, $7,
            jsonb_build_object('message_id', $1::uuid, 'channel_id', $2::uuid, 'emoji', $4::text,
                               'count', c.count, 'actor_id', $3::uuid, 'op', 'add'),
-           $7
+           $7, $10::text
     FROM c
     RETURNING 1
 ), n AS (
@@ -72,11 +72,11 @@ WITH m AS (
     RETURNING count
 ), ob AS (
     INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, event_type,
-        schema_version, occurred_at, created_at, payload, next_attempt_at)
+        schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
     SELECT $6, 'message', $1, 'reaction.changed', 1, $5, $5,
            jsonb_build_object('message_id', $1::uuid, 'channel_id', $2::uuid, 'emoji', $4::text,
                               'count', c.count, 'actor_id', $3::uuid, 'op', 'remove'),
-           $5
+           $5, $7::text
     FROM c
     RETURNING 1
 ), n AS (
@@ -101,7 +101,7 @@ func (r *ReactionRepo) AddReaction(ctx context.Context, in ports.ReactionInput) 
 	var count *int64
 	var notified int64
 	err := r.pool.QueryRow(ctx, AddReactionSQL,
-		in.MessageID, in.ChannelID, in.UserID, in.Key, in.ReactionID, in.CountID, in.Now, in.MaxDistinct, in.OutboxEventID,
+		in.MessageID, in.ChannelID, in.UserID, in.Key, in.ReactionID, in.CountID, in.Now, in.MaxDistinct, in.OutboxEventID, traceOf(ctx),
 	).Scan(&out.MessageFound, &capOK, &count, &notified)
 	if err != nil {
 		return ports.ReactionOutcome{}, err
@@ -119,7 +119,7 @@ func (r *ReactionRepo) RemoveReaction(ctx context.Context, in ports.ReactionInpu
 	var count *int64
 	var notified int64
 	err := r.pool.QueryRow(ctx, RemoveReactionSQL,
-		in.MessageID, in.ChannelID, in.UserID, in.Key, in.Now, in.OutboxEventID,
+		in.MessageID, in.ChannelID, in.UserID, in.Key, in.Now, in.OutboxEventID, traceOf(ctx),
 	).Scan(&out.MessageFound, &count, &notified)
 	if err != nil {
 		return ports.ReactionOutcome{}, err

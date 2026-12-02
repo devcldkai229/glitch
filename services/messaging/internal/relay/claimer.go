@@ -9,6 +9,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/trace"
+
+	evts "github.com/devcldkai229/glitch/libs/go/platform/events"
 )
 
 const defaultClaimLimit = 100
@@ -146,7 +149,11 @@ func (c *Claimer) ProcessOnce(ctx context.Context, pub Publisher) (int, error) {
 		if users, ok := dms[env.ChannelID]; ok && strings.HasPrefix(ch, "rt:ch:") {
 			targets = []string{"rt:user:" + users[0], "rt:user:" + users[1]}
 		}
-		if err := publishAll(ctx, pub, targets, env); err != nil {
+		// The delivery span continues the producing request's trace (GL-ADR-051, R-12).
+		pctx, span := evts.Start(evts.FromTraceParent(ctx, env.Traceparent), trace.SpanKindProducer, "publish", e.EventType)
+		perr := publishAll(pctx, pub, targets, env)
+		span.End()
+		if perr != nil {
 			failIDs = append(failIDs, e.EventID)
 			continue
 		}

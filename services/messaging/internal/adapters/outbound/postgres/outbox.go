@@ -33,9 +33,9 @@ func insertOutbox(ctx context.Context, tx pgx.Tx, ev outboxEvent) error {
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO messaging.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1, $2, $3, $4, $5, 1, $6, $6, $7, $6)`,
-		ev.ID, ev.AggregateType, ev.AggregateID, ev.AggregateVersion, ev.EventType, ev.At, payload); err != nil {
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+		) VALUES ($1, $2, $3, $4, $5, 1, $6, $6, $7, $6, $8)`,
+		ev.ID, ev.AggregateType, ev.AggregateID, ev.AggregateVersion, ev.EventType, ev.At, payload, traceOf(ctx)); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, notifyOutboxSQL)

@@ -46,10 +46,10 @@ const (
 		    RETURNING id, channel_seq
 		), ob AS (
 		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
 		    SELECT $7, 'message', u.id, NULL, 'message.pinned', 1, $5, $5,
 		           jsonb_build_object('id', u.id, 'channel_id', $1::uuid, 'seq', u.channel_seq,
-		               'pinned_by', $4::uuid, 'pinned_at', $5::timestamptz), $5
+		               'pinned_by', $4::uuid, 'pinned_at', $5::timestamptz), $5, $8::text
 		    FROM u
 		    RETURNING 1
 		), n AS (
@@ -71,10 +71,10 @@ const (
 		    RETURNING id, channel_seq
 		), ob AS (
 		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
 		    SELECT $3, 'message', u.id, NULL, 'message.unpinned', 1, $4, $4,
 		           jsonb_build_object('id', u.id, 'channel_id', $1::uuid, 'seq', u.channel_seq,
-		               'unpinned_by', $5::uuid), $4
+		               'unpinned_by', $5::uuid), $4, $6::text
 		    FROM u
 		    RETURNING 1
 		), n AS (
@@ -108,7 +108,7 @@ var _ ports.PinRepository = (*PinRepo)(nil)
 func (r *PinRepo) Pin(ctx context.Context, in ports.PinInput) (ports.PinOutcome, error) {
 	batch := &pgx.Batch{}
 	batch.Queue(PinLockSQL, in.ChannelID)
-	batch.Queue(PinSQL, in.ChannelID, in.MessageID, in.PinID, in.UserID, in.Now, in.Max, in.OutboxEventID)
+	batch.Queue(PinSQL, in.ChannelID, in.MessageID, in.PinID, in.UserID, in.Now, in.Max, in.OutboxEventID, traceOf(ctx))
 	br := r.pool.SendBatch(ctx, batch)
 	defer br.Close()
 	if _, err := br.Exec(); err != nil {
@@ -134,7 +134,7 @@ func (r *PinRepo) Pin(ctx context.Context, in ports.PinInput) (ports.PinOutcome,
 // Unpin implements ports.PinRepository.
 func (r *PinRepo) Unpin(ctx context.Context, in ports.PinInput) (ports.PinOutcome, error) {
 	var removed, notified int64
-	if err := r.pool.QueryRow(ctx, UnpinSQL, in.ChannelID, in.MessageID, in.OutboxEventID, in.Now, in.UserID).
+	if err := r.pool.QueryRow(ctx, UnpinSQL, in.ChannelID, in.MessageID, in.OutboxEventID, in.Now, in.UserID, traceOf(ctx)).
 		Scan(&removed, &notified); err != nil {
 		return ports.PinOutcome{}, err
 	}

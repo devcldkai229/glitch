@@ -40,14 +40,14 @@ const (
 		    RETURNING 1
 		), ob AS (
 		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
 		    SELECT $8, 'message', upd.id, upd.content_revision, 'message.edited', 1, $6, $6,
 		           jsonb_build_object('id', upd.id, 'channel_id', upd.channel_id,
 		               'community_id', upd.community_id, 'seq', upd.channel_seq,
 		               'author_id', old.author_user_id,
 		               'content_revision', upd.content_revision,
 		               -- §5.2: a non-VISIBLE body never travels to realtime/SNS consumers.
-		               'body', CASE WHEN old.moderation_state = 'VISIBLE' THEN $3::text END), $6
+		               'body', CASE WHEN old.moderation_state = 'VISIBLE' THEN $3::text END), $6, $9::text
 		    FROM upd, old
 		    RETURNING 1
 		), n AS (
@@ -85,11 +85,11 @@ const (
 		    RETURNING 1
 		), ob AS (
 		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
 		    SELECT $6, 'message', upd.id, upd.version, 'message.deleted', 1, $4, $4,
 		           jsonb_build_object('id', upd.id, 'channel_id', upd.channel_id, 'community_id', upd.community_id,
 		               'seq', old.channel_seq, 'deleted', true, 'was_pinned', old.pinned_at IS NOT NULL,
-		               'reason', upd.delete_reason), $4
+		               'reason', upd.delete_reason), $4, $7::text
 		    FROM upd, old
 		    RETURNING 1
 		), n AS (
@@ -104,7 +104,7 @@ const (
 // Edit updates the body with If-Match and records the revision (1 RTT).
 func (r *MessageRepo) Edit(ctx context.Context, channelID, messageID, authorID uuid.UUID, newBody string, expectedVersion int64, revisionID, outboxID uuid.UUID, now time.Time) (message.Message, error) {
 	batch := &pgx.Batch{}
-	batch.Queue(EditMessageSQL, messageID, channelID, newBody, authorID, expectedVersion, now, revisionID, outboxID)
+	batch.Queue(EditMessageSQL, messageID, channelID, newBody, authorID, expectedVersion, now, revisionID, outboxID, traceOf(ctx))
 	batch.Queue(selectMessageInChannelSQL, messageID, channelID)
 	br := r.pool.SendBatch(ctx, batch)
 	defer br.Close()
@@ -133,7 +133,7 @@ func (r *MessageRepo) Edit(ctx context.Context, channelID, messageID, authorID u
 // or pin committed by a concurrent edit/pin while the delete waited for the lock.
 func (r *MessageRepo) Delete(ctx context.Context, channelID, messageID, actorID uuid.UUID, asModerator bool, outboxID uuid.UUID, now time.Time) (message.Message, error) {
 	batch := &pgx.Batch{}
-	batch.Queue(DeleteMessageSQL, messageID, channelID, actorID, now, asModerator, outboxID)
+	batch.Queue(DeleteMessageSQL, messageID, channelID, actorID, now, asModerator, outboxID, traceOf(ctx))
 	batch.Queue(TombstoneCleanupSQL, []uuid.UUID{messageID})
 	batch.Queue(selectMessageInChannelSQL, messageID, channelID)
 	br := r.pool.SendBatch(ctx, batch)
