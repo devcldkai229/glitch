@@ -38,6 +38,12 @@ SUBS_FILE = "demo-accounts-subs.jsonl"
 BIND_BATCH = 5000
 
 
+def email_for(handle: str) -> str:
+    """handle -> deliverable-looking address; Cognito rejects leading, trailing or doubled dots."""
+    local = re.sub(r"\.{2,}", ".", handle.replace("_", ".")).strip(".")
+    return f"{local}@{DOMAIN}"
+
+
 def plan(out: Path, count: int, everyone: bool = False) -> dict[str, Any]:
     if not everyone and not 1 <= count <= MAX_ACCOUNTS:
         raise SystemExit(f"--count must be 1..{MAX_ACCOUNTS} (or pass --all)")
@@ -82,7 +88,7 @@ def plan(out: Path, count: int, everyone: bool = False) -> dict[str, Any]:
             "status": profiles[u]["status"],
             "messages": activity.get(u, 0),
             "owner": u in owners,
-            "email": f"{profiles[u]['handle'].replace('_', '.')}@{DOMAIN}",
+            "email": email_for(profiles[u]["handle"]),
         }
         for u in pick[:count]
     ]

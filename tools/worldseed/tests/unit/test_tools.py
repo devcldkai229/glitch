@@ -146,3 +146,11 @@ def test_bind_batches_and_skips_accounts_without_a_valid_sub(tmp_path: Any, monk
     assert got == {"bound": 3, "requested": 3, "planned": 5}
     assert len(t.scripts) == 2  # 3 pairs in batches of 2
     assert all(b"DROP TABLE" not in s for s in t.scripts)
+
+
+def test_email_for_drops_dots_cognito_rejects() -> None:
+    from worldseed.accounts import email_for
+
+    assert email_for("charles_gilmore_charles_") == "charles.gilmore.charles@demo.glitch.test"
+    assert email_for("_a__b") == "a.b@demo.glitch.test"
+    assert email_for("an.nguyen") == "an.nguyen@demo.glitch.test"

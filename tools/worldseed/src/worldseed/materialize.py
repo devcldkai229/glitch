@@ -314,7 +314,7 @@ def community_rows(w: World, o: Out, ch_stats: dict[str, dict[str, Any]]) -> Non
                     "community_id": c.id,
                     "name": role.name,
                     "priority": role.priority,
-                    "allow_bits": perm.bitstring(role.allow),
+                    "allow_bits": perm.bitstring(role.allow | (perm.EVERYONE_LATER_ALLOW if role.is_default else 0)),
                     "deny_bits": perm.bitstring(role.deny),
                     "is_default": role.is_default,
                     "color_hex": role.color,
@@ -470,6 +470,32 @@ def community_rows(w: World, o: Out, ch_stats: dict[str, dict[str, Any]]) -> Non
                         "updated_at": _iso(at),
                     },
                 )
+        # One VOICE channel per live community (the world format predates voice, GL-ADR-032).
+        if c.state != "DELETED":
+            o.w(
+                "community",
+                "channels",
+                {
+                    "id": uuid7_at(_ts(c.created_at), f"voice:{c.id}"),
+                    "community_id": c.id,
+                    "category_id": None,
+                    "name": "Phòng voice" if c.lang in ("vi", "bilingual") else "Voice",
+                    "slug": "voice",
+                    "channel_type": "VOICE",
+                    "visibility": "INHERIT",
+                    "topic": None,
+                    "position": 9999,
+                    "slowmode_seconds": None,
+                    "nsfw": False,
+                    "retention_days": None,
+                    "message_count": 0,
+                    "last_message_id": None,
+                    "state": "ACTIVE",
+                    "archived_at": None,
+                    "created_at": c.created_at,
+                    "updated_at": c.created_at,
+                },
+            )
         # Audit trail: channel creations and role grants (bounded).
         for cid in c.channel_ids[:12]:
             ch = w.channels[cid]
