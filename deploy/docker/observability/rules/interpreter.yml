@@ -24,8 +24,8 @@ groups:
       - alert: InterpreterCaptionLagHigh
         # End of an utterance to its caption, p95: speech-to-text cannot keep up.
         expr: |
-          histogram_quantile(0.95, sum by (le) (rate(speech_final_lag_seconds_bucket[10m]))) > 5
-          and sum(rate(speech_final_lag_seconds_count[10m])) > 0.01
+          histogram_quantile(0.95, sum by (le) (rate(speech_final_lag_seconds_bucket{job="interpreter"}[10m]))) > 5
+          and sum(rate(speech_final_lag_seconds_count{job="interpreter"}[10m])) > 0.01
         for: 10m
         labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: interpreter, component: worker }
         annotations:
@@ -38,7 +38,7 @@ groups:
       - alert: InterpreterSpeechDropped
         # Speech lost because the STT queue was full or STT failed (not silence,
         # not consent pauses, which are expected gaps).
-        expr: sum(rate(speech_gap_seconds_total{reason=~"QUEUE_FULL|STT_ERROR"}[10m])) > 0.05
+        expr: sum(rate(speech_gap_seconds_total{job="interpreter", reason=~"QUEUE_FULL|STT_ERROR"}[10m])) > 0.05
         for: 10m
         labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: interpreter, component: worker }
         annotations:

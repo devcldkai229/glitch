@@ -332,7 +332,11 @@ class SessionRunner:
             log.info("meeting finalized", extra={"session_id": self.s.id, "status": status.value})
 
     async def _purge(self) -> None:
-        ok = await self._store.purge(self.s.id, self.fence)
+        try:
+            ok = await self._store.purge(self.s.id, self.fence)
+        except Exception:
+            metrics.purges.labels("error").inc()  # the next claim retries; VoiceMemoryPurgeFailing
+            raise
         if ok:
             await self._move(Status.DELETED)
         metrics.purges.labels("ok" if ok else "fenced").inc()

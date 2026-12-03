@@ -157,6 +157,37 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
   - Hạ `STT_MODEL` xuống `base` (nhanh hơn, kém chính xác hơn).
 - Nhãn chỉ có `reason`/`kind`/`outcome`. Muốn biết phiên nào thì xem log worker theo `session_id`; log không chứa nội dung lời nói.
 
+### <a id="voice-memory-analysis"></a>Ghi chú cuộc họp chậm hoặc thiếu (`VoiceMemoryWindowLagHigh`, `VoiceMemoryWindowsFailing`, `VoiceMemoryFinalizeSlow`, `VoiceMemoryEvidenceRejectedHigh`, P3)
+- **Ý nghĩa:**
+  - Lag: một cửa sổ 5 phút đã đóng nhưng sau hơn 3 phút (p95) vẫn chưa phân tích xong. Live notes, Catch me up và Ask thấy trạng thái cũ.
+  - Failing: cửa sổ bị bỏ sau khi đã thử lại. Phần đó không có ghi chú và báo cáo thành `PARTIAL`, có ghi rõ khoảng trống.
+  - Finalize: từ lúc cuộc họp kết thúc tới khi có báo cáo, p95 vượt 5 phút.
+  - Evidence: model đề xuất mục mà bằng chứng không hợp lệ (segment không tồn tại, sai revision, nằm ngoài cửa sổ). Các mục này đã bị loại, không hiển thị. Nếu số lượng tăng đột ngột thì prompt hoặc model đã đổi hành vi.
+- **Kiểm:**
+  - `ai_requests_total{task=~"voice_memory.*", outcome}` theo provider: Meta lỗi `rate_limited`/`unavailable` thì chuỗi chuyển sang Ollama, chậm hơn nhiều.
+  - Meta: key còn hạn không (`AI_ALLOW_PAID_PROVIDERS=true`, `META_API_KEY` trong `.env` của service; không in key ra). Ollama: `curl http://127.0.0.1:11434/api/tags`; GPU có đang bị WorldSeed chiếm không.
+  - `voice_memory_windows_total{outcome}` và `voice_memory_evidence_validation_failures_total{reason}`.
+  - `uv run --no-sync voice-memory-cli status <session_id>`: trạng thái từng cửa sổ, không in nội dung.
+- **Xử lý:**
+  - Meta lỗi kéo dài: kiểm hạn mức của key; tạm thời Ollama vẫn chạy được (chậm).
+  - Tăng `timeout_s` trong `services/voice-memory/config/ai-profiles.yaml` nếu chỉ chậm.
+  - Evidence bị loại nhiều sau khi đổi prompt: tăng `PROMPT_VERSION`, chạy lại replay (`voice-memory-cli replay`) với kịch bản mẫu và so kết quả. Không nới bộ kiểm bằng chứng.
+
+### <a id="voice-memory-capture"></a>Mất lời nói trong cuộc họp (`VoiceMemorySpeechDropped`, P3)
+- **Ý nghĩa:** lời nói bị bỏ vì hàng đợi STT đầy (`QUEUE_FULL`) hoặc STT lỗi (`STT_ERROR`). Khoảng `CONSENT_PENDING` (chờ đồng ý) là bình thường. Metric `speech_*` dùng chung tên với AI-10, nên alert lọc theo `job="voice-memory"`.
+- **Kiểm:** `speech_stt_seconds{job="voice-memory"}`; STT Meta lỗi thì chuyển sang Whisper local (CPU, chậm); `speech_active_sessions` theo worker.
+- **Xử lý:** giảm `WORKER_MAX_SESSIONS` hoặc chạy thêm worker (lease có fence); kiểm key Meta; nếu một kênh bật cả phụ đề AI-10 lẫn ghi chú AI-11 thì STT chạy hai lần (giới hạn V1).
+
+### <a id="voice-memory-purge"></a>Xoá cuộc họp lỗi (`VoiceMemoryPurgeFailing`, P2)
+- **Ý nghĩa:** một cuộc họp đã bị yêu cầu xoá nhưng transcript, ghi chú và artifact vẫn còn trong DB. Đây là lời hứa về quyền riêng tư nên xử lý trong ngày.
+- **Kiểm:** log worker `|= "purge"` theo `session_id`; Postgres có sống không (`PostgresDown`); phiên có đang ở `DELETING` không (`voice-memory-cli status`).
+- **Xử lý:** sửa nguyên nhân (DB, quyền role `voice_memory_app`); worker tự thử lại ở lần claim sau. Không xoá tay bằng SQL: purge đi theo fence để không đua với worker khác.
+
+### <a id="voice-memory-outbox"></a>Sự kiện Voice Memory không được phát (`VoiceMemoryOutboxStuck`, P3)
+- **Ý nghĩa:** `voice_memory.report.ready` hoặc `voice_memory.action_item.confirmed` nằm trong outbox hơn 30 phút. Người tham gia và người được giao việc không nhận thông báo; ghi chú vẫn đọc được.
+- **Kiểm:** LocalStack có chạy không (`docker ps --filter name=glitch-localstack`); topic SNS có tồn tại không (sau khi LocalStack khởi động lại cần `pnpm s3:restore`); log worker `|= "outbox"` có `publish failed`.
+- **Xử lý:** khởi động lại LocalStack rồi `pnpm s3:restore`; relay tự phát lại. Publisher chỉ cho phép endpoint LocalStack, nên lỗi cấu hình endpoint sẽ làm relay từ chối chứ không gửi ra AWS thật.
+
 ## Hạ tầng
 
 ### <a id="postgres-down"></a>PostgreSQL chết (`PostgresDown`, P0)

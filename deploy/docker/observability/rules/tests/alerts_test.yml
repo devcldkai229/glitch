@@ -12,6 +12,7 @@ rule_files:
   - ../media.yml
   - ../observability.yml
   - ../interpreter.yml
+  - ../voice-memory.yml
 
 evaluation_interval: 30s
 
@@ -336,4 +337,85 @@ tests:
               runbook: docs/observability/runbooks.md#interpreter-captions
       - eval_time: 25m
         alertname: InterpreterCaptionLagHigh
+        exp_alerts: []
+
+  # Voice Memory (AI-11): speech gaps are scoped by job, so a voice-memory
+  # drop fires its own alert and never InterpreterSpeechDropped.
+  - name: voice memory speech dropped
+    interval: 1m
+    input_series:
+      - series: 'speech_gap_seconds_total{reason="QUEUE_FULL", job="voice-memory", unit="worker"}'
+        values: '0+6x30'
+      - series: 'speech_gap_seconds_total{reason="CONSENT_PENDING", job="voice-memory", unit="worker"}'
+        values: '0+60x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: VoiceMemorySpeechDropped
+        exp_alerts:
+          - exp_labels: { alertname: VoiceMemorySpeechDropped, priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: worker }
+            exp_annotations:
+              summary: "0.10s of meeting speech per second is dropped before transcription."
+              impact: Parts of meetings are missing from the transcript and notes; reports show the gap.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+              logs: '{service_name="voice-memory", unit="worker"} |= "stt"'
+              traces: http://localhost:16686/search?service=voice-memory
+              runbook: docs/observability/runbooks.md#voice-memory-capture
+      - eval_time: 25m
+        alertname: InterpreterSpeechDropped
+        exp_alerts: []
+
+  # Half the windows given up for an hour fires; the report would be Partial.
+  - name: voice memory windows failing
+    interval: 1m
+    input_series:
+      - series: 'voice_memory_windows_total{outcome="ok", job="voice-memory", unit="worker"}'
+        values: '0+1x90'
+      - series: 'voice_memory_windows_total{outcome="failed", job="voice-memory", unit="worker"}'
+        values: '0+1x90'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: VoiceMemoryWindowsFailing
+        exp_alerts:
+          - exp_labels: { alertname: VoiceMemoryWindowsFailing, priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: worker }
+            exp_annotations:
+              summary: "50% of meeting windows failed analysis."
+              impact: Parts of meetings have no notes; reports are marked Partial with the gap shown.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+              logs: '{service_name="voice-memory", unit="worker"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=voice-memory
+              runbook: docs/observability/runbooks.md#voice-memory-analysis
+
+  # Events waiting 30 minutes fire; a drained outbox does not.
+  - name: voice memory outbox stuck
+    interval: 1m
+    input_series:
+      - series: 'voice_memory_outbox_pending{job="voice-memory", unit="worker"}'
+        values: '3x45'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: VoiceMemoryOutboxStuck
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: VoiceMemoryOutboxStuck
+        exp_alerts:
+          - exp_labels: { alertname: VoiceMemoryOutboxStuck, priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: worker }
+            exp_annotations:
+              summary: "3 Voice Memory events are waiting to be published."
+              impact: Participants and assignees are not notified that notes are ready or an action was confirmed.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+              logs: '{service_name="voice-memory", unit="worker"} |= "outbox"'
+              traces: http://localhost:16686/search?service=voice-memory
+              runbook: docs/observability/runbooks.md#voice-memory-outbox
+
+  # One failed purge pages: a deleted meeting is still stored.
+  - name: voice memory purge failing
+    interval: 1m
+    input_series:
+      - series: 'voice_memory_purges_total{outcome="error", job="voice-memory", unit="worker"}'
+        values: '0x10 1x20'
+      - series: 'voice_memory_purges_total{outcome="ok", job="voice-memory", unit="worker"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: VoiceMemoryPurgeFailing
         exp_alerts: []
