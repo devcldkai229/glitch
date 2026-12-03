@@ -26,7 +26,7 @@ const GO_PROJECTS = new Set([
 
 // Python projects (uv workspace, GL-ADR-029). A project missing here is
 // silently skipped by CI, like GO_PROJECTS.
-const PY_PROJECTS = new Set(["glitch-ai", "search", "interpreter"]);
+const PY_PROJECTS = new Set(["glitch-ai", "search", "interpreter", "voice-memory"]);
 
 function sh(cmd) {
   return execSync(cmd, {

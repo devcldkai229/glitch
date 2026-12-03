@@ -115,7 +115,7 @@ if (-not $dbPw) { throw "Identity DATABASE_URL must carry the local Postgres rol
 $dbPwEnc = [System.Uri]::EscapeDataString($dbPw)
 
 $existing = @{}
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory")) {
   $existing[$n] = Read-DotEnv (Join-Path (& $svcDir $n) ".env")
 }
 $all = @($idEnv) + @($existing.Values)
@@ -138,7 +138,7 @@ $keys = @{
   # LiveKit (GL-ADR-032): one secret shared by the SFU container and Media Control.
   LIVEKIT_API_SECRET              = Get-Or-NewKey "LIVEKIT_API_SECRET" @($existing["media"], (Read-DotEnv (Join-Path $root "deploy\docker\.env")))
   # Media internal reads (GL-ADR-036): Cosmetics asks who is in which voice room.
-  MEDIA_INTERNAL_API_KEY          = Get-Or-NewKey "MEDIA_INTERNAL_API_KEY" @($existing["media"], $existing["cosmetics"], $existing["interpreter"])
+  MEDIA_INTERNAL_API_KEY          = Get-Or-NewKey "MEDIA_INTERNAL_API_KEY" @($existing["media"], $existing["cosmetics"], $existing["interpreter"], $existing["voice-memory"])
   # GLINT & LIVE (GL-ADR-038/040/042): each new service's own internal key.
   PUBLISHING_INTERNAL_API_KEY     = Get-Or-NewKey "PUBLISHING_INTERNAL_API_KEY" @($existing["publishing"])
   BROADCAST_INTERNAL_API_KEY      = Get-Or-NewKey "BROADCAST_INTERNAL_API_KEY" @($existing["broadcast"], $existing["commerce"])
@@ -219,7 +219,7 @@ Set-DotEnv $identityEnvPath $idVals "identity"
 
 Set-DotEnv $dockerEnvPath @{ ELASTIC_PASSWORD = $esPw; LIVEKIT_API_SECRET = $keys.LIVEKIT_API_SECRET } "deploy/docker"
 
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory")) {
   $dir = & $svcDir $n
   $envPath = Join-Path $dir ".env"
   if (-not (Test-Path -LiteralPath $envPath)) {
@@ -280,6 +280,20 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["PORT"] = "8097"; $v["HTTP_BIND"] = "127.0.0.1"; $v["METRICS_PORT"] = "9197"; $v["WORKER_METRICS_PORT"] = "9297"
       $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"
       $v["MEDIA_INTERNAL_URL"] = "http://127.0.0.1:8087"; $v["MEDIA_INTERNAL_API_KEY"] = $keys.MEDIA_INTERNAL_API_KEY
+      $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
+    }
+    "voice-memory" {
+      # Voice Memory (AI-11, GL-ADR-064): Media rosters + hidden capture token,
+      # Identity display names, Search retrieve for connected knowledge, SNS
+      # outbox (LocalStack only). META_API_KEY is the owner's, never set here.
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "COMMUNITY_INTERNAL_URL")) { $v.Remove($k) }
+      $v["DATABASE_URL"] = "postgres://voice_memory_app:$($dbPwEnc)@127.0.0.1:$($pgPort)/glitch?sslmode=disable&search_path=voice_memory"
+      $v["MIGRATION_DATABASE_URL"] = "postgres://voice_memory_migrate:$($dbPwEnc)@127.0.0.1:$($pgPort)/glitch?sslmode=disable&search_path=voice_memory"
+      $v["PORT"] = "8098"; $v["HTTP_BIND"] = "127.0.0.1"; $v["METRICS_PORT"] = "9198"; $v["WORKER_METRICS_PORT"] = "9298"
+      $v["MEDIA_INTERNAL_URL"] = "http://127.0.0.1:8087"; $v["MEDIA_INTERNAL_API_KEY"] = $keys.MEDIA_INTERNAL_API_KEY
+      $v["IDENTITY_INTERNAL_URL"] = "http://127.0.0.1:8081"
+      $v["SEARCH_INTERNAL_URL"] = "http://127.0.0.1:8090"; $v["SEARCH_INTERNAL_API_KEY"] = $keys.SEARCH_INTERNAL_API_KEY
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
       $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
     }
     "media" {

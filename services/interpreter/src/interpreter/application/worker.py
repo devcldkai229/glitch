@@ -169,7 +169,7 @@ class SessionRunner:
 
     async def _connect(self) -> bool:
         try:
-            grant = await self._media.capture_grant(self.s.channel_id, self.s.id)
+            grant = await self._media.capture_grant(self.s.channel_id, self.s.id, "interpreter")
             capture = RoomCapture(self._heard, session_t0=self._t0)
             await capture.connect(grant.url, grant.token)
         except NotFound:

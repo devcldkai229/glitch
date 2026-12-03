@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const MOD = "github.com/devcldkai229/glitch/";
-const SCHEMAS = ["identity", "community", "messaging", "notification", "subscription", "media", "cosmetics", "publishing", "broadcast", "commerce", "search", "interpreter"];
+const SCHEMAS = ["identity", "community", "messaging", "notification", "subscription", "media", "cosmetics", "publishing", "broadcast", "commerce", "search", "interpreter", "voice_memory"];
 const DOMAIN_BANNED = [/^gorm\.io\//, /^github\.com\/jackc\/pgx/, /^net\/http$/, /^github\.com\/aws\//, /^github\.com\/redis\//, /\/internal\/(adapters|application)\//];
 const baselineFile = join(root, "tools", "arch-baseline.json");
 

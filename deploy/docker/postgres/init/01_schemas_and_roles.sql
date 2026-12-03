@@ -19,6 +19,7 @@ CREATE SCHEMA IF NOT EXISTS broadcast;
 CREATE SCHEMA IF NOT EXISTS commerce;
 CREATE SCHEMA IF NOT EXISTS payment;
 CREATE SCHEMA IF NOT EXISTS interpreter;
+CREATE SCHEMA IF NOT EXISTS voice_memory;
 
 -- Migration owners (DDL) and runtime app roles (DML) per context
 DO $$
@@ -135,11 +136,18 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'interpreter_app') THEN
     EXECUTE format('CREATE ROLE interpreter_app LOGIN PASSWORD %L', local_pw);
   END IF;
+  -- voice_memory (Python AI service, AI-11, GL-ADR-064)
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'voice_memory_migrate') THEN
+    EXECUTE format('CREATE ROLE voice_memory_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'voice_memory_app') THEN
+    EXECUTE format('CREATE ROLE voice_memory_app LOGIN PASSWORD %L', local_pw);
+  END IF;
 END
 $$;
 
 -- migrate CLIs may run CREATE SCHEMA IF NOT EXISTS (needs DB CREATE)
-GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate, media_migrate, cosmetics_migrate, publishing_migrate, broadcast_migrate, commerce_migrate, payment_migrate, interpreter_migrate;
+GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate, media_migrate, cosmetics_migrate, publishing_migrate, broadcast_migrate, commerce_migrate, payment_migrate, interpreter_migrate, voice_memory_migrate;
 
 -- Ownership + grants: migrate owns schema; app has DML only after migrations
 GRANT USAGE, CREATE ON SCHEMA identity TO identity_migrate;
@@ -190,6 +198,9 @@ ALTER SCHEMA payment OWNER TO payment_migrate;
 GRANT USAGE, CREATE ON SCHEMA interpreter TO interpreter_migrate;
 GRANT USAGE ON SCHEMA interpreter TO interpreter_app;
 ALTER SCHEMA interpreter OWNER TO interpreter_migrate;
+GRANT USAGE, CREATE ON SCHEMA voice_memory TO voice_memory_migrate;
+GRANT USAGE ON SCHEMA voice_memory TO voice_memory_app;
+ALTER SCHEMA voice_memory OWNER TO voice_memory_migrate;
 
 -- Default privileges so future tables created by migrate are usable by app
 ALTER DEFAULT PRIVILEGES FOR ROLE identity_migrate IN SCHEMA identity
@@ -254,3 +265,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE interpreter_migrate IN SCHEMA interpreter
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO interpreter_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE interpreter_migrate IN SCHEMA interpreter
   GRANT USAGE, SELECT ON SEQUENCES TO interpreter_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE voice_memory_migrate IN SCHEMA voice_memory
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO voice_memory_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE voice_memory_migrate IN SCHEMA voice_memory
+  GRANT USAGE, SELECT ON SEQUENCES TO voice_memory_app;

@@ -7,6 +7,7 @@ members = [
     "glitch-ai",
     "glitch-interpreter",
     "glitch-search",
+    "glitch-voice-memory",
     "glitch-worldseed",
 ]
 
@@ -701,6 +702,29 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "glitch-ai", editable = "libs/py/glitch_ai" },
     { name = "tzdata", specifier = ">=2024.2" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
+]
+
+[[package]]
+name = "glitch-voice-memory"
+version = "0.1.0"
+source = { editable = "services/voice-memory" }
+dependencies = [
+    { name = "aioboto3" },
+    { name = "asyncpg" },
+    { name = "fastapi" },
+    { name = "glitch-ai", extra = ["speech"] },
+    { name = "httpx" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aioboto3", specifier = ">=13.2" },
+    { name = "asyncpg", specifier = ">=0.30" },
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "glitch-ai", extras = ["speech"], editable = "libs/py/glitch_ai" },
+    { name = "httpx", specifier = ">=0.28" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
 

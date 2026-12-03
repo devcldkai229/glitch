@@ -41,12 +41,12 @@ func (s *Service) Roster(ctx context.Context, channelID uuid.UUID) ([]ports.Part
 }
 
 // AICapture mints a hidden, subscribe-only, no-publish token for an AI
-// capture worker in the channel's open room (GL-ADR-062). Whether capture is
+// capture worker in the channel's open room (GL-ADR-062/064). Whether capture is
 // allowed (consent, purpose) is the calling AI service's decision; Media only
 // guarantees the token cannot publish, cannot be seen in the room and expires.
 // ErrNotFound when the channel has no open room.
 func (s *Service) AICapture(ctx context.Context, channelID, speechSessionID uuid.UUID, purpose string) (CaptureGrant, error) {
-	if speechSessionID == uuid.Nil || purpose != voice.AIPurposeInterpreter {
+	if speechSessionID == uuid.Nil || !voice.KnownAIPurpose(purpose) {
 		return CaptureGrant{}, ErrInvalidInput
 	}
 	ps, err := s.Roster(ctx, channelID)

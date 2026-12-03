@@ -25,9 +25,14 @@ func TestAIIdentity(t *testing.T) {
 	if voice.IsViewer(id) || voice.IsRecorder(id) {
 		t.Fatal("AI identity treated as viewer or recorder")
 	}
+	memory := dom.AIIdentity(dom.AIPurposeVoiceMemory, sid)
+	if p, _, err := dom.ParseAIIdentity(memory); err != nil || p != dom.AIPurposeVoiceMemory {
+		t.Fatalf("voice-memory identity: %q %v", p, err)
+	}
 	user := dom.Identity(uuid.Must(uuid.NewV7()), 1)
 	for s, want := range map[string]bool{
 		id:                          true,
+		memory:                      true,
 		user:                        false,
 		"ai:memory:" + sid.String(): false, // unknown purpose
 		"ai:interpreter:not-a-uuid": false,

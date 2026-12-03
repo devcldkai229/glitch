@@ -22,6 +22,8 @@ $script:GlitchServices = @(
   @{ Name = "search";       Port = 8090; RelPath = "services/search"; Lang = "py"; Workers = @("indexer", "chunker") }
   # AI-10 Interpreter (GL-ADR-062): interpreter-api + interpreter-worker (voice capture, STT, captions).
   @{ Name = "interpreter";  Port = 8097; RelPath = "services/interpreter"; Lang = "py"; Workers = @("worker") }
+  # AI-11 Voice Memory (GL-ADR-064): voice-memory-api + voice-memory-worker (capture, analysis, report, outbox).
+  @{ Name = "voice-memory"; Port = 8098; RelPath = "services/voice-memory"; Lang = "py"; Workers = @("worker") }
 )
 
 # Every process run-all starts: one per cmd/api plus one per worker.

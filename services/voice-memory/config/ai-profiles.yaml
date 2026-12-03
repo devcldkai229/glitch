@@ -1,0 +1,52 @@
+# Model routing for services/voice-memory (GL-ADR-030/063/064).
+# Dev phase (owner decision 2026-12-03): Meta Model API first (key META_API_KEY
+# in this service's environment, AI_ALLOW_PAID_PROVIDERS=true), local Ollama as
+# the fallback. Reasoning tokens count against the output budget, so each
+# profile adds reasoning_budget on top of max_out.
+providers:
+  meta:
+    base_url: https://api.meta.ai/v1   # META_BASE_URL overrides
+    max_concurrency: 6
+    queue_wait_s: 10
+    reasoning_effort: low
+    reasoning_budget: 2048
+  ollama:
+    base_url: http://127.0.0.1:11434   # OLLAMA_BASE_URL overrides
+    max_concurrency: 1
+    queue_wait_s: 30
+    num_ctx: 8192
+    keep_alive: 30m
+
+profiles:
+  # Window map (AI-11 §5.4): structured candidates with evidence, strict JSON.
+  voice_memory.window.map:
+    chain: [meta:muse-spark-1.3, ollama:qwen2.5:latest]
+    max_out: 3000
+    timeout_s: 90
+    temperature: 0.0
+    reasoning_effort: low
+    reasoning_budget: 4096
+  # Final report: title, cited summary, chapter titles.
+  voice_memory.report:
+    chain: [meta:muse-spark-1.3, ollama:qwen2.5:latest]
+    max_out: 1500
+    timeout_s: 60
+    temperature: 0.1
+    reasoning_effort: low
+    reasoning_budget: 2048
+  # Ask this meeting (private to the asker), live or after.
+  voice_memory.ask:
+    chain: [meta:muse-spark-1.3, ollama:qwen2.5:latest]
+    max_out: 700
+    timeout_s: 30
+    temperature: 0.1
+    reasoning_effort: low
+    reasoning_budget: 1536
+  # Catch me up since a point in the meeting.
+  voice_memory.catchup:
+    chain: [meta:muse-spark-1.3, ollama:qwen2.5:latest]
+    max_out: 700
+    timeout_s: 30
+    temperature: 0.1
+    reasoning_effort: minimal
+    reasoning_budget: 1024

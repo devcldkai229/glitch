@@ -134,10 +134,18 @@ func ParseViewerIdentity(s string) (broadcastID, userID uuid.UUID, err error) {
 	return b, u, nil
 }
 
-// AI purposes that may hold a capture identity (GL-ADR-062).
+// AI purposes that may hold a capture identity (GL-ADR-062/064). Each
+// purpose is a separate service with its own consent; one never reuses the
+// other's grant.
 const (
 	AIPurposeInterpreter = "interpreter"
+	AIPurposeVoiceMemory = "voice-memory"
 )
+
+// KnownAIPurpose reports a purpose Media mints capture tokens for.
+func KnownAIPurpose(p string) bool {
+	return p == AIPurposeInterpreter || p == AIPurposeVoiceMemory
+}
 
 // AIIdentity names a hidden, subscribe-only AI capture participant:
 // "ai:<purpose>:<speech session id>". It never parses as a user or viewer
@@ -154,7 +162,7 @@ func ParseAIIdentity(s string) (purpose string, sessionID uuid.UUID, err error) 
 		return "", uuid.Nil, ErrBadIdentity
 	}
 	purpose, id, ok := strings.Cut(rest, ":")
-	if !ok || purpose != AIPurposeInterpreter {
+	if !ok || !KnownAIPurpose(purpose) {
 		return "", uuid.Nil, ErrBadIdentity
 	}
 	sid, err := uuid.Parse(id)
