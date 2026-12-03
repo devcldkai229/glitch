@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { EmptyState, ErrorState, PageSkeleton } from "@/components/common/states";
 import { MeetingAnswer, MeetingAskBox } from "@/components/meetings/meeting-ask";
@@ -34,6 +34,7 @@ import { BffError } from "@/lib/bff/client";
 import { guessLanguage, speak, speechSupported, stopSpeaking } from "@/lib/interpreter/speech";
 import { cn } from "@/lib/utils";
 import {
+  briefingAudio,
   confirmItem,
   setItemDone,
   deleteMeeting,
@@ -83,6 +84,8 @@ function ReportBody({ data }: { data: MeetingReportWire }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => () => audio.current?.pause(), []);
   const key = ["voice-memory", "report", s.id];
   const done = s.status === "READY" || s.status === "PARTIAL";
 
@@ -135,11 +138,34 @@ function ReportBody({ data }: { data: MeetingReportWire }) {
     .join(". ");
   const readAloud = async () => {
     if (speaking) {
+      audio.current?.pause();
+      audio.current = null;
       stopSpeaking();
       setSpeaking(false);
       return;
     }
     setSpeaking(true);
+    // Server voice first (same text the reader may see, built by Voice Memory); browser voice otherwise.
+    const wav = await briefingAudio(s.id);
+    if (wav) {
+      const src = URL.createObjectURL(wav);
+      const player = new Audio(src);
+      const done = () => {
+        URL.revokeObjectURL(src);
+        if (audio.current === player) audio.current = null;
+        setSpeaking(false);
+      };
+      player.onended = done;
+      player.onerror = done;
+      audio.current = player;
+      try {
+        await player.play();
+        return;
+      } catch {
+        done();
+        setSpeaking(true);
+      }
+    }
     await speak(briefing, guessLanguage(briefing, "vi"), () => setSpeaking(false));
   };
 

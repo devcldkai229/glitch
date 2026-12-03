@@ -188,6 +188,11 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 - **Kiểm:** LocalStack có chạy không (`docker ps --filter name=glitch-localstack`); topic SNS có tồn tại không (sau khi LocalStack khởi động lại cần `pnpm s3:restore`); log worker `|= "outbox"` có `publish failed`.
 - **Xử lý:** khởi động lại LocalStack rồi `pnpm s3:restore`; relay tự phát lại. Publisher chỉ cho phép endpoint LocalStack, nên lỗi cấu hình endpoint sẽ làm relay từ chối chứ không gửi ra AWS thật.
 
+### <a id="voice-memory-tts"></a>Đọc tóm tắt bằng giọng server lỗi (`VoiceMemoryTtsFailing`, P3)
+- **Ý nghĩa:** endpoint `POST /v1/meetings/{id}/briefing/audio` liên tục trả `tts_unavailable` hoặc lỗi. Web tự chuyển sang giọng của trình duyệt, nên tính năng vẫn dùng được nhưng chất lượng giọng phụ thuộc máy người dùng.
+- **Kiểm:** file giọng Piper có ở `TTS_VOICES_DIR` không (mặc định `%USERPROFILE%\.glitch\piper`, cần `<voice>.onnx` và `<voice>.onnx.json`); `uv run --frozen python -c "import piper"` trong workspace; log API `|= "briefing"`; cờ `VOICE_MEMORY_TTS_ENABLED`.
+- **Xử lý:** tải lại giọng `vi_VN-vais1000-medium` / `en_US-lessac-medium` từ `rhasspy/piper-voices` vào thư mục trên rồi khởi động lại API (giọng được nạp lười ở lần dùng đầu). Muốn tắt hẳn thì đặt `VOICE_MEMORY_TTS_ENABLED=false`; web vẫn dùng giọng trình duyệt.
+
 ## Hạ tầng
 
 ### <a id="postgres-down"></a>PostgreSQL chết (`PostgresDown`, P0)

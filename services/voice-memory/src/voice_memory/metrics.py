@@ -46,6 +46,12 @@ class _Metrics:
         )
         self.purges = Counter("voice_memory_purges_total", "Purges by outcome", ["outcome"])
         self.outbox = Counter("voice_memory_outbox_total", "Outbox relay by outcome", ["outcome"])
+        self.tts = Counter(
+            "voice_memory_tts_total", "Spoken briefings by language and outcome", ["language", "outcome"]
+        )
+        self.tts_seconds = Histogram(
+            "voice_memory_tts_seconds", "Briefing text to WAV", buckets=(0.1, 0.25, 0.5, 1, 2, 4, 8)
+        )
         self.outbox_pending = Gauge("voice_memory_outbox_pending", "Unpublished outbox rows")
 
 

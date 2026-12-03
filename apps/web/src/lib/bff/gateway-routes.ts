@@ -84,7 +84,8 @@ const RULES: Record<GatewayService, ServiceRule> = {
     prefixes: ["v1/meetings"],
     publicPaths: [],
     methods: new Set(["GET", "POST", "DELETE"]),
-    deny: [/^v1\/meetings\/[^/]+\/events$/],
+    // SSE and the WAV briefing have their own BFF routes (the gateway forwards text bodies only).
+    deny: [/^v1\/meetings\/[^/]+\/events$/, /^v1\/meetings\/[^/]+\/briefing\/audio$/],
   },
 };
 

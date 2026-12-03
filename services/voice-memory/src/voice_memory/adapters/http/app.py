@@ -20,7 +20,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Query, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from glitch_ai.asgi import FASTAPI_TELEMETRY_OFF, ObservabilityMiddleware
@@ -29,6 +29,7 @@ from glitch_ai.clients.errors import AuthorityUnavailable, InvalidRequest
 from glitch_ai.clients.http import NotFound, Unavailable
 from glitch_ai.clients.identity import InactiveUser
 from glitch_ai.guard.ratelimit import Limit
+from glitch_ai.speech.tts import TtsUnavailable
 from glitch_ai.tracing import inject
 from voice_memory.adapters.postgres.store import SessionConflict
 from voice_memory.application.ask import AnswerUnavailable, Unanswerable
@@ -44,6 +45,7 @@ from voice_memory.application.sessions import (
 )
 from voice_memory.container import Container
 from voice_memory.domain.session import DONE, LIVE, Decision
+from voice_memory.metrics import metrics
 
 log = logging.getLogger("voice_memory.http")
 
@@ -69,6 +71,7 @@ _ERRORS: tuple[tuple[type[Exception], int, str, str], ...] = (
     (NotAParticipant, 422, "assignee_invalid", "the assignee must be a meeting participant"),
     (NotTrackable, 403, "not_trackable", "only the assignee or the confirmer can tick this action item"),
     (BadCursor, 400, "invalid_cursor", "invalid cursor"),
+    (TtsUnavailable, 503, "tts_unavailable", "spoken briefings are unavailable right now"),
     (Unanswerable, 422, "invalid_question", "ask a question of at most 500 characters"),
     (AnswerUnavailable, 503, "answer_unavailable", "the assistant is temporarily unavailable"),
     (Unavailable, 503, "unavailable", "a dependency is unavailable"),
@@ -139,6 +142,10 @@ class AskBody(BaseModel):
 
 class CatchUpBody(BaseModel):
     since_ms: int = Field(default=0, ge=0)
+
+
+class BriefingBody(BaseModel):
+    language: Literal["vi", "en"] | None = None
 
 
 class DoneBody(BaseModel):
@@ -334,6 +341,36 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
             expected_version=body.expected_version,
             assignee_id=_uuid(body.assignee_id, "assignee_id") if body.assignee_id else None,
             traceparent=_traceparent(),
+        )
+
+    @app.post("/v1/meetings/{session_id}/briefing/audio")
+    async def briefing_audio(
+        session_id: str,
+        body: BriefingBody,
+        c: Annotated[Container, Depends(container)],
+        user_id: Annotated[str, Depends(principal)],
+    ) -> Response:
+        """Spoken briefing as a WAV, synthesized locally per request and never stored."""
+        await _limit(c, "ask", user_id, ASK_LIMIT)
+        a = await c.sessions.access(user_id, _uuid(session_id, "session_id"))
+        if c.tts is None:
+            raise TtsUnavailable("disabled")
+        text, lang = await c.notes.briefing(a, body.language)
+        started = time.perf_counter()
+        try:
+            speech = await c.tts.synthesize(text, lang)
+        except TtsUnavailable:
+            metrics.tts.labels(lang, "unavailable").inc()
+            raise
+        except Exception:
+            metrics.tts.labels(lang, "error").inc()
+            raise
+        metrics.tts.labels(lang, "ok").inc()
+        metrics.tts_seconds.observe(time.perf_counter() - started)
+        return Response(
+            content=speech.wav,
+            media_type="audio/wav",
+            headers={"Cache-Control": "no-store", "X-Briefing-Language": lang},
         )
 
     @app.post("/v1/meetings/{session_id}/items/{item_id}/done")

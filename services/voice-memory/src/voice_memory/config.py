@@ -71,6 +71,9 @@ class Settings:
     capture_enabled: bool
     window_s: int
     log_level: str
+    tts_enabled: bool = True
+    tts_voices_dir: str = ""
+    tts_voices: tuple[tuple[str, str], ...] = ()
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -112,4 +115,11 @@ class Settings:
             capture_enabled=os.environ.get("VOICE_MEMORY_CAPTURE_ENABLED", "true").lower() != "false",
             window_s=_int("ANALYSIS_WINDOW_S", 300),
             log_level=os.environ.get("LOG_LEVEL", "INFO"),
+            # Spoken briefing (local Piper; voices are downloaded outside the repo).
+            tts_enabled=os.environ.get("VOICE_MEMORY_TTS_ENABLED", "true").lower() != "false",
+            tts_voices_dir=os.environ.get("TTS_VOICES_DIR") or str(Path.home() / ".glitch" / "piper"),
+            tts_voices=(
+                ("vi", os.environ.get("TTS_VOICE_VI", "vi_VN-vais1000-medium")),
+                ("en", os.environ.get("TTS_VOICE_EN", "en_US-lessac-medium")),
+            ),
         )

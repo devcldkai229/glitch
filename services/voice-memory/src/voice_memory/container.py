@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 
 from redis.asyncio import Redis
 
@@ -13,6 +14,7 @@ from glitch_ai.clients.identity import GrpcUserResolver
 from glitch_ai.clients.media import MediaInternal
 from glitch_ai.guard.ratelimit import RateLimiter
 from glitch_ai.providers.registry import ProviderRegistry, RegistryConfig
+from glitch_ai.speech.tts import PiperSynthesizer, SpeechSynthesizer
 from voice_memory.adapters.outbound.clients import IdentityNames, SearchRetrieve, SnsPublisher
 from voice_memory.adapters.postgres.store import Store, create_pool
 from voice_memory.application.analysis import Analyzer
@@ -42,6 +44,7 @@ class Container:
     asker: Asker
     notes: Notes
     rate: RateLimiter
+    tts: SpeechSynthesizer | None = None
 
     async def aclose(self) -> None:
         for close in (
@@ -94,4 +97,7 @@ async def build(settings: Settings, *, pool_size: int = 8) -> Container:
         asker=asker,
         notes=Notes(store=store, asker=asker, access=sessions.access),
         rate=RateLimiter(redis, "vm:rl"),
+        tts=PiperSynthesizer(Path(settings.tts_voices_dir), dict(settings.tts_voices))
+        if settings.tts_enabled
+        else None,
     )

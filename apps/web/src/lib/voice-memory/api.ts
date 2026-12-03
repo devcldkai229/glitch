@@ -202,6 +202,23 @@ export function deleteMeeting(id: string) {
   return bffFetch<{ id: string; status: MeetingStatus }>(sid(id), { method: "DELETE" });
 }
 
+/**
+ * Spoken briefing synthesized by Voice Memory (local Piper). Null when the
+ * service cannot speak right now; the caller falls back to the browser voice.
+ */
+export async function briefingAudio(id: string): Promise<Blob | null> {
+  try {
+    const res = await fetch(`/api/bff/meeting-briefing?${new URLSearchParams({ session: id })}`, {
+      method: "POST",
+      cache: "no-store",
+    });
+    const type = res.headers.get("content-type") ?? "";
+    return res.ok && type.startsWith("audio/wav") ? await res.blob() : null;
+  } catch {
+    return null;
+  }
+}
+
 export function meetingEventsUrl(id: string): string {
   return `/api/bff/meeting-events?${new URLSearchParams({ session: id })}`;
 }

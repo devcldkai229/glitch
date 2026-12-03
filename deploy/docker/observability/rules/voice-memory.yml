@@ -103,3 +103,16 @@ groups:
           logs: '{service_name="voice-memory", unit="worker"} |= "outbox"'
           traces: http://localhost:16686/search?service=voice-memory
           runbook: docs/observability/runbooks.md#voice-memory-outbox
+      - alert: VoiceMemoryTtsFailing
+        # Spoken briefings fail (Piper voices missing, model load or synthesis error);
+        # the web falls back to the browser voice, so this is degraded, not down.
+        expr: sum(increase(voice_memory_tts_total{job="voice-memory", outcome=~"error|unavailable"}[15m])) > 3
+        for: 5m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: api }
+        annotations:
+          summary: "{{ $value | humanize }} spoken briefings failed in 15 minutes."
+          impact: Read aloud uses the browser voice instead of the server voice (quality varies by browser, no Vietnamese voice on some systems).
+          dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+          logs: '{service_name="voice-memory", unit="api"} |= "briefing"'
+          traces: http://localhost:16686/search?service=voice-memory
+          runbook: docs/observability/runbooks.md#voice-memory-tts

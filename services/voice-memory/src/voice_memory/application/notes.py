@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from datetime import datetime
 from typing import Any, Protocol
 
+from glitch_ai.speech.languages import guess
 from voice_memory.adapters.postgres.store import OutboxEvent, SessionConflict, Store, item_from_row
 from voice_memory.application.analysis import Speakers
 from voice_memory.application.ask import Asker
@@ -33,6 +35,14 @@ class InvalidMove(Exception):
 
 class NotAParticipant(Exception):
     """ASSIGNEE_INVALID: an action item can only be assigned to a participant."""
+
+
+_CITE = re.compile(r"\s*\[E\d{1,3}\]")
+_CLOSED = frozenset({"SUPERSEDED", "REVOKED", "REJECTED"})
+_LABELS = {
+    "vi": {"decision": "Quyết định", "action": "Việc cần làm", "untitled": "Cuộc họp"},
+    "en": {"decision": "Decision", "action": "Action item", "untitled": "Meeting"},
+}
 
 
 class NotTrackable(Exception):
@@ -252,3 +262,24 @@ class Notes:
             "items": out,
             "next_cursor": _cursor(last["confirmed_at"], str(last["id"])) if more and last else None,
         }
+
+    async def briefing(self, a: Access, language: str | None = None) -> tuple[str, str]:
+        """The spoken briefing: title, the summary when this reader may see it,
+        then open decisions and action items. Built only from what `report`
+        shows this reader. Returns (text, language)."""
+        rep = await self.report(a)
+        content = (rep["report"] or {}).get("content") or {}
+        summary = _CITE.sub("", str(content.get("summary") or "")).strip()
+        live = [i for i in rep["items"] if i["state"] not in _CLOSED and not i.get("done")]
+        decisions = [i["statement"] for i in live if i["kind"] == "DECISION"]
+        actions = [i["statement"] for i in live if i["kind"] == "ACTION"]
+        lang = language or guess(" ".join([summary, *decisions, *actions]), default="vi")
+        lb = _LABELS.get(lang, _LABELS["en"])
+        title = str(content.get("title") or a.session.title or lb["untitled"])
+        parts = [
+            title,
+            summary,
+            *(f"{lb['decision']}: {d}" for d in decisions),
+            *(f"{lb['action']}: {x}" for x in actions),
+        ]
+        return ". ".join(p.rstrip(". ") for p in parts if p), lang

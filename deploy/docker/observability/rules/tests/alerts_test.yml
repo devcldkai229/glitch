@@ -419,3 +419,27 @@ tests:
       - eval_time: 5m
         alertname: VoiceMemoryPurgeFailing
         exp_alerts: []
+
+  # Spoken briefings keep failing: fires; a few successes do not.
+  - name: voice memory tts failing
+    interval: 1m
+    input_series:
+      - series: 'voice_memory_tts_total{language="vi", outcome="unavailable", job="voice-memory", unit="api"}'
+        values: '0x5 1+1x30'
+      - series: 'voice_memory_tts_total{language="vi", outcome="ok", job="voice-memory", unit="api"}'
+        values: '0+2x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: VoiceMemoryTtsFailing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: VoiceMemoryTtsFailing
+        exp_alerts:
+          - exp_labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: api }
+            exp_annotations:
+              summary: "15 spoken briefings failed in 15 minutes."
+              impact: Read aloud uses the browser voice instead of the server voice (quality varies by browser, no Vietnamese voice on some systems).
+              dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+              logs: '{service_name="voice-memory", unit="api"} |= "briefing"'
+              traces: http://localhost:16686/search?service=voice-memory
+              runbook: docs/observability/runbooks.md#voice-memory-tts

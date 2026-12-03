@@ -139,6 +139,11 @@ test("interpreter: translate and speech sessions pass; the caption stream and in
 test("voice memory: meeting routes pass; the live events stream and other prefixes do not", () => {
   const id = "0190c3a2-1111-7000-8000-000000000001";
   assert.equal(matchGatewayRoute("voicememory", "POST", ["v1", "meetings"])?.servicePath, "/v1/meetings");
+  assert.equal(matchGatewayRoute("voicememory", "POST", ["v1", "meetings", "abc", "briefing", "audio"]), null);
+  assert.equal(
+    matchGatewayRoute("voicememory", "GET", ["v1", "meetings", "me", "action-items"])?.servicePath,
+    "/v1/meetings/me/action-items",
+  );
   assert.notEqual(matchGatewayRoute("voicememory", "GET", ["v1", "meetings", id]), null);
   assert.notEqual(matchGatewayRoute("voicememory", "DELETE", ["v1", "meetings", id]), null);
   assert.notEqual(matchGatewayRoute("voicememory", "POST", ["v1", "meetings", id, "items", id, "confirm"]), null);

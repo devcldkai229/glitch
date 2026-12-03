@@ -51,7 +51,7 @@ plugins = ["pydantic.mypy"]
 exclude = ["/gen/"]
 
 [[tool.mypy.overrides]]
-module = ["glitch_ai.gen.*", "faster_whisper.*", "grpc.*", "aioboto3.*", "aiobotocore.*", "testcontainers.*", "fakeredis.*", "respx.*"]
+module = ["glitch_ai.gen.*", "faster_whisper.*", "piper.*", "grpc.*", "aioboto3.*", "aiobotocore.*", "testcontainers.*", "fakeredis.*", "respx.*"]
 ignore_missing_imports = true
 ignore_errors = true
 

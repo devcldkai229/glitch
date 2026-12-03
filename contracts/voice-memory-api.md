@@ -131,6 +131,18 @@ segments after `since_ms` that the caller may see.
 
 ## Changes
 
+### `POST /v1/meetings/{id}/briefing/audio`
+
+`{ "language": "vi" | "en" | null }` → `audio/wav` (16-bit mono), `Cache-Control:
+no-store`, header `X-Briefing-Language`. The briefing (title, summary when the
+caller may see it, open decisions and action items) is built from what
+`GET /v1/meetings/{id}` shows this caller and synthesized locally with Piper
+per request; neither text nor audio is stored or sent to a provider. Language
+defaults to a guess from the notes. `503 tts_unavailable` (voices missing or
+`VOICE_MEMORY_TTS_ENABLED=false`): the web falls back to the browser voice.
+Web proxy: `POST /api/bff/meeting-briefing?session=<id>&lang=` (the generic
+gateway forwards text only and refuses this path).
+
 ### `POST /v1/meetings/{id}/items/{item_id}/confirm`
 
 `{ "state": "CONFIRMED_BY_USER" | "REVOKED" | "CONFIRMED" | "REJECTED",
