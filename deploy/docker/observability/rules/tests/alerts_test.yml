@@ -13,6 +13,7 @@ rule_files:
   - ../observability.yml
   - ../interpreter.yml
   - ../voice-memory.yml
+  - ../search.yml
 
 evaluation_interval: 30s
 
@@ -443,3 +444,138 @@ tests:
               logs: '{service_name="voice-memory", unit="api"} |= "briefing"'
               traces: http://localhost:16686/search?service=voice-memory
               runbook: docs/observability/runbooks.md#voice-memory-tts
+
+  # Search indexer: a third of events failing fires; healthy traffic does not.
+  - name: search indexer failing
+    interval: 1m
+    input_series:
+      - series: 'search_index_events_total{outcome="failed", job="search", unit="indexer"}'
+        values: '0x5 0+30x40'
+      - series: 'search_index_events_total{outcome="ok", job="search", unit="indexer"}'
+        values: '0+60x45'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SearchIndexerFailing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SearchIndexerFailing
+        exp_alerts:
+          - exp_labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: indexer }
+            exp_annotations:
+              summary: "33.33% of message events fail to index."
+              impact: New, edited and deleted messages do not show up (or still show up) in search and Ask until indexing recovers.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=search
+              logs: '{service_name="search", unit="indexer"} |= "event failed"'
+              traces: http://localhost:16686/search?service=search
+              runbook: docs/observability/runbooks.md#search-indexing
+
+  # Chunk queue: an entry older than 30 min for 15 min fires, not before.
+  - name: search chunk backlog stale
+    interval: 1m
+    input_series:
+      - series: 'search_dirty_oldest_seconds{job="search", unit="chunker"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: SearchChunkBacklogStale
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: SearchChunkBacklogStale
+        exp_alerts:
+          - exp_labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: chunker }
+            exp_annotations:
+              summary: 'The oldest channel in the chunk queue has waited 50m 0s.'
+              impact: Ask and semantic search answer from older conversations; recent messages are only found by keyword.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=search
+              logs: '{service_name="search", unit="chunker"} |= "chunk claim failed"'
+              traces: http://localhost:16686/search?service=search
+              runbook: docs/observability/runbooks.md#search-indexing
+
+  # A parked message in a DLQ fires per queue; an empty DLQ does not.
+  - name: sqs dead letters
+    interval: 1m
+    input_series:
+      - series: 'sqs_queue_messages{queue="glitch-local-community", kind="dlq", state="visible", job="sqs"}'
+        values: '0x3 2x20'
+      - series: 'sqs_queue_messages{queue="glitch-local-search", kind="dlq", state="visible", job="sqs"}'
+        values: '0x23'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SqsDeadLetters
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: SqsDeadLetters
+        exp_alerts:
+          - exp_labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, component: sqs, queue: glitch-local-community }
+            exp_annotations:
+              summary: "2 message(s) in the dead-letter queue of glitch-local-community."
+              impact: The consumer of this queue skipped these events (a missed notification, index update or saga step) until they are replayed.
+              dashboard: http://localhost:3001/d/glitch-infra
+              logs: '{service_name=~".+"} |= "sqs" | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?tags=%7B%22error%22%3A%22true%22%7D
+              runbook: docs/observability/runbooks.md#sqs-backlog
+
+  # A queue that never drains fires; one that drains, and the consumer-less
+  # realtime queue, do not.
+  - name: sqs queue backlog
+    interval: 1m
+    input_series:
+      - series: 'sqs_queue_messages{queue="glitch-local-notification", kind="main", state="visible", job="sqs"}'
+        values: '500+10x40'
+      - series: 'sqs_queue_messages{queue="glitch-local-search", kind="main", state="visible", job="sqs"}'
+        values: '500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500'
+      - series: 'sqs_queue_messages{queue="glitch-local-realtime", kind="main", state="visible", job="sqs"}'
+        values: '7000+1x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SqsQueueBacklog
+        exp_alerts:
+          - exp_labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, component: sqs, queue: glitch-local-notification, kind: main, state: visible, job: sqs }
+            exp_annotations:
+              summary: "glitch-local-notification holds 650 messages and has not drained for 15 minutes."
+              impact: Its consumer lags; notifications, search updates or saga steps arrive late.
+              dashboard: http://localhost:3001/d/glitch-infra
+              logs: '{service_name=~".+"} |= "sqs"'
+              traces: http://localhost:16686/search
+              runbook: docs/observability/runbooks.md#sqs-backlog
+
+  # LocalStack stops answering while the exporter runs.
+  - name: localstack down
+    interval: 1m
+    input_series:
+      - series: 'sqs_exporter_up{job="sqs"}'
+        values: '1x3 0x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: LocalStackDown
+        exp_alerts:
+          - exp_labels: { priority: P1, severity: high, channel: infrastructure, owner: team-platform, service: localstack, component: localstack }
+            exp_annotations:
+              summary: LocalStack does not answer SQS calls (SNS, SQS and S3 are unavailable).
+              impact: Domain events stop (outboxes wait, notifications, search indexing and sagas stall); uploads and media files fail.
+              dashboard: http://localhost:3001/d/glitch-infra
+              logs: docker logs glitch-localstack --since 10m
+              traces: http://localhost:16686/search?tags=%7B%22error%22%3A%22true%22%7D
+              runbook: docs/observability/runbooks.md#localstack
+
+  # Elasticsearch down behind a running exporter.
+  - name: elasticsearch down
+    interval: 1m
+    input_series:
+      - series: 'elasticsearch_node_stats_up{job="elasticsearch", optional="true"}'
+        values: '1x3 0x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ElasticsearchDown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: ElasticsearchDown
+        exp_alerts:
+          - exp_labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-ai, service: elasticsearch, component: elasticsearch }
+            exp_annotations:
+              summary: Elasticsearch does not answer its health check.
+              impact: Search and Ask fail; the search indexer leaves events on SQS until it is back.
+              dashboard: http://localhost:3001/d/glitch-infra
+              logs: docker logs glitch-elasticsearch --since 10m
+              traces: http://localhost:16686/search?service=search
+              runbook: docs/observability/runbooks.md#elasticsearch

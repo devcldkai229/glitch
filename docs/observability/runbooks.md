@@ -130,6 +130,16 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 ### <a id="degradation"></a>Breaker mở (`CircuitOpen`)
 - Ma trận hạ cấp: `docs/architecture/slo.md` §4. Breaker thử đóng lại sau 10 s. Sửa `target`, không sửa caller.
 
+### <a id="search-indexing"></a>Search không cập nhật kịp (`SearchIndexerFailing`, `SearchChunkBacklogStale`, P3)
+- **Ý nghĩa:** indexer không áp dụng được event tin nhắn (event nằm lại SQS để giao lại), hoặc hàng đợi chunk (`search.chunk_dirty_channels`) có kênh chờ quá 30 phút. Tìm kiếm và Ask trả kết quả cũ hoặc thiếu tin mới; không có gì sai quyền bị lộ vì ACL vẫn kiểm lúc truy vấn.
+- **Kiểm:**
+  - Elasticsearch có chạy không: `docker ps --filter name=glitch-elasticsearch`.
+  - Ollama (embedding `bge-m3`) có chạy không: `curl -s http://127.0.0.1:11434/api/tags`.
+  - Community/Messaging trả lời không (chunker đọc danh sách kênh và tin nhắn qua gRPC/REST nội bộ).
+  - Log: `{service_name="search", unit="indexer"} |= "event failed"` và `{service_name="search", unit="chunker"} |= "chunk claim failed"`.
+  - Kích thước và tuổi hàng đợi: metric `search_dirty_channels`, `search_dirty_oldest_seconds`.
+- **Xử lý:** bật lại phụ thuộc bị chết; indexer nhận lại event từ SQS, chunker tự thử lại với backoff (tối đa vài phút mỗi kênh). Kênh của community đã xoá được chunker tự bỏ khỏi hàng đợi. Nếu chỉ mục lệch sau sự cố dài, chạy lại `pnpm search:backfill <communityId>`.
+
 ### <a id="interpreter-translation"></a>Dịch lỗi nhiều (`InterpreterTranslationsFailing`, P3)
 - **Ý nghĩa:** hơn 30 % lượt dịch (`kind=message` hoặc `caption`) kết thúc mà không có bản dịch. Người dùng thấy "chưa dịch được" và vẫn đọc được bản gốc. Không có bản dịch sai nào được hiển thị.
 - **Kiểm:**
@@ -212,6 +222,23 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 
 ### <a id="redis-memory"></a>Redis gần đầy hoặc evict (`RedisMemoryHigh`, `RedisEvictions`)
 - `redis-cli --bigkeys`; xem TTL của cache. Tăng `maxmemory` hoặc giảm TTL.
+
+### <a id="localstack"></a>LocalStack chết (`LocalStackDown`, P1)
+- `docker ps --filter name=glitch-localstack`, rồi `docker logs glitch-localstack --since 10m`.
+- `docker start glitch-localstack`. Sau khi khởi động lại, kiểm topic, queue và bucket còn đủ không (`PERSISTENCE=1` giữ trạng thái); nếu mất thì `pnpm s3:restore`. Bootstrap `ready.d` tự tạo lại topic, queue, DLQ và filter.
+- Outbox của các service giữ event trong lúc này và tự phát lại khi LocalStack trở lại. **Không** xoá volume `localstack_data`.
+
+### <a id="sqs-backlog"></a>Hàng đợi SQS tồn đọng hoặc có dead letter (`SqsQueueBacklog`, `SqsDeadLetters`)
+- **Ý nghĩa:** `SqsQueueBacklog`: queue chính không lúc nào về dưới 100 message trong 15 phút, tức consumer của nó chết hoặc không theo kịp. `SqsDeadLetters`: message đã bị giao 5 lần mà consumer vẫn lỗi, nên SQS chuyển sang `<queue>-dlq`; nó **không** tự được xử lý lại.
+- **Consumer của từng queue:** `glitch-local-notification` → notification-worker; `-identity`, `-messaging`, `-community`, `-subscription` → worker của service đó; `-community-discovery` → community-worker; `-search` → search-indexer. `realtime` và `moderation` chưa có consumer SQS nên không có alert backlog.
+- **Kiểm:** consumer có chạy không (`pnpm services:logs`, alert `ServiceUnitDown`); log của consumer quanh lúc lỗi (`|= "sqs"`, `|= "event failed"`); xem nội dung message trong DLQ bằng lệnh đọc (không xoá): `docker exec glitch-localstack awslocal sqs receive-message --queue-url <dlq-url> --visibility-timeout 0 --max-number-of-messages 10`.
+- **Xử lý:** sửa nguyên nhân trong consumer trước. Sau đó owner quyết định phát lại (`awslocal sqs start-message-move-task --source-arn <dlq-arn>`) hay bỏ. Các consumer đều idempotent theo `event_id`, nên phát lại an toàn. Agent không tự chạy lệnh di chuyển hay xoá message.
+
+### <a id="elasticsearch"></a>Elasticsearch chết, đỏ hoặc gần hết heap (`ElasticsearchDown`, `ElasticsearchClusterRed`, `ElasticsearchHeapHigh`)
+- Chỉ chạy với profile `ai`: `docker compose --profile ai up -d elasticsearch elasticsearch-exporter`.
+- `docker logs glitch-elasticsearch --since 10m`: OOM, đĩa đầy, shard không gán được. `curl -s -u elastic:<mật khẩu> http://127.0.0.1:9200/_cluster/allocation/explain` cho biết shard nào và vì sao (không in mật khẩu ra log).
+- Heap: tăng `ES_JAVA_OPTS` trong `deploy/docker/.env` (mặc định 1 GB) nếu máy còn RAM.
+- Khi ES trở lại, indexer nhận lại event còn trên SQS; nếu chỉ mục bị mất thì chạy `pnpm search:backfill <communityId>`. **Không** xoá volume `es_data` khi chưa hỏi owner.
 
 ### <a id="edge-errors"></a>Lỗi ở edge (`EdgeErrorRateHigh`, `TraefikConfigReloadFailed`)
 - 5xx tại Traefik mà service không thấy thì backend không tới được (port sai, service chết).

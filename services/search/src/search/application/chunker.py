@@ -25,6 +25,7 @@ from glitch_ai.clients.messaging import MessageReader, MessageRow
 from glitch_ai.providers.errors import ProviderError
 from glitch_ai.providers.registry import ResilientEmbedding
 from glitch_ai.tracing import tracer
+from search import metrics
 from search.adapters.es.index import ChunkDoc, EsIndex, MessageDoc
 from search.adapters.postgres.store import DirtyClaim, DirtyMark, LedgerWrite, SearchStore, iso
 from search.application.hydrate import to_line
@@ -103,7 +104,9 @@ class Chunker:
                     exc_info=True,
                 )
                 await self.store.release_dirty(claim, backoff_s=backoff)
+                metrics.chunk_claims.labels(outcome="retry").inc()
                 continue
+            metrics.chunk_claims.labels(outcome="ok").inc()
             total = ChunkStats(
                 total.channels,
                 total.embedded + s.embedded,

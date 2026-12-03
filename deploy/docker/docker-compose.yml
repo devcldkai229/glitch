@@ -484,6 +484,37 @@ services:
     networks:
       - glitch
 
+  # LocalStack has no metrics endpoint: queue and DLQ depth, read-only
+  # (ListQueues + GetQueueAttributes only). Stock image, stdlib script.
+  sqs-exporter:
+    profiles: ["obs"]
+    image: python:3.12-alpine
+    container_name: glitch-sqs-exporter
+    restart: unless-stopped
+    command: ["python", "-I", "/app/sqs_exporter.py"]
+    environment:
+      SQS_ENDPOINT: http://localstack:4566
+      AWS_REGION: ${AWS_DEFAULT_REGION:-ap-southeast-1}
+    volumes:
+      - ./observability/sqs-exporter:/app:ro
+    mem_limit: 48m
+    networks:
+      - glitch
+
+  # Elasticsearch health, heap and disk; runs only with ES (profile ai).
+  elasticsearch-exporter:
+    profiles: ["ai"]
+    image: prometheuscommunity/elasticsearch-exporter:v1.8.0
+    container_name: glitch-elasticsearch-exporter
+    restart: unless-stopped
+    command: ["--es.uri=http://elasticsearch:9200", "--es.timeout=5s"]
+    environment:
+      ES_USERNAME: elastic
+      ES_PASSWORD: ${ELASTIC_PASSWORD:?set ELASTIC_PASSWORD in deploy/docker/.env}
+    mem_limit: 48m
+    networks:
+      - glitch
+
   # Alerts from Prometheus, grouped and routed by severity (risk R-06).
   # Host port 9097: 9093 is Broadcast's metrics port on the host.
   alertmanager:

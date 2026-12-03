@@ -94,30 +94,36 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P2 | `LoginFailuresSpike` | team-security | `sum(rate(http_server_requests_total{service="identity", route="POST /auth/login", code=~"4.."}[5m])) * 60 > 30` | 5m | Possible credential stuffing. Real users may be locked out by Cognito protections. | [#login-failures](runbooks.md#login-failures) |
 | P3 | `RateLimitedSpike` | team-security | `sum by (service) (rate(http_server_requests_total{code="429"}[5m])) * 60 > 60` | 10m | A client is being throttled (abuse, or a buggy retry loop in the web app). | [#rate-limited](runbooks.md#rate-limited) |
 
-### #alerts-infrastructure (18)
+### #alerts-infrastructure (24)
 
 | Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
 |---|---|---|---|---|---|---|
 | P0 | `PostgresDown` | team-platform | `max(pg_up) == 0` | 1m | All writes and most reads fail across every service. Payments wait, and the outboxes stop. | [#postgres-down](runbooks.md#postgres-down) |
 | P1 | `AlertNotificationsFailing` | team-platform | `sum by (integration) (increase(alertmanager_notifications_failed_total[10m])) > 0` | — | On-call may not be receiving alerts (a wrong or revoked webhook, or Slack is down). | [#alert-delivery](runbooks.md#alert-delivery) |
+| P1 | `LocalStackDown` | team-platform | `max(sqs_exporter_up) == 0` | 3m | Domain events stop (outboxes wait, notifications, search indexing and sagas stall); uploads and media files fail. | [#localstack](runbooks.md#localstack) |
 | P1 | `PrometheusNotificationsDropped` | team-platform | `increase(prometheus_notifications_dropped_total[10m]) > 0 or increase(prometheus_notifications_errors_total…` | — | Firing alerts may not reach Slack. | [#alert-delivery](runbooks.md#alert-delivery) |
 | P1 | `RedisDown` | team-platform | `redis_up == 0` | 1m | Rate limits fail closed, leaderboards and caches are empty, and live presence breaks (redis-live). | [#redis-down](runbooks.md#redis-down) |
 | P2 | `CollectorDroppingTelemetry` | team-platform | `sum by (exporter) (rate({__name__=~"otelcol_exporter_send_failed_(spans\|log_records\|metric_points)(_total)?…` | 5m | Traces and logs for this period are incomplete. | [#collector-backpressure](runbooks.md#collector-backpressure) |
 | P2 | `CollectorQueueFilling` | team-platform | `max by (exporter) (otelcol_exporter_queue_size) / max by (exporter) (otelcol_exporter_queue_capacity) > 0.7` | 5m | Its backend (Jaeger or Loki) is down or slow; at 100 % new traces and logs are dropped. | [#collector-backpressure](runbooks.md#collector-backpressure) |
 | P2 | `EdgeErrorRateHigh` | team-platform | `sum by (service) (rate(traefik_service_requests_total{code=~"5.."}[5m])) / clamp_min(sum by (service) (rate…` | 5m | Users reaching this route through the gateway see errors. | [#edge-errors](runbooks.md#edge-errors) |
-| P2 | `InfraExporterDown` | team-platform | `up{job=~"postgres\|redis\|traefik"} == 0` | 3m | No direct impact, but a real outage of … would not be detected. | [#telemetry-gap](runbooks.md#telemetry-gap) |
+| P2 | `ElasticsearchClusterRed` | team-ai | `max(elasticsearch_cluster_health_status{color="red"}) == 1` | 5m | Search and Ask miss part of the history or fail. | [#elasticsearch](runbooks.md#elasticsearch) |
+| P2 | `ElasticsearchDown` | team-ai | `max(elasticsearch_node_stats_up) == 0` | 3m | Search and Ask fail; the search indexer leaves events on SQS until it is back. | [#elasticsearch](runbooks.md#elasticsearch) |
+| P2 | `InfraExporterDown` | team-platform | `up{job=~"postgres\|redis\|traefik\|sqs"} == 0` | 3m | No direct impact, but a real outage of … would not be detected. | [#telemetry-gap](runbooks.md#telemetry-gap) |
 | P2 | `LokiIngestionErrors` | team-platform | `sum(rate(loki_request_duration_seconds_count{route=~"otlp_v1_logs\|loki_api_v1_push\|/logproto.Pusher/Push", …` | 5m | Logs queue in the Collector, and are dropped once its queue is full. | [#collector-backpressure](runbooks.md#collector-backpressure) |
 | P2 | `PostgresConnectionsHigh` | team-platform | `sum(pg_stat_activity_count) / max(pg_settings_max_connections) > 0.8` | 5m | New connections will soon be refused, and requests will fail with 5xx. | [#postgres-connections](runbooks.md#postgres-connections) |
 | P2 | `PostgresDeadlocks` | team-platform | `sum by (datname) (increase(pg_stat_database_deadlocks[10m])) > 0` | — | Some transactions were aborted and retried or failed (a lock-ordering bug). | [#postgres-deadlocks](runbooks.md#postgres-deadlocks) |
 | P2 | `RedisMemoryHigh` | team-platform | `redis_memory_used_bytes / (redis_memory_max_bytes > 0) > 0.9` | 5m | Keys start being evicted (cached leaderboards, presence). | [#redis-memory](runbooks.md#redis-memory) |
 | P2 | `RuleEvaluationFailures` | team-platform | `sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total[10m])) > 0` | — | The alerts in that group are blind. | [#rule-failures](runbooks.md#rule-failures) |
+| P2 | `SqsDeadLetters` | team-platform | `sum by (queue) (sqs_queue_messages{kind="dlq", state="visible"}) > 0` | 5m | The consumer of this queue skipped these events (a missed notification, index update or saga step) until they are replayed. | [#sqs-backlog](runbooks.md#sqs-backlog) |
+| P2 | `SqsQueueBacklog` | team-platform | `min_over_time(sqs_queue_messages{kind="main", state="visible", queue!~"glitch-local-(realtime\|moderation)"}[15m]) > 100` | 5m | Its consumer lags; notifications, search updates or saga steps arrive late. | [#sqs-backlog](runbooks.md#sqs-backlog) |
 | P2 | `TelemetryBackendDown` | team-platform | `up{job=~"otel-collector\|loki\|jaeger\|alertmanager\|grafana"} == 0` | 3m | No user impact (telemetry is asynchronous), but diagnosis is blind: … data is missing or buffered. | [#telemetry-backend-down](runbooks.md#telemetry-backend-down) |
 | P2 | `TelemetryGap` | team-platform | `label_replace(max(up{job="payment", unit="outbox-relay"}) == 1 unless on () count(payment_refunds_failed), …` | 10m | Money-flow alerts for this source cannot fire; payment or ledger problems would go unseen. | [#telemetry-gap](runbooks.md#telemetry-gap) |
 | P2 | `TraefikConfigReloadFailed` | team-platform | `max(traefik_config_last_reload_success) == 0` | 2m | New or changed routes are not live. | [#edge-errors](runbooks.md#edge-errors) |
+| P3 | `ElasticsearchHeapHigh` | team-ai | `max(elasticsearch_jvm_memory_used_bytes{area="heap"}) / max(elasticsearch_jvm_memory_max_bytes{area="heap"}) > 0.9` | 15m | Searches slow down and the node may stop with an out-of-memory error. | [#elasticsearch](runbooks.md#elasticsearch) |
 | P3 | `MetricsCardinalityHigh` | team-platform | `prometheus_tsdb_head_series > 150000` | 15m | Memory and query cost grow; a high-cardinality label probably slipped in. | [#cardinality](runbooks.md#cardinality) |
 | P3 | `RedisEvictions` | team-platform | `increase(redis_evicted_keys_total[10m]) > 0` | — | Caches are colder; correctness is unaffected because Redis is never the source of truth. | [#redis-memory](runbooks.md#redis-memory) |
 
-### #alerts-services (19)
+### #alerts-services (29)
 
 | Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
 |---|---|---|---|---|---|---|
@@ -133,13 +139,23 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P2 | `OutboxLagging` | team-platform | `outbox_oldest_pending_seconds > 5` | 2m | Downstream effects (overlays, notifications, projections) arrive late. | [#outbox](runbooks.md#outbox) |
 | P2 | `ServiceErrorRateHigh` | registry (`glitch:service_owner`) | `(service:http_errors:ratio5m > 0.05 and service:http_requests:rate5m > 0.2) * on (service) group_left (owne…` | 5m | Users of … features see errors. | [#error-rate](runbooks.md#error-rate) |
 | P2 | `ServiceUnitDown` | team-platform | `(up{job=~"commerce\|broadcast\|realtime\|subscription\|payment", optional!="true"} == 0) and on (job) (max by (…` | 3m | Background work of this unit (relay, sweeps, sagas) stops; events and money flows wait. | [#service-down](runbooks.md#service-down) |
+| P2 | `VoiceMemoryPurgeFailing` | team-ai | `sum(increase(voice_memory_purges_total{job="voice-memory", outcome="error"}[30m])) > 0` | — | A deleted meeting's transcript and notes are still stored (privacy promise at risk) until the purge succeeds. | [#voice-memory-purge](runbooks.md#voice-memory-purge) |
 | P3 | `InterpreterCaptionLagHigh` | team-ai | `histogram_quantile(0.95, sum by (le) (rate(speech_final_lag_seconds_bucket{job="interpreter"}[10m]))) > 5 and …` | 10m | Captions lag the conversation; translated captions lag more. | [#interpreter-captions](runbooks.md#interpreter-captions) |
 | P3 | `InterpreterSpeechDropped` | team-ai | `sum(rate(speech_gap_seconds_total{job="interpreter", reason=~"QUEUE_FULL\|STT_ERROR"}[10m])) > 0.05` | 10m | Parts of what people say never become captions. | [#interpreter-captions](runbooks.md#interpreter-captions) |
 | P3 | `InterpreterTranslationsFailing` | team-ai | `sum by (kind) (rate(interpreter_translations_total{outcome=~"unavailable\|error"}[10m])) / clamp_min(sum by (ki…` | 10m | Readers see "couldn't translate" and live captions show the original only; nothing wrong is shown. | [#interpreter-translation](runbooks.md#interpreter-translation) |
 | P3 | `KeyRouteSlow` | team-live | `sli:route:latency_p95:5m{route="POST /v1/broadcasts/{id}/gifts"} > 0.3 or sli:route:latency_p95:5m{route="G…` | 10m | Live interactions (gifts, leaderboards, joining a broadcast) feel sluggish. | [#latency](runbooks.md#latency) |
 | P3 | `LoginSlow` | team-identity | `sli:login:latency_p95:5m > 1.5` | 10m | Sign-in feels slow; nobody is blocked. | [#login](runbooks.md#login) |
 | P3 | `OutboxPublishFailing` | team-platform | `label_replace(sum by (job) (increase(outbox_publish_failures_total[10m])), "service", "$1", "job", "(.*)") …` | — | None yet, because deliveries retry. Lag or dead letters follow if this continues. | [#outbox](runbooks.md#outbox) |
+| P3 | `SearchChunkBacklogStale` | team-ai | `max(search_dirty_oldest_seconds{job="search"}) > 1800` | 15m | Ask and semantic search answer from older conversations; recent messages are only found by keyword. | [#search-indexing](runbooks.md#search-indexing) |
+| P3 | `SearchIndexerFailing` | team-ai | `sum(rate(search_index_events_total{job="search", outcome="failed"}[10m])) / clamp_min(sum(rate(search_index_e…` | 10m | New, edited and deleted messages do not show up (or still show up) in search and Ask until indexing recovers. | [#search-indexing](runbooks.md#search-indexing) |
 | P3 | `ServiceLatencyHigh` | registry (`glitch:service_owner`) | `(service:http_latency:p99_5m > 2 and service:http_requests:rate5m > 0.2) * on (service) group_left (owner) …` | 10m | … features feel slow. | [#latency](runbooks.md#latency) |
+| P3 | `VoiceMemoryEvidenceRejectedHigh` | team-ai | `sum(increase(voice_memory_evidence_validation_failures_total{job="voice-memory"}[1h])) > 50` | 5m | Fewer decisions and actions are captured; nothing unproven is shown. | [#voice-memory-analysis](runbooks.md#voice-memory-analysis) |
+| P3 | `VoiceMemoryFinalizeSlow` | team-ai | `histogram_quantile(0.95, sum by (le) (rate(voice_memory_finalize_duration_seconds_bucket{job="voice-memory"}[1…` | 10m | People wait longer for the report and its notification. | [#voice-memory-analysis](runbooks.md#voice-memory-analysis) |
+| P3 | `VoiceMemoryOutboxStuck` | team-ai | `max(voice_memory_outbox_pending{job="voice-memory"}) > 0` | 30m | Participants and assignees are not notified that notes are ready or an action was confirmed. | [#voice-memory-outbox](runbooks.md#voice-memory-outbox) |
+| P3 | `VoiceMemorySpeechDropped` | team-ai | `sum(rate(speech_gap_seconds_total{job="voice-memory", reason=~"QUEUE_FULL\|STT_ERROR"}[10m])) > 0.05` | 10m | Parts of meetings are missing from the transcript and notes; reports show the gap. | [#voice-memory-capture](runbooks.md#voice-memory-capture) |
+| P3 | `VoiceMemoryTtsFailing` | team-ai | `sum(increase(voice_memory_tts_total{job="voice-memory", outcome=~"error\|unavailable"}[15m])) > 3` | 5m | Read aloud uses the browser voice instead of the server voice (quality varies by browser, no Vietnamese voice on some systems). | [#voice-memory-tts](runbooks.md#voice-memory-tts) |
+| P3 | `VoiceMemoryWindowLagHigh` | team-ai | `histogram_quantile(0.95, sum by (le) (rate(voice_memory_window_lag_seconds_bucket{job="voice-memory"}[30m]))) …` | 15m | Live notes, Catch me up and Ask see an older state of the meeting. | [#voice-memory-analysis](runbooks.md#voice-memory-analysis) |
+| P3 | `VoiceMemoryWindowsFailing` | team-ai | `sum(rate(voice_memory_windows_total{job="voice-memory", outcome="failed"}[1h])) / clamp_min(sum(rate(voice_mem…` | 5m | Parts of meetings have no notes; reports are marked Partial with the gap shown. | [#voice-memory-analysis](runbooks.md#voice-memory-analysis) |
 
 ### #alert-media (7)
 
@@ -151,20 +167,12 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P2 | `MediaPacketsDropped` | team-media | `sum(rate(livekit_node_dropped_packets[5m])) > 10` | 5m | The SFU itself is overloaded (CPU or memory limit); every room on it degrades. | [#media-quality](runbooks.md#media-quality) |
 | P2 | `MediaQualityPoor` | team-media | `sum(rate(livekit_quality_rating_bucket{le="1"}[10m])) / clamp_min(sum(rate(livekit_quality_rating_count[10m…` | 10m | Many participants hear and see degraded media. | [#media-quality](runbooks.md#media-quality) |
 | P2 | `MediaRetransmitRatioHigh` | team-media | `sum(rate(livekit_packet_total{transmission="retransmit"}[5m])) / clamp_min(sum(rate(livekit_packet_total{tr…` | 5m | Choppy audio and frozen video for participants. | [#media-quality](runbooks.md#media-quality) |
-| P2 | `VoiceMemoryPurgeFailing` | team-ai | `sum(increase(voice_memory_purges_total{job="voice-memory", outcome="error"}[30m])) > 0` | — | A deleted meeting's transcript and notes are still stored (privacy promise at risk) until the purge succeeds. | [#voice-memory-purge](runbooks.md#voice-memory-purge) |
 | P3 | `ClientRTTHigh` | team-media | `histogram_quantile(0.9, sum by (context, le) (rate(webrtc_client_rtt_seconds_bucket[10m]))) > 0.4 and sum b…` | 15m | Conversations lag (people talk over each other); interactive live features feel slow. | [#media-client-quality](runbooks.md#media-client-quality) |
 
 ### (null receiver: Watchdog) (1)
 
 | Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
 |---|---|---|---|---|---|---|
-| P3 | `VoiceMemoryEvidenceRejectedHigh` | team-ai | `sum(increase(voice_memory_evidence_validation_failures_total{job="voice-memory"}[1h])) > 50` | 5m | Fewer decisions and actions are captured; nothing unproven is shown. | [#voice-memory-analysis](runbooks.md#voice-memory-analysis) |
-| P3 | `VoiceMemoryFinalizeSlow` | team-ai | `histogram_quantile(0.95, sum by (le) (rate(voice_memory_finalize_duration_seconds_bucket{job="voice-memory"}[1…` | 10m | People wait longer for the report and its notification. | [#voice-memory-analysis](runbooks.md#voice-memory-analysis) |
-| P3 | `VoiceMemoryOutboxStuck` | team-ai | `max(voice_memory_outbox_pending{job="voice-memory"}) > 0` | 30m | Participants and assignees are not notified that notes are ready or an action was confirmed. | [#voice-memory-outbox](runbooks.md#voice-memory-outbox) |
-| P3 | `VoiceMemoryTtsFailing` | team-ai | `sum(increase(voice_memory_tts_total{job="voice-memory", outcome=~"error\|unavailable"}[15m])) > 3` | 5m | Read aloud uses the browser voice instead of the server voice (quality varies by browser, no Vietnamese voice on some systems). | [#voice-memory-tts](runbooks.md#voice-memory-tts) |
-| P3 | `VoiceMemorySpeechDropped` | team-ai | `sum(rate(speech_gap_seconds_total{job="voice-memory", reason=~"QUEUE_FULL\|STT_ERROR"}[10m])) > 0.05` | 10m | Parts of meetings are missing from the transcript and notes; reports show the gap. | [#voice-memory-capture](runbooks.md#voice-memory-capture) |
-| P3 | `VoiceMemoryWindowLagHigh` | team-ai | `histogram_quantile(0.95, sum by (le) (rate(voice_memory_window_lag_seconds_bucket{job="voice-memory"}[30m]))) …` | 15m | Live notes, Catch me up and Ask see an older state of the meeting. | [#voice-memory-analysis](runbooks.md#voice-memory-analysis) |
-| P3 | `VoiceMemoryWindowsFailing` | team-ai | `sum(rate(voice_memory_windows_total{job="voice-memory", outcome="failed"}[1h])) / clamp_min(sum(rate(voice_mem…` | 5m | Parts of meetings have no notes; reports are marked Partial with the gap shown. | [#voice-memory-analysis](runbooks.md#voice-memory-analysis) |
 | P3 | `Watchdog` | team-platform | `vector(1)` | — | None. Its absence is the alert (tools/obs-watchdog.py). | [#watchdog](runbooks.md#watchdog) |
 
 ## 5. PLANNED: alert chưa có vì thiếu metric
@@ -179,8 +187,6 @@ Không có metric giả. Những alert dưới đây chỉ làm được khi ngu
 | services | Tin realtime tới chậm | `realtime_delivery_lag_seconds` |
 | services | Search/Ask lỗi hoặc chậm | Rule trên `ai_requests_total`, `ai_latency_seconds` (đã có metric, chưa có rule) |
 | services | Notification không tạo thông báo cho `payment.*` | `notification_created_total{type}` |
-| infrastructure | LocalStack SNS/SQS backlog, S3 mất dữ liệu | Exporter LocalStack hoặc `aws_sqs_approximate_number_of_messages` |
-| infrastructure | Elasticsearch đỏ | elasticsearch-exporter |
 | infrastructure | Container gần chạm `mem_limit` | cAdvisor |
 | security | Operator refund bất thường | Audit trail tập trung ([security-audit.md](security-audit.md)) |
 | security | Cognito: tài khoản bị khoá hàng loạt | CloudWatch của Cognito (môi trường thật) |

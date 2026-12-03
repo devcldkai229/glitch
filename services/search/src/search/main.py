@@ -7,13 +7,15 @@ import contextlib
 import logging
 import os
 import signal
+from collections.abc import Sequence
 
 import uvicorn
 from fastapi import FastAPI
 
-from glitch_ai.events.sqs import SqsConfig, SqsConsumer
+from glitch_ai.events.sqs import Received, SqsConfig, SqsConsumer
 from glitch_ai.telemetry import setup_logging
 from glitch_ai.tracing import setup_tracing, shutdown_tracing
+from search import metrics
 from search.adapters.http.app import create_app
 from search.config import Settings
 from search.container import build
@@ -34,6 +36,7 @@ def run_api() -> None:
     settings = Settings.from_env()
     setup_logging("search", settings.log_level)
     setup_tracing("search", "api")
+    metrics.serve(settings.metrics_port)
     app = create_app(lambda: build(settings))
     try:
         _serve(app, settings.port)
@@ -59,7 +62,16 @@ async def _indexer() -> None:
     settings = Settings.from_env()
     setup_logging("search", settings.log_level, unit="indexer")
     setup_tracing("search", "indexer")
+    metrics.serve(settings.indexer_metrics_port)
     c = await build(settings, pool_size=4)
+    indexer = c.indexer()
+
+    async def handle(batch: Sequence[Received]) -> set[str]:
+        done = await indexer.handle(batch)
+        metrics.index_events.labels(outcome="ok").inc(len(done))
+        metrics.index_events.labels(outcome="failed").inc(len(batch) - len(done))
+        return done
+
     consumer = SqsConsumer(
         SqsConfig(
             queue_url=settings.sqs_queue_url,
@@ -68,7 +80,7 @@ async def _indexer() -> None:
             access_key_id=settings.sqs_access_key_id,
             secret_access_key=settings.sqs_secret_access_key,
         ),
-        c.indexer().handle,
+        handle,
     )
     stop = _stop_event()
     task = asyncio.create_task(consumer.run())
@@ -90,6 +102,7 @@ async def _chunker() -> None:
     settings = Settings.from_env()
     setup_logging("search", settings.log_level, unit="chunker")
     setup_tracing("search", "chunker")
+    metrics.serve(settings.chunker_metrics_port)
     c = await build(settings, pool_size=4)
     stop = _stop_event()
     chunker = c.chunker()
@@ -104,8 +117,19 @@ async def _chunker() -> None:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=3600)
 
+    async def backlog() -> None:
+        while not stop.is_set():
+            try:
+                n, age = await c.store.dirty_backlog()
+                metrics.dirty_channels.set(n)
+                metrics.dirty_oldest.set(age)
+            except Exception:
+                log.warning("backlog probe failed", exc_info=True)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), timeout=30)
+
     try:
-        await asyncio.gather(chunker.run_forever(settings.chunk_poll_s, stop), retention())
+        await asyncio.gather(chunker.run_forever(settings.chunk_poll_s, stop), retention(), backlog())
     finally:
         await c.aclose()
         shutdown_tracing()

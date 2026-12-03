@@ -250,6 +250,14 @@ class SearchStore:
             for r in rows
         ]
 
+    async def dirty_backlog(self) -> tuple[int, float]:
+        """Queue size and the age in seconds of its oldest entry (0 when empty)."""
+        row = await self.pool.fetchrow(
+            "SELECT count(*) AS n, COALESCE(EXTRACT(EPOCH FROM now() - min(dirty_since)), 0) AS age"
+            " FROM search.chunk_dirty_channels"
+        )
+        return (int(row["n"]), float(row["age"])) if row else (0, 0.0)
+
     async def finish_dirty(self, claim: DirtyClaim) -> None:
         async with self.pool.acquire() as c, c.transaction():
             done = await c.execute(

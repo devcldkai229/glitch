@@ -1,0 +1,37 @@
+# Search alerts (AI-2, GL-ADR-029/030), channel #alerts-services.
+# Sources: search-api (:9190), search-indexer (:9290), search-chunker (:9390).
+# Labels are bounded (outcome): never a user, a community, a channel or text.
+# A process that is down is ServiceDown / ServiceUnitDown; Ask and keyword
+# search failing to answer is ServiceErrorRateHigh (5xx).
+groups:
+  - name: search
+    rules:
+      - alert: SearchIndexerFailing
+        # Share of domain events the indexer could not apply (left on SQS for
+        # redelivery), with real traffic.
+        expr: |
+          sum(rate(search_index_events_total{job="search", outcome="failed"}[10m]))
+            / clamp_min(sum(rate(search_index_events_total{job="search"}[10m])), 1e-9) > 0.1
+          and sum(rate(search_index_events_total{job="search"}[10m])) > 0.01
+        for: 10m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: indexer }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of message events fail to index."
+          impact: New, edited and deleted messages do not show up (or still show up) in search and Ask until indexing recovers.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=search
+          logs: '{service_name="search", unit="indexer"} |= "event failed"'
+          traces: http://localhost:16686/search?service=search
+          runbook: docs/observability/runbooks.md#search-indexing
+      - alert: SearchChunkBacklogStale
+        # The oldest channel waiting for chunking/embedding is older than 30
+        # minutes: the chunker is stuck, retrying, or cannot keep up.
+        expr: max(search_dirty_oldest_seconds{job="search"}) > 1800
+        for: 15m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: chunker }
+        annotations:
+          summary: 'The oldest channel in the chunk queue has waited {{ $value | humanizeDuration }}.'
+          impact: Ask and semantic search answer from older conversations; recent messages are only found by keyword.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=search
+          logs: '{service_name="search", unit="chunker"} |= "chunk claim failed"'
+          traces: http://localhost:16686/search?service=search
+          runbook: docs/observability/runbooks.md#search-indexing

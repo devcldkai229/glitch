@@ -46,6 +46,9 @@ def _float(name: str, default: float) -> float:
 @dataclass(frozen=True)
 class Settings:
     port: int
+    metrics_port: int
+    indexer_metrics_port: int
+    chunker_metrics_port: int
     database_url: str
     redis_url: str
     es_url: str
@@ -85,6 +88,9 @@ class Settings:
             raise RuntimeError("COGNITO_ISSUER must be an https URL")
         return cls(
             port=_int("PORT", 8090),
+            metrics_port=_int("METRICS_PORT", 9190),
+            indexer_metrics_port=_int("INDEXER_METRICS_PORT", 9290),
+            chunker_metrics_port=_int("CHUNKER_METRICS_PORT", 9390),
             database_url=_req("DATABASE_URL"),
             redis_url=os.environ.get("REDIS_URL", "redis://127.0.0.1:6379"),
             es_url=os.environ.get("ES_URL", "http://127.0.0.1:9200"),
