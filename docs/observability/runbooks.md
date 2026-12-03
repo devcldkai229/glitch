@@ -195,8 +195,8 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 
 ### <a id="voice-memory-outbox"></a>Sự kiện Voice Memory không được phát (`VoiceMemoryOutboxStuck`, P3)
 - **Ý nghĩa:** `voice_memory.report.ready` hoặc `voice_memory.action_item.confirmed` nằm trong outbox hơn 30 phút. Người tham gia và người được giao việc không nhận thông báo; ghi chú vẫn đọc được.
-- **Kiểm:** LocalStack có chạy không (`docker ps --filter name=glitch-localstack`); topic SNS có tồn tại không (sau khi LocalStack khởi động lại cần `pnpm s3:restore`); log worker `|= "outbox"` có `publish failed`.
-- **Xử lý:** khởi động lại LocalStack rồi `pnpm s3:restore`; relay tự phát lại. Publisher chỉ cho phép endpoint LocalStack, nên lỗi cấu hình endpoint sẽ làm relay từ chối chứ không gửi ra AWS thật.
+- **Kiểm:** LocalStack có chạy không (`docker ps --filter name=glitch-localstack`); topic SNS có tồn tại không; log worker `|= "outbox"` có `publish failed`.
+- **Xử lý:** khởi động lại LocalStack; relay tự phát lại. Publisher chỉ cho phép endpoint LocalStack, nên lỗi cấu hình endpoint sẽ làm relay từ chối chứ không gửi ra AWS thật.
 
 ### <a id="voice-memory-tts"></a>Đọc tóm tắt bằng giọng server lỗi (`VoiceMemoryTtsFailing`, P3)
 - **Ý nghĩa:** endpoint `POST /v1/meetings/{id}/briefing/audio` liên tục trả `tts_unavailable` hoặc lỗi. Web tự chuyển sang giọng của trình duyệt, nên tính năng vẫn dùng được nhưng chất lượng giọng phụ thuộc máy người dùng.
@@ -225,7 +225,7 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 
 ### <a id="localstack"></a>LocalStack chết (`LocalStackDown`, P1)
 - `docker ps --filter name=glitch-localstack`, rồi `docker logs glitch-localstack --since 10m`.
-- `docker start glitch-localstack`. Sau khi khởi động lại, kiểm topic, queue và bucket còn đủ không (`PERSISTENCE=1` giữ trạng thái); nếu mất thì `pnpm s3:restore`. Bootstrap `ready.d` tự tạo lại topic, queue, DLQ và filter.
+- `docker start glitch-localstack`. Sau khi khởi động lại, kiểm topic và queue còn đủ không (`PERSISTENCE=1` giữ trạng thái). LocalStack không còn chạy S3; object nằm trên S3 thật. Bootstrap `ready.d` tự tạo lại topic, queue, DLQ và filter.
 - Outbox của các service giữ event trong lúc này và tự phát lại khi LocalStack trở lại. **Không** xoá volume `localstack_data`.
 
 ### <a id="sqs-backlog"></a>Hàng đợi SQS tồn đọng hoặc có dead letter (`SqsQueueBacklog`, `SqsDeadLetters`)

@@ -22,7 +22,6 @@ TOPIC="glitch-local-domain-events"
 QUEUES=(glitch-local-realtime glitch-local-search glitch-local-moderation glitch-local-notification
         glitch-local-identity glitch-local-messaging glitch-local-community glitch-local-subscription
         glitch-local-community-discovery)
-BUCKETS=(glitch-local-uploads glitch-local-assets)
 aws() { awslocal --region "$REGION" "$@"; }
 
 TOPIC_ARN=$(aws sns create-topic --name "$TOPIC" --query TopicArn --output text)
@@ -66,12 +65,5 @@ JSON
   echo "[glitch-localstack] queue $q (dlq $dlq_url) subscribed"
 done
 
-CORS='{"CORSRules":[{"AllowedHeaders":["*"],"AllowedMethods":["GET","PUT","HEAD"],"AllowedOrigins":["http://localhost:3000","http://api.localhost","http://localhost"],"MaxAgeSeconds":3000}]}'
-for b in "${BUCKETS[@]}"; do
-  aws s3api head-bucket --bucket "$b" 2>/dev/null || aws s3api create-bucket --bucket "$b" --create-bucket-configuration LocationConstraint="$REGION" >/dev/null
-  aws s3api put-public-access-block --bucket "$b" --public-access-block-configuration \
-    BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
-  aws s3api put-bucket-cors --bucket "$b" --cors-configuration "$CORS"
-  echo "[glitch-localstack] bucket $b"
-done
+# No S3 buckets: object storage is real S3 (docs/development/object-storage-aws.md).
 echo "[glitch-localstack] bootstrap done"

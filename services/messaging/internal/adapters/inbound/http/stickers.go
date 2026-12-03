@@ -167,6 +167,17 @@ func handleStickerFile(h *sticker.Handler) http.HandlerFunc {
 			return
 		}
 		thumb := r.URL.Query().Get("variant") == "thumb"
+		// CDN mode: the bytes come from CloudFront; only the redirect passes here.
+		// A day, not a year: the sticker's key never changes, the CDN domain may.
+		if loc, err := h.PublicURL(r.Context(), p, ids[0], thumb); err != nil {
+			writeAppError(w, err)
+			return
+		} else if loc != "" {
+			w.Header().Set("Cache-Control", "private, max-age=86400")
+			w.Header().Set("Location", loc)
+			w.WriteHeader(http.StatusPermanentRedirect)
+			return
+		}
 		body, size, f, err := h.File(r.Context(), p, ids[0], thumb)
 		if err != nil {
 			writeAppError(w, err)

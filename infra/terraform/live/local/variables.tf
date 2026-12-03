@@ -35,14 +35,3 @@ variable "consumer_queues" {
   }
 }
 
-variable "uploads_bucket_name" {
-  description = "Private local S3 bucket for attachments and media uploads."
-  type        = string
-  default     = "glitch-local-uploads"
-}
-
-variable "assets_bucket_name" {
-  description = "Private local S3 bucket for avatars and application assets."
-  type        = string
-  default     = "glitch-local-assets"
-}

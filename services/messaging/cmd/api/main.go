@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/feed"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sticker"
 	"log"
@@ -143,7 +144,15 @@ func main() {
 	} else {
 		log.Printf("messaging: SUBSCRIPTION_INTERNAL_URL unset; upload plan limits not enforced")
 	}
-	stickers := &sticker.Handler{Users: users, Catalog: postgres.NewStickerRepo(db.Pool)}
+	if err := cfg.Storage.ValidateStickerBase(); err != nil {
+		log.Fatalf("config: %v", err)
+	}
+	stickers := &sticker.Handler{Users: users, Catalog: postgres.NewStickerRepo(db.Pool), PublicBaseURL: cfg.Storage.StickerPublicBaseURL}
+	if stickers.PublicBaseURL != "" {
+		log.Printf("stickers: served from CDN %s", stickers.PublicBaseURL)
+	} else if cfg.Storage.Mode == s3conn.ModeAWS {
+		log.Printf("stickers: STICKER_PUBLIC_BASE_URL unset; streaming from the attachments bucket")
+	}
 	var (
 		uploads   *upload.Create
 		completes *upload.Complete

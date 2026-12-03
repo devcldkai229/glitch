@@ -57,7 +57,7 @@ Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `too
 | Identity (resolve người dùng) | Breaker + cache 60 s cho user đã resolve | IMPLEMENTED (Commerce) |
 | Cosmetics (đồng bộ catalog quà) | Breaker; catalog cũ vẫn dùng tiếp, lần đồng bộ sau thử lại | IMPLEMENTED |
 | Redis live (relay) | Sự kiện ở lại outbox, retry có backoff, sau 10 lần thành dead letter | IMPLEMENTED |
-| LocalStack S3 mất dữ liệu | `pnpm s3:restore` từ snapshot | IMPLEMENTED (tool) |
+| Mất object storage | S3 thật: bucket private có versioning (giữ bản cũ 30 ngày) | IMPLEMENTED (2026-12-04) |
 | PayOS (Payment) | Timeout 5 s, retry GET, breaker; tạo link không rõ kết quả → reconciler; huỷ vẫn thành công local; refund retry có backoff | IMPLEMENTED (GL-ADR-058) |
 | Payment Service (Commerce, Subscription) | Breaker + timeout 8 s; saga retry; đơn mồ côi được quét lại sau 2 phút | IMPLEMENTED (GL-ADR-058/059) |
 | Community authz (Messaging, Realtime) | Fail closed; breaker mở sau 5 lỗi liên tiếp → 503 ngay (Messaging), từ chối subscribe ngay (Realtime) | IMPLEMENTED (2026-12-02) |

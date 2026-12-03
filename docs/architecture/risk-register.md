@@ -9,7 +9,7 @@
 | ID | Rủi ro | K | A | Điểm | Giảm thiểu hiện có | Việc tiếp theo | Trạng thái |
 |---|---|---|---|---|---|---|---|
 | R-01 | Một instance PostgreSQL cho mọi schema (local); hỏng thì toàn bộ dừng | 2 | 3 | 6 | Mỗi service một schema và một role, không cross-schema; snapshot S3 local | Tách cluster theo service khi lên cloud; backup PITR | ACCEPTED (local-first) |
-| R-02 | LocalStack mất dữ liệu S3 khi restart (avatar, sticker, video) | 3 | 2 | 6 | `pnpm s3:restore` từ snapshot; `stickers:restore` | Persistence của LocalStack hoặc MinIO khi chủ dự án duyệt | MITIGATED |
+| R-02 | LocalStack mất dữ liệu S3 khi restart (avatar, sticker, video) | 3 | 2 | 6 | Object storage chuyển sang S3 thật (`glitch-dev-ingest/private/public`, 2026-12-04); LocalStack không còn chạy S3 | — | CLOSED |
 | R-03 | Saga kẹt ở FAILED (bù trừ lỗi 20 lần) cần người xử lý | 1 | 3 | 3 | Metric `saga_transitions_total`; luật `SagaFailed` (page) và `SagaCompensationsHigh`; runbook ở [slo.md §6](slo.md#saga) | Trang admin xem và chạy lại saga | MITIGATED |
 | R-04 | Callback Payment → Commerce thành dead letter sau 12 lần | 1 | 2 | 2 | Saga tự đọc Payment khi tới deadline; người mua quay lại cũng gọi confirm | API phát lại dead letter cho Payment (Commerce đã có) | MITIGATED |
 | R-07 | Egress (Chrome headless) tốn CPU; máy dev quá tải khi nhiều live | 2 | 2 | 4 | `LIVE_MAX_CONCURRENT`; harness load có bảo vệ tài nguyên | Đo trần trên máy mục tiêu | MITIGATED |

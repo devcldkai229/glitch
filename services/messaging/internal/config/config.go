@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -55,6 +56,26 @@ type Storage struct {
 	SecretAccessKey string
 	PresignTTL      time.Duration
 	MaxBytes        int64
+	// StickerPublicBaseURL (STICKER_PUBLIC_BASE_URL) is the CDN origin of the
+	// public bucket holding stickers/...; empty streams stickers through the API.
+	StickerPublicBaseURL string
+}
+
+// ValidateStickerBase checks STICKER_PUBLIC_BASE_URL: empty, or an absolute
+// https URL without path, query or fragment (http only for localhost).
+func (s Storage) ValidateStickerBase() error {
+	if s.StickerPublicBaseURL == "" {
+		return nil
+	}
+	u, err := url.Parse(s.StickerPublicBaseURL)
+	if err != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return fmt.Errorf("STICKER_PUBLIC_BASE_URL must be an origin like https://dxxxx.cloudfront.net")
+	}
+	local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
+	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
+		return fmt.Errorf("STICKER_PUBLIC_BASE_URL must use https")
+	}
+	return nil
 }
 
 // Configured reports whether S3 env is present.
@@ -63,16 +84,17 @@ func (s Storage) Configured() bool { return s3conn.Enabled(s.Mode, s.Endpoint, s
 // LoadStorage reads S3_* and ATTACHMENT_MAX_BYTES (shared by the API and cmd/asset-scanner).
 func LoadStorage() Storage {
 	s := Storage{
-		Mode:            strings.TrimSpace(os.Getenv("S3_MODE")),
-		Profile:         strings.TrimSpace(os.Getenv("S3_AWS_PROFILE")),
-		Endpoint:        strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
-		PresignEndpoint: strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
-		Bucket:          strings.TrimSpace(os.Getenv("S3_BUCKET")),
-		Region:          strings.TrimSpace(os.Getenv("S3_REGION")),
-		AccessKeyID:     strings.TrimSpace(os.Getenv("S3_ACCESS_KEY_ID")),
-		SecretAccessKey: strings.TrimSpace(os.Getenv("S3_SECRET_ACCESS_KEY")),
-		PresignTTL:      5 * time.Minute,
-		MaxBytes:        25 << 20,
+		Mode:                 strings.TrimSpace(os.Getenv("S3_MODE")),
+		Profile:              strings.TrimSpace(os.Getenv("S3_AWS_PROFILE")),
+		Endpoint:             strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
+		PresignEndpoint:      strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
+		Bucket:               strings.TrimSpace(os.Getenv("S3_BUCKET")),
+		Region:               strings.TrimSpace(os.Getenv("S3_REGION")),
+		AccessKeyID:          strings.TrimSpace(os.Getenv("S3_ACCESS_KEY_ID")),
+		SecretAccessKey:      strings.TrimSpace(os.Getenv("S3_SECRET_ACCESS_KEY")),
+		PresignTTL:           5 * time.Minute,
+		MaxBytes:             25 << 20,
+		StickerPublicBaseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("STICKER_PUBLIC_BASE_URL")), "/"),
 	}
 	if s.PresignEndpoint == "" {
 		s.PresignEndpoint = s.Endpoint

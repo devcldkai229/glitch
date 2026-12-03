@@ -32,6 +32,11 @@
 .PARAMETER AwsProfile
   AWS CLI profile the services use with -Storage aws.
 
+.PARAMETER PublicCdnUrl
+  CloudFront origin of the public bucket (terraform output public_cdn_domain,
+  with https://). Messaging redirects sticker files there. Omitted: keep the
+  value already set; LocalStack mode clears it.
+
 .EXAMPLE
   pnpm services:env
 .EXAMPLE
@@ -43,6 +48,7 @@ param(
   [string]$PostgresPort = "",
   [ValidateSet("", "localstack", "aws")][string]$Storage = "",
   [string]$AwsProfile = "",
+  [string]$PublicCdnUrl = "",
   [string]$S3BucketPrefix = "glitch-dev",
   [string]$S3Region = "ap-southeast-1"
 )
@@ -286,6 +292,12 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
       # Attachments (incl. DMs) and stickers: private bucket, presigned GET after authz.
       $s3 = Get-S3Env "private"; foreach ($k in $s3.Keys) { $v[$k] = $s3[$k] }
+      # Stickers live in the public bucket and are served by CloudFront.
+      if ($Storage -ne "aws") { $v["STICKER_PUBLIC_BASE_URL"] = "" }
+      elseif ($PublicCdnUrl) {
+        if ($PublicCdnUrl -notmatch '^https://[a-z0-9.-]+/?$') { throw "-PublicCdnUrl must look like https://dxxxx.cloudfront.net" }
+        $v["STICKER_PUBLIC_BASE_URL"] = $PublicCdnUrl.TrimEnd("/")
+      }
       foreach ($k in @("MESSAGING_INTERNAL_API_KEY", "MESSAGING_CONTENT_DELETION_KEY", "MESSAGING_RETENTION_KEY")) { $v[$k] = $keys[$k] }
       $q = Get-SqsEnv "messaging" "ERASURE_SQS_QUEUE_URL"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
       # Upload plan limits (#13) and monthly storage quota (#14–#16).

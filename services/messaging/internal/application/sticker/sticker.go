@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -23,6 +24,10 @@ type Handler struct {
 	Catalog ports.StickerCatalog
 	// Objects is nil when object storage is not configured (file route answers 503).
 	Objects ports.StickerObjects
+	// PublicBaseURL, when set (e.g. the CloudFront domain of the public bucket),
+	// makes the file route redirect to PublicBaseURL + "/" + object key instead
+	// of streaming the bytes through this service.
+	PublicBaseURL string
 }
 
 // Principal identifies the caller (from the verified access token).
@@ -120,16 +125,7 @@ func (h *Handler) File(ctx context.Context, p Principal, id uuid.UUID, thumb boo
 	if h.Objects == nil {
 		return nil, 0, ports.StickerFile{}, apperrors.ErrUnavailable
 	}
-	if id == uuid.Nil {
-		return nil, 0, ports.StickerFile{}, apperrors.ErrInvalidInput
-	}
-	if _, err := h.user(ctx, p); err != nil {
-		return nil, 0, ports.StickerFile{}, err
-	}
-	f, err := h.Catalog.GetFile(ctx, id, thumb)
-	if errors.Is(err, ports.ErrNotFound) {
-		return nil, 0, ports.StickerFile{}, apperrors.ErrNotFound
-	}
+	f, err := h.locate(ctx, p, id, thumb)
 	if err != nil {
 		return nil, 0, ports.StickerFile{}, err
 	}
@@ -138,4 +134,35 @@ func (h *Handler) File(ctx context.Context, p Principal, id uuid.UUID, thumb boo
 		return nil, 0, ports.StickerFile{}, apperrors.ErrNotFound
 	}
 	return body, size, f, nil
+}
+
+// PublicURL returns the CDN URL of an ACTIVE sticker variant when
+// PublicBaseURL is configured ("" otherwise). Same checks as File; no object read.
+func (h *Handler) PublicURL(ctx context.Context, p Principal, id uuid.UUID, thumb bool) (string, error) {
+	if h.PublicBaseURL == "" {
+		return "", nil
+	}
+	f, err := h.locate(ctx, p, id, thumb)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(h.PublicBaseURL, "/") + "/" + f.ObjectKey, nil
+}
+
+// locate resolves the caller and the ACTIVE sticker variant.
+func (h *Handler) locate(ctx context.Context, p Principal, id uuid.UUID, thumb bool) (ports.StickerFile, error) {
+	if id == uuid.Nil {
+		return ports.StickerFile{}, apperrors.ErrInvalidInput
+	}
+	if _, err := h.user(ctx, p); err != nil {
+		return ports.StickerFile{}, err
+	}
+	f, err := h.Catalog.GetFile(ctx, id, thumb)
+	if errors.Is(err, ports.ErrNotFound) {
+		return ports.StickerFile{}, apperrors.ErrNotFound
+	}
+	if err != nil {
+		return ports.StickerFile{}, err
+	}
+	return f, nil
 }

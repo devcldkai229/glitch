@@ -15,5 +15,5 @@ pnpm --filter web e2e                                 # smoke + signed-in sweep
 ```
 
 - `E2E_BASE_URL` points the suite at another server; `E2E_START_SERVER=1` with `E2E_PORT` starts `next start` itself (needs `pnpm build` first), as CI does.
-- Files missing from LocalStack S3 after a restart (stickers, attachments, designer sheets, Glint media) are ignored by the sweep: restore them with `pnpm stickers:restore` / `pnpm s3:restore`.
+- Files are on real S3 (`docs/development/object-storage-aws.md`); objects that were only in the old LocalStack S3 are gone and are ignored by the sweep.
 - The long multi-account scenarios (Live, voice, gifts, Designer) are in `tools/e2e/scenarios`.
