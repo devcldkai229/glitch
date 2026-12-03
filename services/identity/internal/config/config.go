@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 )
 
 // Config holds process configuration for the Identity API.
@@ -19,7 +21,9 @@ type Config struct {
 	Region       string
 	UserPoolID   string
 
-	// LocalStack S3 (optional until avatar upload is used).
+	// Object storage: LocalStack S3 or real S3 (S3_MODE=aws); optional.
+	S3Mode            string // S3_MODE: localstack (default) or aws
+	S3Profile         string // S3_AWS_PROFILE (aws mode)
 	S3Endpoint        string
 	S3PresignEndpoint string
 	S3Bucket          string
@@ -78,6 +82,8 @@ func Load(defaultPort string) (Config, error) {
 		Issuer:                   strings.TrimSpace(os.Getenv("COGNITO_ISSUER")),
 		JWKSURL:                  strings.TrimSpace(os.Getenv("JWKS_URL")),
 		JWKSCacheTTL:             ttl,
+		S3Mode:                   strings.TrimSpace(os.Getenv("S3_MODE")),
+		S3Profile:                strings.TrimSpace(os.Getenv("S3_AWS_PROFILE")),
 		S3Endpoint:               strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
 		S3PresignEndpoint:        strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
 		S3Bucket:                 strings.TrimSpace(os.Getenv("S3_BUCKET")),
@@ -124,7 +130,7 @@ func Load(defaultPort string) (Config, error) {
 
 // S3Configured reports whether LocalStack S3 env is present.
 func (c Config) S3Configured() bool {
-	return c.S3Endpoint != "" && c.S3Bucket != ""
+	return s3conn.Enabled(c.S3Mode, c.S3Endpoint, c.S3Bucket)
 }
 
 // ResendConfigured reports whether Resend can send transactional mail.

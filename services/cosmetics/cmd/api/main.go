@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 	"log"
 	"net/http"
 	"os"
@@ -99,10 +100,10 @@ func main() {
 		log.Printf("cosmetics: MEDIA_INTERNAL_URL/KEY unset, voice-join entrances are off")
 	}
 
-	// Designer Studio (GL-ADR-035): asset bytes in LocalStack S3.
+	// Designer Studio (GL-ADR-035): asset bytes in S3 (LocalStack or S3_MODE=aws).
 	studio := &designer.Service{Store: store, Users: svc.Users, CatalogChanged: svc.ResetCatalogCache}
-	if cfg.S3Endpoint != "" {
-		objects, err := s3store.New(s3store.Config{Endpoint: cfg.S3Endpoint, Bucket: cfg.S3Bucket, Region: cfg.S3Region,
+	if s3conn.Enabled(cfg.S3Mode, cfg.S3Endpoint, cfg.S3Bucket) {
+		objects, err := s3store.New(s3store.Config{Mode: cfg.S3Mode, Profile: cfg.S3Profile, Endpoint: cfg.S3Endpoint, Bucket: cfg.S3Bucket, Region: cfg.S3Region,
 			AccessKeyID: cfg.S3AccessKeyID, SecretAccessKey: cfg.S3SecretAccessKey})
 		if err != nil {
 			log.Fatalf("s3: %v", err)

@@ -164,3 +164,37 @@ variable "assets_bucket_name" {
   type        = string
   default     = "glitch-dev-assets"
 }
+
+# ---------------------------------------------------------------------------
+# Object storage (three buckets + CloudFront) — only when enable_object_storage=true
+# ---------------------------------------------------------------------------
+
+variable "enable_object_storage" {
+  description = "Provision the ingest/private/public buckets and the public CDN. Keep false until approved."
+  type        = bool
+  default     = false
+}
+
+variable "ingest_bucket_name" {
+  description = "Unscanned upload bucket (globally unique)."
+  type        = string
+  default     = "glitch-dev-ingest"
+}
+
+variable "private_bucket_name" {
+  description = "Private durable object bucket (globally unique)."
+  type        = string
+  default     = "glitch-dev-private"
+}
+
+variable "public_bucket_name" {
+  description = "Public asset bucket behind CloudFront (globally unique)."
+  type        = string
+  default     = "glitch-dev-public"
+}
+
+variable "storage_cors_allowed_origins" {
+  description = "Browser origins allowed to use presigned URLs."
+  type        = list(string)
+  default     = ["http://localhost:3000", "http://127.0.0.1:3000"]
+}

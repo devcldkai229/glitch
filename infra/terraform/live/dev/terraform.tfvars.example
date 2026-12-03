@@ -32,3 +32,10 @@ enable_user_password_auth = true
 # sns_topic_name      = "glitch-dev-domain-events"
 # uploads_bucket_name = "glitch-dev-uploads-<account-suffix>"
 # assets_bucket_name  = "glitch-dev-assets-<account-suffix>"
+
+# Three-bucket object storage + CloudFront (modules/object-storage). Flip to true
+# only after reviewing the plan; bucket names must be globally unique.
+# enable_object_storage = true
+# ingest_bucket_name    = "glitch-dev-ingest"
+# private_bucket_name   = "glitch-dev-private"
+# public_bucket_name    = "glitch-dev-public"

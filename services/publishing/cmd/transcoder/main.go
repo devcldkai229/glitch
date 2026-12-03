@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 	"log"
 	"os"
 	"os/exec"
@@ -47,7 +48,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if cfg.S3Endpoint == "" {
+	if !s3conn.Enabled(cfg.S3Mode, cfg.S3Endpoint, cfg.S3Bucket) {
 		log.Fatal("transcoder: S3_ENDPOINT is required")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -62,7 +63,7 @@ func main() {
 		log.Fatalf("db: %v", err)
 	}
 	defer pool.Close()
-	objects, err := s3store.New(s3store.Config{Endpoint: cfg.S3Endpoint, Region: cfg.S3Region,
+	objects, err := s3store.New(s3store.Config{Mode: cfg.S3Mode, Profile: cfg.S3Profile, Endpoint: cfg.S3Endpoint, Region: cfg.S3Region,
 		QuarantineBucket: cfg.S3QuarantineBucket, AssetsBucket: cfg.S3Bucket,
 		AccessKeyID: cfg.S3AccessKeyID, SecretAccessKey: cfg.S3SecretAccessKey})
 	if err != nil {

@@ -1,6 +1,7 @@
-// Package s3store keeps Glint media in LocalStack S3 (GL-ADR-038): source
+// Package s3store keeps Glint media in S3 (GL-ADR-038): source
 // uploads in the quarantine bucket (presigned PUT), renditions in the assets
-// bucket (presigned GET, short TTL). LocalStack only: AWS endpoints are refused.
+// bucket (presigned GET, short TTL). LocalStack by default; real S3 only with
+// S3_MODE=aws (libs/go/platform/s3conn).
 package s3store
 
 import (
@@ -8,15 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 )
 
 // ErrInvalidConfig: unsafe or incomplete configuration.
@@ -25,8 +25,10 @@ var ErrInvalidConfig = errors.New("s3store: invalid config")
 // ErrNotFound: the object does not exist.
 var ErrNotFound = errors.New("s3store: not found")
 
-// Config for LocalStack-only object storage.
+// Config selects LocalStack (default) or real S3 (Mode "aws").
 type Config struct {
+	Mode             string
+	Profile          string
 	Endpoint         string
 	Region           string
 	QuarantineBucket string
@@ -36,7 +38,7 @@ type Config struct {
 	UploadTTL        time.Duration
 }
 
-// Client talks to LocalStack S3 with path-style addressing.
+// Client talks to the quarantine and assets buckets.
 type Client struct {
 	api        *s3.Client
 	presign    *s3.PresignClient
@@ -45,52 +47,23 @@ type Client struct {
 	uploadTTL  time.Duration
 }
 
-func validate(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return fmt.Errorf("%w: bad endpoint", ErrInvalidConfig)
-	}
-	host := strings.ToLower(u.Hostname())
-	if strings.Contains(host, "amazonaws.com") {
-		return fmt.Errorf("%w: refusing AWS public endpoint", ErrInvalidConfig)
-	}
-	switch host {
-	case "localhost", "127.0.0.1", "::1", "localstack", "glitch-localstack", "host.docker.internal":
-		return nil
-	}
-	return fmt.Errorf("%w: endpoint host %q is not LocalStack", ErrInvalidConfig, host)
-}
-
-// New validates the endpoint and builds the client.
+// New validates the endpoint for the mode and builds the client.
 func New(cfg Config) (*Client, error) {
-	if err := validate(cfg.Endpoint); err != nil {
-		return nil, err
-	}
 	if cfg.QuarantineBucket == "" || cfg.AssetsBucket == "" {
 		return nil, fmt.Errorf("%w: both buckets required", ErrInvalidConfig)
 	}
-	region, ak, sk := cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey
-	if region == "" {
-		region = "ap-southeast-1"
-	}
-	if ak == "" {
-		ak = "test"
-	}
-	if sk == "" {
-		sk = "test"
+	conn, err := s3conn.New(context.Background(), s3conn.Config{
+		Mode: cfg.Mode, Endpoint: cfg.Endpoint, Region: cfg.Region,
+		AccessKeyID: cfg.AccessKeyID, SecretAccessKey: cfg.SecretAccessKey, Profile: cfg.Profile,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidConfig, err)
 	}
 	ttl := cfg.UploadTTL
 	if ttl <= 0 {
 		ttl = 10 * time.Minute
 	}
-	api := s3.NewFromConfig(aws.Config{
-		Region:      region,
-		Credentials: credentials.NewStaticCredentialsProvider(ak, sk, ""),
-		EndpointResolverWithOptions: aws.EndpointResolverWithOptionsFunc(func(string, string, ...interface{}) (aws.Endpoint, error) {
-			return aws.Endpoint{URL: cfg.Endpoint, HostnameImmutable: true, SigningRegion: region}, nil
-		}),
-	}, func(o *s3.Options) { o.UsePathStyle = true })
-	return &Client{api: api, presign: s3.NewPresignClient(api), quarantine: cfg.QuarantineBucket, assets: cfg.AssetsBucket, uploadTTL: ttl}, nil
+	return &Client{api: conn.API, presign: conn.Presign, quarantine: cfg.QuarantineBucket, assets: cfg.AssetsBucket, uploadTTL: ttl}, nil
 }
 
 // PresignUpload is a PUT into quarantine bound to content type and size.

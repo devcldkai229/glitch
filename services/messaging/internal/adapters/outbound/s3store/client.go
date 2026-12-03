@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
 )
 
@@ -27,8 +27,11 @@ var (
 
 var _ ports.ObjectStore = (*Client)(nil)
 
-// Config for LocalStack-only object storage.
+// Config selects LocalStack (default) or real S3 (Mode "aws"); see libs/go/platform/s3conn.
 type Config struct {
+	Mode string
+	// Profile is the shared-config profile used in Mode "aws".
+	Profile string
 	// Endpoint is used by the Go process (e.g. http://127.0.0.1:4566).
 	Endpoint string
 	// PresignEndpoint is embedded in URLs returned to the browser (e.g. http://localhost:4566).
@@ -50,90 +53,21 @@ type Client struct {
 
 // New validates LocalStack-only endpoints and builds an S3 client.
 func New(cfg Config) (*Client, error) {
-	if err := validateLocalEndpoint(cfg.Endpoint); err != nil {
-		return nil, err
-	}
-	if err := validateLocalEndpoint(cfg.PresignEndpoint); err != nil {
-		return nil, err
-	}
 	if cfg.Bucket == "" {
 		return nil, fmt.Errorf("%w: bucket required", ErrInvalidConfig)
 	}
-	region := cfg.Region
-	if region == "" {
-		region = "ap-southeast-1"
-	}
-	ak := cfg.AccessKeyID
-	sk := cfg.SecretAccessKey
-	if ak == "" {
-		ak = "test"
-	}
-	if sk == "" {
-		sk = "test"
+	conn, err := s3conn.New(context.Background(), s3conn.Config{
+		Mode: cfg.Mode, Endpoint: cfg.Endpoint, PresignEndpoint: cfg.PresignEndpoint, Region: cfg.Region,
+		AccessKeyID: cfg.AccessKeyID, SecretAccessKey: cfg.SecretAccessKey, Profile: cfg.Profile,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidConfig, err)
 	}
 	ttl := cfg.PresignTTL
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
-
-	resolver := aws.EndpointResolverWithOptionsFunc(func(service, _ string, _ ...interface{}) (aws.Endpoint, error) {
-		return aws.Endpoint{
-			URL:               cfg.Endpoint,
-			HostnameImmutable: true,
-			SigningRegion:     region,
-		}, nil
-	})
-
-	awsCfg := aws.Config{
-		Region:                      region,
-		Credentials:                 credentials.NewStaticCredentialsProvider(ak, sk, ""),
-		EndpointResolverWithOptions: resolver,
-	}
-
-	api := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
-		o.UsePathStyle = true
-	})
-
-	// Presigner must embed the browser-reachable host without rewriting after sign.
-	presignAPI := s3.NewFromConfig(aws.Config{
-		Region:      region,
-		Credentials: credentials.NewStaticCredentialsProvider(ak, sk, ""),
-		EndpointResolverWithOptions: aws.EndpointResolverWithOptionsFunc(
-			func(service, _ string, _ ...interface{}) (aws.Endpoint, error) {
-				return aws.Endpoint{
-					URL:               cfg.PresignEndpoint,
-					HostnameImmutable: true,
-					SigningRegion:     region,
-				}, nil
-			},
-		),
-	}, func(o *s3.Options) {
-		o.UsePathStyle = true
-	})
-
-	return &Client{
-		api:        api,
-		presigner:  s3.NewPresignClient(presignAPI),
-		bucket:     cfg.Bucket,
-		presignTTL: ttl,
-	}, nil
-}
-
-func validateLocalEndpoint(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return fmt.Errorf("%w: bad endpoint %q", ErrInvalidConfig, raw)
-	}
-	host := strings.ToLower(u.Hostname())
-	if strings.Contains(host, "amazonaws.com") {
-		return fmt.Errorf("%w: refusing AWS public endpoint %q", ErrInvalidConfig, raw)
-	}
-	// Exact hosts only: a substring match would accept localstack.example.com.
-	switch host {
-	case "localhost", "127.0.0.1", "::1", "localstack", "glitch-localstack", "host.docker.internal":
-		return nil
-	}
-	return fmt.Errorf("%w: endpoint host %q is not LocalStack", ErrInvalidConfig, host)
+	return &Client{api: conn.API, presigner: conn.Presign, bucket: cfg.Bucket, presignTTL: ttl}, nil
 }
 
 // PresignPut returns a short-lived PUT URL for the browser.

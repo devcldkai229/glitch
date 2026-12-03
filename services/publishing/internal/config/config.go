@@ -39,7 +39,10 @@ type Config struct {
 	BroadcastBaseURL     string
 	BroadcastInternalKey string
 
-	// Glint media (LocalStack S3 only). Empty endpoint: uploads off.
+	// Glint media: LocalStack S3 or real S3 (S3_MODE=aws).
+	// No endpoint (LocalStack) or no bucket: uploads off.
+	S3Mode             string
+	S3Profile          string
 	S3Endpoint         string
 	S3Region           string
 	S3QuarantineBucket string
@@ -60,6 +63,7 @@ func Load() (Config, error) {
 		CommunityBaseURL: env("COMMUNITY_INTERNAL_URL"), CommunityInternalKey: env("COMMUNITY_INTERNAL_API_KEY"),
 		MediaBaseURL: env("MEDIA_INTERNAL_URL"), MediaInternalKey: env("MEDIA_INTERNAL_API_KEY"),
 		BroadcastBaseURL: env("BROADCAST_INTERNAL_URL"), BroadcastInternalKey: env("BROADCAST_INTERNAL_API_KEY"),
+		S3Mode: env("S3_MODE"), S3Profile: env("S3_AWS_PROFILE"),
 		S3Endpoint: env("S3_ENDPOINT"), S3Region: env("S3_REGION"), S3QuarantineBucket: env("S3_QUARANTINE_BUCKET"),
 		S3Bucket: env("S3_BUCKET"), S3AccessKeyID: env("S3_ACCESS_KEY_ID"), S3SecretAccessKey: env("S3_SECRET_ACCESS_KEY"),
 	}

@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 )
 
 // Config holds process configuration for the Messaging API.
@@ -43,6 +45,8 @@ type Config struct {
 
 // Storage is LocalStack S3 for attachments (optional: unset → upload routes answer 503).
 type Storage struct {
+	Mode            string // S3_MODE: localstack (default) or aws
+	Profile         string // S3_AWS_PROFILE (aws mode)
 	Endpoint        string
 	PresignEndpoint string
 	Bucket          string
@@ -54,11 +58,13 @@ type Storage struct {
 }
 
 // Configured reports whether S3 env is present.
-func (s Storage) Configured() bool { return s.Endpoint != "" && s.Bucket != "" }
+func (s Storage) Configured() bool { return s3conn.Enabled(s.Mode, s.Endpoint, s.Bucket) }
 
 // LoadStorage reads S3_* and ATTACHMENT_MAX_BYTES (shared by the API and cmd/asset-scanner).
 func LoadStorage() Storage {
 	s := Storage{
+		Mode:            strings.TrimSpace(os.Getenv("S3_MODE")),
+		Profile:         strings.TrimSpace(os.Getenv("S3_AWS_PROFILE")),
 		Endpoint:        strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
 		PresignEndpoint: strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
 		Bucket:          strings.TrimSpace(os.Getenv("S3_BUCKET")),

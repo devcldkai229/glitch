@@ -23,12 +23,29 @@
   "docker compose up -d postgres" (same volume, data kept), then run
   this script again so every DATABASE_URL follows the new port.
 
+.PARAMETER Storage
+  Object storage for identity, community, messaging, cosmetics and
+  publishing: "localstack" (LocalStack S3) or "aws" (real S3 buckets
+  <S3BucketPrefix>-ingest/-private/-public, credentials from -AwsProfile;
+  no keys are written). Omitted: keep the mode already in identity's env.
+
+.PARAMETER AwsProfile
+  AWS CLI profile the services use with -Storage aws.
+
 .EXAMPLE
   pnpm services:env
 .EXAMPLE
+  pnpm services:env -Storage aws -AwsProfile glitch-dev
+.EXAMPLE
   pnpm services:env -PostgresPort 5434
 #>
-param([string]$PostgresPort = "")
+param(
+  [string]$PostgresPort = "",
+  [ValidateSet("", "localstack", "aws")][string]$Storage = "",
+  [string]$AwsProfile = "",
+  [string]$S3BucketPrefix = "glitch-dev",
+  [string]$S3Region = "ap-southeast-1"
+)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -196,6 +213,30 @@ if ($PostgresPort) {
   $pgPort = $PostgresPort
   Set-DotEnv $dockerEnvPath @{ POSTGRES_PORT = $PostgresPort } "deploy/docker"
 }
+# Object storage (S3_MODE, libs/go/platform/s3conn). Real S3 takes credentials
+# from the AWS profile only; LocalStack keeps its dummy keys. Bucket roles:
+# public (avatars, community assets, cosmetics, Glint renditions), private
+# (message attachments, stickers), ingest (unscanned Glint uploads).
+if (-not $Storage) { $Storage = $idEnv["S3_MODE"] }
+if (-not $Storage) { $Storage = "localstack" }
+if ($Storage -notin @("localstack", "aws")) { throw "S3_MODE in identity's env must be localstack or aws." }
+if (-not $AwsProfile) { $AwsProfile = $idEnv["S3_AWS_PROFILE"] }
+if ($Storage -eq "aws" -and -not $AwsProfile) { throw "-Storage aws needs -AwsProfile <aws-cli-profile>." }
+function Get-S3Env([string]$Role) {
+  if ($Storage -eq "aws") {
+    return @{
+      S3_MODE = "aws"; S3_AWS_PROFILE = $AwsProfile; S3_REGION = $S3Region; S3_BUCKET = "$S3BucketPrefix-$Role"
+      S3_ENDPOINT = ""; S3_PRESIGN_ENDPOINT = ""; S3_ACCESS_KEY_ID = ""; S3_SECRET_ACCESS_KEY = ""
+    }
+  }
+  return @{
+    S3_MODE = "localstack"; S3_AWS_PROFILE = ""; S3_REGION = "ap-southeast-1"; S3_BUCKET = "glitch-local-assets"
+    S3_ENDPOINT = "http://127.0.0.1:4566"; S3_PRESIGN_ENDPOINT = "http://localhost:4566"
+    S3_ACCESS_KEY_ID = "test"; S3_SECRET_ACCESS_KEY = "test"
+  }
+}
+Write-Host "Object storage: $Storage"
+
 Write-Host "Updating local env files (values are never printed):"
 $idVals = @{
   IDENTITY_INTERNAL_API_KEY = $keys.IDENTITY_INTERNAL_API_KEY; GRPC_PORT = "9081"
@@ -206,6 +247,7 @@ $idVals = @{
 foreach ($k in $sns.Keys) { $idVals[$k] = $sns[$k] }
 $idSqs = Get-SqsEnv "identity"
 foreach ($k in $idSqs.Keys) { $idVals[$k] = $idSqs[$k] }
+$s3 = Get-S3Env "public"; foreach ($k in $s3.Keys) { $idVals[$k] = $s3[$k] }
 # Identity's DB URLs are owner-maintained (they carry the role password):
 # only their host port follows the compose Postgres, nothing else changes.
 foreach ($k in @("DATABASE_URL", "MIGRATION_DATABASE_URL")) {
@@ -235,12 +277,15 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
   switch ($n) {
     "community" {
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }; $v["GRPC_PORT"] = "9082"; $v.Remove("COMMUNITY_GRPC_ADDR")
+      $s3 = Get-S3Env "public"; foreach ($k in $s3.Keys) { $v[$k] = $s3[$k] }
       # Plan limits (Subscription #13) for creates and member_limit sync.
       $v["SUBSCRIPTION_INTERNAL_URL"] = "http://127.0.0.1:8086"; $v["SUBSCRIPTION_INTERNAL_API_KEY"] = $keys.SUBSCRIPTION_INTERNAL_API_KEY
       $q = Get-SqsEnv "community"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
     }
     "messaging" {
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+      # Attachments (incl. DMs) and stickers: private bucket, presigned GET after authz.
+      $s3 = Get-S3Env "private"; foreach ($k in $s3.Keys) { $v[$k] = $s3[$k] }
       foreach ($k in @("MESSAGING_INTERNAL_API_KEY", "MESSAGING_CONTENT_DELETION_KEY", "MESSAGING_RETENTION_KEY")) { $v[$k] = $keys[$k] }
       $q = Get-SqsEnv "messaging" "ERASURE_SQS_QUEUE_URL"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
       # Upload plan limits (#13) and monthly storage quota (#14–#16).
@@ -310,9 +355,8 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_GRPC_ADDR", "COMMUNITY_GRPC_ADDR")) { $v.Remove($k) }
       $v["PORT"] = "8091"; $v["HTTP_BIND"] = "127.0.0.1"
       $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"; $v["MESSAGING_INTERNAL_API_KEY"] = $keys.MESSAGING_INTERNAL_API_KEY
-      # Designer Studio asset library (GL-ADR-035): LocalStack S3, shared assets bucket.
-      $v["S3_ENDPOINT"] = "http://127.0.0.1:4566"; $v["S3_REGION"] = "ap-southeast-1"; $v["S3_BUCKET"] = "glitch-local-assets"
-      $v["S3_ACCESS_KEY_ID"] = "test"; $v["S3_SECRET_ACCESS_KEY"] = "test"
+      # Designer Studio asset library (GL-ADR-035): public bucket (LocalStack: shared assets bucket).
+      $s3 = Get-S3Env "public"; foreach ($k in $s3.Keys) { $v[$k] = $s3[$k] }
       # Voice-join entrance (GL-ADR-036): Media internal read.
       $v["MEDIA_INTERNAL_URL"] = "http://127.0.0.1:8087"; $v["MEDIA_INTERNAL_API_KEY"] = $keys.MEDIA_INTERNAL_API_KEY
       # Live gift effects (GL-ADR-042): Commerce reads them over /internal.
@@ -325,9 +369,9 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["PORT"] = "8092"; $v["HTTP_BIND"] = "127.0.0.1"
       $v["PUBLISHING_INTERNAL_API_KEY"] = $keys.PUBLISHING_INTERNAL_API_KEY
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
-      $v["S3_ENDPOINT"] = "http://127.0.0.1:4566"; $v["S3_REGION"] = "ap-southeast-1"
-      $v["S3_QUARANTINE_BUCKET"] = "glitch-local-uploads"; $v["S3_BUCKET"] = "glitch-local-assets"
-      $v["S3_ACCESS_KEY_ID"] = "test"; $v["S3_SECRET_ACCESS_KEY"] = "test"
+      # Source uploads land in the ingest/quarantine bucket; renditions go to the public bucket.
+      $s3 = Get-S3Env "public"; foreach ($k in $s3.Keys) { $v[$k] = $s3[$k] }
+      if ($Storage -eq "aws") { $v["S3_QUARANTINE_BUCKET"] = "$S3BucketPrefix-ingest" } else { $v["S3_QUARANTINE_BUCKET"] = "glitch-local-uploads" }
     }
     "broadcast" {
       # Broadcast Control (GL-ADR-040): Media stage, LiveKit Egress, MediaMTX auth callback.

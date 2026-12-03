@@ -1,6 +1,5 @@
-// Package s3store keeps Designer Studio asset bytes in LocalStack S3
-// (GL-ADR-035). LocalStack only: AWS public endpoints are refused, as in
-// the other services' s3store packages.
+// Package s3store keeps Designer Studio asset bytes in S3 (GL-ADR-035):
+// LocalStack by default, real S3 only with S3_MODE=aws (libs/go/platform/s3conn).
 package s3store
 
 import (
@@ -9,12 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/ports"
 )
@@ -25,8 +24,10 @@ var ErrUnavailable = errors.New("s3store: unavailable")
 // ErrInvalidConfig: unsafe or incomplete configuration.
 var ErrInvalidConfig = errors.New("s3store: invalid config")
 
-// Config for LocalStack-only object storage.
+// Config selects LocalStack (default) or real S3 (Mode "aws").
 type Config struct {
+	Mode            string
+	Profile         string
 	Endpoint        string
 	Region          string
 	Bucket          string
@@ -34,46 +35,25 @@ type Config struct {
 	SecretAccessKey string
 }
 
-// Client talks to LocalStack S3 with path-style addressing.
+// Client talks to the configured bucket.
 type Client struct {
 	api    *s3.Client
 	bucket string
 }
 
-// New validates the endpoint and builds the client.
+// New validates the endpoint for the mode and builds the client.
 func New(cfg Config) (*Client, error) {
-	u, err := url.Parse(cfg.Endpoint)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return nil, fmt.Errorf("%w: bad endpoint", ErrInvalidConfig)
-	}
-	host := strings.ToLower(u.Hostname())
-	if strings.Contains(host, "amazonaws.com") {
-		return nil, fmt.Errorf("%w: refusing AWS public endpoint", ErrInvalidConfig)
-	}
-	if host != "localhost" && host != "127.0.0.1" && host != "host.docker.internal" && !strings.Contains(host, "localstack") {
-		return nil, fmt.Errorf("%w: endpoint host %q is not LocalStack", ErrInvalidConfig, host)
-	}
 	if cfg.Bucket == "" {
 		return nil, fmt.Errorf("%w: bucket required", ErrInvalidConfig)
 	}
-	region, ak, sk := cfg.Region, cfg.AccessKeyID, cfg.SecretAccessKey
-	if region == "" {
-		region = "ap-southeast-1"
+	conn, err := s3conn.New(context.Background(), s3conn.Config{
+		Mode: cfg.Mode, Endpoint: cfg.Endpoint, Region: cfg.Region,
+		AccessKeyID: cfg.AccessKeyID, SecretAccessKey: cfg.SecretAccessKey, Profile: cfg.Profile,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidConfig, err)
 	}
-	if ak == "" {
-		ak = "test"
-	}
-	if sk == "" {
-		sk = "test"
-	}
-	api := s3.NewFromConfig(aws.Config{
-		Region:      region,
-		Credentials: credentials.NewStaticCredentialsProvider(ak, sk, ""),
-		EndpointResolverWithOptions: aws.EndpointResolverWithOptionsFunc(func(string, string, ...interface{}) (aws.Endpoint, error) {
-			return aws.Endpoint{URL: cfg.Endpoint, HostnameImmutable: true, SigningRegion: region}, nil
-		}),
-	}, func(o *s3.Options) { o.UsePathStyle = true })
-	return &Client{api: api, bucket: cfg.Bucket}, nil
+	return &Client{api: conn.API, bucket: cfg.Bucket}, nil
 }
 
 // Put writes an object (asset sheets are content addressed and immutable).

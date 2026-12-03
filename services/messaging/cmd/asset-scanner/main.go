@@ -57,7 +57,7 @@ func main() {
 		log.Fatalf("db ping: %v", err)
 	}
 	store, err := s3store.New(s3store.Config{
-		Endpoint: storage.Endpoint, PresignEndpoint: storage.PresignEndpoint, Region: storage.Region,
+		Mode: storage.Mode, Profile: storage.Profile, Endpoint: storage.Endpoint, PresignEndpoint: storage.PresignEndpoint, Region: storage.Region,
 		Bucket: storage.Bucket, AccessKeyID: storage.AccessKeyID, SecretAccessKey: storage.SecretAccessKey,
 		PresignTTL: storage.PresignTTL,
 	})

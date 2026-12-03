@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 )
 
 // Config holds process configuration for the Community API.
@@ -28,6 +30,8 @@ type Config struct {
 	SubscriptionInternalURL string
 	SubscriptionInternalKey string
 
+	S3Mode            string // S3_MODE: localstack (default) or aws
+	S3Profile         string // S3_AWS_PROFILE (aws mode)
 	S3Endpoint        string
 	S3PresignEndpoint string
 	S3Bucket          string
@@ -69,6 +73,8 @@ func Load(defaultPort string) (Config, error) {
 		SubscriptionInternalURL: strings.TrimRight(strings.TrimSpace(os.Getenv("SUBSCRIPTION_INTERNAL_URL")), "/"),
 		SubscriptionInternalKey: strings.TrimSpace(os.Getenv("SUBSCRIPTION_INTERNAL_API_KEY")),
 		InternalAPIKey:          strings.TrimSpace(os.Getenv("COMMUNITY_INTERNAL_API_KEY")),
+		S3Mode:                  strings.TrimSpace(os.Getenv("S3_MODE")),
+		S3Profile:               strings.TrimSpace(os.Getenv("S3_AWS_PROFILE")),
 		S3Endpoint:              strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
 		S3PresignEndpoint:       strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
 		S3Bucket:                strings.TrimSpace(os.Getenv("S3_BUCKET")),
@@ -94,7 +100,7 @@ func Load(defaultPort string) (Config, error) {
 
 // S3Configured reports whether LocalStack S3 env is present.
 func (c Config) S3Configured() bool {
-	return c.S3Endpoint != "" && c.S3Bucket != ""
+	return s3conn.Enabled(c.S3Mode, c.S3Endpoint, c.S3Bucket)
 }
 
 // DefaultPort is the local development listen port.

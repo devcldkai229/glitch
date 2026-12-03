@@ -149,6 +149,8 @@ func main() {
 	var store *s3store.Client
 	if cfg.S3Configured() {
 		store, err = s3store.New(s3store.Config{
+			Mode:            cfg.S3Mode,
+			Profile:         cfg.S3Profile,
 			Endpoint:        cfg.S3Endpoint,
 			PresignEndpoint: cfg.S3PresignEndpoint,
 			Region:          cfg.S3Region,

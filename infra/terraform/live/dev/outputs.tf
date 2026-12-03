@@ -113,6 +113,16 @@ output "assets_bucket_name" {
   value       = try(module.storage[0].assets_bucket_name, null)
 }
 
+output "object_storage_buckets" {
+  description = "Object storage bucket names by role (null when disabled)."
+  value       = try(module.object_storage[0].bucket_names, null)
+}
+
+output "public_cdn_domain" {
+  description = "CloudFront domain for public assets (null when disabled)."
+  value       = try(module.object_storage[0].public_cdn_domain, null)
+}
+
 output "protection_note" {
   description = "Deletion protection / apply-gate reminder."
   value       = "Cognito has deletion_protection=ACTIVE and prevent_destroy. Destroy is blocked by tf-dev.ps1. Messaging/storage default off. Google client secret lives in Terraform state when Google IdP is enabled — do not commit tfvars with real secrets."

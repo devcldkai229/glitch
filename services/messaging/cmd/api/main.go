@@ -151,7 +151,7 @@ func main() {
 	)
 	if st := cfg.Storage; st.Configured() {
 		store, err := s3store.New(s3store.Config{
-			Endpoint: st.Endpoint, PresignEndpoint: st.PresignEndpoint, Region: st.Region, Bucket: st.Bucket,
+			Mode: st.Mode, Profile: st.Profile, Endpoint: st.Endpoint, PresignEndpoint: st.PresignEndpoint, Region: st.Region, Bucket: st.Bucket,
 			AccessKeyID: st.AccessKeyID, SecretAccessKey: st.SecretAccessKey, PresignTTL: st.PresignTTL,
 		})
 		if err != nil {
@@ -162,7 +162,7 @@ func main() {
 		completes = &upload.Complete{Users: users, Repo: assets, Store: store, Plans: plans}
 		assetURLs = &upload.URL{Users: users, Authz: authz, Repo: assets, Store: store}
 		stickers.Objects = store
-		log.Printf("s3: attachments enabled (bucket=%s)", st.Bucket)
+		log.Printf("s3: attachments enabled (mode=%s bucket=%s)", st.Mode, st.Bucket)
 	} else {
 		log.Printf("s3: S3_ENDPOINT/S3_BUCKET unset, attachment routes answer 503")
 	}

@@ -7,6 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
+
 	httpapi "github.com/devcldkai229/glitch/services/publishing/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/publishing/internal/adapters/outbound/internalapi"
 	"github.com/devcldkai229/glitch/services/publishing/internal/adapters/outbound/postgres"
@@ -26,8 +28,8 @@ func register(_ context.Context, cfg config.Config, pool *pgxpool.Pool) func(mux
 		Communities: communities,
 		Discovery:   communities,
 	}
-	if cfg.S3Endpoint != "" {
-		objects, err := s3store.New(s3store.Config{Endpoint: cfg.S3Endpoint, Region: cfg.S3Region,
+	if s3conn.Enabled(cfg.S3Mode, cfg.S3Endpoint, cfg.S3Bucket) {
+		objects, err := s3store.New(s3store.Config{Mode: cfg.S3Mode, Profile: cfg.S3Profile, Endpoint: cfg.S3Endpoint, Region: cfg.S3Region,
 			QuarantineBucket: cfg.S3QuarantineBucket, AssetsBucket: cfg.S3Bucket,
 			AccessKeyID: cfg.S3AccessKeyID, SecretAccessKey: cfg.S3SecretAccessKey})
 		if err != nil {

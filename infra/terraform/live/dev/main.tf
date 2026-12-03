@@ -38,3 +38,17 @@ module "storage" {
   uploads_bucket_name = var.uploads_bucket_name
   assets_bucket_name  = var.assets_bucket_name
 }
+
+# Three-bucket object storage (ingest / private / public + CloudFront), replacing
+# the two-bucket `storage` module for real S3. Off by default; the owner enables
+# it in the tfvars file after reviewing the plan.
+module "object_storage" {
+  count  = var.enable_object_storage ? 1 : 0
+  source = "../../modules/object-storage"
+
+  environment          = var.environment
+  ingest_bucket_name   = var.ingest_bucket_name
+  private_bucket_name  = var.private_bucket_name
+  public_bucket_name   = var.public_bucket_name
+  cors_allowed_origins = var.storage_cors_allowed_origins
+}
