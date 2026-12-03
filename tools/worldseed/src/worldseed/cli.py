@@ -139,7 +139,7 @@ def cmd_accounts(args: argparse.Namespace) -> None:
 
     out = _out(args)
     if args.action == "plan":
-        _print(accounts.plan(out, args.count))
+        _print(accounts.plan(out, args.count, args.all))
     elif args.action == "bind":
         if not args.issuer:
             raise SystemExit("--issuer is required for bind")
@@ -216,6 +216,7 @@ def main() -> None:
     ac.add_argument("action", choices=["plan", "bind", "unbind"])
     ac.add_argument("--profile", required=True)
     ac.add_argument("--count", type=int, default=20)
+    ac.add_argument("--all", action="store_true", help="plan every profile that still has a login (not DELETED)")
     ac.add_argument("--issuer")
     ac.add_argument("--container", default="glitch-postgres")
     ac.add_argument("--db-user", default="glitch")

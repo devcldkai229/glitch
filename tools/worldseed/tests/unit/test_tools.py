@@ -97,3 +97,52 @@ def test_issuer_pattern_accepts_only_cognito_pools() -> None:
 @pytest.mark.parametrize(("n", "bucket"), [(0, "<=10"), (10, "<=10"), (11, "<=30"), (400, "<=400"), (401, ">400")])
 def test_length_buckets(n: int, bucket: str) -> None:
     assert _bucket(n) == bucket
+
+
+class _RecordingTarget:
+    """Stands in for a local Target: records scripts, answers the bound-id query."""
+
+    def __init__(self, bound: list[str]) -> None:
+        self.scripts: list[bytes] = []
+        self.bound = bound
+
+    def script(self, chunks: Any) -> str:
+        self.scripts.append(b"".join(chunks))
+        return ""
+
+    def query(self, sql: str) -> list[tuple[str, ...]]:
+        return [(u,) for u in self.bound]
+
+
+def test_read_subs_merges_legacy_json_and_jsonl(tmp_path: Any) -> None:
+    import json
+
+    from worldseed.accounts import SUBS_FILE, read_subs
+
+    (tmp_path / "demo-accounts-subs.json").write_text(json.dumps({"a@x.test": "old"}), encoding="utf8")
+    (tmp_path / SUBS_FILE).write_text(
+        '{"email": "a@x.test", "sub": "new"}\n\n{"email": "b@x.test", "sub": "s2"}\n', encoding="utf8"
+    )
+    assert read_subs(tmp_path) == {"a@x.test": "new", "b@x.test": "s2"}
+
+
+def test_bind_batches_and_skips_accounts_without_a_valid_sub(tmp_path: Any, monkeypatch: Any) -> None:
+    import json
+    import uuid
+
+    from worldseed import accounts
+
+    monkeypatch.setattr(accounts, "BIND_BATCH", 2)
+    rep = tmp_path / "reports"
+    rep.mkdir()
+    users = [str(uuid.uuid4()) for _ in range(5)]
+    plan = [{"user_id": u, "email": f"u{i}@demo.glitch.test"} for i, u in enumerate(users)]
+    (rep / "demo-accounts.json").write_text(json.dumps(plan), encoding="utf8")
+    subs = [{"email": f"u{i}@demo.glitch.test", "sub": str(uuid.uuid4())} for i in range(4)]
+    subs[3]["sub"] = "not-a-uuid'); DROP TABLE x; --"
+    (rep / accounts.SUBS_FILE).write_text("".join(json.dumps(s) + "\n" for s in subs), encoding="utf8")
+    t = _RecordingTarget(bound=users[:3])
+    got = accounts.bind(t, tmp_path, "https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_abc")  # type: ignore[arg-type]
+    assert got == {"bound": 3, "requested": 3, "planned": 5}
+    assert len(t.scripts) == 2  # 3 pairs in batches of 2
+    assert all(b"DROP TABLE" not in s for s in t.scripts)

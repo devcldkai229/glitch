@@ -40,6 +40,6 @@ Không cần cài thư viện, không gọi network, không nạp DB. `configs/m
 | `audit` | Sinh `docs/schema-mapping.md` và `schemas/db-schema.json` từ schema thật | Chỉ đọc |
 | `report` | `reports/generation.json`: khối lượng, độ dài, kiểu viết, lượt bị loại | `human_review: NOT_RUN` |
 | `golden` | `reports/golden.jsonl`: câu hỏi Search/Ask từ fact, kèm đáp án cũ | Cờ `answerable` theo tin thật |
-| `accounts plan\|bind\|unbind` | Tài khoản demo Cognito (tối đa 1.000) | Bước tạo trên AWS do owner chạy |
+| `accounts plan\|bind\|unbind` | Tài khoản Cognito cho persona: `--count` tối đa 1.000, `--all` cho mọi profile còn đăng nhập (trừ DELETED) | Bước tạo trên AWS do owner chạy bằng `owner/create_cognito_users.py` (boto3, song song, chạy tiếp được) |
 
 Kiểm tra: `pnpm exec nx run worldseed:lint|typecheck|test-unit|build`.
