@@ -28,7 +28,9 @@ import logging
 import os
 import socket
 import time
+from collections.abc import Awaitable
 from datetime import UTC, datetime
+from typing import TypeVar
 
 from glitch_ai.clients.http import NotFound
 from glitch_ai.clients.media import MediaInternal
@@ -54,6 +56,13 @@ QUEUE_MAX = 16
 LATE_MS = 20_000
 DRAIN_S = 30.0
 PARTIAL_GAP_MS = 2_000
+
+
+T = TypeVar("T")
+
+
+class LeaseLost(Exception):
+    """The session's fence moved: another runner owns it now."""
 
 
 class SessionRunner:
@@ -285,8 +294,10 @@ class SessionRunner:
             await self._done(Status.FAILED, end_reason="NO_SPEECH", outcome="no_speech")
             return True
         items = await self._store.items(self.s.id)
-        content, model, model_ok = await self._analyzer.build_report(
-            self.s.id, windows=windows, items=items, coverage=coverage
+        # The report is one long model call: keep the lease alive meanwhile, or a
+        # slow provider lets it expire and the session is claimed and redone.
+        content, model, model_ok = await self._keep_lease(
+            self._analyzer.build_report(self.s.id, windows=windows, items=items, coverage=coverage)
         )
         lost_ms = sum(g["ms"] for r, g in coverage["gaps"].items() if r != "CONSENT_PENDING")
         failed_windows = sum(1 for w in windows if w.status == "FAILED")
@@ -310,6 +321,23 @@ class SessionRunner:
             + max(0.0, (datetime.now(UTC) - (self.s.capture_ended_at or datetime.now(UTC))).total_seconds())
         )
         return True
+
+    async def _keep_lease(self, work: Awaitable[T]) -> T:
+        """Await `work` while renewing this session's lease every RENEW_EVERY_S.
+        Raises LeaseLost (and cancels the work) when the fence moved."""
+        task = asyncio.ensure_future(work)
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=RENEW_EVERY_S)
+                if done:
+                    return task.result()
+                if await self._store.renew(self.s.id, self.fence, lease_s=LEASE_S) is None:
+                    raise LeaseLost(self.s.id)
+        finally:
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
 
     async def _done(self, status: Status, *, outcome: str, end_reason: str | None = None) -> None:
         participants = await self._store.participants(self.s.id)
@@ -373,7 +401,11 @@ class SessionRunner:
                         await self._live_step()
                         self._kick_analysis()
                 if self.s.status == Status.FINALIZING:
-                    if await self._finalize_step():
+                    try:
+                        if await self._finalize_step():
+                            return
+                    except LeaseLost:
+                        log.info("lease lost", extra={"session_id": self.s.id})
                         return
                 elif self.s.status == Status.DELETING:
                     await self._purge()

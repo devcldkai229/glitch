@@ -2,6 +2,7 @@
 
     voice-memory-cli replay --script meeting.json --channel <id> --community <id> --users <id>,<id>
     voice-memory-cli status <session_id>
+    voice-memory-cli bench --wav speech.wav [--rooms 1,3,5] [--script meeting.json --channels ch:comm,... --users a,b,c]
 
 `replay` stages a recorded meeting as if it had been captured: a session
 with every listed user GRANTED and present, the script's lines as final
@@ -27,7 +28,7 @@ import numpy as np
 
 from glitch_ai.ids import uuid7
 from glitch_ai.speech.languages import guess
-from glitch_ai.speech.stt import WhisperStt, recognizer_from_env
+from glitch_ai.speech.stt import SpeechRecognizer, WhisperStt, recognizer_from_env
 from voice_memory.adapters.postgres.store import Store, create_pool
 from voice_memory.application.analysis import PROMPT_VERSION, digest
 from voice_memory.config import Settings, load_dotenv
@@ -42,21 +43,30 @@ def _wav(path: Path) -> np.ndarray:
     return (pcm.astype(np.float32) / 32768.0).astype(np.float32)
 
 
-async def _replay(a: argparse.Namespace, script: list[dict[str, Any]], wavs: dict[str, np.ndarray]) -> None:
-    settings = Settings.from_env()
-    users = [u.strip() for u in a.users.split(",") if u.strip()]
-    store = Store(await create_pool(settings.database_url, max_size=2))
-    stt = None
+async def stage(
+    store: Store,
+    settings: Settings,
+    *,
+    channel: str,
+    community: str,
+    users: list[str],
+    title: str | None,
+    script: list[dict[str, Any]],
+    wavs: dict[str, np.ndarray],
+    stt: SpeechRecognizer | None = None,
+) -> dict[str, Any]:
+    """Stage a recorded meeting as captured and hand it to the worker (FINALIZING)."""
+    own_stt = None
+    s, created = await store.create(
+        channel_id=channel, community_id=community, room_name="replay", requested_by=users[0], title=title
+    )
+    if not created:
+        raise SystemExit("a live session already exists on this channel")
+    held = await store.hold(s.id, "replay", lease_s=1800)
+    if held is None:
+        raise SystemExit("session vanished")
+    s = held
     try:
-        s, created = await store.create(
-            channel_id=a.channel, community_id=a.community, room_name="replay", requested_by=users[0], title=a.title
-        )
-        if not created:
-            raise SystemExit("a live session already exists on this channel")
-        held = await store.hold(s.id, "replay", lease_s=1800)
-        if held is None:
-            raise SystemExit("session vanished")
-        s = held
         for u in users[1:]:
             await store.decide(s.id, u, Decision.GRANTED, s.capture_epoch)
         for st in (Status.STARTING, Status.ACTIVE):
@@ -71,7 +81,9 @@ async def _replay(a: argparse.Namespace, script: list[dict[str, Any]], wavs: dic
             text = str(line.get("text") or "")
             if line.get("wav"):
                 if stt is None:
-                    stt = recognizer_from_env(WhisperStt("small", device="cpu", compute_type="int8", threads=4))
+                    stt = own_stt = recognizer_from_env(
+                        WhisperStt("small", device="cpu", compute_type="int8", threads=4)
+                    )
                 tr = await stt.transcribe(wavs[str(line["wav"])])
                 if tr is None:
                     continue
@@ -105,10 +117,28 @@ async def _replay(a: argparse.Namespace, script: list[dict[str, Any]], wavs: dic
             seq, start = seq + 1, end
         moved = await store.move(s, Status.FINALIZING, end_reason="STOPPED", fence=s.lease_fence)
         await store.release(s.id, s.lease_fence)  # the worker claims it now
-        print(json.dumps({"session_id": s.id, "segments": stored, "windows": seq - 1, "finalizing": bool(moved)}))
+        return {"session_id": s.id, "segments": stored, "windows": seq - 1, "finalizing": bool(moved)}
     finally:
-        if stt is not None:
-            stt.close()
+        if own_stt is not None:
+            own_stt.close()
+
+
+async def _replay(a: argparse.Namespace, script: list[dict[str, Any]], wavs: dict[str, np.ndarray]) -> None:
+    settings = Settings.from_env()
+    store = Store(await create_pool(settings.database_url, max_size=2))
+    try:
+        out = await stage(
+            store,
+            settings,
+            channel=a.channel,
+            community=a.community,
+            users=[u.strip() for u in a.users.split(",") if u.strip()],
+            title=a.title,
+            script=script,
+            wavs=wavs,
+        )
+        print(json.dumps(out))
+    finally:
         await store.pool.close()
 
 
@@ -142,6 +172,37 @@ async def _status(session_id: str) -> None:
         await store.pool.close()
 
 
+async def _bench(a: argparse.Namespace) -> None:
+    from voice_memory.bench import analysis_phase, speech_phase  # noqa: PLC0415
+
+    settings = Settings.from_env()
+    rooms = [int(x) for x in a.rooms.split(",")]
+    out: dict[str, Any] = {"rooms": rooms, "utterance_s": a.utterance_s, "utterances_per_room": a.utterances}
+    stt = recognizer_from_env(WhisperStt("small", device="cpu", compute_type="int8", threads=4))
+    try:
+        out["speech"] = await speech_phase(
+            stt, _wav(Path(a.wav)), rooms, utterance_s=a.utterance_s, per_room=a.utterances
+        )
+    finally:
+        stt.close()
+    print(json.dumps({"speech": out["speech"]}, ensure_ascii=False), flush=True)
+    if a.script:
+        script = json.loads(await asyncio.to_thread(Path(a.script).read_text, encoding="utf8"))
+        store = Store(await create_pool(settings.database_url, max_size=4))
+        try:
+            out["analysis"] = await analysis_phase(
+                store,
+                settings,
+                rooms=rooms,
+                channels=[tuple(x.split(":", 1)) for x in a.channels.split(",")],
+                users=[u.strip() for u in a.users.split(",") if u.strip()],
+                script=script,
+            )
+        finally:
+            await store.pool.close()
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+
+
 def main() -> None:
     load_dotenv()
     if hasattr(sys.stdout, "reconfigure"):
@@ -156,11 +217,21 @@ def main() -> None:
     r.add_argument("--title", default=None)
     st = sub.add_parser("status")
     st.add_argument("session_id")
+    b = sub.add_parser("bench", help="concurrent-room load benchmark (STT, then analysis)")
+    b.add_argument("--wav", required=True, help="16 kHz mono 16-bit speech")
+    b.add_argument("--rooms", default="1,3,5")
+    b.add_argument("--utterance-s", type=float, default=5.0)
+    b.add_argument("--utterances", type=int, default=6, help="per room and level")
+    b.add_argument("--script", help="transcript script for the analysis phase (optional)")
+    b.add_argument("--channels", default="", help="channel_id:community_id,... one per room")
+    b.add_argument("--users", default="")
     a = p.parse_args()
     if a.cmd == "replay":
         script: list[dict[str, Any]] = json.loads(Path(a.script).read_text(encoding="utf8"))
         base = Path(a.script).parent
         wavs = {str(x["wav"]): _wav(base / str(x["wav"])) for x in script if x.get("wav")}
         asyncio.run(_replay(a, script, wavs))
+    elif a.cmd == "bench":
+        asyncio.run(_bench(a))
     else:
         asyncio.run(_status(a.session_id))
