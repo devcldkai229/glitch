@@ -60,3 +60,15 @@ test("payment rows say what happened to the money and open its page", () => {
   const broken = toLive({ ...base, type: "PAYMENT", title: "payment.succeeded", body_preview: "{" }, {}, {});
   assert.match(broken.headline, /^Payment of .* received$/);
 });
+
+test("meeting notes rows (AI-11) use localized copy, never the payload, and keep the session id", () => {
+  const ready = toLive({ ...base, type: "MEETING_NOTES", actor_user_id: null, object_type: "meeting", object_id: "s1",
+    title: "voice_memory.report.ready", body_preview: '{"status":"READY"}' }, {}, { c1: "Dev Hub" });
+  assert.equal(ready.headline, "Your meeting notes are ready");
+  assert.equal(ready.preview, null);
+  assert.equal(ready.objectId, "s1");
+  const action = toLive({ ...base, type: "MEETING_NOTES", object_type: "meeting", object_id: "s1",
+    title: "voice_memory.action_item.confirmed", body_preview: '{"item_id":"i1"}' }, {}, {});
+  assert.equal(action.headline, "An action item from a meeting was assigned to you");
+  assert.equal(action.preview, null);
+});

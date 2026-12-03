@@ -91,3 +91,15 @@ def test_highlight_segments_are_plain_text() -> None:
         {"text": " <b>x</b>", "hl": False},
     ]
     assert plain_snippet("a " * 200, 20).endswith("…")
+
+
+def test_highlight_drops_unpaired_markers() -> None:
+    # Seen on seed data: the fragment began inside a highlight, so only the
+    # closing marker of the first term came back.
+    segs = segments(f"sếp{HL_POST} {HL_PRE}mới{HL_POST} của em{HL_PRE}")
+    assert segs == [
+        {"text": "sếp ", "hl": False},
+        {"text": "mới", "hl": True},
+        {"text": " của em", "hl": False},
+    ]
+    assert all(HL_PRE not in str(s["text"]) and HL_POST not in str(s["text"]) for s in segs)
