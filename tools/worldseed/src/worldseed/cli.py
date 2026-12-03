@@ -15,7 +15,7 @@ DEFAULT_OUT = Path("E:/glitch-worldseed") if Path("E:/").exists() else Path.home
 
 
 def _out(args: argparse.Namespace) -> Path:
-    return Path(args.out or DEFAULT_OUT) / args.profile.upper()
+    return Path(args.out or DEFAULT_OUT) / str(args.profile).upper()
 
 
 def _print(obj: object) -> None:
@@ -148,6 +148,42 @@ def cmd_accounts(args: argparse.Namespace) -> None:
         _print(accounts.unbind(_target(args), out, args.profile))
 
 
+def _readonly_target(args: argparse.Namespace) -> Any:
+    from .load import Target
+
+    return Target(args.container, args.db_user, args.db)  # allowlisted local containers only
+
+
+def cmd_validate(args: argparse.Namespace) -> None:
+    from .validate import run_checks
+
+    res = run_checks(_readonly_target(args))
+    _print(res)
+    if not res["ok"]:
+        raise SystemExit(1)
+
+
+def cmd_report(args: argparse.Namespace) -> None:
+    from .report import generation_report
+
+    out = _out(args)
+    rep = generation_report(out)
+    (out / "reports" / "generation.json").write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf8")
+    _print(rep)
+
+
+def cmd_golden(args: argparse.Namespace) -> None:
+    from . import golden
+
+    _print(golden.write(_out(args)))
+
+
+def cmd_audit(args: argparse.Namespace) -> None:
+    from . import audit
+
+    _print(audit.write(_readonly_target(args), _out(args)))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="worldseed")
     ap.add_argument("--out", help=f"output root (default {DEFAULT_OUT})")
@@ -185,9 +221,35 @@ def main() -> None:
     ac.add_argument("--db-user", default="glitch")
     ac.add_argument("--db", default="glitch")
     ac.add_argument("--confirm", action="store_true")
+    for name, hlp in (
+        ("validate", "read-only integrity checks of the loaded database (orphans, counters, temporal ACL)"),
+        ("audit", "read-only: write docs/schema-mapping.md and schemas/db-schema.json from the live schema"),
+    ):
+        ro = sub.add_parser(name, help=hlp)
+        ro.add_argument("--profile", required=True)
+        ro.add_argument("--container", default="glitch-postgres")
+        ro.add_argument("--db-user", default="glitch")
+        ro.add_argument("--db", default="glitch")
+    sub.add_parser("report", help="generation report from the journal (human review: NOT_RUN)").add_argument(
+        "--profile", required=True
+    )
+    sub.add_parser("golden", help="golden questions from the world facts for Search/Ask evaluation").add_argument(
+        "--profile", required=True
+    )
     args = ap.parse_args()
-    cmds = {"accounts": cmd_accounts, "plan": cmd_plan, "sessions": cmd_sessions, "generate": cmd_generate, "materialize": cmd_materialize,
-            "load": cmd_load, "unload": cmd_unload}
+    cmds = {
+        "accounts": cmd_accounts,
+        "plan": cmd_plan,
+        "sessions": cmd_sessions,
+        "generate": cmd_generate,
+        "materialize": cmd_materialize,
+        "load": cmd_load,
+        "unload": cmd_unload,
+        "validate": cmd_validate,
+        "audit": cmd_audit,
+        "report": cmd_report,
+        "golden": cmd_golden,
+    }
     cmds[args.cmd](args)
 
 

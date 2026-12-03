@@ -73,9 +73,14 @@ def plan(out: Path, count: int) -> dict[str, Any]:
     rep = out / "reports"
     rep.mkdir(parents=True, exist_ok=True)
     (rep / "demo-accounts.json").write_text(json.dumps(accounts, ensure_ascii=False, indent=2), encoding="utf8")
-    (rep / "create-demo-accounts.ps1").write_text(_script(accounts, rep / "demo-accounts-subs.json"), encoding="utf-8-sig")
-    return {"accounts": len(accounts), "file": str(rep / "demo-accounts.json"),
-            "script": str(rep / "create-demo-accounts.ps1")}
+    (rep / "create-demo-accounts.ps1").write_text(
+        _script(accounts, rep / "demo-accounts-subs.json"), encoding="utf-8-sig"
+    )
+    return {
+        "accounts": len(accounts),
+        "file": str(rep / "demo-accounts.json"),
+        "script": str(rep / "create-demo-accounts.ps1"),
+    }
 
 
 def _script(accounts: list[dict[str, Any]], subs_path: Path) -> str:
@@ -137,15 +142,21 @@ def bind(t: Target, out: Path, issuer: str) -> dict[str, Any]:
             rows.append(f"('{a['user_id']}'::uuid, '{sub}')")
     if not rows:
         raise SystemExit("no created accounts to bind")
-    t.script(iter([(
-        "BEGIN;\n"
-        f"CREATE TEMP TABLE ws_bind (id uuid, sub text);\nINSERT INTO ws_bind VALUES {','.join(rows)};\n"
-        # A Cognito sub already bound to a real profile is never taken over.
-        f"UPDATE identity.user_profiles p SET oidc_issuer = '{issuer}', oidc_subject = b.sub, updated_at = now() "
-        f"FROM ws_bind b WHERE p.id = b.id AND p.oidc_issuer = '{SEED_ISSUER}' AND NOT EXISTS ("
-        f"SELECT 1 FROM identity.user_profiles q WHERE q.oidc_issuer = '{issuer}' AND q.oidc_subject = b.sub);\n"
-        "COMMIT;\n"
-    ).encode()]))
+    t.script(
+        iter(
+            [
+                (
+                    "BEGIN;\n"
+                    f"CREATE TEMP TABLE ws_bind (id uuid, sub text);\nINSERT INTO ws_bind VALUES {','.join(rows)};\n"
+                    # A Cognito sub already bound to a real profile is never taken over.
+                    f"UPDATE identity.user_profiles p SET oidc_issuer = '{issuer}', oidc_subject = b.sub, updated_at = now() "
+                    f"FROM ws_bind b WHERE p.id = b.id AND p.oidc_issuer = '{SEED_ISSUER}' AND NOT EXISTS ("
+                    f"SELECT 1 FROM identity.user_profiles q WHERE q.oidc_issuer = '{issuer}' AND q.oidc_subject = b.sub);\n"
+                    "COMMIT;\n"
+                ).encode()
+            ]
+        )
+    )
     bound = t.query(
         f"select count(*) from identity.user_profiles where oidc_issuer = '{issuer}' and id in "
         f"({','.join(chr(39) + a['user_id'] + chr(39) for a in accounts)})"
@@ -157,10 +168,16 @@ def unbind(t: Target, out: Path, profile: str) -> dict[str, Any]:
     accounts = json.loads((out / "reports" / "demo-accounts.json").read_text(encoding="utf8"))
     idx = {r["id"]: r["oidc_subject"] for r in read_rows(out / "operational" / "identity", "user_profiles")}
     vals = ",".join(f"('{a['user_id']}'::uuid, '{idx[a['user_id']]}')" for a in accounts if a["user_id"] in idx)
-    t.script(iter([(
-        "BEGIN;\nCREATE TEMP TABLE ws_unbind (id uuid, sub text);\n"
-        f"INSERT INTO ws_unbind VALUES {vals};\n"
-        f"UPDATE identity.user_profiles p SET oidc_issuer = '{SEED_ISSUER}', oidc_subject = u.sub, updated_at = now() "
-        "FROM ws_unbind u WHERE p.id = u.id;\nCOMMIT;\n"
-    ).encode()]))
+    t.script(
+        iter(
+            [
+                (
+                    "BEGIN;\nCREATE TEMP TABLE ws_unbind (id uuid, sub text);\n"
+                    f"INSERT INTO ws_unbind VALUES {vals};\n"
+                    f"UPDATE identity.user_profiles p SET oidc_issuer = '{SEED_ISSUER}', oidc_subject = u.sub, updated_at = now() "
+                    "FROM ws_unbind u WHERE p.id = u.id;\nCOMMIT;\n"
+                ).encode()
+            ]
+        )
+    )
     return {"unbound": len(accounts), "profile": profile}

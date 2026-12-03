@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter
+from pathlib import Path
 from typing import Any
 
 from .world import World
@@ -57,4 +59,59 @@ def world_report(w: World) -> dict[str, Any]:
         "budget_channels_under_20_pct": round(100 * sum(1 for b in msgs_budget if b < 20) / len(msgs_budget), 1),
         "hot_channels": [{"id": h, "budget": w.channels[h].budget} for h in w.report.get("hot_channels", [])],
         "max_members_active": max(Counter(m.community_idx for m in w.memberships if m.status == "ACTIVE").values()),
+    }
+
+
+LENGTH_BUCKETS = (10, 30, 80, 160, 400)
+
+
+def _bucket(n: int) -> str:
+    for b in LENGTH_BUCKETS:
+        if n <= b:
+            return f"<={b}"
+    return f">{LENGTH_BUCKETS[-1]}"
+
+
+def generation_report(out: Path) -> dict[str, Any]:
+    """What the LLM produced so far, from the journal: volume against the plan,
+    turn length and style per community language, validator rejections.
+    No human looked at the text: `human_review` is always NOT_RUN."""
+    from .generate import iter_journal
+    from .quality import classify_style
+    from .shards import read_rows
+
+    lang_of = {int(c["idx"]): c["lang"] for c in read_rows(out / "world", "communities")}
+    planned = json.loads((out / "reports" / "sessions.json").read_text(encoding="utf-8-sig"))
+    sessions = turns = 0
+    per_session: Counter[str] = Counter()
+    length: Counter[str] = Counter()
+    style: dict[str, Counter[str]] = {}
+    models: Counter[str] = Counter()
+    for row in iter_journal(out / "gen"):
+        sessions += 1
+        ts = row.get("turns") or []
+        turns += len(ts)
+        per_session[_bucket(len(ts))] += 1
+        models[f"{row.get('model')}|{row.get('prompt_version')}"] += 1
+        lang = lang_of.get(int(row.get("community_idx", -1)), "en")
+        for t in ts:
+            text = str(t.get("t") or "")
+            length[_bucket(len(text))] += 1
+            style.setdefault(lang, Counter())[classify_style(text, lang)] += 1
+    failed_path = out / "gen" / "failed.jsonl"
+    failed = 0
+    if failed_path.exists():
+        with open(failed_path, encoding="utf8") as f:
+            failed = sum(1 for line in f if line.strip())
+    return {
+        "profile": out.name,
+        "human_review": "NOT_RUN",
+        "sessions": [planned.get("sessions"), sessions],
+        "turns": [planned.get("turns"), turns],
+        "progress_pct": round(100 * sessions / max(1, int(planned.get("sessions") or 0)), 2),
+        "failed_sessions": failed,
+        "turns_per_session": dict(sorted(per_session.items())),
+        "turn_chars": dict(sorted(length.items())),
+        "style_pct_by_lang": {lang: _pct(c, sum(c.values())) for lang, c in sorted(style.items())},
+        "model_prompt": dict(models),
     }

@@ -27,3 +27,19 @@ Không cần cài thư viện, không gọi network, không nạp DB. `configs/m
 
 ## Phân tách thư mục
 `corpus/` nguồn sinh dữ liệu; `world/` dữ liệu mô phỏng trung gian (planned); `operational/` xuất schema đã audit (planned); `evaluation/` search/RAG/ACL test (planned); `assets/` asset manifest/binaries (planned); `reports/` quality report; `schemas/` hợp đồng nguồn. `docs/GENERATION_CONTRACT.md` quy định precedence. Không có loader hoặc full generator trong starter; đây là phần Claude sẽ triển khai.
+
+## Engine đã triển khai (`uv run --no-sync worldseed --out E:\glitch-worldseed <lệnh> --profile S|M`)
+
+| Lệnh | Việc | Ghi chú |
+|---|---|---|
+| `plan`, `sessions` | Dựng world tất định và lịch phiên | Không LLM, không DB |
+| `generate` | Sinh hội thoại bằng Ollama local, có journal để resume | Không bao giờ gọi API trả phí |
+| `materialize` | World + journal → dòng theo từng owner schema, manifest có sha256 | Offline |
+| `load` / `unload` | `COPY` vào container local trong allowlist / xoá đúng các dòng của manifest | Cần `--confirm`; preflight chặn nạp chồng và trùng handle/slug |
+| `validate` | Kiểm toàn vẹn chỉ đọc: tham chiếu chéo schema, bộ đếm, ACL theo thời gian | Thoát mã 1 nếu có vi phạm |
+| `audit` | Sinh `docs/schema-mapping.md` và `schemas/db-schema.json` từ schema thật | Chỉ đọc |
+| `report` | `reports/generation.json`: khối lượng, độ dài, kiểu viết, lượt bị loại | `human_review: NOT_RUN` |
+| `golden` | `reports/golden.jsonl`: câu hỏi Search/Ask từ fact, kèm đáp án cũ | Cờ `answerable` theo tin thật |
+| `accounts plan\|bind\|unbind` | Tài khoản demo Cognito (tối đa 1.000) | Bước tạo trên AWS do owner chạy |
+
+Kiểm tra: `pnpm exec nx run worldseed:lint|typecheck|test-unit|build`.

@@ -192,7 +192,7 @@ def plan_sessions(w: World, out: Path) -> dict[str, Any]:
                     continue
                 if ch.channel_type == "ANNOUNCEMENT":
                     intent = "announcement"
-                    n = min(n, 2)
+                    n = min(n, 2)  # noqa: PLW2901 - frozen while M generates (session ids)
                 else:
                     intent = r.choices(list(INTENT_PCT), weights=list(INTENT_PCT.values()), k=1)[0]
                     if intent == "announcement" and r.random() < 0.7:
@@ -223,7 +223,7 @@ def plan_sessions(w: World, out: Path) -> dict[str, Any]:
                 if ch_facts and _ts(ch_facts[0].effective_at) <= t and not is_thread:
                     fact_id = ch_facts.pop(0).id
                     stats["facts_placed"] += 1
-                    n = max(n, 4)
+                    n = max(n, 4)  # noqa: PLW2901 - frozen while M generates (session ids)
                 sid = f"{ch.id}:{k}"
                 plan = SessionPlan(
                     id=sid,

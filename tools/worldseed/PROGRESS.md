@@ -21,12 +21,19 @@ seed must include notification, plan/subscription, invoices, simulated card paym
 - [x] **S loaded into local glitch-postgres** (75,861 rows; 500 users, 40 communities, 23,832 messages). Undo: `worldseed unload --profile S --confirm`.
 - Demo accounts planned (20) in `E:/glitch-worldseed/S/reports/`; owner must run `create-demo-accounts.ps1` (real AWS), then `accounts bind`.
 
+## Done 2026-12-03
+- [x] M generation stopped at 7,863 / 237,682 sessions (owner request). Resume with `run-overnight.ps1`.
+- [x] Owner chose to REPLACE S with M: S accounts unbound, S unloaded (plus ~1.3k app-created rows that depended on S), M materialized and loaded (1,507,505 rows; 50,001 users, 4,202 communities). Cross-schema leftovers of S in core schemas purged; leftovers in other services (commerce, cosmetics, publishing, broadcast, media) reported, not deleted.
+- [x] Fixes: preflight SQL goes on stdin (WinError 206 with 50k handles); thread `reply_count` now counts deleted replies too (Messaging never decrements).
+- [x] New commands `validate`, `audit` (docs/schema-mapping.md, schemas/db-schema.json), `report` (generation.json), `golden` (golden.jsonl); unit tests; `project.json`; CI (`worldseed` in PY_PROJECTS).
+- [x] `accounts plan --profile M --count 1000`; owner runs `E:\glitch-worldseed\Meportseset-cognito-and-create-m.ps1` (deletes every pool user, creates the 1,000), then `accounts bind --profile M --issuer https://cognito-idp.ap-southeast-1.amazonaws.com/<pool> --confirm`.
+
 ## Next (in order)
 1. (done for S) `materialize/`: per-owner rows from world + journal (identity, community, messaging incl. seq/threads/replies/mentions `<@uuid>`/revisions/deletes/reactions/pins/attachments/read cursors, notification, subscription incl. payment_methods/attempts/simulator events with plan_version ids `01a1f000-0000-7000-8001-00000000000{1..4}`), programmatic delays + nonlexical inserts, manifest with sha256. Chunk by community to bound memory.
-2. `validate` (constraints from the live schema, orphans, uniqueness, temporal ACL with `perm.evaluate`, counters), `golden` (facts → questions), `report` (style/intent/length histograms, `human review: NOT_RUN`).
-3. `audit` → `docs/schema-mapping.md` (+ `schema.json`).
+2. (done 2026-12-03) `validate`, `golden`, `report`.
+3. (done 2026-12-03) `audit` → `docs/schema-mapping.md` + `schemas/db-schema.json`.
 4. `load --local-only --confirm` (asyncpg COPY with each `<svc>_migrate` role from the service `.env`, refuse non-local) / `unload`; then `pnpm search:backfill` per community.
-5. Tests (pytest unit + testcontainers integration with all goose migrations), project.json, CI, docs, PR.
+5. (done 2026-12-03: unit tests, project.json, CI) Still open: testcontainers integration with all goose migrations, PR.
 
 ## Run state
 - Output: `E:\glitch-worldseed\{S,M}\` (`world/`, `plan/`, `gen/journal-*.jsonl`, `gen/failed.jsonl`, `reports/`).

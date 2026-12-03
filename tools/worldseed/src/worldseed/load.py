@@ -34,30 +34,55 @@ class Target:
             raise SystemExit(f"refusing container {self.container!r}; allowed: {sorted(ALLOWED_CONTAINERS)}")
 
     def _cmd(self, *extra: str) -> list[str]:
-        return ["docker", "exec", "-i", self.container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
-                "-U", self.user, "-d", self.db, *extra]
+        return [
+            "docker",
+            "exec",
+            "-i",
+            self.container,
+            "psql",
+            "-X",
+            "-q",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-U",
+            self.user,
+            "-d",
+            self.db,
+            *extra,
+        ]
 
     def query(self, sql: str) -> list[list[str]]:
-        res = subprocess.run(self._cmd("-At", "-F", "\t", "-c", sql), capture_output=True, text=True,
-                             encoding="utf8", check=False)
+        # SQL goes on stdin: a preflight over 50k handles is far longer than
+        # the Windows command-line limit (32k chars, WinError 206).
+        res = subprocess.run(
+            self._cmd("-At", "-F", "\t", "-f", "-"),
+            input=sql,
+            capture_output=True,
+            text=True,
+            encoding="utf8",
+            check=False,
+        )
         if res.returncode != 0:
             raise RuntimeError(res.stderr.strip())
         return [line.split("\t") for line in res.stdout.splitlines() if line]
 
-    def script(self, chunks: Iterator[bytes]) -> None:
-        """Run a psql script streamed on stdin (COPY data inline)."""
-        p = subprocess.Popen(self._cmd("-f", "-"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE)
-        assert p.stdin is not None
+    def script(self, chunks: Iterator[bytes]) -> str:
+        """Run a psql script streamed on stdin (COPY data inline); returns stdout."""
+        p = subprocess.Popen(
+            self._cmd("-f", "-"), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        if p.stdin is None:  # Popen with stdin=PIPE always sets it
+            raise RuntimeError("psql stdin is not available")
         try:
             for c in chunks:
                 p.stdin.write(c)
             p.stdin.close()
         except BrokenPipeError:
             pass
-        _out, err = p.communicate()
+        out, err = p.communicate()
         if p.returncode != 0:
             raise RuntimeError(err.decode("utf8", "replace").strip()[:2000])
+        return out.decode("utf8", "replace")
 
 
 def _esc(s: str) -> str:
@@ -109,30 +134,72 @@ def _fk_order(t: Target, schema: str, tables: list[str]) -> list[str]:
 
 
 def _manifest(out: Path) -> dict[str, Any]:
-    return json.loads((out / "operational" / "manifest.json").read_text(encoding="utf8"))
+    data: dict[str, Any] = json.loads((out / "operational" / "manifest.json").read_text(encoding="utf8"))
+    return data
 
 
 def _tables(man: dict[str, Any], schema: str) -> list[str]:
     return sorted(k.split(".", 1)[1] for k, v in man["tables"].items() if k.startswith(schema + ".") and v["rows"])
 
 
-def preflight(t: Target, out: Path) -> dict[str, Any]:
-    """Refuse a double load and any collision with real (non-seed) rows."""
-    op = out / "operational"
-    seeded = int(t.query(f"select count(*) from identity.user_profiles where oidc_issuer='{SEED_ISSUER}'")[0][0])
-    handles = [r["handle_normalized"] for r in read_rows(op / "identity", "user_profiles")]
-    slugs = [r["slug_normalized"] for r in read_rows(op / "community", "communities")]
+def _uuid_array(ids: list[str]) -> str:
+    return "'{" + ",".join(ids) + "}'::uuid[]"
 
-    def clash(table: str, col: str, vals: list[str], extra: str) -> int:
+
+def preflight(t: Target, out: Path) -> dict[str, Any]:
+    """Refuse loading next to ANOTHER seed and any collision with real rows.
+
+    Rows of this very manifest that are still present (kept by `unload` because
+    live data references them) are not a clash: their ids are deterministic and
+    `load` skips them on conflict."""
+    op = out / "operational"
+    users = list(read_rows(op / "identity", "user_profiles"))
+    comms = list(read_rows(op / "community", "communities"))
+    user_ids, comm_ids = _uuid_array([r["id"] for r in users]), _uuid_array([r["id"] for r in comms])
+    other_seed = int(
+        t.query(
+            f"select count(*) from identity.user_profiles where oidc_issuer='{SEED_ISSUER}' and id <> ALL({user_ids})"
+        )[0][0]
+    )
+
+    def clash(table: str, col: str, vals: list[str], own_ids: str) -> int:
         lit = ",".join("'" + v.replace("'", "''") + "'" for v in vals)
-        return int(t.query(f"select count(*) from {table} where {col} in ({lit}) and deleted_at is null {extra}")[0][0])
+        return int(
+            t.query(
+                f"select count(*) from {table} where {col} in ({lit}) and deleted_at is null and id <> ALL({own_ids})"
+            )[0][0]
+        )
 
     return {
-        "seed_users_already_present": seeded,
-        "handle_clash_with_real_users": clash("identity.user_profiles", "handle_normalized", handles,
-                                              f"and oidc_issuer <> '{SEED_ISSUER}'"),
-        "slug_clash_with_real_communities": clash("community.communities", "slug_normalized", slugs, ""),
+        "seed_users_already_present": other_seed,
+        "handle_clash_with_real_users": clash(
+            "identity.user_profiles", "handle_normalized", [r["handle_normalized"] for r in users], user_ids
+        ),
+        "slug_clash_with_real_communities": clash(
+            "community.communities", "slug_normalized", [r["slug_normalized"] for r in comms], comm_ids
+        ),
     }
+
+
+def _primary_keys(t: Target, schema: str) -> dict[str, list[str]]:
+    pks: dict[str, list[str]] = {}
+    for table, col in t.query(
+        "select tc.table_name, kcu.column_name from information_schema.table_constraints tc "
+        "join information_schema.key_column_usage kcu using (constraint_schema, constraint_name) "
+        f"where tc.table_schema='{schema}' and tc.constraint_type='PRIMARY KEY' order by kcu.ordinal_position"
+    ):
+        pks.setdefault(table, []).append(col)
+    return pks
+
+
+def _referencing(t: Target, schema: str, table: str) -> list[tuple[str, str]]:
+    """(child table, child column) of single-column FKs that point at schema.table."""
+    rows = t.query(
+        "select c.conrelid::regclass::text, a.attname from pg_constraint c "
+        "join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1] "
+        f"where c.contype = 'f' and array_length(c.conkey, 1) = 1 and c.confrelid = '{schema}.{table}'::regclass"
+    )
+    return [(child, col) for child, col in rows]
 
 
 def load(t: Target, out: Path, log: Callable[[str], None]) -> dict[str, int]:
@@ -157,11 +224,22 @@ def load(t: Target, out: Path, log: Callable[[str], None]) -> dict[str, int]:
             udts = [meta[table][c] for c in cols]
             n = 0
 
-            def body(cols: list[str] = cols, udts: list[str] = udts, schema: str = schema,
-                     table: str = table) -> Iterator[bytes]:
+            def body(
+                cols: list[str] = cols, udts: list[str] = udts, schema: str = schema, table: str = table
+            ) -> Iterator[bytes]:
                 nonlocal n
                 collist = ",".join(f'"{c}"' for c in cols)
-                yield f'COPY "{schema}"."{table}" ({collist}) FROM STDIN;\n'.encode()
+                # Staging + ON CONFLICT DO NOTHING. On an empty database every row goes in. On a
+                # database the services have already worked on (a reload), live rows win: a row
+                # `unload` kept comes back with the same id, and a newer live row holding the same
+                # natural key (an entitlement snapshot after a renewal) is not overwritten by the
+                # older seed row. Skips are counted and reported; the preflight still refuses
+                # clashes with real users and communities.
+                yield (
+                    "BEGIN;\n"
+                    f'CREATE TEMP TABLE ws_stage (LIKE "{schema}"."{table}" INCLUDING DEFAULTS) ON COMMIT DROP;\n'
+                    f"COPY ws_stage ({collist}) FROM STDIN;\n"
+                ).encode()
                 buf: list[str] = []
                 for r in read_rows(op / schema, table):
                     buf.append("\t".join(_cell(r.get(c), u) for c, u in zip(cols, udts, strict=True)))
@@ -171,16 +249,26 @@ def load(t: Target, out: Path, log: Callable[[str], None]) -> dict[str, int]:
                         buf = []
                 if buf:
                     yield ("\n".join(buf) + "\n").encode()
-                yield b"\\.\n"
+                yield (
+                    f'\\.\n\\pset tuples_only on\nWITH ins AS (INSERT INTO "{schema}"."{table}" ({collist}) '
+                    f"SELECT {collist} FROM ws_stage ON CONFLICT DO NOTHING RETURNING 1) "
+                    "SELECT 'inserted', count(*) FROM ins;\nCOMMIT;\n"
+                ).encode()
 
-            t.script(body())
-            counts[f"{schema}.{table}"] = n
-            log(f"loaded {schema}.{table}: {n}")
+            res = t.script(body())
+            inserted = next((int(x.split("|")[-1]) for x in res.splitlines() if "inserted" in x), n)
+            counts[f"{schema}.{table}"] = inserted
+            skipped = n - inserted
+            log(f"loaded {schema}.{table}: {inserted}" + (f" (skipped {skipped} already present)" if skipped else ""))
     return counts
 
 
 def unload(t: Target, out: Path, log: Callable[[str], None]) -> dict[str, int]:
-    """Delete exactly the rows this manifest describes (by primary key), children first."""
+    """Delete the rows this manifest describes (by primary key), children first.
+
+    A row that live (non-manifest) data still references through a foreign key,
+    such as an audit entry the app wrote about a seeded community, is KEPT
+    rather than deleted together with that data; the kept counts are reported."""
     op = out / "operational"
     man = _manifest(out)
     counts: dict[str, int] = {}
@@ -188,20 +276,26 @@ def unload(t: Target, out: Path, log: Callable[[str], None]) -> dict[str, int]:
         tables = _tables(man, schema)
         if not tables:
             continue
-        pks: dict[str, list[str]] = {}
-        for table, col in t.query(
-            "select tc.table_name, kcu.column_name from information_schema.table_constraints tc "
-            "join information_schema.key_column_usage kcu using (constraint_schema, constraint_name) "
-            f"where tc.table_schema='{schema}' and tc.constraint_type='PRIMARY KEY'"
-        ):
-            pks.setdefault(table, []).append(col)
+        pks = _primary_keys(t, schema)
         for table in reversed(_fk_order(t, schema, tables)):
             key = pks.get(table, [])
             if len(key) != 1:
                 raise RuntimeError(f"{schema}.{table}: needs a single-column primary key for unload")
             k = key[0]
+            # Children of other tables in this manifest were deleted before (children first), so a
+            # remaining reference is live data. For self-references (replies, thread roots) ignore
+            # rows of this same batch, which go away in the same statement.
+            guard = "".join(
+                f' AND NOT EXISTS (SELECT 1 FROM {child} c WHERE c."{col}" = t."{k}"'
+                + (
+                    f' AND NOT EXISTS (SELECT 1 FROM ws_ids w WHERE w.id = c."{k}"))'
+                    if child in (f"{schema}.{table}", table)
+                    else ")"
+                )
+                for child, col in _referencing(t, schema, table)
+            )
 
-            def body(schema: str = schema, table: str = table, k: str = k) -> Iterator[bytes]:
+            def body(schema: str = schema, table: str = table, k: str = k, guard: str = guard) -> Iterator[bytes]:
                 yield b"BEGIN;\nCREATE TEMP TABLE ws_ids (id uuid PRIMARY KEY);\nCOPY ws_ids FROM STDIN;\n"
                 buf: list[str] = []
                 for r in read_rows(op / schema, table):
@@ -211,9 +305,14 @@ def unload(t: Target, out: Path, log: Callable[[str], None]) -> dict[str, int]:
                         buf = []
                 if buf:
                     yield ("\n".join(buf) + "\n").encode()
-                yield (f'\\.\nDELETE FROM "{schema}"."{table}" t USING ws_ids i WHERE t."{k}" = i.id;\nCOMMIT;\n').encode()
+                yield (
+                    f'\\.\nDELETE FROM "{schema}"."{table}" t USING ws_ids i WHERE t."{k}" = i.id{guard};\n'
+                    f'\\pset tuples_only on\nSELECT \'kept\', count(*) FROM "{schema}"."{table}" t '
+                    f'JOIN ws_ids i ON t."{k}" = i.id;\nCOMMIT;\n'
+                ).encode()
 
-            t.script(body())
-            counts[f"{schema}.{table}"] = man["tables"][f"{schema}.{table}"]["rows"]
-            log(f"unloaded {schema}.{table}")
+            res = t.script(body())
+            kept = next((int(x.split("|")[-1]) for x in res.splitlines() if "kept" in x), 0)
+            counts[f"{schema}.{table}"] = man["tables"][f"{schema}.{table}"]["rows"] - kept
+            log(f"unloaded {schema}.{table}" + (f" (kept {kept} referenced by live data)" if kept else ""))
     return counts

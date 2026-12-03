@@ -1,0 +1,5807 @@
+{
+ "community.access_policy_audit": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "resource_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "resource_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "actor_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "action",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "before_hash",
+    "nullable": true,
+    "type": "bytea"
+   },
+   {
+    "name": "after_hash",
+    "nullable": true,
+    "type": "bytea"
+   },
+   {
+    "name": "policy_version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "reason",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "community.channel_categories": {
+  "checks": [
+   {
+    "def": "CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'ARCHIVED'::text, 'DELETED'::text])))",
+    "name": "chk_channel_categories_state"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "name",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "position",
+    "nullable": false,
+    "type": "numeric"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "community.channel_permission_overrides": {
+  "checks": [
+   {
+    "def": "CHECK (((allow_bits & deny_bits) = '0'::bit(128)))",
+    "name": "chk_channel_permission_overrides_bits_disjoint"
+   },
+   {
+    "def": "CHECK ((principal_type = ANY (ARRAY['ROLE'::text, 'MEMBER'::text])))",
+    "name": "chk_channel_permission_overrides_principal_type"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "channel_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "principal_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "principal_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "allow_bits",
+    "nullable": false,
+    "type": "bit"
+   },
+   {
+    "name": "deny_bits",
+    "nullable": false,
+    "type": "bit"
+   },
+   {
+    "name": "priority",
+    "nullable": false,
+    "type": "smallint"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "community.channels": {
+  "checks": [
+   {
+    "def": "CHECK ((channel_type = ANY (ARRAY['TEXT'::text, 'ANNOUNCEMENT'::text, 'LIVE'::text, 'VOICE'::text])))",
+    "name": "chk_channels_channel_type_v2"
+   },
+   {
+    "def": "CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'ARCHIVED'::text, 'DELETED'::text])))",
+    "name": "chk_channels_state"
+   },
+   {
+    "def": "CHECK (((user_limit IS NULL) OR ((user_limit >= 1) AND (user_limit <= 25))))",
+    "name": "chk_channels_user_limit"
+   },
+   {
+    "def": "CHECK ((visibility = ANY (ARRAY['INHERIT'::text, 'PUBLIC'::text, 'PRIVATE'::text])))",
+    "name": "chk_channels_visibility"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "category_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "name",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "slug",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "channel_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "visibility",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "topic",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "position",
+    "nullable": false,
+    "type": "numeric"
+   },
+   {
+    "name": "slowmode_seconds",
+    "nullable": true,
+    "type": "integer"
+   },
+   {
+    "name": "nsfw",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "retention_days",
+    "nullable": true,
+    "type": "integer"
+   },
+   {
+    "name": "message_count",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "last_message_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "permission_version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "archived_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "user_limit",
+    "nullable": true,
+    "type": "smallint"
+   }
+  ]
+ },
+ "community.communities": {
+  "checks": [
+   {
+    "def": "CHECK ((join_policy = ANY (ARRAY['OPEN'::text, 'APPROVAL'::text, 'INVITE_ONLY'::text])))",
+    "name": "chk_communities_join_policy"
+   },
+   {
+    "def": "CHECK (((member_count >= 0) AND ((member_limit IS NULL) OR (member_count <= member_limit))))",
+    "name": "chk_communities_member_count"
+   },
+   {
+    "def": "CHECK (((primary_language IS NULL) OR (primary_language ~ '^[a-z]{2,3}$'::text)))",
+    "name": "chk_communities_primary_language"
+   },
+   {
+    "def": "CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'ARCHIVED'::text, 'DELETING'::text, 'DELETED'::text])))",
+    "name": "chk_communities_state"
+   },
+   {
+    "def": "CHECK ((visibility = ANY (ARRAY['PUBLIC'::text, 'PRIVATE'::text, 'UNLISTED'::text])))",
+    "name": "chk_communities_visibility"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "owner_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "slug",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "slug_normalized",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "name",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "description",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "icon_object_key",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "banner_object_key",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "visibility",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "join_policy",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "member_limit",
+    "nullable": true,
+    "type": "integer"
+   },
+   {
+    "name": "max_members_reserved",
+    "nullable": true,
+    "type": "integer"
+   },
+   {
+    "name": "member_count",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "rules_version",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "policy_version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "settings",
+    "nullable": true,
+    "type": "jsonb"
+   },
+   {
+    "name": "archived_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "deleted_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "primary_language",
+    "nullable": true,
+    "type": "text"
+   }
+  ]
+ },
+ "community.community_invites": {
+  "checks": [
+   {
+    "def": "CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'REVOKED'::text, 'EXPIRED'::text])))",
+    "name": "chk_community_invites_state"
+   },
+   {
+    "def": "CHECK (((used_count >= 0) AND ((max_uses IS NULL) OR (used_count <= max_uses))))",
+    "name": "chk_community_invites_used_count"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "code_hash",
+    "nullable": false,
+    "type": "bytea"
+   },
+   {
+    "name": "created_by_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "channel_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "expires_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "max_uses",
+    "nullable": true,
+    "type": "integer"
+   },
+   {
+    "name": "used_count",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "revoked_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "require_approval",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "code_prefix",
+    "nullable": false,
+    "type": "text"
+   }
+  ]
+ },
+ "community.community_memberships": {
+  "checks": [
+   {
+    "def": "CHECK ((status = ANY (ARRAY['INVITED'::text, 'PENDING'::text, 'ACTIVE'::text, 'LEFT'::text, 'KICKED'::text, 'BANNED'::text])))",
+    "name": "chk_community_memberships_status"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "status",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "joined_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "left_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "banned_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "ban_reason",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "invited_by_user_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "nickname",
+    "nullable": true,
+    "type": "character varying"
+   },
+   {
+    "name": "roles_version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "last_read_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "last_active_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "muted_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "community.community_roles": {
+  "checks": [
+   {
+    "def": "CHECK (((allow_bits & deny_bits) = '0'::bit(128)))",
+    "name": "chk_community_roles_bits_disjoint"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "name",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "priority",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "allow_bits",
+    "nullable": false,
+    "type": "bit"
+   },
+   {
+    "name": "deny_bits",
+    "nullable": false,
+    "type": "bit"
+   },
+   {
+    "name": "is_default",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "is_managed",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "color_hex",
+    "nullable": true,
+    "type": "character"
+   },
+   {
+    "name": "position",
+    "nullable": true,
+    "type": "integer"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "community.consumer_inbox": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "consumer_name",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "source_event_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "first_received_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "processed_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "result_hash",
+    "nullable": true,
+    "type": "bytea"
+   },
+   {
+    "name": "attempts",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "next_attempt_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "lease_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "community.discovery_activity_hourly": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "bucket_hour",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "messages",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "thread_replies",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "threads_created",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "attachments",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "joins",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "leaves",
+    "nullable": false,
+    "type": "integer"
+   }
+  ]
+ },
+ "community.discovery_authors_daily": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "day",
+    "nullable": false,
+    "type": "date"
+   },
+   {
+    "name": "hll",
+    "nullable": false,
+    "type": "bytea"
+   }
+  ]
+ },
+ "community.discovery_glints": {
+  "checks": [
+   {
+    "def": "CHECK (((reactions >= 0) AND (comments >= 0)))",
+    "name": "chk_discovery_glints_counts"
+   }
+  ],
+  "columns": [
+   {
+    "name": "glint_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "eligible",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "published_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "reactions",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "comments",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "counts_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "community.discovery_scores": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "activity_24h",
+    "nullable": false,
+    "type": "double precision"
+   },
+   {
+    "name": "activity_7d",
+    "nullable": false,
+    "type": "double precision"
+   },
+   {
+    "name": "activity_prev_7d",
+    "nullable": false,
+    "type": "double precision"
+   },
+   {
+    "name": "messages_7d",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "authors_7d",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "joins_7d",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "trending_score",
+    "nullable": false,
+    "type": "double precision"
+   },
+   {
+    "name": "rising_score",
+    "nullable": false,
+    "type": "double precision"
+   },
+   {
+    "name": "gem_score",
+    "nullable": false,
+    "type": "double precision"
+   },
+   {
+    "name": "eligible",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "computed_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "community.discovery_threads": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "thread_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "channel_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "root_message_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "created_by_user_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "name",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "reply_count",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "last_activity_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "community.discovery_topic_hourly": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "topic_key",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "bucket_hour",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "activity",
+    "nullable": false,
+    "type": "double precision"
+   },
+   {
+    "name": "active_communities",
+    "nullable": false,
+    "type": "integer"
+   }
+  ]
+ },
+ "community.invite_redemptions": {
+  "checks": [
+   {
+    "def": "CHECK ((result = ANY (ARRAY['ACCEPTED'::text, 'DENIED'::text])))",
+    "name": "chk_invite_redemptions_result"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "invite_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "redeemer_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "membership_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "redeemed_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "idempotency_key",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "result",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "community.member_ban_records": {
+  "checks": [
+   {
+    "def": "CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'REVOKED'::text, 'EXPIRED'::text])))",
+    "name": "chk_member_ban_records_status"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "actor_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "reason",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "starts_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "ends_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "revoked_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "status",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "community.membership_role_grants": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "membership_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "role_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "granted_by_user_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "granted_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "expires_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "community.outbox_events": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "event_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "aggregate_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "aggregate_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "aggregate_version",
+    "nullable": true,
+    "type": "bigint"
+   },
+   {
+    "name": "event_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "schema_version",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "occurred_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "payload",
+    "nullable": true,
+    "type": "jsonb"
+   },
+   {
+    "name": "headers",
+    "nullable": true,
+    "type": "jsonb"
+   },
+   {
+    "name": "traceparent",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "causal_event_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "published_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "attempts",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "next_attempt_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "lease_owner",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "lease_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "failure_code",
+    "nullable": true,
+    "type": "text"
+   }
+  ]
+ },
+ "community.ownership_transfers": {
+  "checks": [
+   {
+    "def": "CHECK ((state = ANY (ARRAY['PENDING'::text, 'ACCEPTED'::text, 'EXPIRED'::text, 'CANCELLED'::text])))",
+    "name": "chk_ownership_transfers_state"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "from_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "to_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "expires_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "accepted_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "reauth_proof_hash",
+    "nullable": true,
+    "type": "bytea"
+   },
+   {
+    "name": "request_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "identity.account_deletion_requests": {
+  "checks": [
+   {
+    "def": "CHECK ((state = ANY (ARRAY['REQUESTED'::text, 'SCHEDULED'::text, 'PROCESSING'::text, 'PAUSED_LEGAL_HOLD'::text, 'COMPLETED'::text, 'FAILED'::text, 'CANCELLED'::text])))",
+    "name": "chk_account_deletion_state"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "requested_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "scheduled_for",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "legal_hold",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "processed_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "failure_code",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "idempotency_key",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "lease_owner",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "lease_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "attempts",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "started_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "last_emitted_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "cancelled_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "identity.account_deletion_steps": {
+  "checks": [
+   {
+    "def": "CHECK ((service = ANY (ARRAY['messaging'::text, 'community'::text, 'notification'::text, 'subscription'::text])))",
+    "name": "chk_account_deletion_steps_service"
+   },
+   {
+    "def": "CHECK ((status = ANY (ARRAY['PENDING'::text, 'DONE'::text])))",
+    "name": "chk_account_deletion_steps_status"
+   }
+  ],
+  "columns": [
+   {
+    "name": "request_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "service",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "status",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "completed_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "identity.consumer_inbox": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "consumer_name",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "source_event_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "first_received_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "processed_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "result_hash",
+    "nullable": true,
+    "type": "bytea"
+   },
+   {
+    "name": "attempts",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "next_attempt_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "lease_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "identity.friendships": {
+  "checks": [
+   {
+    "def": "CHECK (((status = 'ACCEPTED'::text) = (accepted_at IS NOT NULL)))",
+    "name": "chk_friendships_accepted_at"
+   },
+   {
+    "def": "CHECK ((user_low_id < user_high_id))",
+    "name": "chk_friendships_pair_order"
+   },
+   {
+    "def": "CHECK (((requester_user_id = user_low_id) OR (requester_user_id = user_high_id)))",
+    "name": "chk_friendships_requester"
+   },
+   {
+    "def": "CHECK ((status = ANY (ARRAY['PENDING'::text, 'ACCEPTED'::text])))",
+    "name": "chk_friendships_status"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "user_low_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "user_high_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "requester_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "status",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "requested_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "accepted_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "identity.outbox_events": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "event_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "aggregate_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "aggregate_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "aggregate_version",
+    "nullable": true,
+    "type": "bigint"
+   },
+   {
+    "name": "event_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "schema_version",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "occurred_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "payload",
+    "nullable": true,
+    "type": "jsonb"
+   },
+   {
+    "name": "headers",
+    "nullable": true,
+    "type": "jsonb"
+   },
+   {
+    "name": "traceparent",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "causal_event_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "published_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "attempts",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "next_attempt_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "lease_owner",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "lease_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "failure_code",
+    "nullable": true,
+    "type": "text"
+   }
+  ]
+ },
+ "identity.topic_catalog": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "topic_key",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "label",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "sort_order",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "active",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "identity.user_blocks": {
+  "checks": [
+   {
+    "def": "CHECK (((reason_code IS NULL) OR (reason_code = ANY (ARRAY['USER_CHOICE'::text, 'SAFETY'::text]))))",
+    "name": "chk_user_blocks_reason"
+   },
+   {
+    "def": "CHECK ((blocker_user_id <> blocked_user_id))",
+    "name": "chk_user_blocks_self"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "blocker_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "blocked_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "reason_code",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "expires_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "identity.user_follow_stats": {
+  "checks": [
+   {
+    "def": "CHECK (((followers_count >= 0) AND (following_count >= 0)))",
+    "name": "chk_user_follow_stats_nonneg"
+   }
+  ],
+  "columns": [
+   {
+    "name": "user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "followers_count",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "following_count",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "identity.user_follows": {
+  "checks": [
+   {
+    "def": "CHECK (((state = 'ACCEPTED'::text) = (accepted_at IS NOT NULL)))",
+    "name": "chk_user_follows_accepted_at"
+   },
+   {
+    "def": "CHECK ((follower_id <> followee_id))",
+    "name": "chk_user_follows_self"
+   },
+   {
+    "def": "CHECK ((state = ANY (ARRAY['PENDING'::text, 'ACCEPTED'::text])))",
+    "name": "chk_user_follows_state"
+   }
+  ],
+  "columns": [
+   {
+    "name": "follower_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "followee_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "accepted_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "identity.user_preferences": {
+  "checks": [
+   {
+    "def": "CHECK ((digest_frequency = ANY (ARRAY['OFF'::text, 'INSTANT'::text, 'DAILY'::text, 'WEEKLY'::text])))",
+    "name": "chk_user_preferences_digest"
+   },
+   {
+    "def": "CHECK (((safety_filter_level >= 0) AND (safety_filter_level <= 3)))",
+    "name": "chk_user_preferences_safety"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "allow_dm",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "allow_mentions",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "allow_discovery",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "allow_behavior_tracking",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "allow_ai_features",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "allow_model_training",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "safety_filter_level",
+    "nullable": false,
+    "type": "smallint"
+   },
+   {
+    "name": "notify_push",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "notify_email",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "digest_frequency",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "privacy_policy_version",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "consent_updated_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "identity.user_profiles": {
+  "checks": [
+   {
+    "def": "CHECK ((avatar_kind = ANY (ARRAY['NONE'::text, 'DICEBEAR'::text, 'OBJECT'::text])))",
+    "name": "chk_user_profiles_avatar_kind"
+   },
+   {
+    "def": "CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'SUSPENDED'::text, 'DEACTIVATED'::text, 'DELETION_PENDING'::text, 'DELETED'::text])))",
+    "name": "chk_user_profiles_status"
+   },
+   {
+    "def": "CHECK ((profile_visibility = ANY (ARRAY['PUBLIC'::text, 'PRIVATE'::text, 'UNLISTED'::text])))",
+    "name": "chk_user_profiles_visibility"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "oidc_issuer",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "oidc_subject",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "handle",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "handle_normalized",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "display_name",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "bio",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "avatar_object_key",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "locale",
+    "nullable": true,
+    "type": "character varying"
+   },
+   {
+    "name": "timezone",
+    "nullable": true,
+    "type": "character varying"
+   },
+   {
+    "name": "status",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "status_reason",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "status_changed_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "last_seen_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "profile_visibility",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "deleted_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "avatar_kind",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "avatar_style",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "avatar_seed",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "onboarding_completed_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "identity.user_sessions_audit": {
+  "checks": [
+   {
+    "def": "CHECK ((octet_length(session_hash) = 32))",
+    "name": "chk_user_sessions_audit_hash_len"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "session_hash",
+    "nullable": false,
+    "type": "bytea"
+   },
+   {
+    "name": "device_label",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "started_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "last_active_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "revoked_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "revocation_reason",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "ip_prefix",
+    "nullable": true,
+    "type": "inet"
+   },
+   {
+    "name": "user_agent_hash",
+    "nullable": true,
+    "type": "bytea"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "identity.user_topic_interests": {
+  "checks": [
+   {
+    "def": "CHECK ((source = ANY (ARRAY['EXPLICIT'::text, 'IMPORTED'::text])))",
+    "name": "chk_user_topic_interests_source"
+   },
+   {
+    "def": "CHECK (((weight >= (0)::numeric) AND (weight <= (1)::numeric)))",
+    "name": "chk_user_topic_interests_weight"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "topic_key",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "weight",
+    "nullable": false,
+    "type": "numeric"
+   },
+   {
+    "name": "source",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "captured_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "expires_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "messaging.channel_sequences": {
+  "checks": [
+   {
+    "def": "CHECK ((last_seq >= 0))",
+    "name": "chk_channel_sequences_last_seq"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "channel_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "last_seq",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "epoch",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "updated_at_source",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "messaging.consumer_inbox": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "consumer_name",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "source_event_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "first_received_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "processed_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "result_hash",
+    "nullable": true,
+    "type": "bytea"
+   },
+   {
+    "name": "attempts",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "next_attempt_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "lease_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "messaging.direct_conversations": {
+  "checks": [
+   {
+    "def": "CHECK (((created_by_user_id = user_low_id) OR (created_by_user_id = user_high_id)))",
+    "name": "chk_direct_conversations_creator"
+   },
+   {
+    "def": "CHECK (((last_message_id IS NULL) = (last_message_at IS NULL)))",
+    "name": "chk_direct_conversations_last_message"
+   },
+   {
+    "def": "CHECK ((user_low_id < user_high_id))",
+    "name": "chk_direct_conversations_pair_order"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "user_low_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "user_high_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "created_by_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "last_message_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "last_message_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "low_hidden_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "high_hidden_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "low_muted_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "high_muted_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "messaging.message_attachments": {
+  "checks": [
+   {
+    "def": "CHECK ((scan_state = ANY (ARRAY['PENDING'::text, 'CLEAN'::text, 'QUARANTINED'::text, 'FAILED'::text])))",
+    "name": "chk_message_attachments_scan_state"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "message_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "asset_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "position",
+    "nullable": false,
+    "type": "smallint"
+   },
+   {
+    "name": "filename_snapshot",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "mime_snapshot",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "scan_state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "messaging.message_idempotency_keys": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "channel_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "author_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "client_message_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "message_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "result_seq",
+    "nullable": true,
+    "type": "bigint"
+   },
+   {
+    "name": "request_hash",
+    "nullable": true,
+    "type": "bytea"
+   },
+   {
+    "name": "expires_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "messaging.message_mentions": {
+  "checks": [
+   {
+    "def": "CHECK ((mention_type = ANY (ARRAY['USER'::text, 'ROLE'::text, 'EVERYONE'::text])))",
+    "name": "chk_message_mentions_type"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "message_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "mentioned_user_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "mention_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "mentioned_role_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "notified_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "messaging.message_pins": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "channel_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "message_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "pinned_by_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "pinned_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "messaging.message_reaction_counts": {
+  "checks": [
+   {
+    "def": "CHECK ((count >= 0))",
+    "name": "chk_message_reaction_counts_count"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "message_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "emoji_key",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "count",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "projection_version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "messaging.message_reactions": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "message_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "emoji_key",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "active",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "reacted_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "removed_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "messaging.message_reports": {
+  "checks": [
+   {
+    "def": "CHECK (((note IS NULL) OR (char_length(note) <= 500)))",
+    "name": "chk_message_reports_note"
+   },
+   {
+    "def": "CHECK ((reason = ANY (ARRAY['SPAM'::text, 'HARASSMENT'::text, 'HATE'::text, 'SEXUAL'::text, 'VIOLENCE'::text, 'SELF_HARM'::text, 'MISINFORMATION'::text, 'OTHER'::text])))",
+    "name": "chk_message_reports_reason"
+   },
+   {
+    "def": "CHECK (((state = 'OPEN'::text) = (resolved_at IS NULL)))",
+    "name": "chk_message_reports_resolved"
+   },
+   {
+    "def": "CHECK ((state = ANY (ARRAY['OPEN'::text, 'DISMISSED'::text, 'ACTIONED'::text])))",
+    "name": "chk_message_reports_state"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "channel_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "message_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "reporter_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "reason",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "note",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "resolved_by",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "resolved_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "messaging.message_retention_jobs": {
+  "checks": [
+   {
+    "def": "CHECK ((processed_count >= 0))",
+    "name": "chk_message_retention_jobs_processed"
+   },
+   {
+    "def": "CHECK ((state = ANY (ARRAY['PENDING'::text, 'RUNNING'::text, 'FAILED'::text, 'DONE'::text])))",
+    "name": "chk_message_retention_jobs_state"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "channel_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "cursor_seq",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "cutoff_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "attempts",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "last_error_code",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "started_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "completed_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "lease_owner",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "lease_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "processed_count",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "messaging.message_revisions": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "message_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "revision",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "editor_user_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "previous_body",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "new_body",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "edit_reason",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "edited_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "moderation_action_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "messaging.messages": {
+  "checks": [
+   {
+    "def": "CHECK ((body_format = ANY (ARRAY['PLAIN'::text, 'MARKDOWN'::text])))",
+    "name": "chk_messages_body_format"
+   },
+   {
+    "def": "CHECK (((delete_reason IS NULL) OR (delete_reason = ANY (ARRAY['USER'::text, 'MODERATOR'::text, 'RETENTION'::text, 'LEGAL'::text, 'ACCOUNT_DELETION'::text]))))",
+    "name": "chk_messages_delete_reason"
+   },
+   {
+    "def": "CHECK ((kind = ANY (ARRAY['USER'::text, 'SYSTEM'::text, 'BOT'::text])))",
+    "name": "chk_messages_kind"
+   },
+   {
+    "def": "CHECK ((moderation_state = ANY (ARRAY['VISIBLE'::text, 'PENDING'::text, 'RESTRICTED'::text])))",
+    "name": "chk_messages_moderation_state"
+   },
+   {
+    "def": "CHECK ((((community_id IS NOT NULL) AND (direct_conversation_id IS NULL)) OR ((community_id IS NULL) AND (direct_conversation_id IS NOT NULL) AND (channel_id = direct_conversation_id))))",
+    "name": "chk_messages_scope"
+   },
+   {
+    "def": "CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'DELETED'::text, 'HIDDEN'::text])))",
+    "name": "chk_messages_status"
+   },
+   {
+    "def": "CHECK (((sticker_id IS NULL) OR (attachments_count = 0)))",
+    "name": "chk_messages_sticker_no_attachments"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "channel_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "channel_seq",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "author_user_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "client_message_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "body_text",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "body_format",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "reply_to_message_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "thread_root_message_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "kind",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "status",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "content_revision",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "edited_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "deleted_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "delete_reason",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "pinned_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "attachments_count",
+    "nullable": false,
+    "type": "smallint"
+   },
+   {
+    "name": "expires_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "moderation_state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "sticker_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "direct_conversation_id",
+    "nullable": true,
+    "type": "uuid"
+   }
+  ]
+ },
+ "messaging.outbox_events": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "event_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "aggregate_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "aggregate_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "aggregate_version",
+    "nullable": true,
+    "type": "bigint"
+   },
+   {
+    "name": "event_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "schema_version",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "occurred_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "payload",
+    "nullable": true,
+    "type": "jsonb"
+   },
+   {
+    "name": "headers",
+    "nullable": true,
+    "type": "jsonb"
+   },
+   {
+    "name": "traceparent",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "causal_event_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "published_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "attempts",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "next_attempt_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "lease_owner",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "lease_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "failure_code",
+    "nullable": true,
+    "type": "text"
+   }
+  ]
+ },
+ "messaging.read_cursors": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "channel_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "last_read_seq",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "last_delivered_seq",
+    "nullable": true,
+    "type": "bigint"
+   },
+   {
+    "name": "read_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "device_sync_version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "messaging.sticker_favorites": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "sticker_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "messaging.sticker_packs": {
+  "checks": [
+   {
+    "def": "CHECK ((sticker_count >= 0))",
+    "name": "chk_sticker_packs_count"
+   },
+   {
+    "def": "CHECK ((kind = ANY (ARRAY['EMOJI'::text, 'STICKER'::text])))",
+    "name": "chk_sticker_packs_kind"
+   },
+   {
+    "def": "CHECK ((license = ANY (ARRAY['CC-BY-4.0'::text, 'MSSGS-CREDIT'::text, 'GLITCH-ORIGINAL'::text])))",
+    "name": "chk_sticker_packs_license"
+   },
+   {
+    "def": "CHECK ((source = ANY (ARRAY['NOTO'::text, 'MSSGS'::text, 'INBT'::text, 'GLITCH'::text])))",
+    "name": "chk_sticker_packs_source"
+   },
+   {
+    "def": "CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'HIDDEN'::text])))",
+    "name": "chk_sticker_packs_state"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "slug",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "name_en",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "name_vi",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "kind",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "category",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "source",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "license",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "attribution",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "source_url",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "animated",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "position",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "sticker_count",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "tray_sticker_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "messaging.sticker_recents": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "sticker_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "used_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "messaging.stickers": {
+  "checks": [
+   {
+    "def": "CHECK ((((width >= 16) AND (width <= 1024)) AND ((height >= 16) AND (height <= 1024))))",
+    "name": "chk_stickers_dims"
+   },
+   {
+    "def": "CHECK ((format = ANY (ARRAY['WEBP'::text, 'APNG'::text, 'PNG'::text])))",
+    "name": "chk_stickers_format"
+   },
+   {
+    "def": "CHECK ((octet_length(sha256) = 32))",
+    "name": "chk_stickers_sha256"
+   },
+   {
+    "def": "CHECK (((size_bytes >= 1) AND (size_bytes <= 5242880)))",
+    "name": "chk_stickers_size"
+   },
+   {
+    "def": "CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'HIDDEN'::text])))",
+    "name": "chk_stickers_state"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "pack_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "position",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "emoji",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "name_en",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "name_vi",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "keywords",
+    "nullable": false,
+    "type": "ARRAY"
+   },
+   {
+    "name": "format",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "content_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "animated",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "width",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "height",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "size_bytes",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "object_key",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "thumb_object_key",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "sha256",
+    "nullable": false,
+    "type": "bytea"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "messaging.threads": {
+  "checks": [
+   {
+    "def": "CHECK ((((community_id IS NOT NULL) AND (direct_conversation_id IS NULL)) OR ((community_id IS NULL) AND (direct_conversation_id IS NOT NULL) AND (channel_id = direct_conversation_id))))",
+    "name": "chk_threads_scope"
+   },
+   {
+    "def": "CHECK ((state = ANY (ARRAY['OPEN'::text, 'LOCKED'::text, 'ARCHIVED'::text])))",
+    "name": "chk_threads_state"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "channel_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "root_message_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "created_by_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "name",
+    "nullable": true,
+    "type": "character varying"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "reply_count",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "last_reply_seq",
+    "nullable": true,
+    "type": "bigint"
+   },
+   {
+    "name": "archived_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "locked_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "direct_conversation_id",
+    "nullable": true,
+    "type": "uuid"
+   }
+  ]
+ },
+ "messaging.uploaded_assets": {
+  "checks": [
+   {
+    "def": "CHECK ((scan_attempts >= 0))",
+    "name": "chk_uploaded_assets_scan_attempts"
+   },
+   {
+    "def": "CHECK ((scan_state = ANY (ARRAY['PENDING'::text, 'CLEAN'::text, 'QUARANTINED'::text, 'FAILED'::text])))",
+    "name": "chk_uploaded_assets_scan_state"
+   },
+   {
+    "def": "CHECK (((community_id IS NOT NULL) <> (direct_conversation_id IS NOT NULL)))",
+    "name": "chk_uploaded_assets_scope"
+   },
+   {
+    "def": "CHECK ((upload_state = ANY (ARRAY['INITIATED'::text, 'UPLOADED'::text, 'FINALIZED'::text, 'ABORTED'::text, 'PURGE_PENDING'::text, 'PURGED'::text])))",
+    "name": "chk_uploaded_assets_upload_state"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "owner_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "object_key",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "storage_bucket",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "sha256",
+    "nullable": true,
+    "type": "bytea"
+   },
+   {
+    "name": "original_filename",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "content_type",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "size_bytes",
+    "nullable": true,
+    "type": "bigint"
+   },
+   {
+    "name": "width_px",
+    "nullable": true,
+    "type": "integer"
+   },
+   {
+    "name": "height_px",
+    "nullable": true,
+    "type": "integer"
+   },
+   {
+    "name": "scan_state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "upload_state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "storage_class",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "retention_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "deleted_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "scan_attempts",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "scan_lease_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "purge_after",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "direct_conversation_id",
+    "nullable": true,
+    "type": "uuid"
+   }
+  ]
+ },
+ "messaging.user_content_purge_jobs": {
+  "checks": [
+   {
+    "def": "CHECK ((state = ANY (ARRAY['PENDING'::text, 'RUNNING'::text, 'SWEEP'::text, 'DONE'::text, 'FAILED'::text])))",
+    "name": "chk_user_content_purge_jobs_state"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "request_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "cursor_created_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "cursor_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "tombstoned",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "attempts",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "lease_owner",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "lease_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "last_error_code",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "started_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "completed_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "notification.consumer_inbox": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "consumer_name",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "source_event_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "first_received_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "processed_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "result_hash",
+    "nullable": true,
+    "type": "bytea"
+   },
+   {
+    "name": "attempts",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "next_attempt_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "lease_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "notification.message_states": {
+  "checks": [
+   {
+    "def": "CHECK ((char_length(preview) <= 200))",
+    "name": "chk_message_states_preview_len"
+   }
+  ],
+  "columns": [
+   {
+    "name": "message_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "revision",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "preview",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "deleted",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "notification.notification_deliveries": {
+  "checks": [
+   {
+    "def": "CHECK ((state = ANY (ARRAY['PENDING'::text, 'RETRYING'::text, 'DELIVERED'::text, 'FAILED'::text])))",
+    "name": "chk_notification_deliveries_state"
+   },
+   {
+    "def": "CHECK ((transport = ANY (ARRAY['IN_APP'::text, 'WEB_PUSH'::text, 'EMAIL'::text])))",
+    "name": "chk_notification_deliveries_transport"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "notification_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "transport",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "provider_ref",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "attempt_count",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "next_attempt_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "last_error_code",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "sent_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "delivered_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "notification.notification_preferences": {
+  "checks": [
+   {
+    "def": "CHECK ((digest_mode = ANY (ARRAY['OFF'::text, 'INSTANT'::text, 'DAILY'::text, 'WEEKLY'::text])))",
+    "name": "chk_notification_preferences_digest_mode"
+   },
+   {
+    "def": "CHECK ((((scope_type = 'GLOBAL'::text) AND (community_id IS NULL) AND (channel_id IS NULL)) OR ((scope_type = 'COMMUNITY'::text) AND (community_id IS NOT NULL) AND (channel_id IS NULL)) OR ((scope_type = 'CHANNEL'::text) AND (community_id IS NOT NULL) AND (channel_id IS NOT NULL))))",
+    "name": "chk_notification_preferences_scope"
+   },
+   {
+    "def": "CHECK ((scope_type = ANY (ARRAY['GLOBAL'::text, 'COMMUNITY'::text, 'CHANNEL'::text])))",
+    "name": "chk_notification_preferences_scope_type"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "channel_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "scope_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "mute_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "mentions_only",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "deliver_in_app",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "deliver_email",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "quiet_hours",
+    "nullable": true,
+    "type": "jsonb"
+   },
+   {
+    "name": "digest_mode",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "notification.notifications": {
+  "checks": [
+   {
+    "def": "CHECK ((state = ANY (ARRAY['PENDING'::text, 'DELIVERED'::text, 'READ'::text, 'CANCELLED'::text])))",
+    "name": "chk_notifications_state"
+   },
+   {
+    "def": "CHECK ((notification_type = ANY (ARRAY['MENTION'::text, 'REPLY'::text, 'INVITE'::text, 'SYSTEM'::text, 'DIRECT_MESSAGE'::text, 'FRIEND_REQUEST'::text, 'FRIEND_ACCEPTED'::text, 'LIVE_STARTED'::text, 'PAYMENT'::text, 'MEETING_NOTES'::text])))",
+    "name": "chk_notifications_type"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "recipient_user_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "community_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "channel_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "source_event_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "notification_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "actor_user_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "object_type",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "object_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "title",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "body_preview",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "priority",
+    "nullable": false,
+    "type": "smallint"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "delivered_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "read_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "expires_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "object_seq",
+    "nullable": true,
+    "type": "bigint"
+   },
+   {
+    "name": "thread_id",
+    "nullable": true,
+    "type": "uuid"
+   }
+  ]
+ },
+ "notification.outbox_events": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "event_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "aggregate_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "aggregate_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "aggregate_version",
+    "nullable": true,
+    "type": "bigint"
+   },
+   {
+    "name": "event_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "schema_version",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "occurred_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "payload",
+    "nullable": true,
+    "type": "jsonb"
+   },
+   {
+    "name": "headers",
+    "nullable": true,
+    "type": "jsonb"
+   },
+   {
+    "name": "traceparent",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "causal_event_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "published_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "attempts",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "next_attempt_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "lease_owner",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "lease_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "failure_code",
+    "nullable": true,
+    "type": "text"
+   }
+  ]
+ },
+ "subscription.consumer_inbox": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "consumer_name",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "source_event_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "first_received_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "processed_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "result_hash",
+    "nullable": true,
+    "type": "bytea"
+   },
+   {
+    "name": "attempts",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "next_attempt_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "lease_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "subscription.entitlement_snapshots": {
+  "checks": [
+   {
+    "def": "CHECK ((subscriber_type = ANY (ARRAY['USER'::text, 'COMMUNITY'::text])))",
+    "name": "chk_entitlement_snapshots_subscriber_type"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "subscriber_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "subscriber_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "feature_key",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "allowed",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "hard_limit",
+    "nullable": true,
+    "type": "bigint"
+   },
+   {
+    "name": "effective_from",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "expires_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "policy_version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "source_subscription_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "subscription.invoice_lines": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "invoice_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "feature_key",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "description",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "quantity",
+    "nullable": false,
+    "type": "numeric"
+   },
+   {
+    "name": "unit_price_minor",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "amount_minor",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "source_usage_key",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "subscription.invoices": {
+  "checks": [
+   {
+    "def": "CHECK ((status = ANY (ARRAY['DRAFT'::text, 'ISSUED'::text, 'PAID'::text, 'VOID'::text])))",
+    "name": "chk_invoices_status"
+   },
+   {
+    "def": "CHECK ((subscriber_type = ANY (ARRAY['USER'::text, 'COMMUNITY'::text])))",
+    "name": "chk_invoices_subscriber_type"
+   },
+   {
+    "def": "CHECK ((subtotal_minor >= 0))",
+    "name": "chk_invoices_subtotal_minor"
+   },
+   {
+    "def": "CHECK ((tax_minor >= 0))",
+    "name": "chk_invoices_tax_minor"
+   },
+   {
+    "def": "CHECK ((total_minor = (subtotal_minor + tax_minor)))",
+    "name": "chk_invoices_total"
+   },
+   {
+    "def": "CHECK ((total_minor >= 0))",
+    "name": "chk_invoices_total_minor"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "subscriber_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "subscriber_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "subscription_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "invoice_number",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "status",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "period_start",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "period_end",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "subtotal_minor",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "tax_minor",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "total_minor",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "currency",
+    "nullable": false,
+    "type": "character"
+   },
+   {
+    "name": "issued_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "due_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "paid_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "subscription.outbox_events": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "event_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "aggregate_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "aggregate_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "aggregate_version",
+    "nullable": true,
+    "type": "bigint"
+   },
+   {
+    "name": "event_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "schema_version",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "occurred_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "payload",
+    "nullable": true,
+    "type": "jsonb"
+   },
+   {
+    "name": "headers",
+    "nullable": true,
+    "type": "jsonb"
+   },
+   {
+    "name": "traceparent",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "causal_event_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "published_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "attempts",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "next_attempt_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "lease_owner",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "lease_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "failure_code",
+    "nullable": true,
+    "type": "text"
+   }
+  ]
+ },
+ "subscription.payment_attempts": {
+  "checks": [
+   {
+    "def": "CHECK ((amount_minor > 0))",
+    "name": "chk_payment_attempts_amount"
+   },
+   {
+    "def": "CHECK ((provider = ANY (ARRAY['PAYOS'::text, 'CARD'::text])))",
+    "name": "chk_payment_attempts_provider"
+   },
+   {
+    "def": "CHECK ((status = ANY (ARRAY['PENDING'::text, 'SUCCEEDED'::text, 'FAILED'::text, 'EXPIRED'::text, 'CANCELLED'::text, 'REFUNDED'::text])))",
+    "name": "chk_payment_attempts_status"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "invoice_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "provider",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "order_code",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "payment_method_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "amount_minor",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "currency",
+    "nullable": false,
+    "type": "character"
+   },
+   {
+    "name": "status",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "provider_ref",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "checkout_url",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "qr_code",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "failure_code",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "idempotency_key",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "actor_user_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "expires_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "settled_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "payment_intent_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "refund_reason",
+    "nullable": true,
+    "type": "text"
+   }
+  ]
+ },
+ "subscription.payment_methods": {
+  "checks": [
+   {
+    "def": "CHECK ((charge_behavior = ANY (ARRAY['APPROVE'::text, 'DECLINE'::text, 'INSUFFICIENT_FUNDS'::text])))",
+    "name": "chk_payment_methods_behavior"
+   },
+   {
+    "def": "CHECK ((brand = ANY (ARRAY['VISA'::text, 'MASTERCARD'::text, 'AMEX'::text, 'JCB'::text, 'NAPAS'::text, 'UNKNOWN'::text])))",
+    "name": "chk_payment_methods_brand"
+   },
+   {
+    "def": "CHECK ((((exp_month >= 1) AND (exp_month <= 12)) AND ((exp_year >= 2000) AND (exp_year <= 2100))))",
+    "name": "chk_payment_methods_exp"
+   },
+   {
+    "def": "CHECK ((octet_length(fingerprint) = 32))",
+    "name": "chk_payment_methods_fingerprint"
+   },
+   {
+    "def": "CHECK ((kind = 'CARD'::text))",
+    "name": "chk_payment_methods_kind"
+   },
+   {
+    "def": "CHECK ((last4 ~ '^[0-9]{4}$'::text))",
+    "name": "chk_payment_methods_last4"
+   },
+   {
+    "def": "CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'REMOVED'::text])))",
+    "name": "chk_payment_methods_status"
+   },
+   {
+    "def": "CHECK ((subscriber_type = ANY (ARRAY['USER'::text, 'COMMUNITY'::text])))",
+    "name": "chk_payment_methods_subscriber_type"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "subscriber_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "subscriber_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "kind",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "brand",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "last4",
+    "nullable": false,
+    "type": "character"
+   },
+   {
+    "name": "exp_month",
+    "nullable": false,
+    "type": "smallint"
+   },
+   {
+    "name": "exp_year",
+    "nullable": false,
+    "type": "smallint"
+   },
+   {
+    "name": "holder_name",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "fingerprint",
+    "nullable": false,
+    "type": "bytea"
+   },
+   {
+    "name": "charge_behavior",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "is_default",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "status",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "subscription.payment_simulator_events": {
+  "checks": [
+   {
+    "def": "CHECK ((simulated_status = ANY (ARRAY['PENDING'::text, 'SUCCEEDED'::text, 'FAILED'::text])))",
+    "name": "chk_payment_simulator_events_status"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "invoice_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "event_key",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "simulated_status",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "simulated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "reason_code",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "subscription.plan_entitlements": {
+  "checks": [
+   {
+    "def": "CHECK (((overage_policy IS NULL) OR (overage_policy = ANY (ARRAY['REJECT'::text, 'THROTTLE'::text, 'BILL'::text]))))",
+    "name": "chk_plan_entitlements_overage_policy"
+   },
+   {
+    "def": "CHECK (((quota_limit IS NULL) OR (quota_limit >= 0)))",
+    "name": "chk_plan_entitlements_quota_limit"
+   },
+   {
+    "def": "CHECK (((quota_period IS NULL) OR (quota_period = ANY (ARRAY['DAY'::text, 'MONTH'::text, 'CONCURRENT'::text]))))",
+    "name": "chk_plan_entitlements_quota_period"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "plan_version_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "feature_key",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "is_enabled",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "quota_limit",
+    "nullable": true,
+    "type": "bigint"
+   },
+   {
+    "name": "quota_period",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "dimension",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "overage_policy",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "subscription.plan_versions": {
+  "checks": [],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "plan_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "revision",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "valid_from",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "valid_to",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "features_json",
+    "nullable": true,
+    "type": "jsonb"
+   },
+   {
+    "name": "checksum",
+    "nullable": true,
+    "type": "bytea"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "subscription.plans": {
+  "checks": [
+   {
+    "def": "CHECK ((billing_period = ANY (ARRAY['MONTHLY'::text, 'YEARLY'::text])))",
+    "name": "chk_plans_billing_period"
+   },
+   {
+    "def": "CHECK ((price_minor >= 0))",
+    "name": "chk_plans_price_minor"
+   },
+   {
+    "def": "CHECK ((scope = ANY (ARRAY['USER'::text, 'COMMUNITY'::text])))",
+    "name": "chk_plans_scope"
+   },
+   {
+    "def": "CHECK ((state = ANY (ARRAY['DRAFT'::text, 'ACTIVE'::text, 'RETIRED'::text])))",
+    "name": "chk_plans_state"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "code",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "name",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "scope",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "tier_rank",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "billing_period",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "price_minor",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "currency",
+    "nullable": false,
+    "type": "character"
+   },
+   {
+    "name": "trial_days",
+    "nullable": true,
+    "type": "integer"
+   },
+   {
+    "name": "effective_from",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "effective_to",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "subscription.saga_instances": {
+  "checks": [
+   {
+    "def": "CHECK ((state = ANY (ARRAY['RUNNING'::text, 'WAITING'::text, 'COMPENSATING'::text, 'COMPLETED'::text, 'COMPENSATED'::text, 'FAILED'::text])))",
+    "name": "chk_saga_instances_state"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "saga",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "step",
+    "nullable": false,
+    "type": "smallint"
+   },
+   {
+    "name": "data",
+    "nullable": false,
+    "type": "jsonb"
+   },
+   {
+    "name": "attempts",
+    "nullable": false,
+    "type": "integer"
+   },
+   {
+    "name": "next_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "deadline",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "last_error",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "lease_owner",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "lease_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "subscription.saga_steps": {
+  "checks": [
+   {
+    "def": "CHECK ((outcome = ANY (ARRAY['OK'::text, 'WAIT'::text, 'RETRY'::text, 'STUCK'::text, 'FAILED'::text])))",
+    "name": "chk_saga_steps_outcome"
+   },
+   {
+    "def": "CHECK ((phase = ANY (ARRAY['DO'::text, 'COMPENSATE'::text])))",
+    "name": "chk_saga_steps_phase"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "saga_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "step",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "phase",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "outcome",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "error",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "subscription.subscription_transitions": {
+  "checks": [
+   {
+    "def": "CHECK ((cause = ANY (ARRAY['SUBSCRIBE'::text, 'RENEWAL'::text, 'CANCEL'::text, 'RESUME'::text, 'PAYMENT'::text, 'UPGRADE'::text, 'DOWNGRADE'::text, 'TRIAL_END'::text, 'DUNNING'::text, 'EXPIRY'::text])))",
+    "name": "chk_subscription_transitions_cause"
+   },
+   {
+    "def": "CHECK ((from_status = ANY (ARRAY['TRIALING'::text, 'ACTIVE'::text, 'PAST_DUE'::text, 'GRACE'::text, 'CANCELED'::text, 'EXPIRED'::text])))",
+    "name": "chk_subscription_transitions_from_status"
+   },
+   {
+    "def": "CHECK ((to_status = ANY (ARRAY['TRIALING'::text, 'ACTIVE'::text, 'PAST_DUE'::text, 'GRACE'::text, 'CANCELED'::text, 'EXPIRED'::text])))",
+    "name": "chk_subscription_transitions_to_status"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "subscription_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "from_status",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "to_status",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "effective_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "cause",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "event_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "actor_user_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "metadata",
+    "nullable": true,
+    "type": "jsonb"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "subscription.subscriptions": {
+  "checks": [
+   {
+    "def": "CHECK ((status = ANY (ARRAY['TRIALING'::text, 'ACTIVE'::text, 'PAST_DUE'::text, 'GRACE'::text, 'CANCELED'::text, 'EXPIRED'::text])))",
+    "name": "chk_subscriptions_status"
+   },
+   {
+    "def": "CHECK ((subscriber_type = ANY (ARRAY['USER'::text, 'COMMUNITY'::text])))",
+    "name": "chk_subscriptions_subscriber_type"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "subscriber_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "subscriber_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "plan_version_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "status",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "grace_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "started_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "current_period_start",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "current_period_end",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "cancel_at_period_end",
+    "nullable": false,
+    "type": "boolean"
+   },
+   {
+    "name": "canceled_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "trial_end",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "provider_customer_ref",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "provider_subscription_ref",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "billing_epoch",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "next_transition_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "scheduled_plan_version_id",
+    "nullable": true,
+    "type": "uuid"
+   }
+  ]
+ },
+ "subscription.usage_events": {
+  "checks": [
+   {
+    "def": "CHECK ((subscriber_type = ANY (ARRAY['USER'::text, 'COMMUNITY'::text])))",
+    "name": "chk_usage_events_subscriber_type"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "event_key",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "subscriber_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "subscriber_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "feature_key",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "units",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "occurred_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "ingested_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "source_event_id",
+    "nullable": true,
+    "type": "uuid"
+   },
+   {
+    "name": "origin_service",
+    "nullable": true,
+    "type": "text"
+   },
+   {
+    "name": "period_start",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   }
+  ]
+ },
+ "subscription.usage_periods": {
+  "checks": [
+   {
+    "def": "CHECK (((hard_limit IS NULL) OR ((consumed + reserved) <= hard_limit)))",
+    "name": "chk_usage_periods_capacity"
+   },
+   {
+    "def": "CHECK ((consumed >= 0))",
+    "name": "chk_usage_periods_consumed"
+   },
+   {
+    "def": "CHECK ((reserved >= 0))",
+    "name": "chk_usage_periods_reserved"
+   },
+   {
+    "def": "CHECK ((subscriber_type = ANY (ARRAY['USER'::text, 'COMMUNITY'::text])))",
+    "name": "chk_usage_periods_subscriber_type"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "subscriber_type",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "subscriber_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "feature_key",
+    "nullable": false,
+    "type": "character varying"
+   },
+   {
+    "name": "period_start",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "period_end",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "consumed",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "reserved",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "hard_limit",
+    "nullable": true,
+    "type": "bigint"
+   },
+   {
+    "name": "counter_version",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ },
+ "subscription.usage_reservations": {
+  "checks": [
+   {
+    "def": "CHECK ((state = ANY (ARRAY['RESERVED'::text, 'COMMITTED'::text, 'RELEASED'::text, 'EXPIRED'::text])))",
+    "name": "chk_usage_reservations_state"
+   },
+   {
+    "def": "CHECK ((units > 0))",
+    "name": "chk_usage_reservations_units"
+   }
+  ],
+  "columns": [
+   {
+    "name": "id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "usage_period_id",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "operation_key",
+    "nullable": false,
+    "type": "uuid"
+   },
+   {
+    "name": "units",
+    "nullable": false,
+    "type": "bigint"
+   },
+   {
+    "name": "state",
+    "nullable": false,
+    "type": "text"
+   },
+   {
+    "name": "leased_until",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "committed_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "released_at",
+    "nullable": true,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "feature_context",
+    "nullable": true,
+    "type": "jsonb"
+   },
+   {
+    "name": "created_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "updated_at",
+    "nullable": false,
+    "type": "timestamp with time zone"
+   },
+   {
+    "name": "version",
+    "nullable": false,
+    "type": "bigint"
+   }
+  ]
+ }
+}

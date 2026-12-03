@@ -261,7 +261,7 @@ class World:
                     gender=gender,
                 )
             )
-            idx += 1
+            idx += 1  # noqa: SIM113 - frozen: world ids depend on this order
 
     # ---------------------------------------------------------- communities
     def build_communities(self) -> None:
@@ -636,13 +636,13 @@ class World:
                     Channel(
                         id=uuid7_at(ch_created, f"channel:{c.id}:{k}"),
                         community_idx=c.idx,
-                        category_id=cat,
+                        category_id=str(cat),
                         name=nm[:100],
                         slug=slug,
                         channel_type=ctype,
                         visibility=vis,
                         state=state,
-                        topic="" if rc.random() < 0.5 else "",
+                        topic="" if rc.random() < 0.5 else "",  # noqa: RUF034 - the draw keeps the RNG stream
                         position=float(k + 1),
                         created_at=_iso(ch_created),
                         archived_at=archived_at,
