@@ -79,6 +79,8 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-060 | **Accepted** (2026-12-02) | Alerts reach people: Alertmanager routes `page` (at once, hourly) and `ticket` (grouped 5 min, every 4 h) to Slack; the Incoming Webhook URL is read from an untracked file (`api_url_file`), never committed; payment rules in `rules/payment.yml` (forged webhooks ≥ 5 / 5 min, amount mismatch, failure spike, PSP down, unresolved reconciliation, FAILED refunds, unrefunded late money, STUCK saga steps) | R-06 closed for local; on-call rotation still needs a real environment |
 | GL-ADR-061 | **Accepted** (2026-12-02) | Observability system: one OTel Collector gateway (persistent queues, memory limiter, second redaction net) in front of Jaeger and a new Loki (logs); logging contract with in-process redaction and request/correlation/causation ids carried as baggage; gRPC interceptors; exemplars; business-flow saga gauges; alert contract (priority P0–P3, channel, owner, impact, dashboard, logs, traces, runbook) routed to six Slack receivers with P0/P1 copied to #alert-critical, inhibition, missing-data alerts, an always-firing Watchdog and an external watchdog; verification suite `tools/obs-verify.py` | Supersedes the page/ticket routing of 060; Tempo, Elastic logs, Python spans, a central audit store and paging stay PLANNED |
 | GL-ADR-062 | **Accepted** (2026-12-03) | AI-10 Interpreter is its own Python service (`services/interpreter`, owner decision 2026-12-03: one service per AI use case, AI-11 Voice Memory separate). Message translation into the reader's profile language (vi/en), authorized by Messaging with the reader's own token; live voice captions + per-listener translation with all-participant consent (any decline/withdraw ends, a newcomer pauses with a new capture epoch), hidden subscribe-only LiveKit capture minted by Media, local faster-whisper + Ollama only, transient captions (Redis Streams, no transcript stored), read aloud in the browser | Stages E/F of the AI-10 design (livestream HLS captions, server TTS) stay PLANNED |
+| GL-ADR-063 | **Accepted** (2026-12-03) | AI providers are routed per use case. In the dev phase every LLM use case calls the **Meta Model API** first (`api.meta.ai/v1`, `muse-spark-1.3`, reasoning effort and budget per profile, strict JSON schema) with local Ollama as the fallback; speech-to-text is Meta `muse-voice-transcribe-1.0` first, local faster-whisper second (breaker-guarded). Paid providers run only with `AI_ALLOW_PAID_PROVIDERS=true` and `META_API_KEY` (one key per service, in its untracked `.env`). Embeddings stay local (`bge-m3`: Meta has none); read-aloud stays in the browser (Meta has no TTS). Consent copy discloses the external processor (Interpreter policy v2) | Amends GL-ADR-062 ("local only") and GL-ADR-030 for chat/STT; at deploy each use case moves to Bedrock AgentCore or a local model, decided per use case |
+| GL-ADR-064 | **Accepted** (2026-12-03) | AI-11 Voice Memory is its own Python service (`services/voice-memory`, api 8098 / metrics 9198, worker 9298, schema `voice_memory`): consented meeting notes for voice channels. All-participant consent (purpose `MEETING_NOTES`, separate from AI-10 captions), fenced worker lease, transcript stored 30 days; 5-minute windows where the model proposes candidates with segment evidence, evidence is checked in code and a deterministic reducer decides (supersede keeps history, silence is never agreement); final report READY/PARTIAL with coverage and gaps; presence-scoped reading until a manager publishes to the channel; private Ask/Catch-up with cited answers (optional chat knowledge through Search with the reader's ACL); confirm/reject with expected version; outbox events (ids only) → Notification `MEETING_NOTES`; async purge on delete | Lens (AI-9) is only a seam through Search; a channel running AI-10 and AI-11 transcribes twice (V1); `report.published` notifies nobody yet: channel-wide fanout, like `@everyone`, waits for Notification phase N3 |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -1393,5 +1395,95 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
   - Capture LiveKit thật với hai người nói, một người không đồng ý: 2 câu, 0 rò rỉ.
   - Pipeline WAV → VAD → Whisper → dịch.
   - Eval nhỏ 10 câu: 9 dịch đúng, 1 bị chặn, 0 sai được hiển thị.
+  - `tools/obs-verify.py`.
+
+## 3.45 GL-ADR-063 — Định tuyến provider AI theo use case; Meta Model API ở giai đoạn dev (Accepted)
+
+- **Ngày:** 2026-12-03
+- **Bối cảnh:**
+  - Owner có credit miễn phí của Meta Model API và quyết định mọi use case AI dùng key Meta trong giai đoạn dev.
+  - Khi deploy, từng use case chuyển sang Bedrock AgentCore hoặc model local, tuỳ use case.
+  - Đã kiểm trực tiếp (2026-12-03):
+    - `api.meta.ai/v1` tương thích OpenAI; model chat `muse-spark-1.3` là model suy luận, và `reasoning_tokens` bị tính vào `max_completion_tokens`;
+    - STT `POST /v1/asr/transcribe` có tiếng Việt;
+    - Meta không có embedding và không có TTS.
+- **Quyết định:**
+  - **Adapter:** `glitch_ai.providers.meta` gồm `MetaChat` và `MetaTranscriber`.
+    - Profile khai `reasoning_effort` và `reasoning_budget`.
+    - Schema JSON được chuẩn hoá về strict: mọi object đóng, mọi trường đều required.
+    - Ánh xạ lỗi: 429 → rate limited; 5xx và output bị cắt cụt → retryable; 401/403 → không retry.
+    - Không bao giờ log prompt, nội dung hay key.
+  - **Chuỗi provider theo profile:** `meta:muse-spark-1.3` trước, rồi `ollama:<model>`. STT: Meta trước, faster-whisper local sau (có breaker). Whisper chỉ được nạp khi cần.
+  - **Chặn mặc định:**
+    - Provider trả phí chỉ chạy khi có `AI_ALLOW_PAID_PROVIDERS=true` và `META_API_KEY`.
+    - Mỗi service có key riêng trong `.env` của mình (gitignored); `.env.example` để trống.
+  - **Phần vẫn chạy local:** embedding (`ollama:bge-m3`, GL-ADR-030) và đọc to (`speechSynthesis` của trình duyệt).
+  - **Đồng ý:** nội dung rời khỏi máy, nên copy consent ghi rõ "xử lý bởi Meta Model API, không dùng để huấn luyện". Interpreter tăng `policy_version` lên 2.
+- **Hệ quả:**
+  - Sửa đổi phần "chỉ local" của GL-ADR-062.
+  - Nội dung tin nhắn, âm thanh và bản chép lời được gửi sang Meta. Phòng có policy chỉ-local chưa có cơ chế loại trừ (PLANNED, chờ policy).
+  - Model suy luận tốn token cho phần suy luận, nên theo dõi `ai_tokens_total` theo provider.
+  - Key nằm trong file `.env` cục bộ. Key đã lộ ra ngoài thì phải đổi.
+- **Kiểm chứng:**
+  - Unit test adapter với `httpx.MockTransport`: 429, `content=null`, fallback.
+  - Gọi thật Meta: dịch, STT, và replay cuộc họp của AI-11.
+
+## 3.46 GL-ADR-064 — Voice Memory (AI-11): ghi chú cuộc họp có đồng ý và có dẫn chứng (Accepted)
+
+- **Ngày:** 2026-12-03
+- **Bối cảnh:**
+  - Thiết kế AI-11 (`docs/architecture/ai/GLITCH_AI-11_Voice_Memory_Master_Design.md`).
+  - Owner quyết định: mỗi use case AI là một service riêng, làm đủ 6 stage A–F.
+- **Quyết định:**
+  - **Service** `services/voice-memory`: Python 3.12 trên `glitch_ai`.
+    - `voice-memory-api` cổng 8098, metric 9198; `voice-memory-worker` metric 9298.
+    - Schema `voice_memory`, migration goose.
+    - Hợp đồng: `contracts/voice-memory-api.md`.
+  - **Quyền:**
+    - Community là authority; dùng bit có sẵn, không thêm bit mới.
+    - Bắt đầu: đang ở trong kênh thoại (Media), có `VIEW_CHANNEL` + `CONNECT_VOICE`, và AI đang bật.
+    - Đọc khi chưa công bố: người đã đồng ý, chỉ trong khoảng họ có mặt. Phần tóm tắt toàn cuộc họp chỉ hiện khi khoảng có mặt phủ cả cuộc họp (cho lệch 60 s).
+    - Sau khi công bố: `VIEW_CHANNEL` + `READ_HISTORY`, kiểm lại ở mỗi lần đọc.
+    - Dừng, công bố, xoá: người yêu cầu hoặc `MANAGE_CHANNELS`.
+    - Phiên không được đọc trả 404.
+  - **Đồng ý:**
+    - Mọi người trong phòng phải đồng ý, purpose `MEETING_NOTES`, tách khỏi consent phụ đề của AI-10.
+    - Biên nhận append-only.
+    - Người mới vào thì tạm dừng với `capture_epoch` mới.
+  - **Capture:**
+    - Dùng runtime speech chung (`glitch_ai.speech`), danh tính capture `ai:voice-memory:<sid>` do Media cấp (purpose `voice-memory`).
+    - Segment final được commit trước; gap được ghi theo lý do.
+    - Giữ 30 ngày; tối đa 8 giờ.
+  - **Bộ nhớ có cấu trúc:**
+    - Cửa sổ 5 phút, chờ segment đến muộn 20 s.
+    - Model đề xuất candidate kèm `segment_ids`. Code kiểm bằng chứng (tồn tại, đúng revision, trong cửa sổ).
+    - Reducer tất định quyết định vòng đời: thay thế (supersede) giữ lại lịch sử; im lặng không phải là đồng thuận; người nhận và hạn chót có thể null.
+    - Nhãn người nói `S1..Sn` theo thứ tự có mặt đầu tiên, chuyển thành tên hiển thị lúc đọc.
+  - **Báo cáo cuối:**
+    - Tóm tắt có trích dẫn được kiểm bằng `glitch_ai.guard.citations`, kèm chương, độ phủ và gap.
+    - Kết quả `READY`, hoặc `PARTIAL` khi mất lời hay có cửa sổ lỗi.
+  - **Hỏi đáp:**
+    - Ask và Catch-up riêng cho người hỏi, bắt buộc trích dẫn; không có bằng chứng hợp lệ thì từ chối trả lời.
+    - Tuỳ chọn lấy thêm tin nhắn từ Search bằng ACL của chính người hỏi (điểm nối cho Lens AI-9).
+  - **Xác nhận:** confirm/reject theo expected version, ghi lại ai và lúc nào.
+  - **Sự kiện** (outbox → SNS, chỉ id, không có nội dung):
+    - `report.ready` và `action_item.confirmed` → Notification `MEETING_NOTES`;
+    - `report.published` chưa tạo thông báo: Notification chưa fanout cho cả kênh (giống `@everyone`, chờ giai đoạn N3).
+  - **Xoá:** purge bất đồng bộ theo fence.
+  - **Vận hành:**
+    - Kill switch `VOICE_MEMORY_CAPTURE_ENABLED`.
+    - Alert `rules/voice-memory.yml` và runbook.
+- **Hệ quả:**
+  - Thêm một deployable.
+  - Kênh bật cả AI-10 lẫn AI-11 thì STT chạy hai lần (giới hạn V1).
+  - Lens AI-9 chưa có service nên kiến thức liên kết chỉ đi qua Search.
+  - Còn PLANNED:
+    - task domain (action item chỉ dừng ở xác nhận và thông báo);
+    - TTS server;
+    - load benchmark nhiều phòng trên LiveKit.
+- **Kiểm chứng:**
+  - Unit test domain, reducer và speaker label.
+  - Replay thật qua Meta một cuộc họp 12,7 phút (MongoDB → PostgreSQL, hành động có người nhận và hạn chót).
+  - Harness quyền: người ngoài bị 404 trước khi công bố; người vào muộn chỉ thấy phần mình có mặt.
   - `tools/obs-verify.py`.
 
