@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/obsgrpc"
 	"log"
 	"net/http"
 	"os"
@@ -55,20 +56,21 @@ func main() {
 	defer db.Close()
 
 	store := postgres.NewStore(db.Pool)
+	identityBreaker, communityBreaker := obs.NewBreaker("subscription", "identity"), obs.NewBreaker("subscription", "community")
 	users := &identityclient.Resolver{
 		BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
-		Client: &http.Client{Timeout: 5 * time.Second}, TTL: 10 * time.Second, // short: a suspended account must stop paying/using quickly
+		Client: obs.BreakerClient(5*time.Second, identityBreaker), TTL: 10 * time.Second, // short: a suspended account must stop paying/using quickly
 	}
-	if conn, err := grpcx.Dial(os.Getenv("IDENTITY_GRPC_ADDR"), cfg.IdentityInternalKey); err != nil {
+	if conn, err := grpcx.Dial(os.Getenv("IDENTITY_GRPC_ADDR"), cfg.IdentityInternalKey, obsgrpc.UnaryClientBreaker(identityBreaker)); err != nil {
 		log.Fatalf("grpc identity: %v", err)
 	} else if conn != nil {
 		users.GRPC = identityv1.NewUsersServiceClient(conn)
 		log.Printf("subscription: identity over gRPC at %s", os.Getenv("IDENTITY_GRPC_ADDR"))
 	}
 	community := &communityclient.Client{
-		BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey, HTTP: &http.Client{Timeout: 5 * time.Second},
+		BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey, HTTP: obs.BreakerClient(5*time.Second, communityBreaker),
 	}
-	if conn, err := grpcx.Dial(os.Getenv("COMMUNITY_GRPC_ADDR"), cfg.CommunityInternalKey); err != nil {
+	if conn, err := grpcx.Dial(os.Getenv("COMMUNITY_GRPC_ADDR"), cfg.CommunityInternalKey, obsgrpc.UnaryClientBreaker(communityBreaker)); err != nil {
 		log.Fatalf("grpc community: %v", err)
 	} else if conn != nil {
 		community.GRPC = communityv1.NewAuthzServiceClient(conn)

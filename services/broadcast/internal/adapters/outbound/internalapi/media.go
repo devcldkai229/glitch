@@ -13,7 +13,7 @@ import (
 type Media struct{ c client }
 
 // NewMedia builds the Media Control client.
-func NewMedia(base, key string) *Media { return &Media{c: newClient(base, key)} }
+func NewMedia(base, key string) *Media { return &Media{c: newClient(base, key, "media")} }
 
 // Join seats user on the broadcast's stage (POST /internal/v1/stage/{id}/join).
 func (m *Media) Join(ctx context.Context, broadcast, user uuid.UUID, displayName string, idem uuid.UUID) (ports.StageSeat, error) {

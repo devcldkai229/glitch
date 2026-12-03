@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/obsgrpc"
 	"github.com/devcldkai229/glitch/services/community/internal/application/discovery"
 	"log"
 	"net/http"
@@ -116,7 +117,8 @@ func main() {
 	// Plan limits (Subscription #13), fail closed when configured.
 	var plans ports.Entitlements
 	if cfg.SubscriptionInternalURL != "" {
-		plans = &subscriptionclient.Client{BaseURL: cfg.SubscriptionInternalURL, InternalKey: cfg.SubscriptionInternalKey}
+		plans = &subscriptionclient.Client{BaseURL: cfg.SubscriptionInternalURL, InternalKey: cfg.SubscriptionInternalKey,
+			HTTP: obs.BreakerClient(3*time.Second, obs.NewBreaker("community", "subscription"))}
 		log.Printf("community: plan limits from %s", cfg.SubscriptionInternalURL)
 	} else {
 		log.Printf("community: SUBSCRIPTION_INTERNAL_URL unset; plan limits not enforced (hard caps only)")
@@ -130,13 +132,14 @@ func main() {
 		go cache.LogStats(ctx, time.Minute)
 		go rebuildBloom(ctx, cache, repo)
 	}
+	identityBreaker := obs.NewBreaker("community", "identity")
 	users := &identityclient.Resolver{
 		BaseURL:     cfg.IdentityBaseURL,
 		InternalKey: cfg.IdentityInternalKey,
-		Client:      &http.Client{Timeout: 5 * time.Second},
+		Client:      obs.BreakerClient(5*time.Second, identityBreaker),
 		TTL:         60 * time.Second,
 	}
-	if conn, err := grpcx.Dial(os.Getenv("IDENTITY_GRPC_ADDR"), cfg.IdentityInternalKey); err != nil {
+	if conn, err := grpcx.Dial(os.Getenv("IDENTITY_GRPC_ADDR"), cfg.IdentityInternalKey, obsgrpc.UnaryClientBreaker(identityBreaker)); err != nil {
 		log.Fatalf("grpc identity: %v", err)
 	} else if conn != nil {
 		users.GRPC = identityv1.NewUsersServiceClient(conn)

@@ -140,7 +140,8 @@ func main() {
 	requestDeletionH := &requestdeletion.Handler{
 		Profiles: repo, Deletions: deletionRepo, GraceDays: cfg.AccountDeletionGraceDays,
 		// Fail closed: without Community the guard answers 503, never "no communities".
-		Ownership: &communityclient.Client{BaseURL: cfg.CommunityInternalURL, InternalKey: cfg.CommunityInternalKey},
+		Ownership: &communityclient.Client{BaseURL: cfg.CommunityInternalURL, InternalKey: cfg.CommunityInternalKey,
+			HTTP: obs.BreakerClient(5*time.Second, obs.NewBreaker("identity", "community"))},
 	}
 	getDeletionH := &getdeletion.Handler{Profiles: repo, Deletions: deletionRepo}
 	cancelDeletionH := &canceldeletion.Handler{Profiles: repo, Deletions: deletionRepo}

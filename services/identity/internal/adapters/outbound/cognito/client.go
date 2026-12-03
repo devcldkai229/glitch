@@ -3,8 +3,10 @@ package cognito
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	cip "github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
 	"github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider/types"
@@ -27,6 +29,13 @@ type Client struct {
 	clientID string
 }
 
+// AttemptTimeout bounds one HTTP attempt to Cognito; MaxAttempts bounds the
+// SDK's retries of throttling and 5xx answers (the SDK default is 3).
+const (
+	AttemptTimeout = 5 * time.Second
+	MaxAttempts    = 2
+)
+
 // NewClient builds a Cognito client with anonymous credentials for public SignUp/Confirm APIs.
 func NewClient(ctx context.Context, region, clientID string) (*Client, error) {
 	if region == "" {
@@ -38,6 +47,10 @@ func NewClient(ctx context.Context, region, clientID string) (*Client, error) {
 	cfg, err := awsconfig.LoadDefaultConfig(ctx,
 		awsconfig.WithRegion(region),
 		awsconfig.WithCredentialsProvider(aws.AnonymousCredentials{}),
+		// Bounded: a slow Cognito must not hold login/register requests open.
+		// Worst case ≈ AttemptTimeout × MaxAttempts plus the SDK backoff.
+		awsconfig.WithHTTPClient(awshttp.NewBuildableClient().WithTimeout(AttemptTimeout)),
+		awsconfig.WithRetryMaxAttempts(MaxAttempts),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("cognito: load aws config: %w", err)

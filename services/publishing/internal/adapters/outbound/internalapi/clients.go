@@ -20,6 +20,8 @@ import (
 	"github.com/devcldkai229/glitch/services/publishing/internal/ports"
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 type client struct {
@@ -27,8 +29,9 @@ type client struct {
 	http      *http.Client
 }
 
-func newClient(base, key string) client {
-	return client{base: strings.TrimRight(base, "/"), key: key, http: &http.Client{Timeout: 3 * time.Second}}
+// newClient guards each dependency with its own circuit breaker (GL-ADR-049).
+func newClient(base, key, target string) client {
+	return client{base: strings.TrimRight(base, "/"), key: key, http: obs.BreakerClient(3*time.Second, obs.NewBreaker("publishing", target))}
 }
 
 func (c client) do(ctx context.Context, method, path string, body, out any) (int, error) {
@@ -121,7 +124,7 @@ type resolved struct {
 
 // NewIdentity builds the Identity client.
 func NewIdentity(base, key string) *Identity {
-	return &Identity{c: newClient(base, key), users: ttlCache[resolved]{ttl: 60 * time.Second}, friends: ttlCache[bool]{ttl: 5 * time.Second},
+	return &Identity{c: newClient(base, key, "identity"), users: ttlCache[resolved]{ttl: 60 * time.Second}, friends: ttlCache[bool]{ttl: 5 * time.Second},
 		followees: ttlCache[[]uuid.UUID]{ttl: 30 * time.Second}}
 }
 
@@ -290,7 +293,7 @@ type Community struct {
 
 // NewCommunity builds the Community client.
 func NewCommunity(base, key string) *Community {
-	return &Community{c: newClient(base, key),
+	return &Community{c: newClient(base, key, "community"),
 		member: ttlCache[bool]{ttl: 5 * time.Second}, channels: ttlCache[ports.ChannelDecision]{ttl: 5 * time.Second},
 		public: ttlCache[bool]{ttl: 30 * time.Second}, trending: ttlCache[[]uuid.UUID]{ttl: 30 * time.Second}}
 }

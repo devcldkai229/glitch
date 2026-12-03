@@ -88,7 +88,7 @@ func main() {
 	svc := &app.Service{
 		Store: store,
 		Users: &identityclient.Resolver{BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
-			HTTP: &http.Client{Timeout: 4 * time.Second}, TTL: 60 * time.Second},
+			HTTP: obs.BreakerClient(4*time.Second, obs.NewBreaker("cosmetics", "identity")), TTL: 60 * time.Second},
 		Community: internalapi.NewCommunity(cfg.CommunityBaseURL, cfg.CommunityInternalKey),
 		Messages:  internalapi.NewMessaging(cfg.MessagingBaseURL, cfg.MessagingInternalKey),
 		Effects:   &redisx.Effects{Client: rdb},

@@ -16,6 +16,8 @@ import (
 
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/ports"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // ErrUnavailable: the peer could not answer.
@@ -75,7 +77,7 @@ type Community struct{ c caller }
 
 // NewCommunity builds the Community client.
 func NewCommunity(baseURL, key string) *Community {
-	return &Community{c: caller{base: baseURL, key: key, http: &http.Client{Timeout: 4 * time.Second}}}
+	return &Community{c: caller{base: baseURL, key: key, http: obs.BreakerClient(4*time.Second, obs.NewBreaker("cosmetics", "community"))}}
 }
 
 // IsMember asks Community #community-check with no extra permission: allowed = active member.
@@ -117,7 +119,7 @@ type Messaging struct{ c caller }
 
 // NewMessaging builds the Messaging client.
 func NewMessaging(baseURL, key string) *Messaging {
-	return &Messaging{c: caller{base: baseURL, key: key, http: &http.Client{Timeout: 4 * time.Second}}}
+	return &Messaging{c: caller{base: baseURL, key: key, http: obs.BreakerClient(4*time.Second, obs.NewBreaker("cosmetics", "messaging"))}}
 }
 
 // Get reads one committed message through #27 batch-get.
@@ -154,7 +156,7 @@ type Media struct{ c caller }
 
 // NewMedia builds the Media client.
 func NewMedia(baseURL, key string) *Media {
-	return &Media{c: caller{base: baseURL, key: key, http: &http.Client{Timeout: 4 * time.Second}}}
+	return &Media{c: caller{base: baseURL, key: key, http: obs.BreakerClient(4*time.Second, obs.NewBreaker("cosmetics", "media"))}}
 }
 
 // Active returns the user's current voice admission.

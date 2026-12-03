@@ -61,7 +61,8 @@ func main() {
 	var limits *planlimits.Consumer
 	if u := os.Getenv("SUBSCRIPTION_INTERNAL_URL"); u != "" {
 		limits = &planlimits.Consumer{Store: repo, Plans: &subscriptionclient.Client{
-			BaseURL: strings.TrimRight(u, "/"), InternalKey: os.Getenv("SUBSCRIPTION_INTERNAL_API_KEY")}}
+			BaseURL: strings.TrimRight(u, "/"), InternalKey: os.Getenv("SUBSCRIPTION_INTERNAL_API_KEY"),
+			HTTP: obs.BreakerClient(3*time.Second, obs.NewBreaker("community", "subscription"))}}
 	} else {
 		log.Printf("community worker: SUBSCRIPTION_INTERNAL_URL unset; member limits not synced")
 	}

@@ -13,8 +13,8 @@ import (
 	"errors"
 	"flag"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/obsgrpc"
 	"log"
-	"net/http"
 	"os"
 	"os/signal"
 	"sync"
@@ -86,24 +86,25 @@ func main() {
 		if err != nil {
 			log.Fatalf("sqs: %v", err)
 		}
+		identityBreaker, communityBreaker := obs.NewBreaker("notification", "identity"), obs.NewBreaker("notification", "community")
 		community := &communityclient.Client{BaseURL: cfg.CommunityBaseURL, InternalKey: cfg.CommunityInternalKey,
-			HTTP: &http.Client{Timeout: 2 * time.Second}}
+			HTTP: obs.BreakerClient(2*time.Second, communityBreaker)}
 		blocks := &identityclient.Blocks{BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
-			HTTP: &http.Client{Timeout: 2 * time.Second}}
-		if conn, err := grpcx.Dial(os.Getenv("COMMUNITY_GRPC_ADDR"), cfg.CommunityInternalKey); err != nil {
+			HTTP: obs.BreakerClient(2*time.Second, identityBreaker)}
+		if conn, err := grpcx.Dial(os.Getenv("COMMUNITY_GRPC_ADDR"), cfg.CommunityInternalKey, obsgrpc.UnaryClientBreaker(communityBreaker)); err != nil {
 			log.Fatalf("grpc community: %v", err)
 		} else if conn != nil {
 			community.GRPC = communityv1.NewAuthzServiceClient(conn)
 			log.Printf("notification-worker: community over gRPC at %s", os.Getenv("COMMUNITY_GRPC_ADDR"))
 		}
-		if conn, err := grpcx.Dial(os.Getenv("IDENTITY_GRPC_ADDR"), cfg.IdentityInternalKey); err != nil {
+		if conn, err := grpcx.Dial(os.Getenv("IDENTITY_GRPC_ADDR"), cfg.IdentityInternalKey, obsgrpc.UnaryClientBreaker(identityBreaker)); err != nil {
 			log.Fatalf("grpc identity: %v", err)
 		} else if conn != nil {
 			blocks.GRPC = identityv1.NewUsersServiceClient(conn)
 			log.Printf("notification-worker: identity over gRPC at %s", os.Getenv("IDENTITY_GRPC_ADDR"))
 		}
 		friends := &identityclient.Friends{BaseURL: cfg.IdentityBaseURL, InternalKey: cfg.IdentityInternalKey,
-			HTTP: &http.Client{Timeout: 3 * time.Second}}
+			HTTP: obs.BreakerClient(3*time.Second, identityBreaker)}
 		h := &fanout.Handler{Store: store, Prefs: pg, Community: community, Blocks: blocks, Friends: friends}
 		wg.Add(1)
 		go func() {
