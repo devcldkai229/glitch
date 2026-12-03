@@ -64,7 +64,14 @@ export type MeetingItemWire = {
   due_phrase: string | null;
   supersedes_id: string | null;
   confirmed: boolean | null;
+  /** A confirmed action item ticked done by its assignee or confirmer. */
+  done?: boolean;
   version: number;
+};
+
+export type MyActionWire = MeetingItemWire & {
+  confirmed_at: string;
+  session: { id: string; channel_id: string; community_id: string; title: string | null; started_at: string | null };
 };
 
 export type MeetingReportWire = {
@@ -171,6 +178,20 @@ export function confirmItem(id: string, item: MeetingItemWire, state: ItemMove) 
     method: "POST",
     body: { state, expected_version: item.version },
   });
+}
+
+export function setItemDone(sessionId: string, item: MeetingItemWire, done: boolean) {
+  return bffFetch<MeetingItemWire>(`${sid(sessionId)}/items/${encodeURIComponent(item.id)}/done`, {
+    method: "POST",
+    body: { done, expected_version: item.version },
+  });
+}
+
+/** Confirmed action items assigned to me across meetings (open or done). */
+export function myActionItems(status: "open" | "done", cursor?: string | null) {
+  const qs = new URLSearchParams({ status, limit: "20" });
+  if (cursor) qs.set("cursor", cursor);
+  return bffFetch<{ items: MyActionWire[]; next_cursor: string | null }>(`${base}/me/action-items?${qs}`);
 }
 
 export function publishMeeting(id: string) {

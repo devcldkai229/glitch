@@ -1,7 +1,7 @@
 "use client";
 
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { ChevronRight, Loader2, NotebookPen } from "lucide-react";
+import { ChevronRight, ListTodo, Loader2, NotebookPen } from "lucide-react";
 import Link from "next/link";
 
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/common/states";
@@ -26,10 +26,19 @@ export function MeetingHistory({ channelId }: { channelId: string }) {
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4 px-4 py-6" data-testid="meeting-history">
-      <h1 className="flex items-center gap-2 font-display text-xl font-semibold text-glitch-text">
-        <NotebookPen className="size-5 text-glitch-accent" aria-hidden />
-        {t("meeting.history.title")}
-      </h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="flex items-center gap-2 font-display text-xl font-semibold text-glitch-text">
+          <NotebookPen className="size-5 text-glitch-accent" aria-hidden />
+          {t("meeting.history.title")}
+        </h1>
+        <Link
+          href="/app/meetings/actions"
+          className="inline-flex items-center gap-1 text-sm font-semibold text-glitch-accent hover:underline focus-visible:outline-2 focus-visible:outline-glitch-accent"
+        >
+          <ListTodo className="size-4" aria-hidden />
+          {t("meeting.actions.link")}
+        </Link>
+      </div>
       {q.isPending ? (
         <ListSkeleton rows={4} avatar={false} />
       ) : q.isError ? (

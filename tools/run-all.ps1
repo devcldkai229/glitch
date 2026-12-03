@@ -69,6 +69,22 @@ if (-not $Visible) {
   }
 }
 
+# The Python AI services embed with Ollama (bge-m3) and fall back to it for chat;
+# without it Search stops building semantic chunks. Start it when it is down.
+if ($units | Where-Object { $_.Run -like "uv run*" }) {
+  $ollamaUp = $false
+  try { $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 http://127.0.0.1:11434/api/tags; $ollamaUp = $true } catch { }
+  if (-not $ollamaUp) {
+    $ollama = Get-Command ollama -ErrorAction SilentlyContinue
+    if ($ollama) {
+      Write-Host "[start] ollama serve" -ForegroundColor DarkGray
+      Start-Process -WindowStyle Hidden -FilePath $ollama.Source -ArgumentList "serve"
+    } else {
+      Write-Host "[warn] Ollama is not running and not on PATH: Search embeddings and local AI fallback are unavailable" -ForegroundColor DarkYellow
+    }
+  }
+}
+
 $started = @()
 $workerPids = @()
 foreach ($unit in $units) {

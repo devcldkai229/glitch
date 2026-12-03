@@ -70,6 +70,7 @@ async def build(settings: Settings, *, pool_size: int = 8) -> Container:
     names = IdentityNames(settings.identity_url, settings.identity_internal_key)
     search = SearchRetrieve(settings.search_url, settings.search_internal_key)
     asker = Asker(registry=registry, store=store, names=names, search=search)
+    sessions = Sessions(store=store, media=media, community=community, capture_enabled=settings.capture_enabled)
     return Container(
         settings=settings,
         redis=redis,
@@ -88,9 +89,9 @@ async def build(settings: Settings, *, pool_size: int = 8) -> Container:
             access_key_id=settings.sns_access_key_id,
             secret=settings.sns_secret_access_key,
         ),
-        sessions=Sessions(store=store, media=media, community=community, capture_enabled=settings.capture_enabled),
+        sessions=sessions,
         analyzer=Analyzer(registry, store),
         asker=asker,
-        notes=Notes(store=store, asker=asker),
+        notes=Notes(store=store, asker=asker, access=sessions.access),
         rate=RateLimiter(redis, "vm:rl"),
     )

@@ -139,6 +139,25 @@ segments after `since_ms` that the caller may see.
 `422 assignee_invalid` (not a participant, or not an action),
 `404 item_not_found` (not visible to the caller).
 
+### `POST /v1/meetings/{id}/items/{item_id}/done`
+
+Follow-up of a confirmed action item (owner decision 2026-12-03: tracked
+inside Voice Memory; there is no Task service). `{ "done": true | false,
+"expected_version": 3 }` → the item with `done`. Only the assignee or the
+person who confirmed it: `403 not_trackable` otherwise, and for any item that
+is not a `CONFIRMED` `ACTION`. `409 conflict` (stale version), `404
+item_not_found` (not visible to the caller). History: `item_events` rows
+`DONE` / `REOPENED`.
+
+### `GET /v1/meetings/me/action-items?status=open|done&limit=20&cursor=<opaque>`
+
+Confirmed action items assigned to the caller across meetings, newest
+confirmation first: `{ "items": [item + "confirmed_at" + "session": {id,
+channel_id, community_id, title, started_at}], "next_cursor": … }`. Each
+meeting's access rules are applied again on every read (channel access now,
+presence window before publication); items the caller can no longer see are
+left out. `400 invalid_cursor`.
+
 ### `POST /v1/meetings/{id}/publish`
 
 Requester or `MANAGE_CHANNELS`, session `READY`/`PARTIAL` → session with

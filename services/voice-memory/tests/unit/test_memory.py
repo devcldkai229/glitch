@@ -214,3 +214,44 @@ def test_decision_keeps_agreed_wording_when_state_does_not_move() -> None:
         },
     )
     assert _item(changes, Kind.DECISION, "db").statement == "Use MongoDB"
+
+
+def _action(**kw: object) -> Item:
+    base: dict[str, object] = {
+        "id": "i1",
+        "kind": Kind.ACTION,
+        "key": "ci",
+        "state": "CONFIRMED",
+        "statement": "S1 sets up CI",
+        "evidence": ("s1",),
+        "first_ms": 0,
+        "last_ms": 1,
+        "assignee_id": "u-assignee",
+        "confirmed_by": "u-confirmer",
+    }
+    base.update(kw)
+    return Item(**base)  # type: ignore[arg-type]
+
+
+def test_only_assignee_or_confirmer_tracks_a_confirmed_action() -> None:
+    from voice_memory.domain.memory import can_track
+
+    assert can_track(_action(), "u-assignee")
+    assert can_track(_action(), "u-confirmer")
+    assert not can_track(_action(), "u-other")
+    assert not can_track(_action(state="CANDIDATE"), "u-assignee")
+    assert not can_track(_action(kind=Kind.DECISION, state="CONFIRMED_BY_USER"), "u-confirmer")
+    assert not can_track(_action(assignee_id=None, confirmed_by=None), "u-other")
+
+
+def test_action_cursor_round_trips_and_rejects_garbage() -> None:
+    from datetime import UTC, datetime
+
+    import pytest
+
+    from voice_memory.application.notes import BadCursor, _cursor, _parse_cursor
+
+    at = datetime(2026, 12, 3, 9, 30, tzinfo=UTC)
+    assert _parse_cursor(_cursor(at, "item-1")) == (at, "item-1")
+    with pytest.raises(BadCursor):
+        _parse_cursor("not-a-cursor")

@@ -123,6 +123,8 @@ class Item:
     supersedes_id: str | None = None
     version: int = 1
     confirmed: bool = False
+    confirmed_by: str | None = None
+    done: bool = False
 
 
 @dataclass
@@ -274,6 +276,12 @@ def reduce(
 
 def user_move(item: Item, to: str) -> bool:
     return item.state in USER_MOVES.get(item.kind, {}).get(to, frozenset())
+
+
+def can_track(item: Item, user_id: str) -> bool:
+    """A confirmed action item is ticked done (or reopened) by its assignee or
+    by whoever confirmed it."""
+    return item.kind == Kind.ACTION and item.state == "CONFIRMED" and user_id in {item.assignee_id, item.confirmed_by}
 
 
 # ---- access by presence (history policy PRESENT_ONLY) -----------------------

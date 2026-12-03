@@ -10,13 +10,16 @@ a confirmed action item with an assignee emits (ids only, never meeting text)
 
 from __future__ import annotations
 
-from typing import Any
+import base64
+import json
+from datetime import datetime
+from typing import Any, Protocol
 
-from voice_memory.adapters.postgres.store import OutboxEvent, SessionConflict, Store
+from voice_memory.adapters.postgres.store import OutboxEvent, SessionConflict, Store, item_from_row
 from voice_memory.application.analysis import Speakers
 from voice_memory.application.ask import Asker
-from voice_memory.application.sessions import Access, NotReady, session_json
-from voice_memory.domain.memory import Item, Kind, user_move
+from voice_memory.application.sessions import Access, AccessDenied, NotReady, SessionGone, session_json
+from voice_memory.domain.memory import Item, Kind, can_track, user_move
 from voice_memory.domain.session import DONE, LIVE
 
 
@@ -30,6 +33,30 @@ class InvalidMove(Exception):
 
 class NotAParticipant(Exception):
     """ASSIGNEE_INVALID: an action item can only be assigned to a participant."""
+
+
+class NotTrackable(Exception):
+    """NOT_TRACKABLE: only the assignee or the confirmer ticks a confirmed action item."""
+
+
+class BadCursor(Exception):
+    """INVALID_CURSOR."""
+
+
+class AccessCheck(Protocol):
+    async def __call__(self, user_id: str, session_id: str) -> Access: ...
+
+
+def _cursor(at: datetime, item_id: str) -> str:
+    return base64.urlsafe_b64encode(json.dumps([at.isoformat(), item_id]).encode()).decode().rstrip("=")
+
+
+def _parse_cursor(raw: str) -> tuple[datetime, str]:
+    try:
+        at, item_id = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+        return datetime.fromisoformat(at), str(item_id)
+    except (ValueError, TypeError) as e:
+        raise BadCursor(raw) from e
 
 
 def item_json(i: Item, sp: Speakers) -> dict[str, Any]:
@@ -47,13 +74,14 @@ def item_json(i: Item, sp: Speakers) -> dict[str, Any]:
         "due_phrase": i.due_phrase,
         "supersedes_id": i.supersedes_id,
         "confirmed": i.confirmed,
+        "done": i.done,
         "version": i.version,
     }
 
 
 class Notes:
-    def __init__(self, *, store: Store, asker: Asker) -> None:
-        self._store, self._asker = store, asker
+    def __init__(self, *, store: Store, asker: Asker, access: AccessCheck) -> None:
+        self._store, self._asker, self._access = store, asker, access
 
     async def report(self, a: Access) -> dict[str, Any]:
         s = a.session
@@ -169,3 +197,58 @@ class Notes:
         if updated is None:
             raise SessionConflict(item_id)
         return item_json(updated, await self._asker.speakers(s.id))
+
+    # ---- follow-up of confirmed action items (owner decision 2026-12-03) ---------
+    async def set_done(self, a: Access, item_id: str, *, done: bool, expected_version: int) -> dict[str, Any]:
+        visible = {i.id: i for i in await self._asker.visible_items(a)}
+        item = visible.get(item_id)
+        if item is None:
+            raise ItemNotFound(item_id)
+        if not can_track(item, a.user_id):
+            raise NotTrackable(item_id)
+        updated = await self._store.set_done(
+            a.session.id, item_id, expected_version=expected_version, actor_id=a.user_id, done=done
+        )
+        if updated is None:
+            raise SessionConflict(item_id)
+        return item_json(updated, await self._asker.speakers(a.session.id))
+
+    async def my_actions(self, user_id: str, *, done: bool, limit: int, cursor: str | None) -> dict[str, Any]:
+        """Action items assigned to the user across meetings. Each meeting's
+        access policy is applied again (presence window, channel access now):
+        an item the user can no longer see in that meeting is left out."""
+        before = _parse_cursor(cursor) if cursor else None
+        rows = await self._store.assigned_actions(user_id, done=done, limit=limit + 1, before=before)
+        more = len(rows) > limit
+        rows = rows[:limit]
+        seen: dict[str, tuple[set[str], Any] | None] = {}
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            sid = str(r["session_id"])
+            if sid not in seen:
+                try:
+                    a = await self._access(user_id, sid)
+                    seen[sid] = ({i.id for i in await self._asker.visible_items(a)}, await self._asker.speakers(sid))
+                except (SessionGone, AccessDenied):
+                    seen[sid] = None
+            entry = seen[sid]
+            if entry is None or str(r["id"]) not in entry[0]:
+                continue
+            out.append(
+                {
+                    **item_json(item_from_row(r), entry[1]),
+                    "session": {
+                        "id": sid,
+                        "channel_id": str(r["channel_id"]),
+                        "community_id": str(r["community_id"]),
+                        "title": r["title"],
+                        "started_at": r["started_at"].isoformat() if r["started_at"] else None,
+                    },
+                    "confirmed_at": r["confirmed_at"].isoformat(),
+                }
+            )
+        last = rows[-1] if rows else None
+        return {
+            "items": out,
+            "next_cursor": _cursor(last["confirmed_at"], str(last["id"])) if more and last else None,
+        }

@@ -34,7 +34,7 @@ _COLS = (
 _S_COLS = ", ".join("s." + name.strip() for name in _COLS.split(","))
 _ITEM_COLS = (
     "id, kind, item_key, state, statement, evidence, first_ms, last_ms, assignee_id, due_phrase, supersedes_id, "
-    "version, confirmed_by"
+    "version, confirmed_by, done_at"
 )
 _LIVE = "('AWAITING_CONSENT', 'STARTING', 'ACTIVE', 'PAUSED_CONSENT', 'DEGRADED')"
 
@@ -118,7 +118,12 @@ def _item(r: asyncpg.Record) -> Item:
         supersedes_id=str(r["supersedes_id"]) if r["supersedes_id"] else None,
         version=int(r["version"]),
         confirmed=r["confirmed_by"] is not None,
+        confirmed_by=str(r["confirmed_by"]) if r["confirmed_by"] else None,
+        done=r["done_at"] is not None,
     )
+
+
+item_from_row = _item  # public row mapper for joined reads (assigned_actions)
 
 
 @dataclass(frozen=True)
@@ -889,6 +894,66 @@ class Store:
             )
             await _outbox(c, events, traceparent)
         return _item(r)
+
+    async def set_done(
+        self, session_id: str, item_id: str, *, expected_version: int, actor_id: str, done: bool
+    ) -> Item | None:
+        """Tick a confirmed action item done or reopen it (CAS on version), with
+        history. None on a version conflict or when the item is not trackable."""
+        async with self.pool.acquire() as c, c.transaction():
+            r = await c.fetchrow(
+                f"""UPDATE voice_memory.items
+                    SET done_at = CASE WHEN $4 THEN now() END, done_by = CASE WHEN $4 THEN $5::uuid END,
+                        updated_at = now(), version = version + 1
+                    WHERE session_id = $1 AND id = $2 AND version = $3
+                      AND kind = 'ACTION' AND state = 'CONFIRMED'
+                    RETURNING {_ITEM_COLS}""",
+                _u(session_id),
+                _u(item_id),
+                expected_version,
+                done,
+                _u(actor_id),
+            )
+            if r is None:
+                return None
+            await c.execute(
+                """INSERT INTO voice_memory.item_events (id, item_id, from_state, to_state, actor_id)
+                   VALUES ($1, $2, 'CONFIRMED', $3, $4)""",
+                _u(uuid7()),
+                _u(item_id),
+                "DONE" if done else "REOPENED",
+                _u(actor_id),
+            )
+        return _item(r)
+
+    async def assigned_actions(
+        self, user_id: str, *, done: bool, limit: int, before: tuple[datetime, str] | None
+    ) -> list[asyncpg.Record]:
+        """Confirmed action items assigned to a user, newest confirmation first
+        (keyset on confirmed_at, id; idx_vm_items_assignee_actions). Sessions
+        being deleted are left out; the caller still applies each session's
+        access policy."""
+        cols = ", ".join(f"i.{c.strip()}" for c in _ITEM_COLS.split(","))
+        async with self.pool.acquire() as c:
+            return list(
+                await c.fetch(
+                    f"""SELECT i.session_id, i.confirmed_at, s.channel_id, s.community_id, s.title,
+                               s.started_at, {cols}
+                        FROM voice_memory.items i
+                        JOIN voice_memory.sessions s ON s.id = i.session_id
+                        WHERE i.assignee_id = $1 AND i.kind = 'ACTION' AND i.state = 'CONFIRMED'
+                          AND (i.done_at IS NOT NULL) = $2
+                          AND s.status NOT IN ('DELETING', 'DELETED')
+                          AND ($3::timestamptz IS NULL OR (i.confirmed_at, i.id) < ($3, $4::uuid))
+                        ORDER BY i.confirmed_at DESC, i.id DESC
+                        LIMIT $5""",
+                    _u(user_id),
+                    done,
+                    before[0] if before else None,
+                    _u(before[1]) if before else None,
+                    limit,
+                )
+            )
 
     # ---- artifacts -------------------------------------------------------------
     async def save_artifact(

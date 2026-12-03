@@ -32,7 +32,7 @@ from glitch_ai.guard.ratelimit import Limit
 from glitch_ai.tracing import inject
 from voice_memory.adapters.postgres.store import SessionConflict
 from voice_memory.application.ask import AnswerUnavailable, Unanswerable
-from voice_memory.application.notes import InvalidMove, ItemNotFound, NotAParticipant
+from voice_memory.application.notes import BadCursor, InvalidMove, ItemNotFound, NotAParticipant, NotTrackable
 from voice_memory.application.sessions import (
     AccessDenied,
     AiDisabledHere,
@@ -51,6 +51,7 @@ SESSION_LIMIT = Limit(capacity=5, per_second=5 / 60)
 CONSENT_LIMIT = Limit(capacity=20, per_second=0.5)
 ASK_LIMIT = Limit(capacity=10, per_second=10 / 60)
 WRITE_LIMIT = Limit(capacity=30, per_second=0.5)
+ACTIONS_LIMIT = Limit(capacity=20, per_second=0.5)
 EVENTS_POLL_S = 3.0
 EVENTS_RECHECK_S = 15.0
 
@@ -66,6 +67,8 @@ _ERRORS: tuple[tuple[type[Exception], int, str, str], ...] = (
     (NotReady, 409, "not_ready", "not possible in the meeting's current state"),
     (InvalidMove, 409, "invalid_transition", "this item cannot move to that state"),
     (NotAParticipant, 422, "assignee_invalid", "the assignee must be a meeting participant"),
+    (NotTrackable, 403, "not_trackable", "only the assignee or the confirmer can tick this action item"),
+    (BadCursor, 400, "invalid_cursor", "invalid cursor"),
     (Unanswerable, 422, "invalid_question", "ask a question of at most 500 characters"),
     (AnswerUnavailable, 503, "answer_unavailable", "the assistant is temporarily unavailable"),
     (Unavailable, 503, "unavailable", "a dependency is unavailable"),
@@ -136,6 +139,11 @@ class AskBody(BaseModel):
 
 class CatchUpBody(BaseModel):
     since_ms: int = Field(default=0, ge=0)
+
+
+class DoneBody(BaseModel):
+    done: bool
+    expected_version: int = Field(ge=1)
 
 
 class ConfirmBody(BaseModel):
@@ -327,6 +335,31 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
             assignee_id=_uuid(body.assignee_id, "assignee_id") if body.assignee_id else None,
             traceparent=_traceparent(),
         )
+
+    @app.post("/v1/meetings/{session_id}/items/{item_id}/done")
+    async def done(
+        session_id: str,
+        item_id: str,
+        body: DoneBody,
+        c: Annotated[Container, Depends(container)],
+        user_id: Annotated[str, Depends(principal)],
+    ) -> dict[str, Any]:
+        await _limit(c, "write", user_id, WRITE_LIMIT)
+        a = await c.sessions.access(user_id, _uuid(session_id, "session_id"))
+        return await c.notes.set_done(
+            a, _uuid(item_id, "item_id"), done=body.done, expected_version=body.expected_version
+        )
+
+    @app.get("/v1/meetings/me/action-items")
+    async def my_action_items(
+        c: Annotated[Container, Depends(container)],
+        user_id: Annotated[str, Depends(principal)],
+        status: Literal["open", "done"] = "open",
+        limit: Annotated[int, Query(ge=1, le=50)] = 20,
+        cursor: Annotated[str | None, Query(max_length=200)] = None,
+    ) -> dict[str, Any]:
+        await _limit(c, "actions", user_id, ACTIONS_LIMIT)  # each page re-checks access per meeting
+        return await c.notes.my_actions(user_id, done=status == "done", limit=limit, cursor=cursor)
 
     @app.post("/v1/meetings/{session_id}/publish")
     async def publish(

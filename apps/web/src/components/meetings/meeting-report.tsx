@@ -8,6 +8,7 @@ import {
   Loader2,
   Megaphone,
   NotebookPen,
+  RotateCcw,
   Square,
   Trash2,
   Volume2,
@@ -34,6 +35,7 @@ import { guessLanguage, speak, speechSupported, stopSpeaking } from "@/lib/inter
 import { cn } from "@/lib/utils";
 import {
   confirmItem,
+  setItemDone,
   deleteMeeting,
   meetingReport,
   meetingTranscript,
@@ -98,6 +100,18 @@ function ReportBody({ data }: { data: MeetingReportWire }) {
       );
     },
     onError,
+  });
+  const tick = useMutation({
+    mutationFn: (item: MeetingItemWire) => setItemDone(s.id, item, !item.done),
+    onSuccess: (item) => {
+      setNotice(null);
+      qc.setQueryData<MeetingReportWire>(key, (cur) =>
+        cur ? { ...cur, items: cur.items.map((i) => (i.id === item.id ? item : i)) } : cur,
+      );
+      void qc.invalidateQueries({ queryKey: ["voice-memory", "my-actions"] });
+    },
+    onError: (e: unknown) =>
+      e instanceof BffError && e.code === "not_trackable" ? setNotice(t("meeting.actions.notYours")) : onError(e),
   });
   const publish = useMutation({
     mutationFn: () => publishMeeting(s.id),
@@ -227,7 +241,13 @@ function ReportBody({ data }: { data: MeetingReportWire }) {
             ) : (
               <ul className="space-y-2">
                 {groups[k].map((i) => (
-                  <ItemRow key={i.id} item={i} busy={move.isPending} onMove={(to) => move.mutate({ item: i, to })} />
+                  <ItemRow
+                    key={i.id}
+                    item={i}
+                    busy={move.isPending || tick.isPending}
+                    onMove={(to) => move.mutate({ item: i, to })}
+                    onTick={() => tick.mutate(i)}
+                  />
                 ))}
               </ul>
             )}
@@ -299,9 +319,20 @@ export function StatusPill({ status }: { status: string }) {
   return <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", tone)}>{t(`meeting.status.${status}`)}</span>;
 }
 
-function ItemRow({ item, busy, onMove }: { item: MeetingItemWire; busy: boolean; onMove: (to: ItemMove) => void }) {
+function ItemRow({
+  item,
+  busy,
+  onMove,
+  onTick,
+}: {
+  item: MeetingItemWire;
+  busy: boolean;
+  onMove: (to: ItemMove) => void;
+  onTick: () => void;
+}) {
   const t = useT();
-  const closed = CLOSED_STATES.has(item.state);
+  const closed = CLOSED_STATES.has(item.state) || Boolean(item.done);
+  const trackable = item.kind === "ACTION" && item.state === "CONFIRMED";
   return (
     <li id={`item-${item.id}`} className="scroll-mt-20 text-sm">
       <p className={cn("leading-snug", closed ? "text-glitch-muted line-through" : "text-glitch-text")}>{item.statement}</p>
@@ -327,6 +358,18 @@ function ItemRow({ item, busy, onMove }: { item: MeetingItemWire; busy: boolean;
             {t(`meeting.move.${to}`)}
           </button>
         ))}
+        {trackable ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onTick}
+            aria-pressed={Boolean(item.done)}
+            className="inline-flex items-center gap-0.5 rounded bg-glitch-surface-2 px-1.5 py-0.5 font-semibold text-glitch-muted hover:text-glitch-text disabled:opacity-50"
+          >
+            {item.done ? <RotateCcw className="size-3" aria-hidden /> : <Check className="size-3" aria-hidden />}
+            {t(item.done ? "meeting.actions.reopen" : "meeting.actions.markDone")}
+          </button>
+        ) : null}
       </div>
     </li>
   );
