@@ -1,6 +1,6 @@
 "use client";
 
-import { AtSign, Check, Crown, CreditCard, MailOpen, MessageCircle, Radio, Reply, ShieldAlert, Trash2, UserCheck, UserPlus, X } from "lucide-react";
+import { AtSign, Check, Crown, CreditCard, MailOpen, MessageCircle, NotebookPen, Radio, Reply, ShieldAlert, Trash2, UserCheck, UserPlus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -25,6 +25,7 @@ const TYPE_ICON = {
   DIRECT_MESSAGE: { icon: MessageCircle, tone: "bg-glitch-accent text-white" },
   LIVE_STARTED: { icon: Radio, tone: "bg-glitch-danger text-white" },
   PAYMENT: { icon: CreditCard, tone: "bg-glitch-success text-white" },
+  MEETING_NOTES: { icon: NotebookPen, tone: "bg-glitch-accent text-white" },
 } as const;
 
 /**
@@ -63,6 +64,12 @@ export function LiveNotificationRow({ n, compact = false, onNavigate }: { n: Liv
     if (n.type === "PAYMENT") {
       onNavigate?.();
       router.push(n.paymentPurpose === "SUBSCRIPTION" ? "/app/membership/personal" : "/app/live");
+      return;
+    }
+    // Meeting notes open the report; Voice Memory rechecks access there.
+    if (n.type === "MEETING_NOTES" && n.objectId) {
+      onNavigate?.();
+      router.push(`/app/meetings/${n.objectId}`);
       return;
     }
     if (n.type === "FRIEND_ACCEPTED" && n.actorId) {

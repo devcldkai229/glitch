@@ -8,7 +8,7 @@ import { currentLocale, tNow } from "../../i18n/now.ts";
 
 export type NotificationWire = {
   id: string;
-  type: "MENTION" | "REPLY" | "INVITE" | "SYSTEM" | "FRIEND_REQUEST" | "FRIEND_ACCEPTED" | "DIRECT_MESSAGE" | "LIVE_STARTED" | "PAYMENT";
+  type: "MENTION" | "REPLY" | "INVITE" | "SYSTEM" | "FRIEND_REQUEST" | "FRIEND_ACCEPTED" | "DIRECT_MESSAGE" | "LIVE_STARTED" | "PAYMENT" | "MEETING_NOTES";
   community_id: string | null;
   channel_id: string | null;
   actor_user_id: string | null;
@@ -144,6 +144,10 @@ export function toLive(
     case "PAYMENT":
       headline = paymentCopy(w.title, w.body_preview).headline;
       break;
+    case "MEETING_NOTES":
+      // AI-11: the payload is ids only; the title is the event code.
+      headline = tNow(w.title === "voice_memory.action_item.confirmed" ? "notif.meetingAction" : "notif.meetingReady", v);
+      break;
     default: {
       const copy = w.title ? SYSTEM_COPY[w.title] : undefined;
       headline = copy ? copy(community ?? tNow("notif.aCommunity"), who) : tNow("notif.accountUpdate");
@@ -151,7 +155,14 @@ export function toLive(
   }
   return {
     id: w.id, type: w.type, headline,
-    preview: w.type === "LIVE_STARTED" ? w.title : w.type === "PAYMENT" ? paymentCopy(w.title, w.body_preview).detail : w.body_preview,
+    preview:
+      w.type === "LIVE_STARTED"
+        ? w.title
+        : w.type === "PAYMENT"
+          ? paymentCopy(w.title, w.body_preview).detail
+          : w.type === "MEETING_NOTES"
+            ? null
+            : w.body_preview,
     actor, actorId: w.actor_user_id,
     paymentPurpose: w.type === "PAYMENT" ? (paymentPreview(w.body_preview).purpose ?? null) : null,
     objectId: w.object_id,

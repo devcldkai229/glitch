@@ -24,6 +24,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import { UserAvatar } from "@/components/common/user-avatar";
 import { InterpreterPanel, InterpreterToggle } from "@/components/voice/interpreter-panel";
+import { MeetingNotesPanel, MeetingNotesToggle } from "@/components/voice/meeting-notes-panel";
 import { useJoinVoice } from "@/components/voice/use-join-voice";
 import { useVideoEntry, VideoControls, VideoView } from "@/components/voice/video-tile";
 import { SpeakingRipple } from "@/components/voice/speaking-ripple";
@@ -367,6 +368,7 @@ export function VoiceStage({
   const video = useVideoControls(channel.id);
   const [focus, setFocus] = useState<TileKey | null>(null);
   const [captionsOpen, setCaptionsOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
 
   const limit = channel.userLimit ?? DEFAULT_LIMIT;
   const full = members.length >= limit && !inThisRoom;
@@ -429,6 +431,7 @@ export function VoiceStage({
             </Button>
           ) : null}
           <InterpreterToggle channelId={channel.id} open={captionsOpen} onToggle={() => setCaptionsOpen((o) => !o)} />
+          <MeetingNotesToggle channelId={channel.id} open={notesOpen} onToggle={() => setNotesOpen((o) => !o)} />
           <Button
             type="button"
             size="sm"
@@ -482,6 +485,8 @@ export function VoiceStage({
         onOpen={() => setCaptionsOpen(true)}
         onClose={() => setCaptionsOpen(false)}
       />
+
+      <MeetingNotesPanel channelId={channel.id} open={notesOpen} onOpen={() => setNotesOpen(true)} onClose={() => setNotesOpen(false)} />
 
       <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t border-glitch-border/60 px-4 py-3">
         {inThisRoom ? (

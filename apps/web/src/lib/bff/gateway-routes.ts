@@ -13,7 +13,7 @@
  */
 
 export type GatewayService = "identity" | "community" | "subscription" | "notification" | "search" | "media" | "cosmetics"
-  | "publishing" | "broadcast" | "commerce" | "interpreter";
+  | "publishing" | "broadcast" | "commerce" | "interpreter" | "voicememory";
 
 export type GatewayMatch = {
   service: GatewayService;
@@ -77,6 +77,15 @@ const RULES: Record<GatewayService, ServiceRule> = {
     methods: new Set(["GET", "POST"]),
     deny: [/^v1\/speech\/sessions\/[^/]+\/captions$/],
   },
+  // Voice Memory (AI-11, GL-ADR-064): meeting notes. DELETE starts the purge
+  // (Voice Memory decides who may). The live notes SSE stream goes through
+  // /api/bff/meeting-events instead.
+  voicememory: {
+    prefixes: ["v1/meetings"],
+    publicPaths: [],
+    methods: new Set(["GET", "POST", "DELETE"]),
+    deny: [/^v1\/meetings\/[^/]+\/events$/],
+  },
 };
 
 export function isGatewayService(s: string): s is GatewayService {
@@ -137,6 +146,8 @@ export const TRANSLATE_TIMEOUT_MS = 50_000;
 /** Upstream timeout of one proxied request. */
 export function upstreamTimeout(service: string, servicePath: string): number | undefined {
   if (service === "interpreter" && servicePath === "/v1/translate") return TRANSLATE_TIMEOUT_MS;
+  // Ask / Catch me up run a model (voice_memory.ask profile timeout 30 s, then the local fallback).
+  if (service === "voicememory" && /^\/v1\/meetings\/[^/]+\/(ask|catch-up)$/.test(servicePath)) return TRANSLATE_TIMEOUT_MS;
   return PAYMENT_ROUTES[service]?.some((re) => re.test(servicePath)) ? PAYMENT_TIMEOUT_MS : undefined;
 }
 
