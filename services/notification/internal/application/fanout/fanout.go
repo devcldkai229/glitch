@@ -103,6 +103,8 @@ func (h *Handler) Handle(ctx context.Context, env Envelope) (Result, error) {
 		return h.liveStarted(ctx, env)
 	case "payment.succeeded", "payment.failed", "payment.refunded", "payment.refund_failed":
 		return h.payment(ctx, env)
+	case "voice_memory.report.ready", "voice_memory.action_item.confirmed":
+		return h.meetingNotes(ctx, env)
 	}
 	return Result{Skipped: true}, nil
 }
@@ -580,6 +582,98 @@ func (h *Handler) friend(ctx context.Context, env Envelope, t notification.Type)
 		ID: uuid.Must(uuid.NewV7()), RecipientID: *recipient, SourceEventID: uuid.MustParse(env.EventID),
 		Type: t, ActorID: actor, ObjectType: &objectType, ObjectID: friendship, Title: &title,
 	}}, h.now())
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Inserted: inserted}, nil
+}
+
+// maxMeetingRecipients bounds one report.ready fanout (a voice room is small).
+const maxMeetingRecipients = 200
+
+// meetingNotes handles AI-11 Voice Memory events (GL-ADR-064). Payloads carry
+// ids only, never meeting text: report.ready tells each participant that the
+// notes of a meeting they took part in are ready; action_item.confirmed tells
+// the assignee (not when they confirmed it themselves). Recipients must still
+// see the channel (Community, fail closed) and the channel's activity
+// preferences apply. Voice Memory re-checks access when the notes are opened.
+func (h *Handler) meetingNotes(ctx context.Context, env Envelope) (Result, error) {
+	var p struct {
+		SessionID      string   `json:"session_id"`
+		Status         string   `json:"status"`
+		ParticipantIDs []string `json:"participant_ids"`
+		ItemID         string   `json:"item_id"`
+		AssigneeID     string   `json:"assignee_id"`
+		ConfirmedBy    string   `json:"confirmed_by"`
+	}
+	if err := json.Unmarshal(env.Payload, &p); err != nil {
+		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
+	}
+	session, community, channel := optID(p.SessionID), optID(env.CommunityID), optID(env.ChannelID)
+	if session == nil || community == nil || channel == nil {
+		return Result{}, fmt.Errorf("%w: %s ids", ErrPoison, env.EventType)
+	}
+	var recipients []uuid.UUID
+	var actor *uuid.UUID
+	preview := map[string]any{}
+	switch env.EventType {
+	case "voice_memory.report.ready":
+		for _, raw := range p.ParticipantIDs {
+			if u := optID(raw); u != nil && !slices.Contains(recipients, *u) && len(recipients) < maxMeetingRecipients {
+				recipients = append(recipients, *u)
+			}
+		}
+		preview["status"] = p.Status
+	default: // voice_memory.action_item.confirmed
+		assignee, item := optID(p.AssigneeID), optID(p.ItemID)
+		if assignee == nil || item == nil {
+			return Result{}, fmt.Errorf("%w: %s ids", ErrPoison, env.EventType)
+		}
+		actor = optID(p.ConfirmedBy)
+		if actor != nil && *actor == *assignee {
+			return Result{Skipped: true}, nil
+		}
+		recipients = []uuid.UUID{*assignee}
+		preview["item_id"] = item.String()
+	}
+	if len(recipients) == 0 {
+		return Result{Skipped: true}, nil
+	}
+	allowed, err := h.Community.CheckUsers(ctx, *channel, recipients, []string{"VIEW_CHANNEL"})
+	if err != nil {
+		return Result{}, err
+	}
+	visible := recipients[:0:0]
+	for _, u := range recipients {
+		if allowed[u] {
+			visible = append(visible, u)
+		}
+	}
+	if len(visible) == 0 {
+		return Result{Skipped: true}, nil
+	}
+	prefs, err := h.Prefs.ForRecipients(ctx, visible, community, channel)
+	if err != nil {
+		return Result{}, err
+	}
+	now := h.now()
+	raw, _ := json.Marshal(preview)
+	body, objectType, title := string(raw), "meeting", env.EventType // the client maps the code to localized copy
+	rows := make([]ports.NewNotification, 0, len(visible))
+	for _, u := range visible {
+		if !preference.Resolve(prefs, u, *community, *channel, now).AllowsActivity(false) {
+			continue
+		}
+		rows = append(rows, ports.NewNotification{
+			ID: uuid.Must(uuid.NewV7()), RecipientID: u, SourceEventID: uuid.MustParse(env.EventID),
+			Type: notification.TypeMeetingNotes, CommunityID: community, ChannelID: channel, ActorID: actor,
+			ObjectType: &objectType, ObjectID: session, Title: &title, BodyPreview: &body,
+		})
+	}
+	if len(rows) == 0 {
+		return Result{Skipped: true}, nil
+	}
+	inserted, err := h.Store.Insert(ctx, rows, now)
 	if err != nil {
 		return Result{}, err
 	}

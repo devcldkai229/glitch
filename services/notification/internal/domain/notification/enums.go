@@ -18,12 +18,16 @@ const (
 	// TypePayment: the payer's money moved (GL-ADR-058, 00011): a payment
 	// succeeded, failed, was refunded, or its refund is delayed.
 	TypePayment Type = "PAYMENT"
+	// TypeMeetingNotes: AI-11 Voice Memory (GL-ADR-064, 00013): the notes of
+	// a meeting the user took part in are ready, or an action item assigned
+	// to them was confirmed.
+	TypeMeetingNotes Type = "MEETING_NOTES"
 )
 
 // Valid reports whether t is an allowed Type.
 func (t Type) Valid() bool {
 	switch t {
-	case TypeMention, TypeReply, TypeInvite, TypeSystem, TypeDirectMessage, TypeFriendRequest, TypeFriendAccepted, TypeLiveStarted, TypePayment:
+	case TypeMention, TypeReply, TypeInvite, TypeSystem, TypeDirectMessage, TypeFriendRequest, TypeFriendAccepted, TypeLiveStarted, TypePayment, TypeMeetingNotes:
 		return true
 	default:
 		return false
