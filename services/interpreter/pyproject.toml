@@ -4,14 +4,11 @@ version = "0.1.0"
 description = "GLITCH Interpreter (AI-10): message translation, live voice captions and per-listener translated captions."
 requires-python = ">=3.12,<3.13"
 dependencies = [
-  "glitch-ai",
+  "glitch-ai[speech]",
   "fastapi>=0.115",
   "uvicorn[standard]>=0.32",
   "asyncpg>=0.30",
   "httpx>=0.28",
-  "numpy>=1.26",
-  "livekit>=1.0,<2",
-  "faster-whisper>=1.1,<2",
 ]
 
 [project.scripts]

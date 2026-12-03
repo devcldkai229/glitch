@@ -36,6 +36,8 @@ from glitch_ai.providers.errors import (
     ProviderTimeout,
 )
 from glitch_ai.providers.fake import FakeChat, FakeEmbedding
+from glitch_ai.providers.meta import DEFAULT_BASE_URL as META_BASE_URL
+from glitch_ai.providers.meta import MetaChat, MetaClient
 from glitch_ai.providers.ollama import OllamaChat, OllamaClient, OllamaEmbedding
 from glitch_ai.providers.ports import (
     ChatCapabilities,
@@ -64,6 +66,8 @@ class ChatProfile:
     max_out: int = 512
     timeout_s: float = 30.0
     temperature: float = 0.1
+    reasoning_effort: str | None = None
+    reasoning_budget: int | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +128,8 @@ class ResilientChat:
             max_output_tokens=self.profile.max_out,
             temperature=self.profile.temperature,
             timeout_s=self.profile.timeout_s,
+            reasoning_effort=self.profile.reasoning_effort,
+            reasoning_budget=self.profile.reasoning_budget,
             metadata=dict(metadata or {}),
         )
 
@@ -360,6 +366,8 @@ class RegistryConfig:
                 max_out=int(p.get("max_out", 512)),
                 timeout_s=float(p.get("timeout_s", 30)),
                 temperature=float(p.get("temperature", 0.1)),
+                reasoning_effort=(str(p["reasoning_effort"]) if p.get("reasoning_effort") else None),
+                reasoning_budget=(int(p["reasoning_budget"]) if p.get("reasoning_budget") is not None else None),
             )
         for name, e in (raw.get("embeddings") or {}).items():
             provider, _ = split_ref(str(e["model"]))
@@ -386,6 +394,7 @@ class ProviderRegistry:
         self.allow_paid = allow_paid
         self._overrides = dict(overrides or {})
         self._ollama: OllamaClient | None = None
+        self._meta: MetaClient | None = None
         self._gates: dict[str, ConcurrencyGate] = {}
         self._breakers: dict[str, CircuitBreaker] = {}
         self._chats: dict[str, ResilientChat] = {}
@@ -403,7 +412,10 @@ class ProviderRegistry:
                     raise ProviderConfigError(
                         f"{provider} is a paid provider; set AI_ALLOW_PAID_PROVIDERS=true after owner approval"
                     )
-                raise ProviderConfigError(f"{provider} adapter is not available in phase A")
+                if provider == "bedrock":
+                    raise ProviderConfigError("bedrock adapter is not available yet")
+                if provider == "meta" and not os.environ.get("META_API_KEY"):
+                    raise ProviderConfigError("meta is configured but META_API_KEY is empty")
 
     def _provider_cfg(self, provider: str) -> dict[str, Any]:
         return self.config.providers.get(provider, {})
@@ -437,6 +449,15 @@ class ProviderRegistry:
             self._ollama = OllamaClient(base, max_connections=int(cfg.get("max_connections", 16)))
         return self._ollama
 
+    def meta_client(self) -> MetaClient:
+        if self._meta is None:
+            cfg = self._provider_cfg("meta")
+            base = os.environ.get("META_BASE_URL") or str(cfg.get("base_url", META_BASE_URL))
+            self._meta = MetaClient(
+                os.environ.get("META_API_KEY", ""), base, max_connections=int(cfg.get("max_connections", 16))
+            )
+        return self._meta
+
     def fake(self, ref: str) -> FakeChat | FakeEmbedding:
         """Test hook: the fake instance behind `fake:<id>` refs."""
         return self._fakes[ref]
@@ -451,6 +472,14 @@ class ProviderRegistry:
                 model,
                 num_ctx=int(cfg.get("num_ctx", 4096)),
                 keep_alive=str(cfg.get("keep_alive", "30m")),
+            )
+        if provider == "meta":
+            cfg = self._provider_cfg("meta")
+            return MetaChat(
+                self.meta_client(),
+                model,
+                reasoning_effort=str(cfg.get("reasoning_effort", "minimal")),
+                reasoning_budget=int(cfg.get("reasoning_budget", 1024)),
             )
         if provider == "fake":
             inst = self._fakes.setdefault(ref, FakeChat(model))
@@ -502,8 +531,14 @@ class ProviderRegistry:
             split_ref(self._overrides.get(r, r))[0] == "ollama" for p in self.config.profiles.values() for r in p.chain
         ):
             out["ollama"] = await self.ollama_client().ping()
+        if self._meta is not None or any(
+            split_ref(self._overrides.get(r, r))[0] == "meta" for p in self.config.profiles.values() for r in p.chain
+        ):
+            out["meta"] = await self.meta_client().ping()
         return out
 
     async def aclose(self) -> None:
         if self._ollama is not None:
             await self._ollama.aclose()
+        if self._meta is not None:
+            await self._meta.aclose()

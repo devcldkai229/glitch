@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 from glitch_ai.providers.ports import ChatMessage
 from glitch_ai.providers.registry import ProviderRegistry
-from interpreter.domain.languages import NAMES, SUPPORTED
+from glitch_ai.speech.languages import NAMES, SUPPORTED
 from interpreter.domain.translation import quality_flags, sanitize
 
 PROMPT_VERSION = "t2"

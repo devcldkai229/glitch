@@ -633,11 +633,21 @@ dependencies = [
     { name = "redis" },
 ]
 
+[package.optional-dependencies]
+speech = [
+    { name = "faster-whisper" },
+    { name = "livekit" },
+    { name = "numpy" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "aioboto3", specifier = ">=13.2" },
+    { name = "faster-whisper", marker = "extra == 'speech'", specifier = ">=1.1,<2" },
     { name = "grpcio", specifier = ">=1.68" },
     { name = "httpx", specifier = ">=0.28" },
+    { name = "livekit", marker = "extra == 'speech'", specifier = ">=1.0,<2" },
+    { name = "numpy", marker = "extra == 'speech'", specifier = ">=1.26" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.45" },
     { name = "opentelemetry-instrumentation-asyncpg", specifier = ">=0.66b3" },
     { name = "opentelemetry-sdk", specifier = ">=1.45" },
@@ -648,6 +658,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "redis", specifier = ">=5.2" },
 ]
+provides-extras = ["speech"]
 
 [[package]]
 name = "glitch-interpreter"
@@ -656,11 +667,8 @@ source = { editable = "services/interpreter" }
 dependencies = [
     { name = "asyncpg" },
     { name = "fastapi" },
-    { name = "faster-whisper" },
-    { name = "glitch-ai" },
+    { name = "glitch-ai", extra = ["speech"] },
     { name = "httpx" },
-    { name = "livekit" },
-    { name = "numpy" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -668,11 +676,8 @@ dependencies = [
 requires-dist = [
     { name = "asyncpg", specifier = ">=0.30" },
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "faster-whisper", specifier = ">=1.1,<2" },
-    { name = "glitch-ai", editable = "libs/py/glitch_ai" },
+    { name = "glitch-ai", extras = ["speech"], editable = "libs/py/glitch_ai" },
     { name = "httpx", specifier = ">=0.28" },
-    { name = "livekit", specifier = ">=1.0,<2" },
-    { name = "numpy", specifier = ">=1.26" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
 

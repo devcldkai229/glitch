@@ -17,7 +17,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
-POLICY_VERSION = 1
+POLICY_VERSION = 2  # v2 (2026-12-03): speech and text are processed by the Meta Model API (GL-ADR-063)
 PURPOSES = "LIVE_CAPTION,LIVE_TRANSLATION"
 
 

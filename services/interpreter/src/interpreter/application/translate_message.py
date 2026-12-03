@@ -20,9 +20,9 @@ from typing import Any
 from redis.asyncio import Redis
 
 from glitch_ai.clients.community import CommunityAuthz
+from glitch_ai.speech.languages import LanguageUnsupported, normalize, require
 from interpreter.adapters.outbound.clients import MessagingOnBehalf, ProfileOnBehalf
 from interpreter.application.translator import PROMPT_VERSION, Translated, Translator
-from interpreter.domain.languages import LanguageUnsupported, normalize, require
 from interpreter.domain.translation import MAX_SOURCE_CHARS
 from interpreter.metrics import metrics
 

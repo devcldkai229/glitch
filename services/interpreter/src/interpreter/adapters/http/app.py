@@ -23,13 +23,13 @@ from glitch_ai.auth.verifier import AuthError, check_forward_headers
 from glitch_ai.clients.errors import AuthorityUnavailable, InvalidRequest
 from glitch_ai.clients.identity import InactiveUser
 from glitch_ai.guard.ratelimit import Limit
+from glitch_ai.speech.languages import SUPPORTED, LanguageUnsupported
 from interpreter.adapters.outbound.clients import NotFound, Unavailable
 from interpreter.adapters.postgres.store import SessionConflict
 from interpreter.application.sessions import AccessDenied, AiDisabledHere, NotInVoice, SessionGone
 from interpreter.application.translate_message import AiDisabled, TooLong, TranslateInput
 from interpreter.application.translator import TranslationUnavailable
 from interpreter.container import Container
-from interpreter.domain.languages import SUPPORTED, LanguageUnsupported
 from interpreter.domain.session import LIVE, Decision
 from interpreter.metrics import metrics
 

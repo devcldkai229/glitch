@@ -1,4 +1,4 @@
-"""Operator self-tests that need no login (local models only).
+"""Operator self-tests that need no login (the configured model chain: Meta, then local).
 
     interpreter-cli translate --to vi "See you at 9pm"
     interpreter-cli pipeline --wav sample.wav --to en
@@ -20,11 +20,11 @@ from pathlib import Path
 import numpy as np
 
 from glitch_ai.providers.registry import ProviderRegistry, RegistryConfig
-from interpreter.adapters.speech.stt import WhisperStt
-from interpreter.adapters.speech.vad import RATE, EnergyVad, Utterance
+from glitch_ai.speech.languages import require
+from glitch_ai.speech.stt import WhisperStt, recognizer_from_env
+from glitch_ai.speech.vad import RATE, EnergyVad, Utterance
 from interpreter.application.translator import Translator
 from interpreter.config import SERVICE_ROOT, load_dotenv
-from interpreter.domain.languages import require
 
 
 def _registry() -> ProviderRegistry:
@@ -67,7 +67,7 @@ async def _pipeline(path: Path, target: str, model: str) -> None:
     last = vad.flush()
     if last is not None:
         utterances.append(last)
-    stt = WhisperStt(model, device="cpu", compute_type="int8", threads=4)
+    stt = recognizer_from_env(WhisperStt(model, device="cpu", compute_type="int8", threads=4))
     reg = _registry()
     translator = Translator(reg)
     try:
@@ -83,7 +83,7 @@ async def _pipeline(path: Path, target: str, model: str) -> None:
             if tr is None:
                 row["dropped"] = "no speech / hallucination"
             else:
-                row |= {"language": tr.language, "text": tr.text}
+                row |= {"language": tr.language, "text": tr.text, "stt": tr.model_ref}
                 t1 = time.perf_counter()
                 t = await translator.translate(
                     tr.text, require(target), profile="interpreter.translate.caption", purpose="cli"

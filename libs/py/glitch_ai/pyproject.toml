@@ -18,6 +18,14 @@ dependencies = [
   "opentelemetry-instrumentation-asyncpg>=0.66b3",
 ]
 
+[project.optional-dependencies]
+# Shared speech runtime (glitch_ai.speech capture/vad/stt): AI-10, AI-11.
+speech = [
+  "numpy>=1.26",
+  "livekit>=1.0,<2",
+  "faster-whisper>=1.1,<2",
+]
+
 [build-system]
 requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"

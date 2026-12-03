@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from interpreter.adapters.speech.capture import user_of
-from interpreter.adapters.speech.stt import is_hallucination
-from interpreter.adapters.speech.vad import RATE, EnergyVad
+from glitch_ai.speech.capture import user_of
+from glitch_ai.speech.languages import normalize
+from glitch_ai.speech.stt import is_hallucination
+from glitch_ai.speech.vad import RATE, EnergyVad
 from interpreter.application.translator import guess_language, suspect
-from interpreter.domain.languages import normalize
 from interpreter.domain.session import Decision, Status, reconcile
 from interpreter.domain.translation import quality_flags, sanitize
 

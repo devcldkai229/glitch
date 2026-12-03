@@ -1,7 +1,8 @@
 """Hidden, subscribe-only capture of a voice room on the LiveKit SFU
-(AI-10 §5.1, GL-ADR-062).
+(AI-10 §5.1, AI-11 §5.1, GL-ADR-062/064). Shared by Interpreter and Voice
+Memory; each service runs its own capture under its own purpose and consent.
 
-Media mints the token (identity `ai:interpreter:<session>`, no publish, hidden)
+Media mints the token (identity `ai:<purpose>:<session>`, no publish, hidden)
 and gives the SFU address on the loopback, so the capture never crosses the
 public RTC edge. Only microphone tracks of participants whose consent is
 GRANTED are subscribed; everything else is never received. Pausing
@@ -22,9 +23,9 @@ from dataclasses import dataclass
 import numpy as np
 from livekit import rtc
 
-from interpreter.adapters.speech.vad import RATE, EnergyVad, Utterance
+from glitch_ai.speech.vad import RATE, EnergyVad, Utterance
 
-log = logging.getLogger("interpreter.capture")
+log = logging.getLogger("glitch_ai.capture")
 
 
 def user_of(identity: str) -> str | None:

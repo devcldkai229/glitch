@@ -11,10 +11,10 @@ import signal
 import uvicorn
 from prometheus_client import start_http_server
 
+from glitch_ai.speech.stt import WhisperStt, recognizer_from_env
 from glitch_ai.telemetry import setup_logging
 from glitch_ai.tracing import setup_tracing, shutdown_tracing
 from interpreter.adapters.http.app import create_app
-from interpreter.adapters.speech.stt import WhisperStt
 from interpreter.application.worker import Worker
 from interpreter.config import Settings
 from interpreter.container import build
@@ -53,11 +53,14 @@ async def _worker() -> None:
     setup_tracing("interpreter", "worker")
     _metrics(settings.worker_metrics_port)
     c = await build(settings, pool_size=4)
-    stt = WhisperStt(
-        settings.stt_model,
-        device=settings.stt_device,
-        compute_type=settings.stt_compute_type,
-        threads=settings.stt_threads,
+    # Meta STT first, local faster-whisper as the fallback (GL-ADR-063).
+    stt = recognizer_from_env(
+        WhisperStt(
+            settings.stt_model,
+            device=settings.stt_device,
+            compute_type=settings.stt_compute_type,
+            threads=settings.stt_threads,
+        )
     )
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

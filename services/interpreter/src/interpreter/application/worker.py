@@ -26,12 +26,12 @@ import time
 from datetime import UTC, datetime
 
 from glitch_ai.ids import uuid7
+from glitch_ai.speech.capture import Heard, RoomCapture
 from glitch_ai.speech.contract import Segment, Translation
+from glitch_ai.speech.stt import SpeechRecognizer
 from interpreter.adapters.outbound.clients import MediaInternal, NotFound
 from interpreter.adapters.postgres.store import SessionRow, SessionStore
 from interpreter.adapters.speech.bus import CaptionBus
-from interpreter.adapters.speech.capture import Heard, RoomCapture
-from interpreter.adapters.speech.stt import WhisperStt
 from interpreter.application.sessions import Sessions
 from interpreter.application.translator import PROMPT_VERSION, TranslationUnavailable, Translator
 from interpreter.domain.session import CAPTURING, LIVE, Decision, Status
@@ -57,7 +57,7 @@ class SessionRunner:
         store: SessionStore,
         media: MediaInternal,
         bus: CaptionBus,
-        stt: WhisperStt,
+        stt: SpeechRecognizer,
         translator: Translator,
     ) -> None:
         self.s = s
@@ -115,7 +115,7 @@ class SessionRunner:
             end_ms=h.session_start_ms + int(dur * 1000),
             language=tr.language,
             text=tr.text,
-            model_ref=self._stt.ref,
+            model_ref=tr.model_ref or self._stt.ref,
             policy_ref=f"interpreter/v{self.s.policy_version}",
         )
         await self._bus.publish(self.s.id, None, {"type": "segment", **seg.to_json()})
@@ -266,7 +266,7 @@ class Worker:
         store: SessionStore,
         media: MediaInternal,
         bus: CaptionBus,
-        stt: WhisperStt,
+        stt: SpeechRecognizer,
         translator: Translator,
         max_sessions: int,
     ) -> None:
