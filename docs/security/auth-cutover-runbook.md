@@ -31,7 +31,7 @@ Pool có hơn 60 user thì `list-users` trả nhiều trang. AWS CLI v2 tự gom
 ```powershell
 cd deploy/docker; docker compose up -d postgres redis-live mailpit; cd ../..
 pnpm services:env          # tạo khoá ký (%USERPROFILE%\.glitch\auth\signing.pem), ghi AUTH_*, SMTP, JWKS_URL cho mọi service
-pnpm services:migrate      # identity 00011_local_auth
+pnpm services:migrate      # identity 00011_local_auth, 00012_auth_code_binding
 ```
 
 Kiểm: `services/identity/.env` có `AUTH_SIGNING_KEY_FILE` trỏ tới file nằm ngoài repo.
@@ -85,13 +85,21 @@ Kiểm SQL (chỉ đọc): `select oidc_issuer, count(*) from identity.user_prof
 
 Pool đang có `deletion_protection=ACTIVE`, nên phải làm hai lần apply:
 
-1. Trong `infra/terraform/live/dev/terraform.tfvars`, đặt `cognito_deletion_protection = false`, rồi chạy:
+Chạy từ `infra/terraform/live/dev`. `tf-dev.ps1` bắt buộc có `-Profile` và `-ExpectedAccountId` (12 số), và `apply` chỉ nhận file plan đã lưu (`*.tfplan` đã nằm trong `.gitignore`):
+
+```powershell
+cd infra/terraform/live/dev
+$tf = "..\..\scripts\tf-dev.ps1"; $p = "<aws-profile>"; $acct = "<account-id>"
+& $tf -Profile $p -ExpectedAccountId $acct init
+```
+
+1. Trong `terraform.tfvars`, đặt `cognito_deletion_protection = false`, rồi chạy:
    ```powershell
-   .\infra\terraform\scripts\tf-dev.ps1 plan
-   .\infra\terraform\scripts\tf-dev.ps1 apply
+   & $tf -Profile $p -ExpectedAccountId $acct plan -out=cognito-1.tfplan
+   & $tf -Profile $p -ExpectedAccountId $acct apply cognito-1.tfplan   # gõ account ID để xác nhận
    ```
    Plan đúng chỉ có **1 thay đổi tại chỗ**: `deletion_protection` chuyển sang `INACTIVE`.
-2. Đặt `enable_cognito = false`, rồi chạy lại `plan` và `apply`.
+2. Đặt `enable_cognito = false`, rồi chạy lại với file `cognito-2.tfplan`. Xong thì xoá hai file `.tfplan`.
    - Plan đúng **xoá 4 resource**: pool, client, domain và Google IdP (nếu có).
    - Xoá pool không phát sinh MAU.
 3. Báo cho agent. Agent sẽ xoá `modules/cognito`, phần Cognito trong `live/dev` và các kiểm tra Cognito trong CI.
