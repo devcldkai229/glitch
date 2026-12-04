@@ -25,7 +25,7 @@ var (
 	ErrUnavailable = errors.New("notification: dependency unavailable")
 )
 
-// UserResolver maps Cognito (issuer, subject) to an Identity user id + status.
+// UserResolver maps the token (issuer, subject) to an Identity user id + status.
 type UserResolver interface {
 	Resolve(ctx context.Context, issuer, subject string) (uuid.UUID, string, error)
 }

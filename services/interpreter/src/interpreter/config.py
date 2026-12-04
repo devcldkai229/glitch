@@ -44,8 +44,8 @@ class Settings:
     worker_metrics_port: int
     database_url: str
     redis_url: str
-    cognito_issuer: str
-    cognito_client_id: str
+    auth_issuer: str
+    auth_client_id: str
     jwks_url: str
     identity_grpc_addr: str
     identity_internal_key: str
@@ -66,17 +66,17 @@ class Settings:
     @classmethod
     def from_env(cls) -> Settings:
         load_dotenv()
-        issuer = _req("COGNITO_ISSUER")
+        issuer = _req("AUTH_ISSUER")
         if not issuer.startswith("https://"):
-            raise RuntimeError("COGNITO_ISSUER must be an https URL")
+            raise RuntimeError("AUTH_ISSUER must be an https URL")
         return cls(
             port=_int("PORT", 8097),
             metrics_port=_int("METRICS_PORT", 9197),
             worker_metrics_port=_int("WORKER_METRICS_PORT", 9297),
             database_url=_req("DATABASE_URL"),
             redis_url=os.environ.get("REDIS_URL", "redis://127.0.0.1:6379"),
-            cognito_issuer=issuer,
-            cognito_client_id=_req("COGNITO_CLIENT_ID"),
+            auth_issuer=issuer,
+            auth_client_id=_req("AUTH_CLIENT_ID"),
             jwks_url=_req("JWKS_URL"),
             identity_grpc_addr=_req("IDENTITY_GRPC_ADDR"),
             identity_internal_key=_req("IDENTITY_INTERNAL_API_KEY"),

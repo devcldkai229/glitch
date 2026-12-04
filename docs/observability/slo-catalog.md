@@ -19,7 +19,7 @@ Tỉ lệ lỗi được ghi là 0, không phải rỗng, khi có traffic mà kh
 
 | Hành trình | SLI (good / total) | Mục tiêu | Alert | Trạng thái |
 |---|---|---|---|---|
-| **Đăng nhập** | `POST /auth/login` không 5xx (4xx do sai mật khẩu là "good") | 99,5 % (Cognito nằm ngoài tầm kiểm soát) | `LoginErrorBudgetFastBurn` | **IMPLEMENTED** |
+| **Đăng nhập** | `POST /auth/login` không 5xx (4xx do sai mật khẩu là "good") | 99,5 % (hash mật khẩu và gửi mail là đường nặng nhất) | `LoginErrorBudgetFastBurn` | **IMPLEMENTED** |
 | Đăng nhập: latency | p95 `POST /auth/login` | < 1,5 s | `LoginSlow` | **IMPLEMENTED** |
 | **Gửi tin nhắn** | `POST /v1/channels/{cid}/messages` không 5xx | 99,9 % | `MessageSendErrorBudgetFastBurn`, `…SlowBurn` | **IMPLEMENTED** |
 | Gửi tin nhắn: latency | p99 | < 500 ms | `MessageSendSlow` | **IMPLEMENTED** |

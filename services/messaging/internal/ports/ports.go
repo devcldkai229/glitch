@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// UserResolver maps Cognito (issuer, subject) to an Identity user id.
+// UserResolver maps the token (issuer, subject) to an Identity user id.
 type UserResolver interface {
 	Resolve(ctx context.Context, issuer, subject string) (uuid.UUID, string, error)
 }

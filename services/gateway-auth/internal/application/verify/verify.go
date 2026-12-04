@@ -32,7 +32,7 @@ type Verifier interface {
 	Verify(ctx context.Context, bearer string) (Claims, error)
 }
 
-// JWKSVerifier fetches keys from a JWKS URL and validates Cognito access tokens.
+// JWKSVerifier fetches keys from a JWKS URL and validates Identity-issued access tokens.
 type JWKSVerifier struct {
 	Issuer       string
 	ClientID     string

@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/authcfg"
 )
 
 // Config holds process configuration for the Subscription API.
@@ -65,7 +67,7 @@ func Load(defaultPort string) (Config, error) {
 	env := func(k string) string { return strings.TrimSpace(os.Getenv(k)) }
 	cfg := Config{
 		Port: port, DatabaseURL: env("DATABASE_URL"),
-		Issuer: env("COGNITO_ISSUER"), ClientID: env("COGNITO_CLIENT_ID"), JWKSURL: env("JWKS_URL"), JWKSCacheTTL: ttl,
+		Issuer: env("AUTH_ISSUER"), ClientID: env("AUTH_CLIENT_ID"), JWKSURL: env("JWKS_URL"), JWKSCacheTTL: ttl,
 		IdentityBaseURL: env("IDENTITY_INTERNAL_URL"), IdentityInternalKey: env("IDENTITY_INTERNAL_API_KEY"),
 		CommunityBaseURL: env("COMMUNITY_INTERNAL_URL"), CommunityInternalKey: env("COMMUNITY_INTERNAL_API_KEY"),
 		EntitlementsKey: env("SUBSCRIPTION_INTERNAL_API_KEY"), QuotaKey: env("SUBSCRIPTION_QUOTA_KEY"),
@@ -84,7 +86,10 @@ func Load(defaultPort string) (Config, error) {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
 	}
 	if cfg.Issuer == "" || cfg.ClientID == "" || cfg.JWKSURL == "" {
-		return Config{}, fmt.Errorf("COGNITO_ISSUER, COGNITO_CLIENT_ID, and JWKS_URL are required")
+		return Config{}, fmt.Errorf("AUTH_ISSUER, AUTH_CLIENT_ID, and JWKS_URL are required")
+	}
+	if err := (authcfg.Settings{Issuer: cfg.Issuer, ClientID: cfg.ClientID, JWKSURL: cfg.JWKSURL}).Validate(); err != nil {
+		return Config{}, err
 	}
 	if err := validateInternalKey("SUBSCRIPTION_INTERNAL_API_KEY", cfg.EntitlementsKey); err != nil {
 		return Config{}, err

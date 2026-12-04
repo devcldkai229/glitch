@@ -17,7 +17,7 @@ func TestDefaultPort(t *testing.T) {
 func TestLoadPortAndRequiredEnv(t *testing.T) {
 	t.Setenv("PORT", "19099")
 	t.Setenv("DATABASE_URL", "postgres://x")
-	t.Setenv("COGNITO_ISSUER", "")
+	t.Setenv("AUTH_ISSUER", "")
 	if _, err := config.Load(config.DefaultPort, true); err == nil {
 		t.Fatal("API config must require Cognito")
 	}

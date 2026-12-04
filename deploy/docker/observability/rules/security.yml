@@ -36,17 +36,44 @@ groups:
           runbook: docs/observability/runbooks.md#auth-rejections
       - alert: LoginFailuresSpike
         # Many failed sign-ins (4xx at POST /auth/login): credential stuffing or
-        # brute force. Cognito enforces its own lockout; this makes it visible.
+        # brute force. Identity locks an account for 15 min after 10 failures;
+        # this makes the attack visible.
         expr: sum(rate(http_server_requests_total{service="identity", route="POST /auth/login", code=~"4.."}[5m])) * 60 > 30
         for: 5m
         labels: { priority: P2, severity: warning, channel: security, owner: team-security, service: identity }
         annotations:
           summary: "{{ $value | humanize }} failed sign-ins per minute for 5 minutes."
-          impact: Possible credential stuffing. Real users may be locked out by Cognito protections.
+          impact: Possible credential stuffing. Real users may be locked out for 15 minutes by the Identity lockout.
           dashboard: http://localhost:3001/d/glitch-services?var-service=identity
           logs: '{service_name="identity"} |= "login"'
           traces: http://localhost:16686/search?service=identity&operation=POST%20%2Fauth%2Flogin
           runbook: docs/observability/runbooks.md#login-failures
+      - alert: RefreshTokenReuse
+        # A rotated refresh token came back after the 30 s grace: it was copied
+        # (stolen cookie, leaked log) or a client replays old tokens. Identity
+        # already revoked the whole session family; this makes it visible.
+        expr: increase(identity_auth_refresh_reuse_total[10m]) >= 3
+        for: 0m
+        labels: { priority: P2, severity: warning, channel: security, owner: team-security, service: identity }
+        annotations:
+          summary: "{{ $value | humanize }} rotated refresh tokens were presented again in 10 minutes."
+          impact: Possible session theft; the affected sessions are revoked and those users must sign in again.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "refresh"'
+          traces: http://localhost:16686/search?service=identity&operation=POST%20%2Fauth%2Ftoken%2Frefresh
+          runbook: docs/observability/runbooks.md#refresh-reuse
+      - alert: AuthEmailSendFailing
+        # Verification and reset codes cannot be delivered (SMTP / Resend down).
+        expr: increase(identity_auth_email_send_failures_total[15m]) >= 3
+        for: 0m
+        labels: { priority: P2, severity: warning, channel: security, owner: team-identity, service: identity }
+        annotations:
+          summary: "{{ $value | humanize }} verification or reset emails failed to send in 15 minutes."
+          impact: New users cannot verify their email and nobody can reset a password.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "mail"'
+          traces: http://localhost:16686/search?service=identity&operation=POST%20%2Fauth%2Fregister
+          runbook: docs/observability/runbooks.md#auth-email
       - alert: RateLimitedSpike
         expr: sum by (service) (rate(http_server_requests_total{code="429"}[5m])) * 60 > 60
         for: 10m

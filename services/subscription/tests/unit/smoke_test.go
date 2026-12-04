@@ -16,8 +16,8 @@ func TestDefaultPort(t *testing.T) {
 func setRequiredEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", "postgres://x")
-	t.Setenv("COGNITO_ISSUER", "https://cognito-idp.x.amazonaws.com/p")
-	t.Setenv("COGNITO_CLIENT_ID", "c")
+	t.Setenv("AUTH_ISSUER", "https://cognito-idp.x.amazonaws.com/p")
+	t.Setenv("AUTH_CLIENT_ID", "c")
 	t.Setenv("JWKS_URL", "https://x/jwks")
 }
 

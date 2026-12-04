@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/authcfg"
 	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 )
 
@@ -127,8 +128,8 @@ func Load(defaultPort string) (Config, error) {
 	cfg := Config{
 		Port:                 port,
 		DatabaseURL:          strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		Issuer:               strings.TrimSpace(os.Getenv("COGNITO_ISSUER")),
-		ClientID:             strings.TrimSpace(os.Getenv("COGNITO_CLIENT_ID")),
+		Issuer:               strings.TrimSpace(os.Getenv("AUTH_ISSUER")),
+		ClientID:             strings.TrimSpace(os.Getenv("AUTH_CLIENT_ID")),
 		JWKSURL:              strings.TrimSpace(os.Getenv("JWKS_URL")),
 		JWKSCacheTTL:         ttl,
 		IdentityBaseURL:      strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_URL")),
@@ -152,7 +153,10 @@ func Load(defaultPort string) (Config, error) {
 		return Config{}, err
 	}
 	if cfg.Issuer == "" || cfg.ClientID == "" || cfg.JWKSURL == "" {
-		return Config{}, fmt.Errorf("COGNITO_ISSUER, COGNITO_CLIENT_ID, and JWKS_URL are required")
+		return Config{}, fmt.Errorf("AUTH_ISSUER, AUTH_CLIENT_ID, and JWKS_URL are required")
+	}
+	if err := (authcfg.Settings{Issuer: cfg.Issuer, ClientID: cfg.ClientID, JWKSURL: cfg.JWKSURL}).Validate(); err != nil {
+		return Config{}, err
 	}
 	for name, key := range map[string]string{
 		"MESSAGING_INTERNAL_API_KEY":     cfg.InternalAPIKey,

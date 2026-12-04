@@ -1,8 +1,8 @@
-"""Log in N demo accounts (real Cognito, through Identity) and keep their
+"""Log in N demo accounts (Identity issues the tokens, GL-ADR-071) and keep their
 access tokens for k6. Usage: WS_PASSWORD=... uv run --no-project python tools/load/tokens.py 40
 
-Tokens go to OUT_DIR/tokens.json (outside the repo); they expire in about an
-hour. Logins are paced (Cognito is a real service): one every 300 ms.
+Tokens go to OUT_DIR/tokens.json (outside the repo); they expire after
+AUTH_ACCESS_TTL (15 min). Logins are paced (argon2id is slow by design): one every 300 ms.
 """
 from __future__ import annotations
 

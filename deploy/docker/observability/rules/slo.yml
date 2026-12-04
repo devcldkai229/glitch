@@ -26,7 +26,7 @@ groups:
           (sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts",code=~"5.."}[6h])) or vector(0))
           / clamp_min(sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts"}[6h])), 1e-9)
       # Message send availability (Messaging) and login availability (Identity,
-      # Cognito behind it). 4xx (bad input, wrong password) is not an error.
+      # which issues the tokens itself). 4xx (bad input, wrong password) is not an error.
       - record: sli:message_send:error_ratio:rate5m
         expr: |
           (sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages",code=~"5.."}[5m])) or vector(0))
@@ -138,12 +138,13 @@ groups:
           traces: http://localhost:16686/search?service=messaging&minDuration=500ms
           runbook: docs/observability/runbooks.md#message-send
       - alert: LoginErrorBudgetFastBurn
-        # 99.5 % SLO (budget 0.5 %), because Cognito is outside our control.
+        # 99.5 % SLO (budget 0.5 %): password hashing and mail make login the
+        # heaviest auth path.
         expr: sli:login:error_ratio:rate1h > (14.4 * 0.005) and sli:login:error_ratio:rate5m > (14.4 * 0.005)
         for: 2m
         labels: { priority: P1, severity: high, channel: services, owner: team-identity, service: identity, slo: login-availability }
         annotations:
-          summary: "Sign-ins fail with 5xx at {{ $value | humanizePercentage }} (1 h); check Cognito reachability and JWKS."
+          summary: "Sign-ins fail with 5xx at {{ $value | humanizePercentage }} (1 h); check Identity, its Postgres and the signing key."
           impact: People cannot sign in; existing sessions keep working until their token expires.
           dashboard: http://localhost:3001/d/glitch-services?var-service=identity
           logs: '{service_name="identity"} | severity_text=~"ERROR|WARN"'

@@ -18,7 +18,7 @@
 | Transport | Cơ chế | Trạng thái |
 |---|---|---|
 | Browser → BFF | BFF tạo span gốc (`@vercel/otel`) | **IMPLEMENTED** |
-| BFF → Go service (HTTP) | `fetch` instrumentation gắn `traceparent` chỉ cho host nội bộ (`propagateContextUrls`); không gửi sang Cognito hay Google | **IMPLEMENTED** |
+| BFF → Go service (HTTP) | `fetch` instrumentation gắn `traceparent` chỉ cho host nội bộ (`propagateContextUrls`); không gửi sang Google hay dịch vụ bên ngoài | **IMPLEMENTED** |
 | Go → Go (HTTP) | `obs.Client(timeout)` = `otelhttp.NewTransport`, gắn traceparent và baggage | **IMPLEMENTED** |
 | Go → Go (gRPC) | `obsgrpc.UnaryClient` / `UnaryServer`: inject và extract qua metadata (TraceContext + Baggage); span client và server; metric `grpc_*` | **IMPLEMENTED** (Community, Identity server; 5 client) |
 | Outbox → relay → SNS/SQS hoặc Redis | `events.TraceParent(ctx)` / `traceOf(ctx)` ghi vào cột traceparent cùng transaction; relay mở span producer từ đó và mang traceparent (thuộc tính CloudEvents hoặc trường envelope); consumer gọi `events.Extract` | **IMPLEMENTED** (Community, Messaging từ 2026-12-02, R-12) |

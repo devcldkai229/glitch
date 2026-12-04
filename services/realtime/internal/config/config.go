@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/authcfg"
 )
 
 // DefaultPort is the local port for the Realtime service.
@@ -47,8 +49,8 @@ type Config struct {
 func Load(defaultPort string) (Config, error) {
 	cfg := Config{
 		Port:                 envOr("PORT", defaultPort),
-		Issuer:               strings.TrimSpace(os.Getenv("COGNITO_ISSUER")),
-		ClientID:             strings.TrimSpace(os.Getenv("COGNITO_CLIENT_ID")),
+		Issuer:               strings.TrimSpace(os.Getenv("AUTH_ISSUER")),
+		ClientID:             strings.TrimSpace(os.Getenv("AUTH_CLIENT_ID")),
 		JWKSURL:              strings.TrimSpace(os.Getenv("JWKS_URL")),
 		JWKSCacheTTL:         durationOr("JWKS_CACHE_TTL", 5*time.Minute),
 		IdentityBaseURL:      envOr("IDENTITY_INTERNAL_URL", "http://127.0.0.1:8081"),
@@ -67,7 +69,10 @@ func Load(defaultPort string) (Config, error) {
 		DrainTimeout:         durationOr("WS_DRAIN_TIMEOUT", 15*time.Second),
 	}
 	if cfg.Issuer == "" || cfg.ClientID == "" || cfg.JWKSURL == "" {
-		return Config{}, fmt.Errorf("COGNITO_ISSUER, COGNITO_CLIENT_ID, and JWKS_URL are required")
+		return Config{}, fmt.Errorf("AUTH_ISSUER, AUTH_CLIENT_ID, and JWKS_URL are required")
+	}
+	if err := (authcfg.Settings{Issuer: cfg.Issuer, ClientID: cfg.ClientID, JWKSURL: cfg.JWKSURL}).Validate(); err != nil {
+		return Config{}, err
 	}
 	if cfg.RedisURL == "" {
 		return Config{}, fmt.Errorf("REDIS_URL is required (tickets and fan-out)")

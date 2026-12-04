@@ -18,6 +18,28 @@ rule_files:
 evaluation_interval: 30s
 
 tests:
+  # Refresh reuse: three reuses in 10 min fire; zero do not.
+  - name: refresh token reuse
+    interval: 1m
+    input_series:
+      - series: 'identity_auth_refresh_reuse_total{job="identity", unit="api"}'
+        values: '0 0 1 2 3 3 3'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: RefreshTokenReuse
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: RefreshTokenReuse
+        exp_alerts:
+          - exp_labels: { alertname: RefreshTokenReuse, job: identity, unit: api, priority: P2, severity: warning, channel: security, owner: team-security, service: identity }
+            exp_annotations:
+              summary: "3 rotated refresh tokens were presented again in 10 minutes."
+              impact: Possible session theft; the affected sessions are revoked and those users must sign in again.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+              logs: '{service_name="identity"} |= "refresh"'
+              traces: http://localhost:16686/search?service=identity&operation=POST%20%2Fauth%2Ftoken%2Frefresh
+              runbook: docs/observability/runbooks.md#refresh-reuse
+
   # Forged webhooks: six signature failures in 5 min fire; three do not.
   - name: webhook signature failures
     interval: 30s

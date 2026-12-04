@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/authcfg"
 )
 
 // DefaultPort is the publishing local port (tools/services.ps1).
@@ -57,7 +59,7 @@ func env(k string) string { return strings.TrimSpace(os.Getenv(k)) }
 func Load() (Config, error) {
 	c := Config{
 		Port: env("PORT"), DatabaseURL: env("DATABASE_URL"), RedisURL: env("REDIS_URL"), DBMaxConns: 20,
-		Issuer: env("COGNITO_ISSUER"), ClientID: env("COGNITO_CLIENT_ID"), JWKSURL: env("JWKS_URL"),
+		Issuer: env("AUTH_ISSUER"), ClientID: env("AUTH_CLIENT_ID"), JWKSURL: env("JWKS_URL"),
 		JWKSCacheTTL: time.Hour, InternalKey: env("PUBLISHING_INTERNAL_API_KEY"),
 		IdentityBaseURL: env("IDENTITY_INTERNAL_URL"), IdentityInternalKey: env("IDENTITY_INTERNAL_API_KEY"),
 		CommunityBaseURL: env("COMMUNITY_INTERNAL_URL"), CommunityInternalKey: env("COMMUNITY_INTERNAL_API_KEY"),
@@ -77,12 +79,9 @@ func Load() (Config, error) {
 		}
 		c.DBMaxConns = int32(n)
 	}
-	if c.JWKSURL == "" && c.Issuer != "" {
-		c.JWKSURL = strings.TrimRight(c.Issuer, "/") + "/.well-known/jwks.json"
-	}
 	var missing []string
 	for k, v := range map[string]string{
-		"DATABASE_URL": c.DatabaseURL, "COGNITO_ISSUER": c.Issuer, "COGNITO_CLIENT_ID": c.ClientID,
+		"DATABASE_URL": c.DatabaseURL, "AUTH_ISSUER": c.Issuer, "AUTH_CLIENT_ID": c.ClientID, "JWKS_URL": c.JWKSURL,
 	} {
 		if v == "" || strings.Contains(v, "<") {
 			missing = append(missing, k)
@@ -91,8 +90,8 @@ func Load() (Config, error) {
 	if len(missing) > 0 {
 		return Config{}, fmt.Errorf("config: missing or placeholder: %s", strings.Join(missing, ", "))
 	}
-	if !strings.HasPrefix(c.Issuer, "https://") {
-		return Config{}, fmt.Errorf("config: COGNITO_ISSUER must be https")
+	if err := (authcfg.Settings{Issuer: c.Issuer, ClientID: c.ClientID, JWKSURL: c.JWKSURL}).Validate(); err != nil {
+		return Config{}, fmt.Errorf("config: %w", err)
 	}
 	return c, nil
 }

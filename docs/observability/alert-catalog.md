@@ -84,14 +84,16 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P2 | `SagaInstancesFailedOpen` | team-payments | `max by (service, saga) (saga_failed_instances) > 0` | 5m | Purchases are left half done until an operator resolves them. | [#saga](runbooks.md#saga) |
 | P3 | `PaymentLateSuccessRefunds` | team-payments | `sum(increase(payment_refunds_total{reason="LATE_PAYMENT", outcome="requested"}[1h])) >= 3` | — | Users paid too late, were refunded, and must buy again. | [#payment-late-success](runbooks.md#payment-late-success) |
 
-### #alerts-security (5)
+### #alerts-security (7)
 
 | Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
 |---|---|---|---|---|---|---|
 | P1 | `InternalAuthRejected` | team-security | `sum by (service) (increase(grpc_server_handled_total{code="Unauthenticated"}[5m])) > 0` | — | Calls between services fail closed (authorization denies); if it is an intrusion attempt, nothing was served. | [#internal-auth-rejected](runbooks.md#internal-auth-rejected) |
 | P1 | `PaymentWebhookSignatureFailures` | team-payments | `sum by (provider) (increase(payment_webhook_signature_failures_total[5m])) >= 5` | — | If the key is wrong, real payments are confirmed only by the reconciler (minutes late). If forged, nobody is credited. | [#payment-webhook-signature](runbooks.md#payment-webhook-signature) |
 | P2 | `AuthRejectionsSpike` | team-security | `sum by (service) (rate(http_server_requests_total{code=~"401\|403"}[5m])) / clamp_min(sum by (service) (rate…` | 5m | If it is a bug (issuer, client id, JWKS), signed-in users are locked out. If it is an attack, it is being refused. | [#auth-rejections](runbooks.md#auth-rejections) |
-| P2 | `LoginFailuresSpike` | team-security | `sum(rate(http_server_requests_total{service="identity", route="POST /auth/login", code=~"4.."}[5m])) * 60 > 30` | 5m | Possible credential stuffing. Real users may be locked out by Cognito protections. | [#login-failures](runbooks.md#login-failures) |
+| P2 | `LoginFailuresSpike` | team-security | `sum(rate(http_server_requests_total{service="identity", route="POST /auth/login", code=~"4.."}[5m])) * 60 > 30` | 5m | Possible credential stuffing. Real users may be locked out for 15 minutes by the Identity lockout. | [#login-failures](runbooks.md#login-failures) |
+| P2 | `RefreshTokenReuse` | team-security | `increase(identity_auth_refresh_reuse_total[10m]) >= 3` | — | Possible session theft; the affected sessions are revoked and those users must sign in again. | [#refresh-reuse](runbooks.md#refresh-reuse) |
+| P2 | `AuthEmailSendFailing` | team-identity | `increase(identity_auth_email_send_failures_total[15m]) >= 3` | — | New users cannot verify their email and nobody can reset a password. | [#auth-email](runbooks.md#auth-email) |
 | P3 | `RateLimitedSpike` | team-security | `sum by (service) (rate(http_server_requests_total{code="429"}[5m])) * 60 > 60` | 10m | A client is being throttled (abuse, or a buggy retry loop in the web app). | [#rate-limited](runbooks.md#rate-limited) |
 
 ### #alerts-infrastructure (24)
@@ -189,4 +191,4 @@ Không có metric giả. Những alert dưới đây chỉ làm được khi ngu
 | services | Notification không tạo thông báo cho `payment.*` | `notification_created_total{type}` |
 | infrastructure | Container gần chạm `mem_limit` | cAdvisor |
 | security | Operator refund bất thường | Audit trail tập trung ([security-audit.md](security-audit.md)) |
-| security | Cognito: tài khoản bị khoá hàng loạt | CloudWatch của Cognito (môi trường thật) |
+| security | Tài khoản bị khoá hàng loạt | `identity_auth_logins_total{result="locked"}` (đã có metric, chưa có rule) |

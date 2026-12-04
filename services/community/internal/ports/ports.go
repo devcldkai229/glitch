@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// UserResolver maps Cognito (issuer, subject) → Identity user_id + status.
+// UserResolver maps the token (issuer, subject) → Identity user_id + status.
 // Must fail-closed when Identity is unavailable or status ≠ ACTIVE.
 type UserResolver interface {
 	Resolve(ctx context.Context, issuer, subject string) (userID uuid.UUID, status string, err error)

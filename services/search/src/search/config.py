@@ -55,8 +55,8 @@ class Settings:
     es_username: str
     es_password: str
     es_shards: int
-    cognito_issuer: str
-    cognito_client_id: str
+    auth_issuer: str
+    auth_client_id: str
     jwks_url: str
     identity_grpc_addr: str
     identity_internal_key: str
@@ -83,9 +83,9 @@ class Settings:
         internal = _req("SEARCH_INTERNAL_API_KEY")
         if len(internal) < 32:
             raise RuntimeError("SEARCH_INTERNAL_API_KEY must be at least 32 characters")
-        issuer = _req("COGNITO_ISSUER")
+        issuer = _req("AUTH_ISSUER")
         if not issuer.startswith("https://"):
-            raise RuntimeError("COGNITO_ISSUER must be an https URL")
+            raise RuntimeError("AUTH_ISSUER must be an https URL")
         return cls(
             port=_int("PORT", 8090),
             metrics_port=_int("METRICS_PORT", 9190),
@@ -97,8 +97,8 @@ class Settings:
             es_username=os.environ.get("ES_USERNAME", "elastic"),
             es_password=_req("ES_PASSWORD"),
             es_shards=_int("ES_SHARDS", 3),
-            cognito_issuer=issuer,
-            cognito_client_id=_req("COGNITO_CLIENT_ID"),
+            auth_issuer=issuer,
+            auth_client_id=_req("AUTH_CLIENT_ID"),
             jwks_url=_req("JWKS_URL"),
             identity_grpc_addr=_req("IDENTITY_GRPC_ADDR"),
             identity_internal_key=_req("IDENTITY_INTERNAL_API_KEY"),

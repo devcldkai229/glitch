@@ -9,7 +9,6 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,50 +18,38 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-func TestConfig_JWKS_DerivesIssuer(t *testing.T) {
+func TestConfig_JWKS_IdentityIssuer(t *testing.T) {
 	t.Setenv("AUTH_MODE", "jwks")
-	t.Setenv("COGNITO_REGION", "ap-southeast-1")
-	t.Setenv("COGNITO_USER_POOL_ID", "ap-southeast-1_Example")
-	t.Setenv("COGNITO_CLIENT_ID", "client123")
-	os.Unsetenv("COGNITO_ISSUER")
-	os.Unsetenv("JWKS_URL")
-
+	t.Setenv("AUTH_ISSUER", "https://auth.glitch.local")
+	t.Setenv("AUTH_CLIENT_ID", "glitch-web")
+	t.Setenv("JWKS_URL", "http://host.docker.internal:8081/.well-known/jwks.json")
 	cfg, err := config.Load("8080")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantIssuer := "https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_Example"
-	if cfg.Issuer != wantIssuer {
-		t.Fatalf("issuer=%q", cfg.Issuer)
-	}
-	if cfg.JWKSURL != wantIssuer+"/.well-known/jwks.json" {
-		t.Fatalf("jwks=%q", cfg.JWKSURL)
+	if cfg.Issuer != "https://auth.glitch.local" || cfg.ClientID != "glitch-web" {
+		t.Fatalf("cfg=%+v", cfg)
 	}
 }
 
-func TestConfig_JWKS_RejectsHTTPIssuer(t *testing.T) {
-	t.Setenv("AUTH_MODE", "jwks")
-	t.Setenv("COGNITO_CLIENT_ID", "client123")
-	t.Setenv("COGNITO_ISSUER", "http://evil.example/pool")
-	t.Setenv("JWKS_URL", "http://evil.example/pool/.well-known/jwks.json")
-	os.Unsetenv("COGNITO_REGION")
-	os.Unsetenv("COGNITO_USER_POOL_ID")
-
-	if _, err := config.Load("8080"); err == nil {
-		t.Fatal("expected rejection of non-cognito issuer")
+func TestConfig_JWKS_RejectsBadSettings(t *testing.T) {
+	cases := map[string][3]string{
+		"http issuer":       {"http://auth.glitch.local", "glitch-web", "http://localhost:8081/.well-known/jwks.json"},
+		"missing client":    {"https://auth.glitch.local", "", "http://localhost:8081/.well-known/jwks.json"},
+		"missing jwks":      {"https://auth.glitch.local", "glitch-web", ""},
+		"http remote jwks":  {"https://auth.glitch.local", "glitch-web", "http://evil.example/jwks.json"},
+		"issuer with query": {"https://auth.glitch.local?x=1", "glitch-web", "http://localhost:8081/.well-known/jwks.json"},
 	}
-}
-
-func TestConfig_JWKS_MismatchRegionPool(t *testing.T) {
-	t.Setenv("AUTH_MODE", "jwks")
-	t.Setenv("COGNITO_REGION", "ap-southeast-1")
-	t.Setenv("COGNITO_USER_POOL_ID", "ap-southeast-1_Example")
-	t.Setenv("COGNITO_CLIENT_ID", "client123")
-	t.Setenv("COGNITO_ISSUER", "https://cognito-idp.ap-southeast-1.amazonaws.com/other")
-	t.Setenv("JWKS_URL", "https://cognito-idp.ap-southeast-1.amazonaws.com/other/.well-known/jwks.json")
-
-	if _, err := config.Load("8080"); err == nil {
-		t.Fatal("expected mismatch error")
+	for name, v := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AUTH_MODE", "jwks")
+			t.Setenv("AUTH_ISSUER", v[0])
+			t.Setenv("AUTH_CLIENT_ID", v[1])
+			t.Setenv("JWKS_URL", v[2])
+			if _, err := config.Load("8080"); err == nil {
+				t.Fatal("expected rejection")
+			}
+		})
 	}
 }
 

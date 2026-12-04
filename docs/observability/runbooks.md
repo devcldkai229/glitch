@@ -119,7 +119,9 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 - Nếu chỉ chậm: trace thường cho thấy thời gian nằm ở transaction ghi seq, tin nhắn và outbox.
 
 ### <a id="login"></a>Đăng nhập lỗi hoặc chậm (`LoginErrorBudgetFastBurn`, `LoginSlow`)
-- Identity không gọi được Cognito hoặc JWKS. Mọi service fail closed với 503. Không có đường vòng: kiểm mạng ra AWS và trang trạng thái của AWS.
+- Identity tự cấp token (GL-ADR-071). 5xx khi đăng nhập thường do Postgres của Identity (pool cạn, migration thiếu) hoặc khoá ký không đọc được (`AUTH_SIGNING_KEY_FILE`).
+- Chậm: hash argon2id giới hạn 4 luồng song song; nhiều đăng nhập cùng lúc sẽ xếp hàng. Xem span `POST /auth/login`.
+- Service khác trả 503 khi không lấy được JWKS của Identity (`/.well-known/jwks.json`): fail closed theo thiết kế.
 
 ### <a id="outbox"></a>Outbox (`OutboxLagging`, `OutboxStalled`, `OutboxDeadLetters`, `OutboxPublishFailing`)
 - **Kiểm:**
@@ -277,7 +279,16 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 - Nếu là tấn công: đã bị từ chối. Xem phân bố theo route.
 
 ### <a id="login-failures"></a>Đăng nhập sai hàng loạt (`LoginFailuresSpike`)
-- Có thể là credential stuffing. Cognito có lockout riêng. Rate limit ở edge theo IP; không log email.
+- Có thể là credential stuffing. Identity tự khoá tài khoản 15 phút sau 10 lần sai (`identity_auth_logins_total{result="locked"}`). Rate limit ở edge theo IP; không log email.
+
+### <a id="refresh-reuse"></a>Refresh token bị dùng lại (`RefreshTokenReuse`)
+- **Ý nghĩa:** một refresh token đã xoay vòng được gửi lại sau 30 giây ân hạn. Identity đã thu hồi cả family (người dùng đó phải đăng nhập lại).
+- **Kiểm:** nhiều family khác nhau cùng lúc nghĩa là cookie bị lộ hàng loạt hoặc BFF có bug gửi token cũ (ví dụ hai tab refresh song song quá 30 giây). Một tài khoản lặp lại: có thể bị chiếm session.
+- **Xử lý:** bug BFF thì sửa client; nghi bị đánh cắp thì đặt lại mật khẩu (thu hồi mọi session). Không bao giờ log token.
+
+### <a id="auth-email"></a>Gửi mã email lỗi (`AuthEmailSendFailing`)
+- Dev: Mailpit (`docker ps --filter name=mailpit`, UI http://localhost:8025). Nếu dùng Resend: kiểm key và quota.
+- Người dùng chưa xác minh có thể bấm "Gửi lại mã" sau khi mail chạy lại.
 
 ### <a id="rate-limited"></a>Rate limit nhiều (`RateLimitedSpike`)
 - Một client bị throttle. Nếu là chính web app (vòng retry lỗi), sửa client; nếu là lạm dụng, chặn ở edge.

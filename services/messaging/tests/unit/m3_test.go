@@ -569,8 +569,8 @@ func TestInternalKeysAreScopedPerCaller(t *testing.T) {
 
 func TestConfigRejectsWeakInternalKeys(t *testing.T) {
 	base := map[string]string{
-		"DATABASE_URL": "postgres://x", "COGNITO_ISSUER": "https://cognito-idp.x.amazonaws.com/p",
-		"COGNITO_CLIENT_ID": "c", "JWKS_URL": "https://x/jwks",
+		"DATABASE_URL": "postgres://x", "AUTH_ISSUER": "https://cognito-idp.x.amazonaws.com/p",
+		"AUTH_CLIENT_ID": "c", "JWKS_URL": "https://x/jwks",
 	}
 	for k, v := range base {
 		t.Setenv(k, v)

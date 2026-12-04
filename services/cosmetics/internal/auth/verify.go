@@ -25,15 +25,15 @@ type Claims struct {
 	Issuer   string
 	TokenUse string
 	ClientID string
-	AuthTime int64 // Cognito auth_time (unix seconds); 0 if absent
+	AuthTime int64 // auth_time (unix seconds); 0 if absent
 }
 
-// Verifier validates Cognito access tokens.
+// Verifier validates Identity-issued access tokens.
 type Verifier interface {
 	Verify(ctx context.Context, bearer string) (Claims, error)
 }
 
-// JWKSVerifier fetches keys from a JWKS URL and validates Cognito access tokens.
+// JWKSVerifier fetches keys from a JWKS URL and validates Identity-issued access tokens.
 type JWKSVerifier struct {
 	Issuer       string
 	ClientID     string

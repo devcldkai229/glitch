@@ -5,12 +5,15 @@
   must not.
 
 .DESCRIPTION
-  - Reads services/identity/.env for the Cognito pool (COGNITO_ISSUER or
-    COGNITO_REGION + COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID) and the Identity
-    internal key (generated and added to identity/.env when missing).
+  - Token settings (GL-ADR-071, Identity issues the tokens): AUTH_ISSUER and
+    AUTH_CLIENT_ID from identity/.env (defaults https://auth.glitch.local and
+    glitch-web), JWKS_URL = Identity's /.well-known/jwks.json. When identity has
+    no AUTH_SIGNING_KEY_FILE, a key is created with cmd/auth-keygen under
+    %USERPROFILE%\.glitch\auth (never printed). Mail goes to Mailpit (:1025).
+  - Reads the Identity internal key (generated and added to identity/.env when missing).
   - For community, messaging, notification, realtime, subscription, search: copies
     .env.example to .env when missing, then sets DB URLs (local Compose
-    passwords), Cognito, internal keys (one per caller class, reused when
+    passwords), token settings, internal keys (one per caller class, reused when
     already present, generated otherwise), Redis, cache cluster, gRPC,
     LocalStack SNS/SQS.
   - Updates apps/web/.env.local with the BFF upstream URLs, the Identity
@@ -109,20 +112,25 @@ function Get-Or-NewKey([string]$Name, [hashtable[]]$Sources) {
 $svcDir = { param($n) Join-Path $root "services\$n" }
 $identityEnvPath = Join-Path (& $svcDir "identity") ".env"
 if (-not (Test-Path -LiteralPath $identityEnvPath)) {
-  throw "services/identity/.env is missing: create it from .env.example with your Cognito pool first."
+  throw "services/identity/.env is missing: create it from services/identity/.env.example first."
 }
 $idEnv = Read-DotEnv $identityEnvPath
 
-$issuer = $idEnv["COGNITO_ISSUER"]
-if (Test-Placeholder $issuer) {
-  if ((Test-Placeholder $idEnv["COGNITO_REGION"]) -or (Test-Placeholder $idEnv["COGNITO_USER_POOL_ID"])) {
-    throw "identity/.env needs COGNITO_ISSUER or COGNITO_REGION + COGNITO_USER_POOL_ID."
-  }
-  $issuer = "https://cognito-idp.$($idEnv["COGNITO_REGION"]).amazonaws.com/$($idEnv["COGNITO_USER_POOL_ID"])"
+# Identity issues the access tokens (GL-ADR-071); every service verifies them.
+$issuer = $idEnv["AUTH_ISSUER"]
+if ((Test-Placeholder $issuer) -or $issuer -like "https://cognito-idp.*") { $issuer = "https://auth.glitch.local" }
+$clientId = $idEnv["AUTH_CLIENT_ID"]
+if (Test-Placeholder $clientId) { $clientId = "glitch-web" }
+$jwks = "http://localhost:8081/.well-known/jwks.json"
+# Signing key: outside the repo, created once, never printed.
+$signingKey = $idEnv["AUTH_SIGNING_KEY_FILE"]
+if (Test-Placeholder $signingKey) { $signingKey = Join-Path $env:USERPROFILE ".glitch\auth\signing.pem" }
+if (-not (Test-Path -LiteralPath $signingKey)) {
+  Push-Location (Join-Path $root "services\identity")
+  try { go run ./cmd/auth-keygen -out $signingKey | Out-Null } finally { Pop-Location }
+  if (-not (Test-Path -LiteralPath $signingKey)) { throw "could not create the signing key (go run ./cmd/auth-keygen)." }
+  Write-Host "  created signing key under %USERPROFILE%\.glitch\auth"
 }
-$clientId = $idEnv["COGNITO_CLIENT_ID"]
-if (Test-Placeholder $clientId) { throw "identity/.env needs COGNITO_CLIENT_ID." }
-$jwks = "$issuer/.well-known/jwks.json"
 
 # Local role password: every <svc>_app/_migrate role shares the one Identity
 # already connects with (deploy/docker/postgres/init), so reuse it from
@@ -185,7 +193,7 @@ if (-not $esPw) { $esPw = (New-InternalKey).Substring(0, 32) }
 
 $cache = "127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003,127.0.0.1:7004,127.0.0.1:7005,127.0.0.1:7006"
 $common = @{
-  COGNITO_ISSUER = $issuer; COGNITO_CLIENT_ID = $clientId; JWKS_URL = $jwks
+  AUTH_ISSUER = $issuer; AUTH_CLIENT_ID = $clientId; JWKS_URL = $jwks
   IDENTITY_INTERNAL_URL = "http://127.0.0.1:8081"; COMMUNITY_INTERNAL_URL = "http://127.0.0.1:8082"
   IDENTITY_INTERNAL_API_KEY = $keys.IDENTITY_INTERNAL_API_KEY; COMMUNITY_INTERNAL_API_KEY = $keys.COMMUNITY_INTERNAL_API_KEY
   REDIS_URL = "redis://127.0.0.1:6379"
@@ -263,6 +271,10 @@ foreach ($k in @("DATABASE_URL", "MIGRATION_DATABASE_URL")) {
     if ($moved -ne $u) { $idVals[$k] = $moved }
   }
 }
+$idVals["AUTH_ISSUER"] = $issuer; $idVals["AUTH_CLIENT_ID"] = $clientId
+$idVals["AUTH_SIGNING_KEY_FILE"] = $signingKey
+if (Test-Placeholder $idEnv["SMTP_ADDR"]) { $idVals["SMTP_ADDR"] = "localhost:1025"; $idVals["SMTP_FROM"] = "GLITCH <no-reply@glitch.local>" }
+if (Test-Placeholder $idEnv["WEB_BASE_URL"]) { $idVals["WEB_BASE_URL"] = "http://localhost:3000" }
 Set-DotEnv $identityEnvPath $idVals "identity"
 
 Set-DotEnv $dockerEnvPath @{ ELASTIC_PASSWORD = $esPw; LIVEKIT_API_SECRET = $keys.LIVEKIT_API_SECRET } "deploy/docker"
@@ -461,7 +473,7 @@ Set-DotEnv $webEnv @{
   NEXT_PUBLIC_COMMUNITY_DATA_SOURCE = "live"; NEXT_PUBLIC_MESSAGING_DATA_SOURCE = "live"
   NEXT_PUBLIC_IDENTITY_PROFILE_MODE = "live"
   CACHE_REDIS_ADDRS = $cache; CACHE_REDIS_HOST_REMAP = "1"
-  COGNITO_ISSUER = $issuer; COGNITO_CLIENT_ID = $clientId
+  IDENTITY_PUBLIC_URL = "http://localhost:8081"
 } "web"
 Write-Host "Done. Next: pnpm services:db-ensure ; pnpm services:migrate ; pnpm search:es-init ; pnpm services:run ; pnpm --filter web dev"
 # Success: do not leak the exit code of a probe command run above (dev-up reads it).

@@ -9,7 +9,7 @@ http:
       service: identity
       middlewares: [identity-public]
       priority: 100
-    # Cognito register / email verify (no Bearer; no profile onboarding)
+    # Public auth: register, verify, login, refresh, Google OAuth (no Bearer; GL-ADR-071)
     identity-auth:
       rule: Host(`api.localhost`) && PathPrefix(`/identity/auth`)
       entryPoints: [web]
