@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 
 from worldseed import golden
-from worldseed.accounts import ISSUER_RE
 from worldseed.load import ALLOWED_CONTAINERS, Target
 from worldseed.report import _bucket
 from worldseed.validate import CHECKS
@@ -88,30 +87,9 @@ def test_target_sends_sql_on_stdin_not_the_command_line(monkeypatch: pytest.Monk
     assert long_sql not in " ".join(seen["cmd"])  # a 50k-handle preflight overflowed Windows' 32k limit
 
 
-def test_issuer_pattern_accepts_only_cognito_pools() -> None:
-    assert ISSUER_RE.match("https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_abc123")
-    assert not ISSUER_RE.match("https://seed.glitch.local")
-    assert not ISSUER_RE.match("https://cognito-idp.evil.com/x")
-
-
 @pytest.mark.parametrize(("n", "bucket"), [(0, "<=10"), (10, "<=10"), (11, "<=30"), (400, "<=400"), (401, ">400")])
 def test_length_buckets(n: int, bucket: str) -> None:
     assert _bucket(n) == bucket
-
-
-class _RecordingTarget:
-    """Stands in for a local Target: records scripts, answers the bound-id query."""
-
-    def __init__(self, bound: list[str]) -> None:
-        self.scripts: list[bytes] = []
-        self.bound = bound
-
-    def script(self, chunks: Any) -> str:
-        self.scripts.append(b"".join(chunks))
-        return ""
-
-    def query(self, sql: str) -> list[tuple[str, ...]]:
-        return [(u,) for u in self.bound]
 
 
 def test_read_subs_merges_legacy_json_and_jsonl(tmp_path: Any) -> None:
@@ -126,29 +104,37 @@ def test_read_subs_merges_legacy_json_and_jsonl(tmp_path: Any) -> None:
     assert read_subs(tmp_path) == {"a@x.test": "new", "b@x.test": "s2"}
 
 
-def test_bind_batches_and_skips_accounts_without_a_valid_sub(tmp_path: Any, monkeypatch: Any) -> None:
+def test_subs_keeps_existing_subs_and_uses_profile_ids_for_the_rest(tmp_path: Any) -> None:
     import json
     import uuid
 
     from worldseed import accounts
 
-    monkeypatch.setattr(accounts, "BIND_BATCH", 2)
     rep = tmp_path / "reports"
     rep.mkdir()
-    users = [str(uuid.uuid4()) for _ in range(5)]
+    users = [str(uuid.uuid4()) for _ in range(4)]
     plan = [{"user_id": u, "email": f"u{i}@demo.glitch.test"} for i, u in enumerate(users)]
+    plan.append({"user_id": "not-a-uuid'); DROP TABLE x; --", "email": "bad@demo.glitch.test"})
     (rep / "demo-accounts.json").write_text(json.dumps(plan), encoding="utf8")
-    subs = [{"email": f"u{i}@demo.glitch.test", "sub": str(uuid.uuid4())} for i in range(4)]
-    subs[3]["sub"] = "not-a-uuid'); DROP TABLE x; --"
-    (rep / accounts.SUBS_FILE).write_text("".join(json.dumps(s) + "\n" for s in subs), encoding="utf8")
-    t = _RecordingTarget(bound=users[:3])
-    got = accounts.bind(t, tmp_path, "https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_abc")  # type: ignore[arg-type]
-    assert got == {"bound": 3, "requested": 3, "planned": 5}
-    assert len(t.scripts) == 2  # 3 pairs in batches of 2
-    assert all(b"DROP TABLE" not in s for s in t.scripts)
+    cognito_sub = str(uuid.uuid4())
+    (rep / accounts.SUBS_FILE).write_text(
+        json.dumps({"email": "u0@demo.glitch.test", "sub": cognito_sub})
+        + "\n"
+        + json.dumps({"email": "u1@demo.glitch.test", "sub": "garbage"})
+        + "\n",
+        encoding="utf8",
+    )
+    got = accounts.subs(tmp_path)
+    assert (got["planned"], got["kept"], got["added"]) == (5, 1, 3)
+    assert "migrate-accounts" in got["next"] and "-dry-run" in got["next"]
+    have = accounts.read_subs(rep)
+    assert have["u0@demo.glitch.test"] == cognito_sub  # a Cognito-era subject never changes
+    assert have["u1@demo.glitch.test"] == users[1]
+    assert "bad@demo.glitch.test" not in have
+    assert accounts.subs(tmp_path)["added"] == 0  # running again adds nothing
 
 
-def test_email_for_drops_dots_cognito_rejects() -> None:
+def test_email_for_drops_leading_trailing_and_doubled_dots() -> None:
     from worldseed.accounts import email_for
 
     assert email_for("charles_gilmore_charles_") == "charles.gilmore.charles@demo.glitch.test"

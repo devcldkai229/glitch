@@ -1,20 +1,20 @@
-"""Demo logins for seed personas: pre-confirmed Cognito users bound to seed profiles.
+"""Demo logins for seed personas, created in Identity's own tables (GL-ADR-065).
 
-Three steps, and the agent runs none of the AWS ones:
+Cognito is retired: nothing here, and no owner step, calls AWS.
 1. `accounts plan`  picks N seed personas (or `--all`: every profile that still
    has a login, i.e. not DELETED) and writes reports/demo-accounts.json.
-2. The owner runs owner/create_cognito_users.py with their own AWS profile. For
-   each persona it calls AdminCreateUser (invitation suppressed,
-   email_verified=true) and AdminSetUserPassword (permanent), so no sign-up or
-   verification step is needed. The password comes only from
-   WORLDSEED_DEMO_PASSWORD and is never written to disk. The script appends
-   only {email, sub} to reports/demo-accounts-subs.jsonl and resumes from it.
-3. `accounts bind` rebinds those seed profiles in the LOCAL database to
-   (cognito issuer, sub); `accounts unbind` restores the seed identity.
+2. `accounts subs`  gives every planned persona a login id in
+   reports/demo-accounts-subs.jsonl: the sub it already had on Cognito when it
+   was created there before (so bound subjects never change), otherwise its
+   profile id. No database, no network.
+3. The owner runs Identity's `go run ./cmd/migrate-accounts -subs ... -demo ...`
+   with WORLDSEED_DEMO_PASSWORD in the environment. It creates pre-verified
+   accounts (one shared argon2id hash) and binds the seed profiles to them in
+   the LOCAL database, in one transaction. The password is never written.
+   `accounts unbind` restores the seed identity of the profiles.
 
-Emails use the reserved `.test` TLD, so nothing is ever delivered. Cognito
-users cost nothing until they sign in (MAU); `--count` is capped at 1000,
-`--all` is the explicit opt-in for the whole population.
+Emails use the reserved `.test` TLD, so nothing is ever delivered. `--count`
+is capped at 1000; `--all` is the explicit opt-in for the whole population.
 """
 
 from __future__ import annotations
@@ -30,16 +30,12 @@ from .shards import read_rows
 
 MAX_ACCOUNTS = 1000
 DOMAIN = "demo.glitch.test"
-ISSUER_RE = re.compile(r"^https://cognito-idp\.[a-z0-9-]+\.amazonaws\.com/[A-Za-z0-9_-]+$")
-
-
-OWNER_SCRIPT = Path(__file__).resolve().parents[2] / "owner" / "create_cognito_users.py"
 SUBS_FILE = "demo-accounts-subs.jsonl"
-BIND_BATCH = 5000
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
 def email_for(handle: str) -> str:
-    """handle -> deliverable-looking address; Cognito rejects leading, trailing or doubled dots."""
+    """handle -> deliverable-looking address without leading, trailing or doubled dots."""
     local = re.sub(r"\.{2,}", ".", handle.replace("_", ".")).strip(".")
     return f"{local}@{DOMAIN}"
 
@@ -95,21 +91,15 @@ def plan(out: Path, count: int, everyone: bool = False) -> dict[str, Any]:
     rep = out / "reports"
     rep.mkdir(parents=True, exist_ok=True)
     (rep / "demo-accounts.json").write_text(json.dumps(accounts, ensure_ascii=False, indent=1), encoding="utf8")
-    stale = rep / "create-demo-accounts.ps1"  # superseded by the owner script
-    if stale.exists():
-        stale.unlink()
     return {
         "accounts": len(accounts),
         "file": str(rep / "demo-accounts.json"),
-        "owner_command": (
-            f"python {OWNER_SCRIPT} --accounts {rep / 'demo-accounts.json'} --subs {rep / SUBS_FILE} "
-            "--aws-profile <profile> --region <region> --user-pool-id <pool id>"
-        ),
+        "next": "worldseed accounts subs --profile <profile>",
     }
 
 
 def read_subs(rep: Path) -> dict[str, str]:
-    """email -> sub from the owner script's JSONL (or the legacy JSON map)."""
+    """email -> sub from reports/demo-accounts-subs.jsonl (or the legacy JSON map)."""
     subs: dict[str, str] = {}
     legacy = rep / "demo-accounts-subs.json"
     if legacy.exists():
@@ -123,42 +113,29 @@ def read_subs(rep: Path) -> dict[str, str]:
     return subs
 
 
-def bind(t: Target, out: Path, issuer: str) -> dict[str, Any]:
-    if not ISSUER_RE.match(issuer):
-        raise SystemExit("--issuer must look like https://cognito-idp.<region>.amazonaws.com/<pool id>")
+def subs(out: Path) -> dict[str, Any]:
+    """Give every planned persona a login id; existing (Cognito-era) subs are kept."""
     rep = out / "reports"
     accounts = json.loads((rep / "demo-accounts.json").read_text(encoding="utf8"))
-    subs = read_subs(rep)
-    if not subs:
-        raise SystemExit(f"no subs in {rep / SUBS_FILE}: run the owner script first")
-    uuid_re = re.compile(r"^[0-9a-f-]{36}$")
-    pairs = [(a["user_id"], subs[a["email"]]) for a in accounts if uuid_re.match(subs.get(a["email"], ""))]
-    if not pairs:
-        raise SystemExit("no created accounts to bind")
-    for i in range(0, len(pairs), BIND_BATCH):
-        rows = ",".join(f"('{u}'::uuid, '{sub}')" for u, sub in pairs[i : i + BIND_BATCH])
-        t.script(
-            iter(
-                [
-                    (
-                        "BEGIN;\n"
-                        f"CREATE TEMP TABLE ws_bind (id uuid, sub text) ON COMMIT DROP;\n"
-                        f"INSERT INTO ws_bind VALUES {rows};\n"
-                        # A Cognito sub already bound to a real profile is never taken over.
-                        f"UPDATE identity.user_profiles p SET oidc_issuer = '{issuer}', oidc_subject = b.sub, "
-                        f"updated_at = now() FROM ws_bind b WHERE p.id = b.id AND p.oidc_issuer = '{SEED_ISSUER}' "
-                        "AND NOT EXISTS (SELECT 1 FROM identity.user_profiles q "
-                        f"WHERE q.oidc_issuer = '{issuer}' AND q.oidc_subject = b.sub);\n"
-                        "COMMIT;\n"
-                    ).encode()
-                ]
-            )
-        )
-    ids = {u for u, _ in pairs}
-    bound = sum(
-        1 for (pid,) in t.query(f"select id from identity.user_profiles where oidc_issuer = '{issuer}'") if pid in ids
+    have = read_subs(rep)
+    added = kept = 0
+    with (rep / SUBS_FILE).open("a", encoding="utf8") as f:
+        for a in accounts:
+            if UUID_RE.match(have.get(a["email"], "")):
+                kept += 1
+            elif UUID_RE.match(a["user_id"]):
+                f.write(json.dumps({"email": a["email"], "sub": a["user_id"]}) + "\n")
+                added += 1
+    return {"planned": len(accounts), "kept": kept, "added": added, "next": migrate_command(rep)}
+
+
+def migrate_command(rep: Path) -> str:
+    """The owner's command; Identity's tool refuses any non-local database."""
+    return (
+        "cd services/identity; $env:WORLDSEED_DEMO_PASSWORD='<password>'; "
+        f"go run ./cmd/migrate-accounts -env-file <identity env file> -subs {rep / SUBS_FILE} "
+        f"-demo {rep / 'demo-accounts.json'} -dry-run   # then again without -dry-run"
     )
-    return {"bound": bound, "requested": len(pairs), "planned": len(accounts)}
 
 
 def unbind(t: Target, out: Path, profile: str) -> dict[str, Any]:

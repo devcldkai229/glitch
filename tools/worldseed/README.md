@@ -23,7 +23,7 @@ Không cần cài thư viện, không gọi network, không nạp DB. `configs/m
 1. Copy cả thư mục vào repo (gợi ý `tools/worldseed/`; Claude cần audit tooling hiện tại và tránh trùng seed system).
 2. Đưa Claude nội dung `CLAUDE_CODE_IMPLEMENTATION_PROMPT.md`, yêu cầu đọc toàn bộ pack và migrations thật.
 3. Claude triển khai engine, schema mapping, tests và pilot review 20K messages. Review sample trước khi mở rộng M. Không cho agent lặp corpus để đạt số lượng hoặc tự chạy paid API.
-4. Chỉ sau khi xác nhận chất lượng, chạy generation M và nạp vào DB local đã được duyệt. Search rebuild theo repo. Không tạo tài khoản Cognito hàng loạt.
+4. Chỉ sau khi xác nhận chất lượng, chạy generation M và nạp vào DB local đã được duyệt. Search rebuild theo repo. Không tạo tài khoản trên dịch vụ trả phí nào (Cognito đã bị gỡ theo GL-ADR-065).
 
 ## Phân tách thư mục
 `corpus/` nguồn sinh dữ liệu; `world/` dữ liệu mô phỏng trung gian (planned); `operational/` xuất schema đã audit (planned); `evaluation/` search/RAG/ACL test (planned); `assets/` asset manifest/binaries (planned); `reports/` quality report; `schemas/` hợp đồng nguồn. `docs/GENERATION_CONTRACT.md` quy định precedence. Không có loader hoặc full generator trong starter; đây là phần Claude sẽ triển khai.
@@ -40,6 +40,6 @@ Không cần cài thư viện, không gọi network, không nạp DB. `configs/m
 | `audit` | Sinh `docs/schema-mapping.md` và `schemas/db-schema.json` từ schema thật | Chỉ đọc |
 | `report` | `reports/generation.json`: khối lượng, độ dài, kiểu viết, lượt bị loại | `human_review: NOT_RUN` |
 | `golden` | `reports/golden.jsonl`: câu hỏi Search/Ask từ fact, kèm đáp án cũ | Cờ `answerable` theo tin thật |
-| `accounts plan\|bind\|unbind` | Tài khoản Cognito cho persona: `--count` tối đa 1.000, `--all` cho mọi profile còn đăng nhập (trừ DELETED) | Bước tạo trên AWS do owner chạy bằng `owner/create_cognito_users.py` (boto3, song song, chạy tiếp được) |
+| `accounts plan\|subs\|unbind` | Tài khoản đăng nhập cho persona, tạo thẳng trong Identity (GL-ADR-065, không còn Cognito): `--count` tối đa 1.000, `--all` cho mọi profile còn đăng nhập (trừ DELETED); `subs` ghi id đăng nhập (giữ sub cũ nếu có) | Owner chạy `go run ./cmd/migrate-accounts` của Identity với `WORLDSEED_DEMO_PASSWORD` (chỉ DB local, một transaction, có `-dry-run`) |
 
 Kiểm tra: `pnpm exec nx run worldseed:lint|typecheck|test-unit|build`.

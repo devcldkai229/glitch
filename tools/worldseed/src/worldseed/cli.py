@@ -140,10 +140,8 @@ def cmd_accounts(args: argparse.Namespace) -> None:
     out = _out(args)
     if args.action == "plan":
         _print(accounts.plan(out, args.count, args.all))
-    elif args.action == "bind":
-        if not args.issuer:
-            raise SystemExit("--issuer is required for bind")
-        _print(accounts.bind(_target(args), out, args.issuer))
+    elif args.action == "subs":
+        _print(accounts.subs(out))
     else:
         _print(accounts.unbind(_target(args), out, args.profile))
 
@@ -212,12 +210,11 @@ def main() -> None:
         lo.add_argument("--db-user", default="glitch")
         lo.add_argument("--db", default="glitch")
         lo.add_argument("--confirm", action="store_true")
-    ac = sub.add_parser("accounts", help="demo logins: plan personas, bind/unbind Cognito subs (local DB)")
-    ac.add_argument("action", choices=["plan", "bind", "unbind"])
+    ac = sub.add_parser("accounts", help="demo logins: plan, subs (ids for Identity migrate-accounts), unbind")
+    ac.add_argument("action", choices=["plan", "subs", "unbind"])
     ac.add_argument("--profile", required=True)
     ac.add_argument("--count", type=int, default=20)
     ac.add_argument("--all", action="store_true", help="plan every profile that still has a login (not DELETED)")
-    ac.add_argument("--issuer")
     ac.add_argument("--container", default="glitch-postgres")
     ac.add_argument("--db-user", default="glitch")
     ac.add_argument("--db", default="glitch")
