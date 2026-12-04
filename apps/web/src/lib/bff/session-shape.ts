@@ -1,5 +1,5 @@
 /**
- * Browser-facing session shape. The browser never receives the Cognito access
+ * Browser-facing session shape. The browser never receives the access
  * token (refresh tokens never reach the session at all); BFF routes read it
  * server-side with getServerSession. Leaf module for node --test.
  */

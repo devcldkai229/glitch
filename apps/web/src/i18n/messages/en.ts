@@ -120,6 +120,8 @@ export const en = {
       unavailable: "Sign in is temporarily unavailable.",
       notConnected: "Sign in is not connected yet.",
       invalidCredentials: "Invalid email or password.",
+      oauthFailed: "Google sign-in did not finish. Try again.",
+      reauthRequired: "Sign in again to confirm this action.",
     },
     validation: {
       email: "Enter a valid email address",

@@ -7,7 +7,7 @@ import { NextResponse } from "next/server";
 
 import { authOptions } from "@/lib/auth";
 
-/** The session's Cognito access token, or a ready 401 response. */
+/** The session's access token (issued by Identity), or a ready 401 response. */
 export async function requireToken(): Promise<{ token: string } | { response: Response }> {
   const session = await getServerSession(authOptions);
   const token = session?.accessToken;

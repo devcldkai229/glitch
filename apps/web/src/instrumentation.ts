@@ -5,7 +5,7 @@ import { registerOTel } from "@vercel/otel";
  * fetch spans whose `traceparent` reaches the Go services, so one trace runs
  * browser request → BFF → service → database. Off unless an OTLP endpoint is
  * set (`pnpm dev:up -- -WithObs`). Context goes only to our own services,
- * never to third parties (Cognito, Google).
+ * never to third parties (Google).
  */
 export function register() {
   if (!process.env.OTEL_EXPORTER_OTLP_ENDPOINT) return;
@@ -14,7 +14,7 @@ export function register() {
     instrumentationConfig: {
       fetch: {
         propagateContextUrls: [/^https?:\/\/(127\.0\.0\.1|localhost|[a-z0-9-]+\.localhost)(:\d+)?\//],
-        dontPropagateContextUrls: [/amazoncognito\.com|amazonaws\.com|googleapis\.com/],
+        dontPropagateContextUrls: [/amazonaws\.com|googleapis\.com|google\.com/],
       },
     },
   });

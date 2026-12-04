@@ -43,8 +43,7 @@
           "NEXTAUTH_URL": "http://localhost:3000",
           "NEXTAUTH_SECRET": "ci-placeholder-not-a-real-secret-32chars",
           "NEXT_PUBLIC_API_URL": "http://api.localhost",
-          "COGNITO_CLIENT_ID": "ci-placeholder-client-id",
-          "COGNITO_ISSUER": "https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_ciPlaceholder"
+          "IDENTITY_PUBLIC_URL": "http://localhost:8081"
         }
       }
     }

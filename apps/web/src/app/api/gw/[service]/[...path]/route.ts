@@ -17,7 +17,7 @@ import { upstreamRaw, UpstreamError } from "@/lib/bff/upstream";
 /**
  * Generic BFF gateway (GL-ADR-026): same-origin `/api/gw/{service}/{...path}`
  * for Identity, Community, Subscription and Notification.
- * - The Cognito access token comes from the server session; a browser-sent
+ * - The access token comes from the server session; a browser-sent
  *   Authorization header or cookie is never forwarded.
  * - Paths are checked by lib/bff/gateway-routes.ts (no internal routes, no
  *   traversal); the owning service still authorizes every request.

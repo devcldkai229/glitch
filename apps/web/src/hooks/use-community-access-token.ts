@@ -5,7 +5,7 @@ import { sessionCredential } from "@/lib/bff/session-shape";
 import { uuidV4 } from "@/lib/payments/idempotency";
 
 /**
- * Cognito access token from NextAuth session for Community Traefik calls.
+ * Identity-issued access token from the NextAuth session for Community Traefik calls.
  * Undefined while loading or unauthenticated.
  */
 export function useCommunityAccessToken(): {

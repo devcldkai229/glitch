@@ -118,6 +118,8 @@ export const vi: Messages = {
       unavailable: "Đăng nhập tạm thời gián đoạn.",
       notConnected: "Phương thức đăng nhập này chưa được kết nối.",
       invalidCredentials: "Email hoặc mật khẩu không đúng.",
+      oauthFailed: "Đăng nhập Google chưa hoàn tất. Hãy thử lại.",
+      reauthRequired: "Đăng nhập lại để xác nhận thao tác này.",
     },
     validation: {
       email: "Nhập địa chỉ email hợp lệ",

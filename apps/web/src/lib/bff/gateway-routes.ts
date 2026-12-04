@@ -1,7 +1,7 @@
 /**
  * Rules for the generic BFF gateway `/api/gw/{service}/{...path}`.
  *
- * The gateway exists so the browser never holds or sends a Cognito token: the
+ * The gateway exists so the browser never holds or sends an access token: the
  * route handler attaches the session's access token server-side. Each service
  * owns its authorization; this layer only refuses paths that must never be
  * reachable from a browser (internal routes, traversal, odd characters) and

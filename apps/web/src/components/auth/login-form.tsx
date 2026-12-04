@@ -3,9 +3,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Eye, EyeOff } from "lucide-react";
-import { signIn } from "next-auth/react";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useForm } from "react-hook-form";
 
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -20,6 +19,7 @@ import {
   type LoginFormValues,
 } from "@/lib/validations/auth";
 import { cn } from "@/lib/utils";
+import { safeReturnPath } from "@/lib/auth/return-path";
 import { useT } from "@/i18n/provider";
 
 /** Google's "G" mark (brand colours, as Google's sign-in guidelines ask). */
@@ -83,6 +83,8 @@ function CornerBrackets({ open }: { open: boolean }) {
   );
 }
 
+const noSubscribe = () => () => {};
+
 export function LoginForm() {
   const t = useT();
   const reduced = useReducedMotion();
@@ -109,6 +111,23 @@ export function LoginForm() {
 
   const { ref: emailRegisterRef, ...emailRegisterRest } = register("email");
 
+  // Errors handed back by the Google flow or a step-up request (?error=…).
+  // Read from the URL on the client only (null during SSR, no mismatch).
+  const urlError = useSyncExternalStore(
+    noSubscribe,
+    () => new URLSearchParams(window.location.search).get("error"),
+    () => null,
+  );
+  const urlNote =
+    urlError === "oauth_failed"
+      ? t("auth.errors.oauthFailed")
+      : urlError === "reauth"
+        ? t("auth.errors.reauthRequired")
+        : urlError === "rate_limited" || urlError === "unavailable"
+          ? loginFailureMessage(urlError)
+          : null;
+  const note = providerNote ?? urlNote;
+
   useEffect(() => {
     if (!emailOpen) return;
     clearErrors();
@@ -130,7 +149,8 @@ export function LoginForm() {
         return;
       }
       // Full navigation so middleware sees the new session cookie (chunked JWT).
-      const dest = result.onboardingCompleted ? "/app" : "/onboarding";
+      const back = safeReturnPath(new URLSearchParams(window.location.search).get("callbackUrl"));
+      const dest = result.onboardingCompleted ? (back ?? "/app") : "/onboarding";
       window.location.assign(dest);
     } catch {
       setSubmitNote(loginFailureMessage("unavailable"));
@@ -170,8 +190,10 @@ export function LoginForm() {
           type="button"
           variant="outline"
           className="h-11 w-full justify-center gap-2.5 border-glitch-border bg-glitch-surface text-glitch-text hover:bg-glitch-surface-2"
-          // Cognito Hosted UI goes straight to Google (federated IdP "Google").
-          onClick={() => void signIn("cognito", { callbackUrl: "/app" }, { identity_provider: "Google" })}
+          // Full navigation: the BFF binds the flow to this browser, then
+          // Identity runs the Google code + PKCE flow (GL-ADR-071).
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a route handler, not a page: it must be a full navigation
+          onClick={() => window.location.assign("/api/auth/oauth/google")}
           data-testid="login-google"
         >
           <GoogleIcon className="size-[18px]" />
@@ -179,9 +201,9 @@ export function LoginForm() {
         </Button>
       </div>
 
-      {providerNote ? (
+      {note ? (
         <p className="mt-3 text-sm text-glitch-muted" role="status">
-          {providerNote}
+          {note}
         </p>
       ) : null}
 

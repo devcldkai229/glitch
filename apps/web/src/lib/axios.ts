@@ -2,7 +2,7 @@ import axios from "axios";
 
 /**
  * Browser API client. In the browser every call goes to the same-origin BFF
- * gateway (`/api/gw/{service}/...`), which attaches the Cognito access token
+ * gateway (`/api/gw/{service}/...`), which attaches the access token
  * from the server session; the browser never holds a token. Paths keep their
  * service prefix (`/identity/me`, `/community/v1/...`).
  */

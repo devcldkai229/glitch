@@ -1,25 +1,19 @@
 import { getToken } from "next-auth/jwt";
 import { type NextRequest, NextResponse } from "next/server";
 
-import {
-  cognitoHostedLogoutUrl,
-  revokeRefreshToken,
-} from "@/lib/cognito-token";
+import { revokeRefreshToken } from "@/lib/auth-token";
 import { identityUrl } from "@/lib/identity-url";
 import { sessionHash } from "@/lib/session-device";
 
 /**
  * Clears the GLITCH NextAuth session, marks this device signed out in
- * Identity and best-effort revokes the Cognito refresh token. The client
- * then loads the returned Hosted UI logout URL (clears the Cognito/Google
- * cookie) or /login with a full page load (drops cached data).
+ * Identity and revokes the refresh-token family at Identity (best effort).
+ * The client then loads /login with a full page load (drops cached data).
  */
 export async function POST(req: NextRequest) {
   const secret = process.env.NEXTAUTH_SECRET;
   const token = await getToken({ req, secret });
 
-  const issuer = process.env.COGNITO_ISSUER ?? "";
-  const clientId = process.env.COGNITO_CLIENT_ID ?? "";
   const refresh =
     typeof token?.refreshToken === "string" ? token.refreshToken : "";
 
@@ -36,22 +30,15 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  if (refresh && issuer && clientId) {
+  if (refresh) {
     try {
-      await revokeRefreshToken({
-        issuer,
-        clientId,
-        refreshToken: refresh,
-      });
+      await revokeRefreshToken(refresh);
     } catch {
       // Best-effort; still clear app session.
     }
   }
 
-  const res = NextResponse.json({
-    ok: true,
-    cognitoLogoutUrl: buildHostedLogout(),
-  });
+  const res = NextResponse.json({ ok: true });
 
   const cookieNames = [
     "next-auth.session-token",
@@ -79,21 +66,4 @@ export async function POST(req: NextRequest) {
   }
 
   return res;
-}
-
-function buildHostedLogout(): string | undefined {
-  const domain = process.env.COGNITO_DOMAIN;
-  const clientId = process.env.COGNITO_CLIENT_ID;
-  const logoutUri =
-    process.env.COGNITO_LOGOUT_URI ||
-    process.env.NEXTAUTH_URL ||
-    "http://localhost:3000";
-  if (!domain || !clientId) {
-    return undefined;
-  }
-  return cognitoHostedLogoutUrl({
-    domain,
-    clientId,
-    logoutUri,
-  });
 }

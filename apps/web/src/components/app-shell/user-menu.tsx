@@ -39,22 +39,10 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
     if (!hasSession || signingOut) return;
     setSigningOut(true);
     try {
-      const res = await fetch("/api/auth/logout", {
+      await fetch("/api/auth/logout", {
         method: "POST",
         headers: { Accept: "application/json" },
       });
-      let cognitoLogoutUrl: string | undefined;
-      try {
-        const body = (await res.json()) as { cognitoLogoutUrl?: string };
-        cognitoLogoutUrl = body.cognitoLogoutUrl;
-      } catch {
-        /* ignore */
-      }
-      if (cognitoLogoutUrl) {
-        // Hosted UI logout is an absolute Cognito URL.
-        window.location.href = cognitoLogoutUrl;
-        return;
-      }
       // A full load drops every in-memory cache (TanStack Query) of this account.
       window.location.replace("/login");
     } catch {

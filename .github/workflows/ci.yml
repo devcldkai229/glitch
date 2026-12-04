@@ -121,8 +121,7 @@ jobs:
           IDENTITY_INTERNAL_URL: http://127.0.0.1:9
           COMMUNITY_INTERNAL_URL: http://127.0.0.1:9
           MESSAGING_INTERNAL_URL: http://127.0.0.1:9
-          COGNITO_CLIENT_ID: ci-placeholder-client-id
-          COGNITO_ISSUER: https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_ciPlaceholder
+          IDENTITY_PUBLIC_URL: http://127.0.0.1:9
         run: pnpm --filter web e2e:smoke
 
   go-services:
