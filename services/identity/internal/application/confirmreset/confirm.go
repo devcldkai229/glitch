@@ -5,19 +5,18 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 )
 
 var (
 	ErrInvalidInput = register.ErrInvalidInput
-	ErrInvalidCode  = cognito.ErrInvalidCode
-	ErrRateLimited  = cognito.ErrRateLimited
-	ErrUnavailable  = cognito.ErrUnavailable
+	ErrInvalidCode  = ports.ErrInvalidCode
+	ErrRateLimited  = ports.ErrAuthRateLimited
+	ErrUnavailable  = ports.ErrAuthUnavailable
 )
 
-// Input completes Cognito ConfirmForgotPassword with a server-generated temp password.
+// Input completes the reset with a server-generated temp password.
 type Input struct {
 	Email string
 	Code  string
@@ -30,12 +29,12 @@ type Result struct {
 
 // Handler confirms the reset code, sets a temp password, emails it via Resend.
 type Handler struct {
-	Pool ports.CognitoUserPool
+	Pool ports.CredentialProvider
 	Mail ports.TransactionalEmail
 }
 
-// Handle: Cognito ConfirmForgotPassword first, then email temp password.
-// If mail fails after Cognito success → ErrUnavailable (password already changed).
+// Handle: confirm the reset code and set the password first, then email temp password.
+// If mail fails after the password changed → ErrUnavailable (password already changed).
 func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	email := strings.TrimSpace(strings.ToLower(in.Email))
 	code := strings.TrimSpace(in.Code)
@@ -54,13 +53,13 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	err = h.Pool.ConfirmForgotPassword(ctx, email, code, temp)
 	if err != nil {
 		switch {
-		case errors.Is(err, cognito.ErrInvalidCode):
+		case errors.Is(err, ports.ErrInvalidCode):
 			return Result{}, ErrInvalidCode
-		case errors.Is(err, cognito.ErrInvalidInput):
+		case errors.Is(err, ports.ErrAuthInvalidInput):
 			return Result{}, ErrInvalidInput
-		case errors.Is(err, cognito.ErrUserNotFound):
+		case errors.Is(err, ports.ErrUserNotFound):
 			return Result{}, ErrInvalidCode
-		case errors.Is(err, cognito.ErrRateLimited):
+		case errors.Is(err, ports.ErrAuthRateLimited):
 			return Result{}, ErrRateLimited
 		default:
 			return Result{}, ErrUnavailable
@@ -68,7 +67,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	}
 
 	if err := h.Mail.SendTempPassword(ctx, email, temp); err != nil {
-		// Password already set in Cognito; do not return it in the HTTP body.
+		// Password already set; do not return it in the HTTP body.
 		return Result{}, ErrUnavailable
 	}
 	return Result{Email: email}, nil

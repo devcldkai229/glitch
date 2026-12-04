@@ -7,19 +7,29 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/authcfg"
 	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 )
 
 // Config holds process configuration for the Identity API.
 type Config struct {
-	Port         string
-	DatabaseURL  string
-	Issuer       string
-	ClientID     string
-	JWKSURL      string
-	JWKSCacheTTL time.Duration
-	Region       string
-	UserPoolID   string
+	Port        string
+	DatabaseURL string
+
+	// Token issuer (GL-ADR-071): Identity signs the access tokens itself.
+	Issuer           string        // AUTH_ISSUER (https identifier, exact iss)
+	ClientID         string        // AUTH_CLIENT_ID (exact client_id)
+	SigningKeyFile   string        // AUTH_SIGNING_KEY_FILE (RSA PEM, outside the repo)
+	PreviousKeyFiles []string      // AUTH_PREVIOUS_KEY_FILES (comma-separated, still verified)
+	AccessTTL        time.Duration // AUTH_ACCESS_TTL, default 15m
+	RefreshTTL       time.Duration // AUTH_REFRESH_TTL, default 720h
+	PublicJWKSURL    string        // AUTH_PUBLIC_JWKS_URL, advertised in the discovery document
+
+	// SMTP for verification and reset codes (Mailpit in dev).
+	SMTPAddr     string
+	SMTPFrom     string
+	SMTPUsername string
+	SMTPPassword string
 
 	// Object storage: LocalStack S3 or real S3 (S3_MODE=aws); optional.
 	S3Mode            string // S3_MODE: localstack (default) or aws
@@ -50,18 +60,20 @@ type Config struct {
 	CommunityInternalKey string
 }
 
-// Load reads configuration from the environment. Cognito JWKS settings are required.
+// Load reads configuration from the environment. Issuer settings and a signing key are required.
 func Load(defaultPort string) (Config, error) {
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = defaultPort
 	}
 
-	ttl := 5 * time.Minute
-	if v := os.Getenv("JWKS_CACHE_TTL"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			ttl = d
-		}
+	accessTTL, err := durationEnv("AUTH_ACCESS_TTL", 15*time.Minute, time.Minute, time.Hour)
+	if err != nil {
+		return Config{}, err
+	}
+	refreshTTL, err := durationEnv("AUTH_REFRESH_TTL", 30*24*time.Hour, time.Hour, 90*24*time.Hour)
+	if err != nil {
+		return Config{}, err
 	}
 
 	s3TTL := 5 * time.Minute
@@ -76,12 +88,17 @@ func Load(defaultPort string) (Config, error) {
 	cfg := Config{
 		Port:                     port,
 		DatabaseURL:              strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		Region:                   strings.TrimSpace(os.Getenv("COGNITO_REGION")),
-		UserPoolID:               strings.TrimSpace(os.Getenv("COGNITO_USER_POOL_ID")),
-		ClientID:                 strings.TrimSpace(os.Getenv("COGNITO_CLIENT_ID")),
-		Issuer:                   strings.TrimSpace(os.Getenv("COGNITO_ISSUER")),
-		JWKSURL:                  strings.TrimSpace(os.Getenv("JWKS_URL")),
-		JWKSCacheTTL:             ttl,
+		Issuer:                   strings.TrimSpace(os.Getenv("AUTH_ISSUER")),
+		ClientID:                 strings.TrimSpace(os.Getenv("AUTH_CLIENT_ID")),
+		SigningKeyFile:           strings.TrimSpace(os.Getenv("AUTH_SIGNING_KEY_FILE")),
+		PreviousKeyFiles:         splitList(os.Getenv("AUTH_PREVIOUS_KEY_FILES")),
+		AccessTTL:                accessTTL,
+		RefreshTTL:               refreshTTL,
+		PublicJWKSURL:            strings.TrimSpace(os.Getenv("AUTH_PUBLIC_JWKS_URL")),
+		SMTPAddr:                 strings.TrimSpace(os.Getenv("SMTP_ADDR")),
+		SMTPFrom:                 strings.TrimSpace(os.Getenv("SMTP_FROM")),
+		SMTPUsername:             strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
+		SMTPPassword:             os.Getenv("SMTP_PASSWORD"),
 		S3Mode:                   strings.TrimSpace(os.Getenv("S3_MODE")),
 		S3Profile:                strings.TrimSpace(os.Getenv("S3_AWS_PROFILE")),
 		S3Endpoint:               strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
@@ -113,14 +130,26 @@ func Load(defaultPort string) (Config, error) {
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
 	}
-	if err := cfg.resolveJWKS(); err != nil {
+	if err := authcfg.ValidateIssuer(cfg.Issuer); err != nil {
 		return Config{}, err
+	}
+	if cfg.ClientID == "" {
+		return Config{}, fmt.Errorf("AUTH_CLIENT_ID is required")
+	}
+	if cfg.SigningKeyFile == "" {
+		return Config{}, fmt.Errorf("AUTH_SIGNING_KEY_FILE is required (run tools/auth-keygen)")
+	}
+	if cfg.PublicJWKSURL == "" {
+		cfg.PublicJWKSURL = "http://localhost:" + port + "/.well-known/jwks.json"
+	}
+	if err := authcfg.ValidateJWKSURL(cfg.PublicJWKSURL); err != nil {
+		return Config{}, err
+	}
+	if cfg.SMTPAddr != "" && cfg.SMTPFrom == "" {
+		cfg.SMTPFrom = "GLITCH <no-reply@glitch.local>"
 	}
 	if cfg.S3PresignEndpoint == "" {
 		cfg.S3PresignEndpoint = cfg.S3Endpoint
-	}
-	if cfg.S3Region == "" {
-		cfg.S3Region = cfg.Region
 	}
 	if cfg.S3Region == "" {
 		cfg.S3Region = "ap-southeast-1"
@@ -138,44 +167,29 @@ func (c Config) ResendConfigured() bool {
 	return c.ResendAPIKey != "" && c.ResendFromEmail != ""
 }
 
-func (c *Config) resolveJWKS() error {
-	if c.ClientID == "" {
-		return fmt.Errorf("COGNITO_CLIENT_ID is required")
-	}
+// SMTPConfigured reports whether verification and reset codes can be emailed over SMTP.
+func (c Config) SMTPConfigured() bool { return c.SMTPAddr != "" }
 
-	derivedIssuer := ""
-	derivedJWKS := ""
-	if c.Region != "" && c.UserPoolID != "" {
-		derivedIssuer = fmt.Sprintf("https://cognito-idp.%s.amazonaws.com/%s", c.Region, c.UserPoolID)
-		derivedJWKS = derivedIssuer + "/.well-known/jwks.json"
+func durationEnv(key string, def, lo, hi time.Duration) (time.Duration, error) {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def, nil
 	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < lo || d > hi {
+		return 0, fmt.Errorf("%s must be a duration between %s and %s", key, lo, hi)
+	}
+	return d, nil
+}
 
-	if c.Issuer == "" {
-		c.Issuer = derivedIssuer
+func splitList(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
 	}
-	if c.JWKSURL == "" {
-		c.JWKSURL = derivedJWKS
-	}
-	if c.Issuer == "" || c.JWKSURL == "" {
-		return fmt.Errorf("requires COGNITO_REGION+COGNITO_USER_POOL_ID or COGNITO_ISSUER+JWKS_URL")
-	}
-
-	if !strings.HasPrefix(c.Issuer, "https://cognito-idp.") || !strings.Contains(c.Issuer, ".amazonaws.com/") {
-		return fmt.Errorf("COGNITO_ISSUER must be https://cognito-idp.<region>.amazonaws.com/<poolId>")
-	}
-	if !strings.HasPrefix(c.JWKSURL, "https://cognito-idp.") || !strings.HasSuffix(c.JWKSURL, "/.well-known/jwks.json") {
-		return fmt.Errorf("JWKS_URL must be https://cognito-idp.<region>.amazonaws.com/<poolId>/.well-known/jwks.json")
-	}
-	if !strings.HasPrefix(c.JWKSURL, c.Issuer) {
-		return fmt.Errorf("JWKS_URL must match COGNITO_ISSUER")
-	}
-	if derivedIssuer != "" && c.Issuer != derivedIssuer {
-		return fmt.Errorf("COGNITO_ISSUER does not match COGNITO_REGION/COGNITO_USER_POOL_ID")
-	}
-	if derivedJWKS != "" && c.JWKSURL != derivedJWKS {
-		return fmt.Errorf("JWKS_URL does not match COGNITO_REGION/COGNITO_USER_POOL_ID")
-	}
-	return nil
+	return out
 }
 
 // DefaultPort is the local development listen port for this service.

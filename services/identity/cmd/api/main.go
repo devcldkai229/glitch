@@ -14,11 +14,12 @@ import (
 	grpcapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/grpcapi"
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cachedrepo"
-	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/communityclient"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/localauth"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/resendmail"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/s3store"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/smtpmail"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/acceptfriend"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/canceldeletion"
@@ -59,6 +60,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
 	"github.com/devcldkai229/glitch/services/identity/internal/config"
 	"github.com/devcldkai229/glitch/services/identity/internal/platform/cachex"
+	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 )
 
 func main() {
@@ -84,9 +86,20 @@ func main() {
 	}
 	defer db.Close()
 
-	cognitoClient, err := cognito.NewClient(ctx, cfg.Region, cfg.ClientID)
+	// Token issuer (GL-ADR-071): Identity signs access tokens; no external IdP.
+	signer, err := localauth.NewSigner(localauth.SignerConfig{
+		Issuer:       cfg.Issuer,
+		ClientID:     cfg.ClientID,
+		AccessTTL:    cfg.AccessTTL,
+		KeyFile:      cfg.SigningKeyFile,
+		PreviousKeys: cfg.PreviousKeyFiles,
+	})
 	if err != nil {
-		log.Fatalf("cognito: %v", err)
+		log.Fatalf("auth: %v", err)
+	}
+	hasher, err := localauth.NewHasher(4)
+	if err != nil {
+		log.Fatalf("auth: %v", err)
 	}
 
 	var store *s3store.Client
@@ -162,21 +175,34 @@ func main() {
 	}()
 	defer grpcSrv.GracefulStop()
 	getUserStatusH := &getuserstatus.Handler{Profiles: repo}
-	registerH := &register.Handler{Pool: cognitoClient}
-	verifyH := &verifyemail.Handler{Pool: cognitoClient}
-	resendH := &resendverification.Handler{Pool: cognitoClient}
-	loginH := &login.Handler{Pool: cognitoClient}
-	forgotH := &forgotpassword.Handler{Pool: cognitoClient}
-	var mail *resendmail.Client
-	if cfg.ResendConfigured() {
-		mail, err = resendmail.New(cfg.ResendAPIKey, cfg.ResendFromEmail)
+	// Mail for verification/reset codes: SMTP (Mailpit in dev) or Resend.
+	var mail ports.TransactionalEmail
+	switch {
+	case cfg.SMTPConfigured():
+		m, err := smtpmail.New(smtpmail.Config{Addr: cfg.SMTPAddr, From: cfg.SMTPFrom, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword})
+		if err != nil {
+			log.Fatalf("smtp: %v", err)
+		}
+		mail = m
+	case cfg.ResendConfigured():
+		m, err := resendmail.New(cfg.ResendAPIKey, cfg.ResendFromEmail)
 		if err != nil {
 			log.Fatalf("resend: %v", err)
 		}
-	} else {
-		log.Printf("resend: not configured (confirm-password-reset emails disabled until RESEND_API_KEY+RESEND_FROM_EMAIL set)")
+		mail = m
+	default:
+		log.Printf("mail: not configured (register and password reset answer 503 until SMTP_ADDR or RESEND_API_KEY is set)")
 	}
-	confirmResetH := &confirmreset.Handler{Pool: cognitoClient, Mail: mail}
+	credentials := &localauth.Provider{
+		Store: localauth.NewStore(db.Pool), Hasher: hasher, Signer: signer,
+		Mail: mail, RefreshTTL: cfg.RefreshTTL,
+	}
+	registerH := &register.Handler{Pool: credentials}
+	verifyH := &verifyemail.Handler{Pool: credentials}
+	resendH := &resendverification.Handler{Pool: credentials}
+	loginH := &login.Handler{Pool: credentials}
+	forgotH := &forgotpassword.Handler{Pool: credentials}
+	confirmResetH := &confirmreset.Handler{Pool: credentials, Mail: mail}
 	updateH := &updateprofile.Handler{Repo: repo}
 	listTopicsH := &interests.ListTopicsHandler{Interests: interestRepo}
 	getInterestsH := &interests.GetHandler{Profiles: repo, Interests: interestRepo}
@@ -194,18 +220,15 @@ func main() {
 		avatarAccess = &avatar.AccessHandler{Profiles: repo, Store: store}
 	}
 
-	verifier := &auth.JWKSVerifier{
-		Issuer:     cfg.Issuer,
-		ClientID:   cfg.ClientID,
-		JWKSURL:    cfg.JWKSURL,
-		TTL:        cfg.JWKSCacheTTL,
-		MinRefresh: time.Minute,
-		Client:     &http.Client{Timeout: 10 * time.Second},
-	}
+	verifier := &auth.KeySetVerifier{Issuer: cfg.Issuer, ClientID: cfg.ClientID, Key: signer.PublicKey}
 
 	mux := httpapi.NewMux(httpapi.Deps{
 		Ready:              func(ctx context.Context) error { return db.Pool.Ping(ctx) },
 		Verifier:           verifier,
+		Tokens:             credentials,
+		JWKS:               signer.JWKS,
+		Issuer:             cfg.Issuer,
+		JWKSURI:            cfg.PublicJWKSURL,
 		InternalKey:        cfg.InternalAPIKey,
 		GetMe:              getMeH,
 		Sync:               syncH,

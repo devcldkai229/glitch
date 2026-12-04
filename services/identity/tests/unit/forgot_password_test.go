@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
-	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
@@ -50,7 +49,7 @@ func (p *resetPool) ConfirmForgotPassword(ctx context.Context, email, code, pw s
 
 func (p *resetPool) InitiatePasswordAuth(_ context.Context, email, password string) (ports.AuthTokens, error) {
 	if p.passwords == nil || p.passwords[email] != password {
-		return ports.AuthTokens{}, cognito.ErrNotAuthorized
+		return ports.AuthTokens{}, ports.ErrNotAuthorized
 	}
 	return ports.AuthTokens{
 		AccessToken:  "access-after-reset",
@@ -68,6 +67,8 @@ type fakeMail struct {
 	calls  int
 }
 
+func (m *fakeMail) SendCode(context.Context, string, string, string) error { return nil }
+
 func (m *fakeMail) SendTempPassword(_ context.Context, to, pw string) error {
 	m.calls++
 	m.to = to
@@ -75,7 +76,7 @@ func (m *fakeMail) SendTempPassword(_ context.Context, to, pw string) error {
 	return m.err
 }
 
-func resetMux(pool ports.CognitoUserPool, mail ports.TransactionalEmail) http.Handler {
+func resetMux(pool ports.CredentialProvider, mail ports.TransactionalEmail) http.Handler {
 	syncH := &syncprofile.Handler{Repo: nil}
 	return httpapi.NewMux(httpapi.Deps{
 		Verifier:       rejectV{},
@@ -93,7 +94,7 @@ func TestForgotPassword_AcceptedEvenIfUserMissing(t *testing.T) {
 	t.Parallel()
 	pool := &resetPool{
 		forgotFn: func(context.Context, string) error {
-			return cognito.ErrUserNotFound
+			return ports.ErrUserNotFound
 		},
 	}
 	rr := httptest.NewRecorder()
@@ -172,7 +173,7 @@ func TestConfirmPasswordReset_InvalidCode(t *testing.T) {
 	t.Parallel()
 	pool := &resetPool{
 		confirmFn: func(context.Context, string, string, string) error {
-			return cognito.ErrInvalidCode
+			return ports.ErrInvalidCode
 		},
 	}
 	mail := &fakeMail{}

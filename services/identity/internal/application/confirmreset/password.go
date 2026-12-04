@@ -16,7 +16,7 @@ const (
 	pwAll           = pwLower + pwUpper + pwDigit
 )
 
-// generateTempPassword returns a password that always satisfies Cognito live/dev
+// generateTempPassword returns a password that always satisfies the GLITCH login
 // policy (min 12, upper+lower+digit, no symbol required) so USER_PASSWORD_AUTH login works.
 func generateTempPassword() (string, error) {
 	for attempt := 0; attempt < 8; attempt++ {

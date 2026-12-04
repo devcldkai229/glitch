@@ -5,13 +5,13 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
+	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 )
 
 type registerRequest struct {
@@ -187,17 +187,19 @@ func writeAuthError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "already_confirmed", "email is already confirmed")
 	case errors.Is(err, verifyemail.ErrNotAuthorized), errors.Is(err, resendverification.ErrNotAuthorized):
 		writeError(w, http.StatusBadRequest, "not_authorized", "operation not allowed for this account")
+	case errors.Is(err, ports.ErrInvalidRefresh):
+		writeError(w, http.StatusUnauthorized, "invalid_grant", "refresh token is invalid or expired")
 	case errors.Is(err, register.ErrRateLimited),
 		errors.Is(err, login.ErrRateLimited),
 		errors.Is(err, forgotpassword.ErrRateLimited),
 		errors.Is(err, confirmreset.ErrRateLimited),
-		errors.Is(err, cognito.ErrRateLimited):
+		errors.Is(err, ports.ErrAuthRateLimited):
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many attempts; try again later")
 	case errors.Is(err, register.ErrUnavailable),
 		errors.Is(err, login.ErrUnavailable),
 		errors.Is(err, forgotpassword.ErrUnavailable),
 		errors.Is(err, confirmreset.ErrUnavailable),
-		errors.Is(err, cognito.ErrUnavailable):
+		errors.Is(err, ports.ErrAuthUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "identity provider temporarily unavailable")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "unexpected error")

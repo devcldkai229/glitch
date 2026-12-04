@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 )
@@ -13,20 +12,20 @@ import (
 // Errors for HTTP mapping.
 var (
 	ErrInvalidInput     = register.ErrInvalidInput
-	ErrNotAuthorized    = cognito.ErrNotAuthorized
-	ErrUserNotConfirmed = cognito.ErrUserNotConfirmed
-	ErrUserNotFound     = cognito.ErrUserNotFound
-	ErrRateLimited      = cognito.ErrRateLimited
-	ErrUnavailable      = cognito.ErrUnavailable
+	ErrNotAuthorized    = ports.ErrNotAuthorized
+	ErrUserNotConfirmed = ports.ErrUserNotConfirmed
+	ErrUserNotFound     = ports.ErrUserNotFound
+	ErrRateLimited      = ports.ErrAuthRateLimited
+	ErrUnavailable      = ports.ErrAuthUnavailable
 )
 
-// Input is email+password for Cognito USER_PASSWORD_AUTH (never log password).
+// Input is email+password for password login (never log password).
 type Input struct {
 	Email    string
 	Password string
 }
 
-// Result holds Cognito tokens for the BFF only.
+// Result holds Identity-issued tokens for the BFF only.
 type Result struct {
 	AccessToken  string
 	IDToken      string
@@ -35,12 +34,12 @@ type Result struct {
 	TokenType    string
 }
 
-// Handler proxies Cognito InitiateAuth USER_PASSWORD_AUTH.
+// Handler checks the password via the credential provider.
 type Handler struct {
-	Pool ports.CognitoUserPool
+	Pool ports.CredentialProvider
 }
 
-// Handle authenticates against Cognito. Intended for NextAuth BFF, not browser axios.
+// Handle authenticates the account. Intended for NextAuth BFF, not browser axios.
 func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	email := strings.TrimSpace(strings.ToLower(in.Email))
 	if !register.ValidateEmail(email) || strings.TrimSpace(in.Password) == "" {
@@ -64,15 +63,15 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 
 func mapErr(err error) error {
 	switch {
-	case errors.Is(err, cognito.ErrNotAuthorized),
-		errors.Is(err, cognito.ErrUserNotFound):
-		// Anti-enumeration: same invalid credentials for missing user when Cognito returns NotAuthorized.
+	case errors.Is(err, ports.ErrNotAuthorized),
+		errors.Is(err, ports.ErrUserNotFound):
+		// Anti-enumeration: same invalid credentials for missing user and wrong password.
 		return ErrNotAuthorized
-	case errors.Is(err, cognito.ErrUserNotConfirmed):
+	case errors.Is(err, ports.ErrUserNotConfirmed):
 		return ErrUserNotConfirmed
-	case errors.Is(err, cognito.ErrInvalidInput):
+	case errors.Is(err, ports.ErrAuthInvalidInput):
 		return ErrInvalidInput
-	case errors.Is(err, cognito.ErrRateLimited):
+	case errors.Is(err, ports.ErrAuthRateLimited):
 		return ErrRateLimited
 	default:
 		return ErrUnavailable

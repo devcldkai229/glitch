@@ -65,7 +65,7 @@ func (m *mockPool) ConfirmForgotPassword(context.Context, string, string, string
 	return nil
 }
 
-func testMux(pool ports.CognitoUserPool) http.Handler {
+func testMux(pool ports.CredentialProvider) http.Handler {
 	syncH := &syncprofile.Handler{Repo: nil}
 	return httpapi.NewMux(httpapi.Deps{
 		Verifier: rejectVerifier{},

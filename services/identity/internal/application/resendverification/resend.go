@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 )
@@ -13,26 +12,26 @@ import (
 // Errors for HTTP mapping.
 var (
 	ErrInvalidInput  = register.ErrInvalidInput
-	ErrUserNotFound  = cognito.ErrUserNotFound
-	ErrAlreadyDone   = cognito.ErrAlreadyConfirm
-	ErrRateLimited   = cognito.ErrRateLimited
-	ErrUnavailable   = cognito.ErrUnavailable
-	ErrNotAuthorized = cognito.ErrNotAuthorized
+	ErrUserNotFound  = ports.ErrUserNotFound
+	ErrAlreadyDone   = ports.ErrAlreadyConfirmed
+	ErrRateLimited   = ports.ErrAuthRateLimited
+	ErrUnavailable   = ports.ErrAuthUnavailable
+	ErrNotAuthorized = ports.ErrNotAuthorized
 )
 
-// Input asks Cognito to resend the verification email.
+// Input asks to resend the verification email.
 type Input struct {
 	Email string
 }
 
-// Result is returned after Cognito accepts the resend request.
+// Result is returned after the provider accepts the resend request.
 type Result struct {
 	Email string
 }
 
-// Handler proxies Cognito ResendConfirmationCode.
+// Handler delegates to the credential provider (ResendConfirmationCode).
 type Handler struct {
-	Pool ports.CognitoUserPool
+	Pool ports.CredentialProvider
 }
 
 // Handle resends the confirmation code email.
@@ -53,15 +52,15 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 
 func mapErr(err error) error {
 	switch {
-	case errors.Is(err, cognito.ErrInvalidInput):
+	case errors.Is(err, ports.ErrAuthInvalidInput):
 		return ErrInvalidInput
-	case errors.Is(err, cognito.ErrUserNotFound):
+	case errors.Is(err, ports.ErrUserNotFound):
 		return ErrUserNotFound
-	case errors.Is(err, cognito.ErrAlreadyConfirm):
+	case errors.Is(err, ports.ErrAlreadyConfirmed):
 		return ErrAlreadyDone
-	case errors.Is(err, cognito.ErrNotAuthorized):
+	case errors.Is(err, ports.ErrNotAuthorized):
 		return ErrNotAuthorized
-	case errors.Is(err, cognito.ErrRateLimited):
+	case errors.Is(err, ports.ErrAuthRateLimited):
 		return ErrRateLimited
 	default:
 		return ErrUnavailable

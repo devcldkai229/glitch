@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
-	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/resendverification"
@@ -54,7 +53,7 @@ func (s *stubPool) ResendConfirmationCode(ctx context.Context, email string) err
 	return nil
 }
 func (s *stubPool) InitiatePasswordAuth(context.Context, string, string) (ports.AuthTokens, error) {
-	return ports.AuthTokens{}, cognito.ErrUnavailable
+	return ports.AuthTokens{}, ports.ErrAuthUnavailable
 }
 func (s *stubPool) ForgotPassword(context.Context, string) error { return nil }
 func (s *stubPool) ConfirmForgotPassword(context.Context, string, string, string) error {
@@ -67,7 +66,7 @@ func (rejectV) Verify(context.Context, string) (auth.Claims, error) {
 	return auth.Claims{}, auth.ErrMissingToken
 }
 
-func authMux(pool ports.CognitoUserPool) http.Handler {
+func authMux(pool ports.CredentialProvider) http.Handler {
 	syncH := &syncprofile.Handler{Repo: nil}
 	return httpapi.NewMux(httpapi.Deps{
 		Verifier: rejectV{},
@@ -153,7 +152,7 @@ func TestRegisterHTTP(t *testing.T) {
 			body: `{"email":"user@example.com","password":"StrongPass12"}`,
 			pool: &stubPool{
 				signUp: func(context.Context, string, string) (ports.SignUpResult, error) {
-					return ports.SignUpResult{}, cognito.ErrEmailTaken
+					return ports.SignUpResult{}, ports.ErrEmailTaken
 				},
 			},
 			wantStatus: http.StatusConflict,
@@ -189,7 +188,7 @@ func TestRegisterHTTP(t *testing.T) {
 			body: `{"email":"user@example.com","password":"StrongPass12"}`,
 			pool: &stubPool{
 				signUp: func(context.Context, string, string) (ports.SignUpResult, error) {
-					return ports.SignUpResult{}, cognito.ErrRateLimited
+					return ports.SignUpResult{}, ports.ErrAuthRateLimited
 				},
 			},
 			wantStatus: http.StatusTooManyRequests,
@@ -201,7 +200,7 @@ func TestRegisterHTTP(t *testing.T) {
 			body: `{"email":"user@example.com","password":"StrongPass12"}`,
 			pool: &stubPool{
 				signUp: func(context.Context, string, string) (ports.SignUpResult, error) {
-					return ports.SignUpResult{}, cognito.ErrUnavailable
+					return ports.SignUpResult{}, ports.ErrAuthUnavailable
 				},
 			},
 			wantStatus: http.StatusServiceUnavailable,
@@ -270,7 +269,7 @@ func TestVerifyEmailHTTP(t *testing.T) {
 			body: `{"email":"user@example.com","code":"000000"}`,
 			pool: &stubPool{
 				confirm: func(context.Context, string, string) error {
-					return cognito.ErrInvalidCode
+					return ports.ErrInvalidCode
 				},
 			},
 			wantStatus: http.StatusBadRequest,
@@ -281,7 +280,7 @@ func TestVerifyEmailHTTP(t *testing.T) {
 			body: `{"email":"missing@example.com","code":"123456"}`,
 			pool: &stubPool{
 				confirm: func(context.Context, string, string) error {
-					return cognito.ErrUserNotFound
+					return ports.ErrUserNotFound
 				},
 			},
 			wantStatus: http.StatusNotFound,
@@ -292,7 +291,7 @@ func TestVerifyEmailHTTP(t *testing.T) {
 			body: `{"email":"user@example.com","code":"123456"}`,
 			pool: &stubPool{
 				confirm: func(context.Context, string, string) error {
-					return cognito.ErrAlreadyConfirm
+					return ports.ErrAlreadyConfirmed
 				},
 			},
 			wantStatus: http.StatusConflict,
@@ -303,7 +302,7 @@ func TestVerifyEmailHTTP(t *testing.T) {
 			body: `{"email":"user@example.com","code":"123456"}`,
 			pool: &stubPool{
 				confirm: func(context.Context, string, string) error {
-					return cognito.ErrRateLimited
+					return ports.ErrAuthRateLimited
 				},
 			},
 			wantStatus: http.StatusTooManyRequests,
@@ -374,7 +373,7 @@ func TestResendVerificationHTTP(t *testing.T) {
 			body: `{"email":"missing@example.com"}`,
 			pool: &stubPool{
 				resend: func(context.Context, string) error {
-					return cognito.ErrUserNotFound
+					return ports.ErrUserNotFound
 				},
 			},
 			wantStatus: http.StatusNotFound,
@@ -386,7 +385,7 @@ func TestResendVerificationHTTP(t *testing.T) {
 			body: `{"email":"user@example.com"}`,
 			pool: &stubPool{
 				resend: func(context.Context, string) error {
-					return cognito.ErrAlreadyConfirm
+					return ports.ErrAlreadyConfirmed
 				},
 			},
 			wantStatus: http.StatusConflict,
@@ -398,7 +397,7 @@ func TestResendVerificationHTTP(t *testing.T) {
 			body: `{"email":"user@example.com"}`,
 			pool: &stubPool{
 				resend: func(context.Context, string) error {
-					return cognito.ErrRateLimited
+					return ports.ErrAuthRateLimited
 				},
 			},
 			wantStatus: http.StatusTooManyRequests,

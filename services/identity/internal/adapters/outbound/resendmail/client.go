@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/mailtext"
 )
 
 const apiURL = "https://api.resend.com/emails"
@@ -48,19 +50,28 @@ type sendPayload struct {
 
 // SendTempPassword emails a one-time temporary password. Does not log the password.
 func (c *Client) SendTempPassword(ctx context.Context, toEmail, tempPassword string) error {
+	if tempPassword == "" {
+		return fmt.Errorf("resend: missing password")
+	}
+	subject, text := mailtext.TempPassword(tempPassword)
+	return c.send(ctx, toEmail, subject, text)
+}
+
+// SendCode emails a one-time verification or reset code. Does not log the code.
+func (c *Client) SendCode(ctx context.Context, toEmail, purpose, code string) error {
+	if code == "" {
+		return fmt.Errorf("resend: missing code")
+	}
+	subject, text := mailtext.Code(purpose, code)
+	return c.send(ctx, toEmail, subject, text)
+}
+
+func (c *Client) send(ctx context.Context, toEmail, subject, text string) error {
 	toEmail = strings.TrimSpace(strings.ToLower(toEmail))
-	if toEmail == "" || tempPassword == "" {
-		return fmt.Errorf("resend: missing recipient or password")
+	if toEmail == "" {
+		return fmt.Errorf("resend: missing recipient")
 	}
-	body := sendPayload{
-		From:    c.from,
-		To:      []string{toEmail},
-		Subject: "Your GLITCH temporary password",
-		Text: "Your temporary password is ready.\n\n" +
-			"Use it to sign in, then change your password when that feature is available.\n\n" +
-			"Temporary password: " + tempPassword + "\n\n" +
-			"If you did not request this, contact support.\n",
-	}
+	body := sendPayload{From: c.from, To: []string{toEmail}, Subject: subject, Text: text}
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("resend: marshal: %w", err)

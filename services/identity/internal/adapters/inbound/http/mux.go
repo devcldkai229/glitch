@@ -36,13 +36,19 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
+	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 )
 
 // Deps wires Identity HTTP handlers.
 type Deps struct {
 	// Ready probes the dependencies a request needs (the database); nil → 503.
-	Ready              func(ctx context.Context) error
-	Verifier           auth.Verifier
+	Ready    func(ctx context.Context) error
+	Verifier auth.Verifier
+	// Tokens rotates/revokes refresh tokens; JWKS publishes the signing keys.
+	Tokens             ports.TokenSessions
+	JWKS               func() []byte
+	Issuer             string
+	JWKSURI            string
 	InternalKey        string
 	GetMe              *getme.Handler
 	Sync               *syncprofile.Handler
@@ -106,6 +112,10 @@ func NewMux(deps Deps) http.Handler {
 	mux.HandleFunc("POST /auth/login", handleLogin(deps.Login))
 	mux.HandleFunc("POST /auth/forgot-password", handleForgotPassword(deps.ForgotPassword))
 	mux.HandleFunc("POST /auth/confirm-password-reset", handleConfirmPasswordReset(deps.ConfirmReset))
+	mux.HandleFunc("POST /auth/token/refresh", handleRefresh(deps.Tokens))
+	mux.HandleFunc("POST /auth/logout", handleLogout(deps.Tokens))
+	mux.HandleFunc("GET /.well-known/jwks.json", handleJWKS(deps.JWKS))
+	mux.HandleFunc("GET /.well-known/openid-configuration", handleOpenIDConfig(deps.Issuer, deps.JWKSURI))
 
 	internalMW := RequireInternalKey(deps.InternalKey)
 	mux.Handle("POST /internal/users/provision", internalMW(http.HandlerFunc(handleProvision(deps.Provision))))

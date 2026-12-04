@@ -1,0 +1,365 @@
+// Package localauth is Identity's own credential store and token issuer
+// (GL-ADR-071, replaces AWS Cognito): argon2id passwords, one-time email codes,
+// RS256 access tokens and rotating refresh tokens. Nothing here calls an
+// external identity provider.
+package localauth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"math/big"
+	"strings"
+	"time"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/services/identity/internal/ports"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// Provider implements ports.CredentialProvider and ports.TokenSessions.
+type Provider struct {
+	Store      *Store
+	Hasher     *Hasher
+	Signer     *Signer
+	Mail       ports.TransactionalEmail // nil → register/reset answer ErrAuthUnavailable
+	RefreshTTL time.Duration            // default 30 days
+	Now        func() time.Time
+}
+
+var (
+	_ ports.CredentialProvider = (*Provider)(nil)
+	_ ports.TokenSessions      = (*Provider)(nil)
+)
+
+func (p *Provider) now() time.Time {
+	if p.Now != nil {
+		return p.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (p *Provider) refreshTTL() time.Duration {
+	if p.RefreshTTL > 0 {
+		return p.RefreshTTL
+	}
+	return 30 * 24 * time.Hour
+}
+
+func normalize(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
+
+// SignUp creates (or, while unverified, refreshes) an account and emails a code.
+func (p *Provider) SignUp(ctx context.Context, email, password string) (ports.SignUpResult, error) {
+	if p.Mail == nil {
+		return ports.SignUpResult{}, ports.ErrAuthUnavailable
+	}
+	norm := normalize(email)
+	hash, err := p.Hasher.Hash(ctx, password)
+	if err != nil {
+		return ports.SignUpResult{}, unavailable(ctx, "hash", err)
+	}
+	code, err := newCode()
+	if err != nil {
+		return ports.SignUpResult{}, unavailable(ctx, "code", err)
+	}
+	// Codes are hashed with the normalized email (known before the insert).
+	id, taken, err := p.Store.registerPending(ctx, strings.TrimSpace(email), norm, hash, codeHash(norm, purposeVerify, code), p.now())
+	if err != nil {
+		return ports.SignUpResult{}, unavailable(ctx, "register", err)
+	}
+	if taken {
+		return ports.SignUpResult{}, ports.ErrEmailTaken
+	}
+	if err := p.Mail.SendCode(ctx, norm, ports.EmailCodeVerify, code); err != nil {
+		mailFailures.Inc()
+		return ports.SignUpResult{}, unavailable(ctx, "mail", err)
+	}
+	return ports.SignUpResult{UserConfirmed: false, UserSub: id.String()}, nil
+}
+
+// ConfirmSignUp verifies the email with the emailed code.
+func (p *Provider) ConfirmSignUp(ctx context.Context, email, code string) error {
+	norm := normalize(email)
+	a, err := p.Store.accountByEmail(ctx, norm)
+	if errors.Is(err, errNoAccount) {
+		return ports.ErrUserNotFound
+	}
+	if err != nil {
+		return unavailable(ctx, "load account", err)
+	}
+	if a.VerifiedAt != nil {
+		return ports.ErrAlreadyConfirmed
+	}
+	if a.Status != "ACTIVE" {
+		return ports.ErrNotAuthorized
+	}
+	now := p.now()
+	want := codeHash(norm, purposeVerify, strings.TrimSpace(code))
+	err = p.Store.consumeCode(ctx, a.ID, purposeVerify, equalHash(want), now, func(tx pgx.Tx) error {
+		return markVerified(ctx, tx, a.ID, now)
+	})
+	return codeErr(ctx, err)
+}
+
+// ResendConfirmationCode emails a fresh verification code (at most once a minute).
+func (p *Provider) ResendConfirmationCode(ctx context.Context, email string) error {
+	if p.Mail == nil {
+		return ports.ErrAuthUnavailable
+	}
+	norm := normalize(email)
+	a, err := p.Store.accountByEmail(ctx, norm)
+	if errors.Is(err, errNoAccount) {
+		return ports.ErrUserNotFound
+	}
+	if err != nil {
+		return unavailable(ctx, "load account", err)
+	}
+	if a.VerifiedAt != nil {
+		return ports.ErrAlreadyConfirmed
+	}
+	if a.Status != "ACTIVE" {
+		return ports.ErrNotAuthorized
+	}
+	return p.sendNewCode(ctx, a.ID, norm, purposeVerify, ports.EmailCodeVerify)
+}
+
+func (p *Provider) sendNewCode(ctx context.Context, id uuid.UUID, norm, purpose, mailPurpose string) error {
+	code, err := newCode()
+	if err != nil {
+		return unavailable(ctx, "code", err)
+	}
+	if err := p.Store.issueCode(ctx, id, purpose, codeHash(norm, purpose, code), p.now()); err != nil {
+		if errors.Is(err, errThrottled) {
+			return ports.ErrAuthRateLimited
+		}
+		return unavailable(ctx, "issue code", err)
+	}
+	if err := p.Mail.SendCode(ctx, norm, mailPurpose, code); err != nil {
+		mailFailures.Inc()
+		return unavailable(ctx, "mail", err)
+	}
+	return nil
+}
+
+// InitiatePasswordAuth checks email+password and issues tokens.
+func (p *Provider) InitiatePasswordAuth(ctx context.Context, email, password string) (ports.AuthTokens, error) {
+	a, err := p.Store.accountByEmail(ctx, normalize(email))
+	if errors.Is(err, errNoAccount) {
+		p.Hasher.VerifyDummy(ctx, password)
+		logins.WithLabelValues("invalid").Inc()
+		return ports.AuthTokens{}, ports.ErrNotAuthorized
+	}
+	if err != nil {
+		return ports.AuthTokens{}, unavailable(ctx, "load account", err)
+	}
+	now := p.now()
+	if a.LockedUntil != nil && now.Before(*a.LockedUntil) {
+		logins.WithLabelValues("locked").Inc()
+		return ports.AuthTokens{}, ports.ErrAuthRateLimited
+	}
+	if a.PasswordHash == nil || a.Status != "ACTIVE" {
+		p.Hasher.VerifyDummy(ctx, password)
+		logins.WithLabelValues("invalid").Inc()
+		return ports.AuthTokens{}, ports.ErrNotAuthorized
+	}
+	ok, err := p.Hasher.Verify(ctx, password, *a.PasswordHash)
+	if err != nil && !errors.Is(err, ErrBadHash) {
+		return ports.AuthTokens{}, unavailable(ctx, "verify", err)
+	}
+	if !ok {
+		if err := p.Store.loginFailed(ctx, a.ID, now); err != nil {
+			return ports.AuthTokens{}, unavailable(ctx, "count failure", err)
+		}
+		logins.WithLabelValues("invalid").Inc()
+		return ports.AuthTokens{}, ports.ErrNotAuthorized
+	}
+	// Only after the password is right, so this does not reveal accounts.
+	if a.VerifiedAt == nil {
+		logins.WithLabelValues("unconfirmed").Inc()
+		return ports.AuthTokens{}, ports.ErrUserNotConfirmed
+	}
+	if err := p.Store.loginSucceeded(ctx, a.ID); err != nil {
+		return ports.AuthTokens{}, unavailable(ctx, "reset failures", err)
+	}
+	logins.WithLabelValues("ok").Inc()
+	return p.IssueSession(ctx, a.ID, now)
+}
+
+// IssueSession starts a new refresh family for accountID and returns tokens.
+// authTime is the moment the user proved who they are (password, Google).
+func (p *Provider) IssueSession(ctx context.Context, accountID uuid.UUID, authTime time.Time) (ports.AuthTokens, error) {
+	now := p.now()
+	refresh, hash, err := newRefreshToken()
+	if err != nil {
+		return ports.AuthTokens{}, unavailable(ctx, "refresh", err)
+	}
+	if err := p.Store.newFamily(ctx, accountID, hash, authTime, now, now.Add(p.refreshTTL())); err != nil {
+		return ports.AuthTokens{}, unavailable(ctx, "store refresh", err)
+	}
+	return p.tokens(accountID, authTime, now, refresh)
+}
+
+func (p *Provider) tokens(accountID uuid.UUID, authTime, now time.Time, refresh string) (ports.AuthTokens, error) {
+	access, err := p.Signer.Sign(accountID.String(), authTime, now)
+	if err != nil {
+		return ports.AuthTokens{}, ports.ErrAuthUnavailable
+	}
+	return ports.AuthTokens{
+		AccessToken:  access,
+		RefreshToken: refresh,
+		ExpiresIn:    int32(p.Signer.AccessTTL() / time.Second),
+		TokenType:    "Bearer",
+	}, nil
+}
+
+// ForgotPassword emails a reset code. Unknown, disabled or throttled emails
+// return nil, so the response never reveals whether an account exists.
+func (p *Provider) ForgotPassword(ctx context.Context, email string) error {
+	if p.Mail == nil {
+		return ports.ErrAuthUnavailable
+	}
+	norm := normalize(email)
+	a, err := p.Store.accountByEmail(ctx, norm)
+	if errors.Is(err, errNoAccount) {
+		return nil
+	}
+	if err != nil {
+		return unavailable(ctx, "load account", err)
+	}
+	if a.Status != "ACTIVE" {
+		return nil
+	}
+	err = p.sendNewCode(ctx, a.ID, norm, purposeReset, ports.EmailCodeReset)
+	if errors.Is(err, ports.ErrAuthRateLimited) {
+		return nil
+	}
+	return err
+}
+
+// ConfirmForgotPassword checks the reset code and sets newPassword. Every
+// refresh token of the account is revoked; the email counts as verified.
+func (p *Provider) ConfirmForgotPassword(ctx context.Context, email, code, newPassword string) error {
+	norm := normalize(email)
+	a, err := p.Store.accountByEmail(ctx, norm)
+	if errors.Is(err, errNoAccount) {
+		return ports.ErrInvalidCode
+	}
+	if err != nil {
+		return unavailable(ctx, "load account", err)
+	}
+	if a.Status != "ACTIVE" {
+		return ports.ErrInvalidCode
+	}
+	hash, err := p.Hasher.Hash(ctx, newPassword)
+	if err != nil {
+		return unavailable(ctx, "hash", err)
+	}
+	now := p.now()
+	want := codeHash(norm, purposeReset, strings.TrimSpace(code))
+	err = p.Store.consumeCode(ctx, a.ID, purposeReset, equalHash(want), now, func(tx pgx.Tx) error {
+		return setPassword(ctx, tx, a.ID, hash, now)
+	})
+	return codeErr(ctx, err)
+}
+
+// Refresh rotates a refresh token (see Store.rotate for reuse detection).
+func (p *Provider) Refresh(ctx context.Context, refreshToken string) (ports.AuthTokens, error) {
+	old, ok := hashRefresh(refreshToken)
+	if !ok {
+		return ports.AuthTokens{}, ports.ErrInvalidRefresh
+	}
+	next, nextHash, err := newRefreshToken()
+	if err != nil {
+		return ports.AuthTokens{}, unavailable(ctx, "refresh", err)
+	}
+	now := p.now()
+	accountID, authTime, err := p.Store.rotate(ctx, old, nextHash, now, p.refreshTTL())
+	switch {
+	case errors.Is(err, errRefreshUsed):
+		refreshReuse.Inc()
+		obs.Logf(ctx, "auth: refresh token reuse detected; family revoked")
+		return ports.AuthTokens{}, ports.ErrInvalidRefresh
+	case errors.Is(err, errRefreshBad):
+		return ports.AuthTokens{}, ports.ErrInvalidRefresh
+	case err != nil:
+		return ports.AuthTokens{}, unavailable(ctx, "rotate", err)
+	}
+	return p.tokens(accountID, authTime, now, next)
+}
+
+// Revoke ends the refresh family of refreshToken.
+func (p *Provider) Revoke(ctx context.Context, refreshToken string) error {
+	h, ok := hashRefresh(refreshToken)
+	if !ok {
+		return nil
+	}
+	if err := p.Store.revokeFamily(ctx, h, p.now()); err != nil {
+		return unavailable(ctx, "revoke", err)
+	}
+	return nil
+}
+
+func codeErr(ctx context.Context, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, errCodeInvalid):
+		return ports.ErrInvalidCode
+	default:
+		return unavailable(ctx, "consume code", err)
+	}
+}
+
+func unavailable(ctx context.Context, op string, err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return ports.ErrAuthUnavailable
+	}
+	obs.Logf(ctx, "auth: %s: %v", op, err)
+	return fmt.Errorf("%w: %s", ports.ErrAuthUnavailable, op)
+}
+
+// newCode returns a uniformly random 6-digit code.
+func newCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", n.Int64()), nil
+}
+
+// codeHash binds a code to its email and purpose.
+func codeHash(norm, purpose, code string) []byte {
+	sum := sha256.Sum256([]byte("glitch-auth-code\x00" + norm + "\x00" + purpose + "\x00" + code))
+	return sum[:]
+}
+
+func equalHash(want []byte) func([]byte) bool {
+	return func(stored []byte) bool { return subtle.ConstantTimeCompare(stored, want) == 1 }
+}
+
+// Refresh tokens are 32 random bytes, base64url, prefixed so leaks are greppable.
+const refreshPrefix = "glr_"
+
+func newRefreshToken() (token string, hash []byte, err error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", nil, err
+	}
+	token = refreshPrefix + base64.RawURLEncoding.EncodeToString(b)
+	h, _ := hashRefresh(token)
+	return token, h, nil
+}
+
+func hashRefresh(token string) ([]byte, bool) {
+	token = strings.TrimSpace(token)
+	if !strings.HasPrefix(token, refreshPrefix) || len(token) != len(refreshPrefix)+43 {
+		return nil, false
+	}
+	sum := sha256.Sum256([]byte(token))
+	return sum[:], true
+}

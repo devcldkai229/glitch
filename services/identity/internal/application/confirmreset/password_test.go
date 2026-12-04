@@ -6,7 +6,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 )
 
-func TestGenerateTempPassword_MatchesCognitoLoginPolicy(t *testing.T) {
+func TestGenerateTempPassword_MatchesLoginPolicy(t *testing.T) {
 	t.Parallel()
 	for i := 0; i < 64; i++ {
 		pw, err := generateTempPassword()
@@ -14,7 +14,7 @@ func TestGenerateTempPassword_MatchesCognitoLoginPolicy(t *testing.T) {
 			t.Fatalf("attempt %d: %v", i, err)
 		}
 		if !register.ValidatePassword(pw) {
-			t.Fatalf("attempt %d: password fails login/Cognito policy", i)
+			t.Fatalf("attempt %d: password fails login policy", i)
 		}
 		if len(pw) < 12 {
 			t.Fatalf("attempt %d: too short", i)
