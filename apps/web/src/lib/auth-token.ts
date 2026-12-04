@@ -1,5 +1,5 @@
 /**
- * Identity token helpers for the NextAuth BFF (GL-ADR-071: Identity issues
+ * Identity token helpers for the NextAuth BFF (GL-ADR-065: Identity issues
  * the tokens). Server-side only: the refresh token lives in the HttpOnly
  * NextAuth cookie and never reaches browser JS. Never log tokens.
  */

@@ -191,7 +191,7 @@ export function LoginForm() {
           variant="outline"
           className="h-11 w-full justify-center gap-2.5 border-glitch-border bg-glitch-surface text-glitch-text hover:bg-glitch-surface-2"
           // Full navigation: the BFF binds the flow to this browser, then
-          // Identity runs the Google code + PKCE flow (GL-ADR-071).
+          // Identity runs the Google code + PKCE flow (GL-ADR-065).
           // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a route handler, not a page: it must be a full navigation
           onClick={() => window.location.assign("/api/auth/oauth/google")}
           data-testid="login-google"

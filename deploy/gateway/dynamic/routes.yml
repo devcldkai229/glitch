@@ -9,7 +9,7 @@ http:
       service: identity
       middlewares: [identity-public]
       priority: 100
-    # Public auth: register, verify, login, refresh, Google OAuth (no Bearer; GL-ADR-071)
+    # Public auth: register, verify, login, refresh, Google OAuth (no Bearer; GL-ADR-065)
     identity-auth:
       rule: Host(`api.localhost`) && PathPrefix(`/identity/auth`)
       entryPoints: [web]

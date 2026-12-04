@@ -188,7 +188,7 @@ services:
     container_name: glitch-localstack
     restart: unless-stopped
     environment:
-      # No Cognito: Identity issues the tokens itself (GL-ADR-071).
+      # No Cognito: Identity issues the tokens itself (GL-ADR-065).
       # LocalStack owns only disposable local services.
       # No S3: object storage is real S3 (docs/development/object-storage-aws.md).
       SERVICES: sqs,sns
@@ -273,7 +273,7 @@ services:
   # Live lane Redis (GL-ADR-041): live chat / reaction / gift fan-out
   # (db 0, rt:live:*) and the LiveKit <-> Egress bus (db 1). Separate from
   # `redis` so a live audience burst cannot starve chat, tickets or voice.
-  # Local mail catcher for Identity's verification / reset codes (GL-ADR-071).
+  # Local mail catcher for Identity's verification / reset codes (GL-ADR-065).
   # SMTP on 127.0.0.1:1025, web UI on http://localhost:8025. Nothing leaves the machine.
   mailpit:
     image: axllent/mailpit:v1.34.1
@@ -590,7 +590,7 @@ services:
     environment:
       PORT: "8080"
       AUTH_MODE: ${AUTH_MODE:-fixture}
-      # jwks mode: tokens issued by Identity on the host (GL-ADR-071).
+      # jwks mode: tokens issued by Identity on the host (GL-ADR-065).
       AUTH_ISSUER: ${AUTH_ISSUER:-https://auth.glitch.local}
       AUTH_CLIENT_ID: ${AUTH_CLIENT_ID:-glitch-web}
       JWKS_URL: ${JWKS_URL:-http://host.docker.internal:8081/.well-known/jwks.json}

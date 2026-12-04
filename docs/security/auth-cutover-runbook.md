@@ -1,4 +1,4 @@
-# Runbook: chuyển từ Cognito sang Identity tự cấp token (GL-ADR-071)
+# Runbook: chuyển từ Cognito sang Identity tự cấp token (GL-ADR-065)
 
 Người chạy: **owner**. Agent chỉ chuẩn bị code và lệnh. Không bước nào gọi AWS, trừ bước 5 (Terraform qua `tf-dev.ps1`) và bước 0 (tuỳ chọn, chỉ đọc).
 
@@ -20,7 +20,7 @@ Cognito không cho xuất hash mật khẩu. Tài khoản thật được tạo 
 Lệnh dưới đây chỉ đọc, không tính MAU. Nó ghi ra file `real-users.jsonl` gồm `{email, sub}`, bỏ qua tài khoản demo:
 
 ```powershell
-aws cognito-idp list-users --profile observa --region ap-southeast-1 --user-pool-id ap-southeast-1_wR7vEe0n8 --output json |
+aws cognito-idp list-users --profile <aws-profile> --region ap-southeast-1 --user-pool-id <user-pool-id> --output json |
   python -c "import json,sys; [print(json.dumps({'email': a['Value'], 'sub': next(x['Value'] for x in u['Attributes'] if x['Name']=='sub')})) for u in json.load(sys.stdin)['Users'] for a in u['Attributes'] if a['Name']=='email' and not a['Value'].endswith('@demo.glitch.test')]" > E:\glitch-worldseed\owner\real-users.jsonl
 ```
 
@@ -66,7 +66,7 @@ Remove-Item Env:WORLDSEED_DEMO_PASSWORD
 
 - Toàn bộ chạy trong **một transaction**.
 - Chạy lại thì không thay đổi gì (`already there` = 49501).
-- Hoàn tác trước khi xoá pool: thêm `-revert -cognito-issuer https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_wR7vEe0n8`.
+- Hoàn tác trước khi xoá pool: thêm `-revert -cognito-issuer https://cognito-idp.ap-southeast-1.amazonaws.com/<user-pool-id>`.
 
 ## 4. Kiểm tra trên web
 

@@ -7,15 +7,15 @@
 | Allowed | Forbidden |
 |---|---|
 | `.env.example`, `.env.*.example` with placeholders only | `.env`, `.env.local`, `.env.production`, any file with real secrets |
-| Docs naming `COGNITO_CLIENT_ID` etc. | Pasting client secrets, JWTs, private keys into docs/PRs/issues |
+| Docs naming `AUTH_CLIENT_ID`, `GOOGLE_CLIENT_ID` etc. | Pasting client secrets, JWTs, private keys into docs/PRs/issues |
 | CI using GitHub Actions `secrets.*` (injected at runtime) | Hardcoding secrets in workflow YAML |
-| Public app IDs that are intentionally non-secret (rare; prefer still via env) | AWS access keys, Cognito client secrets, DB passwords, TLS private keys |
+| Public app IDs that are intentionally non-secret (rare; prefer still via env) | AWS access keys, OAuth client secrets, the token signing key, DB passwords, TLS private keys |
 
 Placeholder style in examples:
 
 ```bash
 NEXTAUTH_SECRET=<generate-locally-openssl-rand-hex-32>
-COGNITO_CLIENT_SECRET=<set-locally-never-commit>
+GOOGLE_CLIENT_SECRET=<set-locally-never-commit>
 ```
 
 ## 2. Local developer workflow
@@ -42,11 +42,12 @@ manual discipline          security-standards rule
 
 Optional: enable GitHub native Secret scanning / Push protection on the remote when you want platform-level detection (not required by this repo's CI).
 
-## 4. Cognito / AWS (GL-ADR-019 + GL-ADR-006)
+## 4. Token signing key and OAuth secrets (GL-ADR-065)
 
-- Choosing Cognito does **not** authorize creating pools, clients, or storing cloud credentials in the repo.
-- When a Cognito app client exists (after explicit approval), keep `client_secret` (if confidential client) and any IAM keys out of git; inject via local env or a future approved secret store.
-- Prefer short-lived OIDC for CI over long-lived access keys when cloud CD is later approved.
+- Identity signs access tokens with an RSA key that lives **outside the repo** (`%USERPROFILE%\.glitch\auth\signing-*.pem`, created by `go run ./cmd/auth-keygen` or `pnpm services:env`, mode 0600). `AUTH_SIGNING_KEY_FILE` holds only its path. Never read, print, paste or commit the key; whoever has it can mint tokens for any user.
+- Rotation: create a new key, point `AUTH_SIGNING_KEY_FILE` at it and list the old file in `AUTH_PREVIOUS_KEY_FILES` until its tokens expire (15 min). A leaked key: rotate with the old key **not** listed (every session signs in again).
+- `GOOGLE_CLIENT_SECRET`, `SMTP_PASSWORD` and `RESEND_API_KEY` live only in the untracked `services/identity/.env`.
+- AWS (GL-ADR-006): Cognito is retired; the remaining `live/dev` resources follow the same rule: no cloud credentials in the repo, short-lived OIDC for CI if cloud CD is ever approved.
 
 ## 5. Application runtime
 

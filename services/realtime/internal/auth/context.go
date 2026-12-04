@@ -9,7 +9,7 @@ type ctxKey int
 
 const principalKey ctxKey = 1
 
-// Principal is the verified access-token actor (Identity-issued, GL-ADR-071).
+// Principal is the verified access-token actor (Identity-issued, GL-ADR-065).
 type Principal struct {
 	Issuer   string
 	Subject  string

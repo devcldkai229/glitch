@@ -1,5 +1,5 @@
 // Package accountmigrate moves accounts that lived in AWS Cognito into
-// Identity's own tables (GL-ADR-071). Each account keeps its Cognito sub as
+// Identity's own tables (GL-ADR-065). Each account keeps its Cognito sub as
 // auth_accounts.id, so the token subject, user_profiles.oidc_subject and every
 // stable user reference stay the same; profiles only change oidc_issuer.
 //

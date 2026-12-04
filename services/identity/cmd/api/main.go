@@ -89,7 +89,7 @@ func main() {
 	}
 	defer db.Close()
 
-	// Token issuer (GL-ADR-071): Identity signs access tokens; no external IdP.
+	// Token issuer (GL-ADR-065): Identity signs access tokens; no external IdP.
 	signer, err := localauth.NewSigner(localauth.SignerConfig{
 		Issuer:       cfg.Issuer,
 		ClientID:     cfg.ClientID,

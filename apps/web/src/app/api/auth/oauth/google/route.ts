@@ -11,7 +11,7 @@ import {
 } from "@/lib/bff/oauth-binding";
 
 /**
- * Starts Google sign-in (GL-ADR-071): binds the flow to this browser with an
+ * Starts Google sign-in (GL-ADR-065): binds the flow to this browser with an
  * HttpOnly cookie, then sends the browser to Identity, which runs the
  * authorization code + PKCE flow with Google and comes back to
  * /api/auth/oauth/complete with a one-time login code.

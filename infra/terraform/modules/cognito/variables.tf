@@ -116,7 +116,7 @@ variable "tags" {
 }
 
 variable "deletion_protection" {
-  description = "Cognito deletion protection. Set false only to retire the pool (GL-ADR-071), then disable the module."
+  description = "Cognito deletion protection. Set false only to retire the pool (GL-ADR-065), then disable the module."
   type        = bool
   default     = true
 }

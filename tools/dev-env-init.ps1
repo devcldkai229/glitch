@@ -5,7 +5,7 @@
   must not.
 
 .DESCRIPTION
-  - Token settings (GL-ADR-071, Identity issues the tokens): AUTH_ISSUER and
+  - Token settings (GL-ADR-065, Identity issues the tokens): AUTH_ISSUER and
     AUTH_CLIENT_ID from identity/.env (defaults https://auth.glitch.local and
     glitch-web), JWKS_URL = Identity's /.well-known/jwks.json. When identity has
     no AUTH_SIGNING_KEY_FILE, a key is created with cmd/auth-keygen under
@@ -116,7 +116,7 @@ if (-not (Test-Path -LiteralPath $identityEnvPath)) {
 }
 $idEnv = Read-DotEnv $identityEnvPath
 
-# Identity issues the access tokens (GL-ADR-071); every service verifies them.
+# Identity issues the access tokens (GL-ADR-065); every service verifies them.
 $issuer = $idEnv["AUTH_ISSUER"]
 if ((Test-Placeholder $issuer) -or $issuer -like "https://cognito-idp.*") { $issuer = "https://auth.glitch.local" }
 $clientId = $idEnv["AUTH_CLIENT_ID"]

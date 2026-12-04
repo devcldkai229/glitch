@@ -1,4 +1,4 @@
-// Command auth-keygen creates Identity's RS256 signing key (GL-ADR-071).
+// Command auth-keygen creates Identity's RS256 signing key (GL-ADR-065).
 //
 //	go run ./cmd/auth-keygen                 # writes %USERPROFILE%\.glitch\auth\signing-<date>.pem
 //	go run ./cmd/auth-keygen -out <file>

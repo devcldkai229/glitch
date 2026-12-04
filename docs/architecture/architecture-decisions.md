@@ -36,7 +36,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-016 | **Accepted** | Build/CI ngay; cloud CD chỉ khi vertical slice deployable + approval và budget | Không “push main = AWS apply” tự động |
 | GL-ADR-017 | **Accepted** | Layout monorepo: `apps/`, `services/`, `deploy/local/`, `infra/terraform/`, `platform/kubernetes/`, `contracts/`, `docs/` | Closes P08; service folder = `services/identity` (không `iam`); không tạo thư mục rỗng |
 | GL-ADR-018 | **Accepted** | Go toolchain: Go 1.24+, stdlib `net/http`, pgx/goose/UUIDv7 deferred until first DB feature; Cognito per ADR-019 | Scaffold services must match; CI uses `go-version-file` |
-| GL-ADR-019 | **Accepted** | AWS Cognito User Pools là identity provider duy nhất; không dùng Keycloak | Thay baseline Keycloak local → Cognito tương lai; không cấp phép tạo AWS resources hoặc chạy cloud integration tests |
+| GL-ADR-019 | **Superseded by GL-ADR-065** (provider) | AWS Cognito User Pools là identity provider duy nhất; không dùng Keycloak | Thay baseline Keycloak local → Cognito tương lai; không cấp phép tạo AWS resources hoặc chạy cloud integration tests |
 | GL-ADR-020 | **Accepted** | Persistence: goose SQL = schema source of truth; GORM mapping/CRUD only (no AutoMigrate); pgx for hot-path native SQL; enums as `text + CHECK` | Closes deferred DB choices in ADR-018 for first entity PR |
 | GL-ADR-021 | **Accepted** | Edge: Traefik file provider under `deploy/gateway/` + ForwardAuth JWT via `services/gateway-auth`; Community remains RBAC authority | Local fixture JWKS/JWT only for Compose/tests — not Cognito E2E |
 | GL-ADR-022 | **Accepted — updated** | `live/dev` owns real AWS; isolated `live/local` owns disposable LocalStack SNS/SQS/S3 and contains no Cognito | Emulator state/resources never share ownership with AWS Cognito |
@@ -81,6 +81,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-062 | **Accepted** (2026-12-03) | AI-10 Interpreter is its own Python service (`services/interpreter`, owner decision 2026-12-03: one service per AI use case, AI-11 Voice Memory separate). Message translation into the reader's profile language (vi/en), authorized by Messaging with the reader's own token; live voice captions + per-listener translation with all-participant consent (any decline/withdraw ends, a newcomer pauses with a new capture epoch), hidden subscribe-only LiveKit capture minted by Media, local faster-whisper + Ollama only, transient captions (Redis Streams, no transcript stored), read aloud in the browser | Stages E/F of the AI-10 design (livestream HLS captions, server TTS) stay PLANNED |
 | GL-ADR-063 | **Accepted** (2026-12-03) | AI providers are routed per use case. In the dev phase every LLM use case calls the **Meta Model API** first (`api.meta.ai/v1`, `muse-spark-1.3`, reasoning effort and budget per profile, strict JSON schema) with local Ollama as the fallback; speech-to-text is Meta `muse-voice-transcribe-1.0` first, local faster-whisper second (breaker-guarded). Paid providers run only with `AI_ALLOW_PAID_PROVIDERS=true` and `META_API_KEY` (one key per service, in its untracked `.env`). Embeddings stay local (`bge-m3`: Meta has none); read-aloud stays in the browser (Meta has no TTS). Consent copy discloses the external processor (Interpreter policy v2) | Amends GL-ADR-062 ("local only") and GL-ADR-030 for chat/STT; at deploy each use case moves to Bedrock AgentCore or a local model, decided per use case |
 | GL-ADR-064 | **Accepted** (2026-12-03) | AI-11 Voice Memory is its own Python service (`services/voice-memory`, api 8098 / metrics 9198, worker 9298, schema `voice_memory`): consented meeting notes for voice channels. All-participant consent (purpose `MEETING_NOTES`, separate from AI-10 captions), fenced worker lease, transcript stored 30 days; 5-minute windows where the model proposes candidates with segment evidence, evidence is checked in code and a deterministic reducer decides (supersede keeps history, silence is never agreement); final report READY/PARTIAL with coverage and gaps; presence-scoped reading until a manager publishes to the channel; private Ask/Catch-up with cited answers (optional chat knowledge through Search with the reader's ACL); confirm/reject with expected version; outbox events (ids only) → Notification `MEETING_NOTES`; async purge on delete | Lens (AI-9) is only a seam through Search; a channel running AI-10 and AI-11 transcribes twice (V1); `report.published` notifies nobody yet: channel-wide fanout, like `@everyone`, waits for Notification phase N3 |
+| GL-ADR-065 | **Accepted** (2026-12-05) | AWS Cognito is retired: Identity (Go) is the token issuer. Accounts in `identity.auth_accounts` (argon2id, email codes, lockout), RS256 access tokens (15 min, `token_use=access`, `client_id`, `auth_time`) published at `/.well-known/jwks.json`, opaque rotated refresh tokens (SHA-256 stored, reuse revokes the family), Google sign-in in Go (code + PKCE + nonce, one-time login code bound to the browser by the BFF). Services verify with `AUTH_ISSUER`/`AUTH_CLIENT_ID`/`JWKS_URL`; accounts migrated from Cognito keep their sub as account id, so stable user ids do not change | Supersedes the provider parts of GL-ADR-019/021/023 (Cognito); the 49.5K demo accounts created on Cognito Lite were billed as MAU. Removing the pool is owner-run (two Terraform applies) |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -1487,3 +1488,57 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
   - Harness quyền: người ngoài bị 404 trước khi công bố; người vào muộn chỉ thấy phần mình có mặt.
   - `tools/obs-verify.py`.
 
+## 3.47 GL-ADR-065 — Identity tự cấp token; bỏ AWS Cognito (Accepted)
+
+- **Ngày:** 2026-12-05
+- **Bối cảnh:**
+  - Ngày 3/12/2026, 49.501 tài khoản demo WorldSeed được tạo trên Cognito (tier Lite) và bị tính MAU: khoảng $217 cho một tháng.
+  - Owner quyết định bỏ Cognito và không dùng IdP bên ngoài nào (Kratos, Keycloak); toàn bộ viết bằng Go trong Identity.
+- **Quyết định:**
+  - **Tài khoản** (`identity.auth_accounts`):
+    - email chuẩn hoá, UNIQUE;
+    - mật khẩu argon2id m=19 MiB, t=2, p=1; tối đa 4 phép hash cùng lúc;
+    - verify giả khi email không tồn tại, để thời gian phản hồi không lộ email;
+    - khoá 15 phút sau 10 lần sai.
+    Liên kết Google nằm ở bảng `auth_external_identities`.
+  - **Mã email:**
+    - 6 chữ số; chỉ lưu SHA-256, tách miền theo email và mục đích;
+    - hiệu lực 15 phút, tối đa 5 lần thử, gửi lại cách nhau ít nhất 60 s;
+    - gửi qua SMTP (Mailpit khi dev) hoặc Resend.
+  - **Access token:**
+    - RS256, sống 15 phút;
+    - claim: `iss`, `sub` (= id tài khoản = `user_profiles.oidc_subject`), `token_use=access`, `client_id`, `auth_time`, `jti`;
+    - header: `kid`, `typ=at+jwt`;
+    - khoá riêng nằm ngoài repo, tạo bằng `cmd/auth-keygen`; khi xoay khoá, khoá cũ được giữ trong `AUTH_PREVIOUS_KEY_FILES`.
+  - **Refresh token:**
+    - chuỗi ngẫu nhiên; chỉ lưu SHA-256; sống 30 ngày;
+    - xoay vòng mỗi lần dùng;
+    - dùng lại một token đã xoay sau 30 s thì thu hồi cả family;
+    - đặt lại mật khẩu thì thu hồi mọi family của tài khoản.
+  - **Google:**
+    - authorization code + PKCE S256 + nonce; state lưu trong Redis, lấy ra bằng GETDEL;
+    - mã đăng nhập dùng một lần, sống 60 s, gắn với trình duyệt: BFF đặt một cookie HttpOnly ngẫu nhiên; Identity chỉ thấy SHA-256 của cookie lúc bắt đầu, và giá trị thô lúc đổi mã;
+    - khi Google nhận một tài khoản chưa xác minh email: xoá mật khẩu và thu hồi session (chống chiếm trước).
+  - **Các service khác:**
+    - logic verify giữ nguyên, chỉ đổi env sang `AUTH_ISSUER`/`AUTH_CLIENT_ID`/`JWKS_URL`;
+    - cấu hình được kiểm bằng `libs/go/platform/authcfg`: issuer phải https; JWKS phải https, hoặc http nhưng chỉ với host local.
+  - **Di trú** (`cmd/migrate-accounts`):
+    - Cognito sub cũ được giữ làm id tài khoản; profile chỉ đổi `oidc_issuer`;
+    - chạy trong một transaction, chỉ với DB local;
+    - tài khoản thật không mang theo được mật khẩu, vì Cognito không cho xuất hash.
+- **Hệ quả:**
+  - Thay thế phần nhà cung cấp danh tính của GL-ADR-019/021/023. Community vẫn là authority phân quyền; Identity vẫn ánh xạ `(issuer, subject)`.
+  - GLITCH giờ tự chịu rủi ro của việc lưu mật khẩu. Vì vậy bắt buộc có negative test, có alert `RefreshTokenReuse` và `AuthEmailSendFailing`, và phải review bảo mật trước khi bàn giao.
+  - Mọi token Cognito cũ hết hiệu lực; mỗi người dùng phải đăng nhập lại một lần.
+  - Còn PLANNED:
+    - MFA và passkey;
+    - đổi mật khẩu ngay trong app;
+    - gỡ pool Cognito trên AWS (owner chạy theo runbook `docs/security/auth-cutover-runbook.md`).
+- **Kiểm chứng:**
+  - Unit test ký và verify token: hết hạn, sai issuer hoặc client, id token, HS256, `none`, `kid` lạ.
+  - Unit test OAuth: gắn trình duyệt, dùng lại mã hoặc state, sai `aud`/`iss`/`nonce`.
+  - Integration test (testcontainers):
+    - luồng đăng ký → refresh → dùng lại token → đăng xuất;
+    - khoá tài khoản;
+    - liên kết Google;
+    - di trú tài khoản.

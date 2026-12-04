@@ -11,7 +11,7 @@ type SignUpResult struct {
 	UserSub       string
 }
 
-// AuthTokens are issued by Identity itself (GL-ADR-071) and handed to the BFF only.
+// AuthTokens are issued by Identity itself (GL-ADR-065) and handed to the BFF only.
 // IDToken is always empty: GLITCH issues access + refresh tokens, no OIDC ID token.
 type AuthTokens struct {
 	AccessToken  string

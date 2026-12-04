@@ -1,5 +1,5 @@
 // Package authcfg reads and validates the access-token verification settings
-// shared by every GLITCH Go service (GL-ADR-071: Identity is the issuer).
+// shared by every GLITCH Go service (GL-ADR-065: Identity is the issuer).
 //
 //	AUTH_ISSUER     exact iss claim, an https URL used as an identifier
 //	                (e.g. https://auth.glitch.local); it need not be reachable

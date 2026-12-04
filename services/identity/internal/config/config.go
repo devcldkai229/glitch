@@ -16,7 +16,7 @@ type Config struct {
 	Port        string
 	DatabaseURL string
 
-	// Token issuer (GL-ADR-071): Identity signs the access tokens itself.
+	// Token issuer (GL-ADR-065): Identity signs the access tokens itself.
 	Issuer           string        // AUTH_ISSUER (https identifier, exact iss)
 	ClientID         string        // AUTH_CLIENT_ID (exact client_id)
 	SigningKeyFile   string        // AUTH_SIGNING_KEY_FILE (RSA PEM, outside the repo)

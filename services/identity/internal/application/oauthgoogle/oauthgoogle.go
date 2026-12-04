@@ -1,5 +1,5 @@
 // Package oauthgoogle signs users in with Google (authorization code + PKCE),
-// implemented in Go without any external identity provider (GL-ADR-071).
+// implemented in Go without any external identity provider (GL-ADR-065).
 //
 // Flow:
 //  1. Web /api/auth/oauth/google sets an HttpOnly cookie with a random value

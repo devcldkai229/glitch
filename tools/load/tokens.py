@@ -1,4 +1,4 @@
-"""Log in N demo accounts (Identity issues the tokens, GL-ADR-071) and keep their
+"""Log in N demo accounts (Identity issues the tokens, GL-ADR-065) and keep their
 access tokens for k6. Usage: WS_PASSWORD=... uv run --no-project python tools/load/tokens.py 40
 
 Tokens go to OUT_DIR/tokens.json (outside the repo); they expire after

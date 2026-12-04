@@ -119,7 +119,7 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 - Nếu chỉ chậm: trace thường cho thấy thời gian nằm ở transaction ghi seq, tin nhắn và outbox.
 
 ### <a id="login"></a>Đăng nhập lỗi hoặc chậm (`LoginErrorBudgetFastBurn`, `LoginSlow`)
-- Identity tự cấp token (GL-ADR-071). 5xx khi đăng nhập thường do Postgres của Identity (pool cạn, migration thiếu) hoặc khoá ký không đọc được (`AUTH_SIGNING_KEY_FILE`).
+- Identity tự cấp token (GL-ADR-065). 5xx khi đăng nhập thường do Postgres của Identity (pool cạn, migration thiếu) hoặc khoá ký không đọc được (`AUTH_SIGNING_KEY_FILE`).
 - Chậm: hash argon2id giới hạn 4 luồng song song; nhiều đăng nhập cùng lúc sẽ xếp hàng. Xem span `POST /auth/login`.
 - Service khác trả 503 khi không lấy được JWKS của Identity (`/.well-known/jwks.json`): fail closed theo thiết kế.
 

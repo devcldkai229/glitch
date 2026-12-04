@@ -1,5 +1,5 @@
 // Command migrate-accounts moves the accounts that lived in AWS Cognito into
-// Identity's own tables (GL-ADR-071). Local database only; makes no AWS call.
+// Identity's own tables (GL-ADR-065). Local database only; makes no AWS call.
 //
 //	go run ./cmd/migrate-accounts -subs demo-accounts-subs.jsonl -demo demo-accounts.json [-real real-users.jsonl] -dry-run
 //	go run ./cmd/migrate-accounts ... (writes; demo accounts get WORLDSEED_DEMO_PASSWORD)

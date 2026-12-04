@@ -46,7 +46,7 @@ variable "enable_cognito" {
 }
 
 variable "cognito_deletion_protection" {
-  description = "Keep true. GL-ADR-071 retirement: apply once with false, then set enable_cognito = false and apply again."
+  description = "Keep true. GL-ADR-065 retirement: apply once with false, then set enable_cognito = false and apply again."
   type        = bool
   default     = true
 }

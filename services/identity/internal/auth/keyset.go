@@ -10,7 +10,7 @@ import (
 )
 
 // KeySetVerifier validates access tokens against keys held in-process. Identity
-// issues the tokens itself (GL-ADR-071), so it verifies them without fetching
+// issues the tokens itself (GL-ADR-065), so it verifies them without fetching
 // its own JWKS over HTTP. Same rules as JWKSVerifier: RS256, exact issuer,
 // expiry required, token_use=access, matching client_id.
 type KeySetVerifier struct {

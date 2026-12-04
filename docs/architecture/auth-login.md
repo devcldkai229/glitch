@@ -1,116 +1,85 @@
-# GLITCH — Login / Session contract (custom UI + Cognito)
+# GLITCH — Login / Session contract (custom UI, Identity-issued tokens)
 
-> Status: Living · 2026-10-23 · GL-ADR-019/023/025/026  
-> Audience: Login UI + Identity/BFF maintainers.  
-> BFF rộng hơn auth (aggregate Community/Messaging, Suspense, TanStack Query): [`docs/architecture/nextjs-bff.md`](../docs/architecture/nextjs-bff.md).
+> Status: Living · 2026-12-05 · GL-ADR-065 (supersedes the Cognito parts of GL-ADR-019/021/023), GL-ADR-025/026
+> Audience: Login UI + Identity/BFF maintainers.
+> BFF beyond auth: [`nextjs-bff.md`](nextjs-bff.md). Owner cutover steps: [`docs/security/auth-cutover-runbook.md`](../security/auth-cutover-runbook.md).
 
-## Audit summary
+## Summary
 
-| Item | Finding |
-|------|---------|
-| IdP | AWS Cognito User Pool only (no Keycloak) |
-| App Client | Public (`generate_secret=false`) |
-| Password login | `ALLOW_USER_PASSWORD_AUTH` via Identity `POST /auth/login` |
-| Browser login (email/password) | **Custom Login UI** → NextAuth **Credentials** / `POST /api/auth/password-login` BFF → Identity → Cognito |
-| Federation / Hosted UI | Still available via `signIn("cognito")` (Google etc.) — not the default email path |
-| Session | NextAuth JWT strategy (HttpOnly encrypted cookie) |
-| API tokens | Cognito **access** token (`token_use=access`); Traefik ForwardAuth + Identity JWKS re-verify |
+| Item | State |
+|------|-------|
+| Identity provider | **Identity service itself** (Go). AWS Cognito is retired (GL-ADR-065). No Keycloak, no Kratos |
+| Accounts | `identity.auth_accounts` (argon2id m=19 MiB, t=2, p=1; lockout 15 min after 10 failures); Google links in `auth_external_identities` |
+| Access token | RS256 JWT, 15 min: `iss`, `sub` (= account id = `user_profiles.oidc_subject`), `token_use=access`, `client_id`, `auth_time`, `iat`, `nbf`, `exp`, `jti`; header `kid`, `typ=at+jwt` |
+| Verification | Every service: `AUTH_ISSUER` + `AUTH_CLIENT_ID` + `JWKS_URL` (`http://localhost:8081/.well-known/jwks.json`); issuer is an identifier, never fetched |
+| Refresh token | Opaque `glr_…`, 30 days, only its SHA-256 is stored; rotated on every use; reuse after a 30 s race grace revokes the family |
+| Browser login | Custom UI → `POST /api/auth/password-login` (BFF) → Identity `POST /auth/login` → NextAuth HttpOnly JWT cookie |
+| Google | Identity runs authorization code + PKCE S256 + nonce; the BFF binds the flow to the browser (see below) |
+| Session | NextAuth JWT strategy (HttpOnly encrypted cookie, chunked when large). Refresh token never reaches browser JS |
 
-### Cognito `USER_PASSWORD_AUTH` — `live/dev`
+## Identity routes (public, behind Traefik `/identity` or direct :8081)
 
-**Applied** on Cognito App Client in `infra/terraform/live/dev` (account `822981067630`, region `ap-southeast-1`, pool `ap-southeast-1_wR7vEe0n8`). Password login against this env is unblocked for manual UI smoke.
+| Method | Path | Body | Success | Caller |
+|--------|------|------|---------|--------|
+| `POST` | `/auth/register` | `{email, password}` | `201` | BFF/browser |
+| `POST` | `/auth/verify-email` | `{email, code}` | `200` | browser |
+| `POST` | `/auth/resend-verification` | `{email}` | `202` (≥ 60 s between sends) | browser |
+| `POST` | `/auth/login` | `{email, password}` | `200 {access_token, refresh_token, expires_in, token_type}` | **BFF only** |
+| `POST` | `/auth/token/refresh` | `{refresh_token}` | `200` rotated pair; `401 invalid_grant` when revoked/expired/reused | **BFF only** |
+| `POST` | `/auth/logout` | `{refresh_token}` | `204` always (revokes the family; cannot probe tokens) | **BFF only** |
+| `POST` | `/auth/forgot-password` | `{email}` | `202` (same answer for unknown emails) | browser |
+| `POST` | `/auth/confirm-password-reset` | `{email, code}` | `200`; a temporary password is emailed; every refresh token of the account is revoked | browser |
+| `GET` | `/auth/oauth/google/start?binding=` | — | `302` to Google | browser (via BFF redirect) |
+| `GET` | `/auth/oauth/google/callback` | — | `302` to `WEB_BASE_URL/api/auth/oauth/complete?code=` or `/login?error=oauth_failed` | Google |
+| `POST` | `/auth/oauth/exchange` | `{code, proof}` | `200` token pair; `401 invalid_grant` | **BFF only** |
+| `GET` | `/.well-known/jwks.json`, `/.well-known/openid-configuration` | — | public keys (current + previous for rotation) | services |
 
-Other accounts/regions remain **PLAN_ONLY** until separately approved apply. Keep `enable_user_password_auth` documented in [`terraform.tfvars.example`](../infra/terraform/live/dev/terraform.tfvars.example); never commit real `terraform.tfvars`.
+Error codes: `invalid_input` (400), `invalid_credentials` (401), `invalid_grant` (401), `unconfirmed` (403), `rate_limited` (429), `unavailable` (503). Codes are 6 digits, 15 min, at most 5 attempts.
 
-**Local web:** browser `NEXT_PUBLIC_API_URL=http://api.localhost` (Traefik). Server BFF must set `IDENTITY_INTERNAL_URL=http://127.0.0.1:8081` — Node on Windows often cannot resolve `api.localhost`, which surfaced as “Sign in is temporarily unavailable.”
-
-## Login (frontend — custom UI)
+## Login (custom UI)
 
 ```ts
 import { loginWithPassword } from "@/lib/api/login";
-
 const result = await loginWithPassword({ email, password });
-if (result.ok) {
-  // redirect: result.onboardingCompleted ? "/" : "/onboarding"
-}
+// ok → full navigation to callbackUrl (same-origin path only) or /app; onboarding first when incomplete
 ```
 
-Under the hood: browser `POST /api/auth/password-login` (Next.js BFF) → Identity `POST /identity/auth/login` → sets NextAuth HttpOnly JWT cookie.  
-NextAuth **Credentials** provider remains as an alternate `signIn("credentials")` path (same Identity call).  
-**Do not** call Identity `/auth/login` from browser axios (refresh token must not land in JS).
+**Do not** call Identity `/auth/login` from browser code: the refresh token must stay server-side.
 
-### Optional Hosted UI (federation)
+## Google sign-in
 
-```ts
-await signIn("cognito", { callbackUrl: "/onboarding" });
-```
+1. Browser → `GET /api/auth/oauth/google`. The BFF sets `glitch-oauth-binding` (random 32 bytes, HttpOnly, SameSite=Lax, path `/api/auth/oauth`, 10 min) and redirects to `IDENTITY_PUBLIC_URL/auth/oauth/google/start?binding=base64url(SHA-256(cookie))`.
+2. Identity stores `{PKCE verifier, nonce, binding}` under a random state in Redis (10 min, taken once) and redirects to Google.
+3. Google → Identity callback. Identity checks state, exchanges the code, verifies the ID token (signature, `iss`, `aud`, `exp`, nonce, `email_verified`), links or creates the account, and issues a one-time login code (60 s) carrying the binding.
+4. Browser → `GET /api/auth/oauth/complete?code=`. The BFF posts `{code, proof: cookie}` to `/auth/oauth/exchange`; Identity checks `SHA-256(proof) == binding`, so a code stolen or planted in another browser (login CSRF) is useless. A failed exchange burns the code.
 
-## Identity login (BFF only)
+Linking: same Google subject → same account; otherwise the account with the same (Google-verified) email. Claiming an account whose email was never verified clears its password and revokes its sessions (pre-hijack defence).
 
-| Method | Path | Body | Success |
-|--------|------|------|---------|
-| `POST` | `/identity/auth/login` | `{ "email", "password" }` | `200` `{ access_token, id_token, refresh_token, expires_in, token_type }` |
-
-Error codes: `invalid_input` (400), `invalid_credentials` (401), `unconfirmed` (403), `rate_limited` (429), `unavailable` (503).
+Owner setup: `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` in `services/identity/.env`, redirect URI `http://localhost:8081/auth/oauth/google/callback` in Google Console. Without them (or without Redis) the Google routes answer 503.
 
 ## Session shape (`GET /api/auth/session`)
 
 | Field | Type | Notes |
 |-------|------|--------|
-| `accessToken` | string? | Cognito access token for `Authorization: Bearer`. **Never** log. |
-| `onboardingCompleted` | boolean? | From Identity `GET /me` → `onboarding_completed_at != null` |
+| `onboardingCompleted` | boolean? | From Identity `GET /me` |
 | `userId` | string? | GLITCH internal UUID |
 | `handle` | string? | Profile handle |
-| `error` | string? | `RefreshAccessTokenError` / `AccessTokenExpired` → treat as logged out |
+| `sessionHash` | string? | SHA-256 of the app session id (devices list) |
+| `error` | string? | `RefreshAccessTokenError` / `AccessTokenExpired` / `SessionRevoked` → logged out; `RefreshRetry` → transient |
 
-Refresh tokens stay **only** in the encrypted NextAuth JWT cookie — never in `session` or localStorage.
+The access token is read server-side only (`getServerSession`); refresh tokens live only inside the encrypted cookie.
 
-## Post-login redirects
+## Refresh and logout
 
-| State | Destination |
-|-------|-------------|
-| Unauthenticated | `/login` |
-| Authenticated, onboarding incomplete | `/onboarding` |
-| Authenticated, onboarding complete | `/` (`/app` not implemented yet) |
+- The NextAuth `jwt` callback refreshes 60 s before expiry through `lib/auth-token.ts` (single-flight, 15 s timeout). 400/401 ends the session; network or 5xx keeps it and retries on the next request.
+- `POST /api/auth/logout`: marks this device signed out (`DELETE /me/sessions/current`), revokes the refresh family at Identity, clears the cookies. The client then loads `/login`.
+- Step-up for sensitive Community actions (fresh `auth_time`): `/login?error=reauth&callbackUrl=<same-origin path>`.
 
-## Logout
+## Manual smoke (local)
 
-```http
-POST /api/auth/logout
-```
-
-1. Best-effort Cognito `RevokeToken` for the refresh token (public client).
-2. Clears NextAuth session cookie.
-3. Optional Cognito Hosted UI logout URL (see response `cognitoLogoutUrl`).
-
-Client may also call `signOut({ callbackUrl: "/" })` from `next-auth/react`.
-
-## Forgot password (Identity public)
-
-UI: `/forgot-password` — email + **Send code**, then code + **Submit**.
-
-| Method | Path | Body | Success |
-|--------|------|------|---------|
-| `POST` | `/identity/auth/forgot-password` | `{ "email" }` | `202` `{ "email" }` (Cognito emails verification code) |
-| `POST` | `/identity/auth/confirm-password-reset` | `{ "email", "code" }` | `200` `{ "email" }` |
-
-After a valid code: Identity generates a temporary password (Cognito policy: ≥12 chars, upper+lower+digit — same rules as register, so **`POST /auth/login` / password-login BFF accepts it**), calls Cognito `ConfirmForgotPassword`, then emails the password via **Resend**. The HTTP response **never** includes the password. Order: Cognito confirm **then** email — if mail fails, response is `503 unavailable` (password may already be changed; user can retry with a new code or contact support).
-
-Requires Identity env: `RESEND_API_KEY`, `RESEND_FROM_EMAIL`. Without them, confirm returns `unavailable`.
-
-Error codes: `invalid_input`, `invalid_code`, `rate_limited`, `unavailable`.  
-User-not-found is not distinguished on forgot (anti-enumeration).
-
-**Out of scope:** in-app change-password after login (separate ticket). User signs in with the temporary password via existing login.
-
-## Manual smoke (not CI) — `live/dev`
-
-Prereqs: Traefik up; Identity on `:8081` with Cognito env; `apps/web` `NEXT_PUBLIC_API_URL=http://api.localhost`; restart `next dev` after env change.
-
-1. `curl -i http://api.localhost/identity/health/live` → 200.
-2. `curl -i -X POST http://api.localhost/identity/auth/login -H "Content-Type: application/json" -d "{}"` → 400 JSON (not ForwardAuth 401).
-3. Register + **verify email** via Identity (unverified → UI “Confirm your email…”).
-4. `http://localhost:3000/login` → email/password → redirect `/onboarding` or `/`.
-5. Session cookie set; wrong password → “Invalid email or password.”
-6. Optional: `GET http://api.localhost/identity/me` with Bearer access → 200.
-7. `POST /api/auth/logout`; protected `/identity/me` without Bearer fails.
+1. `cd deploy/docker && docker compose up -d`, `pnpm services:env`, `pnpm services:run`, web dev.
+2. `curl -s http://localhost:8081/.well-known/jwks.json` lists one RSA key.
+3. Register, read the code in Mailpit (http://localhost:8025), verify, sign in.
+4. Wrong password → "Invalid email or password."; 10 wrong → locked for 15 min.
+5. Wait > 15 min: requests keep working (refresh).
+6. Logout; `/app` asks to sign in again.

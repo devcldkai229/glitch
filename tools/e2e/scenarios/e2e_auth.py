@@ -23,7 +23,7 @@ with sync_playwright() as p:
     check("no SSO notice", "Cognito" not in body and "SSO" not in body)
     pg.screenshot(path=os.path.join(SHOTS, "login-google.png"))
     # 2. Click: BFF binds the browser, Identity starts code + PKCE with Google
-    #    (GL-ADR-071). Stop before Google; the binding never leaves as a raw value.
+    #    (GL-ADR-065). Stop before Google; the binding never leaves as a raw value.
     seen = []
     def on_req(r):
         if "/auth/oauth/google/start" in r.url or "accounts.google.com" in r.url:

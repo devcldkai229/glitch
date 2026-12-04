@@ -1,5 +1,5 @@
 /**
- * Browser binding for Google sign-in (GL-ADR-071). The BFF sets a random
+ * Browser binding for Google sign-in (GL-ADR-065). The BFF sets a random
  * HttpOnly cookie; Identity only ever sees SHA-256(cookie) when the flow
  * starts and the raw value when the BFF redeems the one-time login code. A
  * code stolen from a URL or planted by another site (login CSRF) is useless

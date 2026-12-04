@@ -1,6 +1,6 @@
 # Real AWS Cognito User Pool (GL-ADR-019/023).
 # Email/password (SRP) + optional Google federation via Hosted UI.
-# deletion_protection refuses deleting the pool while ACTIVE. GL-ADR-071 retires
+# deletion_protection refuses deleting the pool while ACTIVE. GL-ADR-065 retires
 # Cognito in two applies: cognito_deletion_protection = false, then
 # enable_cognito = false (live/dev). prevent_destroy was removed so the second
 # step can be planned; tf-dev.ps1 still refuses the destroy subcommand.

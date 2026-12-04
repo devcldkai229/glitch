@@ -1,5 +1,5 @@
 -- +goose Up
--- GL-ADR-071: Identity issues its own tokens; AWS Cognito is retired.
+-- GL-ADR-065: Identity issues its own tokens; AWS Cognito is retired.
 -- auth_accounts.id is the token subject (user_profiles.oidc_subject). Accounts
 -- migrated from Cognito keep their old Cognito sub as id, so profiles only
 -- change oidc_issuer.

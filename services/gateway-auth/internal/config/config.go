@@ -82,7 +82,7 @@ func Load(defaultPort string) (Config, error) {
 	}
 }
 
-// resolveJWKS validates the Identity-issued token settings (GL-ADR-071):
+// resolveJWKS validates the Identity-issued token settings (GL-ADR-065):
 // https issuer identifier, client id, JWKS over https or a local http host.
 func (c *Config) resolveJWKS() error {
 	if c.Issuer == "" || c.ClientID == "" || c.JWKSURL == "" {

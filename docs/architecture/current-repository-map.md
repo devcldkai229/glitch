@@ -39,7 +39,7 @@ Not present: `platform/kubernetes/`, Helm charts, any `packages/` shared JS libr
 | Component | Status | Evidence |
 |---|---|---|
 | `apps/web` UI (landing, register, verify, login, forgot-password, onboarding, home, profile/settings) | IMPLEMENTED (UI) | `apps/web/src/app/**`, `apps/web/src/components/**` |
-| Web auth: NextAuth Credentials → Identity `/auth/login`; Cognito Hosted UI provider | IMPLEMENTED, Cognito E2E UNVERIFIED in CI | [auth.ts](../../apps/web/src/lib/auth.ts), [password-login route](../../apps/web/src/app/api/auth/password-login/route.ts), [contracts/auth-login.md](../../contracts/auth-login.md) |
+| Web auth: password login BFF → Identity `/auth/login`; refresh/logout at Identity; Google via `/api/auth/oauth/*` (GL-ADR-065) | IMPLEMENTED; Google with a real account and the web E2E UNVERIFIED | [auth.ts](../../apps/web/src/lib/auth.ts), [auth-token.ts](../../apps/web/src/lib/auth-token.ts), [oauth routes](../../apps/web/src/app/api/auth/oauth/), [auth-login.md](auth-login.md) |
 | Web home feed | IMPLEMENTED (live) — `live-home.tsx`: your communities with mention badges (shell aggregate), public communities (#7), recent mentions/replies | [home-app.tsx](../../apps/web/src/app/app/home-app.tsx) |
 | Web Community CE01–CE04 (discover, workspace, people, admin settings) | IMPLEMENTED (live only; the fixture mode, persona switcher and permission simulator were removed 2026-11-20) — discover #7, preview #8, join #11, invite #50/#51, create #1/#2, every admin screen through `lib/api/community.ts`; `(space)` pages read the workspace hydrate the space layout loads. UI permission checks use the caller's #15 bits only (no bits = no capability; the services re-check). **Messaging:** history/older page, send with optimistic + idempotent retry, edit/delete, reactions + #11 reactor list, threads, pins #18–#20, revisions #8, read cursor #21, attachments #23–#25, sidebar unread #22, typing and member presence over Realtime | `apps/web/src/components/community/**`, `lib/api/community*.ts`, `lib/community/*`, `stores/community-workspace-store.ts`, `stores/live-messaging.ts` |
 | Web profile/settings data | IMPLEMENTED (live only) — profile aggregate `/api/bff/profile`; edit incl. `profile_visibility` (PATCH /me) and avatar upload to the presigned URL; interests; privacy preferences; blocked people; device sessions ([SESSIONS.md](../../services/identity/SESSIONS.md)); account deletion; UI language en/vi saved on `/me` (`src/i18n`, cookie `glitch_locale`, default English) and light/dark theme. Billing: plan, usage #11, invoices #9/#10 with Pay, plan activity (transitions) for users and communities | [profile-repository.ts](../../apps/web/src/lib/profile/profile-repository.ts), [lib/subscription/api.ts](../../apps/web/src/lib/subscription/api.ts) |
@@ -68,7 +68,8 @@ Not present: `platform/kubernetes/`, Helm charts, any `packages/` shared JS libr
 | `services/realtime` (:8084) | PARTIAL — RT1/RT2 core IMPLEMENTED | no DB; `POST /v1/tickets` (Redis `rt:ticket:{sha256}` 30s, GETDEL single-use), `GET /ws` (coder/websocket, ticket-only, origin allowlist), protocol v1 `hello/ping/sub/unsub/ev/resync/reconnect`, Community `#58` batch authz (5s cache), sharded hub with encode-once fan-out, bounded queue → `resync`/4008, Redis reconnect → `resync`, `reauth_required` 60s before token expiry → `reauth {ticket}` (same user) else close 4401, `typing` (subscribed channels, 3s throttle, ephemeral `rt:ch`), presence `pres:u:{uid}` (TTL 75s) + `POST /v1/presence/query` (≤100 ids, unknown when Redis is down), graceful drain, implicit per-user stream `rt:user:{uid}`, community stream `rt:comm:{cid}` via `sub {community_ids}` (Community #65). Not yet: admission, stats |
 | Outbox tables (`<schema>.outbox_events`, `consumer_inbox`) | IMPLEMENTED | All five services write in the business TX and run `cmd/outbox-relay` (LISTEN/NOTIFY + poll) to Redis `rt:*` and/or SNS (LocalStack) |
 | SNS/SQS/S3 on LocalStack | IMPLEMENTED (local) | Topic + per-service queues with DLQs and `event_type` filter policies (`deploy/docker/localstack/init/01_bootstrap.sh`); relays publish to SNS; Notification, Identity, Messaging, Community and Subscription consume SQS; S3 for avatars, community assets and message attachments. Real S3 option (PARTIAL, 2026-12-03): `S3_MODE=aws` in the 5 S3 users, three buckets ingest/private/public + CloudFront in `modules/object-storage` (live/dev, gated `enable_object_storage`, not applied); see `docs/development/object-storage-aws.md` |
-| Real AWS Cognito | IMPLEMENTED in `live/dev` (applied by the owner) | [modules/cognito](../../infra/terraform/modules/cognito/main.tf); state lives outside the repo |
+| Identity token issuer (GL-ADR-065): accounts, argon2id, email codes (SMTP/Mailpit or Resend), RS256 access tokens + JWKS, rotated refresh tokens, Google code + PKCE | IMPLEMENTED | [localauth](../../services/identity/internal/adapters/outbound/localauth/), [oauthgoogle](../../services/identity/internal/application/oauthgoogle/oauthgoogle.go), [migration 00011](../../services/identity/migrations/00011_local_auth.sql) |
+| AWS Cognito (`live/dev`) | RETIRED in code; the pool still exists until the owner runs the two applies in [auth-cutover-runbook.md](../security/auth-cutover-runbook.md) | [modules/cognito](../../infra/terraform/modules/cognito/main.tf) |
 | Redis | IMPLEMENTED (local) | Compose Redis for Realtime pub/sub (`rt:ch/user/comm:*`), WS tickets, presence `pres:u:*`, typing, slowmode/rate limits; a 6-node Redis Cluster backs the read-through cache (`platform/cachex`) |
 | `libs/py/glitch_ai` | IMPLEMENTED (phase A) — capability ports (chat, embedding, speech), Ollama + Fake adapters, `ProviderRegistry` by task profile (timeout, retry before first token, circuit breaker, per-provider concurrency gate, fallback), evidence packing, citation validation, Redis budget + rate limit, Cognito verifier, Community/Identity gRPC + Messaging clients, SQS consumer. Bedrock/Meta/Piper adapters PLANNED | [ai-platform-foundation.md](ai/ai-platform-foundation.md); 33 unit tests |
 | `services/search` (:8090) | IMPLEMENTED (phase A, AI-2) — `GET /v1/search` (BM25, ACL via Community `ReadableChannels`, hydrated from Messaging), `POST /v1/ask` (SSE, hybrid BM25 + kNN, two ACL layers, citations, abstain without a model call, fallbacks, caches, budget, audit), cancel/feedback, `POST /internal/v1/retrieve`, `search-indexer` (SQS `glitch-local-search`), `search-chunker` (conversation windows → `int8_hnsw` vectors, consent-gated), `search-cli` (es-init, backfill, chunk-once). Models via native Ollama (`qwen2.5:7b-instruct`, `bge-m3`) | 1 migration (schema `search`); Elasticsearch 8 + ICU (Compose profile `ai`); 34 unit + 8 integration tests (Postgres 17 + Elasticsearch 8 testcontainers); web panel + community AI settings. Eval set and 1M-message benchmark NOT RUN |
@@ -88,20 +89,20 @@ flowchart LR
   T -->|"/identity strip"| I
   T --> C[community C1 APIs]
   T --> M[messaging M1 messages]
-  I -->|"SignUp/InitiateAuth/..."| CG[(AWS Cognito - real)]
-  GA -. "JWKS (jwks mode)" .-> CG
-  I -. "JWKS re-verify" .-> CG
+  GA -. "JWKS (jwks mode)" .-> I
+  I -->|"email codes (SMTP)"| MP[(Mailpit :1025)]
+  I -->|"Google code + PKCE"| GO[(Google OIDC)]
   I --> PG[(Postgres schema identity)]
   I -->|"avatar presign"| S3[(LocalStack S3 glitch-local-assets)]
 ```
 
-- **Authentication** = Cognito. Identity proxies `register/verify-email/resend-verification/login/forgot-password/confirm-password-reset` ([mux.go:75-80](../../services/identity/internal/adapters/inbound/http/mux.go#L75-L80)); it never stores passwords.
+- **Authentication** = Identity itself (GL-ADR-065). It stores argon2id password hashes, sends email codes, signs RS256 access tokens (JWKS at `/.well-known/jwks.json`), rotates refresh tokens and runs Google sign-in ([mux.go](../../services/identity/internal/adapters/inbound/http/mux.go)). Cognito is no longer called.
 - **Edge verification** = `gateway-auth` checks the Bearer access token (`token_use=access`, `client_id`, issuer, RS256, expiry) and sets `X-Glitch-Subject/Issuer/Token-Use`. JWKS outage → 503, bad token → 401.
 - **Service verification** = Identity re-verifies the same token and rejects mismatching forward-auth headers ([auth.go](../../services/identity/internal/adapters/inbound/http/auth.go)). The principal is `(issuer, subject)` → `identity.user_profiles` (`UNIQUE (oidc_issuer, oidc_subject)`).
 - **Authorization** = per-use-case checks in Identity (own profile, ACTIVE status). Community uses `EvaluateBase`/`EvaluateEffective` for MANAGE_COMMUNITY, channel/role mods, invites, VIEW_AUDIT_LOG; ownership transfer is owner/recipient gated with re-auth; Messaging calls Community `#57` (cache TTL 5s, fail-closed on writes). Internal `#58` check-batch and `#60` memberships IMPLEMENTED; `#61/#62` still PARTIAL.
 - **Internal APIs** Identity `/internal/users/*` and Community `/internal/v1/authz/check` + `/internal/v1/channels/{id}` use `X-Glitch-Internal-Key` (constant-time compare; 503 when unset). Traefik routes `/identity/internal` publicly without ForwardAuth; Community internal is host-to-host only (not on Traefik public router).
 - **Refresh tokens** stay in the NextAuth HttpOnly JWT cookie; the browser session exposes only `accessToken` and onboarding flags.
-- Web middleware gates `/onboarding*` and every `/app/*` page ([middleware.ts](../../apps/web/src/middleware.ts)); the fixture bypass is removed. The browser holds no Cognito token: `/api/auth/session` strips it and every API call goes through the BFF (`/api/gw/*`, `/api/bff/*`, `/api/messaging/*`).
+- Web middleware gates `/onboarding*` and every `/app/*` page ([middleware.ts](../../apps/web/src/middleware.ts)); the fixture bypass is removed. The browser holds no token: `/api/auth/session` strips it and every API call goes through the BFF (`/api/gw/*`, `/api/bff/*`, `/api/messaging/*`).
 
 ## 4. Data ownership
 
@@ -132,10 +133,10 @@ services/<svc>/
   internal/config/                env parsing, DefaultPort
   internal/domain/<aggregate>/    entities, enums, invariants — no GORM/HTTP imports
   internal/application/<usecase>/ one package per use case, Handler struct with port fields
-  internal/ports/                 repository/Cognito/email interfaces (identity only)
+  internal/ports/                 repository/credential/email/OAuth interfaces (identity only)
   internal/auth/                  JWT verify + principal context (identity)
   internal/adapters/inbound/http/ ServeMux routes, middleware, JSON errors {error, message}
-  internal/adapters/outbound/     postgres (models/, mapper.go, *_repo.go), cognito, s3store, resendmail
+  internal/adapters/outbound/     postgres (models/, mapper.go, *_repo.go), localauth, googleoidc, oauthstate, smtpmail, resendmail, s3store
   migrations/                     NNNNN_name.sql (+goose Up/Down) + embed.go
   tests/unit/                     package unit_test — in-memory fakes, httptest
   tests/integration/              package integration_test — testcontainers postgres:16-alpine; SKIPS when Docker is unavailable
@@ -194,7 +195,7 @@ Identity's application packages import `adapters/outbound/postgres` for `ErrNotF
 |---|---|
 | Identity endpoint | `services/identity/internal/adapters/inbound/http/mux.go`, the use case under `internal/application/`, `internal/ports/`, matching `tests/unit/*_test.go`, feature notes `services/identity/{BLOCKS,SESSIONS,PREFERENCES,DELETION}.md` |
 | New table / index | owning `services/<svc>/migrations/`, `adapters/outbound/postgres/models/`, [database-overview.md](../database/database-overview.md), [design-review.md](../database/design-review.md), GLITCH_03 entity entry |
-| Web auth/session | [auth.ts](../../apps/web/src/lib/auth.ts), [cognito-token.ts](../../apps/web/src/lib/cognito-token.ts), [identity-url.ts](../../apps/web/src/lib/identity-url.ts), [contracts/auth-login.md](../../contracts/auth-login.md) |
+| Web auth/session | [auth.ts](../../apps/web/src/lib/auth.ts), [auth-token.ts](../../apps/web/src/lib/auth-token.ts), [identity-url.ts](../../apps/web/src/lib/identity-url.ts), [contracts/auth-login.md](../../contracts/auth-login.md) |
 | Web UI | `apps/web/src/components/ui/` (shadcn base-nova + Aceternity registry), `src/app/globals.css` tokens (`--glitch-*`, fonts Manrope/Syne/Geist Mono), [nextjs-bff.md](nextjs-bff.md), `apps/web/AGENTS.md` (Next.js 16 notice) |
 | Edge routing | `deploy/gateway/dynamic/routes.yml`, `middlewares.yml` |
 | Terraform | [README Terraform section](../../README.md), `infra/terraform/scripts/tf-dev.ps1`, `.cursor/rules/glitch-aws-change-control.mdc` |
