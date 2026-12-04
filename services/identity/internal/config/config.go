@@ -25,6 +25,12 @@ type Config struct {
 	RefreshTTL       time.Duration // AUTH_REFRESH_TTL, default 720h
 	PublicJWKSURL    string        // AUTH_PUBLIC_JWKS_URL, advertised in the discovery document
 
+	// Google sign-in (optional; all three Google values or none).
+	GoogleClientID     string
+	GoogleClientSecret string
+	GoogleRedirectURL  string // default http://localhost:<port>/auth/oauth/google/callback
+	WebBaseURL         string // WEB_BASE_URL, where the callback sends the browser (default http://localhost:3000)
+
 	// SMTP for verification and reset codes (Mailpit in dev).
 	SMTPAddr     string
 	SMTPFrom     string
@@ -95,6 +101,10 @@ func Load(defaultPort string) (Config, error) {
 		AccessTTL:                accessTTL,
 		RefreshTTL:               refreshTTL,
 		PublicJWKSURL:            strings.TrimSpace(os.Getenv("AUTH_PUBLIC_JWKS_URL")),
+		GoogleClientID:           strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
+		GoogleClientSecret:       strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
+		GoogleRedirectURL:        strings.TrimSpace(os.Getenv("GOOGLE_REDIRECT_URL")),
+		WebBaseURL:               strings.TrimRight(strings.TrimSpace(os.Getenv("WEB_BASE_URL")), "/"),
 		SMTPAddr:                 strings.TrimSpace(os.Getenv("SMTP_ADDR")),
 		SMTPFrom:                 strings.TrimSpace(os.Getenv("SMTP_FROM")),
 		SMTPUsername:             strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
@@ -145,6 +155,17 @@ func Load(defaultPort string) (Config, error) {
 	if err := authcfg.ValidateJWKSURL(cfg.PublicJWKSURL); err != nil {
 		return Config{}, err
 	}
+	if cfg.WebBaseURL == "" {
+		cfg.WebBaseURL = "http://localhost:3000"
+	}
+	if cfg.GoogleClientID != "" || cfg.GoogleClientSecret != "" {
+		if cfg.GoogleClientID == "" || cfg.GoogleClientSecret == "" {
+			return Config{}, fmt.Errorf("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set together")
+		}
+		if cfg.GoogleRedirectURL == "" {
+			cfg.GoogleRedirectURL = "http://localhost:" + port + "/auth/oauth/google/callback"
+		}
+	}
 	if cfg.SMTPAddr != "" && cfg.SMTPFrom == "" {
 		cfg.SMTPFrom = "GLITCH <no-reply@glitch.local>"
 	}
@@ -166,6 +187,9 @@ func (c Config) S3Configured() bool {
 func (c Config) ResendConfigured() bool {
 	return c.ResendAPIKey != "" && c.ResendFromEmail != ""
 }
+
+// GoogleConfigured reports whether Google sign-in is enabled.
+func (c Config) GoogleConfigured() bool { return c.GoogleClientID != "" && c.GoogleClientSecret != "" }
 
 // SMTPConfigured reports whether verification and reset codes can be emailed over SMTP.
 func (c Config) SMTPConfigured() bool { return c.SMTPAddr != "" }

@@ -325,3 +325,64 @@ func (s *Store) revokeFamily(ctx context.Context, hash []byte, now time.Time) er
 		  AND revoked_at IS NULL`, hash, now)
 	return err
 }
+
+// linkGoogle returns the account linked to the Google subject. Otherwise it
+// links the account owning the same (Google-verified) email, or creates one.
+// Linking an account whose email was never verified clears its password: a
+// stranger who registered that email first must not keep a way in.
+func (s *Store) linkGoogle(ctx context.Context, sub, email string, now time.Time) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		var status string
+		err := tx.QueryRow(ctx, `SELECT a.id, a.status FROM identity.auth_external_identities e
+			JOIN identity.auth_accounts a ON a.id = e.account_id
+			WHERE e.provider = 'google' AND e.provider_subject = $1`, sub).Scan(&id, &status)
+		if err == nil {
+			if status != "ACTIVE" {
+				return errNoAccount
+			}
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("localauth: find link: %w", err)
+		}
+		a, err := scanAccount(tx.QueryRow(ctx,
+			`SELECT `+accountCols+` FROM identity.auth_accounts WHERE email_normalized = $1 FOR UPDATE`, email))
+		switch {
+		case err == nil:
+			if a.Status != "ACTIVE" {
+				return errNoAccount
+			}
+			id = a.ID
+			if a.VerifiedAt == nil {
+				if _, err := tx.Exec(ctx, `UPDATE identity.auth_accounts
+					SET password_hash = NULL, email_verified_at = $2, updated_at = $2, version = version + 1
+					WHERE id = $1`, id, now); err != nil {
+					return fmt.Errorf("localauth: claim unverified: %w", err)
+				}
+				if err := revokeAccount(ctx, tx, id, "PASSWORD_CHANGED", now); err != nil {
+					return err
+				}
+			}
+		case errors.Is(err, errNoAccount):
+			id, err = uuid.NewV7()
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO identity.auth_accounts
+				(id, email, email_normalized, email_verified_at, created_at, updated_at)
+				VALUES ($1, $2, $2, $3, $3, $3)`, id, email, now); err != nil {
+				return fmt.Errorf("localauth: create google account: %w", err)
+			}
+		default:
+			return fmt.Errorf("localauth: lock account: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO identity.auth_external_identities
+			(provider, provider_subject, account_id, email, created_at) VALUES ('google', $1, $2, $3, $4)`,
+			sub, id, email, now); err != nil {
+			return fmt.Errorf("localauth: link google: %w", err)
+		}
+		return nil
+	})
+	return id, err
+}

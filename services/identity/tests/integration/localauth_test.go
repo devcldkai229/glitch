@@ -255,3 +255,52 @@ func TestLocalAuthResendThrottle(t *testing.T) {
 		t.Fatalf("resend after a minute: %v", err)
 	}
 }
+
+func TestLocalAuthLinkGoogle(t *testing.T) {
+	p, mail, _, _ := newProvider(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	// New Google user → new verified account without password; same subject → same account.
+	a1, err := p.LinkGoogle(ctx, ports.GoogleIdentity{Subject: "g-1", Email: "new@example.com", EmailVerified: true}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := p.LinkGoogle(ctx, ports.GoogleIdentity{Subject: "g-1", Email: "new@example.com", EmailVerified: true}, now)
+	if err != nil || again != a1 {
+		t.Fatalf("relink: %v %v", again, err)
+	}
+	if _, err := p.InitiatePasswordAuth(ctx, "new@example.com", "anything-at-all"); !errors.Is(err, ports.ErrNotAuthorized) {
+		t.Fatalf("google-only account must have no password: %v", err)
+	}
+
+	// Verified password account with the same email → linked, password kept.
+	const email, pw = "both@example.com", "Both-Pass-1234"
+	up, _ := p.SignUp(ctx, email, pw)
+	_ = p.ConfirmSignUp(ctx, email, mail.code(email, ports.EmailCodeVerify))
+	a2, err := p.LinkGoogle(ctx, ports.GoogleIdentity{Subject: "g-2", Email: email, EmailVerified: true}, now)
+	if err != nil || a2.String() != up.UserSub {
+		t.Fatalf("link existing: %v %v", a2, err)
+	}
+	if _, err := p.InitiatePasswordAuth(ctx, email, pw); err != nil {
+		t.Fatalf("verified password must survive linking: %v", err)
+	}
+
+	// Pre-hijack: a stranger registered the victim's email but never verified.
+	// Google sign-in by the real owner claims it and wipes the stranger's password.
+	const victim, strangerPW = "victim@example.com", "Stranger-Pass-1"
+	if _, err := p.SignUp(ctx, victim, strangerPW); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.LinkGoogle(ctx, ports.GoogleIdentity{Subject: "g-3", Email: victim, EmailVerified: true}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.InitiatePasswordAuth(ctx, victim, strangerPW); !errors.Is(err, ports.ErrNotAuthorized) {
+		t.Fatalf("stranger password must be gone: %v", err)
+	}
+
+	// Unverified Google email never links.
+	if _, err := p.LinkGoogle(ctx, ports.GoogleIdentity{Subject: "g-4", Email: email, EmailVerified: false}, now); !errors.Is(err, ports.ErrNotAuthorized) {
+		t.Fatalf("unverified google email: %v", err)
+	}
+}

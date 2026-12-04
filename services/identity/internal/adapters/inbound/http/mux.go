@@ -24,6 +24,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listsessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/managesessions"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/oauthgoogle"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/requestdeletion"
@@ -49,6 +50,7 @@ type Deps struct {
 	JWKS               func() []byte
 	Issuer             string
 	JWKSURI            string
+	Google             *oauthgoogle.Handler
 	InternalKey        string
 	GetMe              *getme.Handler
 	Sync               *syncprofile.Handler
@@ -115,6 +117,9 @@ func NewMux(deps Deps) http.Handler {
 	mux.HandleFunc("POST /auth/token/refresh", handleRefresh(deps.Tokens))
 	mux.HandleFunc("POST /auth/logout", handleLogout(deps.Tokens))
 	mux.HandleFunc("GET /.well-known/jwks.json", handleJWKS(deps.JWKS))
+	mux.HandleFunc("GET /auth/oauth/google/start", handleGoogleStart(deps.Google))
+	mux.HandleFunc("GET /auth/oauth/google/callback", handleGoogleCallback(deps.Google))
+	mux.HandleFunc("POST /auth/oauth/exchange", handleOAuthExchange(deps.Google))
 	mux.HandleFunc("GET /.well-known/openid-configuration", handleOpenIDConfig(deps.Issuer, deps.JWKSURI))
 
 	internalMW := RequireInternalKey(deps.InternalKey)

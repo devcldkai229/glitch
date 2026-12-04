@@ -15,7 +15,9 @@ import (
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cachedrepo"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/communityclient"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/googleoidc"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/localauth"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/oauthstate"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/resendmail"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/s3store"
@@ -44,6 +46,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listsessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/managesessions"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/oauthgoogle"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/removefriend"
@@ -220,6 +223,27 @@ func main() {
 		avatarAccess = &avatar.AccessHandler{Profiles: repo, Store: store}
 	}
 
+	// Google sign-in needs Redis for the one-time state and login codes.
+	var googleH *oauthgoogle.Handler
+	switch {
+	case !cfg.GoogleConfigured():
+		log.Printf("google sign-in: disabled (GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET unset)")
+	case cache == nil:
+		log.Printf("google sign-in: disabled (needs CACHE_REDIS_ADDRS for state)")
+	default:
+		gc, err := googleoidc.New(googleoidc.Config{
+			ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret, RedirectURL: cfg.GoogleRedirectURL,
+			HTTP: obs.BreakerClient(10*time.Second, obs.NewBreaker("identity", "google")),
+		})
+		if err != nil {
+			log.Fatalf("google: %v", err)
+		}
+		googleH = &oauthgoogle.Handler{
+			Google: gc, Store: &oauthstate.Redis{Client: cache.Client()},
+			Accounts: credentials, Sessions: credentials, WebBaseURL: cfg.WebBaseURL,
+		}
+	}
+
 	verifier := &auth.KeySetVerifier{Issuer: cfg.Issuer, ClientID: cfg.ClientID, Key: signer.PublicKey}
 
 	mux := httpapi.NewMux(httpapi.Deps{
@@ -229,6 +253,7 @@ func main() {
 		JWKS:               signer.JWKS,
 		Issuer:             cfg.Issuer,
 		JWKSURI:            cfg.PublicJWKSURL,
+		Google:             googleH,
 		InternalKey:        cfg.InternalAPIKey,
 		GetMe:              getMeH,
 		Sync:               syncH,

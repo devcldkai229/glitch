@@ -363,3 +363,21 @@ func hashRefresh(token string) ([]byte, bool) {
 	sum := sha256.Sum256([]byte(token))
 	return sum[:], true
 }
+
+var _ ports.ExternalAccounts = (*Provider)(nil)
+
+// LinkGoogle implements ports.ExternalAccounts. Only Google-verified emails link.
+func (p *Provider) LinkGoogle(ctx context.Context, id ports.GoogleIdentity, now time.Time) (uuid.UUID, error) {
+	email := normalize(id.Email)
+	if !id.EmailVerified || id.Subject == "" || email == "" || len(id.Subject) > 255 {
+		return uuid.Nil, ports.ErrNotAuthorized
+	}
+	acct, err := p.Store.linkGoogle(ctx, id.Subject, email, now)
+	if errors.Is(err, errNoAccount) {
+		return uuid.Nil, ports.ErrNotAuthorized
+	}
+	if err != nil {
+		return uuid.Nil, unavailable(ctx, "link google", err)
+	}
+	return acct, nil
+}
