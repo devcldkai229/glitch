@@ -24,6 +24,8 @@ var (
 type Input struct {
 	Email string
 	Code  string
+	// Ticket is the verification_ticket that register returned to this client.
+	Ticket string
 }
 
 // Result is returned on successful confirmation.
@@ -40,13 +42,13 @@ type Handler struct {
 func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	email := strings.TrimSpace(strings.ToLower(in.Email))
 	code := strings.TrimSpace(in.Code)
-	if !register.ValidateEmail(email) || code == "" || len(code) > 64 {
+	if !register.ValidateEmail(email) || code == "" || len(code) > 64 || len(in.Ticket) > 128 {
 		return Result{}, ErrInvalidInput
 	}
 	if h.Pool == nil {
 		return Result{}, ErrUnavailable
 	}
-	err := h.Pool.ConfirmSignUp(ctx, email, code)
+	err := h.Pool.ConfirmSignUp(ctx, email, code, strings.TrimSpace(in.Ticket))
 	if err != nil {
 		return Result{}, mapErr(err)
 	}

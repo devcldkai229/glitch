@@ -38,18 +38,19 @@ function authHeaders(accessToken: string): Record<string, string> {
 
 export async function registerAccount(email: string, password: string) {
   return unwrap(() =>
-    api.post<{ email: string; user_confirmed: boolean }>(
+    api.post<{ email: string; user_confirmed: boolean; verification_ticket?: string }>(
       "/identity/auth/register",
       { email, password },
     ),
   );
 }
 
-export async function verifyEmail(email: string, code: string) {
+/** ticket: the verification_ticket register returned to this browser (GL-ADR-065). */
+export async function verifyEmail(email: string, code: string, ticket: string | null) {
   return unwrap(() =>
     api.post<{ email: string; confirmed: boolean }>(
       "/identity/auth/verify-email",
-      { email, code },
+      { email, code, ticket: ticket ?? "" },
     ),
   );
 }

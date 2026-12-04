@@ -7,14 +7,14 @@ import {
   fetchMembers,
 } from "@/lib/api/community-server";
 import { resolveBatchProfiles } from "@/lib/api/identity-internal";
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 import { memberListItemToView } from "@/lib/community/mappers";
 import type { WorkspaceMembersResponse } from "@/lib/community/workspace-hydrate";
 
 type RouteCtx = { params: Promise<{ idOrSlug: string }> };
 
 export async function GET(req: Request, ctx: RouteCtx) {
-  const session = await getServerSession(authOptions);
+  const session = await getServerSession(bffAuthOptions);
   const token = session?.accessToken;
   if (!token) {
     return NextResponse.json(

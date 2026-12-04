@@ -5,11 +5,11 @@
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 
 /** The session's access token (issued by Identity), or a ready 401 response. */
 export async function requireToken(): Promise<{ token: string } | { response: Response }> {
-  const session = await getServerSession(authOptions);
+  const session = await getServerSession(bffAuthOptions);
   const token = session?.accessToken;
   if (!token) {
     return { response: NextResponse.json({ error: "unauthorized", message: "Sign in required" }, { status: 401 }) };

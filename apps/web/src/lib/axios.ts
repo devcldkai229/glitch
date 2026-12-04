@@ -1,4 +1,6 @@
-import axios from "axios";
+import axios, { type InternalAxiosRequestConfig } from "axios";
+
+import { renewSession } from "@/lib/bff/renew-session";
 
 /**
  * Browser API client. In the browser every call goes to the same-origin BFF
@@ -13,3 +15,16 @@ export const api = axios.create({
   },
   timeout: 20_000,
 });
+
+// A 401 from the gateway may only mean the access token expired: renew the
+// session cookie once (lib/bff/renew-session.ts) and retry the request.
+if (typeof window !== "undefined") {
+  api.interceptors.response.use(undefined, async (error) => {
+    const cfg = error?.config as (InternalAxiosRequestConfig & { _renewed?: boolean }) | undefined;
+    if (error?.response?.status === 401 && cfg && !cfg._renewed && (await renewSession())) {
+      cfg._renewed = true;
+      return api.request(cfg);
+    }
+    throw error;
+  });
+}

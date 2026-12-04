@@ -14,7 +14,7 @@ http:
       rule: Host(`api.localhost`) && PathPrefix(`/identity/auth`)
       entryPoints: [web]
       service: identity
-      middlewares: [identity-public]
+      middlewares: [identity-auth-public]
       priority: 100
     # Service-to-service provision (X-Glitch-Internal-Key; no ForwardAuth)
     identity-internal:

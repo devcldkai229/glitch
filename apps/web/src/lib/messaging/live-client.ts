@@ -4,6 +4,7 @@
  */
 
 import { MessagingError } from "./errors";
+import { renewSession } from "@/lib/bff/renew-session";
 import type {
   HistoryWire,
   MessageWire,
@@ -31,15 +32,19 @@ async function call<T>(
   const headers: Record<string, string> = { Accept: "application/json" };
   if (opts?.body !== undefined) headers["Content-Type"] = "application/json";
   if (opts?.ifMatch !== undefined) headers["If-Match"] = `"${opts.ifMatch}"`;
-  let res: Response;
-  try {
-    res = await fetch(url, {
+  const send = () =>
+    fetch(url, {
       method,
       headers,
       body: opts?.body === undefined ? undefined : JSON.stringify(opts.body),
       credentials: "same-origin",
       cache: "no-store",
     });
+  let res: Response;
+  try {
+    res = await send();
+    // An expired access token: renew the session cookie once, then retry.
+    if (res.status === 401 && (await renewSession())) res = await send();
   } catch {
     throw new MessagingError(0, "network_error", "Network error");
   }

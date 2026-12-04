@@ -1,6 +1,6 @@
 import { getServerSession } from "next-auth";
 
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 import { messagingUrl } from "@/lib/messaging-url";
 
 type RouteCtx = { params: Promise<{ id: string }> };
@@ -16,7 +16,7 @@ const UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a
  * static 160px preview used by the picker grid.
  */
 export async function GET(req: Request, ctx: RouteCtx) {
-  const session = await getServerSession(authOptions);
+  const session = await getServerSession(bffAuthOptions);
   const token = session?.accessToken;
   if (!token) return new Response(null, { status: 401 });
   const { id } = await ctx.params;

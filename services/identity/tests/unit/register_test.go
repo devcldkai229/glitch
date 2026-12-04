@@ -37,7 +37,7 @@ func (s *stubPool) SignUp(ctx context.Context, email, password string) (ports.Si
 	}
 	return ports.SignUpResult{}, nil
 }
-func (s *stubPool) ConfirmSignUp(ctx context.Context, email, code string) error {
+func (s *stubPool) ConfirmSignUp(ctx context.Context, email, code, _ string) error {
 	s.confirms++
 	s.lastCode = code
 	if s.confirm != nil {

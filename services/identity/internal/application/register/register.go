@@ -26,6 +26,8 @@ type Input struct {
 type Result struct {
 	Email         string
 	UserConfirmed bool
+	// VerificationTicket must be sent back with the code to verify-email.
+	VerificationTicket string
 }
 
 // Handler delegates to the credential provider (SignUp). Does not create user_profiles (no onboarding).
@@ -46,7 +48,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	if err != nil {
 		return Result{}, mapErr(err)
 	}
-	return Result{Email: email, UserConfirmed: out.UserConfirmed}, nil
+	return Result{Email: email, UserConfirmed: out.UserConfirmed, VerificationTicket: out.VerificationTicket}, nil
 }
 
 func mapErr(err error) error {

@@ -1,6 +1,6 @@
 import { getServerSession } from "next-auth";
 
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 import { serviceUrl } from "@/lib/bff/services";
 
 type RouteCtx = { params: Promise<{ id: string; name: string }> };
@@ -15,7 +15,7 @@ const FILES = new Set(["movie.webm", "alpha.mp4", "poster.png"]);
  * never changes for an id, so the browser keeps it and revalidates by ETag.
  */
 export async function GET(req: Request, ctx: RouteCtx) {
-  const session = await getServerSession(authOptions);
+  const session = await getServerSession(bffAuthOptions);
   const token = session?.accessToken;
   if (!token) return new Response(null, { status: 401 });
   const { id, name } = await ctx.params;

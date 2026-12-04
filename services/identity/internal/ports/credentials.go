@@ -9,6 +9,9 @@ import (
 type SignUpResult struct {
 	UserConfirmed bool
 	UserSub       string
+	// VerificationTicket goes back to the client that registered only; with
+	// the emailed code it verifies the email (GL-ADR-065). Never logged.
+	VerificationTicket string
 }
 
 // AuthTokens are issued by Identity itself (GL-ADR-065) and handed to the BFF only.
@@ -26,7 +29,7 @@ type AuthTokens struct {
 // its own account store (adapters/outbound/localauth); there is no external IdP.
 type CredentialProvider interface {
 	SignUp(ctx context.Context, email, password string) (SignUpResult, error)
-	ConfirmSignUp(ctx context.Context, email, code string) error
+	ConfirmSignUp(ctx context.Context, email, code, ticket string) error
 	ResendConfirmationCode(ctx context.Context, email string) error
 	InitiatePasswordAuth(ctx context.Context, email, password string) (AuthTokens, error)
 	ForgotPassword(ctx context.Context, email string) error

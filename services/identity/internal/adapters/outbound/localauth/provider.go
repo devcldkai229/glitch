@@ -67,8 +67,15 @@ func (p *Provider) SignUp(ctx context.Context, email, password string) (ports.Si
 	if err != nil {
 		return ports.SignUpResult{}, unavailable(ctx, "code", err)
 	}
+	ticket, binding, err := newTicket()
+	if err != nil {
+		return ports.SignUpResult{}, unavailable(ctx, "ticket", err)
+	}
 	// Codes are hashed with the normalized email (known before the insert).
-	id, taken, err := p.Store.registerPending(ctx, strings.TrimSpace(email), norm, hash, codeHash(norm, purposeVerify, code), p.now())
+	id, taken, err := p.Store.registerPending(ctx, strings.TrimSpace(email), norm, hash, codeHash(norm, purposeVerify, code), binding, p.now())
+	if errors.Is(err, errThrottled) {
+		return ports.SignUpResult{}, ports.ErrAuthRateLimited
+	}
 	if err != nil {
 		return ports.SignUpResult{}, unavailable(ctx, "register", err)
 	}
@@ -79,11 +86,13 @@ func (p *Provider) SignUp(ctx context.Context, email, password string) (ports.Si
 		mailFailures.Inc()
 		return ports.SignUpResult{}, unavailable(ctx, "mail", err)
 	}
-	return ports.SignUpResult{UserConfirmed: false, UserSub: id.String()}, nil
+	return ports.SignUpResult{UserConfirmed: false, UserSub: id.String(), VerificationTicket: ticket}, nil
 }
 
-// ConfirmSignUp verifies the email with the emailed code.
-func (p *Provider) ConfirmSignUp(ctx context.Context, email, code string) error {
+// ConfirmSignUp verifies the email with the emailed code and the ticket that
+// SignUp returned to the registering client. A wrong ticket counts as a wrong
+// code (same answer, same attempt budget).
+func (p *Provider) ConfirmSignUp(ctx context.Context, email, code, ticket string) error {
 	norm := normalize(email)
 	a, err := p.Store.accountByEmail(ctx, norm)
 	if errors.Is(err, errNoAccount) {
@@ -100,7 +109,7 @@ func (p *Provider) ConfirmSignUp(ctx context.Context, email, code string) error 
 	}
 	now := p.now()
 	want := codeHash(norm, purposeVerify, strings.TrimSpace(code))
-	err = p.Store.consumeCode(ctx, a.ID, purposeVerify, equalHash(want), now, func(tx pgx.Tx) error {
+	err = p.Store.consumeCode(ctx, a.ID, purposeVerify, matchVerify(want, ticket), now, func(tx pgx.Tx) error {
 		return markVerified(ctx, tx, a.ID, now)
 	})
 	return codeErr(ctx, err)
@@ -159,8 +168,11 @@ func (p *Provider) InitiatePasswordAuth(ctx context.Context, email, password str
 	}
 	now := p.now()
 	if a.LockedUntil != nil && now.Before(*a.LockedUntil) {
+		// Same work and same answer as a wrong password: a distinct status
+		// (or a fast reply) would tell an attacker that the email exists.
+		p.Hasher.VerifyDummy(ctx, password)
 		logins.WithLabelValues("locked").Inc()
-		return ports.AuthTokens{}, ports.ErrAuthRateLimited
+		return ports.AuthTokens{}, ports.ErrNotAuthorized
 	}
 	if a.PasswordHash == nil || a.Status != "ACTIVE" {
 		p.Hasher.VerifyDummy(ctx, password)
@@ -338,8 +350,34 @@ func codeHash(norm, purpose, code string) []byte {
 	return sum[:]
 }
 
-func equalHash(want []byte) func([]byte) bool {
-	return func(stored []byte) bool { return subtle.ConstantTimeCompare(stored, want) == 1 }
+func equalHash(want []byte) func(stored, binding []byte) bool {
+	return func(stored, _ []byte) bool { return subtle.ConstantTimeCompare(stored, want) == 1 }
+}
+
+// matchVerify accepts the code only with the registration's ticket. Codes
+// issued before binding existed (NULL) need no ticket.
+func matchVerify(want []byte, ticket string) func(stored, binding []byte) bool {
+	got := ticketHash(ticket)
+	return func(stored, binding []byte) bool {
+		codeOK := subtle.ConstantTimeCompare(stored, want) == 1
+		bindOK := binding == nil || subtle.ConstantTimeCompare(binding, got) == 1
+		return codeOK && bindOK
+	}
+}
+
+// Registration tickets: 32 random bytes, base64url; only SHA-256 is stored.
+func newTicket() (ticket string, hash []byte, err error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", nil, err
+	}
+	ticket = base64.RawURLEncoding.EncodeToString(b)
+	return ticket, ticketHash(ticket), nil
+}
+
+func ticketHash(ticket string) []byte {
+	sum := sha256.Sum256([]byte("glitch-register-ticket\x00" + strings.TrimSpace(ticket)))
+	return sum[:]
 }
 
 // Refresh tokens are 32 random bytes, base64url, prefixed so leaks are greppable.

@@ -44,6 +44,15 @@ declare module "next-auth/jwt" {
   }
 }
 
+/**
+ * Refresh this long before the access token (15 min) expires. Larger than the
+ * SessionProvider refetchInterval (5 min) so an open tab always refreshes
+ * through /api/auth/session, the one place that can write the cookie.
+ */
+const REFRESH_AHEAD_MS = 6 * 60_000;
+/** Route handlers treat a token this close to expiry as expired. */
+const READ_SKEW_MS = 30_000;
+
 /** How often the BFF asks Identity whether this session was revoked. */
 const SESSION_CHECK_MS = 60_000;
 
@@ -217,11 +226,13 @@ export const authOptions: NextAuthOptions = {
         return token;
       }
 
-      // Still valid (60s skew)
+      // Still valid. Refresh early (REFRESH_AHEAD_MS > the SessionProvider
+      // poll) so the 5-minute session poll renews the cookie before route
+      // handlers, which cannot write it, ever see an expired token.
       if (
         token.accessToken &&
         token.accessTokenExpires &&
-        Date.now() < token.accessTokenExpires - 60_000
+        Date.now() < token.accessTokenExpires - REFRESH_AHEAD_MS
       ) {
         await enrichFromIdentity(token, false);
         return token;
@@ -284,4 +295,27 @@ export const authOptions: NextAuthOptions = {
     },
   },
   secret: process.env.NEXTAUTH_SECRET,
+};
+
+/**
+ * For getServerSession in route handlers. next-auth 4 cannot write the
+ * session cookie there (its setCookie is a no-op), so a refresh in that path
+ * would rotate the refresh token at Identity and throw the new one away: the
+ * next request would present the old token and Identity would revoke the
+ * whole family as a reuse. This variant never refreshes and never calls
+ * Identity: an expiring token reads as signed out (401), and the browser
+ * renews the cookie through /api/auth/session and retries (lib/bff/client.ts).
+ */
+export const bffAuthOptions: NextAuthOptions = {
+  ...authOptions,
+  callbacks: {
+    ...authOptions.callbacks,
+    async jwt({ token }) {
+      if (!token.accessToken || !token.accessTokenExpires || Date.now() >= token.accessTokenExpires - READ_SKEW_MS) {
+        token.accessToken = undefined;
+        token.error = token.error ?? "RefreshRequired";
+      }
+      return token;
+    },
+  },
 };

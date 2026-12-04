@@ -1,6 +1,6 @@
 import { getServerSession } from "next-auth";
 
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 import { communityUrl } from "@/lib/community-url";
 
 type RouteCtx = { params: Promise<{ id: string; kind: string }> };
@@ -15,7 +15,7 @@ const VERSION = /^[0-9a-f]{1,32}$/;
  * image is cached immutably and a new upload gets a new URL.
  */
 export async function GET(req: Request, ctx: RouteCtx) {
-  const session = await getServerSession(authOptions);
+  const session = await getServerSession(bffAuthOptions);
   const token = session?.accessToken;
   if (!token) return new Response(null, { status: 401 });
   const { id, kind } = await ctx.params;

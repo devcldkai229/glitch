@@ -89,7 +89,12 @@ func (s *Store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 // registerPending creates an unverified account with a VERIFY_EMAIL code, or
 // for an existing unverified account replaces its password and code (the user
 // retries sign-up). taken=true when a verified account already owns the email.
-func (s *Store) registerPending(ctx context.Context, email, norm, hash string, codeHash []byte, now time.Time) (id uuid.UUID, taken bool, err error) {
+// binding is SHA-256 of the registration ticket: only this registration's
+// client can verify the new code, so a second registrant (who may be an
+// attacker) cannot have the inbox owner verify the attacker's password.
+// Re-registering inside codeResendGap is refused (errThrottled) before the
+// password changes, so register cannot be used to mail-bomb an address.
+func (s *Store) registerPending(ctx context.Context, email, norm, hash string, codeHash, binding []byte, now time.Time) (id uuid.UUID, taken bool, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		a, err := scanAccount(tx.QueryRow(ctx,
 			`SELECT `+accountCols+` FROM identity.auth_accounts WHERE email_normalized = $1 FOR UPDATE`, norm))
@@ -99,6 +104,9 @@ func (s *Store) registerPending(ctx context.Context, email, norm, hash string, c
 			return nil
 		case err == nil:
 			id = a.ID
+			if err := throttleCode(ctx, tx, id, purposeVerify, now); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, `UPDATE identity.auth_accounts
 				SET password_hash = $2, password_changed_at = $3, updated_at = $3, version = version + 1
 				WHERE id = $1`, id, hash, now); err != nil {
@@ -122,34 +130,51 @@ func (s *Store) registerPending(ctx context.Context, email, norm, hash string, c
 		default:
 			return fmt.Errorf("localauth: lock account: %w", err)
 		}
-		return insertCode(ctx, tx, id, purposeVerify, codeHash, now, false)
+		return insertCode(ctx, tx, id, purposeVerify, codeHash, binding, now, false)
 	})
 	return id, taken, err
 }
 
 // issueCode stores a new code for an existing account. It refuses (errThrottled)
-// when the previous open code is younger than codeResendGap.
+// when the previous open code is younger than codeResendGap. A resent
+// verification code keeps the registration binding of the code it replaces.
 func (s *Store) issueCode(ctx context.Context, accountID uuid.UUID, purpose string, codeHash []byte, now time.Time) error {
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		// Serialize code issue per account.
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM identity.auth_accounts WHERE id = $1 FOR UPDATE`, accountID); err != nil {
 			return fmt.Errorf("localauth: lock account: %w", err)
 		}
-		return insertCode(ctx, tx, accountID, purpose, codeHash, now, true)
+		var binding []byte
+		if purpose == purposeVerify {
+			err := tx.QueryRow(ctx, `SELECT binding_hash FROM identity.auth_email_codes
+				WHERE account_id = $1 AND purpose = $2 ORDER BY created_at DESC LIMIT 1`, accountID, purpose).Scan(&binding)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("localauth: code binding: %w", err)
+			}
+		}
+		return insertCode(ctx, tx, accountID, purpose, codeHash, binding, now, true)
 	})
 }
 
-func insertCode(ctx context.Context, tx pgx.Tx, accountID uuid.UUID, purpose string, codeHash []byte, now time.Time, throttle bool) error {
+// throttleCode refuses a new code while the newest open one is younger than codeResendGap.
+func throttleCode(ctx context.Context, tx pgx.Tx, accountID uuid.UUID, purpose string, now time.Time) error {
+	var last time.Time
+	err := tx.QueryRow(ctx, `SELECT created_at FROM identity.auth_email_codes
+		WHERE account_id = $1 AND purpose = $2 AND consumed_at IS NULL
+		ORDER BY created_at DESC LIMIT 1`, accountID, purpose).Scan(&last)
+	if err == nil && now.Sub(last) < codeResendGap {
+		return errThrottled
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("localauth: last code: %w", err)
+	}
+	return nil
+}
+
+func insertCode(ctx context.Context, tx pgx.Tx, accountID uuid.UUID, purpose string, codeHash, binding []byte, now time.Time, throttle bool) error {
 	if throttle {
-		var last time.Time
-		err := tx.QueryRow(ctx, `SELECT created_at FROM identity.auth_email_codes
-			WHERE account_id = $1 AND purpose = $2 AND consumed_at IS NULL
-			ORDER BY created_at DESC LIMIT 1`, accountID, purpose).Scan(&last)
-		if err == nil && now.Sub(last) < codeResendGap {
-			return errThrottled
-		}
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("localauth: last code: %w", err)
+		if err := throttleCode(ctx, tx, accountID, purpose, now); err != nil {
+			return err
 		}
 	}
 	// Only the newest code is valid.
@@ -162,26 +187,26 @@ func insertCode(ctx context.Context, tx pgx.Tx, accountID uuid.UUID, purpose str
 		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO identity.auth_email_codes
-		(id, account_id, purpose, code_hash, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6)`,
-		id, accountID, purpose, codeHash, now, now.Add(codeTTL)); err != nil {
+		(id, account_id, purpose, code_hash, binding_hash, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		id, accountID, purpose, codeHash, binding, now, now.Add(codeTTL)); err != nil {
 		return fmt.Errorf("localauth: insert code: %w", err)
 	}
 	return nil
 }
 
-// consumeCode checks codeHash against the newest open code. A wrong code
-// counts an attempt (committed); after maxCodeAttempts the code is dead.
-// On success onOK runs in the same transaction.
-func (s *Store) consumeCode(ctx context.Context, accountID uuid.UUID, purpose string, match func(stored []byte) bool, now time.Time, onOK func(pgx.Tx) error) error {
+// consumeCode checks the newest open code with match(code hash, binding
+// hash). A wrong code counts an attempt (committed); after maxCodeAttempts
+// the code is dead. On success onOK runs in the same transaction.
+func (s *Store) consumeCode(ctx context.Context, accountID uuid.UUID, purpose string, match func(stored, binding []byte) bool, now time.Time, onOK func(pgx.Tx) error) error {
 	wrong := false
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		var id uuid.UUID
-		var stored []byte
+		var stored, binding []byte
 		var attempts int
 		var expires time.Time
-		err := tx.QueryRow(ctx, `SELECT id, code_hash, attempts, expires_at FROM identity.auth_email_codes
+		err := tx.QueryRow(ctx, `SELECT id, code_hash, binding_hash, attempts, expires_at FROM identity.auth_email_codes
 			WHERE account_id = $1 AND purpose = $2 AND consumed_at IS NULL
-			ORDER BY created_at DESC LIMIT 1 FOR UPDATE`, accountID, purpose).Scan(&id, &stored, &attempts, &expires)
+			ORDER BY created_at DESC LIMIT 1 FOR UPDATE`, accountID, purpose).Scan(&id, &stored, &binding, &attempts, &expires)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errCodeInvalid
 		}
@@ -191,7 +216,7 @@ func (s *Store) consumeCode(ctx context.Context, accountID uuid.UUID, purpose st
 		if !now.Before(expires) || attempts >= maxCodeAttempts {
 			return errCodeInvalid
 		}
-		if !match(stored) {
+		if !match(stored, binding) {
 			wrong = true
 			_, err := tx.Exec(ctx, `UPDATE identity.auth_email_codes SET attempts = attempts + 1 WHERE id = $1`, id)
 			return err // commit the attempt

@@ -16,6 +16,7 @@ export function VerifyEmailForm() {
   const t = useT();
   const router = useRouter();
   const previewEmail = useAuthPreviewStore((s) => s.previewEmail);
+  const verificationTicket = useAuthPreviewStore((s) => s.verificationTicket);
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -38,7 +39,7 @@ export function VerifyEmailForm() {
     setInfo(null);
     setSubmitting(true);
     try {
-      await verifyEmail(previewEmail, code);
+      await verifyEmail(previewEmail, code, verificationTicket);
       router.push("/login?next=/onboarding");
     } catch (err) {
       const apiErr = normalizeApiError(err);

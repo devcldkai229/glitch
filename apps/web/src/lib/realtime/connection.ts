@@ -16,6 +16,7 @@
  */
 
 import { backoffMs, closeAction, type ServerFrame } from "@/lib/realtime/routing";
+import { renewSession } from "@/lib/bff/renew-session";
 
 export type ConnectionState = "idle" | "connecting" | "open" | "reconnecting" | "offline";
 
@@ -227,7 +228,10 @@ export class RealtimeConnection {
   }
 
   private async fetchTicket(): Promise<{ ticket: string; wsUrl: string | null } | "signed-out"> {
-    const res = await fetch("/api/realtime/ticket", { method: "POST", credentials: "same-origin", cache: "no-store" });
+    const send = () => fetch("/api/realtime/ticket", { method: "POST", credentials: "same-origin", cache: "no-store" });
+    let res = await send();
+    // An expired access token: renew the session cookie once, then retry.
+    if (res.status === 401 && (await renewSession())) res = await send();
     if (res.status === 401) return "signed-out";
     if (!res.ok) throw new Error(`ticket ${res.status}`);
     return (await res.json()) as { ticket: string; wsUrl: string | null };

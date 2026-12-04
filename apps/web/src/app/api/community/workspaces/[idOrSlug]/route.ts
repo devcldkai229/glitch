@@ -8,7 +8,7 @@ import {
   fetchMyPermissions,
 } from "@/lib/api/community-server";
 import { resolveBatchProfiles } from "@/lib/api/identity-internal";
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 import {
   channelTreeToView,
   communityHeaderToAdminMeta,
@@ -19,7 +19,7 @@ import type { WorkspaceHydrateResponse } from "@/lib/community/workspace-hydrate
 type RouteCtx = { params: Promise<{ idOrSlug: string }> };
 
 export async function GET(_req: Request, ctx: RouteCtx) {
-  const session = await getServerSession(authOptions);
+  const session = await getServerSession(bffAuthOptions);
   const token = session?.accessToken;
   if (!token) {
     return NextResponse.json(

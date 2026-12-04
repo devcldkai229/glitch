@@ -1,7 +1,7 @@
 import { getServerSession } from "next-auth";
 import { type NextRequest, NextResponse } from "next/server";
 
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 import { appOriginFrom, checkSameOrigin } from "@/lib/bff/request-guard";
 import { upstreamJson } from "@/lib/bff/upstream";
 import { isLocale, LOCALE_COOKIE, LOCALE_COOKIE_MAX_AGE } from "@/i18n/config";
@@ -24,7 +24,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     return NextResponse.json({ error: "invalid_input", message: "unsupported locale" }, { status: 400 });
   }
   let saved = false;
-  const token = (await getServerSession(authOptions))?.accessToken;
+  const token = (await getServerSession(bffAuthOptions))?.accessToken;
   if (token) {
     try {
       await upstreamJson("identity", "/me", { method: "PATCH", token, body: { locale }, timeoutMs: 5_000 });

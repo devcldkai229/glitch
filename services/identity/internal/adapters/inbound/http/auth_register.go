@@ -20,8 +20,9 @@ type registerRequest struct {
 }
 
 type verifyEmailRequest struct {
-	Email string `json:"email"`
-	Code  string `json:"code"`
+	Email  string `json:"email"`
+	Code   string `json:"code"`
+	Ticket string `json:"ticket"`
 }
 
 type emailOnlyRequest struct {
@@ -75,8 +76,9 @@ func handleRegister(h *register.Handler) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{
-			"email":          out.Email,
-			"user_confirmed": out.UserConfirmed,
+			"email":               out.Email,
+			"user_confirmed":      out.UserConfirmed,
+			"verification_ticket": out.VerificationTicket,
 		})
 	}
 }
@@ -88,8 +90,8 @@ func handleVerifyEmail(h *verifyemail.Handler) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
 			return
 		}
-		out, err := h.Handle(r.Context(), verifyemail.Input{Email: req.Email, Code: req.Code})
-		req.Code = ""
+		out, err := h.Handle(r.Context(), verifyemail.Input{Email: req.Email, Code: req.Code, Ticket: req.Ticket})
+		req.Code, req.Ticket = "", ""
 		if err != nil {
 			writeAuthError(w, err)
 			return

@@ -1,7 +1,7 @@
 import { getServerSession } from "next-auth";
 
 import { resolveBatchProfiles } from "@/lib/api/identity-internal";
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 import { BUCKETS, rateLimit } from "@/lib/bff/rate-limit";
 import { appOriginFrom, BodyTooLarge, checkSameOrigin, readBoundedBody } from "@/lib/bff/request-guard";
 import { privateJson } from "@/lib/bff/session";
@@ -14,7 +14,7 @@ export async function voiceGuard(req: Request, maxBytes = 8 * 1024): Promise<
   if (checkSameOrigin(req.method, req.headers, appOriginFrom(process.env.NEXTAUTH_URL))) {
     return { response: privateJson({ error: "FORBIDDEN", message: "Cross-origin request refused" }, 403) };
   }
-  const session = await getServerSession(authOptions);
+  const session = await getServerSession(bffAuthOptions);
   const token = session?.accessToken;
   const userId = session?.userId;
   if (!token || !userId) return { response: privateJson({ error: "unauthorized", message: "Sign in required" }, 401) };

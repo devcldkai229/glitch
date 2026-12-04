@@ -1,7 +1,7 @@
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 import {
   boundedQuery,
   FORWARD_REQUEST_HEADERS,
@@ -42,7 +42,7 @@ async function handle(req: Request, ctx: RouteCtx): Promise<Response> {
   const bad = validateParams(route.service, path ?? []);
   if (bad) return json(400, "invalid_input", `Malformed ${bad}`);
 
-  const session = await getServerSession(authOptions);
+  const session = await getServerSession(bffAuthOptions);
   const token = session?.accessToken;
   if (!token && !route.public) return json(401, "unauthorized", "Sign in required");
 

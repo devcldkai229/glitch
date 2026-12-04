@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 
 import { fetchMemberCard, fetchMyCommunities } from "@/lib/api/community-server";
 import type { MeProfile } from "@/lib/api/identity-types";
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 import { identityUrl } from "@/lib/identity-url";
 
 type RouteCtx = { params: Promise<{ handle: string }> };
@@ -33,7 +33,7 @@ const MAX_MUTUAL_CHECKS = 30;
  * member there — Community authorizes each lookup.
  */
 export async function GET(_req: Request, ctx: RouteCtx) {
-  const session = await getServerSession(authOptions);
+  const session = await getServerSession(bffAuthOptions);
   const token = session?.accessToken;
   if (!token) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const { handle: raw } = await ctx.params;

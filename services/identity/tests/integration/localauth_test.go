@@ -91,6 +91,7 @@ func TestLocalAuthRegisterVerifyLoginRefresh(t *testing.T) {
 	const email, pw = "ana@example.com", "Correct-Horse-9"
 
 	up, err := p.SignUp(ctx, "Ana@Example.com ", pw)
+	ticket := up.VerificationTicket
 	if err != nil || up.UserSub == "" || up.UserConfirmed {
 		t.Fatalf("signup: %+v %v", up, err)
 	}
@@ -101,13 +102,16 @@ func TestLocalAuthRegisterVerifyLoginRefresh(t *testing.T) {
 	if _, err := p.InitiatePasswordAuth(ctx, email, "nope-nope-nope"); !errors.Is(err, ports.ErrNotAuthorized) {
 		t.Fatalf("wrong password: %v", err)
 	}
-	if err := p.ConfirmSignUp(ctx, email, "000000x"); !errors.Is(err, ports.ErrInvalidCode) {
+	if err := p.ConfirmSignUp(ctx, email, "000000x", ticket); !errors.Is(err, ports.ErrInvalidCode) {
 		t.Fatalf("bad code: %v", err)
 	}
-	if err := p.ConfirmSignUp(ctx, email, mail.code(email, ports.EmailCodeVerify)); err != nil {
+	if err := p.ConfirmSignUp(ctx, email, mail.code(email, ports.EmailCodeVerify), "wrong-ticket"); !errors.Is(err, ports.ErrInvalidCode) {
+		t.Fatalf("right code, wrong ticket: %v", err)
+	}
+	if err := p.ConfirmSignUp(ctx, email, mail.code(email, ports.EmailCodeVerify), ticket); err != nil {
 		t.Fatalf("confirm: %v", err)
 	}
-	if err := p.ConfirmSignUp(ctx, email, "123456"); !errors.Is(err, ports.ErrAlreadyConfirmed) {
+	if err := p.ConfirmSignUp(ctx, email, "123456", ticket); !errors.Is(err, ports.ErrAlreadyConfirmed) {
 		t.Fatalf("second confirm: %v", err)
 	}
 	if _, err := p.SignUp(ctx, email, pw); !errors.Is(err, ports.ErrEmailTaken) {
@@ -168,10 +172,11 @@ func TestLocalAuthPasswordResetAndLockout(t *testing.T) {
 	p, mail, clk, _ := newProvider(t)
 	ctx := context.Background()
 	const email, pw, pw2 = "bo@example.com", "First-Pass-123", "Second-Pass-456"
-	if _, err := p.SignUp(ctx, email, pw); err != nil {
+	up, err := p.SignUp(ctx, email, pw)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.ConfirmSignUp(ctx, email, mail.code(email, ports.EmailCodeVerify)); err != nil {
+	if err := p.ConfirmSignUp(ctx, email, mail.code(email, ports.EmailCodeVerify), up.VerificationTicket); err != nil {
 		t.Fatal(err)
 	}
 	live, err := p.InitiatePasswordAuth(ctx, email, pw)
@@ -220,12 +225,17 @@ func TestLocalAuthPasswordResetAndLockout(t *testing.T) {
 		t.Fatalf("new password: %v", err)
 	}
 
-	// Ten wrong passwords lock the account for 15 minutes, even for the right one.
+	// Ten wrong passwords lock the account for 15 minutes, even for the right
+	// one. While locked the answer equals a wrong password or an unknown email
+	// (no account enumeration through a distinct status).
 	for i := 0; i < 10; i++ {
 		_, _ = p.InitiatePasswordAuth(ctx, email, "wrong-wrong-wrong")
 	}
-	if _, err := p.InitiatePasswordAuth(ctx, email, pw2); !errors.Is(err, ports.ErrAuthRateLimited) {
+	if _, err := p.InitiatePasswordAuth(ctx, email, pw2); !errors.Is(err, ports.ErrNotAuthorized) {
 		t.Fatalf("locked: %v", err)
+	}
+	if _, err := p.InitiatePasswordAuth(ctx, "nobody@example.com", pw2); !errors.Is(err, ports.ErrNotAuthorized) {
+		t.Fatalf("unknown email: %v", err)
 	}
 	clk.add(16 * time.Minute)
 	if _, err := p.InitiatePasswordAuth(ctx, email, pw2); err != nil {
@@ -256,6 +266,47 @@ func TestLocalAuthResendThrottle(t *testing.T) {
 	}
 }
 
+// A second registration of an unverified email (possibly an attacker with
+// their own password) must not let the inbox owner verify that password, and
+// cannot be repeated faster than the resend gap.
+func TestLocalAuthReRegistrationCannotTakeOverVerification(t *testing.T) {
+	p, mail, clk, _ := newProvider(t)
+	ctx := context.Background()
+	const email, ownerPW, attackerPW = "dee@example.com", "Owner-Pass-1234", "Attacker-Pass-99"
+	owner, err := p.SignUp(ctx, email, ownerPW)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.SignUp(ctx, email, attackerPW); !errors.Is(err, ports.ErrAuthRateLimited) {
+		t.Fatalf("re-register inside the resend gap: %v", err)
+	}
+	clk.add(61 * time.Second)
+	attacker, err := p.SignUp(ctx, email, attackerPW)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newest := mail.code(email, ports.EmailCodeVerify)
+	// The owner types the newest emailed code into their own (older) page.
+	if err := p.ConfirmSignUp(ctx, email, newest, owner.VerificationTicket); !errors.Is(err, ports.ErrInvalidCode) {
+		t.Fatalf("old ticket must not verify the newer registration: %v", err)
+	}
+	// The attacker has the ticket but not the inbox.
+	if err := p.ConfirmSignUp(ctx, email, "000000", attacker.VerificationTicket); !errors.Is(err, ports.ErrInvalidCode) {
+		t.Fatalf("attacker without the code: %v", err)
+	}
+	if _, err := p.InitiatePasswordAuth(ctx, email, attackerPW); !errors.Is(err, ports.ErrUserNotConfirmed) {
+		t.Fatalf("attacker password must stay unverified: %v", err)
+	}
+	// A resend keeps the binding of the registration it belongs to.
+	clk.add(61 * time.Second)
+	if err := p.ResendConfirmationCode(ctx, email); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ConfirmSignUp(ctx, email, mail.code(email, ports.EmailCodeVerify), owner.VerificationTicket); !errors.Is(err, ports.ErrInvalidCode) {
+		t.Fatalf("resent code with the old ticket: %v", err)
+	}
+}
+
 func TestLocalAuthLinkGoogle(t *testing.T) {
 	p, mail, _, _ := newProvider(t)
 	ctx := context.Background()
@@ -277,7 +328,7 @@ func TestLocalAuthLinkGoogle(t *testing.T) {
 	// Verified password account with the same email → linked, password kept.
 	const email, pw = "both@example.com", "Both-Pass-1234"
 	up, _ := p.SignUp(ctx, email, pw)
-	_ = p.ConfirmSignUp(ctx, email, mail.code(email, ports.EmailCodeVerify))
+	_ = p.ConfirmSignUp(ctx, email, mail.code(email, ports.EmailCodeVerify), up.VerificationTicket)
 	a2, err := p.LinkGoogle(ctx, ports.GoogleIdentity{Subject: "g-2", Email: email, EmailVerified: true}, now)
 	if err != nil || a2.String() != up.UserSub {
 		t.Fatalf("link existing: %v %v", a2, err)

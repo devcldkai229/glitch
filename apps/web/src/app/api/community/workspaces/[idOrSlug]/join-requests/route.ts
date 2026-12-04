@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { IdentityApiError } from "@/lib/api/errors";
 import { fetchCommunityHeader, fetchJoinRequests } from "@/lib/api/community-server";
 import { resolveBatchProfiles } from "@/lib/api/identity-internal";
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 import { joinRequestItemToView } from "@/lib/community/mappers";
 
 type RouteCtx = { params: Promise<{ idOrSlug: string }> };
@@ -15,7 +15,7 @@ type RouteCtx = { params: Promise<{ idOrSlug: string }> };
  * the users it returned — the same pattern as the members route.
  */
 export async function GET(req: Request, ctx: RouteCtx) {
-  const session = await getServerSession(authOptions);
+  const session = await getServerSession(bffAuthOptions);
   const token = session?.accessToken;
   if (!token) {
     return NextResponse.json({ error: "unauthorized", message: "Sign in required" }, { status: 401 });

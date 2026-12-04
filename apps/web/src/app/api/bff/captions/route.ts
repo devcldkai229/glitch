@@ -1,7 +1,7 @@
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 import { BUCKETS, rateLimit } from "@/lib/bff/rate-limit";
 import { serviceUrl } from "@/lib/bff/services";
 
@@ -26,7 +26,7 @@ function json(status: number, error: string, message: string, headers?: Record<s
 }
 
 export async function GET(req: Request): Promise<Response> {
-  const session = await getServerSession(authOptions);
+  const session = await getServerSession(bffAuthOptions);
   const token = session?.accessToken;
   if (!token || !session?.userId) return json(401, "unauthorized", "Sign in required");
   const retry = await rateLimit(`u:${session.userId}`, BUCKETS.user);

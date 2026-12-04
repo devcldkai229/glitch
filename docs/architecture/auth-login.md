@@ -21,8 +21,8 @@
 
 | Method | Path | Body | Success | Caller |
 |--------|------|------|---------|--------|
-| `POST` | `/auth/register` | `{email, password}` | `201` | BFF/browser |
-| `POST` | `/auth/verify-email` | `{email, code}` | `200` | browser |
+| `POST` | `/auth/register` | `{email, password}` | `201 {email, user_confirmed, verification_ticket}`; re-registering an unverified email inside 60 s → `429` | BFF/browser |
+| `POST` | `/auth/verify-email` | `{email, code, ticket}` | `200`; `ticket` is the `verification_ticket` from register (resent codes keep it) | browser |
 | `POST` | `/auth/resend-verification` | `{email}` | `202` (≥ 60 s between sends) | browser |
 | `POST` | `/auth/login` | `{email, password}` | `200 {access_token, refresh_token, expires_in, token_type}` | **BFF only** |
 | `POST` | `/auth/token/refresh` | `{refresh_token}` | `200` rotated pair; `401 invalid_grant` when revoked/expired/reused | **BFF only** |
@@ -35,6 +35,10 @@
 | `GET` | `/.well-known/jwks.json`, `/.well-known/openid-configuration` | — | public keys (current + previous for rotation) | services |
 
 Error codes: `invalid_input` (400), `invalid_credentials` (401), `invalid_grant` (401), `unconfirmed` (403), `rate_limited` (429), `unavailable` (503). Codes are 6 digits, 15 min, at most 5 attempts.
+
+- A verification code only works with the ticket of the registration that issued it (SHA-256 in `auth_email_codes.binding_hash`). Someone who re-registers an unverified email with their own password therefore cannot get the inbox owner to verify that password; a wrong ticket counts as a wrong code. The browser keeps the ticket in memory (`auth-preview-store`), like the email.
+- A locked account answers like a wrong password (`401 invalid_credentials`, dummy hash first), so the lock reveals neither the account nor the lock.
+- Traefik rate-limits the public `/identity/auth/*` routes per client IP (`identity-auth-rate-limit`: 30/min, burst 10).
 
 ## Login (custom UI)
 
@@ -80,6 +84,6 @@ The access token is read server-side only (`getServerSession`); refresh tokens l
 1. `cd deploy/docker && docker compose up -d`, `pnpm services:env`, `pnpm services:run`, web dev.
 2. `curl -s http://localhost:8081/.well-known/jwks.json` lists one RSA key.
 3. Register, read the code in Mailpit (http://localhost:8025), verify, sign in.
-4. Wrong password → "Invalid email or password."; 10 wrong → locked for 15 min.
+4. Wrong password → "Invalid email or password."; 10 wrong → locked for 15 min (still the same message).
 5. Wait > 15 min: requests keep working (refresh).
 6. Logout; `/app` asks to sign in again.

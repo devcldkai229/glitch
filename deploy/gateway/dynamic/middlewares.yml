@@ -227,6 +227,23 @@ http:
           - glitch-compress
           - glitch-secure-headers
           - strip-identity
+    # Password, code and token endpoints (GL-ADR-065): per client address,
+    # 30 requests a minute. Slows credential stuffing, code guessing and the
+    # account-lockout griefing of /auth/login; Identity still locks an account
+    # after 10 failures and the BFF has its own per-IP bucket.
+    identity-auth-rate-limit:
+      rateLimit:
+        average: 30
+        period: 1m
+        burst: 10
+    identity-auth-public:
+      chain:
+        middlewares:
+          - glitch-cors
+          - identity-auth-rate-limit
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-identity
     community-public:
       chain:
         middlewares:

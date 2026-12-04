@@ -43,7 +43,7 @@ func (m *mockPool) SignUp(ctx context.Context, email, password string) (ports.Si
 	}
 	return ports.SignUpResult{UserConfirmed: false, UserSub: "mock-sub"}, nil
 }
-func (m *mockPool) ConfirmSignUp(ctx context.Context, email, code string) error {
+func (m *mockPool) ConfirmSignUp(ctx context.Context, email, code, _ string) error {
 	m.confirms.Add(1)
 	if m.confirmFn != nil {
 		return m.confirmFn(ctx, email, code)
