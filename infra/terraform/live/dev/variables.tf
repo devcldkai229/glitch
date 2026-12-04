@@ -45,6 +45,12 @@ variable "enable_cognito" {
   default     = true
 }
 
+variable "cognito_deletion_protection" {
+  description = "Keep true. GL-ADR-071 retirement: apply once with false, then set enable_cognito = false and apply again."
+  type        = bool
+  default     = true
+}
+
 variable "enable_messaging" {
   description = "Provision SNS topic + SQS queues. Keep false until separately approved."
   type        = bool

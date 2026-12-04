@@ -7,6 +7,9 @@ aws_profile         = "glitch-dev"
 expected_account_id = "123456789012"
 
 enable_cognito   = true
+# GL-ADR-071 retires Cognito: 1) cognito_deletion_protection = false, plan + apply;
+# 2) enable_cognito = false, plan + apply (deletes the pool and its users).
+cognito_deletion_protection = true
 enable_messaging = false
 enable_storage   = false
 

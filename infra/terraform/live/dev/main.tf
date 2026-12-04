@@ -19,6 +19,7 @@ module "cognito" {
   callback_urls             = var.callback_urls
   logout_urls               = var.logout_urls
   enable_user_password_auth = var.enable_user_password_auth
+  deletion_protection       = var.cognito_deletion_protection
 }
 
 module "messaging" {

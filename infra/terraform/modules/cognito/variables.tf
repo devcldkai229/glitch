@@ -114,3 +114,9 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "deletion_protection" {
+  description = "Cognito deletion protection. Set false only to retire the pool (GL-ADR-071), then disable the module."
+  type        = bool
+  default     = true
+}

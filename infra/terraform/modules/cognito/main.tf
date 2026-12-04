@@ -1,6 +1,9 @@
 # Real AWS Cognito User Pool (GL-ADR-019/023).
 # Email/password (SRP) + optional Google federation via Hosted UI.
-# deletion_protection + lifecycle.prevent_destroy: refuse accidental destroy.
+# deletion_protection refuses deleting the pool while ACTIVE. GL-ADR-071 retires
+# Cognito in two applies: cognito_deletion_protection = false, then
+# enable_cognito = false (live/dev). prevent_destroy was removed so the second
+# step can be planned; tf-dev.ps1 still refuses the destroy subcommand.
 # Do not create users or passwords in Terraform.
 
 locals {
@@ -31,7 +34,7 @@ locals {
 resource "aws_cognito_user_pool" "main" {
   name                = var.user_pool_name
   user_pool_tier      = var.user_pool_tier
-  deletion_protection = "ACTIVE"
+  deletion_protection = var.deletion_protection ? "ACTIVE" : "INACTIVE"
   mfa_configuration   = "OFF"
 
   username_attributes      = ["email"]
@@ -75,9 +78,6 @@ resource "aws_cognito_user_pool" "main" {
 
   tags = local.common_tags
 
-  lifecycle {
-    prevent_destroy = true
-  }
 }
 
 resource "aws_cognito_identity_provider" "google" {
@@ -100,7 +100,6 @@ resource "aws_cognito_identity_provider" "google" {
   }
 
   lifecycle {
-    prevent_destroy = true
     # Cognito fills extra OIDC URLs into provider_details after create.
     ignore_changes = [
       provider_details["attributes_url"],
@@ -120,9 +119,6 @@ resource "aws_cognito_user_pool_domain" "main" {
   domain       = var.domain_prefix
   user_pool_id = aws_cognito_user_pool.main.id
 
-  lifecycle {
-    prevent_destroy = true
-  }
 }
 
 resource "aws_cognito_user_pool_client" "main" {
@@ -156,7 +152,4 @@ resource "aws_cognito_user_pool_client" "main" {
   # App client must wait for Google IdP when enabled (supported_identity_providers reference).
   depends_on = [aws_cognito_identity_provider.google]
 
-  lifecycle {
-    prevent_destroy = true
-  }
 }
