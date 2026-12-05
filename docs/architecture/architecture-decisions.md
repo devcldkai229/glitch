@@ -40,7 +40,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-020 | **Accepted** | Persistence: goose SQL = schema source of truth; GORM mapping/CRUD only (no AutoMigrate); pgx for hot-path native SQL; enums as `text + CHECK` | Closes deferred DB choices in ADR-018 for first entity PR |
 | GL-ADR-021 | **Accepted** | Edge: Traefik file provider under `deploy/gateway/` + ForwardAuth JWT via `services/gateway-auth`; Community remains RBAC authority | Local fixture JWKS/JWT only for Compose/tests — not Cognito E2E |
 | GL-ADR-022 | **Accepted — updated** | `live/dev` owns real AWS; isolated `live/local` owns disposable LocalStack SNS/SQS/S3 and contains no Cognito | Emulator state/resources never share ownership with AWS Cognito |
-| GL-ADR-023 | **Accepted — updated** | `live/dev`: Cognito-first (`enable_cognito=true`); messaging/storage modules gated off by default; Google Hosted UI + email/password SRP | Apply needs explicit per-plan approval |
+| GL-ADR-023 | **Superseded by GL-ADR-065** (pool deleted 2026-12-05) | `live/dev`: Cognito-first (`enable_cognito=true`); messaging/storage modules gated off by default; Google Hosted UI + email/password SRP | Apply needs explicit per-plan approval |
 | GL-ADR-024 | **Accepted** | Onboarding Identity-owned: PATCH/me, interests, complete; DiceBear vs LocalStack `glitch-local-assets`; NextAuth Cognito PKCE after verify | No AWS S3; no Terraform apply in onboarding slice |
 | GL-ADR-025 | **Accepted** | First-party Login UI + Identity `POST /auth/login` (`USER_PASSWORD_AUTH`) via NextAuth Credentials BFF; refresh never to browser | Cognito App Client flag PLAN_ONLY until apply approved |
 | GL-ADR-028 | **Accepted** (2026-11-19, owner decision) | Payments: **PayOS** payment links (VietQR / bank app) are the real channel; prices are VND (PLUS 99.000 ₫, COMMUNITY_PRO 399.000 ₫/month). Cards are a **simulated vault**: validated locally (Luhn, expiry, CVC shape), only brand/last4/expiry/holder + an HMAC fingerprint are stored (never the number or CVC), and charges follow test-card rules (…0002 declined, …9995 insufficient funds). Every outcome goes through the one `Store.PaymentEvent` path with event_key = attempt id (applied once). PayOS webhooks are public and trusted only after the checksum signature verifies; the return page also polls the link so local dev works without a public webhook URL. `cmd/payos-mock` (loopback only) speaks the PayOS API for development | No card processor and no PCI scope: real card acquiring needs its own ADR (tokenisation by a PSP, never raw PANs here). Renewals charge the default saved card (worker). Real PayOS keys go only in local `.env` / a secret store |
@@ -247,7 +247,7 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 - **Date:** 2026-10-22
 - **Context:** Cognito now exists in real AWS, while local development needs inspectable SNS/SQS/S3 resources without enabling their real-AWS feature flags or emulating identity.
 - **Decision:**
-  - `infra/terraform/live/dev` is the sole **real AWS** root. Its provider uses `profile` + `allowed_account_ids`; it has no LocalStack endpoints. Cognito remains enabled while real SNS/SQS/S3 flags stay off by default.
+  - `infra/terraform/live/dev` is the sole **real AWS** root. Its provider uses `profile` + `allowed_account_ids`; it has no LocalStack endpoints. Cognito was removed (GL-ADR-065); real SNS/SQS/S3 flags stay off by default.
   - `infra/terraform/live/local` is an isolated LocalStack root. It reuses the `messaging` and `storage` modules to create SNS/SQS/DLQs/subscriptions and S3 buckets at `localhost:4566`.
   - `live/local` contains no Cognito module, variable or endpoint. LocalStack Compose enables only `sns,sqs,s3`; authentication continues against the real Cognito issuer/JWKS.
   - Real and emulated resources use separate provider configurations and state files. A single Terraform state must never mix both environments.
@@ -262,7 +262,7 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 
 ## 3.7 GL-ADR-023 — Cognito-first in `live/dev` (+ Google Hosted UI)
 
-- **Status:** Accepted — updated 2026-10-20 (HCL/static; apply gated)
+- **Status:** Superseded by GL-ADR-065 on 2026-12-05: the pool was deleted and `modules/cognito` removed. Kept for history.
 - **Date:** 2026-10-20
 - **Context:** Need real Cognito User Pools (Lite) with email/password and Google federation before enabling other AWS services.
 - **Decision:**

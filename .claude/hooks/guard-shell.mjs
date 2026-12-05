@@ -112,7 +112,7 @@ const PROTECTED_RM_TARGETS = new Set([
 const REGEX_RULES = [
   {
     re: /\b(?:terraform|tofu)\b(?:\s+-chdir=\S+)?\s+(?:apply|destroy|import|taint|untaint|force-unlock|refresh|state\s+(?:rm|mv|push|pull|replace-provider)|workspace\s+(?:delete|new|select))\b/i,
-    why: "Terraform state/resource mutation (apply/destroy/import/state/refresh). live/dev manages real AWS Cognito; live/local state is still owned by the human. Prepare the plan and ask the user to run it.",
+    why: "Terraform state/resource mutation (apply/destroy/import/state/refresh). live/dev manages real AWS; live/local state is still owned by the human. Prepare the plan and ask the user to run it.",
   },
   {
     re: /\b(?:terraform|tofu)\b.*\binit\b.*(?:-migrate-state|-force-copy)\b/i,

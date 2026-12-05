@@ -1,6 +1,6 @@
 ---
 name: terraform-plan-review
-description: Read-only review of GLITCH Terraform (infra/terraform/live/dev real AWS Cognito, live/local LocalStack, modules cognito/messaging/storage) — fmt, offline validate, environment-isolation checks, resource/cost/security review of HCL or of a plan the user ran. Never applies, imports, refreshes or touches state. Use for any change under infra/terraform or questions about what a Terraform change would do.
+description: Read-only review of GLITCH Terraform (infra/terraform/live/dev real AWS, live/local LocalStack, modules messaging/storage/object-storage) — fmt, offline validate, environment-isolation checks, resource/cost/security review of HCL or of a plan the user ran. Never applies, imports, refreshes or touches state. Use for any change under infra/terraform or questions about what a Terraform change would do.
 ---
 
 # Terraform plan review (read-only)
@@ -11,7 +11,7 @@ Policy: `.claude/rules/infrastructure.md` and `.cursor/rules/glitch-aws-change-c
 
 ## 1. Identify the root and its blast radius
 
-- `live/dev` = real AWS account (named profile + `allowed_account_ids`, local backend outside the repo, Cognito with `prevent_destroy`).
+- `live/dev` = real AWS account (named profile + `allowed_account_ids`, local backend outside the repo, every module gated off by default; Cognito retired by GL-ADR-065).
 - `live/local` = LocalStack only.
 - `modules/*` = shared; a module diff reaches real AWS on the next `live/dev` apply.
 

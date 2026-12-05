@@ -11,7 +11,7 @@ Người chạy: **owner**. Agent chỉ chuẩn bị code và lệnh. Không bư
 | Các service verify bằng `AUTH_ISSUER` / `AUTH_CLIENT_ID` / `JWKS_URL` | **IMPLEMENTED** |
 | Web BFF (refresh, logout, Google) | **IMPLEMENTED**; E2E chưa chạy |
 | Chuyển 49.501 tài khoản demo | **PLANNED**: owner chạy bước 3 |
-| Gỡ Cognito trên AWS | **PLANNED**: owner chạy bước 5, trước 31/12/2026 |
+| Gỡ Cognito trên AWS | **DONE** 2026-12-05: owner xoá pool trên console; module và biến Terraform đã gỡ |
 
 ## 0. (Tuỳ chọn) Xuất tài khoản thật
 
@@ -81,7 +81,22 @@ Remove-Item Env:WORLDSEED_DEMO_PASSWORD
 
 Kiểm SQL (chỉ đọc): `select oidc_issuer, count(*) from identity.user_profiles group by 1;` không còn dòng `https://cognito-idp...`.
 
-## 5. Gỡ Cognito trên AWS (trước 31/12/2026)
+## 5. Gỡ Cognito trên AWS — ĐÃ XONG 2026-12-05
+
+Owner xoá pool trên console (tắt deletion protection, xoá domain, xoá pool). Sau đó agent gỡ `modules/cognito` và các biến/output Cognito trong `live/dev`. Việc còn lại là dọn state một lần (chỉ ghi state local, không đổi gì trên AWS, $0):
+
+```powershell
+cd infra/terraform/live/dev
+$tf = "..\..\scripts\tf-dev.ps1"; $p = "<aws-profile>"; $acct = "<account-id>"
+& $tf -Profile $p -ExpectedAccountId $acct init
+& $tf -Profile $p -ExpectedAccountId $acct plan "-out=cleanup.tfplan"   # 0 to add, 0 to change, 0 to destroy
+& $tf -Profile $p -ExpectedAccountId $acct apply cleanup.tfplan
+Remove-Item cleanup.tfplan
+```
+
+Đối số `-out=...` phải đặt trong ngoặc kép: PowerShell tách `-out=cleanup.tfplan` thành hai đối số khi truyền qua script.
+
+Cách làm cũ bằng Terraform (để tham khảo):
 
 Pool đang có `deletion_protection=ACTIVE`, nên phải làm hai lần apply:
 
@@ -95,7 +110,7 @@ $tf = "..\..\scripts\tf-dev.ps1"; $p = "<aws-profile>"; $acct = "<account-id>"
 
 1. Trong `terraform.tfvars`, đặt `cognito_deletion_protection = false`, rồi chạy:
    ```powershell
-   & $tf -Profile $p -ExpectedAccountId $acct plan -out=cognito-1.tfplan
+   & $tf -Profile $p -ExpectedAccountId $acct plan "-out=cognito-1.tfplan"
    & $tf -Profile $p -ExpectedAccountId $acct apply cognito-1.tfplan   # gõ account ID để xác nhận
    ```
    Plan đúng chỉ có **1 thay đổi tại chỗ**: `deletion_protection` chuyển sang `INACTIVE`.

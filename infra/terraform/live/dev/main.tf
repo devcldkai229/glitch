@@ -1,26 +1,9 @@
 # GLITCH AWS live/dev root (GL-ADR-022/023).
-# Default flags: Cognito on; messaging/storage off → first approved apply is Cognito-only.
+# Every module is off by default; each one is enabled in the tfvars file after an
+# owner-reviewed plan. Cognito was retired by GL-ADR-065 (pool deleted 2026-12-05).
 # Do NOT terraform apply without a human-reviewed plan + explicit account confirmation.
 
 data "aws_caller_identity" "current" {}
-
-module "cognito" {
-  count  = var.enable_cognito ? 1 : 0
-  source = "../../modules/cognito"
-
-  environment               = var.environment
-  user_pool_name            = var.user_pool_name
-  client_name               = var.client_name
-  enable_hosted_ui_domain   = var.enable_hosted_ui_domain
-  domain_prefix             = var.domain_prefix
-  enable_google_idp         = var.enable_google_idp
-  google_client_id          = var.google_client_id
-  google_client_secret      = var.google_client_secret
-  callback_urls             = var.callback_urls
-  logout_urls               = var.logout_urls
-  enable_user_password_auth = var.enable_user_password_auth
-  deletion_protection       = var.cognito_deletion_protection
-}
 
 module "messaging" {
   count  = var.enable_messaging ? 1 : 0

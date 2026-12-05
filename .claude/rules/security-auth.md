@@ -49,7 +49,7 @@ Contract: [docs/architecture/auth-login.md](../../docs/architecture/auth-login.m
 - Uploads: server-generated keys, presigned URLs with TTL, size/MIME limits; Identity refuses `amazonaws.com` S3 endpoints (LocalStack only).
 - Password hashes: argon2id through `localauth.Hasher` only (bounded concurrency, dummy verify for unknown emails). Never a fast hash, never a new hashing path.
 - Refresh tokens and email codes are stored as SHA-256 only. The signing key lives outside the repo (`AUTH_SIGNING_KEY_FILE`); never read, print or commit it.
-- Do not change the real Cognito configuration (`infra/terraform/modules/cognito`, `live/dev`) as part of an application task; retiring it follows `docs/security/auth-cutover-runbook.md`.
+- Cognito is gone (pool deleted 2026-12-05). Never reintroduce a paid IdP or create accounts on one without an ADR and an explicit cost estimate.
 
 ## Tests expected for auth changes
 

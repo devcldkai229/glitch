@@ -234,7 +234,8 @@ jobs:
           grep -q 'allowed_account_ids' provider.tf
           ! grep -Eq 'endpoints|localhost|4566|skip_' provider.tf
           ! grep -q 'access_key' provider.tf
-          grep -q 'enable_cognito' variables.tf
+          ! grep -Rq 'module "cognito"' -- *.tf
+          ! grep -Rq 'cognito-idp' -- *.tf
           grep -q 'enable_messaging' variables.tf
           grep -q 'enable_storage' variables.tf
 

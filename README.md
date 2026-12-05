@@ -14,7 +14,7 @@ This repository is **local-first**. Docs and Cursor guidance describe the target
 | Go microservices | `identity`, `community`, `messaging`, `realtime`, `notification`, `subscription`, `gateway-auth` — health APIs; core five have goose schemas + domain entities (GL-ADR-020); feature handlers not yet |
 | Nx monorepo | Root Nx graph + affected CI — only changed projects run; Go services matrix in parallel |
 | Local Docker Compose | `deploy/docker` — PostgreSQL 17, Redis, Traefik and LocalStack with SNS/SQS/S3; Go APIs via `--profile apps` (GL-ADR-021/022) |
-| Terraform roots | `live/dev` owns real AWS Cognito; `live/local` owns disposable LocalStack SNS/SQS/S3 (GL-ADR-022/023) |
+| Terraform roots | `live/dev` owns real AWS (every module gated off by default; Cognito retired, GL-ADR-065); `live/local` owns disposable LocalStack SNS/SQS/S3 (GL-ADR-022/023) |
 | AWS Cognito User Pools | Chosen IdP; gateway-auth supports `AUTH_MODE=jwks`; Compose default remains fixture JWT |
 | Helm / Kubernetes Gateway API | Not started |
 | Real AWS apply | Gated — **no apply without explicit per-operation approval** |
@@ -28,7 +28,7 @@ glitch/
   tools/                    # CI helpers (affected, gofmt-check)
   deploy/docker/            # Compose: Postgres/Redis/LocalStack (default); Traefik + Go APIs optional profile
   deploy/gateway/           # Traefik static + dynamic file provider
-  infra/terraform/          # live/dev (real Cognito) + live/local (LocalStack SNS/SQS/S3)
+  infra/terraform/          # live/dev (real AWS) + live/local (LocalStack SNS/SQS/S3)
   platform/kubernetes/      # Helm / Gateway API (created with first chart)
   contracts/                # OpenAPI / AsyncAPI when contracts exist
   docs/                     # Architecture, requirements, database design
@@ -141,15 +141,14 @@ Commander connection:
 
 The root creates one SNS topic, four main SQS queues with four DLQs and SNS subscriptions, plus two private S3 buckets. The exact names and queue URLs are available through `terraform output`.
 
-LocalStack resources are disposable. After recreating/resetting its container or volume, run `terraform apply` in `live/local` again; Terraform will restore the declared resources without touching `live/dev` or real Cognito.
+LocalStack resources are disposable. After recreating/resetting its container or volume, run `terraform apply` in `live/local` again; Terraform will restore the declared resources without touching `live/dev` or real AWS.
 
 ## Terraform (`live/dev`, real AWS)
 
-The real AWS root owns Cognito email/password (SRP) + Google Hosted UI. Its SNS/SQS/S3 modules remain gated off; local resources belong to `live/local` and must not be enabled here.
+The real AWS root no longer has Cognito (GL-ADR-065: Identity issues the tokens; pool deleted 2026-12-05). Its SNS/SQS/S3 modules remain gated off; local resources belong to `live/local` and must not be enabled here.
 
 | Flag | Default | Notes |
 |---|---|---|
-| `enable_cognito` | `true` | User Pool Lite, App Client, Hosted UI + Google IdP |
 | `enable_messaging` | `false` | SNS/SQS — separate plan + approval |
 | `enable_storage` | `false` | S3 — separate plan + approval |
 
@@ -159,12 +158,12 @@ cd infra/terraform/live/dev
 ..\..\scripts\tf-dev.ps1 -Profile glitch-dev -ExpectedAccountId 123456789012 init -backend=false
 ..\..\scripts\tf-dev.ps1 -Profile glitch-dev -ExpectedAccountId 123456789012 validate
 
-# After explicit apply approval + terraform.tfvars (Google secrets, domain_prefix, account):
+# After explicit apply approval + terraform.tfvars (profile, account):
 # ..\..\scripts\tf-dev.ps1 ... plan -out tfplan
 # ..\..\scripts\tf-dev.ps1 ... apply tfplan   # type account ID to confirm
 ```
 
-For real authentication, use `AUTH_MODE=jwks` with the existing Cognito values (`deploy/docker/.env.cognito-dev.example`). LocalStack deliberately exposes only SNS, SQS and S3; it is never the GLITCH identity provider.
+For real authentication, use `AUTH_MODE=jwks` with Identity's JWKS (`pnpm services:env` writes `AUTH_ISSUER`, `AUTH_CLIENT_ID`, `JWKS_URL`; GL-ADR-065). LocalStack deliberately exposes only SNS, SQS and S3; it is never the GLITCH identity provider.
 
 ## Secrets (quick)
 

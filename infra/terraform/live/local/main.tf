@@ -1,6 +1,6 @@
 # LocalStack root: disposable SNS/SQS only. Object storage is real S3
 # (live/dev modules/object-storage); LocalStack runs without S3.
-# Cognito is intentionally absent and remains real-AWS-owned by live/dev.
+# No identity provider here: Identity issues the tokens (GL-ADR-065).
 
 module "messaging" {
   source = "../../modules/messaging"

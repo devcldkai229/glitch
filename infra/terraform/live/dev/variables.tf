@@ -36,20 +36,8 @@ variable "expected_account_id" {
 }
 
 # ---------------------------------------------------------------------------
-# Feature flags — default Cognito-only apply (messaging/storage off).
+# Feature flags: every module is off until separately approved.
 # ---------------------------------------------------------------------------
-
-variable "enable_cognito" {
-  description = "Provision Cognito User Pool + App Client (+ optional Google IdP / Hosted UI)."
-  type        = bool
-  default     = true
-}
-
-variable "cognito_deletion_protection" {
-  description = "Keep true. GL-ADR-065 retirement: apply once with false, then set enable_cognito = false and apply again."
-  type        = bool
-  default     = true
-}
 
 variable "enable_messaging" {
   description = "Provision SNS topic + SQS queues. Keep false until separately approved."
@@ -59,77 +47,6 @@ variable "enable_messaging" {
 
 variable "enable_storage" {
   description = "Provision S3 buckets. Keep false until separately approved."
-  type        = bool
-  default     = false
-}
-
-# ---------------------------------------------------------------------------
-# Cognito
-# ---------------------------------------------------------------------------
-
-variable "user_pool_name" {
-  description = "Cognito User Pool name."
-  type        = string
-  default     = "glitch-dev-users"
-}
-
-variable "client_name" {
-  description = "Cognito App Client name."
-  type        = string
-  default     = "glitch-web-dev"
-}
-
-variable "enable_hosted_ui_domain" {
-  description = "Create Cognito prefix domain for Hosted UI (required for Google federation)."
-  type        = bool
-  default     = true
-}
-
-variable "domain_prefix" {
-  description = "Cognito prefix domain (globally unique). Required when Hosted UI is enabled."
-  type        = string
-  default     = "glitch-dev-auth"
-
-  validation {
-    condition     = !var.enable_hosted_ui_domain || (length(var.domain_prefix) >= 1 && length(var.domain_prefix) <= 63)
-    error_message = "domain_prefix is required (1–63 chars) when enable_hosted_ui_domain is true."
-  }
-}
-
-variable "enable_google_idp" {
-  description = "Register Google as a federated IdP (email/password COGNITO remains enabled)."
-  type        = bool
-  default     = true
-}
-
-variable "google_client_id" {
-  description = "Google OAuth Client ID. Placeholder default is for validate only — replace before apply."
-  type        = string
-  default     = "REPLACE_WITH_GOOGLE_CLIENT_ID"
-  sensitive   = true
-}
-
-variable "google_client_secret" {
-  description = "Google OAuth Client Secret. Stored in Terraform state when Google IdP is enabled. Do not commit real values."
-  type        = string
-  default     = "REPLACE_WITH_GOOGLE_CLIENT_SECRET"
-  sensitive   = true
-}
-
-variable "callback_urls" {
-  description = "OAuth callback URLs when Hosted UI is enabled."
-  type        = list(string)
-  default     = ["http://localhost:3000/api/auth/callback/cognito"]
-}
-
-variable "logout_urls" {
-  description = "OAuth logout URLs when Hosted UI is enabled."
-  type        = list(string)
-  default     = ["http://localhost:3000"]
-}
-
-variable "enable_user_password_auth" {
-  description = "Allow USER_PASSWORD_AUTH for Identity POST /auth/login (custom UI). Default false until approved apply; see terraform.tfvars.example (PLAN_ONLY)."
   type        = bool
   default     = false
 }

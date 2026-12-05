@@ -30,7 +30,7 @@ GLITCH là nền tảng cộng đồng thời gian thực, có AI hỗ trợ (l�
 
 ## 2. Ràng buộc
 
-- **Local-first:** chạy toàn bộ bằng Docker Compose cùng tiến trình Go/Python trên máy dev (Windows). Chỉ Cognito là AWS thật (`infra/terraform/live/dev`); SNS/SQS/S3 dùng LocalStack.
+- **Local-first:** chạy toàn bộ bằng Docker Compose cùng tiến trình Go/Python trên máy dev (Windows). AWS thật chỉ dùng cho S3 (`infra/terraform/live/dev`, profile riêng); Cognito đã bỏ (GL-ADR-065), Identity tự cấp token.
 - **Miễn phí:** không dùng API trả phí. AI chạy bằng Ollama local; PayOS là bản mock; thẻ là giả lập.
 - **Ngôn ngữ:** Go 1.25 cho service, Python 3.12 cho AI, Next.js 16 / React 19 cho web và BFF.
 - **Dữ liệu:** PostgreSQL 17, mỗi service một schema, migration goose forward-only, không AutoMigrate.
@@ -235,7 +235,7 @@ Quà được gửi → outbox `gift.sent` → relay đánh dấu bảng cũ →
 | Môi trường | Cách chạy | Ghi chú |
 |---|---|---|
 | Local (hiện tại) | `pnpm dev:up`: Compose (Postgres, Redis, Redis Cluster 6 node, redis-live, LocalStack, Traefik, ES, LiveKit, Egress, MediaMTX, HLS edge) và các tiến trình Go/Python trên host | `-WithObs` thêm Jaeger, Prometheus, Grafana |
-| AWS dev | Chỉ Cognito (Terraform `live/dev`) | Apply do chủ dự án chạy |
+| AWS dev | S3 (Terraform `live/dev`); Cognito đã xoá 2026-12-05 | Apply do chủ dự án chạy |
 | Kubernetes | PLANNED (GL-ADR-004/005) | Chưa có chart |
 
 Scale ngang đã thử ở local: Broadcast 2 replica (:8093/:8193) và live lane 2 node sau Traefik. Mọi trạng thái chia sẻ nằm trong Postgres hoặc Redis, không nằm trong process.
