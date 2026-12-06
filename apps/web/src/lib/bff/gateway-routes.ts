@@ -13,7 +13,7 @@
  */
 
 export type GatewayService = "identity" | "community" | "subscription" | "notification" | "search" | "media" | "cosmetics"
-  | "publishing" | "broadcast" | "commerce" | "interpreter" | "voicememory";
+  | "publishing" | "broadcast" | "commerce" | "interpreter" | "voicememory" | "qa";
 
 export type GatewayMatch = {
   service: GatewayService;
@@ -86,6 +86,13 @@ const RULES: Record<GatewayService, ServiceRule> = {
     methods: new Set(["GET", "POST", "DELETE"]),
     // SSE and the WAV briefing have their own BFF routes (the gateway forwards text bodies only).
     deny: [/^v1\/meetings\/[^/]+\/events$/, /^v1\/meetings\/[^/]+\/briefing\/audio$/],
+  },
+  // Q&A (AI-3): channel Q&A settings, the asker's suggestion cards, feedback,
+  // knowledge cards and stats. Q&A decides who may; it has no DELETE route.
+  qa: {
+    prefixes: ["v1/channels", "v1/messages", "v1/suggestions", "v1/questions", "v1/communities", "v1/knowledge-cards"],
+    publicPaths: [],
+    methods: new Set(["GET", "POST", "PUT", "PATCH"]),
   },
 };
 

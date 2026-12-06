@@ -1,9 +1,11 @@
 "use client";
 
 import { ArrowDown, Bookmark, MessageSquare } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 import { MessageGroup } from "@/components/community/workspace/message-group";
+import { QaSuggestionCard } from "@/components/qa/qa-suggestion-card";
+import { useQaSuggestions } from "@/components/qa/use-qa-suggestions";
 import { Button } from "@/components/ui/button";
 import type { CommunityWorkspaceBundle, SampleMessage } from "@/data/community/types";
 import { usePresence } from "@/hooks/use-presence";
@@ -39,6 +41,7 @@ export function ChannelMessageList({
   const presence = usePresence(messages.map((m) => m.authorId));
   const unreadId = findUnreadBoundaryMessageId(messages);
   const hasUnread = items.some((i) => i.kind === "unread");
+  const qa = useQaSuggestions(channelId);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
@@ -131,15 +134,20 @@ export function ChannelMessageList({
               </div>
             );
           }
+          const suggestion = qa.byMessage.get(item.message.id);
           return (
-            <MessageGroup
-              key={item.message.id}
-              bundle={bundle}
-              message={item.message}
-              showHeader={item.showHeader}
-              announcement={announcement}
-              online={presence[item.message.authorId]}
-            />
+            <Fragment key={item.message.id}>
+              <MessageGroup
+                bundle={bundle}
+                message={item.message}
+                showHeader={item.showHeader}
+                announcement={announcement}
+                online={presence[item.message.authorId]}
+              />
+              {suggestion && item.message.status !== "DELETED" ? (
+                <QaSuggestionCard suggestion={suggestion} onDone={qa.hide} />
+              ) : null}
+            </Fragment>
           );
         })}
         <div ref={bottomRef} />

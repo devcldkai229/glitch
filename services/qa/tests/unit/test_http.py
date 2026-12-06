@@ -130,3 +130,12 @@ def test_health(ctx: tuple[TestClient, FakeCommunity, str, str]) -> None:
     c, _, _, _ = ctx
     assert c.get("/health/live").json() == {"status": "ok"}
     assert c.get("/health/ready").status_code == 200
+
+
+def test_my_suggestions_needs_a_readable_channel(ctx: tuple[TestClient, FakeCommunity, str, str]) -> None:
+    c, _, channel, _ = ctx
+    h = {"Authorization": GOOD}
+    r = c.get(f"/v1/channels/{channel}/qa-suggestions/mine", headers=h)
+    assert r.status_code == 200 and r.json() == {"items": []}
+    assert c.get(f"/v1/channels/{uid()}/qa-suggestions/mine", headers=h).status_code == 404
+    assert c.get(f"/v1/channels/{channel}/qa-suggestions/mine").status_code == 401

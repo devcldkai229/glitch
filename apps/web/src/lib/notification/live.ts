@@ -5,6 +5,7 @@
 
 import { INTL_TAG } from "../../i18n/config.ts";
 import { currentLocale, currentTimeZone, tNow } from "../../i18n/now.ts";
+import { isAssistantUser } from "../qa/assistant.ts";
 
 export type NotificationWire = {
   id: string;
@@ -119,7 +120,8 @@ export function toLive(
 ): LiveNotification {
   const actor = w.actor_user_id ? (profiles[w.actor_user_id] ?? null) : null;
   const community = w.community_id ? (communityNames[w.community_id] ?? null) : null;
-  const who = actor?.displayName || tNow("notif.someone");
+  // GLITCH Assistant (AI-3) has no Identity profile.
+  const who = isAssistantUser(w.actor_user_id) ? tNow("qa.assistantName") : actor?.displayName || tNow("notif.someone");
   const v = { who, where: community ?? "" };
   let headline: string;
   switch (w.type) {

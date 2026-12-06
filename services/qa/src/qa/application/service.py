@@ -165,11 +165,20 @@ class QaService:
 
     # -- #3 suggestion for the asker -------------------------------------------------
     async def suggestion_for_message(self, user_id: str, message_id: str) -> Suggestion:
+        """The asker's own card; any channel reader once it is a public reply."""
         s = await self.store.suggestion_for_message(message_id)
-        if s is None or s.asker_id != user_id or s.state == "RETRACTED":
+        if s is None or s.state == "RETRACTED":
+            raise NotFoundError
+        if s.asker_id != user_id and s.bot_message_id is None:
             raise NotFoundError
         await self._readable_channel(user_id, s.channel_id)  # access may have been lost since
         return s
+
+    async def private_suggestions(self, user_id: str, channel_id: str) -> list[Suggestion]:
+        """The caller's private cards in a channel from the last day (reload)."""
+        await self._readable_channel(user_id, channel_id)
+        since = datetime.now(UTC) - timedelta(days=1)
+        return await self.store.private_suggestions(user_id, channel_id, since, limit=20)
 
     async def _suggestion_visible_to(self, user_id: str, suggestion_id: str) -> Suggestion:
         """The asker always; other channel readers only once it is public."""

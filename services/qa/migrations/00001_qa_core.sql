@@ -79,6 +79,12 @@ CREATE TABLE qa.suggestions (
 );
 -- Stats: WHERE community_id = $1 AND created_at BETWEEN $2 AND $3.
 CREATE INDEX idx_suggestions_community_created ON qa.suggestions (community_id, created_at);
+-- The asker's private cards after a page reload:
+-- WHERE asker_id = $1 AND channel_id = $2 AND created_at > $3 AND state = 'DELIVERED'
+--   AND bot_message_id IS NULL ORDER BY created_at DESC LIMIT $4.
+CREATE INDEX idx_suggestions_asker_channel_created
+    ON qa.suggestions (asker_id, channel_id, created_at DESC)
+    WHERE state = 'DELIVERED' AND bot_message_id IS NULL;
 
 CREATE TABLE qa.feedback (
     suggestion_id  uuid NOT NULL,

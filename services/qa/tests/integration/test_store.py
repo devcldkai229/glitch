@@ -153,9 +153,13 @@ async def test_bot_message_is_recorded_once_and_retract_is_terminal(store: Store
     await store.claim_due()
     s = await store.save_suggestion(new_suggestion(mid, ch, cm))
     assert s is not None
+    hour_ago = datetime.now(UTC) - timedelta(hours=1)
+    assert [x.id for x in await store.private_suggestions(s.asker_id, ch, hour_ago)] == [s.id]
+    assert await store.private_suggestions(uid(), ch, hour_ago) == []
     bot = uid()
     p = await store.mark_published(s.id, bot, "PROMOTED")
     assert p is not None and p.bot_message_id == bot
+    assert await store.private_suggestions(s.asker_id, ch, hour_ago) == []  # public now
     assert await store.mark_published(s.id, bot, "PROMOTED") is not None  # replay
     assert await store.mark_published(s.id, uid(), "PROMOTED") is None  # a different message never
     r = await store.mark_retracted(s.id)

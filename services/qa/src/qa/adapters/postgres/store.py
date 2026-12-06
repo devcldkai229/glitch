@@ -496,6 +496,20 @@ class Store:
         r = await self.pool.fetchrow(f"SELECT {_S_COLS} FROM qa.suggestions WHERE message_id = $1", _u(message_id))
         return _suggestion(r) if r else None
 
+    async def private_suggestions(
+        self, asker_id: str, channel_id: str, since: datetime, limit: int = 20
+    ) -> list[Suggestion]:
+        """The asker's undelivered-to-the-channel cards, newest first."""
+        rows = await self.pool.fetch(
+            f"SELECT {_S_COLS} FROM qa.suggestions WHERE asker_id = $1 AND channel_id = $2 AND created_at > $3 "
+            "AND state = 'DELIVERED' AND bot_message_id IS NULL ORDER BY created_at DESC LIMIT $4",
+            _u(asker_id),
+            _u(channel_id),
+            since,
+            limit,
+        )
+        return [_suggestion(r) for r in rows]
+
     async def mark_published(self, suggestion_id: str, bot_message_id: str, state: str) -> Suggestion | None:
         """Record the bot message (idempotent: the same id may be set twice)."""
         r = await self.pool.fetchrow(

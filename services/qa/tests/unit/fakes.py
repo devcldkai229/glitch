@@ -363,6 +363,20 @@ class FakeStore:
     async def get_suggestion(self, suggestion_id: str) -> Suggestion | None:
         return self.suggestions.get(suggestion_id)
 
+    async def private_suggestions(
+        self, asker_id: str, channel_id: str, since: datetime, limit: int = 20
+    ) -> list[Suggestion]:
+        rows = [
+            s
+            for s in self.suggestions.values()
+            if s.asker_id == asker_id
+            and s.channel_id == channel_id
+            and s.created_at > since
+            and s.state == "DELIVERED"
+            and s.bot_message_id is None
+        ]
+        return sorted(rows, key=lambda s: s.created_at, reverse=True)[:limit]
+
     async def suggestion_for_message(self, message_id: str) -> Suggestion | None:
         return next((s for s in self.suggestions.values() if s.message_id == message_id), None)
 

@@ -10,6 +10,7 @@ import { MessageAttachments } from "@/components/community/workspace/message-att
 import { MemberProfilePopover } from "@/components/community/workspace/member-profile-popover";
 import { MessageHoverActions } from "@/components/community/workspace/message-hover-actions";
 import { MessageTranslation } from "@/components/interpreter/message-translate";
+import { AssistantAvatar, AssistantReplyActions } from "@/components/qa/assistant-reply";
 import { MessageReactions } from "@/components/community/workspace/message-reactions";
 import { MessageSticker } from "@/components/community/workspace/message-sticker";
 import { RichMessageContent, type MentionContext } from "@/components/community/workspace/rich-message-content";
@@ -18,6 +19,7 @@ import type { CommunityWorkspaceBundle, SampleMessage } from "@/data/community/t
 import { useFormat, useT } from "@/i18n/provider";
 import { mentionsToPlainText } from "@/lib/community/mentions";
 import { memberById } from "@/lib/community/workspace-selectors";
+import { isAssistantMessage } from "@/lib/qa/assistant";
 import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
@@ -51,15 +53,17 @@ export function MessageGroup({
   const highlightMessageId = useCommunityWorkspaceStore((s) => s.highlightMessageId);
   const { data: session } = useAppSession();
 
-  const author = memberById(bundle, message.authorId);
-  const authorName = author?.displayName ?? t("workspace.member");
+  // GLITCH Assistant (AI-3) has no member profile: fixed name, label and avatar.
+  const assistant = isAssistantMessage(message);
+  const author = assistant ? undefined : memberById(bundle, message.authorId);
+  const authorName = assistant ? t("qa.assistantName") : (author?.displayName ?? t("workspace.member"));
   const deleted = message.status === "DELETED";
   const highlighted = highlightMessageId === message.id;
   const meId = session?.userId;
   const mentionsMe = Boolean(meId && message.mentions?.includes(meId));
   const head = showHeader || announcement || Boolean(message.replyTo);
   // A nameplate frames the group's avatar + name as a banner; the body stays plain below.
-  const equipped = useNameplate(deleted ? null : message.authorId);
+  const equipped = useNameplate(deleted || assistant ? null : message.authorId);
   const plate = head && !deleted ? equipped : undefined;
   const mentionContext: MentionContext = {
     nameOf: (id) => memberById(bundle, id)?.displayName,
@@ -141,7 +145,9 @@ export function MessageGroup({
       ) : null}
 
       <div>
-        {head && !plate ? (
+        {head && assistant ? (
+          <AssistantAvatar className="mt-0.5" />
+        ) : head && !plate ? (
           <MemberProfilePopover member={author} online={online}>
             <DecoratedAvatar userId={message.authorId} size={40} className="mt-0.5">
               <UserAvatar
@@ -181,6 +187,11 @@ export function MessageGroup({
                 {author.roleLabel}
               </span>
             ) : null}
+            {assistant ? (
+              <span className="rounded bg-glitch-accent/15 px-1 text-[10px] font-semibold tracking-wide text-glitch-accent">
+                {t("qa.aiBadge")}
+              </span>
+            ) : null}
             <time className="text-[11px] tabular-nums text-glitch-muted" dateTime={message.createdAt} title={fullTime}>
               {time}
             </time>
@@ -212,6 +223,7 @@ export function MessageGroup({
                 ) : null
               }
             />
+            {assistant ? <AssistantReplyActions questionId={message.replyTo?.id} /> : null}
             {message.body && !message.sendState ? (
               <MessageTranslation
                 channelId={message.channelId}

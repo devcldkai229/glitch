@@ -155,6 +155,22 @@ async def test_private_suggestion_is_only_for_the_asker() -> None:
         await w.svc.suggestion_for_message(w.asker, s.message_id)
 
 
+async def test_public_reply_is_readable_and_private_cards_list_for_the_asker() -> None:
+    w = world()
+    sid = await suggestion(w)
+    s = w.store.suggestions[sid]
+    assert [x.id for x in await w.svc.private_suggestions(w.asker, w.channel)] == [sid]
+    assert await w.svc.private_suggestions(w.member, w.channel) == []
+    with pytest.raises(NotFoundError):
+        await w.svc.private_suggestions(w.outsider, w.channel)
+    await w.store.mark_published(sid, "0193aaaa-0000-7000-8000-0000000000b1", "PROMOTED")
+    # Public now: other readers find it from the question, outsiders still do not.
+    assert (await w.svc.suggestion_for_message(w.member, s.message_id)).id == sid
+    with pytest.raises(NotFoundError):
+        await w.svc.suggestion_for_message(w.outsider, s.message_id)
+    assert await w.svc.private_suggestions(w.asker, w.channel) == []
+
+
 async def test_promote_rechecks_public_scope() -> None:
     w = world()
     w.store.set_config(w.channel, w.community_id, "SUGGEST")

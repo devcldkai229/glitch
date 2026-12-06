@@ -216,13 +216,21 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
         )
         return _versioned(cfg.to_json(), cfg.version)
 
-    # ---- #3 suggestion of a message (asker only) -----------------------------------
+    # ---- #3 suggestion of a question (asker; channel readers once public) ----------
     @app.get("/v1/messages/{message_id}/qa-suggestion")
     async def get_suggestion(
         message_id: str, c: Annotated[Container, Depends(container)], user_id: Annotated[str, Depends(principal)]
     ) -> dict[str, Any]:
         s = await c.service.suggestion_for_message(user_id, _uuid(message_id, "message_id"))
-        return s.to_json()
+        return {**s.to_json(), "is_asker": s.asker_id == user_id}
+
+    # ---- #3b the caller's private cards in a channel (after a reload) ---------------
+    @app.get("/v1/channels/{channel_id}/qa-suggestions/mine")
+    async def my_suggestions(
+        channel_id: str, c: Annotated[Container, Depends(container)], user_id: Annotated[str, Depends(principal)]
+    ) -> dict[str, Any]:
+        items = await c.service.private_suggestions(user_id, _uuid(channel_id, "channel_id"))
+        return {"items": [{**s.to_json(), "is_asker": True} for s in items]}
 
     # ---- #4..#6 suggestion actions ------------------------------------------------
     @app.post("/v1/suggestions/{suggestion_id}/feedback", status_code=204)
