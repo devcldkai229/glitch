@@ -11,6 +11,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/apperrors"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createcategory"
 	"github.com/devcldkai229/glitch/services/community/internal/domain/channel"
+	"github.com/devcldkai229/glitch/services/community/internal/domain/role"
 	"github.com/devcldkai229/glitch/services/community/internal/ports"
 	"github.com/google/uuid"
 )
@@ -83,6 +84,9 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.ChannelDetail, er
 	}
 	if (in.UserLimit != nil || in.ClearUserLimit) && detail.ChannelType != string(channel.ChannelTypeVoice) {
 		return ports.ChannelDetail{}, apperrors.ErrInvalidInput // only VOICE channels have a user limit
+	}
+	if err := createcategory.RequireChannelAccess(ctx, h.Users, h.Repo, in.Issuer, in.Subject, detail.CommunityID, in.ChannelID, role.BitManageChannels); err != nil {
+		return ports.ChannelDetail{}, err
 	}
 	userID, err := createcategory.RequireManageChannels(ctx, h.Users, h.Repo, in.Issuer, in.Subject, detail.CommunityID)
 	if err != nil {

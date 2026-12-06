@@ -43,8 +43,9 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.AcceptOwnershipTr
 		}
 		return ports.AcceptOwnershipTransferResult{}, err
 	}
+	// Someone else's transfer does not exist for this caller (404, not 403).
 	if tr.ToUserID != userID {
-		return ports.AcceptOwnershipTransferResult{}, apperrors.ErrForbidden
+		return ports.AcceptOwnershipTransferResult{}, apperrors.ErrNotFound
 	}
 	if tr.State != "PENDING" {
 		return ports.AcceptOwnershipTransferResult{}, apperrors.ErrTransferInvalid

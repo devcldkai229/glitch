@@ -44,7 +44,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		return Result{}, mapResolveErr(err)
 	}
 
-	header, err := h.Repo.GetHeaderByID(ctx, in.CommunityID)
+	header, mem, _, err := h.Repo.GetHeaderBatch(ctx, in.CommunityID.String(), true, userID)
 	if err != nil {
 		if errors.Is(err, postgres.ErrNotFound) {
 			return Result{}, apperrors.ErrNotFound
@@ -52,6 +52,13 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		return Result{}, err
 	}
 	if header.State != "ACTIVE" {
+		return Result{}, apperrors.ErrNotFound
+	}
+
+	// A PRIVATE community is reached only through an invite (redeeminvite);
+	// to anyone who is not already a member it does not exist (404, not 403).
+	isMember := mem.Found && (mem.Status == "ACTIVE" || mem.Status == "PENDING")
+	if header.Visibility == "PRIVATE" && !isMember && header.OwnerUserID != userID {
 		return Result{}, apperrors.ErrNotFound
 	}
 

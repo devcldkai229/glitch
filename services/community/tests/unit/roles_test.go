@@ -266,3 +266,50 @@ func TestPatchRoleF014(t *testing.T) {
 		t.Fatalf("F-014 patch want hierarchy, got %v", err)
 	}
 }
+
+// A manager cannot pull a role that sits above its own top role under
+// itself (security review 2026-12-06): the current priority is checked too.
+func TestReorderCannotMoveRoleAboveActor(t *testing.T) {
+	t.Parallel()
+	owner := uuid.Must(uuid.NewV7())
+	mgr := uuid.Must(uuid.NewV7())
+	users := &identityclient.MemoryResolver{Users: map[string]struct {
+		ID     uuid.UUID
+		Status string
+	}{
+		identityclient.Key(testIssuer, "mgr"): {ID: mgr, Status: "ACTIVE"},
+	}}
+	repo := newMemRepo()
+	cid := uuid.Must(uuid.NewV7())
+	admin := uuid.Must(uuid.NewV7())
+	low := uuid.Must(uuid.NewV7())
+	repo.headers[cid] = ports.CommunityHeader{ID: cid, OwnerUserID: owner, State: "ACTIVE"}
+	repo.memberships[cid.String()+"|"+mgr.String()] = ports.MembershipProbe{ID: uuid.Must(uuid.NewV7()), Status: "ACTIVE", Found: true}
+	repo.roles[cid] = []role.RoleBits{{Allow: role.PermissionSet{}.With(role.BitViewChannel, role.BitManageRoles)}}
+	repo.priorities[cid.String()+"|"+mgr.String()] = 10
+	repo.roleRows[cid] = []ports.RoleRow{
+		{ID: uuid.Must(uuid.NewV7()), Name: "@everyone", IsDefault: true, IsManaged: true, Version: 1},
+		{ID: admin, Name: "Admin", Priority: 50, Version: 1},
+		{ID: low, Name: "Helper", Priority: 3, Version: 1},
+	}
+	h := &reorderroles.Handler{Users: users, Repo: repo}
+	err := h.Handle(context.Background(), reorderroles.Input{
+		Issuer: testIssuer, Subject: "mgr", CommunityID: cid,
+		Items: []reorderroles.Item{{RoleID: admin, Priority: 5, ExpectedVersion: 1}},
+	})
+	if err != apperrors.ErrHierarchyViolation {
+		t.Fatalf("want hierarchy violation, got %v", err)
+	}
+	for _, r := range repo.roleRows[cid] {
+		if r.ID == admin && r.Priority != 50 {
+			t.Fatalf("admin role moved to %d", r.Priority)
+		}
+	}
+	// A role below the actor may still move (below the actor).
+	if err := h.Handle(context.Background(), reorderroles.Input{
+		Issuer: testIssuer, Subject: "mgr", CommunityID: cid,
+		Items: []reorderroles.Item{{RoleID: low, Priority: 7, ExpectedVersion: 1}},
+	}); err != nil {
+		t.Fatalf("moving a lower role: %v", err)
+	}
+}

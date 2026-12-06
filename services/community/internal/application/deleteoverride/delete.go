@@ -9,6 +9,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/apperrors"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createcategory"
 	"github.com/devcldkai229/glitch/services/community/internal/domain/channel"
+	"github.com/devcldkai229/glitch/services/community/internal/domain/role"
 	"github.com/devcldkai229/glitch/services/community/internal/ports"
 	"github.com/google/uuid"
 )
@@ -44,6 +45,9 @@ func (h *Handler) Handle(ctx context.Context, in Input) error {
 		}
 		return err
 	}
+	if err := createcategory.RequireChannelAccess(ctx, h.Users, h.Repo, in.Issuer, in.Subject, detail.CommunityID, in.ChannelID, role.BitManageRoles); err != nil {
+		return err
+	}
 	actor, err := createcategory.RequireManageRoles(ctx, h.Users, h.Repo, in.Issuer, in.Subject, detail.CommunityID)
 	if err != nil {
 		return err
@@ -55,6 +59,11 @@ func (h *Handler) Handle(ctx context.Context, in Input) error {
 		}
 		if !actor.IsOwner && row.Priority >= actor.ActorTop {
 			return apperrors.ErrHierarchyViolation
+		}
+	}
+	if pt == channel.PrincipalTypeMember {
+		if err := createcategory.RequireMemberOverrideHierarchy(ctx, h.Repo, actor, detail.CommunityID, in.PrincipalID); err != nil {
+			return err
 		}
 	}
 	err = h.Repo.DeleteChannelOverride(ctx, ports.DeleteChannelOverrideInput{

@@ -1469,7 +1469,7 @@ func TestRolesCRUDGrantDelete(t *testing.T) {
 				Items: []ports.RoleOrderItem{{
 					RoleID: r2.ID, Priority: pri, ExpectedVersion: r2loaded.Version,
 				}},
-				ActorUserID: owner, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
+				ActorUserID: owner, ActorIsOwner: true, AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
 				Now: time.Now().UTC(),
 			})
 			switch {

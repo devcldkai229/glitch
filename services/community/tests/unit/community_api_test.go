@@ -821,6 +821,15 @@ func (m *memRepo) KickMember(_ context.Context, in ports.KickMemberInput) error 
 	}
 	return nil
 }
+func (m *memRepo) MembershipUser(_ context.Context, communityID, membershipID uuid.UUID) (uuid.UUID, error) {
+	prefix := communityID.String() + "|"
+	for k, mem := range m.memberships {
+		if strings.HasPrefix(k, prefix) && mem.ID == membershipID && mem.Status == "ACTIVE" {
+			return uuid.MustParse(strings.TrimPrefix(k, prefix)), nil
+		}
+	}
+	return uuid.Nil, postgres.ErrNotFound
+}
 func (m *memRepo) LoadMemberPriorities(_ context.Context, communityID, userID uuid.UUID) (int, bool, error) {
 	mem, ok := m.memberships[communityID.String()+"|"+userID.String()]
 	if !ok || mem.Status != "ACTIVE" {
@@ -1103,6 +1112,9 @@ func (m *memRepo) ReorderRoles(_ context.Context, in ports.ReorderRolesInput) er
 			found = true
 			if r.IsDefault && item.Priority != 0 {
 				return postgres.ErrInvalidState
+			}
+			if !in.ActorIsOwner && (r.Priority >= in.ActorTop || item.Priority >= in.ActorTop) {
+				return postgres.ErrHierarchy
 			}
 			if r.Version != item.ExpectedVersion {
 				return postgres.ErrVersionConflict

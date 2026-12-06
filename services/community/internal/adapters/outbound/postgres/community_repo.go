@@ -1708,6 +1708,23 @@ func (r *CommunityRepo) KickMember(ctx context.Context, in ports.KickMemberInput
 	return tx.Commit(ctx)
 }
 
+// MembershipUser maps an ACTIVE membership of the community to its user
+// (primary key lookup, scoped to the community).
+func (r *CommunityRepo) MembershipUser(ctx context.Context, communityID, membershipID uuid.UUID) (uuid.UUID, error) {
+	var userID uuid.UUID
+	err := r.pool.QueryRow(ctx, `
+		SELECT user_id FROM community.community_memberships
+		WHERE id = $2 AND community_id = $1 AND status = 'ACTIVE'`, communityID, membershipID,
+	).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrNotFound
+	}
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("postgres: membership user: %w", err)
+	}
+	return userID, nil
+}
+
 // LoadMemberPriorities returns max role priority for an ACTIVE member.
 func (r *CommunityRepo) LoadMemberPriorities(ctx context.Context, communityID, userID uuid.UUID) (int, bool, error) {
 	var status string

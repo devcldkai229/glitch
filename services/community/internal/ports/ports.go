@@ -654,9 +654,13 @@ type ReorderRolesInput struct {
 	CommunityID uuid.UUID
 	Items       []RoleOrderItem
 	ActorUserID uuid.UUID
-	AuditID     uuid.UUID
-	OutboxID    uuid.UUID
-	Now         time.Time
+	// Non-owners may only move roles strictly below ActorTop, checked on the
+	// locked row (current priority) as well as the new one.
+	ActorIsOwner bool
+	ActorTop     int
+	AuditID      uuid.UUID
+	OutboxID     uuid.UUID
+	Now          time.Time
 }
 
 // GrantRoleInput drives #30.
@@ -925,6 +929,9 @@ type CommunityRepository interface {
 	KickMember(ctx context.Context, in KickMemberInput) error
 	// LoadMemberPriorities returns max role priority for an ACTIVE member (found=false if no ACTIVE membership).
 	LoadMemberPriorities(ctx context.Context, communityID, userID uuid.UUID) (top int, found bool, err error)
+	// MembershipUser maps an ACTIVE membership of the community to its user
+	// (postgres.ErrNotFound otherwise); MEMBER overrides check hierarchy with it.
+	MembershipUser(ctx context.Context, communityID, membershipID uuid.UUID) (uuid.UUID, error)
 	BanMember(ctx context.Context, in BanMemberInput) (BanRecordRow, error)
 	UnbanMember(ctx context.Context, in UnbanMemberInput) error
 	ListActiveBans(ctx context.Context, communityID uuid.UUID, cursorUserID *uuid.UUID, limit int) ([]BanRecordRow, error)

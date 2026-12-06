@@ -6,6 +6,7 @@ import (
 
 	"github.com/devcldkai229/glitch/services/community/internal/application/apperrors"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createcategory"
+	"github.com/devcldkai229/glitch/services/community/internal/domain/role"
 	"github.com/devcldkai229/glitch/services/community/internal/ports"
 	"github.com/google/uuid"
 )
@@ -37,6 +38,11 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	communityID, state, _, err := h.Repo.LookupChannelMeta(ctx, in.ChannelID)
 	if err != nil {
 		return Result{}, createcategory.MapRepoErr(err)
+	}
+	if state != "DELETED" {
+		if err := createcategory.RequireChannelAccess(ctx, h.Users, h.Repo, in.Issuer, in.Subject, communityID, in.ChannelID, role.BitManageChannels); err != nil {
+			return Result{}, err
+		}
 	}
 	userID, err := createcategory.RequireManageChannels(ctx, h.Users, h.Repo, in.Issuer, in.Subject, communityID)
 	if err != nil {

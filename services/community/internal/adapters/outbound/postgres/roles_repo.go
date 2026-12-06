@@ -415,6 +415,9 @@ func (r *CommunityRepo) ReorderRoles(ctx context.Context, in ports.ReorderRolesI
 		if isDefault && item.Priority != 0 {
 			return ErrInvalidState
 		}
+		if !in.ActorIsOwner && (curPriority >= in.ActorTop || item.Priority >= in.ActorTop) {
+			return ErrHierarchy
+		}
 		tag, err := tx.Exec(ctx, `
 			UPDATE community.community_roles
 			   SET priority = $3, version = version + 1, updated_at = $4

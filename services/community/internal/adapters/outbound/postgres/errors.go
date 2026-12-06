@@ -7,6 +7,8 @@ var (
 	ErrSlugTaken       = errors.New("postgres: slug taken")
 	ErrVersionConflict = errors.New("postgres: version conflict")
 	ErrInvalidState    = errors.New("postgres: invalid state")
+	// ErrHierarchy: the actor may not touch a role at or above its own top.
+	ErrHierarchy       = errors.New("postgres: role hierarchy violation")
 	ErrBanned          = errors.New("postgres: banned")
 	ErrCommunityFull   = errors.New("postgres: community full")
 	ErrAlreadyMember   = errors.New("postgres: already member")

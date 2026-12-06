@@ -8,6 +8,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/application/apperrors"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createcategory"
+	"github.com/devcldkai229/glitch/services/community/internal/domain/role"
 	"github.com/devcldkai229/glitch/services/community/internal/ports"
 	"github.com/google/uuid"
 )
@@ -42,6 +43,9 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		if errors.Is(err, postgres.ErrNotFound) {
 			return Result{}, apperrors.ErrNotFound
 		}
+		return Result{}, err
+	}
+	if err := createcategory.RequireChannelAccess(ctx, h.Users, h.Repo, in.Issuer, in.Subject, detail.CommunityID, in.ChannelID, role.BitManageChannels); err != nil {
 		return Result{}, err
 	}
 	if detail.State == "ARCHIVED" {

@@ -105,8 +105,8 @@ func TestAcceptAndCancelOwnershipTransfer(t *testing.T) {
 	_, err := acceptH.Handle(context.Background(), acceptownershiptransfer.Input{
 		Issuer: testIssuer, Subject: "stranger", TransferID: tid, ExpectedVersion: 1,
 	})
-	if err != apperrors.ErrForbidden {
-		t.Fatalf("want FORBIDDEN for wrong recipient, got %v", err)
+	if err != apperrors.ErrNotFound {
+		t.Fatalf("want NOT_FOUND for wrong recipient, got %v", err)
 	}
 
 	// Reset for cancel path first on a fresh transfer.
