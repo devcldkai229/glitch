@@ -2,10 +2,8 @@ package createcategory
 
 import (
 	"context"
-	"errors"
 	"time"
 
-	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/application/apperrors"
 	"github.com/devcldkai229/glitch/services/community/internal/domain/role"
 	"github.com/devcldkai229/glitch/services/community/internal/ports"
@@ -27,10 +25,7 @@ func RequireChannelAccess(ctx context.Context, users ports.UserResolver, repo po
 	}
 	snap, err := repo.LoadAuthzSnapshot(ctx, communityID, userID, &channelID)
 	if err != nil {
-		if errors.Is(err, postgres.ErrNotFound) {
-			return apperrors.ErrNotFound
-		}
-		return err
+		return MapRepoErr(err)
 	}
 	if !snap.Found {
 		return apperrors.ErrNotFound
