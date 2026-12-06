@@ -399,6 +399,17 @@ func (s *Service) processRefund(ctx context.Context, r ports.Refund) {
 		return
 	}
 	ref, err := s.Refunds.Refund(ctx, it.Method, it.ProviderRef, r.ID, r.AmountMinor)
+	if errors.Is(err, ports.ErrManualRefund) {
+		// No provider refund exists: fail at once (alert PaymentRefundFailed)
+		// so an operator transfers the money and calls manual-settle.
+		if _, ferr := s.Store.RefundAttemptFailed(ctx, r.ID, "MANUAL_REQUIRED", 1, now); ferr == nil {
+			obs.Logf(ctx, "payment: refund %s of intent %s needs a manual bank transfer", r.ID, it.ID)
+			if s.Metrics != nil {
+				s.Metrics.Refund(r.Reason, "failed")
+			}
+		}
+		return
+	}
 	if err != nil {
 		got, ferr := s.Store.RefundAttemptFailed(ctx, r.ID, "PROVIDER_UNAVAILABLE", payment.RefundMaxAttempts, now)
 		if ferr == nil && s.Metrics != nil {
@@ -429,6 +440,43 @@ func (s *Service) ProcessRefunds(ctx context.Context, limit int) (int, error) {
 		s.processRefund(ctx, r)
 	}
 	return len(due), nil
+}
+
+// SettleRefundManually records the bank transfer an operator made for a
+// refund the provider cannot make (GL-ADR-058, DRIFT-26). Idempotent: a
+// refund already SUCCEEDED returns its intent unchanged.
+func (s *Service) SettleRefundManually(ctx context.Context, id uuid.UUID, operator, bankRef string) (ports.Intent, error) {
+	if operator == "" {
+		return ports.Intent{}, fmt.Errorf("%w: operator is required", ErrInvalid)
+	}
+	if !validBankRef(bankRef) {
+		return ports.Intent{}, fmt.Errorf("%w: bank_reference must be 4-64 letters, digits, '-', '_' or '.'", ErrInvalid)
+	}
+	it, err := s.Store.SettleRefundManually(ctx, id, operator, bankRef, s.now())
+	switch {
+	case errors.Is(err, ports.ErrNotFound):
+		return it, ErrNotFound
+	case errors.Is(err, ports.ErrConflict):
+		return it, fmt.Errorf("%w: another refund of this payment is live", ErrConflict)
+	case err != nil:
+		return it, err
+	}
+	if s.Metrics != nil {
+		s.Metrics.Refund("OPERATOR", "manual_settled")
+	}
+	return s.withRefund(ctx, it), nil
+}
+
+func validBankRef(v string) bool {
+	if len(v) < 4 || len(v) > 64 {
+		return false
+	}
+	for _, c := range v {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+			return false
+		}
+	}
+	return true
 }
 
 // RetryRefund is an operator putting a FAILED refund back in the queue.

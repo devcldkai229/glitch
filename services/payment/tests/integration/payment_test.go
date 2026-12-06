@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -554,5 +555,65 @@ func TestEventBusChannel(t *testing.T) {
 	var p map[string]any
 	if err := json.Unmarshal(b.events[0].Payload, &p); err != nil || p["payer_id"] == nil || p["purpose"] != "TOPUP" {
 		t.Fatalf("bus payload: %v %v", p, err)
+	}
+}
+
+type manualRefunder struct{}
+
+func (manualRefunder) Refund(context.Context, string, *int64, uuid.UUID, int64) (string, error) {
+	return "", ports.ErrManualRefund
+}
+
+// TestManualRefunds (DRIFT-26): a provider without a refund API fails the
+// refund at once (MANUAL_REQUIRED, refund_failed event); the operator's
+// bank transfer is recorded once, idempotently, with the operator as source.
+func TestManualRefunds(t *testing.T) {
+	pool := migrated(t)
+	ctx := context.Background()
+	svc, _, _, _ := service(pool)
+	svc.Refunds = manualRefunder{}
+	payer := uuid.Must(uuid.NewV7())
+	it, _, _ := svc.Create(ctx, app.CreateInput{Owner: "commerce", OwnerRef: "m-1", Payer: payer, AmountMinor: 70_000, Method: payment.MethodCard, Card: good})
+
+	got, err := svc.RequestRefund(ctx, app.RefundInput{Intent: it.ID, Key: "manual-key-1", Reason: "LATE_PAYMENT", RequestedBy: "owner:commerce"})
+	if err != nil || got.State != payment.StateSucceeded || got.Refund == nil {
+		t.Fatalf("request: %+v %v", got, err)
+	}
+	got, _ = svc.Get(ctx, it.ID, false)
+	if got.Refund.State != payment.RefundFailed || got.Refund.FailureCode != "MANUAL_REQUIRED" || got.Refund.Attempts != 1 {
+		t.Fatalf("manual refund fails at once: %+v", got.Refund)
+	}
+	if types := outboxTypes(t, pool, it.ID); types[len(types)-1] != payment.EventRefundFailed {
+		t.Fatalf("refund_failed event: %v", types)
+	}
+	refundID := got.Refund.ID
+
+	for _, c := range []struct{ op, ref string }{{"", "VCB-2026120612345"}, {"op-1", "x"}, {"op-1", "has space"}, {"op-1", "drop;table"}} {
+		if _, err := svc.SettleRefundManually(ctx, refundID, c.op, c.ref); !errors.Is(err, app.ErrInvalid) {
+			t.Fatalf("operator=%q ref=%q must be invalid: %v", c.op, c.ref, err)
+		}
+	}
+	if _, err := svc.SettleRefundManually(ctx, uuid.Must(uuid.NewV7()), "op-1", "VCB-2026120612345"); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("unknown refund: %v", err)
+	}
+
+	done, err := svc.SettleRefundManually(ctx, refundID, "op-1", "VCB-2026120612345")
+	if err != nil || done.State != payment.StateRefunded || done.Refund == nil || done.Refund.State != payment.RefundSucceeded {
+		t.Fatalf("settled: %+v %v", done, err)
+	}
+	var ref, by, source string
+	if err := pool.QueryRow(ctx, `SELECT provider_ref, requested_by FROM payment.refunds WHERE id = $1`, refundID).Scan(&ref, &by); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT source FROM payment.intent_transitions WHERE intent_id = $1 ORDER BY id DESC LIMIT 1`, it.ID).Scan(&source); err != nil {
+		t.Fatal(err)
+	}
+	if ref != "MANUAL:VCB-2026120612345" || !strings.Contains(by, "settled-by:op-1") || source != payment.SourceOperator {
+		t.Fatalf("recorded ref=%q by=%q source=%q", ref, by, source)
+	}
+	n := len(outboxTypes(t, pool, it.ID))
+	again, err := svc.SettleRefundManually(ctx, refundID, "op-2", "VCB-OTHER-0001")
+	if err != nil || again.State != payment.StateRefunded || len(outboxTypes(t, pool, it.ID)) != n {
+		t.Fatalf("second settle must be a no-op: %+v %v", again, err)
 	}
 }

@@ -17,6 +17,9 @@ import (
 // Refunder implements ports.Refunder.
 type Refunder struct {
 	PayOS *payos.Client // nil: PayOS refunds are unavailable
+	// PayOSManual: real PayOS (no refund API). PayOS refunds go straight to
+	// FAILED/MANUAL_REQUIRED for an operator bank transfer (DRIFT-26).
+	PayOSManual bool
 }
 
 var _ ports.Refunder = Refunder{}
@@ -27,6 +30,9 @@ func (r Refunder) Refund(ctx context.Context, method string, orderCode *int64, r
 	case payment.MethodCard:
 		return "simnet-" + refundID.String(), nil
 	case payment.MethodPayOS:
+		if r.PayOSManual {
+			return "", ports.ErrManualRefund
+		}
 		if r.PayOS == nil || orderCode == nil {
 			return "", ports.ErrUnavailable
 		}

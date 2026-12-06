@@ -324,6 +324,51 @@ func (s *Store) RefundAttemptFailed(ctx context.Context, id uuid.UUID, code stri
 	return out, err
 }
 
+// SettleRefundManually marks a PENDING or FAILED refund SUCCEEDED with the
+// operator's bank reference and the intent REFUNDED, in one transaction with
+// the history row and the event. A refund already SUCCEEDED returns the
+// intent (idempotent); ErrConflict when another refund of the intent is live.
+func (s *Store) SettleRefundManually(ctx context.Context, id uuid.UUID, operator, bankRef string, now time.Time) (ports.Intent, error) {
+	var out ports.Intent
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		r, err := scanRefund(tx.QueryRow(ctx, `UPDATE payment.refunds SET state = 'SUCCEEDED', provider_ref = 'MANUAL:' || $2,
+			failure_code = NULL, requested_by = requested_by || ' settled-by:' || $3, updated_at = $4, version = version + 1
+			WHERE id = $1 AND state IN ('PENDING', 'FAILED') RETURNING `+refundCols, id, bankRef, operator, now))
+		var pe *pgconn.PgError
+		if errors.As(err, &pe) && pe.Code == "23505" {
+			return ports.ErrConflict
+		}
+		if errors.Is(err, ports.ErrNotFound) {
+			var state string
+			if qerr := tx.QueryRow(ctx, `SELECT state FROM payment.refunds WHERE id = $1`, id).Scan(&state); qerr != nil {
+				if errors.Is(qerr, pgx.ErrNoRows) {
+					return ports.ErrNotFound
+				}
+				return qerr
+			}
+			out, err = scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM payment.payment_intents WHERE id = (SELECT intent_id FROM payment.refunds WHERE id = $1)`, id))
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		out, err = scan(tx.QueryRow(ctx, `UPDATE payment.payment_intents SET state = 'REFUNDED', next_reconcile_at = NULL,
+			updated_at = $2, version = version + 1 WHERE id = $1 AND state = 'SUCCEEDED' RETURNING `+cols, r.IntentID, now))
+		if errors.Is(err, ports.ErrNotFound) {
+			out, err = scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM payment.payment_intents WHERE id = $1`, r.IntentID))
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		if err := history(ctx, tx, out.ID, payment.StateSucceeded, payment.StateRefunded, payment.SourceOperator, r.Reason, now); err != nil {
+			return err
+		}
+		return s.outbox(ctx, tx, payment.EventType(payment.StateRefunded), out, &r, now)
+	})
+	return out, err
+}
+
 // RetryRefund puts a FAILED refund back to PENDING (operator); ErrConflict
 // when another live refund exists.
 func (s *Store) RetryRefund(ctx context.Context, id uuid.UUID, operator string, now time.Time) (ports.Refund, error) {

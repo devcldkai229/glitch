@@ -73,7 +73,12 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 
 ### <a id="payment-refund-failed"></a>Refund FAILED (`PaymentRefundFailed`, P1)
 - Người dùng đang bị nợ tiền. Sửa nguyên nhân (PSP), rồi gọi `POST /internal/v1/refunds/{id}/retry` với body `{"operator_id":"<id>"}`.
-- PayOS thật không có API refund: khi đó chuyển khoản tay, rồi ghi lại bằng `POST /internal/v1/intents/{id}/refunds` (header `Idempotency-Key`, `reason: OPERATOR`).
+- **`failure_code: MANUAL_REQUIRED`** (PayOS thật, `PAYOS_REFUND_MODE=manual`; PayOS không có API refund, DRIFT-26). Quy trình hoàn tiền thủ công:
+  1. Lấy intent: `GET /internal/v1/intents/{intent_id}` để có số tiền (`amount_minor`, VND), `order_code` và người trả.
+  2. Đối chiếu trên trang merchant của PayOS: đơn `order_code` đã PAID, đúng số tiền, lấy thông tin tài khoản người chuyển.
+  3. Chuyển khoản **đúng số tiền** từ tài khoản merchant về tài khoản người trả. Ghi lại mã giao dịch ngân hàng. Người thứ hai duyệt lệnh nếu số tiền vượt ngưỡng nội bộ.
+  4. Ghi nhận: `POST /internal/v1/refunds/{refund_id}/manual-settle`, body `{"operator_id":"<id>","bank_reference":"<mã giao dịch>"}` (4–64 ký tự chữ, số, `-_.`). Refund → `SUCCEEDED` (`provider_ref = MANUAL:<mã>`), intent → `REFUNDED` (nguồn `operator`), owner nhận `payment.refunded` một lần. Gọi lại là no-op.
+  5. `409`: đã có refund khác đang sống cho intent này. Xem nó trước, không chuyển tiền hai lần.
 
 ### <a id="payment-late-success"></a>Tiền về muộn (`PaymentLateSuccessUnrefunded` P1 / `PaymentLateSuccessRefunds` P3)
 - Owner (Commerce hoặc Subscription) tự hoàn bằng saga `payrefund.v1`. Quá 1 giờ chưa hoàn nghĩa là owner không xử lý: xem log `arrived after the … closed`, rồi hoàn tay như trên với `reason: LATE_PAYMENT`.

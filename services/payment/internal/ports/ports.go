@@ -11,9 +11,12 @@ import (
 )
 
 var (
-	ErrNotFound    = errors.New("ports: not found")
-	ErrConflict    = errors.New("ports: conflict")
-	ErrUnavailable = errors.New("ports: unavailable")
+	ErrNotFound = errors.New("ports: not found")
+	ErrConflict = errors.New("ports: conflict")
+	// ErrManualRefund: the provider has no refund API (real PayOS); an
+	// operator returns the money by bank transfer and records it.
+	ErrManualRefund = errors.New("ports: refund needs a manual bank transfer")
+	ErrUnavailable  = errors.New("ports: unavailable")
 	// ErrUnknownOutcome: the provider did not answer a call that changes
 	// state (create a link): it may or may not have happened.
 	ErrUnknownOutcome = errors.New("ports: provider outcome unknown")
@@ -124,6 +127,9 @@ type Intents interface {
 	RefundAttemptFailed(ctx context.Context, id uuid.UUID, code string, max int, now time.Time) (Refund, error)
 	// RetryRefund puts a FAILED refund back to PENDING (operator).
 	RetryRefund(ctx context.Context, id uuid.UUID, operator string, now time.Time) (Refund, error)
+	// SettleRefundManually records a bank transfer an operator made for a
+	// PENDING or FAILED refund: refund SUCCEEDED, intent REFUNDED, one event.
+	SettleRefundManually(ctx context.Context, id uuid.UUID, operator, bankRef string, now time.Time) (Intent, error)
 
 	// SaveProviderEvent stores a verified webhook once; dup=true when the
 	// provider sent it before.

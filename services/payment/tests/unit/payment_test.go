@@ -1,11 +1,16 @@
 package unit_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/simnet"
 	"github.com/devcldkai229/glitch/services/payment/internal/domain/payment"
+	"github.com/devcldkai229/glitch/services/payment/internal/ports"
 )
 
 func TestCardRules(t *testing.T) {
@@ -59,5 +64,17 @@ func TestStateMachine(t *testing.T) {
 	}
 	if payment.DeclineCode("0002") != "CARD_DECLINED" || payment.DeclineCode("9995") != "INSUFFICIENT_FUNDS" || payment.DeclineCode("4242") != "" {
 		t.Fatal("test-card table")
+	}
+}
+
+func TestSimnetRefunderManualPayOS(t *testing.T) {
+	t.Parallel()
+	r := simnet.Refunder{PayOSManual: true}
+	code := int64(42)
+	if _, err := r.Refund(context.Background(), payment.MethodPayOS, &code, uuid.Must(uuid.NewV7()), 1000); !errors.Is(err, ports.ErrManualRefund) {
+		t.Fatalf("real PayOS refunds are manual: %v", err)
+	}
+	if ref, err := r.Refund(context.Background(), payment.MethodCard, nil, uuid.Must(uuid.NewV7()), 1000); err != nil || ref == "" {
+		t.Fatalf("card refunds stay automatic: %q %v", ref, err)
 	}
 }

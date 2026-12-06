@@ -33,6 +33,9 @@ func Build(cfg config.Config, pool *pgxpool.Pool) (*app.Service, *postgres.Store
 	} else {
 		log.Printf("payment: PayOS not configured; only simulated cards are accepted")
 	}
-	svc.Refunds = simnet.Refunder{PayOS: pc}
+	svc.Refunds = simnet.Refunder{PayOS: pc, PayOSManual: cfg.PayOSRefundMode == "manual"}
+	if pc != nil && cfg.PayOSRefundMode == "manual" {
+		log.Printf("payment: PayOS refunds are manual (bank transfer + POST /internal/v1/refunds/{id}/manual-settle)")
+	}
 	return svc, store, pc
 }

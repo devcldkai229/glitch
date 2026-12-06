@@ -255,6 +255,28 @@ func NewMux(d Deps) *http.ServeMux {
 		}
 		writeJSON(w, http.StatusOK, refundJSON(&rf))
 	}))
+	// DRIFT-26: an operator made the bank transfer for a refund the provider
+	// cannot make; records it (refund SUCCEEDED, intent REFUNDED, one event).
+	mux.Handle("POST /internal/v1/refunds/{id}/manual-settle", requireKey(d.InternalKey, func(w http.ResponseWriter, r *http.Request) {
+		v, ok := id(w, r)
+		if !ok {
+			return
+		}
+		var b struct {
+			OperatorID    string `json:"operator_id"`
+			BankReference string `json:"bank_reference"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON")
+			return
+		}
+		it, err := d.Service.SettleRefundManually(r.Context(), v, b.OperatorID, b.BankReference)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, intentJSON(it))
+	}))
 	mux.Handle("GET /internal/v1/outbox/dead-letters", requireKey(d.InternalKey, func(w http.ResponseWriter, r *http.Request) {
 		list, err := d.Store.DeadLetters(r.Context(), 100)
 		if err != nil {
