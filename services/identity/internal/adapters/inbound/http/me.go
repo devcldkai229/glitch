@@ -683,8 +683,15 @@ func writeAppError(w http.ResponseWriter, err error) {
 // toProfileView is another user's profile. A restricted (private, not a
 // friend) view carries only the basics plus "restricted": true.
 func toProfileView(v getprofile.View) any {
-	if !v.Restricted {
+	if v.Self {
 		return toMeResponse(v.Profile)
+	}
+	if !v.Restricted {
+		// Another user's profile: no locale, timezone, last seen or
+		// onboarding state (security review 2026-12-06).
+		out := toMeResponse(v.Profile)
+		out.Locale, out.Timezone, out.LastSeenAt, out.OnboardingCompletedAt = nil, nil, nil, nil
+		return out
 	}
 	kind := string(v.AvatarKind)
 	if kind == "" {

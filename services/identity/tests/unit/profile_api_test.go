@@ -220,6 +220,65 @@ func TestHTTP_GetUserPrivateVisibility(t *testing.T) {
 	}
 }
 
+// Another user's PUBLIC profile leaves out locale, timezone and last seen;
+// the owner still gets them.
+func TestHTTP_GetUserPublicProjection(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	owner := putProfile(repo, "sub-1", "alice")
+	other := putProfile(repo, "other", "bob")
+	seen := other.UpdatedAt
+	for _, p := range []*userprofile.Profile{&owner, &other} {
+		p.Locale, p.Timezone, p.LastSeenAt = strPtr("vi"), strPtr("Asia/Ho_Chi_Minh"), &seen
+		_ = repo.Update(context.Background(), *p)
+	}
+	ir := &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}, byUser: map[uuid.UUID][]userprofile.TopicInterest{}}
+	mux := onboardingMux(repo, ir)
+	get := func(id uuid.UUID) (int, string) {
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/users/"+id.String(), nil)
+		req.Header.Set("Authorization", "Bearer tok")
+		mux.ServeHTTP(rr, req)
+		return rr.Code, rr.Body.String()
+	}
+	code, body := get(other.ID)
+	if code != http.StatusOK || strings.Contains(body, `"locale"`) || strings.Contains(body, `"timezone"`) ||
+		strings.Contains(body, `"last_seen_at"`) || !strings.Contains(body, `"handle":"bob"`) {
+		t.Fatalf("other: %d %s", code, body)
+	}
+	code, body = get(owner.ID)
+	if code != http.StatusOK || !strings.Contains(body, `"timezone":"Asia/Ho_Chi_Minh"`) {
+		t.Fatalf("self: %d %s", code, body)
+	}
+}
+
+type oneBlock struct{ blocker, blocked uuid.UUID }
+
+func (b oneBlock) Exists(_ context.Context, blocker, blocked uuid.UUID) (bool, error) {
+	return blocker == b.blocker && blocked == b.blocked, nil
+}
+
+// Someone the owner blocked cannot look the profile up (404, like an unknown
+// user); the owner can still see who they blocked.
+func TestGetProfile_BlockedViewerGets404(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	alice := putProfile(repo, "sub-a", "alice")
+	bob := putProfile(repo, "sub-b", "bob")
+	h := &getprofile.Handler{Repo: repo, Blocks: oneBlock{blocker: alice.ID, blocked: bob.ID}}
+	asBob := getprofile.Viewer{Issuer: "https://auth.glitch.test", Subject: "sub-b"}
+	asAlice := getprofile.Viewer{Issuer: "https://auth.glitch.test", Subject: "sub-a"}
+	if _, err := h.ByID(context.Background(), asBob, alice.ID); err != getprofile.ErrNotFound {
+		t.Fatalf("blocked by id: %v", err)
+	}
+	if _, err := h.ByHandle(context.Background(), asBob, "alice"); err != getprofile.ErrNotFound {
+		t.Fatalf("blocked by handle: %v", err)
+	}
+	if v, err := h.ByID(context.Background(), asAlice, bob.ID); err != nil || v.ID != bob.ID {
+		t.Fatalf("blocker sees the blocked: %+v %v", v, err)
+	}
+}
+
 func TestProvision_Idempotent(t *testing.T) {
 	t.Parallel()
 	repo := newMemRepo()
