@@ -7,10 +7,12 @@ COPY libs/go/platform /src/libs/go/platform
 COPY services/realtime/go.mod services/realtime/go.sum* ./
 RUN go mod download
 COPY services/realtime/ ./
-RUN CGO_ENABLED=0 go build -o /out/api ./cmd/api
+# Every unit (api, workers, migrate) in one image; Kubernetes picks the
+# command per Deployment/Job (platform/kubernetes).
+RUN CGO_ENABLED=0 go build -trimpath -o /out/ ./cmd/...
 
 FROM gcr.io/distroless/static-debian12:nonroot
-COPY --from=build /out/api /api
+COPY --from=build /out/ /app/
 USER nonroot:nonroot
 EXPOSE 8084
-ENTRYPOINT ["/api"]
+ENTRYPOINT ["/app/api"]

@@ -1,0 +1,40 @@
+{{- /* goose up before install/upgrade (forward-only; never down). Each Job
+uses the service Secret, which must carry MIGRATION_DATABASE_URL. */}}
+{{- $root := . }}
+{{- range $svc, $cfg := .Values.services }}
+{{- if $cfg.migrate }}
+{{- $ctx := dict "root" $root "svc" $svc "unit" "migrate" "cfg" $cfg }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $svc }}-migrate
+  labels:
+    {{- include "glitch.labels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        {{- include "glitch.labels" $ctx | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "glitch.podSecurity" $ctx | nindent 6 }}
+      containers:
+        - name: migrate
+          image: {{ include "glitch.image" $ctx }}
+          imagePullPolicy: {{ $root.Values.global.imagePullPolicy }}
+          command: ["/app/migrate", "up"]
+          envFrom:
+            - secretRef:
+                name: {{ $svc }}-env
+          {{- include "glitch.containerSecurity" $ctx | nindent 10 }}
+          resources:
+            {{- toYaml $root.Values.podDefaults.resources | nindent 12 }}
+{{- end }}
+{{- end }}

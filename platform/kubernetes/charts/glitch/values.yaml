@@ -1,0 +1,116 @@
+# GLITCH Kubernetes lab (GL-ADR-004/005). Images are built from the repo root
+# (docker build -f services/<svc>/Dockerfile .) and loaded into kind/k3d.
+# Secrets are never in this chart: create one Secret per service named
+# <svc>-env from that service's local env file (platform/kubernetes/README.md).
+# Postgres, Redis and SNS/SQS stay outside the chart (Compose on the host, or
+# your own releases); point the Secrets at them.
+
+global:
+  imageRegistry: glitch            # image = <registry>/<service>:<tag>
+  imageTag: dev
+  imagePullPolicy: IfNotPresent
+  host: api.glitch.lab             # Gateway listener hostname
+  # Env shared by every unit (non-secret). Service URLs use cluster DNS.
+  env:
+    AUTH_ISSUER: https://auth.glitch.local
+    AUTH_CLIENT_ID: glitch-web
+    JWKS_URL: http://identity:8081/.well-known/jwks.json
+    IDENTITY_INTERNAL_URL: http://identity:8081
+    COMMUNITY_INTERNAL_URL: http://community:8082
+    MESSAGING_INTERNAL_URL: http://messaging:8083
+    SUBSCRIPTION_INTERNAL_URL: http://subscription:8086
+    HTTP_BIND: ""                  # all interfaces inside the pod
+
+gateway:
+  enabled: true
+  className: traefik
+  # Namespace of the Traefik controller: the NetworkPolicy lets it reach the APIs.
+  controllerNamespace: traefik
+  listenerPort: 8000               # Traefik Helm chart "web" entrypoint
+  forwardAuth:
+    responseHeaders: [X-Glitch-Subject, X-Glitch-Issuer, X-Glitch-Token-Use]
+
+# Pod defaults (non-root, read-only root, no capabilities, no SA token).
+podDefaults:
+  replicas: 1
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+
+networkPolicy:
+  enabled: true
+
+# One entry per service with an image. Units: "api" (Deployment + Service +
+# routes) and workers (Deployments with the same image and env).
+# routes.public: paths served without ForwardAuth; routes.protected: the
+# /<svc> prefix behind ForwardAuth; /<svc>/internal is always denied at the edge.
+services:
+  gateway-auth:
+    port: 8080
+    migrate: false
+    edge: false                    # never routed: Traefik calls it for ForwardAuth
+    env:
+      AUTH_MODE: jwks
+  identity:
+    port: 8081
+    migrate: true
+    workers: [outbox-relay, deletion-worker]
+    routes:
+      public:
+        - { path: /identity/health, type: PathPrefix }
+        - { path: /identity/auth, type: PathPrefix, rateLimit: auth }
+      protected: true
+  community:
+    port: 8082
+    migrate: true
+    workers: [outbox-relay, worker]
+    routes:
+      public:
+        - { path: /community/health, type: PathPrefix }
+        - { path: /community/v1/communities/discover, type: Exact, method: GET }
+        - { path: '^/community/v1/communities/[^/]+/preview$', type: RegularExpression, method: GET }
+        - { path: '^/community/v1/invites/[^/]+$', type: RegularExpression, method: GET }
+      protected: true
+  messaging:
+    port: 8083
+    migrate: true
+    workers: [outbox-relay, asset-scanner, retention-worker]
+    routes:
+      public:
+        - { path: /messaging/health, type: PathPrefix }
+      protected: true
+  realtime:
+    port: 8084
+    migrate: false
+    workers: [live]
+    routes:
+      public:
+        - { path: /realtime/health, type: PathPrefix }
+        - { path: /realtime/ws, type: PathPrefix }   # ticket-only, no ForwardAuth
+      protected: true
+  notification:
+    port: 8085
+    migrate: true
+    workers: [outbox-relay, worker]
+    routes:
+      public:
+        - { path: /notification/health, type: PathPrefix }
+      protected: true
+  subscription:
+    port: 8086
+    migrate: true
+    workers: [outbox-relay, worker]
+    routes:
+      public:
+        - { path: /subscription/health, type: PathPrefix }
+        - { path: /subscription/v1/plans, type: Exact, method: GET }
+      protected: true
+  payment:
+    port: 8096
+    migrate: true
+    workers: [outbox-relay]
+    routes:
+      # Only the PSP webhook is public; everything else is service-to-service.
+      public:
+        - { path: /payment/v1/webhooks/payos, type: Exact, method: POST }
+      protected: false

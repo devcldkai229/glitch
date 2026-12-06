@@ -261,6 +261,35 @@ jobs:
           if [ "${{ matrix.project }}" = "search" ]; then targets="lint,typecheck,test-unit,test-integration,build"; fi
           npx nx run-many -t="$targets" -p ${{ matrix.project }} --parallel=1
 
+  # Kubernetes lab chart (GL-ADR-004/005): render and check only. No cluster,
+  # no helm install, no credentials.
+  kubernetes-lab:
+    name: Helm chart (lint, render, policy)
+    runs-on: ubuntu-latest
+    env:
+      UV_VERSION: "0.13.6"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.1
+
+      - name: Lint and render
+        working-directory: platform/kubernetes/charts/glitch
+        run: |
+          helm lint --strict .
+          helm template glitch . --namespace glitch > "$RUNNER_TEMP/glitch.yaml"
+          helm template glitch . --namespace glitch --set gateway.enabled=false --set networkPolicy.enabled=false > /dev/null
+
+      - name: Policy (non-root, read-only, limits, probes, no Secrets, edge deny)
+        run: |
+          pipx install "uv==${UV_VERSION}"
+          uv sync --frozen
+          uv run --frozen python tools/k8s-policy.py "$RUNNER_TEMP/glitch.yaml"
+
   terraform-static:
     name: Terraform static (real AWS + LocalStack)
     runs-on: ubuntu-latest

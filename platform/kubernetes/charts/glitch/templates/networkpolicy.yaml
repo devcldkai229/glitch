@@ -1,0 +1,46 @@
+{{- /* Default deny for ingress to GLITCH pods; allow pods of this release to
+call each other (internal APIs, ForwardAuth) and the Traefik controller to
+reach the API units. Egress stays open: Postgres/Redis/SNS run outside. */}}
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: glitch-default-deny-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: glitch
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: glitch-allow-same-release
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: glitch
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: glitch
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: glitch-allow-edge-to-api
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: glitch
+      app.kubernetes.io/component: api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.gateway.controllerNamespace }}
+{{- end }}
