@@ -44,6 +44,39 @@ func (r *Revalidator) Handle(c *hub.Client, communityID uuid.UUID, meta protocol
 		}
 	}
 
+	r.revoke(ctx, c, revokedComms)
+}
+
+// Recheck re-authorizes every subscription of the client: channel streams
+// and community streams. Sessions call it periodically and after a reauth,
+// so access lost without an event on a stream the client follows (a channel
+// subscribed without its community stream, a missed pub/sub message) ends
+// within one period (security review 2026-12-06).
+func (r *Revalidator) Recheck(c *hub.Client) {
+	timeout := r.Timeout
+	if timeout <= 0 {
+		timeout = authzTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	r.Authz.Invalidate(c.UserID)
+	var revokedComms []uuid.UUID
+	for _, id := range c.SubscribedCommunities() {
+		member, err := r.Authz.CommunityMember(ctx, c.UserID, id)
+		if err != nil {
+			r.failClosed(c, err)
+			return
+		}
+		if !member {
+			revokedComms = append(revokedComms, id)
+		}
+	}
+	r.revoke(ctx, c, revokedComms)
+}
+
+// revoke checks every channel subscription and removes what is no longer
+// allowed, together with the given community streams.
+func (r *Revalidator) revoke(ctx context.Context, c *hub.Client, revokedComms []uuid.UUID) {
 	var revokedChannels []uuid.UUID
 	channels := c.SubscribedChannels()
 	for start := 0; start < len(channels); start += 100 {

@@ -48,6 +48,10 @@ type Deps struct {
 	Admission Admitter
 	// InternalKey gates /internal/v1/* (empty = 503).
 	InternalKey string
+	// Recheck re-authorizes a session's subscriptions every RecheckEvery
+	// and after reauth (nil = off).
+	Recheck      func(c *hub.Client)
+	RecheckEvery time.Duration
 	// Jitter returns a random duration in [0, d) for retry hints (tests pin it).
 	Jitter func(d time.Duration) time.Duration
 }
@@ -226,6 +230,7 @@ func handleWS(d Deps) http.HandlerFunc {
 			Conn: conn, Client: client, Hub: d.Hub, Authz: d.Authz,
 			TokenExp: t.TokenExp, MaxSubs: d.MaxSubs, Heartbeat: d.Heartbeat, IdleTimeout: d.IdleTimeout,
 			Tickets: d.Tickets, Presence: d.Presence, Ephemeral: d.Ephemeral, Now: d.Now, ReauthLead: d.ReauthLead,
+			Recheck: d.Recheck, RecheckEvery: d.RecheckEvery,
 		}
 		session.Run(r.Context())
 	}

@@ -179,3 +179,45 @@ func TestRoleChangeRechecksEveryoneAndFailsClosed(t *testing.T) {
 		t.Fatal("client must be closed when re-authorization fails")
 	}
 }
+
+// A channel subscribed without its community stream gets no permission
+// events; the periodic Recheck still ends access that was lost.
+func TestRecheckRevokesWithoutCommunityStream(t *testing.T) {
+	t.Parallel()
+	h := hub.New(&fakePubSub{}, hub.Options{})
+	comm, private, public := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	authz := &communityclient.MemoryAuthz{Allowed: map[uuid.UUID]bool{private: true, public: true}}
+	authz.SetMember(comm, true)
+	r := &ws.Revalidator{Hub: h, Authz: authz}
+
+	c := register(t, h, uuid.Must(uuid.NewV7()))
+	if err := h.Subscribe(context.Background(), c, []uuid.UUID{private, public}); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing changed: nothing is revoked.
+	r.Recheck(c)
+	if !c.Subscribed(private) || !c.Subscribed(public) {
+		t.Fatal("recheck revoked an allowed channel")
+	}
+
+	authz.SetAllowed(private, false)
+	r.Recheck(c)
+	f := waitFrame(t, c, "revoked")
+	if !strings.Contains(string(f), private.String()) || strings.Contains(string(f), public.String()) {
+		t.Fatalf("revoked: %s", f)
+	}
+	if c.Subscribed(private) || !c.Subscribed(public) {
+		t.Fatal("recheck must drop only the lost channel")
+	}
+
+	// Community streams are re-checked too.
+	if err := h.SubscribeCommunities(context.Background(), c, []uuid.UUID{comm}); err != nil {
+		t.Fatal(err)
+	}
+	authz.SetMember(comm, false)
+	r.Recheck(c)
+	waitFrame(t, c, "revoked")
+	if c.InCommunity(comm) {
+		t.Fatal("former member still on the community stream")
+	}
+}

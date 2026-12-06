@@ -86,7 +86,8 @@ func main() {
 	tickets := &redisx.TicketStore{Client: rdb}
 	presence := &redisx.Presence{Client: rdb}
 	// Kicks, bans and role/override changes on rt:comm re-check live subscriptions.
-	h.SetPermissionHook((&ws.Revalidator{Hub: h, Authz: authz}).Handle)
+	revalidator := &ws.Revalidator{Hub: h, Authz: authz}
+	h.SetPermissionHook(revalidator.Handle)
 
 	srv := &http.Server{
 		Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
@@ -98,6 +99,8 @@ func main() {
 			Tickets: tickets, Hub: h, Authz: authz, Presence: presence, Ephemeral: presence,
 			AllowedOrigins: cfg.AllowedOrigins, MaxFrame: cfg.MaxFrame, MaxSubs: cfg.MaxSubs,
 			Heartbeat: cfg.Heartbeat, IdleTimeout: cfg.IdleTimeout,
+			// Every subscription is re-authorized every 2 minutes and after reauth.
+			Recheck: revalidator.Recheck, RecheckEvery: 2 * time.Minute,
 			Admission: admission.New(cfg.AdmissionRate), InternalKey: cfg.InternalKey,
 		})),
 		ReadHeaderTimeout: 5 * time.Second,

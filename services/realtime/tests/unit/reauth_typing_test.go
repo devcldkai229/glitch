@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	httpapi "github.com/devcldkai229/glitch/services/realtime/internal/adapters/inbound/http"
+	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/inbound/ws"
 	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/outbound/communityclient"
 	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/realtime/internal/application/issueticket"
@@ -94,6 +95,7 @@ func newRTEnv(t *testing.T) *rtEnv {
 		IssueTicket: &issueticket.Handler{Users: users, Tickets: tickets, TTL: 30 * time.Second, WSURL: "ws://test/ws"},
 		Tickets:     tickets, Hub: h, Authz: authz, Presence: pres, Ephemeral: eph, ReauthLead: time.Second,
 		MaxFrame: 16 << 10, MaxSubs: 3, Heartbeat: 30 * time.Second, IdleTimeout: 10 * time.Second,
+		Recheck: (&ws.Revalidator{Hub: h, Authz: authz}).Recheck,
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -140,6 +142,34 @@ func TestReauthExtendsSession(t *testing.T) {
 	writeFrame(t, c, `{"op":"ping","ref":"p"}`)
 	if f := readFrame(t, c); f.Op != protocol.OpPong {
 		t.Fatalf("after original expiry: %s", f.Op)
+	}
+}
+
+// A reauth re-checks every subscription: a channel the user lost access to
+// is revoked before reauth_ok.
+func TestReauthRechecksSubscriptions(t *testing.T) {
+	t.Parallel()
+	e := newRTEnv(t)
+	ch := uuid.Must(uuid.NewV7())
+	e.authz.SetAllowed(ch, true)
+	c, _, err := e.dial(t, e.ticketFor(t, "alice", time.Now().Add(time.Hour)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	readFrame(t, c) // hello
+	writeFrame(t, c, `{"op":"sub","ref":"s","d":{"channel_ids":["`+ch.String()+`"]}}`)
+	if f := readFrame(t, c); f.Op != protocol.OpSubOK {
+		t.Fatalf("sub: %s", f.Op)
+	}
+	e.authz.SetAllowed(ch, false)
+	writeFrame(t, c, `{"op":"reauth","ref":"r","d":{"ticket":"`+e.ticketFor(t, "alice", time.Now().Add(2*time.Hour))+`"}}`)
+	f := readFrame(t, c)
+	if f.Op != protocol.OpRevoked || !strings.Contains(string(f.D), ch.String()) {
+		t.Fatalf("want revoked first, got %s %s", f.Op, f.D)
+	}
+	if f := readFrame(t, c); f.Op != protocol.OpReauthOK {
+		t.Fatalf("reauth: %s", f.Op)
 	}
 }
 

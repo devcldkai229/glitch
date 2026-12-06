@@ -45,6 +45,10 @@ type Session struct {
 	Now       func() time.Time
 	// ReauthLead overrides DefaultReauthLead (tests).
 	ReauthLead time.Duration
+	// Recheck re-authorizes every subscription (Revalidator.Recheck). It runs
+	// every RecheckEvery and after each successful reauth. Nil = off.
+	Recheck      func(c *hub.Client)
+	RecheckEvery time.Duration
 
 	expMu      sync.Mutex
 	reauthWarn *time.Timer
@@ -127,6 +131,10 @@ func (s *Session) Run(ctx context.Context) {
 			defer cancel()
 			_ = s.Presence.Disconnect(pctx, c.UserID)
 		}()
+	}
+
+	if s.Recheck != nil && s.RecheckEvery > 0 {
+		go s.recheckLoop(ctx)
 	}
 
 	writerDone := make(chan struct{})
@@ -387,6 +395,23 @@ func (s *Session) handleUnsub(ctx context.Context, in protocol.Inbound) {
 	s.Client.Enqueue(protocol.Encode(protocol.OpUnsubOK, map[string][]string{"channel_ids": out}, in.Ref))
 }
 
+// recheckLoop re-authorizes the subscriptions every RecheckEvery until the
+// connection ends.
+func (s *Session) recheckLoop(ctx context.Context) {
+	t := time.NewTicker(s.RecheckEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.Client.Dead():
+			return
+		case <-t.C:
+			s.Recheck(s.Client)
+		}
+	}
+}
+
 func (s *Session) refreshPresence(ctx context.Context) {
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
@@ -426,6 +451,11 @@ func (s *Session) handleReauth(ctx context.Context, in protocol.Inbound) {
 		return
 	}
 	s.armExpiry(t.TokenExp)
+	if s.Recheck != nil {
+		// A fresh ticket proves the account still signs in, not that it may
+		// still read every stream: check them again.
+		s.Recheck(c)
+	}
 	c.Enqueue(protocol.Encode(protocol.OpReauthOK, map[string]string{"expires_at": t.TokenExp.UTC().Format(time.RFC3339)}, in.Ref))
 }
 
