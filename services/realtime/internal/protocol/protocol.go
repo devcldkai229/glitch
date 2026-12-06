@@ -15,6 +15,10 @@ const (
 	OpSub   = "sub"
 	OpUnsub = "unsub"
 	OpPing  = "ping"
+	// OpReauth carries a fresh ticket before the token expires ({"ticket": "…"}).
+	OpReauth = "reauth"
+	// OpTyping announces typing in a subscribed channel ({"channel_id": "…"}).
+	OpTyping = "typing"
 )
 
 // Server → client ops.
@@ -29,6 +33,10 @@ const (
 	// OpRevoked lists subscriptions the server removed after a permission change.
 	OpRevoked = "revoked"
 	OpError   = "error"
+	// OpReauthRequired: the token expires at deadline; send reauth before it.
+	OpReauthRequired = "reauth_required"
+	// OpReauthOK confirms the new expiry.
+	OpReauthOK = "reauth_ok"
 )
 
 // Close codes (4xxx = application).
@@ -45,7 +53,12 @@ const (
 	ErrAuthzDown     = "authz_unavailable"
 	ErrBrokerDown    = "broker_unavailable"
 	ErrInvalidChanID = "invalid_channel_id"
+	ErrReauthFailed  = "reauth_failed"
+	ErrNotSubscribed = "not_subscribed"
 )
+
+// EventTyping is the ephemeral channel event (never stored, never on SNS).
+const EventTyping = "typing"
 
 // Broker channel families (event-backbone §5): channel-scoped events and the
 // per-user stream (read_cursor.advanced, unattached upload verdicts, …).

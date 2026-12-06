@@ -18,6 +18,7 @@ import { memberById } from "@/data/community/workspace-fixtures";
 import { formatMessageTime } from "@/lib/community/message-layout";
 import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
 
 export function MessageGroup({
   bundle,
@@ -30,6 +31,7 @@ export function MessageGroup({
   showHeader: boolean;
   announcement?: boolean;
 }) {
+  const t = useT();
   const setThread = useCommunityWorkspaceStore((s) => s.setOpenThreadId);
   const openThreadOnMessage = useCommunityWorkspaceStore(
     (s) => s.openThreadOnMessage,
@@ -72,7 +74,7 @@ export function MessageGroup({
         {showHeader || announcement ? (
           <UserAvatar
             className="mt-0.5"
-            name={author?.displayName ?? "Member"}
+            name={author?.displayName ?? t("workspace.member")}
             dicebearSeed={author?.avatarSeed}
             size={announcement ? "md" : "sm"}
           />
@@ -93,11 +95,11 @@ export function MessageGroup({
                   announcement && "font-display text-base",
                 )}
               >
-                {author?.displayName ?? "Member"}
+                {author?.displayName ?? t("workspace.member")}
               </span>
               {author?.roleLabel === "Moderator" ? (
                 <span className="rounded bg-glitch-accent/15 px-1 text-[10px] font-medium text-glitch-accent">
-                  Mod
+                  {t("workspace.mod")}
                 </span>
               ) : null}
               <time
@@ -112,21 +114,21 @@ export function MessageGroup({
                 </span>
               ) : null}
               {message.editedAt && !deleted ? (
-                <span className="text-[10px] text-glitch-muted">(edited)</span>
+                <span className="text-[10px] text-glitch-muted">{t("workspace.edited")}</span>
               ) : null}
               {message.pinned ? (
-                <StatusBadge tone="accent">Pinned</StatusBadge>
+                <StatusBadge tone="accent">{t("workspace.pinned")}</StatusBadge>
               ) : null}
               {message.sendState === "PENDING" ? (
-                <StatusBadge>Pending</StatusBadge>
+                <StatusBadge>{t("workspace.pending")}</StatusBadge>
               ) : null}
               {message.sendState === "FAILED" ? (
-                <StatusBadge tone="danger">Failed</StatusBadge>
+                <StatusBadge tone="danger">{t("workspace.failed")}</StatusBadge>
               ) : null}
               {message.sendState === "LOCAL" &&
               message.clientMessageId?.startsWith("cli-") ? (
                 <span className="rounded bg-glitch-surface px-1 text-[10px] text-glitch-muted">
-                  Local preview
+                  {t("workspace.draftPreview")}
                 </span>
               ) : null}
             </div>
@@ -142,15 +144,15 @@ export function MessageGroup({
                   .jumpToMessage(message.replyTo!.id)
               }
             >
-              <span className="font-medium text-glitch-text/85">Reply</span>
+              <span className="font-medium text-glitch-text/85">{t("workspace.reply")}</span>
               {" · "}
-              {message.replyTo.excerpt || "Original message"}
+              {message.replyTo.excerpt || t("workspace.originalMessage")}
             </button>
           ) : null}
 
           {deleted ? (
             <p className="mt-0.5 rounded-md border border-dashed border-glitch-border/50 bg-glitch-surface/20 px-2.5 py-1.5 text-sm italic text-glitch-muted">
-              Message deleted
+              {t("workspace.messageDeleted")}
             </p>
           ) : (
             <>
@@ -178,7 +180,7 @@ export function MessageGroup({
               className="mt-2 h-7 text-xs"
               onClick={() => retrySend(bundle.communityId, message.id)}
             >
-              Retry send
+              {t("workspace.retrySend")}
             </Button>
           ) : null}
 
@@ -201,9 +203,8 @@ export function MessageGroup({
                   </span>
                 ))}
               </span>
-              {message.threadReplyCount}{" "}
-              {message.threadReplyCount === 1 ? "reply" : "replies"}
-              <span className="text-glitch-muted">· View thread</span>
+              {t("workspace.replies", { count: message.threadReplyCount })}
+              <span className="text-glitch-muted">· {t("workspace.viewThread")}</span>
             </button>
           ) : null}
         </div>

@@ -32,8 +32,11 @@ import {
   canViewChannel,
   hasPermissionBit,
 } from "@/lib/community/permissions";
+import { useReadStates } from "@/hooks/messaging/use-read-states";
+import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
 
 function TypeIcon({ channel }: { channel: ChannelNode }) {
   if (channel.state === "ARCHIVED") {
@@ -49,6 +52,7 @@ function TypeIcon({ channel }: { channel: ChannelNode }) {
 }
 
 export function ChannelTree({ community }: { community: CommunityWorld }) {
+  const t = useT();
   const pathname = usePathname();
   const persona = useCommunityWorkspaceStore((s) => s.persona);
   const liveBits = useCommunityWorkspaceStore((s) => s.livePermissionBits);
@@ -67,6 +71,8 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
     }
     return canViewChannel(persona, ch);
   });
+  const readStates = useReadStates(tree.flatMap((g) => g.channels.map((c) => c.id)));
+  const live = isMessagingLive();
   const canManage = liveBits
     ? hasPermissionBit(liveBits, "MANAGE_CHANNELS")
     : canManageChannels(persona);
@@ -77,7 +83,7 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
         const catId = group.category?.id ?? "uncategorized";
         const isCollapsed =
           collapsed[catId] ?? group.category?.collapsedDefault ?? false;
-        const label = group.category?.name ?? "Uncategorized";
+        const label = group.category?.name ?? t("workspace.uncategorized");
 
         return (
           <Collapsible
@@ -101,7 +107,12 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
                 const active = pathname === href;
                 const lastSeq = channelLastSeq(bundle.messages, channel.id);
                 const lastRead = bundle.lastReadSeq?.[channel.id] ?? lastSeq;
-                const unreadApprox = approximateUnread(lastSeq, lastRead);
+                // Live: the server's counter (#22); fixtures: the local bundle.
+                const unreadApprox = live
+                  ? active
+                    ? 0
+                    : (readStates[channel.id]?.unread ?? 0)
+                  : approximateUnread(lastSeq, lastRead);
                 const unreadLabel = unreadBadgeLabel(unreadApprox);
                 const showUnread =
                   !active && (channel.unread || unreadApprox > 0);
@@ -137,15 +148,15 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
                       {showUnread ? (
                         unreadLabel ? (
                           <span
-                            aria-label={`Approx unread ${unreadLabel}`}
+                            aria-label={t("workspace.unreadCount", { count: unreadLabel })}
                             className="min-w-4 rounded-full bg-glitch-accent/90 px-1 text-center text-[10px] font-semibold text-glitch-bg"
-                            title="Approximate unread (last_seq − last_read_seq)"
+                            title={t("workspace.unreadCount", { count: unreadLabel })}
                           >
                             {unreadLabel}
                           </span>
                         ) : (
                           <span
-                            aria-label="Unread"
+                            aria-label={t("workspace.unreadDot")}
                             className="size-2 shrink-0 rounded-full bg-glitch-accent"
                           />
                         )

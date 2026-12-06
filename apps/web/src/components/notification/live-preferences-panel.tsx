@@ -15,6 +15,8 @@ import { useShell } from "@/hooks/bff/use-shell";
 import { bffFetch, BffError } from "@/lib/bff/client";
 import { bffKeys } from "@/lib/bff/query-keys";
 import { cn } from "@/lib/utils";
+import { tNow } from "@/i18n/now";
+import { useFormat, useT } from "@/i18n/provider";
 
 type Scope = "GLOBAL" | "COMMUNITY" | "CHANNEL";
 
@@ -35,10 +37,10 @@ type PrefsResponse = { items: PrefWire[]; defaults: { deliver_in_app: boolean; m
 type Draft = Pick<PrefWire, "mute_until" | "mentions_only" | "deliver_in_app">;
 
 const MUTES: { label: string; hours: number | null }[] = [
-  { label: "1 hour", hours: 1 },
-  { label: "8 hours", hours: 8 },
-  { label: "24 hours", hours: 24 },
-  { label: "1 week", hours: 24 * 7 },
+  { label: "notif.prefs.mute1h", hours: 1 },
+  { label: "notif.prefs.mute8h", hours: 8 },
+  { label: "notif.prefs.mute24h", hours: 24 },
+  { label: "notif.prefs.mute1w", hours: 24 * 7 },
 ];
 
 function muted(p: { mute_until: string | null } | undefined): boolean {
@@ -67,7 +69,7 @@ function useSavePref() {
     },
     onError: (err) => {
       void qc.invalidateQueries({ queryKey: ["notification", "prefs"] });
-      toast.error(err instanceof BffError && err.status === 412 ? "Changed on another device — reloaded, try again." : "Couldn't save that setting.");
+      toast.error(err instanceof BffError && err.status === 412 ? tNow("notif.prefs.conflict") : tNow("notif.prefs.saveFailed"));
     },
   });
 }
@@ -82,10 +84,11 @@ function useResetPref() {
 }
 
 function MuteControl({ value, onMute, onUnmute, disabled }: { value: boolean; onMute: (h: number) => void; onUnmute: () => void; disabled?: boolean }) {
+  const t = useT();
   if (value) {
     return (
       <Button size="sm" variant="outline" onClick={onUnmute} disabled={disabled}>
-        <BellRing /> Unmute
+        <BellRing /> {t("notif.prefs.unmute")}
       </Button>
     );
   }
@@ -93,7 +96,7 @@ function MuteControl({ value, onMute, onUnmute, disabled }: { value: boolean; on
     <div className="flex flex-wrap justify-end gap-1">
       {MUTES.map((m) => (
         <Button key={m.label} size="xs" variant="ghost" onClick={() => onMute(m.hours ?? 24)} disabled={disabled}>
-          {m.label}
+          {t(m.label)}
         </Button>
       ))}
     </div>
@@ -102,6 +105,8 @@ function MuteControl({ value, onMute, onUnmute, disabled }: { value: boolean; on
 
 /** Notification preferences (#8–#10): global defaults plus per-community overrides. */
 export function LivePreferencesPanel() {
+  const t = useT();
+  const fmt = useFormat();
   const prefs = usePrefs();
   const shell = useShell();
   const save = useSavePref();
@@ -131,7 +136,7 @@ export function LivePreferencesPanel() {
 
   return (
     <div className="space-y-6">
-      <PageHeader icon={Bell} title="Notification settings" subtitle="Choose what reaches you, and where." />
+      <PageHeader icon={Bell} title={t("notif.settings")} subtitle={t("notif.prefs.subtitle")} />
 
       {prefs.isPending ? (
         <div className="rounded-2xl border border-glitch-border/70 bg-glitch-surface p-5">
@@ -141,20 +146,20 @@ export function LivePreferencesPanel() {
         <ErrorState onRetry={() => void prefs.refetch()} />
       ) : (
         <>
-          <SettingsSection icon={Globe2} title="Everywhere" description="Your default for every community and channel.">
+          <SettingsSection icon={Globe2} title={t("notif.prefs.everywhere")} description={t("notif.prefs.everywhereBody")}>
             <SettingsRow
-              label="In-app notifications"
-              hint="Mentions and replies in your inbox and on the bell."
-              control={<Switch checked={g.deliver_in_app} onCheckedChange={(v) => saveGlobal({ deliver_in_app: v })} aria-label="In-app notifications" />}
+              label={t("notif.prefs.inApp")}
+              hint={t("notif.prefs.inAppHint")}
+              control={<Switch checked={g.deliver_in_app} onCheckedChange={(v) => saveGlobal({ deliver_in_app: v })} aria-label={t("notif.prefs.inApp")} />}
             />
             <SettingsRow
-              label="Only when I'm mentioned"
-              hint="Skip replies to your messages unless you are @mentioned."
-              control={<Switch checked={g.mentions_only} onCheckedChange={(v) => saveGlobal({ mentions_only: v })} aria-label="Only mentions" />}
+              label={t("notif.prefs.mentionsOnly")}
+              hint={t("notif.prefs.mentionsOnlyHint")}
+              control={<Switch checked={g.mentions_only} onCheckedChange={(v) => saveGlobal({ mentions_only: v })} aria-label={t("notif.prefs.mentionsOnly")} />}
             />
             <SettingsRow
-              label={muted(global) ? `Paused until ${new Date(global!.mute_until!).toLocaleString()}` : "Pause notifications"}
-              hint="Nothing new arrives while paused. System notices still do."
+              label={muted(global) ? t("notif.prefs.pausedUntil", { when: fmt.dateTime(global!.mute_until!) }) : t("notif.prefs.pause")}
+              hint={t("notif.prefs.pauseHint")}
               control={
                 <MuteControl
                   value={muted(global)}
@@ -165,25 +170,25 @@ export function LivePreferencesPanel() {
               }
             />
             <SettingsRow
-              label="Email"
-              hint="Email and push delivery are not available yet."
+              label={t("notif.prefs.email")}
+              hint={t("notif.prefs.emailHint")}
               control={
                 <span className="inline-flex items-center gap-2">
                   <Badge variant="secondary">
                     <Mail /> Soon
                   </Badge>
-                  <Switch checked={false} disabled aria-label="Email notifications (not available yet)" />
+                  <Switch checked={false} disabled aria-label={t("notif.prefs.emailUnavailable")} />
                 </span>
               }
             />
           </SettingsSection>
 
-          <SettingsSection icon={Users} title="Per community" description="Overrides win over your default.">
+          <SettingsSection icon={Users} title={t("notif.prefs.perCommunity")} description={t("notif.prefs.perCommunityBody")}>
             {communities.length === 0 ? (
-              <EmptyState compact icon={Users} title="No communities yet" description="Join a community to tune its notifications." />
+              <EmptyState compact icon={Users} title={t("notif.prefs.noCommunities")} description={t("notif.prefs.noCommunitiesBody")} />
             ) : (
               <div className="grid gap-0 md:grid-cols-[14rem_1fr]">
-                <ul className="max-h-80 space-y-0.5 overflow-y-auto border-glitch-border/60 p-2 md:border-r" aria-label="Communities">
+                <ul className="max-h-80 space-y-0.5 overflow-y-auto border-glitch-border/60 p-2 md:border-r" aria-label={t("notif.prefs.communities")}>
                   {communities.map((c) => {
                     const o = overrides.get(c.id);
                     return (
@@ -199,7 +204,7 @@ export function LivePreferencesPanel() {
                         >
                           <CommunityIcon name={c.name} size="sm" className="size-8" />
                           <span className="min-w-0 flex-1 truncate">{c.name}</span>
-                          {muted(o) ? <BellOff className="size-3.5 text-glitch-muted" aria-label="Muted" /> : o ? <span className="size-1.5 rounded-full bg-glitch-accent" aria-label="Custom" /> : null}
+                          {muted(o) ? <BellOff className="size-3.5 text-glitch-muted" aria-label={t("notif.prefs.muted")} /> : o ? <span className="size-1.5 rounded-full bg-glitch-accent" aria-label={t("notif.prefs.custom")} /> : null}
                         </button>
                       </li>
                     );
@@ -209,7 +214,7 @@ export function LivePreferencesPanel() {
                   <div className="divide-y divide-glitch-border/50">
                     <div className="flex items-center justify-between gap-3 px-5 py-3">
                       <p className="text-sm text-glitch-muted">
-                        {override ? "Custom settings for this community." : "Using your default settings."}
+                        {override ? t("notif.prefs.customBody") : t("notif.prefs.defaultBody")}
                       </p>
                       {override ? (
                         <Button size="sm" variant="ghost" disabled={reset.isPending} onClick={() => reset.mutate(current)}>
@@ -218,16 +223,16 @@ export function LivePreferencesPanel() {
                       ) : null}
                     </div>
                     <SettingsRow
-                      label="In-app notifications"
-                      control={<Switch checked={effective.deliver_in_app} onCheckedChange={(v) => saveCommunity({ deliver_in_app: v })} aria-label="In-app for this community" />}
+                      label={t("notif.prefs.inApp")}
+                      control={<Switch checked={effective.deliver_in_app} onCheckedChange={(v) => saveCommunity({ deliver_in_app: v })} aria-label={t("notif.prefs.inAppCommunity")} />}
                     />
                     <SettingsRow
-                      label="Only when I'm mentioned"
-                      hint="Replies are skipped unless you're @mentioned."
-                      control={<Switch checked={effective.mentions_only} onCheckedChange={(v) => saveCommunity({ mentions_only: v })} aria-label="Only mentions in this community" />}
+                      label={t("notif.prefs.mentionsOnly")}
+                      hint={t("notif.prefs.mentionsOnlyCommunityHint")}
+                      control={<Switch checked={effective.mentions_only} onCheckedChange={(v) => saveCommunity({ mentions_only: v })} aria-label={t("notif.prefs.mentionsOnlyCommunity")} />}
                     />
                     <SettingsRow
-                      label={muted(effective) ? `Muted until ${new Date(effective.mute_until!).toLocaleString()}` : "Mute this community"}
+                      label={muted(effective) ? t("notif.prefs.mutedUntil", { when: fmt.dateTime(effective.mute_until!) }) : t("notif.prefs.muteCommunity")}
                       control={
                         <MuteControl
                           value={muted(effective)}

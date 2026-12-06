@@ -119,6 +119,8 @@ type WorkspaceState = {
     draft: AttachmentDraft,
   ) => { ok: boolean; message: string };
   removeAttachmentDraft: (channelId: string, draftId: string) => void;
+  /** Live uploads report progress, the asset id or an error here. */
+  updateAttachmentDraft: (channelId: string, draftId: string, patch: Partial<AttachmentDraft>) => void;
   clearAttachmentDrafts: (channelId: string) => void;
   /** Local connection chrome only — not Realtime / WebSocket. */
   connectionState: MessagingConnectionState;
@@ -300,6 +302,14 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => {
     }));
     return { ok: true, message: "Attached (local preview)." };
   },
+  updateAttachmentDraft: (channelId, draftId, patch) => {
+    set((s) => ({
+      attachmentDrafts: {
+        ...s.attachmentDrafts,
+        [channelId]: (s.attachmentDrafts[channelId] ?? []).map((d) => (d.id === draftId ? { ...d, ...patch } : d)),
+      },
+    }));
+  },
   removeAttachmentDraft: (channelId, draftId) => {
     set((s) => {
       const list = s.attachmentDrafts[channelId] ?? [];
@@ -364,7 +374,15 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => {
     });
   },
   sendMessage: (communityId, channelId, body, opts) => {
-    if (live) return live.send(communityId, channelId, body, opts);
+    if (live) {
+      const ready = (get().attachmentDrafts[channelId] ?? []).filter((d) => d.assetId && !d.error);
+      const res = live.send(communityId, channelId, body, {
+        ...opts,
+        attachments: ready.map((d) => ({ assetId: d.assetId!, fileName: d.fileName, sizeBytes: d.sizeBytes })),
+      });
+      if (res.ok && !opts?.threadRootId) get().clearAttachmentDrafts(channelId);
+      return res;
+    }
     const bundle = get().ensureBundle(communityId);
     if (connectionBlocksSend(get().connectionState) && !opts?.forceFail) {
       // Scenario B — keep draft; do not insert FAILED / delivered rows.

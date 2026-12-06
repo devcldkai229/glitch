@@ -33,6 +33,7 @@ import {
   type ContextPanelMode,
   useCommunityWorkspaceStore,
 } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
 
 function HeaderIcon({ channel }: { channel: ChannelNode }) {
   if (channel.channelType === "ANNOUNCEMENT") {
@@ -53,6 +54,7 @@ export function ChannelHeader({
   channel: ChannelNode;
   pinnedCount: number;
 }) {
+  const t = useT();
   const persona = useCommunityWorkspaceStore((s) => s.persona);
   const contextPanel = useCommunityWorkspaceStore((s) => s.contextPanel);
   const setContextPanel = useCommunityWorkspaceStore((s) => s.setContextPanel);
@@ -97,7 +99,7 @@ export function ChannelHeader({
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
           <HeaderTool
-            label="Pinned messages"
+            label={t("workspace.pinnedMessages")}
             active={contextPanel === "pins"}
             onClick={() => toggle("pins")}
           >
@@ -107,17 +109,17 @@ export function ChannelHeader({
             ) : null}
           </HeaderTool>
           <HeaderTool
-            label="Channel info"
+            label={t("workspace.channelInfo")}
             active={contextPanel === "channel"}
             onClick={() => toggle("channel")}
           >
             <Info className="size-3.5" />
           </HeaderTool>
-          <HeaderTool label="Search (not wired)" disabled>
+          <HeaderTool label={t("workspace.searchSoon")} disabled>
             <Search className="size-3.5" />
           </HeaderTool>
           <HeaderTool
-            label="Members"
+            label={t("workspace.members")}
             active={contextPanel === "members"}
             onClick={() => toggle("members")}
           >
@@ -137,9 +139,9 @@ export function ChannelHeader({
                 }
               >
                 <Shield className="size-3.5" aria-hidden />
-                <span className="hidden sm:inline">Permissions</span>
+                <span className="hidden sm:inline">{t("workspace.permissions")}</span>
               </TooltipTrigger>
-              <TooltipContent>Channel permissions</TooltipContent>
+              <TooltipContent>{t("workspace.channelPermissions")}</TooltipContent>
             </Tooltip>
           ) : null}
         </div>

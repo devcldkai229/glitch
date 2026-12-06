@@ -98,6 +98,8 @@ export type MeSnapshot = {
   userId: string;
   handle: string;
   onboardingCompleted: boolean;
+  /** Saved UI language (Identity user_profiles.locale), if any. */
+  locale: string | null;
 };
 
 /** Read-only Identity GET /me for session enrichment (server-side BFF). */
@@ -115,6 +117,7 @@ export async function fetchMeSnapshot(
     id?: string;
     handle?: string;
     onboarding_completed_at?: string | null;
+    locale?: string | null;
   };
   if (!data.id || !data.handle) {
     return null;
@@ -123,5 +126,6 @@ export async function fetchMeSnapshot(
     userId: data.id,
     handle: data.handle,
     onboardingCompleted: Boolean(data.onboarding_completed_at),
+    locale: data.locale ?? null,
   };
 }

@@ -55,3 +55,19 @@ type Sink interface {
 	// events may have been missed on every subscribed channel.
 	ResyncAll()
 }
+
+// Presence counts a user's live connections (realtime-api-plan §6):
+// pres:u:{uid}, INCR on connect, DECR on close, TTL refreshed while open so a
+// crashed node's counts fade out.
+type Presence interface {
+	Connect(ctx context.Context, userID uuid.UUID) error
+	Refresh(ctx context.Context, userID uuid.UUID) error
+	Disconnect(ctx context.Context, userID uuid.UUID) error
+	// Online reports, for each user, whether any connection is live.
+	Online(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]bool, error)
+}
+
+// Ephemeral publishes events that are never stored (typing).
+type Ephemeral interface {
+	PublishTyping(ctx context.Context, channelID, userID uuid.UUID) error
+}

@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { Geist_Mono, Manrope, Syne } from "next/font/google";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 
+import { LocaleRoot } from "@/i18n/locale-root";
 import { AppProviders } from "@/providers/app-providers";
 
 import "./globals.css";
@@ -54,7 +55,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       className={`${syne.variable} ${manrope.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="flex min-h-full flex-col bg-glitch-bg text-glitch-text">
-        <AppProviders>{children}</AppProviders>
+        <AppProviders>
+          {/* The locale is per request (cookie); everything below streams after it. */}
+          <Suspense fallback={null}>
+            <LocaleRoot>{children}</LocaleRoot>
+          </Suspense>
+        </AppProviders>
       </body>
     </html>
   );

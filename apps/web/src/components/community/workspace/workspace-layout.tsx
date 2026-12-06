@@ -15,6 +15,7 @@ import { isCommunityLive } from "@/lib/community/community-data-source";
 import { navToCommunityWorld } from "@/lib/community/nav-to-world";
 import { useCommunityPreviewStore } from "@/stores/community-preview-store";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
 
 export function WorkspaceLayout({
   idOrSlug,
@@ -23,6 +24,7 @@ export function WorkspaceLayout({
   idOrSlug: string;
   children: ReactNode;
 }) {
+  const t = useT();
   const live = isCommunityLive();
   const dataset = getHomeDataset("returning");
   const getBySlug = useCommunityPreviewStore((s) => s.getBySlug);
@@ -66,12 +68,10 @@ export function WorkspaceLayout({
         <AppShell dataset={dataset} title="Community">
           <div className="mx-auto flex min-h-[50vh] max-w-md flex-col items-center justify-center px-4 text-center">
             <h1 className="font-display text-xl font-semibold text-glitch-text">
-              Could not load workspace
+              {t("workspace.loadFailedTitle")}
             </h1>
             <p className="mt-2 text-sm text-glitch-muted">
-              {hydrate.error instanceof Error
-                ? hydrate.error.message
-                : "Upstream Community request failed."}
+              {t("workspace.loadFailedBody")}
             </p>
           </div>
         </AppShell>

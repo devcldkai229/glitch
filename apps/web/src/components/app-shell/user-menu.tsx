@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { HomeUser } from "@/data/home/types";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 type UserMenuProps = {
   user: HomeUser;
@@ -32,6 +33,7 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
   const hasSession = status === "authenticated";
+  const t = useT();
 
   async function handleSignOut() {
     if (!hasSession || signingOut) return;
@@ -57,10 +59,7 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
       router.refresh();
     } catch {
       setSigningOut(false);
-      showNotice(
-        "Sign out unavailable",
-        "Could not clear the session. Try again in a moment.",
-      );
+      showNotice(t("account.signOutFailedTitle"), t("account.signOutFailedBody"));
     }
   }
 
@@ -77,7 +76,7 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
                 : "h-9 gap-2 rounded-lg px-2",
               className,
             )}
-            aria-label={`Account menu for ${user.displayName}`}
+            aria-label={t("account.menuFor", { name: user.displayName })}
           />
         }
       >
@@ -113,17 +112,17 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
         <DropdownMenuGroup>
           <DropdownMenuItem onClick={() => router.push("/app/profile")}>
             <UserRound />
-            View Profile
+            {t("account.viewProfile")}
           </DropdownMenuItem>
           <DropdownMenuItem
-            onClick={() => router.push("/app/profile/settings/privacy")}
+            onClick={() => router.push("/app/profile/settings")}
           >
             <Settings />
-            Settings
+            {t("account.settings")}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => router.push("/app/membership")}>
             <WalletCards />
-            Membership
+            {t("account.membership")}
           </DropdownMenuItem>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
@@ -136,9 +135,9 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
             <LogOut />
             {hasSession
               ? signingOut
-                ? "Signing out…"
-                : "Sign Out"
-              : "Sign in to sign out"}
+                ? t("account.signingOut")
+                : t("account.signOut")
+              : t("account.signInToSignOut")}
           </DropdownMenuItem>
         </DropdownMenuGroup>
       </DropdownMenuContent>

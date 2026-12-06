@@ -36,6 +36,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listsessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/managesessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/requestdeletion"
@@ -199,6 +200,7 @@ func main() {
 		ListBlocks:         listBlocksH,
 		Unblock:            unblockH,
 		ListSessions:       listSessionsH,
+		ManageSessions:     &managesessions.Handler{Profiles: repo, Sessions: sessionRepo},
 		GetDeletion:        getDeletionH,
 		CancelDeletion:     cancelDeletionH,
 		RequestDeletion:    requestDeletionH,

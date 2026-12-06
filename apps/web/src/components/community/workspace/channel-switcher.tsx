@@ -16,8 +16,10 @@ import type { CommunityWorld } from "@/data/community/types";
 import { visibleChannels } from "@/lib/community/channel-tree";
 import { canViewChannel } from "@/lib/community/permissions";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
 
 export function ChannelSwitcher({ community }: { community: CommunityWorld }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const router = useRouter();
@@ -48,7 +50,7 @@ export function ChannelSwitcher({ community }: { community: CommunityWorld }) {
         variant="outline"
         size="icon-sm"
         className="size-8 border-glitch-border"
-        aria-label="Quick channel switcher"
+        aria-label={t("workspace.switcher")}
         onClick={() => setOpen(true)}
       >
         <Search className="size-3.5" />
@@ -61,7 +63,7 @@ export function ChannelSwitcher({ community }: { community: CommunityWorld }) {
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search channels…"
+            placeholder={t("workspace.searchChannels")}
             autoFocus
             className="mb-2"
           />

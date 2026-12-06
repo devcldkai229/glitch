@@ -10,10 +10,7 @@ export const metadata: Metadata = {
 
 export default function ForgotPasswordPage() {
   return (
-    <AuthShell
-      brandTitle="Reset access."
-      brandSupport="We will email a temporary password after you confirm the code."
-    >
+    <AuthShell brand="forgot">
       <ForgotPasswordForm />
     </AuthShell>
   );

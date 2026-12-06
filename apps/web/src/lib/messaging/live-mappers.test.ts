@@ -59,7 +59,10 @@ describe("wireToSampleMessage", () => {
     ]);
     assert.equal(m.threadReplyCount, 3);
     assert.deepEqual(m.replyTo, { id: "m0", seq: 0, authorId: "u2", excerpt: "earlier" });
-    assert.deepEqual(m.attachments[0], { id: "a1", kind: "file", filename: "doc.pdf", sizeLabel: "2 KB", scanState: "CLEAN" });
+    assert.deepEqual(m.attachments[0], {
+      id: "a1", kind: "file", filename: "doc.pdf", sizeLabel: "2 KB", scanState: "CLEAN",
+      assetId: "a1", mime: "application/pdf", width: null, height: null,
+    });
     assert.equal(m.pinned, true);
     assert.equal(m.version, 4);
     assert.equal(m.status, "ACTIVE");

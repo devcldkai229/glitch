@@ -7,6 +7,7 @@ import {
   refreshAccessToken,
 } from "@/lib/cognito-token";
 import { identityUrl } from "@/lib/identity-url";
+import { sessionHash } from "@/lib/session-device";
 
 declare module "next-auth" {
   interface Session {
@@ -15,6 +16,8 @@ declare module "next-auth" {
     onboardingCompleted?: boolean;
     userId?: string;
     handle?: string;
+    /** SHA-256 of the app session id (not a secret; selects this device). */
+    sessionHash?: string;
   }
 
   interface User {
@@ -35,6 +38,34 @@ declare module "next-auth/jwt" {
     userId?: string;
     handle?: string;
     profileFetchedAt?: number;
+    /** Opaque app session id (SESSIONS.md); only its hash leaves the BFF. */
+    sid?: string;
+    sessionCheckedAt?: number;
+  }
+}
+
+/** How often the BFF asks Identity whether this session was revoked. */
+const SESSION_CHECK_MS = 60_000;
+
+/**
+ * Ends the session when it was revoked from another device (or the account
+ * can no longer sign in). Fails open on errors: Identity still verifies
+ * every API call, this only shortens a revoked session's life.
+ */
+async function checkRevoked(token: { accessToken?: string; sid?: string; sessionCheckedAt?: number }): Promise<boolean> {
+  if (!token.accessToken || !token.sid) return false;
+  if (token.sessionCheckedAt && Date.now() - token.sessionCheckedAt < SESSION_CHECK_MS) return false;
+  token.sessionCheckedAt = Date.now();
+  try {
+    const res = await fetch(identityUrl("/me/sessions/touch"), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token.accessToken}`, "X-Glitch-Session-Hash": sessionHash(token.sid) },
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!res.ok) return false;
+    return ((await res.json()) as { revoked?: boolean }).revoked === true;
+  } catch {
+    return false;
   }
 }
 
@@ -204,6 +235,15 @@ export const authOptions: NextAuthOptions = {
         return token;
       }
 
+      // Revoked from another device → end this session now.
+      if (await checkRevoked(token)) {
+        token.accessToken = undefined;
+        token.refreshToken = undefined;
+        token.accessTokenExpires = undefined;
+        token.error = "SessionRevoked";
+        return token;
+      }
+
       // Still valid (60s skew)
       if (
         token.accessToken &&
@@ -251,6 +291,7 @@ export const authOptions: NextAuthOptions = {
       session.onboardingCompleted = token.onboardingCompleted;
       session.userId = token.userId;
       session.handle = token.handle;
+      session.sessionHash = token.sid ? sessionHash(token.sid) : undefined;
       return session;
     },
     async redirect({ url, baseUrl }) {

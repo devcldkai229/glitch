@@ -8,6 +8,7 @@ import { bffKeys } from "@/lib/bff/query-keys";
 import { messagingQueryKeys } from "@/lib/messaging/query-keys";
 import { RealtimeConnection, type ConnectionState } from "@/lib/realtime/connection";
 import { invalidationKey, routeEvent, routeResync, type EventData, type Invalidation } from "@/lib/realtime/routing";
+import { useTypingStore } from "@/stores/typing-store";
 
 type RevokedListener = (channelIds: string[], communityIds: string[]) => void;
 
@@ -78,7 +79,18 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       refreshSession: () => getSession(),
       defaultUrl: process.env.NEXT_PUBLIC_REALTIME_WS_URL,
       onFrame: (f) => {
-        if (f.op === "ev" && f.d) schedule(routeEvent(f.d as EventData));
+        if (f.op === "ev" && f.d) {
+          const ev = f.d as EventData;
+          const p = (ev.payload ?? {}) as { user_id?: string; author_id?: string };
+          if (ev.type === "typing") {
+            if (ev.channel_id && p.user_id) useTypingStore.getState().add(ev.channel_id, p.user_id);
+            return; // ephemeral: no cache work
+          }
+          if (ev.type === "message.created" && ev.channel_id && p.author_id) {
+            useTypingStore.getState().clear(ev.channel_id, p.author_id);
+          }
+          schedule(routeEvent(ev));
+        }
         else if (f.op === "resync" && f.d) schedule(routeResync(f.d as Record<string, unknown>));
         else if (f.op === "revoked" && f.d) {
           const d = f.d as { channel_ids?: string[]; community_ids?: string[] };
@@ -139,4 +151,10 @@ export function useRealtimeChannel(communityId: string | undefined, channelId: s
 export function useRealtimeRevoked(listener: RevokedListener) {
   const { onRevoked } = useContext(RealtimeContext);
   useEffect(() => onRevoked(listener), [onRevoked, listener]);
+}
+
+/** Returns a function that announces typing in a channel (no-op when offline). */
+export function useTypingNotifier(): (channelId: string) => void {
+  const { connection } = useContext(RealtimeContext);
+  return useMemo(() => (channelId: string) => connection?.typing(channelId), [connection]);
 }

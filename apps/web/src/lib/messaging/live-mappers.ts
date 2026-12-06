@@ -33,14 +33,24 @@ function sizeLabel(bytes: number): string {
 const SCAN_STATES = new Set(["PENDING", "CLEAN", "QUARANTINED", "FAILED"]);
 
 /**
- * Attachments carry no URL (Messaging #25 signs on demand), so live files render
- * as file chips; image previews arrive with the upload/URL wiring.
+ * Attachments carry no URL: Messaging #25 signs a short-lived one on demand,
+ * so the renderer keeps the asset id (images preview, files download).
  */
 export function wireToAttachment(a: AttachmentWire): SampleAttachment {
   const scan = SCAN_STATES.has(a.scan_state)
     ? (a.scan_state as "PENDING" | "CLEAN" | "QUARANTINED" | "FAILED")
     : "PENDING";
-  return { id: a.id, kind: "file", filename: a.filename, sizeLabel: sizeLabel(a.size), scanState: scan };
+  return {
+    id: a.id,
+    kind: "file",
+    filename: a.filename,
+    sizeLabel: sizeLabel(a.size),
+    scanState: scan,
+    assetId: a.id,
+    mime: a.content_type,
+    width: a.width,
+    height: a.height,
+  };
 }
 
 export function wireToReactions(rs: MessageWire["reactions"]): SampleReaction[] {

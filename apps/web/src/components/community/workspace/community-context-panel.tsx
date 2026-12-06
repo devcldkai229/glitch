@@ -14,6 +14,9 @@ import { hasCapability } from "@/lib/community/permissions";
 import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
+import { usePresence } from "@/hooks/use-presence";
+import { cn } from "@/lib/utils";
 
 export function CommunityContextPanel({
   bundle,
@@ -24,6 +27,8 @@ export function CommunityContextPanel({
   channel: ChannelNode;
   pinned: SampleMessage[];
 }) {
+  const t = useT();
+  const online = usePresence(isMessagingLive() ? bundle.members.slice(0, 100).map((m) => m.id) : []);
   const mode = useCommunityWorkspaceStore((s) => s.contextPanel);
   const setMode = useCommunityWorkspaceStore((s) => s.setContextPanel);
   const persona = useCommunityWorkspaceStore((s) => s.persona);
@@ -39,17 +44,17 @@ export function CommunityContextPanel({
       <div className="flex items-center justify-between border-b border-glitch-border/70 px-3 py-3">
         <h2 className="font-display text-sm font-semibold text-glitch-text">
           {mode === "members"
-            ? "Members"
+            ? t("workspace.members")
             : mode === "pins"
-              ? "Pinned"
-              : "Channel"}
+              ? t("workspace.pinnedMessages")
+              : t("workspace.channel")}
         </h2>
         <Button
           type="button"
           variant="ghost"
           size="sm"
           className="h-8 w-8 p-0"
-          aria-label="Close panel"
+          aria-label={t("workspace.closePanel")}
           onClick={() => setMode(null)}
         >
           <X className="size-4" />
@@ -62,10 +67,16 @@ export function CommunityContextPanel({
               <li key={m.id} className="flex items-center gap-2.5">
                 <span className="relative flex size-8 items-center justify-center rounded-full bg-glitch-surface text-xs font-semibold text-glitch-text">
                   {m.lettermark}
-                  <span
-                    className="absolute bottom-0 right-0 size-2 rounded-full bg-emerald-400 ring-2 ring-glitch-bg"
-                    title="Sample presence"
-                  />
+                  {online[m.id] !== undefined ? (
+                    <span
+                      className={cn(
+                        "absolute bottom-0 right-0 size-2 rounded-full ring-2 ring-glitch-bg",
+                        online[m.id] ? "bg-emerald-500" : "bg-glitch-muted/60",
+                      )}
+                      title={online[m.id] ? t("common.online") : t("common.offline")}
+                      aria-label={online[m.id] ? t("common.online") : t("common.offline")}
+                    />
+                  ) : null}
                 </span>
                 <div className="min-w-0">
                   <p className="truncate text-sm text-glitch-text">
@@ -91,9 +102,7 @@ export function CommunityContextPanel({
                   className="mx-auto mb-2 size-6 text-glitch-muted"
                   aria-hidden
                 />
-                <p className="text-sm font-medium text-glitch-text">
-                  No pinned messages
-                </p>
+                <p className="text-sm font-medium text-glitch-text">{t("workspace.noPins")}</p>
                 <p className="mt-1 text-xs text-glitch-muted">
                   Pin important updates from the message menu. Cap is a product
                   concept — this preview does not enforce a remote limit.
@@ -130,7 +139,7 @@ export function CommunityContextPanel({
                             aria-hidden
                           />
                           <span className="font-medium text-glitch-text">
-                            {author?.displayName ?? "Member"}
+                            {author?.displayName ?? t("workspace.member")}
                           </span>
                           <span>·</span>
                           <time dateTime={p.createdAt}>
@@ -149,9 +158,7 @@ export function CommunityContextPanel({
                         variant="outline"
                         className="h-7 text-[10px]"
                         onClick={() => jumpToMessage(p.id)}
-                      >
-                        Jump to message
-                      </Button>
+                      >{t("workspace.jumpTo")}</Button>
                       {canManage ? (
                         <Button
                           type="button"
@@ -161,9 +168,7 @@ export function CommunityContextPanel({
                           onClick={() =>
                             pinMessage(bundle.communityId, p.id, false)
                           }
-                        >
-                          Unpin
-                        </Button>
+                        >{t("workspace.unpin")}</Button>
                       ) : null}
                     </div>
                   </li>
@@ -182,7 +187,7 @@ export function CommunityContextPanel({
             <div>
               <dt className="text-[11px] uppercase text-glitch-muted">Topic</dt>
               <dd className="text-glitch-text">
-                {channel.topic || "No topic set"}
+                {channel.topic || t("workspace.noTopic")}
               </dd>
             </div>
             <div>
@@ -191,18 +196,13 @@ export function CommunityContextPanel({
             </div>
             {channel.slowmodeSeconds > 0 ? (
               <div>
-                <dt className="text-[11px] uppercase text-glitch-muted">
-                  Slowmode
-                </dt>
+                <dt className="text-[11px] uppercase text-glitch-muted">{t("workspace.slowmode")}</dt>
                 <dd className="text-glitch-text">
-                  {channel.slowmodeSeconds}s (preview hint only)
+                  {t("workspace.slowmodeValue", { seconds: channel.slowmodeSeconds })}
                 </dd>
               </div>
             ) : null}
-            <p className="text-[10px] text-glitch-muted">
-              Open threads from a message’s “View thread” control. Server thread
-              search is not wired in this local preview.
-            </p>
+            <p className="text-[10px] text-glitch-muted">{t("workspace.threadsHint")}</p>
           </dl>
         ) : null}
       </div>

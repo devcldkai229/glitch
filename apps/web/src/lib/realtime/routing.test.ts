@@ -7,7 +7,12 @@ import { backoffMs, closeAction, invalidationKey, routeEvent, routeResync } from
 const CH = "ch-1";
 
 test("channel messages refresh the history; thread replies refresh the thread and the root", () => {
-  assert.deepEqual(routeEvent({ type: "message.created", channel_id: CH, payload: {} }), [{ kind: "history", channelId: CH }]);
+  assert.deepEqual(routeEvent({ type: "message.created", channel_id: CH, payload: {} }), [
+    { kind: "history", channelId: CH },
+    { kind: "readStates" },
+  ]);
+  assert.deepEqual(routeEvent({ type: "message.edited", channel_id: CH, payload: {} }), [{ kind: "history", channelId: CH }]);
+  assert.deepEqual(routeEvent({ type: "typing", channel_id: CH, payload: {} }), []);
   assert.deepEqual(routeEvent({ type: "message.created", channel_id: CH, payload: { thread_id: "t1" } }).map(invalidationKey),
     ["thread:t1", `history:${CH}`]);
   assert.deepEqual(routeEvent({ type: "reaction.changed", channel_id: CH, payload: {} }).map(invalidationKey), [`history:${CH}`]);

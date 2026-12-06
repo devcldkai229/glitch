@@ -17,6 +17,7 @@ import (
 	"github.com/devcldkai229/glitch/services/realtime/internal/hub"
 	"github.com/devcldkai229/glitch/services/realtime/internal/ports"
 	"github.com/devcldkai229/glitch/services/realtime/internal/protocol"
+	"github.com/google/uuid"
 )
 
 // Deps wires Realtime HTTP handlers. Nil dependencies make their routes answer 503.
@@ -32,6 +33,11 @@ type Deps struct {
 	Heartbeat      time.Duration
 	IdleTimeout    time.Duration
 	Now            func() time.Time
+	// Presence (online counters) and Ephemeral (typing). Optional.
+	Presence  ports.Presence
+	Ephemeral ports.Ephemeral
+	// ReauthLead: reauth_required this long before token expiry (default 60s).
+	ReauthLead time.Duration
 }
 
 // NewMux returns the HTTP handler for Realtime.
@@ -40,6 +46,7 @@ func NewMux(deps Deps) http.Handler {
 	mux.HandleFunc("GET /health/live", handleLive)
 	if deps.Verifier != nil {
 		mux.Handle("POST /v1/tickets", RequireAccessToken(deps.Verifier)(http.HandlerFunc(handleIssueTicket(deps.IssueTicket))))
+		mux.Handle("POST /v1/presence/query", RequireAccessToken(deps.Verifier)(http.HandlerFunc(handlePresence(deps.Presence))))
 	}
 	mux.HandleFunc("GET /ws", handleWS(deps))
 	return mux
@@ -136,6 +143,7 @@ func handleWS(d Deps) http.HandlerFunc {
 		session := &ws.Session{
 			Conn: conn, Client: client, Hub: d.Hub, Authz: d.Authz,
 			TokenExp: t.TokenExp, MaxSubs: d.MaxSubs, Heartbeat: d.Heartbeat, IdleTimeout: d.IdleTimeout,
+			Tickets: d.Tickets, Presence: d.Presence, Ephemeral: d.Ephemeral, Now: d.Now, ReauthLead: d.ReauthLead,
 		}
 		session.Run(r.Context())
 	}
@@ -149,4 +157,50 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, map[string]string{"error": code, "message": msg})
+}
+
+// MaxPresenceQuery bounds one presence lookup (one MGET).
+const MaxPresenceQuery = 100
+
+// handlePresence answers {items:[{user_id, online}]} for up to 100 users.
+// Presence is coarse (online somewhere) and not private within GLITCH; when
+// Redis is down every user is reported as unknown (online: null).
+func handlePresence(p ports.Presence) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			UserIDs []string `json:"user_ids"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil ||
+			len(body.UserIDs) == 0 || len(body.UserIDs) > MaxPresenceQuery {
+			writeError(w, http.StatusBadRequest, "invalid_input", "user_ids: 1..100 UUIDs")
+			return
+		}
+		ids := make([]uuid.UUID, 0, len(body.UserIDs))
+		for _, raw := range body.UserIDs {
+			id, err := uuid.Parse(raw)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_input", "user_ids must be UUIDs")
+				return
+			}
+			ids = append(ids, id)
+		}
+		items := make([]map[string]any, 0, len(ids))
+		var online map[uuid.UUID]bool
+		var err error
+		if p != nil {
+			online, err = p.Online(r.Context(), ids)
+		}
+		for _, id := range ids {
+			item := map[string]any{"user_id": id.String(), "online": nil}
+			if p != nil && err == nil {
+				item["online"] = online[id]
+			}
+			items = append(items, item)
+		}
+		if err != nil {
+			log.Printf("realtime: presence query: %v", err)
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
 }

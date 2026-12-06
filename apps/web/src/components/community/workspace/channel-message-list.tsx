@@ -17,6 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
 
 export function ChannelMessageList({
   communityId,
@@ -31,6 +32,7 @@ export function ChannelMessageList({
   messages: SampleMessage[];
   announcement?: boolean;
 }) {
+  const t = useT();
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const prependOlder = useCommunityWorkspaceStore((s) => s.prependOlderPage);
@@ -75,12 +77,10 @@ export function ChannelMessageList({
       <div className="flex flex-1 flex-col items-center justify-center px-4 py-16 text-center">
         <MessageSquare className="mb-3 size-8 text-glitch-muted" aria-hidden />
         <p className="font-display text-base font-medium text-glitch-text">
-          No messages yet
+          {t("workspace.emptyTitle")}
         </p>
         <p className="mt-1 max-w-sm text-sm text-glitch-muted">
-          {messagingLive
-            ? "This channel is quiet. Say hello to start the conversation."
-            : "This channel is quiet. Composer drafts stay local until Messaging is wired."}
+          {t("workspace.emptyBody")}
         </p>
       </div>
     );
@@ -111,7 +111,7 @@ export function ChannelMessageList({
               historyBlocked
                 ? `Simulated ${connectionState} — gap/backfill blocked`
                 : messagingLive
-                  ? "Load the previous 50 messages"
+                  ? t("workspace.loadOlderHint")
                   : "Prepend older fixture page (in-memory)"
             }
             onClick={() => prependOlder(communityId, channelId)}
@@ -119,8 +119,8 @@ export function ChannelMessageList({
             {historyBlocked
               ? "Gap — reconnect to backfill (sim)"
               : messagingLive
-                ? "Load older messages"
-                : "Load older (local)"}
+                ? t("workspace.loadOlder")
+                : t("workspace.loadOlder")}
           </Button>
         </div>
         )}

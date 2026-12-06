@@ -10,10 +10,7 @@ export const metadata: Metadata = {
 
 export default function VerifyEmailPage() {
   return (
-    <AuthShell
-      brandTitle="Almost there."
-      brandSupport="One code. Then you shape how you show up in GLITCH."
-    >
+    <AuthShell brand="verify">
       <VerifyEmailForm />
     </AuthShell>
   );

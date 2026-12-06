@@ -5,6 +5,7 @@ import { Pin } from "lucide-react";
 import type { SampleMessage, WorkspaceMember } from "@/data/community/types";
 import { formatMessageTime } from "@/lib/community/message-layout";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
 
 export function PinnedMessageBanner({
   pinned,
@@ -14,6 +15,7 @@ export function PinnedMessageBanner({
   communityId?: string;
   members: WorkspaceMember[];
 }) {
+  const t = useT();
   const setContextPanel = useCommunityWorkspaceStore((s) => s.setContextPanel);
   const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
 
@@ -45,7 +47,7 @@ export function PinnedMessageBanner({
       ) : null}
       <span className="min-w-0 flex-1 truncate text-xs text-glitch-muted">
         <span className="font-medium text-glitch-text">
-          {author?.displayName ?? "Pinned"}
+          {author?.displayName ?? t("workspace.pinned")}
         </span>
         <span className="text-glitch-muted">
           {" "}

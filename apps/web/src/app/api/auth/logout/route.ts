@@ -5,6 +5,8 @@ import {
   cognitoHostedLogoutUrl,
   revokeRefreshToken,
 } from "@/lib/cognito-token";
+import { identityUrl } from "@/lib/identity-url";
+import { sessionHash } from "@/lib/session-device";
 
 /**
  * Clears the GLITCH NextAuth session and best-effort revokes the Cognito refresh token.
@@ -18,6 +20,19 @@ export async function POST(req: NextRequest) {
   const clientId = process.env.COGNITO_CLIENT_ID ?? "";
   const refresh =
     typeof token?.refreshToken === "string" ? token.refreshToken : "";
+
+  // Mark this device signed out in the account's session list.
+  if (typeof token?.accessToken === "string" && typeof token?.sid === "string") {
+    try {
+      await fetch(identityUrl("/me/sessions/current"), {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token.accessToken}`, "X-Glitch-Session-Hash": sessionHash(token.sid) },
+        signal: AbortSignal.timeout(3_000),
+      });
+    } catch {
+      // Best-effort; still clear app session.
+    }
+  }
 
   if (refresh && issuer && clientId) {
     try {

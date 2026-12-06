@@ -15,6 +15,8 @@ import {
   formatMemberSince,
   visibilityLabel,
 } from "@/lib/profile/validation";
+import { AccountDeletion } from "@/components/profile/settings/account-deletion";
+import { isProfileLive } from "@/lib/profile/profile-client";
 import { useProfileDemoStore } from "@/stores/profile-demo-store";
 
 export function AccountPanel() {
@@ -25,6 +27,7 @@ export function AccountPanel() {
   const saving = useProfileDemoStore((s) => s.saving);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [demoNotice, setDemoNotice] = useState<string | null>(null);
+  const live = isProfileLive();
 
   return (
     <div className="space-y-8">
@@ -56,7 +59,7 @@ export function AccountPanel() {
         </dl>
       </section>
 
-      {history.length > 0 ? (
+      {!live && history.length > 0 ? (
         <section className="space-y-2">
           <h3 className="text-sm font-medium text-glitch-text">
             Deletion history (sample)
@@ -71,6 +74,9 @@ export function AccountPanel() {
         </section>
       ) : null}
 
+      {live ? <AccountDeletion /> : null}
+
+      {live ? null : (
       <section className="space-y-3 rounded-xl border border-destructive/40 bg-destructive/5 p-4">
         <h2 className="font-display text-base font-semibold text-destructive">
           Danger zone
@@ -93,7 +99,9 @@ export function AccountPanel() {
           </p>
         ) : null}
       </section>
+      )}
 
+      {live ? null : (
       <section className="space-y-2">
         <h3 className="text-sm font-medium text-glitch-text">Demo controls</h3>
         <Button
@@ -106,6 +114,7 @@ export function AccountPanel() {
           Reset sample profile
         </Button>
       </section>
+      )}
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent>

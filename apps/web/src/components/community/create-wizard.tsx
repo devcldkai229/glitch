@@ -32,6 +32,8 @@ import {
 } from "@/lib/community/slug";
 import { cn } from "@/lib/utils";
 import { useCommunityPreviewStore } from "@/stores/community-preview-store";
+import { useT } from "@/i18n/provider";
+import { quotaMessage } from "@/lib/messaging/quota";
 
 const STEPS = ["Identity", "Access", "Review"] as const;
 
@@ -51,6 +53,8 @@ export function CreateWizard() {
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
   const [iconPreview, setIconPreview] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [quotaHit, setQuotaHit] = useState(false);
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [slugHint, setSlugHint] = useState<string | null>(null);
 
@@ -151,7 +155,12 @@ export function CreateWizard() {
       router.push(`/app/communities/${created.slug}/workspace`);
     } catch (err) {
       const e = err instanceof IdentityApiError ? err : null;
-      setError(e?.message ?? "Create community failed.");
+      if (e?.code === "QUOTA_EXCEEDED") {
+        setQuotaHit(true);
+        setError(quotaMessage(t, e));
+      } else {
+        setError(e?.status === 503 ? t("quota.unavailable") : (e?.message ?? t("common.somethingWrong")));
+      }
     } finally {
       setBusy(false);
     }
@@ -244,8 +253,10 @@ export function CreateWizard() {
                 placeholder="What is this corner of GLITCH about?"
               />
             </Field>
+            {/* Icon/cover are not uploaded to Community yet: preview-only, hidden in live mode. */}
+            {!live ? (
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Icon (local preview)">
+              <Field label="Icon (preview)">
                 <input
                   type="file"
                   accept="image/*"
@@ -258,7 +269,7 @@ export function CreateWizard() {
                   </div>
                 ) : null}
               </Field>
-              <Field label="Cover (local preview)">
+              <Field label="Cover (preview)">
                 <input
                   type="file"
                   accept="image/*"
@@ -272,6 +283,7 @@ export function CreateWizard() {
                 ) : null}
               </Field>
             </div>
+            ) : null}
           </>
         ) : null}
 
@@ -360,9 +372,14 @@ export function CreateWizard() {
       </div>
 
       {error ? (
-        <p className="mt-4 text-sm text-red-300" role="alert">
-          {error}
-        </p>
+        <div className="mt-4 flex flex-wrap items-center gap-3 text-sm text-red-300" role="alert">
+          <span>{error}</span>
+          {quotaHit ? (
+            <Link href="/app/membership/personal" className="font-medium text-glitch-accent underline">
+              {t("quota.upgrade")}
+            </Link>
+          ) : null}
+        </div>
       ) : null}
 
       <div className="mt-8 flex justify-between gap-3">

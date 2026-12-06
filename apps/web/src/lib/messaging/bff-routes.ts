@@ -59,8 +59,14 @@ const RULES: Rule[] = [
   rule("PUT", "channels/{id}/pins/{id}", "none"),
   rule("DELETE", "channels/{id}/pins/{id}", "none"),
   rule("GET", "channels/{id}/pins", "pins"),
-  // Read state (#21)
+  // Read state (#21) and unread counts for the channel list (#22)
   rule("PUT", "channels/{id}/read", "none"),
+  rule("POST", "read-states/query", "none"),
+  // Attachments (#23–#25): the file bytes go straight to storage with the
+  // presigned PUT; only the small intent/complete/url calls pass the BFF.
+  rule("POST", "channels/{id}/uploads", "none"),
+  rule("POST", "uploads/{id}/complete", "none"),
+  rule("GET", "attachments/{id}/url", "none"),
 ];
 
 /** Query parameters forwarded upstream; anything else is dropped. */

@@ -18,8 +18,10 @@ import {
   type ForgotPasswordFormValues,
 } from "@/lib/validations/auth";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 export function ForgotPasswordForm() {
+  const t = useT();
   const [sendingCode, setSendingCode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [codeSentNote, setCodeSentNote] = useState<string | null>(null);
@@ -47,15 +49,15 @@ export function ForgotPasswordForm() {
     setSendingCode(true);
     try {
       await forgotPassword(email);
-      setCodeSentNote("If that email is registered, a verification code was sent.");
+      setCodeSentNote(t("auth.forgot.codeSent"));
     } catch (err) {
       const apiErr = normalizeApiError(err);
       if (apiErr.code === "rate_limited") {
-        setFormError("Too many attempts. Try again later.");
+        setFormError(t("auth.errors.rateLimited"));
       } else if (apiErr.code === "invalid_input") {
-        setFormError(apiErr.message || "Enter a valid email address.");
+        setFormError(t("auth.validation.email"));
       } else {
-        setFormError(apiErr.message || "Could not send code. Try again.");
+        setFormError(t("auth.forgot.sendFailed"));
       }
     } finally {
       setSendingCode(false);
@@ -74,17 +76,17 @@ export function ForgotPasswordForm() {
     } catch (err) {
       const apiErr = normalizeApiError(err);
       if (apiErr.code === "invalid_code") {
-        setFormError("Invalid or expired verification code.");
+        setFormError(t("auth.forgot.invalidCode"));
       } else if (apiErr.code === "rate_limited") {
-        setFormError("Too many attempts. Try again later.");
+        setFormError(t("auth.errors.rateLimited"));
       } else if (apiErr.code === "unavailable") {
         setFormError(
-          "Reset could not be completed. If you already used this code, try signing in or request a new code.",
+          t("auth.forgot.resetIncomplete"),
         );
       } else if (apiErr.code === "invalid_input") {
-        setFormError(apiErr.message || "Invalid email or code.");
+        setFormError(t("auth.forgot.invalidEmailOrCode"));
       } else {
-        setFormError(apiErr.message || "Reset failed. Try again.");
+        setFormError(t("auth.forgot.failed"));
       }
     } finally {
       setSubmitting(false);
@@ -95,11 +97,10 @@ export function ForgotPasswordForm() {
     return (
       <div>
         <h1 className="font-display text-2xl font-semibold tracking-tight text-glitch-text sm:text-3xl">
-          Check your email
+          {t("auth.forgot.doneTitle")}
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-glitch-muted sm:text-base">
-          We sent a temporary password to your inbox. Use it to sign in, then
-          change your password later when that option is available.
+          {t("auth.forgot.doneBody")}
         </p>
         <p className="mt-8 text-center text-sm text-glitch-muted">
           <Link
@@ -109,7 +110,7 @@ export function ForgotPasswordForm() {
               "h-auto p-0 text-glitch-accent",
             )}
           >
-            Back to sign in
+            {t("auth.forgot.backToSignIn")}
           </Link>
         </p>
       </div>
@@ -119,17 +120,16 @@ export function ForgotPasswordForm() {
   return (
     <div>
       <h1 className="font-display text-2xl font-semibold tracking-tight text-glitch-text sm:text-3xl">
-        Forgot password
+        {t("auth.forgot.title")}
       </h1>
       <p className="mt-2 text-sm leading-relaxed text-glitch-muted sm:text-base">
-        Enter your email, request a code, then submit the code. We will email
-        you a temporary password.
+        {t("auth.forgot.subtitle")}
       </p>
 
       <form onSubmit={onSubmit} className="mt-8 space-y-5" noValidate>
         <div className="space-y-2">
           <Label htmlFor="forgot-email" className="text-glitch-text">
-            Email address
+            {t("auth.email")}
           </Label>
           <div className="flex gap-2">
             <Input
@@ -148,12 +148,12 @@ export function ForgotPasswordForm() {
               onClick={() => void onSendCode()}
               className="h-11 shrink-0 border-glitch-border bg-glitch-surface text-glitch-text hover:bg-glitch-surface/80"
             >
-              {sendingCode ? "Sending…" : "Send code"}
+              {sendingCode ? t("auth.forgot.sending") : t("auth.forgot.sendCode")}
             </Button>
           </div>
           {errors.email?.message ? (
             <p className="text-sm text-destructive" role="alert">
-              {errors.email.message}
+              {t(errors.email.message ?? "")}
             </p>
           ) : null}
           {codeSentNote ? (
@@ -165,7 +165,7 @@ export function ForgotPasswordForm() {
 
         <div className="space-y-2">
           <Label htmlFor="forgot-code" className="text-glitch-text">
-            Verification code
+            {t("auth.forgot.code")}
           </Label>
           <Input
             id="forgot-code"
@@ -178,7 +178,7 @@ export function ForgotPasswordForm() {
           />
           {errors.code?.message ? (
             <p className="text-sm text-destructive" role="alert">
-              {errors.code.message}
+              {t(errors.code.message ?? "")}
             </p>
           ) : null}
         </div>
@@ -194,12 +194,12 @@ export function ForgotPasswordForm() {
           disabled={submitting}
           className="h-11 w-full bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90"
         >
-          {submitting ? "Submitting…" : "Submit"}
+          {submitting ? t("auth.forgot.submitting") : t("auth.forgot.submit")}
         </Button>
       </form>
 
       <p className="mt-8 text-center text-sm text-glitch-muted">
-        Remembered it?{" "}
+        {t("auth.forgot.remembered")}{" "}
         <Link
           href="/login"
           className={cn(
@@ -207,7 +207,7 @@ export function ForgotPasswordForm() {
             "h-auto p-0 text-glitch-accent",
           )}
         >
-          Sign in
+          {t("auth.forgot.signIn")}
         </Link>
       </p>
     </div>

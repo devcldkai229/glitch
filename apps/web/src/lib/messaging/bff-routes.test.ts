@@ -29,15 +29,23 @@ describe("matchMessagingRoute", () => {
     assert.equal(list?.servicePath, `/v1/channels/${C}/messages/${M}/reactions/u%3A%E2%9D%A4`);
   });
 
+  it("proxies attachments and read states", () => {
+    assert.equal(matchMessagingRoute("POST", ["channels", C, "uploads"])?.servicePath, `/v1/channels/${C}/uploads`);
+    assert.equal(matchMessagingRoute("POST", ["uploads", M, "complete"])?.servicePath, `/v1/uploads/${M}/complete`);
+    assert.equal(matchMessagingRoute("GET", ["attachments", M, "url"])?.servicePath, `/v1/attachments/${M}/url`);
+    assert.equal(matchMessagingRoute("POST", ["read-states", "query"])?.servicePath, "/v1/read-states/query");
+  });
+
   it("refuses everything outside the allowlist", () => {
     for (const [method, segs] of [
       ["GET", ["channels", "not-a-uuid", "messages"]],
       ["DELETE", ["channels", C, "messages"]], // wrong method
-      ["GET", ["uploads", C, "complete"]], // attachments are not proxied yet
+      ["GET", ["uploads", C, "complete"]], // complete is POST only
       ["GET", ["channels", C, "..", "internal"]],
       ["GET", ["channels", C, "messages", "a/b"]],
       ["GET", []],
-      ["POST", ["read-states", "query"]],
+      ["GET", ["read-states", "query"]],
+      ["POST", ["uploads", "not-a-uuid", "complete"]],
     ] as const) {
       assert.equal(matchMessagingRoute(method, segs), null, `${method} ${segs.join("/")}`);
     }

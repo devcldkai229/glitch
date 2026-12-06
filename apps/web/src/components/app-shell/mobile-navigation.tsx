@@ -24,8 +24,10 @@ import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useFeedUiStore } from "@/stores/feed-ui-store";
 import { useUiStore } from "@/stores/ui-store";
+import { useT } from "@/i18n/provider";
 
 export function MobileNavigation() {
+  const t = useT();
   const pathname = usePathname();
   const { dataset, showNotice } = useShell();
   const setCommunityPreviewId = useFeedUiStore(
@@ -42,7 +44,7 @@ export function MobileNavigation() {
     <>
       <nav
         className="fixed inset-x-0 bottom-0 z-40 flex h-14 items-stretch justify-around border-t border-glitch-border bg-glitch-bg/95 px-1 backdrop-blur-md lg:hidden"
-        aria-label="Mobile"
+        aria-label={t("nav.primary")}
       >
         <Link
           href="/app"
@@ -53,7 +55,7 @@ export function MobileNavigation() {
           aria-current={isHome ? "page" : undefined}
         >
           <Home className="size-5" aria-hidden />
-          Home
+          {t("nav.home")}
         </Link>
         <Link
           href="/app/discover/communities"
@@ -64,24 +66,21 @@ export function MobileNavigation() {
           aria-current={isDiscover ? "page" : undefined}
         >
           <Compass className="size-5" aria-hidden />
-          Discover
+          {t("nav.discover")}
         </Link>
         <button
           type="button"
           className="flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] text-glitch-muted"
           onClick={() =>
-            showNotice(
-              "Direct messages coming soon",
-              "DMs are not available in this preview.",
-            )
+            showNotice(t("nav.dmSoonTitle"), t("nav.dmSoonBody"))
           }
         >
           <MessageSquare className="size-5" aria-hidden />
-          Messages
+          {t("nav.directMessages")}
         </button>
         <NotificationBellPopover
           showLabel
-          label="Alerts"
+          label={t("nav.alerts")}
           side="top"
           className="flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] text-glitch-muted"
           iconClassName="size-5"
@@ -92,14 +91,14 @@ export function MobileNavigation() {
         <SheetContent side="left" className="w-[280px] p-0">
           <SheetHeader className="border-b border-glitch-border">
             <SheetTitle className="font-display">GLITCH</SheetTitle>
-            <SheetDescription>Your communities and account</SheetDescription>
+            <SheetDescription>{t("nav.yourCommunities")}</SheetDescription>
           </SheetHeader>
           <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
             <div className="flex items-center justify-between gap-2">
               <UserMenu user={dataset.user} />
               <Link
                 href="/app/discover/create"
-                aria-label="Create community"
+                aria-label={t("nav.createCommunity")}
                 className={cn(
                   buttonVariants({ variant: "outline", size: "icon" }),
                 )}
@@ -109,7 +108,7 @@ export function MobileNavigation() {
               </Link>
             </div>
             {dataset.communities.length > 0 ? (
-              <ul className="flex flex-col gap-1" aria-label="Your communities">
+              <ul className="flex flex-col gap-1" aria-label={t("nav.yourCommunities")}>
                 {dataset.communities.map((c) => (
                   <li key={c.id}>
                     <button

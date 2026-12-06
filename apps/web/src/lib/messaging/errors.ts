@@ -1,45 +1,38 @@
 /**
- * One place that turns Messaging error codes into user-facing text.
- * Leaf module (no imports).
+ * One place that turns Messaging error codes into user-facing text, in the
+ * page's language (src/i18n).
  */
+
+import { tNow } from "../../i18n/now.ts";
 
 export class MessagingError extends Error {
   readonly status: number;
   readonly code: string;
+  /** Extra fields of the error body (e.g. {feature, limit} on QUOTA_EXCEEDED). */
+  readonly details?: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, details?: Record<string, unknown>) {
     super(message);
     this.name = "MessagingError";
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
-const MESSAGES: Record<string, string> = {
-  THREAD_CLOSED: "This thread is locked — new replies are disabled.",
-  PIN_LIMIT: "This channel already has 50 pinned messages. Unpin one first.",
-  REACTION_LIMIT: "This message already has 20 different reactions.",
-  RATE_LIMITED: "You're sending too fast. Wait a few seconds and try again.",
-  SLOWMODE: "Slowmode is on in this channel. Wait before sending again.",
-  VERSION_CONFLICT: "This was changed by someone else. Reload and try again.",
-  REPLY_INVALID: "The message you replied to is no longer available here.",
-  NOT_THREADABLE: "A thread reply cannot start another thread.",
-  IDEMPOTENCY_MISMATCH: "A different message was already sent with this id.",
-  ATTACHMENT_INVALID: "One of the attachments is not available.",
-  UNSUPPORTED: "That emoji is not available yet.",
-  NOT_FOUND: "This message or channel is not available.",
-  FORBIDDEN: "You don't have permission to do that.",
-  unauthorized: "Your session expired. Sign in again.",
-  invalid_input: "That request was not valid.",
-  unavailable: "Messaging is temporarily unavailable. Try again shortly.",
-  timeout: "Messaging took too long to respond. Try again.",
-};
+// Codes with a user-facing message (keys of messagingErrors in src/i18n/messages).
+const KNOWN = new Set([
+  "THREAD_CLOSED", "PIN_LIMIT", "REACTION_LIMIT", "RATE_LIMITED", "SLOWMODE", "VERSION_CONFLICT",
+  "REPLY_INVALID", "NOT_THREADABLE", "IDEMPOTENCY_MISMATCH", "ATTACHMENT_INVALID", "UNSUPPORTED",
+  "NOT_FOUND", "FORBIDDEN", "QUOTA_EXCEEDED", "unauthorized", "invalid_input", "unavailable", "timeout",
+]);
 
 export function messagingErrorText(err: unknown): string {
   if (err instanceof MessagingError) {
-    return MESSAGES[err.code] ?? (err.status >= 500 ? MESSAGES.unavailable : "Something went wrong. Try again.");
+    if (KNOWN.has(err.code)) return tNow(`messagingErrors.${err.code}`);
+    return err.status >= 500 ? tNow("messagingErrors.unavailable") : tNow("common.somethingWrong");
   }
-  return "Network error — check your connection and try again.";
+  return tNow("common.networkError");
 }
 
 /** 401 means the session is gone: the caller redirects to /login. */

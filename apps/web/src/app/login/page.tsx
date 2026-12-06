@@ -10,10 +10,7 @@ export const metadata: Metadata = {
 
 export default function LoginPage() {
   return (
-    <AuthShell
-      brandTitle="Welcome back."
-      brandSupport="Pick up where you left off — your communities are waiting."
-    >
+    <AuthShell brand="login">
       <LoginForm />
     </AuthShell>
   );

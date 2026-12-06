@@ -71,6 +71,7 @@ func main() {
 		log.Printf("realtime: community over gRPC at %s", os.Getenv("COMMUNITY_GRPC_ADDR"))
 	}
 	tickets := &redisx.TicketStore{Client: rdb}
+	presence := &redisx.Presence{Client: rdb}
 	// Kicks, bans and role/override changes on rt:comm re-check live subscriptions.
 	h.SetPermissionHook((&ws.Revalidator{Hub: h, Authz: authz}).Handle)
 
@@ -81,7 +82,7 @@ func main() {
 			IssueTicket: &issueticket.Handler{
 				Users: users, Tickets: tickets, TTL: cfg.TicketTTL, WSURL: cfg.WSPublicURL,
 			},
-			Tickets: tickets, Hub: h, Authz: authz,
+			Tickets: tickets, Hub: h, Authz: authz, Presence: presence, Ephemeral: presence,
 			AllowedOrigins: cfg.AllowedOrigins, MaxFrame: cfg.MaxFrame, MaxSubs: cfg.MaxSubs,
 			Heartbeat: cfg.Heartbeat, IdleTimeout: cfg.IdleTimeout,
 		}),

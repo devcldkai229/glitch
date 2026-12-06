@@ -21,6 +21,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listblocks"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/listsessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/managesessions"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/provision"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/requestdeletion"
@@ -57,6 +58,7 @@ type Deps struct {
 	ListBlocks         *listblocks.Handler
 	Unblock            *unblock.Handler
 	ListSessions       *listsessions.Handler
+	ManageSessions     *managesessions.Handler
 	RequestDeletion    *requestdeletion.Handler
 	GetDeletion        *getdeletion.Handler
 	CancelDeletion     *canceldeletion.Handler
@@ -103,7 +105,12 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("GET /me/blocks", authMW(http.HandlerFunc(handleListBlocks(deps.ListBlocks))))
 	mux.Handle("POST /me/blocks", authMW(http.HandlerFunc(handlePostBlock(deps.CreateBlock))))
 	mux.Handle("DELETE /me/blocks/{userId}", authMW(http.HandlerFunc(handleDeleteBlock(deps.Unblock))))
-	mux.Handle("GET /me/sessions", authMW(http.HandlerFunc(handleListSessions(deps.ListSessions))))
+	mux.Handle("GET /me/sessions", authMW(http.HandlerFunc(handleListSessions(deps.ListSessions, deps.ManageSessions))))
+	mux.Handle("POST /me/sessions", authMW(http.HandlerFunc(handleRegisterSession(deps.ManageSessions))))
+	mux.Handle("POST /me/sessions/touch", authMW(http.HandlerFunc(handleTouchSession(deps.ManageSessions))))
+	mux.Handle("POST /me/sessions/revoke-others", authMW(http.HandlerFunc(handleRevokeOtherSessions(deps.ManageSessions))))
+	mux.Handle("DELETE /me/sessions/current", authMW(http.HandlerFunc(handleSignOutSession(deps.ManageSessions))))
+	mux.Handle("DELETE /me/sessions/{id}", authMW(http.HandlerFunc(handleRevokeSession(deps.ManageSessions))))
 	mux.Handle("POST /me/deletion-requests", authMW(http.HandlerFunc(handlePostDeletionRequest(deps.RequestDeletion))))
 	mux.Handle("GET /me/deletion-request", authMW(http.HandlerFunc(handleGetDeletionRequest(deps.GetDeletion))))
 	mux.Handle("DELETE /me/deletion-request", authMW(http.HandlerFunc(handleCancelDeletionRequest(deps.CancelDeletion))))

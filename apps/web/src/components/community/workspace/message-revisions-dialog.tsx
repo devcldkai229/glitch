@@ -7,12 +7,14 @@ import { Button } from "@/components/ui/button";
 import { formatMessageTime } from "@/lib/community/message-layout";
 import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
 
 export function MessageRevisionsDialog({
   communityId,
 }: {
   communityId: string;
 }) {
+  const t = useT();
   const messageId = useCommunityWorkspaceStore((s) => s.revisionsMessageId);
   const setId = useCommunityWorkspaceStore((s) => s.setRevisionsMessageId);
   const bundle = useCommunityWorkspaceStore((s) => s.bundles[communityId]);
@@ -49,7 +51,7 @@ export function MessageRevisionsDialog({
             id="revisions-title"
             className="font-display text-sm font-semibold text-glitch-text"
           >
-            {messagingLive ? "Edit history" : "Revisions (local)"}
+            {t("workspace.editHistory")}
           </h2>
           <Button
             type="button"

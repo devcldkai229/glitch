@@ -142,10 +142,19 @@ export function createLiveMessaging(set: Set, get: Get) {
     }));
   }
 
+  // Attachment ids per optimistic message (kept for retries of the same send).
+  const attachmentsFor = new Map<string, string[]>();
+
   async function deliver(communityId: string, local: SampleMessage) {
     const threadRoot = local.threadRootId ?? null;
     try {
-      const body = { client_message_id: local.clientMessageId!, body: local.body, reply_to_id: local.replyTo?.id ?? null };
+      const ids = attachmentsFor.get(local.id);
+      const body = {
+        client_message_id: local.clientMessageId!,
+        body: local.body,
+        reply_to_id: local.replyTo?.id ?? null,
+        ...(ids && ids.length > 0 ? { attachment_ids: ids } : {}),
+      };
       let res: MessageWire & { profiles?: ProfilesWire };
       if (threadRoot) {
         const threadId = await ensureThreadId(communityId, local.channelId, threadRoot);
@@ -271,7 +280,11 @@ export function createLiveMessaging(set: Set, get: Get) {
       communityId: string,
       channelId: string,
       body: string,
-      opts?: { replyToId?: string | null; threadRootId?: string | null },
+      opts?: {
+        replyToId?: string | null;
+        threadRootId?: string | null;
+        attachments?: Array<{ assetId: string; fileName: string; sizeBytes: number }>;
+      },
     ): { ok: boolean; message: string; messageId?: string } {
       const bundle = get().ensureBundle(communityId);
       if (!bundle.actorId) return { ok: false, message: "Signing in… try again in a moment." };
@@ -283,8 +296,16 @@ export function createLiveMessaging(set: Set, get: Get) {
         replyToId: opts?.replyToId,
         threadRootId: opts?.threadRootId,
         pending: true,
+        // Shown while sending; the server's message replaces them on ACK.
+        attachments: opts?.attachments?.map((a) => ({
+          kind: "file" as const,
+          filename: a.fileName,
+          sizeLabel: `${Math.max(1, Math.round(a.sizeBytes / 1024))} KB`,
+          scanState: "PENDING" as const,
+        })),
       });
       if (error || !message) return { ok: false, message: error ?? "Send failed." };
+      if (opts?.attachments?.length) attachmentsFor.set(message.id, opts.attachments.map((a) => a.assetId));
       // The optimistic seq is a guess; the server assigns the real one on ACK.
       set((s) => ({
         bundles: { ...s.bundles, [communityId]: next },
