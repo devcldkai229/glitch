@@ -62,6 +62,10 @@ http:
       stripPrefix:
         prefixes:
           - /community
+    strip-search:
+      stripPrefix:
+        prefixes:
+          - /search
     strip-messaging:
       stripPrefix:
         prefixes:
@@ -104,6 +108,11 @@ http:
           - glitch-secure-headers
           - glitch-rate-limit
           - strip-community
+    search-public:
+      chain:
+        middlewares:
+          - glitch-secure-headers
+          - strip-search
     messaging-public:
       chain:
         middlewares:
@@ -147,6 +156,14 @@ http:
           - glitch-rate-limit
           - glitch-auth
           - strip-community
+    # No glitch-compress: /v1/ask is an SSE stream and must not be buffered.
+    search-protected:
+      chain:
+        middlewares:
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - glitch-auth
+          - strip-search
     messaging-protected:
       chain:
         middlewares:

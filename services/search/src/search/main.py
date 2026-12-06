@@ -1,0 +1,102 @@
+"""Process entrypoints: api (uvicorn), indexer (SQS consumer), chunker (worker)."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import signal
+
+import uvicorn
+
+from glitch_ai.events.sqs import SqsConfig, SqsConsumer
+from glitch_ai.telemetry import setup_logging
+from search.adapters.http.app import create_app
+from search.config import Settings
+from search.container import build
+
+log = logging.getLogger("search")
+
+
+def _stop_event() -> asyncio.Event:
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with contextlib.suppress(NotImplementedError, RuntimeError):
+            loop.add_signal_handler(sig, stop.set)
+    return stop
+
+
+def run_api() -> None:
+    settings = Settings.from_env()
+    setup_logging("search", settings.log_level)
+    app = create_app(lambda: build(settings))
+    uvicorn.run(
+        app,
+        host="0.0.0.0",  # noqa: S104 - Traefik (Docker) reaches the host process
+        port=settings.port,
+        log_config=None,
+        access_log=False,
+        proxy_headers=False,
+        timeout_keep_alive=30,
+    )
+
+
+async def _indexer() -> None:
+    settings = Settings.from_env()
+    setup_logging("search", settings.log_level)
+    c = await build(settings, pool_size=4)
+    consumer = SqsConsumer(
+        SqsConfig(
+            queue_url=settings.sqs_queue_url,
+            endpoint=settings.sqs_endpoint,
+            region=settings.sqs_region,
+            access_key_id=settings.sqs_access_key_id,
+            secret_access_key=settings.sqs_secret_access_key,
+        ),
+        c.indexer().handle,
+    )
+    stop = _stop_event()
+    task = asyncio.create_task(consumer.run())
+    log.info("indexer started")
+    try:
+        await stop.wait()
+    except asyncio.CancelledError:
+        pass
+    finally:
+        consumer.stop()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        await c.aclose()
+
+
+async def _chunker() -> None:
+    settings = Settings.from_env()
+    setup_logging("search", settings.log_level)
+    c = await build(settings, pool_size=4)
+    stop = _stop_event()
+    chunker = c.chunker()
+    log.info("chunker started", extra={"index": c.chunks_index, "semantic": c.embedder is not None})
+
+    async def retention() -> None:
+        while not stop.is_set():
+            try:
+                log.info("retention sweep", extra=await c.store.retention_sweep())
+            except Exception:
+                log.exception("retention sweep failed")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), timeout=3600)
+
+    try:
+        await asyncio.gather(chunker.run_forever(settings.chunk_poll_s, stop), retention())
+    finally:
+        await c.aclose()
+
+
+def run_indexer() -> None:
+    asyncio.run(_indexer())
+
+
+def run_chunker() -> None:
+    asyncio.run(_chunker())

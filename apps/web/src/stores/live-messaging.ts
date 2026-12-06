@@ -490,6 +490,16 @@ export function createLiveMessaging(set: Set, get: Get) {
       );
     },
 
+    /** Loads the page around `seq` (#4 around_seq) so a search hit can be shown in context. */
+    async loadAround(communityId: string, channelId: string, seq: number) {
+      try {
+        const page = await messagingApi.history(channelId, { around_seq: seq, limit: PAGE });
+        applyMessages(communityId, channelId, page.items, page.profiles);
+      } catch (err) {
+        fail(err);
+      }
+    },
+
     async loadOlder(communityId: string, channelId: string) {
       const b = get().ensureBundle(communityId);
       if (b.hasMoreBefore?.[channelId] === false) {

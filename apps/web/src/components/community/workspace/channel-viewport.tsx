@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Loader2, Radio } from "lucide-react";
 
 import { ChannelHeader } from "@/components/community/workspace/channel-header";
@@ -41,6 +41,8 @@ export function ChannelViewport({
     (s) => s.setConnectionState,
   );
   const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
+  const loadAroundMessage = useCommunityWorkspaceStore((s) => s.loadAroundMessage);
+  const aroundRequested = useRef<string | null>(null);
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
   const bundleFromStore = useCommunityWorkspaceStore(
     (s) => s.bundles[community.id],
@@ -76,6 +78,18 @@ export function ChannelViewport({
     const hash = window.location.hash;
     if (!hash.startsWith("#msg-")) return;
     const id = hash.slice(5);
+    // A search result can be older than the loaded page: ?seq=N loads around it once.
+    const seq = Number(new URLSearchParams(window.location.search).get("seq"));
+    if (resolvedChannelId && Number.isSafeInteger(seq) && seq > 0 && aroundRequested.current !== id
+      && !document.getElementById(`msg-${id}`)) {
+      aroundRequested.current = id;
+      // Older pages do not move newestSeq, so jump once the page has rendered.
+      void loadAroundMessage(community.id, resolvedChannelId, seq).then(() => {
+        window.setTimeout(() => {
+          if (document.getElementById(`msg-${id}`)) jumpToMessage(id);
+        }, 120);
+      });
+    }
     const timer = window.setTimeout(() => {
       if (!document.getElementById(`msg-${id}`)) return; // not loaded yet
       jumpToMessage(id);
@@ -84,7 +98,7 @@ export function ChannelViewport({
     }, 80);
     return () => window.clearTimeout(timer);
     // History arrives after mount: try again once newer messages land.
-  }, [channelId, jumpToMessage, newestSeq]);
+  }, [channelId, jumpToMessage, newestSeq, loadAroundMessage, community.id, resolvedChannelId]);
 
   if (!channel) {
     return (

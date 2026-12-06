@@ -8,7 +8,7 @@
   - Reads services/identity/.env for the Cognito pool (COGNITO_ISSUER or
     COGNITO_REGION + COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID) and the Identity
     internal key (generated and added to identity/.env when missing).
-  - For community, messaging, notification, realtime, subscription: copies
+  - For community, messaging, notification, realtime, subscription, search: copies
     .env.example to .env when missing, then sets DB URLs (local Compose
     passwords), Cognito, internal keys (one per caller class, reused when
     already present, generated otherwise), Redis, cache cluster, gRPC,
@@ -106,7 +106,7 @@ if (-not $dbPw) { throw "Identity DATABASE_URL must carry the local Postgres rol
 $dbPwEnc = [System.Uri]::EscapeDataString($dbPw)
 
 $existing = @{}
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search")) {
   $existing[$n] = Read-DotEnv (Join-Path (& $svcDir $n) ".env")
 }
 $all = @($idEnv) + @($existing.Values)
@@ -122,7 +122,18 @@ $keys = @{
   PAYMENT_CARD_FINGERPRINT_KEY    = Get-Or-NewKey "PAYMENT_CARD_FINGERPRINT_KEY" @($existing["subscription"])
   PAYOS_API_KEY                   = Get-Or-NewKey "PAYOS_API_KEY" @($existing["subscription"])
   PAYOS_CHECKSUM_KEY              = Get-Or-NewKey "PAYOS_CHECKSUM_KEY" @($existing["subscription"])
+  # Search (GL-ADR-029): internal key for QA/Catch-up/BFF callers.
+  SEARCH_INTERNAL_API_KEY         = Get-Or-NewKey "SEARCH_INTERNAL_API_KEY" @($existing["search"])
 }
+
+# Elasticsearch password: shared by Compose (deploy/docker/.env) and Search.
+$dockerEnvPath = Join-Path $root "deploy\docker\.env"
+$dockerEnv = Read-DotEnv $dockerEnvPath
+$esPw = $null
+foreach ($src in @(@{ v = $dockerEnv["ELASTIC_PASSWORD"] }, @{ v = $existing["search"]["ES_PASSWORD"] })) {
+  if (-not (Test-Placeholder $src.v)) { $esPw = $src.v; break }
+}
+if (-not $esPw) { $esPw = (New-InternalKey).Substring(0, 32) }
 
 $cache = "127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003,127.0.0.1:7004,127.0.0.1:7005,127.0.0.1:7006"
 $common = @{
@@ -166,7 +177,9 @@ $idSqs = Get-SqsEnv "identity"
 foreach ($k in $idSqs.Keys) { $idVals[$k] = $idSqs[$k] }
 Set-DotEnv $identityEnvPath $idVals "identity"
 
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription")) {
+Set-DotEnv $dockerEnvPath @{ ELASTIC_PASSWORD = $esPw } "deploy/docker"
+
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search")) {
   $dir = & $svcDir $n
   $envPath = Join-Path $dir ".env"
   if (-not (Test-Path -LiteralPath $envPath)) {
@@ -213,6 +226,15 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["SQS_QUEUE_URL"] = "http://127.0.0.1:4566/000000000000/glitch-local-notification"
       $v["SQS_ACCESS_KEY_ID"] = "test"; $v["SQS_SECRET_ACCESS_KEY"] = "test"
     }
+    "search" {
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_INTERNAL_URL", "COMMUNITY_INTERNAL_URL")) { $v.Remove($k) }
+      $v["PORT"] = "8090"
+      $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"; $v["MESSAGING_INTERNAL_API_KEY"] = $keys.MESSAGING_INTERNAL_API_KEY
+      $v["SEARCH_INTERNAL_API_KEY"] = $keys.SEARCH_INTERNAL_API_KEY
+      $v["ES_URL"] = "http://127.0.0.1:9200"; $v["ES_USERNAME"] = "elastic"; $v["ES_PASSWORD"] = $esPw
+      $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
+      $q = Get-SqsEnv "search"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
+    }
     "realtime" {
       $v["WS_PUBLIC_URL"] = "ws://127.0.0.1:8084/ws"; $v["WS_ALLOWED_ORIGINS"] = "localhost:3000"
       foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP")) { $v.Remove($k) }
@@ -230,6 +252,7 @@ Set-DotEnv $webEnv @{
   IDENTITY_INTERNAL_URL = "http://127.0.0.1:8081"; COMMUNITY_INTERNAL_URL = "http://127.0.0.1:8082"
   MESSAGING_INTERNAL_URL = "http://127.0.0.1:8083"; REALTIME_INTERNAL_URL = "http://127.0.0.1:8084"
   NOTIFICATION_INTERNAL_URL = "http://127.0.0.1:8085"; SUBSCRIPTION_INTERNAL_URL = "http://127.0.0.1:8086"
+  SEARCH_INTERNAL_URL = "http://127.0.0.1:8090"
   NEXT_PUBLIC_REALTIME_WS_URL = "ws://127.0.0.1:8084/ws"
   IDENTITY_INTERNAL_KEY = $keys.IDENTITY_INTERNAL_API_KEY
   NEXT_PUBLIC_COMMUNITY_DATA_SOURCE = "live"; NEXT_PUBLIC_MESSAGING_DATA_SOURCE = "live"
@@ -237,4 +260,4 @@ Set-DotEnv $webEnv @{
   CACHE_REDIS_ADDRS = $cache; CACHE_REDIS_HOST_REMAP = "1"
   COGNITO_ISSUER = $issuer; COGNITO_CLIENT_ID = $clientId
 } "web"
-Write-Host "Done. Next: pnpm services:migrate ; pnpm services:run ; pnpm --filter web dev"
+Write-Host "Done. Next: pnpm services:db-ensure ; pnpm services:migrate ; pnpm search:es-init ; pnpm services:run ; pnpm --filter web dev"

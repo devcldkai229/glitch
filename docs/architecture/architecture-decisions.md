@@ -45,6 +45,8 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-025 | **Accepted** | First-party Login UI + Identity `POST /auth/login` (`USER_PASSWORD_AUTH`) via NextAuth Credentials BFF; refresh never to browser | Cognito App Client flag PLAN_ONLY until apply approved |
 | GL-ADR-028 | **Accepted** (2026-11-19, owner decision) | Payments: **PayOS** payment links (VietQR / bank app) are the real channel; prices are VND (PLUS 99.000 ₫, COMMUNITY_PRO 399.000 ₫/month). Cards are a **simulated vault**: validated locally (Luhn, expiry, CVC shape), only brand/last4/expiry/holder + an HMAC fingerprint are stored (never the number or CVC), and charges follow test-card rules (…0002 declined, …9995 insufficient funds). Every outcome goes through the one `Store.PaymentEvent` path with event_key = attempt id (applied once). PayOS webhooks are public and trusted only after the checksum signature verifies; the return page also polls the link so local dev works without a public webhook URL. `cmd/payos-mock` (loopback only) speaks the PayOS API for development | No card processor and no PCI scope: real card acquiring needs its own ADR (tokenisation by a PSP, never raw PANs here). Renewals charge the default saved card (worker). Real PayOS keys go only in local `.env` / a secret store |
 | GL-ADR-027 | **Accepted** (2026-11-19) | Synchronous internal calls on per-request hot paths use gRPC (protobuf, HTTP/2, persistent connections): Community authz #57/#58/#64/#65 and Identity by-oidc + blocks/check. Contracts in `contracts/proto`, code generated per module by `tools/proto-gen.mjs` (buf + pinned plugins, committed). Auth = per-caller internal key in metadata `x-glitch-internal-key` (constant-time), empty server key refuses all; deadlines propagated; clients prefer gRPC when `*_GRPC_ADDR` is set and fall back to REST | REST `/internal/*` stays (fallback, tooling, BFF). Events stay on SNS/SQS (GL-ADR-011). Plaintext inside the service network like internal REST; TLS/mTLS is a deployment decision before any shared environment |
+| GL-ADR-029 | **Accepted** (2026-11-22) | AI phase 1 = 3 Python services riêng: `services/search` (AI-2 Search & Ask), `services/qa` (AI-3 Q&A Agent), `services/catchup` (AI-5 Catch-up & Radio); mỗi service sở hữu schema/index riêng, dùng chung thư viện `libs/py/glitch_ai` (không phải service). Stack: FastAPI, asyncpg, goose SQL migrations, grpcio (contracts/proto), OTel GenAI. Thiết kế: [ai/](ai/) | Thay hàng `services/search` (Go) và `services/intelligence` (Python gộp) trong service-boundaries khi Accepted; RAG là pipeline tất định (không tool calling) |
+| GL-ADR-030 | **Accepted** (2026-11-22) | Model access qua 3 port theo năng lực (`ChatModel`, `EmbeddingModel`, `SpeechSynthesizer`) với adapter **Ollama (mặc định dev)**, **AWS Bedrock**, **Meta Llama API** (chỉ chat — không có embedding), **Piper** (TTS local; Polly chưa có tiếng Việt) và Fake (test); định tuyến theo task profile + fallback chain + budget guard | Provider trả phí bị khoá bởi `AI_ALLOW_PAID_PROVIDERS=false` tới khi owner duyệt (GL-ADR-006); đổi embedding model = index mới + reindex |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -294,6 +296,24 @@ Các câu hỏi gốc lấy từ *Open Design Questions* (Architecture) và *Dec
 - **Revisit trigger:** Dedicated BFF deployable; measured TTLs replace starter values; BFF becomes write authority (forbidden without new ADR).
 - **Sources:** Owner guidance 2026-10-23; `docs/architecture/nextjs-bff.md`.
 - **Extends:** GL-ADR-025 auth BFF role.
+
+## 3.11 GL-ADR-029 — AI phase 1: ba service Python riêng + thư viện chung (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-22 (owner duyệt khi yêu cầu triển khai AI-2)
+- **Owner decisions (2026-11-22):** Ollama chạy native trên máy dev (`http://127.0.0.1:11434`, không nằm trong Compose); AI consent theo community **mặc định tắt**, owner/admin bật trong cài đặt (giải quyết GL-ADR-P03 cho AI-2/3/5 ở mức community + opt-out theo channel); ACL lịch sử theo đúng bit `READ_HISTORY` mà Community trả về (GL-ADR-P01 vẫn do Community quyết, search không tự diễn giải).
+- **Context:** Owner chọn 3 use case AI đầu tiên (AI-2, AI-3, AI-5 trong [ai-usecases.md](ai-usecases.md)) và yêu cầu mỗi use case là một service riêng, không gộp. Service-boundaries cũ dự kiến `services/search` (Go) + `services/intelligence` (Python gộp).
+- **Decision:** `services/search` (Python, owner index ES `glitch-messages*`/`glitch-chunks*` + schema `search`, nguồn retrieval duy nhất qua `/internal/v1/retrieve`), `services/qa` (schema `qa`, index `glitch-qa-cards*`), `services/catchup` (schema `catchup`, audio S3). Chung `libs/py/glitch_ai` (providers, guardrails, budget, telemetry, gRPC clients) — thư viện, không có state/endpoint.
+- **Alternatives considered:** Một `services/intelligence` gộp (owner từ chối); search bằng Go + AI Python riêng (2 ngôn ngữ cho cùng pipeline retrieval, tăng độ phức tạp).
+- **Consequences:** +3 deployable; cần Python toolchain trong CI (uv, ruff, pytest), plugin python cho `tools/proto-gen.mjs`; queue `glitch-local-qa` cần Terraform apply LocalStack (approval).
+- **Validation:** thiết kế + DoD trong [ai/ai-search-ask-service.md](ai/ai-search-ask-service.md), [ai/ai-qa-agent-service.md](ai/ai-qa-agent-service.md), [ai/ai-catchup-service.md](ai/ai-catchup-service.md).
+- **Sources:** GL-ADR-001/003/008/010/013/020/027; FR-069…082; owner 2026-11-22.
+
+## 3.12 GL-ADR-030 — Model provider abstraction (Accepted)
+- **Status:** Accepted · **Date:** 2026-11-22 (phase A chỉ làm adapter Ollama + Fake; Bedrock/Meta/Piper chờ owner duyệt chi phí)
+- **Context:** Owner muốn dùng AWS Bedrock hoặc Ollama local (Ollama trước) và Meta API, đủ 3 interface.
+- **Decision:** Ports theo năng lực trong [ai/ai-platform-foundation.md](ai/ai-platform-foundation.md) §3; adapter Ollama/Bedrock/Meta/Piper/Fake; `ProviderRegistry` theo task profile (YAML) bọc timeout, retry, circuit breaker, budget, telemetry. Use case không gọi SDK provider trực tiếp.
+- **Consequences:** Meta không thể làm embedding provider (fail-fast khi cấu hình); tiếng Việt TTS dùng Piper; Bedrock tốn phí → khoá mặc định.
+- **Validation:** contract test chung cho mọi adapter (cùng bộ test, adapter thật chạy thủ công); Fake trong CI.
+- **Revisit trigger:** provider bổ sung embedding/TTS tiếng Việt; chi phí/latency đo được.
 
 ## 4. Cách thêm/sửa ADR
 

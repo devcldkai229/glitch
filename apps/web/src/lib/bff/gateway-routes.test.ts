@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { boundedQuery, FORWARD_REQUEST_HEADERS, matchGatewayRoute } from "./gateway-routes.ts";
+import { boundedQuery, FORWARD_REQUEST_HEADERS, matchGatewayRoute, validateParams } from "./gateway-routes.ts";
 import { serviceUrl } from "./services.ts";
 
 const ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
@@ -74,6 +74,16 @@ test("layer 1: malformed ids are rejected before any lookup", async () => {
   assert.equal(validateParams("identity", ["users", "by-handle", "Linh"]), null);
   assert.notEqual(validateParams("identity", ["users", "by-handle", "a"]), null);
   assert.notEqual(validateParams("identity", ["users", "by-handle", "x".repeat(40)]), null);
+});
+
+test("search: lexical search and ask follow-ups pass, the ask stream and internal routes do not", () => {
+  assert.equal(matchGatewayRoute("search", "GET", ["v1", "search"])?.servicePath, "/v1/search");
+  const id = "0197a0b2-1c3d-7e4f-8a9b-0c1d2e3f4a5b";
+  assert.notEqual(matchGatewayRoute("search", "POST", ["v1", "ask", id, "feedback"]), null);
+  assert.equal(matchGatewayRoute("search", "POST", ["v1", "ask"]), null);
+  assert.equal(matchGatewayRoute("search", "POST", ["internal", "v1", "retrieve"]), null);
+  assert.equal(matchGatewayRoute("search", "DELETE", ["v1", "search"]), null);
+  assert.equal(validateParams("search", ["v1", "ask", "1234", "cancel"]), "ask id");
 });
 
 test("subscription webhooks are never reachable through the browser gateway", () => {

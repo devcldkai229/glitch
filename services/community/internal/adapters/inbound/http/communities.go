@@ -204,6 +204,7 @@ func handlePreviewCommunity(h *previewcommunity.Handler) http.HandlerFunc {
 			"policy_version": hdr.PolicyVersion,
 			"rules":          rules,
 			"rules_version":  hdr.RulesVersion,
+			"ai":             aiToJSON(hdr.AI),
 			"categories":     cats,
 		}
 		if hdr.Description != nil {
@@ -285,6 +286,36 @@ type patchRequest struct {
 	IconObjectKey   *string   `json:"icon_object_key"`
 	BannerObjectKey *string   `json:"banner_object_key"`
 	Rules           *[]string `json:"rules"`
+	AI              *aiJSON   `json:"ai"`
+}
+
+// aiJSON is settings.ai on the wire.
+type aiJSON struct {
+	Enabled            bool     `json:"enabled"`
+	DisabledChannelIDs []string `json:"disabled_channel_ids"`
+}
+
+func aiToJSON(a ports.AISettings) aiJSON {
+	ids := make([]string, len(a.DisabledChannelIDs))
+	for i, id := range a.DisabledChannelIDs {
+		ids[i] = id.String()
+	}
+	return aiJSON{Enabled: a.Enabled, DisabledChannelIDs: ids}
+}
+
+func aiFromJSON(a *aiJSON) (*ports.AISettings, bool) {
+	if a == nil {
+		return nil, true
+	}
+	out := &ports.AISettings{Enabled: a.Enabled}
+	for _, s := range a.DisabledChannelIDs {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			return nil, false
+		}
+		out.DisabledChannelIDs = append(out.DisabledChannelIDs, id)
+	}
+	return out, true
 }
 
 func handlePatchCommunity(h *updatecommunity.Handler) http.HandlerFunc {
@@ -315,6 +346,11 @@ func handlePatchCommunity(h *updatecommunity.Handler) http.HandlerFunc {
 				expected = n
 			}
 		}
+		ai, ok := aiFromJSON(req.AI)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid_input", "ai.disabled_channel_ids must be UUIDs")
+			return
+		}
 		out, err := h.Handle(r.Context(), updatecommunity.Input{
 			Issuer: p.Issuer, Subject: p.Subject, CommunityID: id,
 			ExpectedVersion: expected,
@@ -325,6 +361,7 @@ func handlePatchCommunity(h *updatecommunity.Handler) http.HandlerFunc {
 			IconObjectKey:   req.IconObjectKey,
 			BannerObjectKey: req.BannerObjectKey,
 			Rules:           req.Rules,
+			AI:              ai,
 		})
 		if err != nil {
 			writeAppError(w, err)
@@ -539,6 +576,7 @@ func headerJSON(h ports.CommunityHeader) map[string]any {
 		"policy_version": h.PolicyVersion,
 		"rules":          rules,
 		"rules_version":  h.RulesVersion,
+		"ai":             aiToJSON(h.AI),
 		"version":        h.Version,
 		"created_at":     h.CreatedAt.UTC().Format(time.RFC3339),
 		"updated_at":     h.UpdatedAt.UTC().Format(time.RFC3339),

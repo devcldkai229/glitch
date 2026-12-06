@@ -26,6 +26,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/listhistory"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/messagerange"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/pin"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/readstate"
@@ -172,6 +173,7 @@ func main() {
 		RetentionKey:       cfg.RetentionKey,
 		LastSeqs:           &channelactivity.Handler{Repo: internalRepo},
 		BatchGet:           &batchget.Handler{Repo: internalRepo, Messages: repo},
+		Range:              &messagerange.Handler{Repo: internalRepo},
 		ContentDeletion:    &contentdeletion.Handler{Repo: internalRepo},
 		Retention:          &retention.Enqueue{Repo: internalRepo},
 	})

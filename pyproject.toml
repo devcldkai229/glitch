@@ -1,0 +1,60 @@
+# uv workspace for the Python AI services (GL-ADR-029). Virtual root: it is
+# not a package. One lock file (uv.lock) pins every member.
+[tool.uv.workspace]
+members = ["libs/py/glitch_ai", "services/search"]
+
+[tool.uv]
+required-version = ">=0.5"
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "ruff>=0.8",
+  "mypy>=1.13",
+  "grpcio-tools>=1.68",
+  "testcontainers[postgres,elasticsearch]>=4.8",
+  "types-PyYAML>=6.0",
+  "fakeredis[lua]>=2.26",
+  "respx>=0.21",
+  "asyncpg-stubs>=0.30",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["**/gen/**"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "S", "SIM", "RUF", "PL"]
+ignore = [
+  "PLR0913", # use-case constructors take ports explicitly
+  "PLR2004", # magic numbers in tests and limits
+  "PLR0917", # FastAPI endpoints and dataclass-like constructors take many params
+  "PLR0911",
+  "PLR0912",
+  "PLR0915",
+  "RUF001", "RUF002", "RUF003", # Vietnamese text in prompts and comments
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["glitch_ai", "search"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101", "S105", "S106", "PLC0415"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_ignores = true
+plugins = ["pydantic.mypy"]
+exclude = ["/gen/"]
+
+[[tool.mypy.overrides]]
+module = ["glitch_ai.gen.*", "grpc.*", "aioboto3.*", "aiobotocore.*", "testcontainers.*", "fakeredis.*", "respx.*"]
+ignore_missing_imports = true
+ignore_errors = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

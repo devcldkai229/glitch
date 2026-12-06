@@ -10,6 +10,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/listhistory"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/messagerange"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/pin"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/reaction"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/readstate"
@@ -48,6 +49,7 @@ type Deps struct {
 	RetentionKey       string // retention jobs
 	LastSeqs           *channelactivity.Handler
 	BatchGet           *batchget.Handler
+	Range              *messagerange.Handler
 	ContentDeletion    *contentdeletion.Handler
 	Retention          *retention.Enqueue
 }
@@ -88,6 +90,7 @@ func NewMux(deps Deps) http.Handler {
 	retentionMW := RequireInternalKey(deps.RetentionKey)
 	mux.Handle("POST /internal/v1/channels/last-seq", readMW(http.HandlerFunc(handleLastSeqs(deps.LastSeqs))))
 	mux.Handle("POST /internal/v1/messages/batch-get", readMW(http.HandlerFunc(handleBatchGet(deps.BatchGet))))
+	mux.Handle("POST /internal/v1/messages/range", readMW(http.HandlerFunc(handleRange(deps.Range))))
 	mux.Handle("POST /internal/v1/users/{uid}/content-deletion", deletionMW(http.HandlerFunc(handleContentDeletion(deps.ContentDeletion))))
 	mux.Handle("POST /internal/v1/channels/{cid}/retention-jobs", retentionMW(http.HandlerFunc(handleEnqueueRetention(deps.Retention))))
 

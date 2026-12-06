@@ -24,6 +24,7 @@ volumes:
   postgres_data:
   redis_data:
   localstack_data:
+  es_data:
 
 services:
   # --- Infra (default `docker compose up -d`) ---
@@ -206,6 +207,39 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
+
+  # --- AI (profile: ai) — docker compose --profile ai up -d elasticsearch ---
+  # Search projections (GL-ADR-008/029). Ollama runs natively on the host
+  # (owner decision 2026-11-22), so it is not a container here.
+  elasticsearch:
+    profiles: ["ai"]
+    build:
+      context: ./elasticsearch
+    image: glitch-elasticsearch:8.17.4-icu
+    container_name: glitch-elasticsearch
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "true"
+      xpack.security.http.ssl.enabled: "false"
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?set ELASTIC_PASSWORD in deploy/docker/.env}
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms1g -Xmx1g}
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 65536, hard: 65536 }
+    ports:
+      - "127.0.0.1:${ES_PORT:-9200}:9200"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    networks:
+      - glitch
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -u elastic:$$ELASTIC_PASSWORD http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
 
   # Edge gateway only — ForwardAuth + upstreams point at host.docker.internal (see deploy/gateway/dynamic).
   # Dashboard on 8088 so it does not clash with host gateway-auth on 8080.

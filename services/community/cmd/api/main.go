@@ -170,6 +170,8 @@ func main() {
 	authzCommunity := &internalauthz.CommunityHandler{Repo: readRepo}
 	grpcSrv := grpcapi.NewGRPCServer(cfg.InternalAPIKey, &grpcapi.Server{
 		Single: authzCheck, Batch: authzBatch, Users: authzUsers, Community: authzCommunity,
+		Readable: &internalauthz.ReadableHandler{Repo: readRepo, Directory: repo},
+		Channels: &internalauthz.ListChannelsHandler{Directory: repo},
 	})
 	go func() {
 		// Loopback by default; containers set GRPC_BIND=0.0.0.0.

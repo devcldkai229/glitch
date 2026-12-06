@@ -106,6 +106,8 @@ type WorkspaceState = {
   markChannelRead: (communityId: string, channelId: string, seq?: number) => void;
   jumpToMessage: (messageId: string) => void;
   prependOlderPage: (communityId: string, channelId: string) => void;
+  /** Loads the history page around `seq` (jump to a search result). */
+  loadAroundMessage: (communityId: string, channelId: string, seq: number) => Promise<void>;
   revisionsMessageId: string | null;
   setRevisionsMessageId: (id: string | null) => void;
   /** Live Messaging commands + server-data appliers. */
@@ -264,6 +266,7 @@ export const useCommunityWorkspaceStore = create<WorkspaceState>((set, get) => {
   prependOlderPage: (communityId, channelId) => {
     void live.loadOlder(communityId, channelId);
   },
+  loadAroundMessage: (communityId, channelId, seq) => live.loadAround(communityId, channelId, seq),
   revisionsMessageId: null,
   setRevisionsMessageId: (id) => set({ revisionsMessageId: id }),
 };

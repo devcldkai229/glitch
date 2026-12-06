@@ -37,6 +37,10 @@ var durableEvents = map[string]bool{
 	"community.ownership_transferred": true,
 	"community.archived":              true,
 	"community.deleting":              true,
+	// Search (GL-ADR-029): drop or (re)build AI chunks on consent changes and
+	// purge a deleted channel from its indexes.
+	"community.ai_settings_changed": true,
+	"channel.deleted":               true,
 	// Account erasure saga answer to Identity.
 	"community.user_erasure_completed": true,
 }

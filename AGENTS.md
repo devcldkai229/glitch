@@ -11,7 +11,8 @@ GLITCH is an AI-native real-time community platform (Discord-inspired, not a clo
 | `apps/web` | Next.js 16 App Router UI **and** BFF (GL-ADR-026). Read `apps/web/AGENTS.md` first: this Next.js differs from training data |
 | `services/<svc>` | Independent Go 1.25 services, one `go.mod` each: `gateway-auth` (ForwardAuth), `identity` (implemented), `community`/`messaging`/`notification`/`subscription` (schema + domain only), `realtime` (health only) |
 | `services/<svc>/migrations` | goose SQL, the only schema authority |
-| `contracts/` | API contracts (currently `auth-login.md` only) |
+| `services/search`, `libs/py/glitch_ai` | Python 3.12 AI service (Search & Ask, AI-2) and its shared library: uv workspace (`pyproject.toml`, `uv.lock`), FastAPI, goose migrations, Elasticsearch, Ollama (GL-ADR-029/030) |
+| `contracts/` | API contracts (`auth-login.md`, `search-api.md`, `events-search.md`) and `proto/` (gRPC) |
 | `deploy/docker`, `deploy/gateway` | Compose (Postgres 17, Redis, LocalStack sns/sqs/s3, Traefik) and Traefik routes |
 | `infra/terraform/live/dev` | **REAL AWS** (Cognito). `live/local` = LocalStack only |
 | `docs/architecture/architecture-decisions.md` | ADR register; Accepted ADRs override older docs and the Word baselines |
@@ -22,6 +23,7 @@ GLITCH is an AI-native real-time community platform (Discord-inspired, not a clo
 pnpm install
 pnpm exec nx run <svc>:lint|vet|test-unit|test-integration|build   # Go; gateway-auth has no test-integration
 pnpm exec nx run web:lint|typecheck|test-unit|build
+uv sync; pnpm exec nx run glitch-ai|search:lint|typecheck|test-unit   # Python; search also test-integration
 pnpm exec nx show projects --affected --base=main --head=HEAD
 cd apps/web && node --test --experimental-strip-types src/lib/<file>.test.ts   # one web unit test file
 cd deploy/docker && docker compose up -d                               # local infra

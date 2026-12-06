@@ -513,6 +513,9 @@ func (m *memRepo) PatchCommunity(_ context.Context, in ports.PatchCommunityInput
 		h.Rules = append([]string(nil), (*in.Rules)...)
 		h.RulesVersion++
 	}
+	if in.AI != nil {
+		h.AI = *in.AI
+	}
 	h.Version++
 	h.UpdatedAt = in.Now
 	m.headers[in.ID] = h

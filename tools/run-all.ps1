@@ -59,7 +59,7 @@ foreach ($unit in Get-GlitchProcessUnits -Repo $repo) {
   $errPath = Join-Path $logDir "$($unit.Name).err.log"
   $envPath = Join-Path $dir ".env"
   $port = $unit.Port
-  $cmd = "./cmd/$($unit.Cmd)"
+  $runLine = $unit.Run
   $isWorker = $port -eq ""
   $title = if ($isWorker) { "glitch-$($unit.Name)" } else { "glitch-$($unit.Name):$port" }
   # APIs get the catalogue port; workers listen on nothing.
@@ -81,7 +81,7 @@ Import-GlitchDotEnv -Path '$envPath'
 $portLine
 Write-Host '[start] $title  (Ctrl+C stops this process only)' -ForegroundColor Cyan
 Write-Host '---' -ForegroundColor DarkGray
-& go run $cmd 2>&1 | ForEach-Object {
+& cmd.exe /c '$runLine 2>&1' | ForEach-Object {
   `$_ | Tee-Object -FilePath '$logPath' -Append | Write-Host
 }
 Write-Host ''
@@ -107,7 +107,8 @@ Set-Location -LiteralPath '$dir'
 Import-GlitchDotEnv -Path '$envPath'
 $portLine
 Write-Host '[start] $title'
-& go run $cmd
+& cmd.exe /c '$runLine'
+exit `$LASTEXITCODE
 "@
     $proc = Start-Process -FilePath "powershell.exe" `
       -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", $runner) `

@@ -34,6 +34,8 @@ type Server struct {
 	Batch     *internalauthz.BatchHandler
 	Users     *internalauthz.UsersHandler
 	Community *internalauthz.CommunityHandler
+	Readable  *internalauthz.ReadableHandler
+	Channels  *internalauthz.ListChannelsHandler
 }
 
 // AuthInterceptor checks the internal key on every call.
@@ -200,4 +202,59 @@ func (s *Server) CommunityCheck(ctx context.Context, req *communityv1.CommunityC
 		Allowed: r.Allowed, IsOwner: r.IsOwner, MemberStatus: r.MemberStatus, Bits: r.Bits,
 		Missing: r.Missing, PolicyVersion: r.PolicyVersion, TtlMs: int32(r.TTLMS),
 	}, nil
+}
+
+func uuidStrings(ids []uuid.UUID) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = id.String()
+	}
+	return out
+}
+
+// ReadableChannels lists a user's readable channels in one community (Search ACL).
+func (s *Server) ReadableChannels(ctx context.Context, req *communityv1.ReadableChannelsRequest) (*communityv1.ReadableChannelsResponse, error) {
+	if s.Readable == nil {
+		return nil, status.Error(codes.Unimplemented, "not configured")
+	}
+	user, err := parseID(req.GetUserId())
+	if err != nil {
+		return nil, err
+	}
+	cid, err := parseID(req.GetCommunityId())
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.Readable.Handle(ctx, internalauthz.ReadableInput{UserID: user, CommunityID: cid, Need: req.GetNeed()})
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &communityv1.ReadableChannelsResponse{
+		ChannelIds: uuidStrings(r.ChannelIDs), PolicyVersion: r.PolicyVersion, TtlMs: int32(r.TTLMS),
+		AiEnabled: r.AIEnabled, AiDisabledChannelIds: uuidStrings(r.AIDisabledChannels),
+	}, nil
+}
+
+// ListChannels lists a community's live channels (service-level).
+func (s *Server) ListChannels(ctx context.Context, req *communityv1.ListChannelsRequest) (*communityv1.ListChannelsResponse, error) {
+	if s.Channels == nil {
+		return nil, status.Error(codes.Unimplemented, "not configured")
+	}
+	cid, err := parseID(req.GetCommunityId())
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.Channels.Handle(ctx, cid)
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	out := &communityv1.ListChannelsResponse{
+		CommunityState: r.CommunityState, AiEnabled: r.AI.Enabled,
+		AiDisabledChannelIds: uuidStrings(r.AI.DisabledChannelIDs),
+		Channels:             make([]*communityv1.ChannelRef, len(r.Channels)),
+	}
+	for i, c := range r.Channels {
+		out.Channels[i] = &communityv1.ChannelRef{Id: c.ID.String(), State: c.State}
+	}
+	return out, nil
 }

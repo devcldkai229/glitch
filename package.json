@@ -14,7 +14,10 @@
     "services:run:visible": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/run-all.ps1 -Visible",
     "services:logs": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/tail-logs.ps1",
     "services:restart": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/restart-all.ps1",
-    "services:env": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/dev-env-init.ps1"
+    "services:env": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/dev-env-init.ps1",
+    "services:db-ensure": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/db-ensure.ps1",
+    "search:es-init": "cd services/search && uv run --frozen search-cli es-init",
+    "search:backfill": "cd services/search && uv run --frozen search-cli backfill --community"
   },
   "devDependencies": {
     "nx": "21.2.3"

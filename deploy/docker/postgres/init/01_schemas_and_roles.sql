@@ -11,6 +11,7 @@ CREATE SCHEMA IF NOT EXISTS messaging;
 CREATE SCHEMA IF NOT EXISTS subscription;
 CREATE SCHEMA IF NOT EXISTS notification;
 CREATE SCHEMA IF NOT EXISTS realtime;
+CREATE SCHEMA IF NOT EXISTS search;
 
 -- Migration owners (DDL) and runtime app roles (DML) per context
 DO $$
@@ -64,11 +65,19 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'realtime_app') THEN
     EXECUTE format('CREATE ROLE realtime_app LOGIN PASSWORD %L', local_pw);
   END IF;
+
+  -- search (Python AI service, GL-ADR-029)
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'search_migrate') THEN
+    EXECUTE format('CREATE ROLE search_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'search_app') THEN
+    EXECUTE format('CREATE ROLE search_app LOGIN PASSWORD %L', local_pw);
+  END IF;
 END
 $$;
 
 -- migrate CLIs may run CREATE SCHEMA IF NOT EXISTS (needs DB CREATE)
-GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate;
+GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate;
 
 -- Ownership + grants: migrate owns schema; app has DML only after migrations
 GRANT USAGE, CREATE ON SCHEMA identity TO identity_migrate;
@@ -94,6 +103,10 @@ ALTER SCHEMA notification OWNER TO notification_migrate;
 GRANT USAGE, CREATE ON SCHEMA realtime TO realtime_migrate;
 GRANT USAGE ON SCHEMA realtime TO realtime_app;
 ALTER SCHEMA realtime OWNER TO realtime_migrate;
+
+GRANT USAGE, CREATE ON SCHEMA search TO search_migrate;
+GRANT USAGE ON SCHEMA search TO search_app;
+ALTER SCHEMA search OWNER TO search_migrate;
 
 -- Default privileges so future tables created by migrate are usable by app
 ALTER DEFAULT PRIVILEGES FOR ROLE identity_migrate IN SCHEMA identity
@@ -125,3 +138,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE realtime_migrate IN SCHEMA realtime
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO realtime_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE realtime_migrate IN SCHEMA realtime
   GRANT USAGE, SELECT ON SEQUENCES TO realtime_app;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE search_migrate IN SCHEMA search
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO search_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE search_migrate IN SCHEMA search
+  GRANT USAGE, SELECT ON SEQUENCES TO search_app;

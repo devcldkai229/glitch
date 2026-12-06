@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Archive,
@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { StatusBadge } from "@/components/community/status-badge";
+import { SearchSheet } from "@/components/search/search-sheet";
 import { ConnectionStatusIndicator } from "@/components/realtime/connection-status-indicator";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -59,6 +60,19 @@ export function ChannelHeader({
   const contextPanel = useCommunityWorkspaceStore((s) => s.contextPanel);
   const setContextPanel = useCommunityWorkspaceStore((s) => s.setContextPanel);
   const connectionState = useCommunityWorkspaceStore((s) => s.connectionState);
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  // Ctrl/Cmd+Shift+F opens search from anywhere in the channel.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   function toggle(mode: ContextPanelMode) {
     setContextPanel(contextPanel === mode ? null : mode);
@@ -115,7 +129,7 @@ export function ChannelHeader({
           >
             <Info className="size-3.5" />
           </HeaderTool>
-          <HeaderTool label={t("workspace.searchSoon")} disabled>
+          <HeaderTool label={t("workspace.searchOpen")} active={searchOpen} onClick={() => setSearchOpen(true)}>
             <Search className="size-3.5" />
           </HeaderTool>
           <HeaderTool
@@ -146,6 +160,7 @@ export function ChannelHeader({
           ) : null}
         </div>
       </header>
+      <SearchSheet open={searchOpen} onOpenChange={setSearchOpen} community={community} channel={channel} />
     </TooltipProvider>
   );
 }

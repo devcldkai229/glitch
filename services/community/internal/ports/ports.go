@@ -85,9 +85,18 @@ type CommunityHeader struct {
 	PolicyVersion   int64
 	Rules           []string
 	RulesVersion    int
-	Version         int64
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	// AI is settings.ai (consent for AI features; zero value = disabled).
+	AI        AISettings
+	Version   int64
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// AISettings is communities.settings.ai: community-level consent for AI
+// features (GL-ADR-029, default off) plus channels opted out of AI indexing.
+type AISettings struct {
+	Enabled            bool
+	DisabledChannelIDs []uuid.UUID
 }
 
 // MembershipProbe is the caller's membership row (if any).
@@ -358,10 +367,13 @@ type PatchCommunityInput struct {
 	IconObjectKey   *string
 	BannerObjectKey *string
 	// Rules when non-nil replaces settings.rules and bumps rules_version.
-	Rules       *[]string
+	Rules *[]string
+	// AI when non-nil replaces settings.ai and emits community.ai_settings_changed.
+	AI          *AISettings
 	ActorUserID uuid.UUID
 	AuditID     uuid.UUID
 	OutboxID    uuid.UUID
+	AIOutboxID  uuid.UUID
 	Now         time.Time
 }
 
@@ -964,4 +976,26 @@ type Entitlement struct {
 // Entitlements resolves plan limits; errors mean "unknown" (fail closed).
 type Entitlements interface {
 	Feature(ctx context.Context, subscriberType string, subscriberID uuid.UUID, feature string) (Entitlement, error)
+}
+
+// ChannelRef is a channel id with its lifecycle state.
+type ChannelRef struct {
+	ID    uuid.UUID
+	State string
+}
+
+// CommunityChannels is a community's live channels plus its AI settings
+// (ReadableChannels / ListChannels for Search, GL-ADR-029).
+type CommunityChannels struct {
+	CommunityState string
+	AI             AISettings
+	Channels       []ChannelRef
+}
+
+// ChannelDirectory lists the non-deleted channels of one community.
+// Separate from CommunityRepository so existing fakes stay small.
+type ChannelDirectory interface {
+	// LoadCommunityChannels returns ErrNotFound-equivalent (found=false) when the
+	// community does not exist or is deleted.
+	LoadCommunityChannels(ctx context.Context, communityID uuid.UUID) (CommunityChannels, bool, error)
 }

@@ -46,6 +46,8 @@ export type CommunityHeaderDto = {
   policy_version: number;
   rules?: string[];
   rules_version?: number;
+  /** settings.ai: AI consent (default off) and channels opted out (GL-ADR-029). */
+  ai?: CommunityAiSettingsDto;
   version: number;
   icon_object_key?: string | null;
   banner_object_key?: string | null;
@@ -68,6 +70,12 @@ export type PatchCommunityBodyDto = {
   icon_object_key?: string | null;
   banner_object_key?: string | null;
   rules?: string[];
+  ai?: CommunityAiSettingsDto;
+};
+
+export type CommunityAiSettingsDto = {
+  enabled: boolean;
+  disabled_channel_ids: string[];
 };
 
 /** #6 sidebar */
