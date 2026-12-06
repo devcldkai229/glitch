@@ -116,6 +116,13 @@ scrape_configs:
         labels: { unit: api }
       - targets: ["host.docker.internal:9288"]
         labels: { unit: worker }
+  # AI-5 Catch-up (no Radio): Python, prometheus_client on loopback.
+  - job_name: catchup
+    static_configs:
+      - targets: ["host.docker.internal:9189"]
+        labels: { unit: api }
+      - targets: ["host.docker.internal:9289"]
+        labels: { unit: worker }
 
   # --- Platform and self-monitoring (GL-ADR-061) -------------------------
   # A monitoring component that is down fires MonitoringPipelineFailure.

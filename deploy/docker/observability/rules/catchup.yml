@@ -1,0 +1,65 @@
+# Catch-up alerts (AI-5, no Radio), channel #alerts-services.
+# Sources: catchup-api (:9189) and catchup-worker (:9289). Labels are bounded
+# (kind, outcome, source, stage, dependency): never a user, a community, a
+# channel or any digest text. A process that is down is ServiceDown /
+# ServiceUnitDown.
+groups:
+  - name: catchup
+    rules:
+      - alert: CatchupDigestsDegraded
+        # Digests composed without the model (deterministic fallback) because
+        # the model chain failed. Quiet and cached digests are not counted.
+        expr: |
+          sum(rate(catchup_digests_total{job="catchup", outcome="fallback"}[1h]))
+            / clamp_min(sum(rate(catchup_digests_total{job="catchup", outcome=~"ready|fallback"}[1h])), 1e-9) > 0.5
+          and sum(increase(catchup_digests_total{job="catchup", outcome="fallback"}[1h])) >= 5
+        for: 10m
+        labels: { priority: P3, severity: info, channel: services, owner: team-ai, service: catchup, component: api }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of catch-up digests were built without the model."
+          impact: People get a plainer catch-up (ranked points, no written summary); nothing is wrong or missing.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
+          logs: '{service_name="catchup"} | severity_text=~"WARN|ERROR"'
+          traces: http://localhost:16686/search?service=catchup
+          runbook: docs/observability/runbooks.md#catchup-digests
+      - alert: CatchupWarmerStalled
+        # The warmer stamps every pass (CATCHUP_WARM_INTERVAL_S, 60s by
+        # default), also while switched off. Ten minutes without one while the
+        # worker is up means it is stuck on Community, Messaging or Postgres.
+        expr: |
+          (time() - max(catchup_warmer_last_run_timestamp_seconds{job="catchup"})) > 600
+          and on () max(up{job="catchup", unit="worker"}) == 1
+        for: 10m
+        labels: { priority: P3, severity: info, channel: services, owner: team-ai, service: catchup, component: worker }
+        annotations:
+          summary: "The catch-up warmer has not finished a pass for {{ $value | humanizeDuration }}."
+          impact: Catch-up still works but is slower (segments are summarised on request); daily digests may be late.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
+          logs: '{service_name="catchup", unit="worker"} | severity_text=~"WARN|ERROR"'
+          traces: http://localhost:16686/search?service=catchup
+          runbook: docs/observability/runbooks.md#catchup-worker
+      - alert: CatchupDailyFailing
+        # Daily digest runs given up after 3 attempts. Skips (nothing worth
+        # catching up on) are normal and not counted.
+        expr: sum(increase(catchup_daily_runs_total{job="catchup", outcome="failed"}[1h])) >= 3
+        for: 5m
+        labels: { priority: P3, severity: info, channel: services, owner: team-ai, service: catchup, component: worker }
+        annotations:
+          summary: "{{ $value | humanize }} daily digests failed in the last hour."
+          impact: Some people who turned on the daily digest get none today; on-demand catch-up still works.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
+          logs: '{service_name="catchup", unit="worker"} |= "daily digest failed"'
+          traces: http://localhost:16686/search?service=catchup
+          runbook: docs/observability/runbooks.md#catchup-worker
+      - alert: CatchupOutboxStuck
+        # catchup.digest_ready waiting in the outbox (SNS down or relay off).
+        expr: max(catchup_outbox_pending{job="catchup"}) > 0
+        for: 30m
+        labels: { priority: P3, severity: info, channel: services, owner: team-ai, service: catchup, component: worker }
+        annotations:
+          summary: "{{ $value | humanize }} daily digest notices are waiting in the outbox."
+          impact: People are not notified that their daily digest is ready; the digest page still shows it.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
+          logs: '{service_name="catchup", unit="worker"} |= "outbox"'
+          traces: http://localhost:16686/search?service=catchup
+          runbook: docs/observability/runbooks.md#catchup-worker
