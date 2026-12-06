@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"errors"
+	"github.com/devcldkai229/glitch/libs/go/platform/testenv"
 	"testing"
 	"time"
 
@@ -29,7 +30,7 @@ func redisClient(t *testing.T) *redis.Client {
 		Started: true,
 	})
 	if err != nil {
-		t.Skipf("redis container: %v", err)
+		testenv.Unavailable(t, "redis container", err)
 	}
 	t.Cleanup(func() { _ = c.Terminate(context.Background()) })
 	host, _ := c.Host(ctx)

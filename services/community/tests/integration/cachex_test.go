@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/devcldkai229/glitch/libs/go/platform/testenv"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -38,7 +39,7 @@ func startRedis8(t *testing.T) string {
 		})
 	}()
 	if err != nil {
-		t.Skipf("redis container unavailable: %v", err)
+		testenv.Unavailable(t, "redis container", err)
 	}
 	t.Cleanup(func() { _ = c.Terminate(ctx) })
 	host, _ := c.Host(ctx)

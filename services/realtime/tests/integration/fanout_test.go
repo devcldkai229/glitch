@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/devcldkai229/glitch/libs/go/platform/testenv"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -33,7 +34,7 @@ func startRedis(t *testing.T) string {
 		Started: true,
 	})
 	if err != nil {
-		t.Skipf("docker unavailable: %v", err)
+		testenv.Unavailable(t, "docker", err)
 	}
 	t.Cleanup(func() { _ = c.Terminate(context.Background()) })
 	host, err := c.Host(ctx)

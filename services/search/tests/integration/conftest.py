@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
@@ -36,7 +37,16 @@ def _docker_ok() -> bool:
         return False
 
 
+def _docker_required() -> bool:
+    # DRIFT-16: CI (CI=true) or GLITCH_REQUIRE_DOCKER=1 must not turn a missing
+    # Docker daemon into a silent pass.
+    req = os.environ.get("GLITCH_REQUIRE_DOCKER", "").lower() in ("1", "true")
+    return req or os.environ.get("CI", "").lower() == "true"
+
+
 if not _docker_ok():
+    if _docker_required():
+        pytest.fail("Docker not available but CI requires integration tests", pytrace=False)
     pytest.skip("Docker not available: integration tests skipped", allow_module_level=True)
 
 

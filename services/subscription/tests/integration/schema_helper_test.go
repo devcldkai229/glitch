@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"fmt"
+	"github.com/devcldkai229/glitch/libs/go/platform/testenv"
 	"testing"
 	"time"
 
@@ -25,7 +26,7 @@ func startPostgres(t *testing.T) (dsn string, cleanup func()) {
 			}
 		}()
 		container, err = tcpostgres.Run(ctx,
-			"postgres:16-alpine",
+			"postgres:17-alpine",
 			tcpostgres.WithDatabase("glitch"),
 			tcpostgres.WithUsername("glitch"),
 			tcpostgres.WithPassword("glitch"),
@@ -37,7 +38,7 @@ func startPostgres(t *testing.T) (dsn string, cleanup func()) {
 		)
 	}()
 	if err != nil {
-		t.Skipf("postgres container unavailable: %v", err)
+		testenv.Unavailable(t, "postgres container", err)
 	}
 	dsn, err = container.ConnectionString(ctx, "sslmode=disable")
 	if err != nil {

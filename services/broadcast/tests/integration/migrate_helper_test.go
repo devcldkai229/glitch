@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/devcldkai229/glitch/libs/go/platform/testenv"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ func migrated(t *testing.T) *pgxpool.Pool {
 			testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(60*time.Second)))
 	}()
 	if err != nil {
-		t.Skipf("postgres container unavailable: %v", err)
+		testenv.Unavailable(t, "postgres container", err)
 	}
 	t.Cleanup(func() { _ = c.Terminate(ctx) })
 	dsn, err := c.ConnectionString(ctx, "sslmode=disable")

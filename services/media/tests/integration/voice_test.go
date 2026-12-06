@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/devcldkai229/glitch/libs/go/platform/testenv"
 	"sync"
 	"testing"
 	"time"
@@ -35,12 +36,12 @@ func migrated(t *testing.T) *pgxpool.Pool {
 				err = fmt.Errorf("docker panic: %v", r)
 			}
 		}()
-		c, err = tcpostgres.Run(ctx, "postgres:16-alpine",
+		c, err = tcpostgres.Run(ctx, "postgres:17-alpine",
 			tcpostgres.WithDatabase("glitch"), tcpostgres.WithUsername("glitch"), tcpostgres.WithPassword("glitch"),
 			testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(60*time.Second)))
 	}()
 	if err != nil {
-		t.Skipf("postgres container unavailable: %v", err)
+		testenv.Unavailable(t, "postgres container", err)
 	}
 	t.Cleanup(func() { _ = c.Terminate(ctx) })
 	dsn, err := c.ConnectionString(ctx, "sslmode=disable")
