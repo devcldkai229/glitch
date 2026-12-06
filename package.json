@@ -24,7 +24,7 @@
     "search:backfill": "cd services/search && uv run --frozen search-cli backfill --community"
   },
   "devDependencies": {
-    "nx": "21.2.3"
+    "nx": "22.7.12"
   },
   "pnpm": {
     "overrides": {

@@ -3,7 +3,10 @@
   "defaultBase": "main",
   "parallel": 5,
   "namedInputs": {
-    "default": ["{projectRoot}/**/*", "sharedGlobals"],
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals"
+    ],
     "sharedGlobals": [
       "{workspaceRoot}/nx.json",
       "{workspaceRoot}/package.json",
@@ -15,28 +18,43 @@
   "targetDefaults": {
     "lint": {
       "cache": true,
-      "inputs": ["default"]
+      "inputs": [
+        "default"
+      ]
     },
     "vet": {
       "cache": true,
-      "inputs": ["default"]
+      "inputs": [
+        "default"
+      ]
     },
     "typecheck": {
       "cache": true,
-      "inputs": ["default"]
+      "inputs": [
+        "default"
+      ]
     },
     "test-unit": {
       "cache": true,
-      "inputs": ["default"]
+      "inputs": [
+        "default"
+      ]
     },
     "test-integration": {
       "cache": true,
-      "inputs": ["default"]
+      "inputs": [
+        "default"
+      ]
     },
     "build": {
       "cache": true,
-      "inputs": ["default"],
-      "outputs": ["{projectRoot}/bin", "{projectRoot}/.next"]
+      "inputs": [
+        "default"
+      ],
+      "outputs": [
+        "{projectRoot}/bin",
+        "{projectRoot}/.next"
+      ]
     }
   }
 }
