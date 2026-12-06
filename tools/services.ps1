@@ -26,6 +26,8 @@ $script:GlitchServices = @(
   @{ Name = "voice-memory"; Port = 8098; RelPath = "services/voice-memory"; Lang = "py"; Workers = @("worker") }
   # AI-3 Q&A: qa-api + qa-worker (detector poll, answer, curator).
   @{ Name = "qa";           Port = 8088; RelPath = "services/qa"; Lang = "py"; Workers = @("worker") }
+  # AI-5 Catch-up (no Radio): catchup-api + catchup-worker (warmer, daily, outbox, janitor).
+  @{ Name = "catchup";      Port = 8089; RelPath = "services/catchup"; Lang = "py"; Workers = @("worker") }
 )
 
 # Every process run-all starts: one per cmd/api plus one per worker.

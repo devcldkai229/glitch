@@ -146,7 +146,7 @@ if (-not $dbPw) { throw "Identity DATABASE_URL must carry the local Postgres rol
 $dbPwEnc = [System.Uri]::EscapeDataString($dbPw)
 
 $existing = @{}
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory", "qa")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory", "qa", "catchup")) {
   $existing[$n] = Read-DotEnv (Join-Path (& $svcDir $n) ".env")
 }
 $all = @($idEnv) + @($existing.Values)
@@ -288,7 +288,7 @@ Set-DotEnv $dockerEnvPath @{
   JWKS_URL = "http://host.docker.internal:8081/.well-known/jwks.json"
 } "deploy/docker"
 
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory", "qa")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory", "qa", "catchup")) {
   $dir = & $svcDir $n
   $envPath = Join-Path $dir ".env"
   if (-not (Test-Path -LiteralPath $envPath)) {
@@ -361,6 +361,16 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["MESSAGING_BOT_KEY"] = $keys.MESSAGING_BOT_KEY
       $v["SEARCH_INTERNAL_URL"] = "http://127.0.0.1:8090"; $v["SEARCH_INTERNAL_API_KEY"] = $keys.SEARCH_INTERNAL_API_KEY
       $v["ES_URL"] = "http://127.0.0.1:9200"; $v["ES_USERNAME"] = "elastic"; $v["ES_PASSWORD"] = $esPw
+      $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
+    }
+    "catchup" {
+      # Catch-up (AI-5, no Radio): Messaging read key (range, last-seq, read
+      # states #32), Community gRPC for ACL, SNS outbox (LocalStack only).
+      # META_API_KEY is the owner's, never set here.
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_INTERNAL_URL", "COMMUNITY_INTERNAL_URL")) { $v.Remove($k) }
+      $v["PORT"] = "8089"; $v["HTTP_BIND"] = "127.0.0.1"; $v["METRICS_PORT"] = "9189"; $v["WORKER_METRICS_PORT"] = "9289"
+      $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"; $v["MESSAGING_INTERNAL_API_KEY"] = $keys.MESSAGING_INTERNAL_API_KEY
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
       $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
     }
     "interpreter" {
@@ -489,7 +499,7 @@ Set-DotEnv $webEnv @{
   SEARCH_INTERNAL_URL = "http://127.0.0.1:8090"; MEDIA_INTERNAL_URL = "http://127.0.0.1:8087"
   COSMETICS_INTERNAL_URL = "http://127.0.0.1:8091"
   PUBLISHING_INTERNAL_URL = "http://127.0.0.1:8092"; BROADCAST_INTERNAL_URL = "http://127.0.0.1:8093"
-  COMMERCE_INTERNAL_URL = "http://127.0.0.1:8094"; INTERPRETER_INTERNAL_URL = "http://127.0.0.1:8097"; VOICE_MEMORY_INTERNAL_URL = "http://127.0.0.1:8098"; QA_INTERNAL_URL = "http://127.0.0.1:8088"
+  COMMERCE_INTERNAL_URL = "http://127.0.0.1:8094"; INTERPRETER_INTERNAL_URL = "http://127.0.0.1:8097"; VOICE_MEMORY_INTERNAL_URL = "http://127.0.0.1:8098"; QA_INTERNAL_URL = "http://127.0.0.1:8088"; CATCHUP_INTERNAL_URL = "http://127.0.0.1:8089"
   NEXT_PUBLIC_REALTIME_WS_URL = "ws://127.0.0.1:8084/ws"; NEXT_PUBLIC_LIVE_BOARD_WS_URL = "ws://127.0.0.1:8095/live/board"
   IDENTITY_INTERNAL_KEY = $keys.IDENTITY_INTERNAL_API_KEY
   NEXT_PUBLIC_COMMUNITY_DATA_SOURCE = "live"; NEXT_PUBLIC_MESSAGING_DATA_SOURCE = "live"
