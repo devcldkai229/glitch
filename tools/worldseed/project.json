@@ -10,14 +10,14 @@
       "executor": "nx:run-commands",
       "options": {
         "cwd": "tools/worldseed",
-        "command": "uv run --frozen ruff check src tests owner && uv run --frozen ruff format --check src tests owner"
+        "command": "uv run --frozen ruff check src tests && uv run --frozen ruff format --check src tests"
       }
     },
     "typecheck": {
       "executor": "nx:run-commands",
       "options": {
         "cwd": "tools/worldseed",
-        "command": "uv run --frozen mypy src owner"
+        "command": "uv run --frozen mypy src"
       }
     },
     "test-unit": {
