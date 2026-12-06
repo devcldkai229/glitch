@@ -2,3 +2,5 @@
 # 815e952: placeholder Slack webhook in an .example file (no real workspace);
 # replaced by an obvious <workspace-id>/<channel-id>/<token> placeholder in 2d37a00.
 815e9521cdc2fb0b7e2ced26e40382f87c65d3a8:deploy/docker/observability/alertmanager/slack_webhook_url.example:slack-webhook-url:1
+# ec390b3: localStorage key name "glitch.voice.prefs.v1", not a credential.
+ec390b34c94906b41f9d76d458bea7368efe70b7:apps/web/src/lib/voice/prefs.ts:generic-api-key:36
