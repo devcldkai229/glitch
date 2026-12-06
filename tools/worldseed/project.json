@@ -1,0 +1,39 @@
+{
+  "name": "worldseed",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "root": "tools/worldseed",
+  "sourceRoot": "tools/worldseed/src",
+  "tags": ["type:tool", "lang:py", "scope:worldseed"],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "tools/worldseed",
+        "command": "uv run --frozen ruff check src tests owner && uv run --frozen ruff format --check src tests owner"
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "tools/worldseed",
+        "command": "uv run --frozen mypy src owner"
+      }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "tools/worldseed",
+        "command": "uv run --frozen pytest tests/unit -q"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": ["{workspaceRoot}/dist/py/worldseed"],
+      "options": {
+        "cwd": "tools/worldseed",
+        "command": "uv build --package glitch-worldseed --out-dir ../../dist/py/worldseed"
+      }
+    }
+  }
+}

@@ -24,6 +24,7 @@ import unicodedata
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -45,46 +46,136 @@ FONT_URL = "https://github.com/google/fonts/raw/main/ofl/bevietnampro/BeVietnamP
 
 # Themed mssgs packs chosen by the owner (whole packs, not samples).
 MSSGS_PACKS = [
-    "drama-cat", "cream-cat", "kitten-club", "capybara-patience", "frog-feelings", "little-bear-laughs",
-    "little-bots", "game-mode", "duck-at-work", "busy-days", "on-duty", "chat-reactions",
+    "drama-cat",
+    "cream-cat",
+    "kitten-club",
+    "capybara-patience",
+    "frog-feelings",
+    "little-bear-laughs",
+    "little-bots",
+    "game-mode",
+    "duck-at-work",
+    "busy-days",
+    "on-duty",
+    "chat-reactions",
 ]
 MSSGS_VI = {
-    "drama-cat": ("Mèo Drama", "meo"), "cream-cat": ("Mèo Kem", "meo"), "kitten-club": ("Hội Mèo Con", "meo"),
-    "capybara-patience": ("Capybara Bình Tĩnh", "capybara"), "frog-feelings": ("Cảm Xúc Của Ếch", "ech"),
-    "little-bear-laughs": ("Gấu Nhỏ Cười Lăn", "gau"), "little-bots": ("Robot Tí Hon", "robot"),
-    "game-mode": ("Chế Độ Game", "gaming"), "duck-at-work": ("Vịt Đi Làm", "cong-so"),
-    "busy-days": ("Ngày Bận Rộn", "cong-so"), "on-duty": ("Đang Trực", "cong-so"),
+    "drama-cat": ("Mèo Drama", "meo"),
+    "cream-cat": ("Mèo Kem", "meo"),
+    "kitten-club": ("Hội Mèo Con", "meo"),
+    "capybara-patience": ("Capybara Bình Tĩnh", "capybara"),
+    "frog-feelings": ("Cảm Xúc Của Ếch", "ech"),
+    "little-bear-laughs": ("Gấu Nhỏ Cười Lăn", "gau"),
+    "little-bots": ("Robot Tí Hon", "robot"),
+    "game-mode": ("Chế Độ Game", "gaming"),
+    "duck-at-work": ("Vịt Đi Làm", "cong-so"),
+    "busy-days": ("Ngày Bận Rộn", "cong-so"),
+    "on-duty": ("Đang Trực", "cong-so"),
     "chat-reactions": ("Phản Ứng Nhanh", "phan-ung"),
 }
 NOTO_CATEGORY_VI = {
-    "Smileys and emotions": ("Mặt cười & cảm xúc", "smileys"), "People": ("Con người", "people"),
-    "Animals and nature": ("Động vật & thiên nhiên", "animals"), "Food and drink": ("Đồ ăn & thức uống", "food"),
-    "Travel and places": ("Du lịch & địa điểm", "travel"), "Activities and events": ("Hoạt động & sự kiện", "activities"),
-    "Objects": ("Đồ vật", "objects"), "Symbols": ("Biểu tượng", "symbols"), "Flags": ("Cờ", "flags"),
+    "Smileys and emotions": ("Mặt cười & cảm xúc", "smileys"),
+    "People": ("Con người", "people"),
+    "Animals and nature": ("Động vật & thiên nhiên", "animals"),
+    "Food and drink": ("Đồ ăn & thức uống", "food"),
+    "Travel and places": ("Du lịch & địa điểm", "travel"),
+    "Activities and events": ("Hoạt động & sự kiện", "activities"),
+    "Objects": ("Đồ vật", "objects"),
+    "Symbols": ("Biểu tượng", "symbols"),
+    "Flags": ("Cờ", "flags"),
 }
 
 # English tag → Vietnamese search words (folded at index time). Covers the
 # emotions/activities chat actually uses; untranslated tags stay searchable in English.
 VI_WORDS: dict[str, list[str]] = {
-    "hello": ["xin chào", "chào"], "hi": ["chào"], "wave": ["vẫy tay", "chào"], "bye": ["tạm biệt", "bái bai"],
-    "greeting": ["chào hỏi"], "love": ["yêu", "thương"], "heart": ["tim", "yêu"], "kiss": ["hôn"], "hug": ["ôm"],
-    "laugh": ["cười", "haha"], "lol": ["cười", "haha"], "happy": ["vui", "hạnh phúc"], "smile": ["cười", "mỉm cười"],
-    "joy": ["vui"], "cry": ["khóc"], "sad": ["buồn"], "tears": ["khóc", "nước mắt"], "angry": ["giận", "tức"],
-    "mad": ["tức", "điên"], "rage": ["nổi điên"], "ok": ["ok", "được"], "okay": ["ok", "được"], "yes": ["có", "ừ", "đúng"],
-    "no": ["không"], "thanks": ["cảm ơn"], "thank you": ["cảm ơn"], "sorry": ["xin lỗi"], "please": ["làm ơn", "nhờ"],
-    "sleep": ["ngủ"], "tired": ["mệt"], "sleepy": ["buồn ngủ"], "eat": ["ăn"], "food": ["đồ ăn", "ăn"],
-    "hungry": ["đói"], "coffee": ["cà phê"], "drink": ["uống"], "work": ["làm việc", "công việc"],
-    "office": ["văn phòng", "công sở"], "busy": ["bận"], "meeting": ["họp"], "deadline": ["deadline", "hạn chót"],
-    "party": ["tiệc", "quẩy"], "celebrate": ["ăn mừng"], "congrats": ["chúc mừng"], "birthday": ["sinh nhật"],
-    "wow": ["wow", "ồ"], "surprise": ["bất ngờ"], "shock": ["sốc"], "think": ["suy nghĩ"], "thinking": ["suy nghĩ"],
-    "confused": ["bối rối", "ủa"], "cool": ["ngầu"], "fire": ["lửa", "cháy"], "cat": ["mèo"], "kitten": ["mèo con"],
-    "frog": ["ếch"], "bear": ["gấu"], "duck": ["vịt"], "dog": ["chó", "cún"], "capybara": ["capybara", "chuột lang nước"],
-    "robot": ["robot", "người máy"], "game": ["game", "chơi game"], "gaming": ["chơi game"], "win": ["thắng"],
-    "lose": ["thua"], "music": ["nhạc"], "dance": ["nhảy"], "run": ["chạy"], "wait": ["đợi", "chờ"],
-    "shy": ["ngại", "e thẹn"], "scared": ["sợ"], "fear": ["sợ"], "sick": ["ốm", "bệnh"], "cold": ["lạnh"],
-    "hot": ["nóng"], "rain": ["mưa"], "sun": ["nắng"], "money": ["tiền"], "good": ["tốt", "giỏi"],
-    "great": ["tuyệt"], "nice": ["hay", "đẹp"], "bad": ["tệ"], "help": ["giúp", "cứu"], "bored": ["chán"],
-    "cute": ["dễ thương", "cute"], "relax": ["thư giãn"], "patience": ["kiên nhẫn"], "calm": ["bình tĩnh"],
+    "hello": ["xin chào", "chào"],
+    "hi": ["chào"],
+    "wave": ["vẫy tay", "chào"],
+    "bye": ["tạm biệt", "bái bai"],
+    "greeting": ["chào hỏi"],
+    "love": ["yêu", "thương"],
+    "heart": ["tim", "yêu"],
+    "kiss": ["hôn"],
+    "hug": ["ôm"],
+    "laugh": ["cười", "haha"],
+    "lol": ["cười", "haha"],
+    "happy": ["vui", "hạnh phúc"],
+    "smile": ["cười", "mỉm cười"],
+    "joy": ["vui"],
+    "cry": ["khóc"],
+    "sad": ["buồn"],
+    "tears": ["khóc", "nước mắt"],
+    "angry": ["giận", "tức"],
+    "mad": ["tức", "điên"],
+    "rage": ["nổi điên"],
+    "ok": ["ok", "được"],
+    "okay": ["ok", "được"],
+    "yes": ["có", "ừ", "đúng"],
+    "no": ["không"],
+    "thanks": ["cảm ơn"],
+    "thank you": ["cảm ơn"],
+    "sorry": ["xin lỗi"],
+    "please": ["làm ơn", "nhờ"],
+    "sleep": ["ngủ"],
+    "tired": ["mệt"],
+    "sleepy": ["buồn ngủ"],
+    "eat": ["ăn"],
+    "food": ["đồ ăn", "ăn"],
+    "hungry": ["đói"],
+    "coffee": ["cà phê"],
+    "drink": ["uống"],
+    "work": ["làm việc", "công việc"],
+    "office": ["văn phòng", "công sở"],
+    "busy": ["bận"],
+    "meeting": ["họp"],
+    "deadline": ["deadline", "hạn chót"],
+    "party": ["tiệc", "quẩy"],
+    "celebrate": ["ăn mừng"],
+    "congrats": ["chúc mừng"],
+    "birthday": ["sinh nhật"],
+    "wow": ["wow", "ồ"],
+    "surprise": ["bất ngờ"],
+    "shock": ["sốc"],
+    "think": ["suy nghĩ"],
+    "thinking": ["suy nghĩ"],
+    "confused": ["bối rối", "ủa"],
+    "cool": ["ngầu"],
+    "fire": ["lửa", "cháy"],
+    "cat": ["mèo"],
+    "kitten": ["mèo con"],
+    "frog": ["ếch"],
+    "bear": ["gấu"],
+    "duck": ["vịt"],
+    "dog": ["chó", "cún"],
+    "capybara": ["capybara", "chuột lang nước"],
+    "robot": ["robot", "người máy"],
+    "game": ["game", "chơi game"],
+    "gaming": ["chơi game"],
+    "win": ["thắng"],
+    "lose": ["thua"],
+    "music": ["nhạc"],
+    "dance": ["nhảy"],
+    "run": ["chạy"],
+    "wait": ["đợi", "chờ"],
+    "shy": ["ngại", "e thẹn"],
+    "scared": ["sợ"],
+    "fear": ["sợ"],
+    "sick": ["ốm", "bệnh"],
+    "cold": ["lạnh"],
+    "hot": ["nóng"],
+    "rain": ["mưa"],
+    "sun": ["nắng"],
+    "money": ["tiền"],
+    "good": ["tốt", "giỏi"],
+    "great": ["tuyệt"],
+    "nice": ["hay", "đẹp"],
+    "bad": ["tệ"],
+    "help": ["giúp", "cứu"],
+    "bored": ["chán"],
+    "cute": ["dễ thương", "cute"],
+    "relax": ["thư giãn"],
+    "patience": ["kiên nhẫn"],
+    "calm": ["bình tĩnh"],
 }
 
 # GLITCH original Vietnamese expression stickers: (text, colour, en meaning, keywords)
@@ -149,8 +240,17 @@ def encode_webp(frames: list[Any], durations: list[int]) -> bytes:
     def enc(fr: list[Any], du: list[int], q: int) -> bytes:
         buf = io.BytesIO()
         if len(fr) > 1:
-            fr[0].save(buf, "WEBP", save_all=True, append_images=fr[1:], duration=du, loop=0,
-                       quality=q, method=4, lossless=False)
+            fr[0].save(
+                buf,
+                "WEBP",
+                save_all=True,
+                append_images=fr[1:],
+                duration=du,
+                loop=0,
+                quality=q,
+                method=4,
+                lossless=False,
+            )
         else:
             fr[0].save(buf, "WEBP", quality=q, method=4)
         return buf.getvalue()
@@ -169,6 +269,13 @@ def encode_webp(frames: list[Any], durations: list[int]) -> bytes:
             frames = [f.resize((f.width * 3 // 4, f.height * 3 // 4), Image.Resampling.LANCZOS) for f in frames]
         data = enc(frames, durations, q)
     return data
+
+
+def _must(path: Path | None) -> Path:
+    """An index file must exist upstream; a 404 there means the source moved."""
+    if path is None:
+        raise SystemExit("sticker source index not found (404)")
+    return path
 
 
 class Builder:
@@ -229,8 +336,13 @@ class Builder:
             data = encode_webp(frames, durations)
             sha = hashlib.sha256(data).hexdigest()
             (self.assets / f"{sha}.webp").write_bytes(data)
-            st.update(object_key=f"stickers/{sha}.webp", sha256=sha, size_bytes=len(data),
-                      width=frames[0].width, height=frames[0].height)
+            st.update(
+                object_key=f"stickers/{sha}.webp",
+                sha256=sha,
+                size_bytes=len(data),
+                width=frames[0].width,
+                height=frames[0].height,
+            )
             n += 1
         return n
 
@@ -261,9 +373,15 @@ class Builder:
         if not thumb.exists():
             thumb.write_bytes(tdata)
         return {
-            "object_key": f"stickers/{sha}.webp", "thumb_object_key": f"stickers/thumbs/{tsha}.webp",
-            "sha256": sha, "size_bytes": len(data), "width": frames[0].width, "height": frames[0].height,
-            "animated": animated, "format": "WEBP", "content_type": "image/webp",
+            "object_key": f"stickers/{sha}.webp",
+            "thumb_object_key": f"stickers/thumbs/{tsha}.webp",
+            "sha256": sha,
+            "size_bytes": len(data),
+            "width": frames[0].width,
+            "height": frames[0].height,
+            "animated": animated,
+            "format": "WEBP",
+            "content_type": "image/webp",
         }
 
     def add_pack(self, **p: Any) -> dict[str, Any]:
@@ -278,12 +396,19 @@ class Builder:
             return
         try:
             norm = self.normalize(src)
-        except Exception as e:  # noqa: BLE001 - one broken source file must not stop the catalog
+        except Exception as e:
             self.log(f"skip {key}: {e}")
             return
         pos = sum(1 for s in self.stickers if s["pack_id"] == pack["id"])
-        self.stickers.append({"id": uuid7_at(CATALOG_TS, f"sticker:{pack['slug']}:{key}"), "pack_id": pack["id"],
-                              "position": pos, **meta, **norm})
+        self.stickers.append(
+            {
+                "id": uuid7_at(CATALOG_TS, f"sticker:{pack['slug']}:{key}"),
+                "pack_id": pack["id"],
+                "position": pos,
+                **meta,
+                **norm,
+            }
+        )
 
     def parallel(self, jobs: list[Callable[[], Any]], workers: int = 6) -> list[Any]:
         with ThreadPoolExecutor(workers) as ex:
@@ -291,11 +416,12 @@ class Builder:
 
     # —— sources ——
     def noto(self) -> None:
-        api = json.loads(self.get(NOTO_API, self.raw / "noto" / "api.json").read_text(encoding="utf8"))
+        api = json.loads(_must(self.get(NOTO_API, self.raw / "noto" / "api.json")).read_text(encoding="utf8"))
         icons = sorted(api["icons"], key=lambda i: -int(i.get("popularity", 0)))
         by_cat: dict[str, list[dict[str, Any]]] = {}
         for ic in icons:
             by_cat.setdefault((ic.get("categories") or ["Symbols"])[0], []).append(ic)
+
         def noto_file(ic: dict[str, Any]) -> Path | None:
             cp = ic["codepoint"]
             dest = self.raw / "noto" / f"{cp}.webp"
@@ -304,14 +430,22 @@ class Builder:
                 got = self.get(NOTO_FILE.format(cp=cp.replace("_fe0f", "")), dest)
             return got
 
-        files = self.parallel([(lambda ic=ic: noto_file(ic)) for ic in icons], workers=8)
+        files = self.parallel([partial(noto_file, ic) for ic in icons], workers=8)
         path_of = {ic["codepoint"]: f for ic, f in zip(icons, files, strict=True)}
         for cat, items in by_cat.items():
             vi, slug = NOTO_CATEGORY_VI.get(cat, (cat, fold(cat).replace(" ", "-")))
-            pack = self.add_pack(slug=f"noto-{slug}", name_en=f"Animated {cat}", name_vi=vi, source="NOTO",
-                                 license="CC-BY-4.0", kind="EMOJI", category=slug, animated=True,
-                                 attribution="Animated Noto Emoji by Google, CC BY 4.0",
-                                 source_url="https://googlefonts.github.io/noto-emoji-animation/")
+            pack = self.add_pack(
+                slug=f"noto-{slug}",
+                name_en=f"Animated {cat}",
+                name_vi=vi,
+                source="NOTO",
+                license="CC-BY-4.0",
+                kind="EMOJI",
+                category=slug,
+                animated=True,
+                attribution="Animated Noto Emoji by Google, CC BY 4.0",
+                source_url="https://googlefonts.github.io/noto-emoji-animation/",
+            )
             for ic in items:
                 if path_of[ic["codepoint"]] is None:
                     self.log(f"noto {ic['codepoint']}: no animation published, skipped")
@@ -319,26 +453,50 @@ class Builder:
                 emoji = "".join(chr(int(c, 16)) for c in ic["codepoint"].split("_"))
                 tags = [t.strip(":") for t in ic.get("tags", [])]
                 name = tags[0].replace("-", " ").replace("_", " ") if tags else ic["name"]
-                self.add_sticker(pack, ic["codepoint"], path_of[ic["codepoint"]], emoji=emoji, name_en=name,
-                                 name_vi=name, keywords=keywords(tags, name, cat, vi))
+                self.add_sticker(
+                    pack,
+                    ic["codepoint"],
+                    path_of[ic["codepoint"]],
+                    emoji=emoji,
+                    name_en=name,
+                    name_vi=name,
+                    keywords=keywords(tags, name, cat, vi),
+                )
             self.log(f"noto {cat}: {len(items)}")
 
     def inbt(self) -> None:
-        tree = json.loads(self.get(INBT_TREE, self.raw / "inbt" / "tree.json").read_text(encoding="utf8"))
+        tree = json.loads(_must(self.get(INBT_TREE, self.raw / "inbt" / "tree.json")).read_text(encoding="utf8"))
         for folder, (name_en, name_vi) in {
             "helen-inbt/com-texto": ("Helen INBT (captions)", "Helen INBT (có chữ)"),
             "helen-inbt/sem-texto": ("Helen INBT", "Helen INBT"),
         }.items():
-            files = sorted(t["path"] for t in tree["tree"] if t["path"].startswith(folder + "/") and t["path"].endswith(".webp"))
-            pack = self.add_pack(slug=fold(folder).replace("/", "-"), name_en=name_en, name_vi=name_vi, source="INBT",
-                                 license="CC-BY-4.0", kind="STICKER", category="nhan-vat", animated=False,
-                                 attribution="Helen INBT stickers by Sapiens Sintéticos (sapiensinteticos.com), CC BY 4.0",
-                                 source_url="https://github.com/inhabitants/stickers")
-            local = self.parallel([(lambda p=p: self.get(INBT_RAW.format(path=p), self.raw / "inbt" / p)) for p in files])
+            files = sorted(
+                t["path"] for t in tree["tree"] if t["path"].startswith(folder + "/") and t["path"].endswith(".webp")
+            )
+            pack = self.add_pack(
+                slug=fold(folder).replace("/", "-"),
+                name_en=name_en,
+                name_vi=name_vi,
+                source="INBT",
+                license="CC-BY-4.0",
+                kind="STICKER",
+                category="nhan-vat",
+                animated=False,
+                attribution="Helen INBT stickers by Sapiens Sintéticos (sapiensinteticos.com), CC BY 4.0",
+                source_url="https://github.com/inhabitants/stickers",
+            )
+            local = self.parallel([partial(self.get, INBT_RAW.format(path=p), self.raw / "inbt" / p) for p in files])
             for p, f in zip(files, local, strict=True):
                 slug = Path(p).stem.split("-", 1)[-1]
-                self.add_sticker(pack, Path(p).stem, f, emoji=None, name_en=slug.replace("-", " "), name_vi=slug,
-                                 keywords=keywords(slug, "helen", "inbt"))
+                self.add_sticker(
+                    pack,
+                    Path(p).stem,
+                    f,
+                    emoji=None,
+                    name_en=slug.replace("-", " "),
+                    name_vi=slug,
+                    keywords=keywords(slug, "helen", "inbt"),
+                )
             self.log(f"inbt {folder}: {len(files)}")
 
     def mssgs(self, api_key: str) -> None:
@@ -349,7 +507,9 @@ class Builder:
                 items: list[dict[str, Any]] = []
                 offset = 0
                 while True:
-                    r = self.http.get(f"{MSSGS_API}/stickers", params={"pack": slug, "limit": 200, "offset": offset}, headers=h)
+                    r = self.http.get(
+                        f"{MSSGS_API}/stickers", params={"pack": slug, "limit": 200, "offset": offset}, headers=h
+                    )
                     r.raise_for_status()
                     d = r.json()
                     items += d["stickers"]
@@ -361,28 +521,55 @@ class Builder:
                 meta_path.write_text(json.dumps(items, ensure_ascii=False), encoding="utf8")
             items = json.loads(meta_path.read_text(encoding="utf8"))
             vi, cat = MSSGS_VI[slug]
-            pack = self.add_pack(slug=f"mssgs-{slug}", name_en=items[0].get("pack_name") or slug.replace("-", " ").title(),
-                                 name_vi=vi, source="MSSGS", license="MSSGS-CREDIT", kind="STICKER", category=cat,
-                                 animated=True, attribution="Stickers by mssgs-stickers.com",
-                                 source_url=f"https://mssgs-stickers.com/packs/{slug}")
-            local = self.parallel([
-                (lambda it=it: self.get(it["animation"]["url"], self.raw / "mssgs" / slug / f"{it['id']}.apng"))
-                for it in items
-            ], workers=4)
+            pack = self.add_pack(
+                slug=f"mssgs-{slug}",
+                name_en=items[0].get("pack_name") or slug.replace("-", " ").title(),
+                name_vi=vi,
+                source="MSSGS",
+                license="MSSGS-CREDIT",
+                kind="STICKER",
+                category=cat,
+                animated=True,
+                attribution="Stickers by mssgs-stickers.com",
+                source_url=f"https://mssgs-stickers.com/packs/{slug}",
+            )
+            local = self.parallel(
+                [
+                    partial(self.get, it["animation"]["url"], self.raw / "mssgs" / slug / f"{it['id']}.apng")
+                    for it in items
+                ],
+                workers=4,
+            )
             for it, f in zip(items, local, strict=True):
-                self.add_sticker(pack, it["id"], f, emoji=None, name_en=it["name"], name_vi=it["name"],
-                                 keywords=keywords(it.get("tags", []), it["name"], slug.split("-")),
-                                 credit=it.get("credit"), source_page=it.get("page"))
+                self.add_sticker(
+                    pack,
+                    it["id"],
+                    f,
+                    emoji=None,
+                    name_en=it["name"],
+                    name_vi=it["name"],
+                    keywords=keywords(it.get("tags", []), it["name"], slug.split("-")),
+                    credit=it.get("credit"),
+                    source_page=it.get("page"),
+                )
             self.log(f"mssgs {slug}: {len(items)}")
 
     def vietnamese(self) -> None:
         from PIL import Image, ImageDraw, ImageFont
 
         font_path = self.get(FONT_URL, self.raw / "fonts" / "BeVietnamPro-ExtraBold.ttf")
-        pack = self.add_pack(slug="glitch-bieu-cam-viet", name_en="Vietnamese vibes", name_vi="Biểu cảm tiếng Việt",
-                             source="GLITCH", license="GLITCH-ORIGINAL", kind="STICKER", category="tieng-viet",
-                             animated=False, attribution="GLITCH original, CC BY 4.0; font Be Vietnam Pro (OFL 1.1)",
-                             source_url="https://github.com/google/fonts/tree/main/ofl/bevietnampro")
+        pack = self.add_pack(
+            slug="glitch-bieu-cam-viet",
+            name_en="Vietnamese vibes",
+            name_vi="Biểu cảm tiếng Việt",
+            source="GLITCH",
+            license="GLITCH-ORIGINAL",
+            kind="STICKER",
+            category="tieng-viet",
+            animated=False,
+            attribution="GLITCH original, CC BY 4.0; font Be Vietnam Pro (OFL 1.1)",
+            source_url="https://github.com/google/fonts/tree/main/ofl/bevietnampro",
+        )
         for i, (text, colour, en, kw) in enumerate(VN_EXPRESSIONS):
             out = self.raw / "glitch" / f"{i:02d}.png"
             if not out.exists():
@@ -415,12 +602,15 @@ class Builder:
                 d.rounded_rectangle((bx + 10, by + 14, bx + bw + 10, by + bh + 14), radius=48, fill=(0, 0, 0, 90))
                 d.rounded_rectangle((bx, by, bx + bw, by + bh), radius=48, fill=colour, outline="white", width=12)
                 for ln, hgt, w in zip(lines, heights, widths, strict=True):
-                    d.text(((size - w) // 2, y), ln, font=font, fill="white", stroke_width=6, stroke_fill=(0, 0, 0, 160))
+                    d.text(
+                        ((size - w) // 2, y), ln, font=font, fill="white", stroke_width=6, stroke_fill=(0, 0, 0, 160)
+                    )
                     y += hgt + 18
                 img = img.rotate((-4, 3, -2, 5)[i % 4], resample=Image.Resampling.BICUBIC, expand=False)
                 img.save(out)
-            self.add_sticker(pack, f"vn-{i:02d}", out, emoji=None, name_en=en, name_vi=text,
-                             keywords=keywords(text, en, kw))
+            self.add_sticker(
+                pack, f"vn-{i:02d}", out, emoji=None, name_en=en, name_vi=text, keywords=keywords(text, en, kw)
+            )
         self.log(f"glitch vietnamese: {len(VN_EXPRESSIONS)}")
 
     def finish(self) -> dict[str, Any]:
@@ -431,8 +621,11 @@ class Builder:
         catalog = {"generated_at": datetime.now(UTC).isoformat(), "packs": self.packs, "stickers": self.stickers}
         (self.root / "catalog.json").write_text(json.dumps(catalog, ensure_ascii=False, indent=1), encoding="utf8")
         return {
-            "packs": len(self.packs), "stickers": len(self.stickers),
-            "by_source": {src: sum(1 for p in self.packs if p["source"] == src) for src in ("NOTO", "INBT", "MSSGS", "GLITCH")},
+            "packs": len(self.packs),
+            "stickers": len(self.stickers),
+            "by_source": {
+                src: sum(1 for p in self.packs if p["source"] == src) for src in ("NOTO", "INBT", "MSSGS", "GLITCH")
+            },
             "assets_mb": round(sum(f.stat().st_size for f in self.assets.glob("*.webp")) / 1e6, 1),
             "thumbs_mb": round(sum(f.stat().st_size for f in self.thumbs.glob("*.webp")) / 1e6, 1),
         }
@@ -506,7 +699,9 @@ WHERE p.id = (c->>'id')::uuid AND c->>'tray_sticker_id' IS NOT NULL;
 COMMIT;
 """
     t.script(iter([sql.encode("utf8")]))
-    rows = t.query("select (select count(*) from messaging.sticker_packs), (select count(*) from messaging.stickers)")[0]
+    rows = t.query("select (select count(*) from messaging.sticker_packs), (select count(*) from messaging.stickers)")[
+        0
+    ]
     return {"packs": int(rows[0]), "stickers": int(rows[1])}
 
 
@@ -617,13 +812,15 @@ def seed_messages(t: Any, root: Path, profile_out: Path, share: float = 0.35, se
     idx = StickerIndex.load(root)
     if idx is None:
         raise SystemExit("catalog.json not found: run `worldseed stickers fetch` first")
-    from .shards import read_rows
-
     # Seed communities of this profile (ids from its manifest), so real users' spaces are never touched.
     import uuid as _uuid
 
+    from .shards import read_rows
+
     # str(UUID(...)) rejects anything that is not a UUID before it reaches the SQL literal.
-    communities = [str(_uuid.UUID(c["id"])) for c in read_rows(profile_out / "operational" / "community", "communities")]
+    communities = [
+        str(_uuid.UUID(c["id"])) for c in read_rows(profile_out / "operational" / "community", "communities")
+    ]
     if not communities:
         raise SystemExit(f"no materialized communities under {profile_out}")
     query = SEED_TAIL_SQL.replace("{COMMUNITIES}", "{" + ",".join(communities) + "}")

@@ -48,7 +48,8 @@ class ShardWriter:
             return
         self._fh.flush(zstd.FLUSH_FRAME)
         self._fh.close()
-        assert self._tmp is not None
+        if self._tmp is None:
+            raise RuntimeError("shard closed twice")
         os.replace(self._tmp, self._final)
         self.shards.append({"file": self._final.name, "rows": self._in_shard, "sha256_raw": self._hash.hexdigest()})
         self._fh = None

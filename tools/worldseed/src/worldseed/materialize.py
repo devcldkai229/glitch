@@ -318,7 +318,7 @@ def community_rows(w: World, o: Out, ch_stats: dict[str, dict[str, Any]]) -> Non
                     "community_id": c.id,
                     "name": role.name,
                     "priority": role.priority,
-                    "allow_bits": perm.bitstring(role.allow),
+                    "allow_bits": perm.bitstring(role.allow | (perm.EVERYONE_LATER_ALLOW if role.is_default else 0)),
                     "deny_bits": perm.bitstring(role.deny),
                     "is_default": role.is_default,
                     "color_hex": role.color,
@@ -474,6 +474,32 @@ def community_rows(w: World, o: Out, ch_stats: dict[str, dict[str, Any]]) -> Non
                         "updated_at": _iso(at),
                     },
                 )
+        # One VOICE channel per live community (the world format predates voice, GL-ADR-032).
+        if c.state != "DELETED":
+            o.w(
+                "community",
+                "channels",
+                {
+                    "id": uuid7_at(_ts(c.created_at), f"voice:{c.id}"),
+                    "community_id": c.id,
+                    "category_id": None,
+                    "name": "Phòng voice" if c.lang in ("vi", "bilingual") else "Voice",
+                    "slug": "voice",
+                    "channel_type": "VOICE",
+                    "visibility": "INHERIT",
+                    "topic": None,
+                    "position": 9999,
+                    "slowmode_seconds": None,
+                    "nsfw": False,
+                    "retention_days": None,
+                    "message_count": 0,
+                    "last_message_id": None,
+                    "state": "ACTIVE",
+                    "archived_at": None,
+                    "created_at": c.created_at,
+                    "updated_at": c.created_at,
+                },
+            )
         # Audit trail: channel creations and role grants (bounded).
         for cid in c.channel_ids[:12]:
             ch = w.channels[cid]
@@ -780,34 +806,35 @@ def messaging_rows(
                             "thread": None,
                         }
                     )
-                if thread_root:
-                    th = threads.setdefault(
-                        thread_root["id"],
+            if thread_root:
+                # Messaging counts every reply ever sent (reply_count never drops on delete).
+                th = threads.setdefault(
+                    thread_root["id"],
+                    {
+                        "root_id": thread_root["id"],
+                        "root": thread_root,
+                        "creator": u.id,
+                        "replies": 0,
+                        "last_seq": 0,
+                        "first_ts": mm["ts"],
+                        "repliers": set(),
+                    },
+                )
+                th["replies"] += 1
+                th["last_seq"] = mm["seq"]
+                if status == "ACTIVE" and mm["user_idx"] != thread_root["user_idx"] and u.id not in th["repliers"]:
+                    th["repliers"].add(u.id)
+                    notif.append(
                         {
-                            "root_id": thread_root["id"],
-                            "root": thread_root,
-                            "creator": u.id,
-                            "replies": 0,
-                            "last_seq": 0,
-                            "first_ts": mm["ts"],
-                            "repliers": set(),
-                        },
+                            "type": "REPLY",
+                            "recipient": users[thread_root["user_idx"]].id,
+                            "actor": u.id,
+                            "c": c,
+                            "ch": ch,
+                            "msg": mm,
+                            "thread": thread_root,
+                        }
                     )
-                    th["replies"] += 1
-                    th["last_seq"] = mm["seq"]
-                    if mm["user_idx"] != thread_root["user_idx"] and u.id not in th["repliers"]:
-                        th["repliers"].add(u.id)
-                        notif.append(
-                            {
-                                "type": "REPLY",
-                                "recipient": users[thread_root["user_idx"]].id,
-                                "actor": u.id,
-                                "c": c,
-                                "ch": ch,
-                                "msg": mm,
-                                "thread": thread_root,
-                            }
-                        )
         # Reactions, attachments, pins on visible messages.
         react_pool = [m for m in (elig.by_comm.get(c.idx, []))]
         pins = 0
@@ -1227,7 +1254,7 @@ def subscription_rows(w: World, o: Out, stats: Counter[str]) -> None:
                     break
                 inv_id = uuid7_at(inv_at, f"inv:{sid}:{k}")
                 price = PLAN_PRICE[plan]
-                tax = int(round(price * 0.1))
+                tax = round(price * 0.1)
                 inv_status = "PAID" if paid else "ISSUED"
                 o.w(
                     "subscription",

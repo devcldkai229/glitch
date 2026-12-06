@@ -42,6 +42,13 @@ known-first-party = ["glitch_ai", "interpreter", "search", "voice_memory", "worl
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["S101", "S105", "S106", "PLC0415"]
+# WorldSeed is an offline, local-only generator: deterministic RNG by design (S311);
+# SQL is built from internal constants and the seed's own ids, never user input (S608);
+# psql runs through `docker exec` on allowlisted local containers (S603); the CLI imports
+# lazily to start fast (PLC0415); MinHash uses fast non-security hashes (S324).
+"tools/worldseed/src/**" = ["S311", "S608", "S603", "PLC0415", "S324"]
+# Generated PowerShell, LLM prompt templates and inline SQL keep their lines intact.
+"tools/worldseed/src/worldseed/{accounts,prompts,stickers,discovery_backfill,load}.py" = ["S311", "S608", "S603", "PLC0415", "S324", "E501"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -51,7 +58,7 @@ plugins = ["pydantic.mypy"]
 exclude = ["/gen/"]
 
 [[tool.mypy.overrides]]
-module = ["glitch_ai.gen.*", "faster_whisper.*", "piper.*", "grpc.*", "aioboto3.*", "aiobotocore.*", "testcontainers.*", "fakeredis.*", "respx.*"]
+module = ["glitch_ai.gen.*", "faster_whisper.*", "piper.*", "grpc.*", "aioboto3.*", "aiobotocore.*", "testcontainers.*", "fakeredis.*", "respx.*", "PIL.*"]
 ignore_missing_imports = true
 ignore_errors = true
 

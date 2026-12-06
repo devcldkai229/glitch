@@ -74,8 +74,7 @@ def hll_add(regs: bytearray, user_id: str) -> None:
     idx = h >> (64 - HLL_P)
     w = ((h << HLL_P) & MASK) | (1 << (HLL_P - 1))
     rho = _clz64(w) + 1
-    if rho > regs[idx]:
-        regs[idx] = rho
+    regs[idx] = max(regs[idx], rho)
 
 
 def backfill(t: Any, days: int = 14) -> dict[str, int]:
@@ -128,29 +127,34 @@ def backfill(t: Any, days: int = 14) -> dict[str, int]:
         stmts.append(
             "INSERT INTO community.discovery_activity_hourly AS a "
             "(community_id, bucket_hour, messages, thread_replies, threads_created, attachments) VALUES "
-            + ",".join(rows[i:i + 500])
+            + ",".join(rows[i : i + 500])
             + " ON CONFLICT (community_id, bucket_hour) DO UPDATE SET "
             "messages = GREATEST(a.messages, EXCLUDED.messages), thread_replies = GREATEST(a.thread_replies, EXCLUDED.thread_replies), "
-            "threads_created = GREATEST(a.threads_created, EXCLUDED.threads_created), attachments = GREATEST(a.attachments, EXCLUDED.attachments);")
+            "threads_created = GREATEST(a.threads_created, EXCLUDED.threads_created), attachments = GREATEST(a.attachments, EXCLUDED.attachments);"
+        )
     srows = [f"({q(c)}::uuid, {q(d)}::date, '\\x{bytes(r).hex()}'::bytea)" for (c, d), r in sketches.items()]
     for i in range(0, len(srows), 300):
         stmts.append(
             "INSERT INTO community.discovery_authors_daily AS s (community_id, day, hll) VALUES "
-            + ",".join(srows[i:i + 300])
-            + " ON CONFLICT (community_id, day) DO UPDATE SET hll = EXCLUDED.hll;")
+            + ",".join(srows[i : i + 300])
+            + " ON CONFLICT (community_id, day) DO UPDATE SET hll = EXCLUDED.hll;"
+        )
     trows = []
     for tid, cid, chid, root, by, name, rc, created, last in threads:
         root_v = f"{q(root)}::uuid" if root else "NULL"
         by_v = f"{q(by)}::uuid" if by else "NULL"
-        trows.append(f"({q(tid)}::uuid, {q(cid)}::uuid, {q(chid)}::uuid, {root_v}, {by_v}, {q(name)}, {int(rc)}, "
-                     f"{q(created)}::timestamptz, {q(last)}::timestamptz)")
+        trows.append(
+            f"({q(tid)}::uuid, {q(cid)}::uuid, {q(chid)}::uuid, {root_v}, {by_v}, {q(name)}, {int(rc)}, "
+            f"{q(created)}::timestamptz, {q(last)}::timestamptz)"
+        )
     for i in range(0, len(trows), 300):
         stmts.append(
             "INSERT INTO community.discovery_threads (thread_id, community_id, channel_id, root_message_id, "
             "created_by_user_id, name, reply_count, created_at, last_activity_at) VALUES "
-            + ",".join(trows[i:i + 300])
+            + ",".join(trows[i : i + 300])
             + " ON CONFLICT (thread_id) DO UPDATE SET name = EXCLUDED.name, reply_count = EXCLUDED.reply_count, "
-            "last_activity_at = GREATEST(community.discovery_threads.last_activity_at, EXCLUDED.last_activity_at);")
+            "last_activity_at = GREATEST(community.discovery_threads.last_activity_at, EXCLUDED.last_activity_at);"
+        )
     stmts.append("COMMIT;")
     t.script(iter(["\n".join(stmts).encode()]))
     return {"hour_buckets": len(rows), "author_sketches": len(srows), "public_threads": len(trows)}

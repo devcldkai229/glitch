@@ -15,7 +15,7 @@ DEFAULT_OUT = Path("E:/glitch-worldseed") if Path("E:/").exists() else Path.home
 
 
 def _out(args: argparse.Namespace) -> Path:
-    return Path(args.out or DEFAULT_OUT) / args.profile.upper()
+    return Path(args.out or DEFAULT_OUT) / str(args.profile).upper()
 
 
 def _print(obj: object) -> None:
@@ -157,11 +157,9 @@ def cmd_accounts(args: argparse.Namespace) -> None:
 
     out = _out(args)
     if args.action == "plan":
-        _print(accounts.plan(out, args.count))
-    elif args.action == "bind":
-        if not args.issuer:
-            raise SystemExit("--issuer is required for bind")
-        _print(accounts.bind(_target(args), out, args.issuer))
+        _print(accounts.plan(out, args.count, args.all))
+    elif args.action == "subs":
+        _print(accounts.subs(out))
     else:
         _print(accounts.unbind(_target(args), out, args.profile))
 
@@ -196,6 +194,42 @@ def cmd_stickers(args: argparse.Namespace) -> None:
         _print(seed_messages(_target(args), root, Path(args.out or DEFAULT_OUT) / args.profile.upper()))
 
 
+def _readonly_target(args: argparse.Namespace) -> Any:
+    from .load import Target
+
+    return Target(args.container, args.db_user, args.db)  # allowlisted local containers only
+
+
+def cmd_validate(args: argparse.Namespace) -> None:
+    from .validate import run_checks
+
+    res = run_checks(_readonly_target(args))
+    _print(res)
+    if not res["ok"]:
+        raise SystemExit(1)
+
+
+def cmd_report(args: argparse.Namespace) -> None:
+    from .report import generation_report
+
+    out = _out(args)
+    rep = generation_report(out)
+    (out / "reports" / "generation.json").write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf8")
+    _print(rep)
+
+
+def cmd_golden(args: argparse.Namespace) -> None:
+    from . import golden
+
+    _print(golden.write(_out(args)))
+
+
+def cmd_audit(args: argparse.Namespace) -> None:
+    from . import audit
+
+    _print(audit.write(_readonly_target(args), _out(args)))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="worldseed")
     ap.add_argument("--out", help=f"output root (default {DEFAULT_OUT})")
@@ -214,7 +248,9 @@ def main() -> None:
     ge.add_argument("--retry-failed", action="store_true", help="retry sessions that failed every attempt before")
     ma = sub.add_parser("materialize", help="world + accepted sessions -> per-owner table shards (offline)")
     ma.add_argument("--profile", required=True)
-    ma.add_argument("--stickers", action="store_true", help="mix catalog stickers into conversations (new profiles only)")
+    ma.add_argument(
+        "--stickers", action="store_true", help="mix catalog stickers into conversations (new profiles only)"
+    )
     for name, hlp in (
         ("load", "COPY the materialized rows into a local Postgres container"),
         ("unload", "delete exactly the rows of this profile's manifest"),
@@ -228,11 +264,11 @@ def main() -> None:
         lo.add_argument("--db-user", default="glitch")
         lo.add_argument("--db", default="glitch")
         lo.add_argument("--confirm", action="store_true")
-    ac = sub.add_parser("accounts", help="demo logins: plan personas, bind/unbind Cognito subs (local DB)")
-    ac.add_argument("action", choices=["plan", "bind", "unbind"])
+    ac = sub.add_parser("accounts", help="demo logins: plan, subs (ids for Identity migrate-accounts), unbind")
+    ac.add_argument("action", choices=["plan", "subs", "unbind"])
     ac.add_argument("--profile", required=True)
     ac.add_argument("--count", type=int, default=20)
-    ac.add_argument("--issuer")
+    ac.add_argument("--all", action="store_true", help="plan every profile that still has a login (not DELETED)")
     ac.add_argument("--container", default="glitch-postgres")
     ac.add_argument("--db-user", default="glitch")
     ac.add_argument("--db", default="glitch")
@@ -245,10 +281,39 @@ def main() -> None:
     st.add_argument("--db", default="glitch")
     st.add_argument("--confirm", action="store_true")
     st.add_argument("--profile", default="S", help="seed-messages: which loaded profile to add stickers to")
+    for name, hlp in (
+        ("validate", "read-only integrity checks of the loaded database (orphans, counters, temporal ACL)"),
+        ("audit", "read-only: write docs/schema-mapping.md and schemas/db-schema.json from the live schema"),
+    ):
+        ro = sub.add_parser(name, help=hlp)
+        ro.add_argument("--profile", required=True)
+        ro.add_argument("--container", default="glitch-postgres")
+        ro.add_argument("--db-user", default="glitch")
+        ro.add_argument("--db", default="glitch")
+    sub.add_parser("report", help="generation report from the journal (human review: NOT_RUN)").add_argument(
+        "--profile", required=True
+    )
+    sub.add_parser("golden", help="golden questions from the world facts for Search/Ask evaluation").add_argument(
+        "--profile", required=True
+    )
     args = ap.parse_args()
-    cmds = {"stickers": cmd_stickers, "accounts": cmd_accounts, "plan": cmd_plan, "sessions": cmd_sessions, "generate": cmd_generate, "materialize": cmd_materialize,
-            "load": cmd_load, "unload": cmd_unload, "sync-topics": cmd_sync_topics,
-            "sync-languages": cmd_sync_languages, "discovery-backfill": cmd_discovery_backfill}
+    cmds = {
+        "stickers": cmd_stickers,
+        "accounts": cmd_accounts,
+        "plan": cmd_plan,
+        "sessions": cmd_sessions,
+        "generate": cmd_generate,
+        "materialize": cmd_materialize,
+        "load": cmd_load,
+        "unload": cmd_unload,
+        "sync-topics": cmd_sync_topics,
+        "sync-languages": cmd_sync_languages,
+        "discovery-backfill": cmd_discovery_backfill,
+        "validate": cmd_validate,
+        "audit": cmd_audit,
+        "report": cmd_report,
+        "golden": cmd_golden,
+    }
     cmds[args.cmd](args)
 
 

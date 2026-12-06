@@ -186,11 +186,12 @@ async def run(w: World, out: Path, cfg: GenConfig, log: Any) -> dict[str, Any]:
         todo = todo[: cfg.max_sessions]
     facts = {f.id: f for f in w.facts}
     stats: Counter[str] = Counter()
-    reject_log = open(gen_dir / "rejects.jsonl", "a", encoding="utf8")  # noqa: SIM115
-    failed_log = open(gen_dir / "failed.jsonl", "a", encoding="utf8")  # noqa: SIM115
+    # Opened once per run and appended line by line; ASYNC230 accepted.
+    reject_log = open(gen_dir / "rejects.jsonl", "a", encoding="utf8")  # noqa: SIM115, ASYNC230
+    failed_log = open(gen_dir / "failed.jsonl", "a", encoding="utf8")  # noqa: SIM115, ASYNC230
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
     # Durable append-only journal: one fsync'd line per accepted session.
-    journal = open(gen_dir / f"journal-{run_id}.jsonl", "a", encoding="utf8", newline="\n")  # noqa: SIM115
+    journal = open(gen_dir / f"journal-{run_id}.jsonl", "a", encoding="utf8", newline="\n")  # noqa: SIM115, ASYNC230
     dedup = quality.MinHashIndex()
     t0 = time.time()
     deadline = t0 + cfg.max_hours * 3600 if cfg.max_hours else None
@@ -246,7 +247,8 @@ async def run(w: World, out: Path, cfg: GenConfig, log: Any) -> dict[str, Any]:
                             "",
                         )
                         user = user.replace(
-                            f"MUST include one message that states this clearly (keep dates/times/numbers exact): {ctx['fact']}\n",
+                            "MUST include one message that states this clearly "
+                            f"(keep dates/times/numbers exact): {ctx['fact']}\n",
                             "",
                         )
                     try:

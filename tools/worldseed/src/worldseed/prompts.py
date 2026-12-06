@@ -195,4 +195,4 @@ def prompt_hash(system: str) -> str:
 
 def topic_label(topic: str, vi: bool) -> str:
     t = load_json(f"corpus/topics/{topic}.json")
-    return t["label_vi" if vi else "label_en"]
+    return str(t["label_vi" if vi else "label_en"])

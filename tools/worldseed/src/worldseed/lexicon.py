@@ -559,7 +559,7 @@ def handle_base(name: str) -> str:
 
 def vn_name(r: random.Random) -> tuple[str, str]:
     """(full name, first name) — given name last, Vietnamese order."""
-    return vn_name_g(r)[:2]  # type: ignore[return-value]
+    return vn_name_g(r)[:2]
 
 
 def vn_name_g(r: random.Random) -> tuple[str, str, str]:
