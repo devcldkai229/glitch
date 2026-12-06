@@ -69,12 +69,13 @@ export async function forgotPassword(email: string) {
   );
 }
 
-/** Confirms reset code; server emails a temporary password (never returned in body). */
-export async function confirmPasswordReset(email: string, code: string) {
+/** Confirms the reset code and sets the password the user chose (every device is signed out). */
+export async function confirmPasswordReset(email: string, code: string, newPassword: string) {
   return unwrap(() =>
     api.post<{ email: string }>("/identity/auth/confirm-password-reset", {
       email,
       code,
+      new_password: newPassword,
     }),
   );
 }

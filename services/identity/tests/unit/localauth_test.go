@@ -111,7 +111,7 @@ func TestIssuedTokenVerifies(t *testing.T) {
 	t.Parallel()
 	s, _ := newSigner(t, 15*time.Minute)
 	authAt := time.Now().Add(-time.Hour).Truncate(time.Second)
-	tok, err := s.Sign("0190f3c2-0000-7000-8000-000000000001", authAt, time.Now())
+	tok, err := s.Sign("0190f3c2-0000-7000-8000-000000000001", "0190f3c2-0000-7000-8000-0000000000aa", authAt, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestIssuedTokenVerifies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Subject != "0190f3c2-0000-7000-8000-000000000001" || c.Issuer != testIssuer || c.ClientID != testClient || c.TokenUse != "access" {
+	if c.Subject != "0190f3c2-0000-7000-8000-000000000001" || c.Issuer != testIssuer || c.ClientID != testClient || c.TokenUse != "access" || c.SessionID != "0190f3c2-0000-7000-8000-0000000000aa" {
 		t.Fatalf("claims %+v", c)
 	}
 	// The same token passes the JWKS-based verifier every other service uses.
@@ -160,7 +160,7 @@ func TestVerifierNegativeCases(t *testing.T) {
 	}
 	other, _ := rsa.GenerateKey(rand.Reader, 2048)
 	expired, _ := localauth.NewSigner(localauth.SignerConfig{Issuer: testIssuer, ClientID: testClient, AccessTTL: time.Minute, KeyFile: mustKeyFile(t, priv)})
-	expiredTok, _ := expired.Sign("u1", time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
+	expiredTok, _ := expired.Sign("u1", "", time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
 
 	cases := map[string]string{
 		"expired":        expiredTok,

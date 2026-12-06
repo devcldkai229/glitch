@@ -53,12 +53,12 @@ func New(cfg Config) (*Client, error) {
 	return &Client{cfg: cfg, from: from, host: host}, nil
 }
 
-// SendTempPassword emails a temporary password (never logged).
-func (c *Client) SendTempPassword(ctx context.Context, toEmail, tempPassword string) error {
-	if tempPassword == "" {
-		return errors.New("smtpmail: missing password")
+// SendNotice emails a fixed notice (no secret inside).
+func (c *Client) SendNotice(ctx context.Context, toEmail, notice string) error {
+	subject, body, err := mailtext.Notice(notice)
+	if err != nil {
+		return err
 	}
-	subject, body := mailtext.TempPassword(tempPassword)
 	return c.send(ctx, toEmail, subject, body)
 }
 

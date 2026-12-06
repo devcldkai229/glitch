@@ -52,7 +52,7 @@ func loginMux(pool ports.CredentialProvider) http.Handler {
 func TestLogin_OK(t *testing.T) {
 	t.Parallel()
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(
+	req := authPost("/auth/login", strings.NewReader(
 		`{"email":"user@example.com","password":"StrongPass12"}`,
 	))
 	loginMux(&loginPool{}).ServeHTTP(rr, req)
@@ -79,7 +79,7 @@ func TestLogin_InvalidCredentials(t *testing.T) {
 		},
 	}
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(
+	req := authPost("/auth/login", strings.NewReader(
 		`{"email":"user@example.com","password":"wrong"}`,
 	))
 	loginMux(pool).ServeHTTP(rr, req)
@@ -101,7 +101,7 @@ func TestLogin_Unconfirmed(t *testing.T) {
 		},
 	}
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(
+	req := authPost("/auth/login", strings.NewReader(
 		`{"email":"user@example.com","password":"StrongPass12"}`,
 	))
 	loginMux(pool).ServeHTTP(rr, req)
@@ -123,7 +123,7 @@ func TestLogin_RateLimited(t *testing.T) {
 		},
 	}
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(
+	req := authPost("/auth/login", strings.NewReader(
 		`{"email":"user@example.com","password":"StrongPass12"}`,
 	))
 	loginMux(pool).ServeHTTP(rr, req)
@@ -135,7 +135,7 @@ func TestLogin_RateLimited(t *testing.T) {
 func TestLogin_InvalidEmail(t *testing.T) {
 	t.Parallel()
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(
+	req := authPost("/auth/login", strings.NewReader(
 		`{"email":"not-an-email","password":"x"}`,
 	))
 	loginMux(&loginPool{}).ServeHTTP(rr, req)

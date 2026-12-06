@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -100,6 +102,11 @@ func Load(defaultPort string) (Config, error) {
 	if cfg.EntitlementsKey != "" && cfg.EntitlementsKey == cfg.QuotaKey {
 		return Config{}, fmt.Errorf("SUBSCRIPTION_INTERNAL_API_KEY and SUBSCRIPTION_QUOTA_KEY must differ")
 	}
+	if cfg.SimulatorEnabled && !localJWKS(cfg.JWKSURL) {
+		// The simulator lets a subscriber mark their own invoice paid (free
+		// premium). It is a local test tool only (security review 2026-12-06).
+		return Config{}, fmt.Errorf("SUBSCRIPTION_SIMULATOR=enabled is local only: JWKS_URL must point at localhost")
+	}
 	if cfg.IdentityBaseURL == "" {
 		cfg.IdentityBaseURL = "http://127.0.0.1:8081"
 	}
@@ -107,6 +114,21 @@ func Load(defaultPort string) (Config, error) {
 		cfg.CommunityBaseURL = "http://127.0.0.1:8082"
 	}
 	return cfg, nil
+}
+
+// localJWKS reports whether the token issuer's JWKS is served from this
+// machine (loopback, or the Docker host alias used by local Compose).
+func localJWKS(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	if host == "localhost" || host == "host.docker.internal" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // DefaultPort is the local development listen port for this service.

@@ -245,6 +245,10 @@ func (r *DeletionRepo) ReemitStale(ctx context.Context, now time.Time, every tim
 // pending step the request becomes COMPLETED, the profile is anonymised and
 // marked DELETED (deleted_at frees the handle), the user's own identity rows
 // are removed and identity.user.deleted is emitted. Replays are no-ops.
+// The local credentials go too (security review 2026-12-06): the auth
+// account (email, password hash) is deleted, which cascades to its Google
+// links, refresh tokens, codes and login counters, so the erased user can
+// neither sign in nor refresh, and the email becomes free again.
 func (r *DeletionRepo) CompleteStep(ctx context.Context, requestID uuid.UUID, service string, now time.Time) (finalized bool, userID uuid.UUID, err error) {
 	err = r.db.Gorm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var state string
@@ -273,6 +277,15 @@ func (r *DeletionRepo) CompleteStep(ctx context.Context, requestID uuid.UUID, se
 			UPDATE identity.account_deletion_requests
 			   SET state = 'COMPLETED', processed_at = ?, updated_at = ?, version = version + 1
 			 WHERE id = ?`, now, now, requestID).Error; err != nil {
+			return err
+		}
+		// The auth account id is the profile's subject for Identity-issued
+		// tokens (GL-ADR-065); other subjects are not UUIDs and match nothing.
+		if err := tx.Exec(`
+			DELETE FROM identity.auth_accounts WHERE id = (
+			    SELECT CASE WHEN oidc_subject ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+			                THEN oidc_subject::uuid END
+			      FROM identity.user_profiles WHERE id = ?)`, userID).Error; err != nil {
 			return err
 		}
 		if err := tx.Exec(`

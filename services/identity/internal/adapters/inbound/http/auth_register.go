@@ -138,8 +138,9 @@ func handleForgotPassword(h *forgotpassword.Handler) http.HandlerFunc {
 }
 
 type confirmResetRequest struct {
-	Email string `json:"email"`
-	Code  string `json:"code"`
+	Email       string `json:"email"`
+	Code        string `json:"code"`
+	NewPassword string `json:"new_password"`
 }
 
 func handleConfirmPasswordReset(h *confirmreset.Handler) http.HandlerFunc {
@@ -154,10 +155,11 @@ func handleConfirmPasswordReset(h *confirmreset.Handler) http.HandlerFunc {
 			return
 		}
 		out, err := h.Handle(r.Context(), confirmreset.Input{
-			Email: req.Email,
-			Code:  req.Code,
+			Email:       req.Email,
+			Code:        req.Code,
+			NewPassword: req.NewPassword,
 		})
-		req.Code = ""
+		req.Code, req.NewPassword = "", ""
 		if err != nil {
 			writeAuthError(w, err)
 			return

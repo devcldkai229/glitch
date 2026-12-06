@@ -18,9 +18,11 @@ func init() {
 	obs.Registry.MustRegister(purged)
 	purged.WithLabelValues("refresh_tokens")
 	purged.WithLabelValues("email_codes")
+	purged.WithLabelValues("login_failures")
 }
 
-// Purger deletes expired refresh tokens and email codes in small batches, so
+// Purger deletes expired refresh tokens, email codes and stale login-failure
+// counters in small batches, so
 // the tables stay proportional to live sessions instead of growing with every
 // refresh. Rows are kept for Grace after expiry; a token presented after that
 // is simply unknown (401), which is the same answer an expired one gets.
@@ -75,8 +77,13 @@ func (p *Purger) Once(ctx context.Context) (refresh, codes int64, err error) {
 		SELECT id FROM identity.auth_refresh_tokens WHERE expires_at < $1 LIMIT $2)`, cutoff); err != nil {
 		return refresh, 0, err
 	}
-	codes, err = p.drain(ctx, "email_codes", `DELETE FROM identity.auth_email_codes WHERE id IN (
-		SELECT id FROM identity.auth_email_codes WHERE expires_at < $1 LIMIT $2)`, cutoff)
+	if codes, err = p.drain(ctx, "email_codes", `DELETE FROM identity.auth_email_codes WHERE id IN (
+		SELECT id FROM identity.auth_email_codes WHERE expires_at < $1 LIMIT $2)`, cutoff); err != nil {
+		return refresh, codes, err
+	}
+	// Login-failure windows last 15 min; a day-old row only keeps a stale count.
+	_, err = p.drain(ctx, "login_failures", `DELETE FROM identity.auth_login_failures WHERE (account_id, source_hash) IN (
+		SELECT account_id, source_hash FROM identity.auth_login_failures WHERE window_start < $1 LIMIT $2)`, cutoff)
 	return refresh, codes, err
 }
 

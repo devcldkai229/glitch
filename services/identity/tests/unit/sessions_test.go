@@ -247,7 +247,7 @@ func containsFold(s, sub string) bool {
 }
 
 // Write lifecycle (covered against Postgres in tests/integration/sessions_write_test.go).
-func (m *memSessions) RegisterSession(_ context.Context, userID uuid.UUID, hash []byte, label *string, now time.Time) error {
+func (m *memSessions) RegisterSession(_ context.Context, userID uuid.UUID, hash []byte, _ *uuid.UUID, label *string, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, a := range m.rows {
@@ -293,7 +293,7 @@ func (m *memSessions) RevokeSessionByHash(_ context.Context, userID uuid.UUID, h
 	return nil
 }
 
-func (m *memSessions) RevokeOtherSessions(_ context.Context, userID uuid.UUID, keep []byte, now time.Time) (int64, error) {
+func (m *memSessions) RevokeOtherSessions(_ context.Context, userID uuid.UUID, keep []byte, _, _ *uuid.UUID, now time.Time) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var n int64

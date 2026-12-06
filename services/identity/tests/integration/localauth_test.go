@@ -21,12 +21,22 @@ import (
 
 // codeMail captures codes instead of sending mail.
 type codeMail struct {
-	mu    sync.Mutex
-	codes map[string]string // email|purpose → last code
-	sent  int
+	mu      sync.Mutex
+	codes   map[string]string // email|purpose → last code (or "notice")
+	sent    int
+	notices int
 }
 
-func (m *codeMail) SendTempPassword(context.Context, string, string) error { return nil }
+func (m *codeMail) SendNotice(_ context.Context, to, notice string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.codes == nil {
+		m.codes = map[string]string{}
+	}
+	m.codes[to+"|"+notice] = "notice"
+	m.notices++
+	return nil
+}
 func (m *codeMail) SendCode(_ context.Context, to, purpose, code string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -70,9 +80,25 @@ func (c *clock) add(d time.Duration) {
 
 func newProvider(t *testing.T) (*localauth.Provider, *codeMail, *clock, *localauth.Signer) {
 	t.Helper()
+	e := newAuthEnv(t)
+	return e.p, e.mail, e.clk, e.signer
+}
+
+// authEnv is a migrated database with a local auth provider on it.
+type authEnv struct {
+	p      *localauth.Provider
+	mail   *codeMail
+	clk    *clock
+	signer *localauth.Signer
+	db     *pgadapter.DB
+	pg     *pgadapter.ProfileRepo
+}
+
+func newAuthEnv(t *testing.T) authEnv {
+	t.Helper()
 	dsn, cleanup := startPostgres(t)
 	t.Cleanup(cleanup)
-	migrateAndRepo(t, dsn)
+	_, pg := migrateAndRepo(t, dsn)
 	db, err := pgadapter.Open(context.Background(), pgadapter.OpenConfig{DatabaseURL: dsn, MaxConns: 4})
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +121,7 @@ func newProvider(t *testing.T) (*localauth.Provider, *codeMail, *clock, *localau
 	mail := &codeMail{}
 	clk := &clock{t: time.Now().UTC().Truncate(time.Microsecond)}
 	p := &localauth.Provider{Store: localauth.NewStore(db.Pool), Hasher: hasher, Signer: signer, Mail: mail, Now: clk.now}
-	return p, mail, clk, signer
+	return authEnv{p: p, mail: mail, clk: clk, signer: signer, db: db, pg: pg}
 }
 
 func TestLocalAuthRegisterVerifyLoginRefresh(t *testing.T) {

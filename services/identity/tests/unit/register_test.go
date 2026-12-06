@@ -213,7 +213,7 @@ func TestRegisterHTTP(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			rr := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(tc.body))
+			req := authPost("/auth/register", strings.NewReader(tc.body))
 			authMux(tc.pool).ServeHTTP(rr, req)
 			if rr.Code != tc.wantStatus {
 				t.Fatalf("status=%d want %d body=%s", rr.Code, tc.wantStatus, rr.Body.String())
@@ -314,7 +314,7 @@ func TestVerifyEmailHTTP(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			rr := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, "/auth/verify-email", strings.NewReader(tc.body))
+			req := authPost("/auth/verify-email", strings.NewReader(tc.body))
 			authMux(tc.pool).ServeHTTP(rr, req)
 			if rr.Code != tc.wantStatus {
 				t.Fatalf("status=%d want %d body=%s", rr.Code, tc.wantStatus, rr.Body.String())
@@ -410,7 +410,7 @@ func TestResendVerificationHTTP(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			rr := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, "/auth/resend-verification", strings.NewReader(tc.body))
+			req := authPost("/auth/resend-verification", strings.NewReader(tc.body))
 			authMux(tc.pool).ServeHTTP(rr, req)
 			if rr.Code != tc.wantStatus {
 				t.Fatalf("status=%d want %d body=%s", rr.Code, tc.wantStatus, rr.Body.String())

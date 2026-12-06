@@ -104,8 +104,10 @@ func (s *Signer) JWKS() []byte { return s.jwks }
 // PublicKey returns the verification key for kid, or nil.
 func (s *Signer) PublicKey(kid string) *rsa.PublicKey { return s.public[kid] }
 
-// Sign issues an access token for subject.
-func (s *Signer) Sign(subject string, authTime, now time.Time) (string, error) {
+// Sign issues an access token for subject. sid is the refresh-token family
+// the token belongs to (empty for none); Identity uses it to tie a device
+// session to its refresh tokens. Other verifiers ignore it.
+func (s *Signer) Sign(subject, sid string, authTime, now time.Time) (string, error) {
 	claims := jwt.MapClaims{
 		"iss":       s.issuer,
 		"sub":       subject,
@@ -116,6 +118,9 @@ func (s *Signer) Sign(subject string, authTime, now time.Time) (string, error) {
 		"nbf":       now.Unix(),
 		"exp":       now.Add(s.ttl).Unix(),
 		"jti":       uuid.NewString(),
+	}
+	if sid != "" {
+		claims["sid"] = sid
 	}
 	t := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	t.Header["kid"] = s.kid

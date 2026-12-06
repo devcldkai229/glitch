@@ -128,6 +128,7 @@ type UserSessionAudit struct {
 	RevocationReason *string    `gorm:"column:revocation_reason"`
 	IPPrefix         *string    `gorm:"column:ip_prefix;type:inet"`
 	UserAgentHash    []byte     `gorm:"column:user_agent_hash"`
+	RefreshFamilyID  *uuid.UUID `gorm:"column:refresh_family_id;type:uuid"`
 	CreatedAt        time.Time  `gorm:"column:created_at"`
 	UpdatedAt        time.Time  `gorm:"column:updated_at"`
 	Version          int64      `gorm:"column:version"`

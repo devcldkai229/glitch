@@ -25,6 +25,9 @@ type Claims struct {
 	Issuer   string
 	TokenUse string
 	ClientID string
+	// SessionID is the optional "sid" claim: the refresh-token family of
+	// an Identity-issued token. Empty when absent.
+	SessionID string
 }
 
 // Verifier validates Identity-issued access tokens.
@@ -243,11 +246,13 @@ func mapToClaims(m jwt.MapClaims, expectedClientID string) (Claims, error) {
 	if expectedClientID != "" && clientID != expectedClientID {
 		return Claims{}, ErrInvalidAudience
 	}
+	sid, _ := m["sid"].(string)
 	return Claims{
-		Subject:  sub,
-		Issuer:   iss,
-		TokenUse: tokenUse,
-		ClientID: clientID,
+		Subject:   sub,
+		Issuer:    iss,
+		TokenUse:  tokenUse,
+		ClientID:  clientID,
+		SessionID: sid,
 	}, nil
 }
 

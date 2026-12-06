@@ -44,3 +44,19 @@ func TestLoadUsesEnvPort(t *testing.T) {
 		t.Fatalf("Port = %q, want 19099", cfg.Port)
 	}
 }
+
+// The payment simulator (free premium) only starts against a local issuer.
+func TestSimulatorIsLocalOnly(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("SUBSCRIPTION_SIMULATOR", "enabled")
+	if _, err := config.Load(config.DefaultPort); err == nil {
+		t.Fatal("simulator with a remote JWKS must be refused")
+	}
+	for _, jwks := range []string{"http://127.0.0.1:8081/.well-known/jwks.json", "http://localhost:8081/.well-known/jwks.json", "http://host.docker.internal:8081/.well-known/jwks.json"} {
+		t.Setenv("JWKS_URL", jwks)
+		cfg, err := config.Load(config.DefaultPort)
+		if err != nil || !cfg.SimulatorEnabled {
+			t.Fatalf("%s: %v", jwks, err)
+		}
+	}
+}

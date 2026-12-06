@@ -48,12 +48,12 @@ type sendPayload struct {
 	Text    string   `json:"text"`
 }
 
-// SendTempPassword emails a one-time temporary password. Does not log the password.
-func (c *Client) SendTempPassword(ctx context.Context, toEmail, tempPassword string) error {
-	if tempPassword == "" {
-		return fmt.Errorf("resend: missing password")
+// SendNotice emails a fixed notice (no secret inside).
+func (c *Client) SendNotice(ctx context.Context, toEmail, notice string) error {
+	subject, text, err := mailtext.Notice(notice)
+	if err != nil {
+		return err
 	}
-	subject, text := mailtext.TempPassword(tempPassword)
 	return c.send(ctx, toEmail, subject, text)
 }
 

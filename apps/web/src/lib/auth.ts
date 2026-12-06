@@ -1,5 +1,4 @@
-import type { NextAuthOptions, User } from "next-auth";
-import CredentialsProvider from "next-auth/providers/credentials";
+import type { NextAuthOptions } from "next-auth";
 
 import {
   fetchMeSnapshot,
@@ -120,82 +119,12 @@ function applyTokens(
   token.error = undefined;
 }
 
-/**
- * Server-side call to Identity POST /auth/login (never from browser axios).
- */
-async function identityPasswordLogin(
-  email: string,
-  password: string,
-): Promise<User> {
-  const res = await fetch(identityUrl("/auth/login"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ email, password }),
-    signal: AbortSignal.timeout(15_000),
-  });
-
-  let body: {
-    error?: string;
-    access_token?: string;
-    id_token?: string;
-    refresh_token?: string;
-    expires_in?: number;
-    token_type?: string;
-  } = {};
-  try {
-    body = (await res.json()) as typeof body;
-  } catch {
-    /* ignore */
-  }
-
-  if (res.status === 403 || body.error === "unconfirmed") {
-    throw new Error("EmailNotConfirmed");
-  }
-  if (res.status === 429 || body.error === "rate_limited") {
-    throw new Error("RateLimited");
-  }
-  if (res.status === 503 || body.error === "unavailable") {
-    throw new Error("Unavailable");
-  }
-  if (!res.ok || !body.access_token || !body.refresh_token) {
-    throw new Error("InvalidCredentials");
-  }
-
-  return {
-    id: email,
-    email,
-    accessToken: body.access_token,
-    refreshToken: body.refresh_token,
-    idToken: body.id_token,
-    expiresIn: body.expires_in ?? 900,
-  };
-}
-
 export const authOptions: NextAuthOptions = {
-  providers: [
-    CredentialsProvider({
-      id: "credentials",
-      name: "Email",
-      credentials: {
-        email: { label: "Email", type: "email" },
-        password: { label: "Password", type: "password" },
-      },
-      async authorize(credentials) {
-        const email = credentials?.email?.trim().toLowerCase() ?? "";
-        const password = credentials?.password ?? "";
-        if (!email || !password) {
-          return null;
-        }
-        try {
-          return await identityPasswordLogin(email, password);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : "InvalidCredentials";
-          // NextAuth surfaces thrown Error.message as result.error when redirect:false.
-          throw new Error(msg);
-        }
-      },
-    }),
-  ],
+  // No NextAuth provider: sign-in goes through /api/auth/password-login and
+  // /api/auth/oauth/complete, which add rate limits, the same-origin check and
+  // a registered device session (security review 2026-12-06). A credentials
+  // provider here would expose /api/auth/callback/credentials without them.
+  providers: [],
   session: {
     strategy: "jwt",
   },
@@ -203,19 +132,10 @@ export const authOptions: NextAuthOptions = {
     signIn: "/login",
   },
   callbacks: {
-    async jwt({ token, user }) {
-      // Credentials provider (Identity /auth/login); the custom UI uses
-      // /api/auth/password-login and Google uses /api/auth/oauth/*.
-      if (user?.accessToken) {
-        applyTokens(
-          token,
-          user.accessToken,
-          user.refreshToken,
-          user.expiresIn ?? 900,
-        );
-        await enrichFromIdentity(token, true);
-        return token;
-      }
+    async jwt({ token }) {
+      // Sessions are minted by /api/auth/password-login and
+      // /api/auth/oauth/complete (lib/bff/issue-session.ts); this callback
+      // only checks revocation and refreshes.
 
       // Revoked from another device → end this session now.
       if (await checkRevoked(token)) {
@@ -242,13 +162,7 @@ export const authOptions: NextAuthOptions = {
       if (token.refreshToken) {
         try {
           const refreshed = await refreshAccessToken(token.refreshToken);
-          token.accessToken = refreshed.access_token;
-          token.accessTokenExpires =
-            Date.now() + refreshed.expires_in * 1000;
-          if (refreshed.refresh_token) {
-            token.refreshToken = refreshed.refresh_token;
-          }
-          token.error = undefined;
+          applyTokens(token, refreshed.access_token, refreshed.refresh_token, refreshed.expires_in);
           await enrichFromIdentity(token, true);
           return token;
         } catch (err) {

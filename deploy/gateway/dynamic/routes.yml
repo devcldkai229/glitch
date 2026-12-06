@@ -9,13 +9,27 @@ http:
       service: identity
       middlewares: [identity-public]
       priority: 100
-    # Public auth: register, verify, login, refresh, Google OAuth (no Bearer; GL-ADR-065)
+    # Public auth for the browser: register, verify, resend, forgot/confirm
+    # password reset, Google OAuth start/callback (no Bearer; GL-ADR-065).
     identity-auth:
       rule: Host(`api.localhost`) && PathPrefix(`/identity/auth`)
       entryPoints: [web]
       service: identity
       middlewares: [identity-auth-public]
       priority: 100
+    # BFF-only auth routes never cross the edge (security review 2026-12-06):
+    # password login, refresh, logout and the OAuth code exchange are called
+    # by the Next.js BFF directly on Identity's port (IDENTITY_INTERNAL_URL),
+    # which forwards the client IP with the internal key for per-source login
+    # limits. Through Traefik every login would share the BFF's IP bucket.
+    identity-auth-bff-only-block:
+      rule: >-
+        Host(`api.localhost`) && (Path(`/identity/auth/login`) || Path(`/identity/auth/token/refresh`) ||
+        Path(`/identity/auth/logout`) || Path(`/identity/auth/oauth/exchange`))
+      entryPoints: [web]
+      service: identity
+      middlewares: [glitch-deny-edge]
+      priority: 200
     # Internal service-to-service routes never cross the edge (DRIFT-15):
     # callers use Identity's port directly (IDENTITY_INTERNAL_URL).
     identity-internal-block:

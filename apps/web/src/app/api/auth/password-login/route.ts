@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 
+import { identityAuthHeaders, rejectCrossSiteAuthPost } from "@/lib/bff/identity-auth";
 import { rateLimitAnonymous } from "@/lib/bff/rate-limit";
 import { prepareSession, writeSessionCookies } from "@/lib/bff/issue-session";
 import { identityUrl } from "@/lib/identity-url";
@@ -24,6 +25,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { ok: false, reason: "unavailable" satisfies FailureReason },
       { status: 503 },
+    );
+  }
+
+  // Login CSRF: same origin and a JSON body only.
+  if (rejectCrossSiteAuthPost(req.method, req.headers)) {
+    return NextResponse.json(
+      { ok: false, reason: "invalid_input" satisfies FailureReason },
+      { status: 403 },
     );
   }
 
@@ -59,10 +68,7 @@ export async function POST(req: NextRequest) {
   try {
     idRes = await fetch(identityUrl("/auth/login"), {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
+      headers: identityAuthHeaders(req.headers),
       body: JSON.stringify({ email, password }),
       signal: AbortSignal.timeout(15_000),
     });

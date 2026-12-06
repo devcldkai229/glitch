@@ -27,9 +27,29 @@ var (
 const TouchEvery = 5 * time.Minute
 
 // Principal is the verified caller and the hash of its current app session.
+// Family is the access token's "sid" claim (refresh-token family), if any.
 type Principal struct {
 	Issuer, Subject string
 	Hash            []byte // 32 bytes
+	Family          string
+}
+
+// family parses the sid claim; nil when absent or not a UUID.
+func (p Principal) family() *uuid.UUID {
+	id, err := uuid.Parse(p.Family)
+	if err != nil || id == uuid.Nil {
+		return nil
+	}
+	return &id
+}
+
+// account is the local auth account (subject = account id for tokens Identity issues).
+func (p Principal) account() *uuid.UUID {
+	id, err := uuid.Parse(p.Subject)
+	if err != nil || id == uuid.Nil {
+		return nil
+	}
+	return &id
 }
 
 // Handler implements the session commands.
@@ -78,7 +98,7 @@ func (h *Handler) Register(ctx context.Context, p Principal, deviceLabel string)
 		}
 		label = &d
 	}
-	return h.Sessions.RegisterSession(ctx, prof.ID, p.Hash, label, h.now())
+	return h.Sessions.RegisterSession(ctx, prof.ID, p.Hash, p.family(), label, h.now())
 }
 
 // Touch says whether this session must end (revoked, or the account can no
@@ -117,13 +137,14 @@ func (h *Handler) Revoke(ctx context.Context, p Principal, id uuid.UUID) error {
 	return nil
 }
 
-// RevokeOthers signs out every other device; returns how many.
+// RevokeOthers signs out every other device and ends their refresh tokens;
+// returns how many device sessions were revoked.
 func (h *Handler) RevokeOthers(ctx context.Context, p Principal) (int64, error) {
 	prof, err := h.caller(ctx, p, true)
 	if err != nil {
 		return 0, err
 	}
-	return h.Sessions.RevokeOtherSessions(ctx, prof.ID, p.Hash, h.now())
+	return h.Sessions.RevokeOtherSessions(ctx, prof.ID, p.Hash, p.account(), p.family(), h.now())
 }
 
 // SignOut ends the current session (logout).

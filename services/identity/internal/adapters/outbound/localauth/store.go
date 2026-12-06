@@ -36,12 +36,27 @@ const (
 )
 
 const (
-	maxCodeAttempts  = 5
-	codeTTL          = 15 * time.Minute
-	codeResendGap    = 60 * time.Second
-	maxFailedLogins  = 10
-	lockDuration     = 15 * time.Minute
-	refreshRaceGrace = 30 * time.Second
+	maxCodeAttempts = 5
+	codeTTL         = 15 * time.Minute
+	codeResendGap   = 60 * time.Second
+	// Wrong passwords: a source (client IP) is locked after maxSourceFailures
+	// in a lockDuration window; the account after maxAccountFailures. While
+	// the account is locked, a source that already failed in the window is
+	// refused and a fresh source keeps one try, so the owner is not locked
+	// out by someone who only knows the email.
+	maxSourceFailures  = 10
+	maxAccountFailures = 50
+	lockDuration       = 15 * time.Minute
+	refreshRaceGrace   = 30 * time.Second
+	// maxCodesPerDay caps codes per account and purpose over 24 hours. With
+	// maxCodeAttempts that bounds guessing a 6-digit code to 25 tries a day,
+	// even for someone who resends every minute.
+	maxCodesPerDay = 5
+	// noticeGap throttles the "account already exists" mail per address.
+	noticeGap = time.Hour
+	// maxFamilyAge is the absolute lifetime of a refresh family, counted from
+	// the sign-in (auth_time). Rotation never extends it.
+	maxFamilyAge = 90 * 24 * time.Hour
 )
 
 type account struct {
@@ -88,19 +103,27 @@ func (s *Store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 
 // registerPending creates an unverified account with a VERIFY_EMAIL code, or
 // for an existing unverified account replaces its password and code (the user
-// retries sign-up). taken=true when a verified account already owns the email.
+// retries sign-up). taken=true when a verified account already owns the email;
+// notify=true then means the owner should get an "account exists" notice
+// (at most one per noticeGap, so register cannot mail-bomb the owner).
 // binding is SHA-256 of the registration ticket: only this registration's
 // client can verify the new code, so a second registrant (who may be an
 // attacker) cannot have the inbox owner verify the attacker's password.
 // Re-registering inside codeResendGap is refused (errThrottled) before the
 // password changes, so register cannot be used to mail-bomb an address.
-func (s *Store) registerPending(ctx context.Context, email, norm, hash string, codeHash, binding []byte, now time.Time) (id uuid.UUID, taken bool, err error) {
+func (s *Store) registerPending(ctx context.Context, email, norm, hash string, codeHash, binding []byte, now time.Time) (id uuid.UUID, taken, notify bool, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		a, err := scanAccount(tx.QueryRow(ctx,
 			`SELECT `+accountCols+` FROM identity.auth_accounts WHERE email_normalized = $1 FOR UPDATE`, norm))
 		switch {
 		case err == nil && a.VerifiedAt != nil:
 			taken = true
+			tag, err := tx.Exec(ctx, `UPDATE identity.auth_accounts SET notice_sent_at = $2
+				WHERE id = $1 AND (notice_sent_at IS NULL OR notice_sent_at < $3)`, a.ID, now, now.Add(-noticeGap))
+			if err != nil {
+				return fmt.Errorf("localauth: notice throttle: %w", err)
+			}
+			notify = tag.RowsAffected() == 1
 			return nil
 		case err == nil:
 			id = a.ID
@@ -132,7 +155,7 @@ func (s *Store) registerPending(ctx context.Context, email, norm, hash string, c
 		}
 		return insertCode(ctx, tx, id, purposeVerify, codeHash, binding, now, false)
 	})
-	return id, taken, err
+	return id, taken, notify, err
 }
 
 // issueCode stores a new code for an existing account. It refuses (errThrottled)
@@ -156,7 +179,9 @@ func (s *Store) issueCode(ctx context.Context, accountID uuid.UUID, purpose stri
 	})
 }
 
-// throttleCode refuses a new code while the newest open one is younger than codeResendGap.
+// throttleCode refuses a new code while the newest open one is younger than
+// codeResendGap, or when maxCodesPerDay codes were issued in the last 24h.
+// idx_auth_codes_open (account_id, purpose, created_at DESC) serves both.
 func throttleCode(ctx context.Context, tx pgx.Tx, accountID uuid.UUID, purpose string, now time.Time) error {
 	var last time.Time
 	err := tx.QueryRow(ctx, `SELECT created_at FROM identity.auth_email_codes
@@ -167,6 +192,15 @@ func throttleCode(ctx context.Context, tx pgx.Tx, accountID uuid.UUID, purpose s
 	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("localauth: last code: %w", err)
+	}
+	var recent int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM identity.auth_email_codes
+		WHERE account_id = $1 AND purpose = $2 AND created_at > $3`,
+		accountID, purpose, now.Add(-24*time.Hour)).Scan(&recent); err != nil {
+		return fmt.Errorf("localauth: count codes: %w", err)
+	}
+	if recent >= maxCodesPerDay {
+		return errThrottled
 	}
 	return nil
 }
@@ -259,16 +293,70 @@ func revokeAccount(ctx context.Context, tx pgx.Tx, accountID uuid.UUID, reason s
 	return nil
 }
 
-// loginFailed counts a wrong password; the 10th failure locks the account for 15 minutes.
-func (s *Store) loginFailed(ctx context.Context, accountID uuid.UUID, now time.Time) error {
-	_, err := s.pool.Exec(ctx, `UPDATE identity.auth_accounts SET
-		locked_until  = CASE WHEN failed_logins + 1 >= $2 THEN $3::timestamptz ELSE locked_until END,
-		failed_logins = CASE WHEN failed_logins + 1 >= $2 THEN 0 ELSE failed_logins + 1 END
-		WHERE id = $1`, accountID, maxFailedLogins, now.Add(lockDuration))
-	return err
+func accountLocked(a account, now time.Time) bool {
+	return a.LockedUntil != nil && now.Before(*a.LockedUntil)
 }
 
-func (s *Store) loginSucceeded(ctx context.Context, accountID uuid.UUID) error {
+// loginAllowed says whether source may try a password for a now. The
+// primary key (account_id, source_hash) serves the lookup.
+func (s *Store) loginAllowed(ctx context.Context, a account, source []byte, now time.Time) (bool, error) {
+	var failures int
+	var windowStart time.Time
+	var lockedUntil *time.Time
+	err := s.pool.QueryRow(ctx, `SELECT failures, window_start, locked_until FROM identity.auth_login_failures
+		WHERE account_id = $1 AND source_hash = $2`, a.ID, source).Scan(&failures, &windowStart, &lockedUntil)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("localauth: login failures: %w", err)
+	}
+	if lockedUntil != nil && now.Before(*lockedUntil) {
+		return false, nil
+	}
+	inWindow := now.Sub(windowStart) < lockDuration
+	if accountLocked(a, now) && inWindow && failures > 0 {
+		return false, nil
+	}
+	return true, nil
+}
+
+// loginFailed counts a wrong password for the source and the account. The
+// source is locked after maxSourceFailures in the window (after one failure
+// while the account is locked); the account after maxAccountFailures.
+func (s *Store) loginFailed(ctx context.Context, a account, source []byte, now time.Time) error {
+	limit := maxSourceFailures
+	if accountLocked(a, now) {
+		limit = 1
+	}
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO identity.auth_login_failures AS f (account_id, source_hash, failures, window_start, locked_until)
+			VALUES ($1, $2, 1, $3, CASE WHEN 1 >= $4 THEN $5::timestamptz END)
+			ON CONFLICT (account_id, source_hash) DO UPDATE SET
+			    failures     = CASE WHEN f.window_start < $6 THEN 1 ELSE f.failures + 1 END,
+			    window_start = CASE WHEN f.window_start < $6 THEN $3 ELSE f.window_start END,
+			    locked_until = CASE WHEN (CASE WHEN f.window_start < $6 THEN 1 ELSE f.failures + 1 END) >= $4
+			                        THEN $5::timestamptz ELSE f.locked_until END`,
+			a.ID, source, now, limit, now.Add(lockDuration), now.Add(-lockDuration)); err != nil {
+			return fmt.Errorf("localauth: count source failure: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE identity.auth_accounts SET
+			locked_until  = CASE WHEN failed_logins + 1 >= $2 THEN $3::timestamptz ELSE locked_until END,
+			failed_logins = CASE WHEN failed_logins + 1 >= $2 THEN 0 ELSE failed_logins + 1 END
+			WHERE id = $1`, a.ID, maxAccountFailures, now.Add(lockDuration)); err != nil {
+			return fmt.Errorf("localauth: count account failure: %w", err)
+		}
+		return nil
+	})
+}
+
+// loginSucceeded clears the account counter and this source's failures.
+func (s *Store) loginSucceeded(ctx context.Context, accountID uuid.UUID, source []byte) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM identity.auth_login_failures WHERE account_id = $1 AND source_hash = $2`,
+		accountID, source); err != nil {
+		return fmt.Errorf("localauth: clear source failures: %w", err)
+	}
 	_, err := s.pool.Exec(ctx, `UPDATE identity.auth_accounts SET failed_logins = 0, locked_until = NULL
 		WHERE id = $1 AND (failed_logins > 0 OR locked_until IS NOT NULL)`, accountID)
 	return err
@@ -292,22 +380,43 @@ func insertRefresh(ctx context.Context, q queryer, accountID, family uuid.UUID, 
 	return nil
 }
 
-func (s *Store) newFamily(ctx context.Context, accountID uuid.UUID, hash []byte, authTime, now, expires time.Time) error {
+func (s *Store) newFamily(ctx context.Context, accountID uuid.UUID, hash []byte, authTime, now, expires time.Time) (uuid.UUID, error) {
 	family, err := uuid.NewV7()
 	if err != nil {
-		return err
+		return uuid.Nil, err
 	}
-	return insertRefresh(ctx, s.pool, accountID, family, hash, authTime, now, expires)
+	return family, insertRefresh(ctx, s.pool, accountID, family, hash, authTime, now, expires)
+}
+
+// profileBlocked reports whether the account's profile (issuer, subject =
+// account id) is suspended, deactivated or deleted. Such accounts get no new
+// tokens. uq_user_profiles_oidc (oidc_issuer, oidc_subject) serves the lookup.
+func (s *Store) profileBlocked(ctx context.Context, q pgx.Tx, issuer string, accountID uuid.UUID) (bool, error) {
+	const query = `SELECT EXISTS (SELECT 1 FROM identity.user_profiles
+		WHERE oidc_issuer = $1 AND oidc_subject = $2 AND status IN ('SUSPENDED', 'DEACTIVATED', 'DELETED'))`
+	var blocked bool
+	var err error
+	if q != nil {
+		err = q.QueryRow(ctx, query, issuer, accountID.String()).Scan(&blocked)
+	} else {
+		err = s.pool.QueryRow(ctx, query, issuer, accountID.String()).Scan(&blocked)
+	}
+	if err != nil {
+		return false, fmt.Errorf("localauth: profile status: %w", err)
+	}
+	return blocked, nil
 }
 
 // rotate exchanges oldHash for newHash. Reusing a token that was rotated more
 // than refreshRaceGrace ago revokes the whole family (errRefreshUsed). Inside
-// the grace window (two BFF requests refreshing at once) a sibling token is
-// issued instead, so a legitimate race does not sign the user out.
-func (s *Store) rotate(ctx context.Context, oldHash, newHash []byte, now time.Time, ttl time.Duration) (accountID uuid.UUID, authTime time.Time, err error) {
+// the grace window (two BFF requests refreshing at once) one sibling token is
+// issued instead, so a legitimate race does not sign the user out; a second
+// sibling is refused. A family older than maxFamilyAge, or one whose profile
+// is suspended, deactivated or deleted, no longer rotates.
+func (s *Store) rotate(ctx context.Context, issuer string, oldHash, newHash []byte, now time.Time, ttl time.Duration) (accountID, family uuid.UUID, authTime time.Time, err error) {
 	reused := false
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
-		var id, family uuid.UUID
+		var id uuid.UUID
 		var expires time.Time
 		var rotated, revoked *time.Time
 		var status string
@@ -321,7 +430,14 @@ func (s *Store) rotate(ctx context.Context, oldHash, newHash []byte, now time.Ti
 		if err != nil {
 			return fmt.Errorf("localauth: load refresh: %w", err)
 		}
-		if revoked != nil || !now.Before(expires) || status != "ACTIVE" {
+		if revoked != nil || !now.Before(expires) || status != "ACTIVE" || now.Sub(authTime) > maxFamilyAge {
+			return errRefreshBad
+		}
+		blocked, err := s.profileBlocked(ctx, tx, issuer, accountID)
+		if err != nil {
+			return err
+		}
+		if blocked {
 			return errRefreshBad
 		}
 		if rotated != nil && now.Sub(*rotated) > refreshRaceGrace {
@@ -334,13 +450,27 @@ func (s *Store) rotate(ctx context.Context, oldHash, newHash []byte, now time.Ti
 			if _, err := tx.Exec(ctx, `UPDATE identity.auth_refresh_tokens SET rotated_at = $2 WHERE id = $1`, id, now); err != nil {
 				return fmt.Errorf("localauth: mark rotated: %w", err)
 			}
+		} else {
+			// Inside the grace window: the successor exists; allow one sibling only.
+			var issued int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM identity.auth_refresh_tokens
+				WHERE family_id = $1 AND issued_at >= $2 AND id <> $3`, family, *rotated, id).Scan(&issued); err != nil {
+				return fmt.Errorf("localauth: count siblings: %w", err)
+			}
+			if issued >= 2 {
+				return errRefreshBad
+			}
 		}
-		return insertRefresh(ctx, tx, accountID, family, newHash, authTime, now, now.Add(ttl))
+		expiresAt := now.Add(ttl)
+		if limit := authTime.Add(maxFamilyAge); expiresAt.After(limit) {
+			expiresAt = limit
+		}
+		return insertRefresh(ctx, tx, accountID, family, newHash, authTime, now, expiresAt)
 	})
 	if err == nil && reused {
-		return uuid.Nil, time.Time{}, errRefreshUsed
+		return uuid.Nil, uuid.Nil, time.Time{}, errRefreshUsed
 	}
-	return accountID, authTime, err
+	return accountID, family, authTime, err
 }
 
 // revokeFamily ends the family of hash. Unknown hashes are a no-op.

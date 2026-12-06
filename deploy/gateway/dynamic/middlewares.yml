@@ -65,7 +65,9 @@ http:
           - X-Glitch-Subject
           - X-Glitch-Issuer
           - X-Glitch-Token-Use
-        trustForwardHeader: true
+        # gateway-auth reads only the Authorization header; never trust
+        # client-supplied X-Forwarded-* on the auth hop.
+        trustForwardHeader: false
 
     # Service-to-service /internal/* routes are never served at the edge
     # (security-auth rule, DRIFT-15). Traefik has no "deny" middleware, so an

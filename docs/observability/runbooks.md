@@ -292,7 +292,7 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 - Nếu là tấn công: đã bị từ chối. Xem phân bố theo route.
 
 ### <a id="login-failures"></a>Đăng nhập sai hàng loạt (`LoginFailuresSpike`)
-- Có thể là credential stuffing. Identity tự khoá tài khoản 15 phút sau 10 lần sai (`identity_auth_logins_total{result="locked"}`). Rate limit ở edge theo IP; không log email.
+- Có thể là credential stuffing. Identity khoá theo nguồn (IP): một IP sai 10 lần trong 15 phút thì bị khoá 15 phút với tài khoản đó; 50 lần sai thì chỉ những IP đã sai mới bị chặn, IP mới vẫn được thử một lần, nên chủ tài khoản không bị khoá oan (`identity_auth_logins_total{result="locked"}`). Rate limit ở edge theo IP; không log email.
 
 ### <a id="refresh-reuse"></a>Refresh token bị dùng lại (`RefreshTokenReuse`)
 - **Ý nghĩa:** một refresh token đã xoay vòng được gửi lại sau 30 giây ân hạn. Identity đã thu hồi cả family (người dùng đó phải đăng nhập lại).
