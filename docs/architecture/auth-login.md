@@ -21,9 +21,9 @@
 
 | Method | Path | Body | Success | Caller |
 |--------|------|------|---------|--------|
-| `POST` | `/auth/register` | `{email, password}` | `201 {email, user_confirmed, verification_ticket}`; re-registering an unverified email inside 60 s → `429` | BFF/browser |
-| `POST` | `/auth/verify-email` | `{email, code, ticket}` | `200`; `ticket` is the `verification_ticket` from register (resent codes keep it) | browser |
-| `POST` | `/auth/resend-verification` | `{email}` | `202` (≥ 60 s between sends) | browser |
+| `POST` | `/auth/register` | `{email, password}` | `201 {email, user_confirmed, verification_ticket}` — also for an email that already has an account (a decoy ticket; the owner gets an `account_exists` notice instead of a code); re-registering an unverified email inside 60 s → `429` | BFF/browser |
+| `POST` | `/auth/verify-email` | `{email, code, ticket}` | `200`; `ticket` is the `verification_ticket` from register (resent codes keep it). Unknown, already-verified or inactive accounts answer `invalid_code` like a wrong code | browser |
+| `POST` | `/auth/resend-verification` | `{email}` | `202` always: unknown, verified, inactive or throttled (≥ 60 s between sends) accounts get the same answer and no mail | browser |
 | `POST` | `/auth/login` | `{email, password}` | `200 {access_token, refresh_token, expires_in, token_type}` | **BFF only** |
 | `POST` | `/auth/token/refresh` | `{refresh_token}` | `200` rotated pair; `401 invalid_grant` when revoked/expired/reused | **BFF only** |
 | `POST` | `/auth/logout` | `{refresh_token}` | `204` always (revokes the family; cannot probe tokens) | **BFF only** |
@@ -39,6 +39,11 @@ Error codes: `invalid_input` (400), `invalid_credentials` (401), `invalid_grant`
 - A verification code only works with the ticket of the registration that issued it (SHA-256 in `auth_email_codes.binding_hash`). Someone who re-registers an unverified email with their own password therefore cannot get the inbox owner to verify that password; a wrong ticket counts as a wrong code. The browser keeps the ticket in memory (`auth-preview-store`), like the email.
 - A locked account answers like a wrong password (`401 invalid_credentials`, dummy hash first), so the lock reveals neither the account nor the lock.
 - Traefik rate-limits the public `/identity/auth/*` routes per client IP (`identity-auth-rate-limit`: 30/min, burst 10).
+- **No email enumeration:** register, verify, resend and forgot-password answer the same way whether or not an account exists. Residual signal: mail latency only.
+- **Purge:** `localauth.Purger` in the Identity API deletes refresh tokens and email codes 24 h after expiry, in batches of 5,000 every 10 min (migration 00013 indexes `expires_at`; metric `identity_auth_purged_rows_total{table}`).
+- **Google ID token:** besides signature, `iss`, `aud`, `exp`, nonce and `email_verified`, `azp` must equal the client ID; with `GOOGLE_HOSTED_DOMAIN` set, the signed `hd` claim must match.
+- **Mail:** the SMTP adapter refuses to send without STARTTLS to any non-loopback relay.
+- **Edge:** gateway-auth verifies with Identity's JWKS only; the old fixture mode (a token-minting route) is gone and `AUTH_MODE=fixture` fails at startup. `/identity/internal/*` is denied at Traefik (DRIFT-15).
 
 ## Login (custom UI)
 

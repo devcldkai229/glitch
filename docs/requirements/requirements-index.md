@@ -14,7 +14,7 @@
 
 ## 2. Functional Requirements — đủ 130 IDs theo nhóm gốc
 
-**Provider amendment (GL-ADR-019):** FR-001/004 dùng AWS Cognito User Pools duy nhất, không dùng Keycloak. Offline JWT/JWKS fixtures chỉ kiểm chứng logic trong tests cô lập; login/refresh/logout thật cần Cognito environment được phê duyệt riêng. Đây là cập nhật provider/development strategy, không đổi acceptance criteria. Xem [Design review](../database/design-review.md) cho token contract và decision gates.
+**Provider amendment (GL-ADR-065, thay GL-ADR-019):** FR-001/004 do Identity tự đảm nhiệm (mật khẩu argon2id, mã email, Google code + PKCE, access token RS256, refresh token xoay vòng). AWS Cognito đã bỏ (pool xoá 2026-12-05). Đây là cập nhật provider, không đổi acceptance criteria. Xem [auth-login.md](../architecture/auth-login.md) cho token contract.
 
 | Epic / Domain | FR IDs | Nội dung nguồn (tóm tắt có chủ đích) | Target owner / phase |
 |---|---|---|---|

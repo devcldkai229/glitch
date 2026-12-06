@@ -6,7 +6,7 @@
 
 ## 1. Bắt đầu từ đâu?
 
-Đọc [Design review — corrections, AP mapping và decision gates](design-review.md) trước khi chuyển candidate schema thành migration. Review phân biệt lỗi tài liệu đã sửa với GRACE, role deletion, revocation và private-history policy còn cần quyết định. AWS Cognito User Pools là IdP duy nhất theo GL-ADR-019; `(issuer, subject)` vẫn là identity key, không lưu mật khẩu IdP.
+Đọc [Design review — corrections, AP mapping và decision gates](design-review.md) trước khi chuyển candidate schema thành migration. Review phân biệt lỗi tài liệu đã sửa với GRACE, role deletion, revocation và private-history policy còn cần quyết định. Identity là nhà cấp token (GL-ADR-065): `identity.auth_accounts` lưu hash argon2id, refresh token và mã email chỉ lưu SHA-256; `(issuer, subject)` vẫn là identity key của profile.
 
 Đừng đọc 98 entities tuần tự trước khi hiểu nghiệp vụ. Chọn một hành trình — **join community → permission → send message → fetch history** — rồi đọc theo thứ tự:
 

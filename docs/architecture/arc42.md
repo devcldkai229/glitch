@@ -47,13 +47,13 @@ C4Context
   Person(host, "Host / Designer", "Phát live, thiết kế cosmetic")
   Person(mod, "Người kiểm duyệt", "Xử lý báo cáo, ban, timeout")
   System(glitch, "GLITCH", "Nền tảng cộng đồng thời gian thực")
-  System_Ext(cognito, "AWS Cognito", "Đăng nhập, access token (AWS thật)")
+  System_Ext(google, "Google", "Đăng nhập Google (OIDC code + PKCE), tuỳ chọn")
   System_Ext(payos, "PayOS (mock)", "Cổng thanh toán, local mock")
   System_Ext(ollama, "Ollama", "LLM và embedding chạy local")
   Rel(user, glitch, "HTTPS, WebSocket, LL-HLS")
   Rel(host, glitch, "WebRTC (LiveKit), HTTPS")
   Rel(mod, glitch, "HTTPS")
-  Rel(glitch, cognito, "JWKS, InitiateAuth")
+  Rel(glitch, google, "OAuth code + PKCE, id_token")
   Rel(glitch, payos, "Payment link, trạng thái")
   Rel(glitch, ollama, "Chat, embedding")
 ```
@@ -62,7 +62,8 @@ C4Context
 
 | Đối tác | Giao thức | Ai gọi | Ghi chú |
 |---|---|---|---|
-| Cognito | OIDC / JWKS | Identity, gateway-auth, mọi service (xác minh token) | Chỉ access token, RS256, kiểm issuer và client_id |
+| Identity (nhà cấp token, GL-ADR-065) | JWKS `/.well-known/jwks.json` | gateway-auth, mọi service (xác minh token) | Chỉ access token, RS256, kiểm issuer và client_id |
+| Google | OIDC code + PKCE | Identity | Kiểm chữ ký, `aud`, `azp`, `nonce`, `email_verified`, `hd` tuỳ chọn |
 | PayOS | HTTPS | Payment Service | Mock local `services/payment/cmd/payos-mock` (có giả lập lỗi); webhook chỉ vào Payment; Commerce và Subscription đều thu qua Payment (GL-ADR-058/059) |
 | Ollama | HTTP | services/search (`libs/py/glitch_ai`) | Có breaker và fallback; đồng ý dùng AI mặc định tắt |
 | Trình duyệt | HTTPS, WS, LL-HLS, WebRTC | — | Qua Traefik (`*.localhost`) và Next.js BFF |
@@ -244,7 +245,7 @@ Scale ngang đã thử ở local: Broadcast 2 replica (:8093/:8193) và live lan
 
 | Khái niệm | Cách làm | Tham chiếu |
 |---|---|---|
-| Xác thực | Cognito access token, mỗi service tự xác minh lại; ticket WS dùng một lần | GL-ADR-019/021/025 |
+| Xác thực | Access token RS256 do Identity cấp, mỗi service tự xác minh lại; refresh token xoay vòng; ticket WS dùng một lần | GL-ADR-065/025 |
 | Phân quyền | Bit quyền 128 bit, Community đánh giá, cache có TTL; người không được xem nhận 404 | GL-ADR-002/010 |
 | Idempotency | `Idempotency-Key` và unique key ở DB; sự kiện có inbox; saga theo id | GL-ADR-009 |
 | Outbox | Ghi cùng transaction; relay có lease, backoff, dead letter; CloudEvents và trace | GL-ADR-049/051 |

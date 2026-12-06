@@ -14,7 +14,7 @@ Next.js App Router trong `apps/web` **là** BFF của GLITCH (không có microse
 | **Parallel calls** | `Promise.all` (hoặc tương đương) tới Identity / Community / Messaging khi không phụ thuộc nhau |
 | **Response shaping** | Trả DTO tối ưu UI (bỏ field thừa, gộp sidebar + header), không leak raw multi-service envelopes |
 | **Timeouts / partial failure** | Mỗi upstream có timeout bound; một service chậm/fail không được treo cả page nếu phần khác đã sẵn |
-| **Secrets & tokens** | Giữ Cognito refresh trong cookie HttpOnly; gắn Bearer access khi gọi Traefik/`api.localhost` từ server |
+| **Secrets & tokens** | Giữ refresh token của Identity trong cookie HttpOnly; gắn Bearer access khi gọi Traefik/`api.localhost` từ server |
 
 ```mermaid
 flowchart LR

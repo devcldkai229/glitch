@@ -25,7 +25,7 @@
 | Vào xem live | p95 `ticket` / `playback` | < 250 ms | `KeyRouteSlow` |
 | <a id="outbox"></a>Overlay quà, bảng xếp hạng cập nhật | sự kiện outbox chờ lâu nhất | < 5 s | `OutboxLagging`, `OutboxDeadLetters` |
 | <a id="message-send"></a>Gửi tin nhắn | tỷ lệ `POST /v1/channels/{cid}/messages` **không** trả 5xx; p99 latency | **99,9 %**; p99 < 500 ms | `MessageSendErrorBudgetFastBurn` (page), `…SlowBurn` (ticket), `MessageSendSlow` |
-| <a id="login"></a>Đăng nhập | tỷ lệ `POST /auth/login` **không** trả 5xx (sai mật khẩu là 4xx, không tính); p95 latency | **99,5 %** (Cognito nằm ngoài tầm kiểm soát); p95 < 1,5 s | `LoginErrorBudgetFastBurn` (page), `LoginSlow` |
+| <a id="login"></a>Đăng nhập | tỷ lệ `POST /auth/login` **không** trả 5xx (sai mật khẩu là 4xx, không tính); p95 latency | **99,5 %**; p95 < 1,5 s | `LoginErrorBudgetFastBurn` (page), `LoginSlow` |
 | <a id="ledger"></a>Tính đúng của tiền | tổng mọi bút toán = 0, cache ví = tổng bút toán của ví | **100 %** (không có error budget) | `LedgerImbalance` (page) |
 
 Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `tools/obs-verify.py` (promtool check, unit test, routing). Tỷ lệ lỗi bằng 0 (không phải rỗng) khi có lưu lượng mà không có 5xx. Số liệu local chỉ dùng để chẩn đoán, không phải cam kết production.
@@ -39,7 +39,7 @@ Luật nằm ở `deploy/docker/observability/rules/slo.yml`; kiểm bằng `too
 - **Gửi tin nhắn 5xx hoặc chậm:**
   - Xem breaker `messaging → community` (Community authz) trên panel *Circuit breakers*. Breaker mở thì Community đang lỗi; Messaging trả 503 ngay theo thiết kế.
   - Nếu chỉ chậm: xem trace của route trong Jaeger. Phần lớn thời gian thường nằm ở transaction ghi seq, tin nhắn và outbox.
-- **Đăng nhập 5xx:** Identity không gọi được Cognito hoặc JWKS (mạng, AWS). Mọi service fail closed với 503. Không có cách vòng qua; kiểm tra mạng ra AWS.
+- **Đăng nhập 5xx:** Identity không truy cập được Postgres (tài khoản, refresh token) hoặc khoá ký; service khác không lấy được JWKS của Identity. Mọi service fail closed với 503. Không có cách vòng qua; kiểm Postgres và Identity.
 - **Outbox chậm hoặc có dead letter:**
   - `outbox_publish_failures_total` theo `event_type` cho biết loại sự kiện đang lỗi; thường do Redis live hoặc SNS.
   - Sửa nguyên nhân trước, rồi phát lại: `GET /internal/v1/outbox/dead-letters`, sau đó `POST /internal/v1/outbox/dead-letters/replay` (body `{"event_ids":[…]}`, hoặc rỗng để phát lại tất cả). Gọi kèm internal key của Commerce.

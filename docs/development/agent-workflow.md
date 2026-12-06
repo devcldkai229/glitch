@@ -65,7 +65,7 @@ Paste this in the PR description or hand it to the next session:
 - Migrations: <services/<svc>/migrations/NNNNN_….sql, or none>; applied locally? yes/no
 - Env vars: <new keys added to *.example, or none>
 - Tests run: <exact commands → result>; skipped: <suite + reason>
-- Not verified: <Cognito E2E, LocalStack, Traefik smoke, visual check, -race, …>
+- Not verified: <auth E2E, LocalStack, Traefik smoke, visual check, -race, …>
 - Unresolved issues / decisions for the owner: <…>
 - Merge notes: <depends on PR #…, order, conflicts expected in …>
 - Docs: current-repository-map.md / architecture-drift.md updated? yes/no

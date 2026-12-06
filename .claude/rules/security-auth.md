@@ -46,7 +46,7 @@ Contract: [docs/architecture/auth-login.md](../../docs/architecture/auth-login.m
 - Refresh tokens stay in the NextAuth HttpOnly cookie; the session exposes `accessToken` and onboarding flags only. The browser never calls Identity `/auth/login` directly.
 - Never store raw bearer/refresh tokens in PostgreSQL (`user_sessions_audit` stores a 32-byte `session_hash`, never the token). Never log tokens, passwords, codes, internal keys or emails.
 - Consent fields (`allow_ai_features`, `allow_model_training`, …) are server-stamped with `PRIVACY_POLICY_VERSION`; clients cannot set the version.
-- Uploads: server-generated keys, presigned URLs with TTL, size/MIME limits; Identity refuses `amazonaws.com` S3 endpoints (LocalStack only).
+- Uploads: server-generated keys, presigned URLs with TTL, size/MIME limits. S3 is real AWS (`S3_MODE=aws`, credentials only from the AWS profile, never from env keys); `s3conn` refuses any endpoint other than `https://s3.<region>.amazonaws.com` in that mode.
 - Password hashes: argon2id through `localauth.Hasher` only (bounded concurrency, dummy verify for unknown emails). Never a fast hash, never a new hashing path.
 - Refresh tokens and email codes are stored as SHA-256 only. The signing key lives outside the repo (`AUTH_SIGNING_KEY_FILE`); never read, print or commit it.
 - Cognito is gone (pool deleted 2026-12-05). Never reintroduce a paid IdP or create accounts on one without an ADR and an explicit cost estimate.

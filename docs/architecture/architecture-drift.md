@@ -10,7 +10,7 @@
 | ID | Implemented (evidence) | Documented | Impact | Decide |
 |---|---|---|---|---|
 | DRIFT-01 | Compose lives in `deploy/docker/`, Traefik in `deploy/gateway/` (GL-ADR-021) | GL-ADR-017, `.cursor/rules/glitch-architecture.mdc`, service-boundaries §8 and system-overview §1 say `deploy/local/` | Agents following the Cursor rule look in a folder that does not exist | Owner: amend ADR-017 or record ADR-021 as superseding the path |
-| DRIFT-02 | Compose runs `postgres:17-alpine`; integration tests use `postgres:16-alpine` (`services/*/tests/integration/schema_helper_test.go`) | GL-ADR-018 "postgres:16 (pin digest)"; ADR-020 validation "PostgreSQL 16"; README "PostgreSQL 17" | Tests do not run on the dev database version; images are not digest-pinned | Owner: pick one major version for both |
+| DRIFT-02 | ~~Compose PG17, integration tests PG16~~ → **RESOLVED (2026-12-06):** every testcontainers helper and the Python suites run `postgres:17-alpine`, same major as Compose | GL-ADR-018/020 named 16 | Images are tag-pinned, not digest-pinned | Pin digests when a registry mirror exists |
 | DRIFT-03 | Every `go.mod` declares `go 1.25` / `1.25.0` | GL-ADR-018 validation line: "`services/*/go.mod` declare `go 1.24`" (the table note already mentions 1.25) | Low; the validation line is stale | Doc fix |
 | DRIFT-04 | No `internal/bootstrap/`; wiring lives in `cmd/api/main.go`. No per-service `README.md` (Identity has `BLOCKS.md`, `SESSIONS.md`, `PREFERENCES.md`, `DELETION.md`) | `.cursor/rules/backend-conventions.mdc` and service-boundaries §7 list both | Agents may create empty packages to match the template | Treat the template as "create when needed" (already the stated intent) |
 | DRIFT-05 | `tools/ci-affected.mjs` hard-codes the Go project list | Not documented | A new service that is not added there is silently skipped by CI | Any new-service PR must edit this file |
@@ -33,22 +33,22 @@
 | DRIFT-12 | `outbox_events` in all five schemas, written in TX. Relays (`cmd/outbox-relay`, LISTEN/NOTIFY + poll) exist for **Messaging** (`rt:ch:*`, `rt:user:*`; SNS LocalStack for `message.*`/`thread.*`), **Community** (`rt:comm:*`; SNS for member/ownership/lifecycle), **Subscription** (`rt:user:*`/`rt:comm:*`; SNS for entitlement/subscription changes) and **Notification** (`rt:user:*` only). Realtime subscribes `rt:ch:*`/`rt:user:*`/`rt:comm:*` and fans out to WS; Notification consumes SQS `glitch-local-notification` | GL-ADR-009/011: outbox → relay → Redis + SNS/SQS | **Identity** relay added with the erasure saga (`cmd/outbox-relay`, SNS for `identity.user.deletion_*`); all five services now relay | Closed by the erasure saga (2026-11-19) |
 | DRIFT-13 | ~~QueryClient unused / profile fake-only~~ → **RESOLVED (2026-10-28):** TanStack Query used for Community live + Identity home/me/preview/sessions; profile live uses session accessToken | GL-ADR-026 | Live screens ship; fixture mode still available | Keep fixture path for offline UI |
 | DRIFT-14 | ~~Middleware `/onboarding*` only~~ → **RESOLVED (2026-10-28):** matcher includes `/app/:path*` + onboarding; unauthenticated → `/login?callbackUrl=`. 2026-11-19: the temporary fixture-preview bypass is removed and the browser session no longer carries the access token | security-standards | Guest discover/preview still public at Traefik Community GET (by design) | Cognito E2E manual checklist in community-api-audit |
-| DRIFT-15 | Traefik `identity-internal` routes `/identity/internal/*` publicly without ForwardAuth; protection is only `X-Glitch-Internal-Key`. Community `#57–#60` are **not** registered on Traefik (host-to-host via `COMMUNITY_INTERNAL_URL`) | Internal APIs are service-to-service | A leaked Identity internal key is usable from the edge; Community internal stays off the public router | Owner: keep off the public router in non-local environments |
+| DRIFT-15 | ~~`/identity/internal/*` routed publicly~~ → **RESOLVED (2026-12-06):** Traefik denies `/identity/internal`, `/cosmetics/internal` and `/realtime/internal` with `glitch-deny-edge` like every other service; `tools/arch-check.mjs` rule 8 fails CI when a routed service serves `/internal/*` without an edge deny; the BFF sends `IDENTITY_INTERNAL_KEY` only to Identity's own port | Internal APIs are service-to-service | — | — |
 
 ## 4. Tests and verification
 
 | ID | Fact | Impact |
 |---|---|---|
-| DRIFT-16 | Integration tests call `t.Skipf` when Docker is unavailable | `nx run <svc>:test-integration` can "pass" with nothing executed. Always check for `SKIP` in output |
+| DRIFT-16 | ~~Integration tests skip without Docker~~ → **RESOLVED (2026-12-06):** `libs/go/platform/testenv.Unavailable` skips on a developer machine but fails when `CI=true` or `GLITCH_REQUIRE_DOCKER=1`; search's conftest does the same | Locally, still read the output for `SKIP` |
 | DRIFT-17 | ~~web node tests not run~~ → **RESOLVED (2026-11-20):** `nx run web:test-unit` (`node --test --experimental-strip-types "src/**/*.test.ts"`) runs in CI; `validation.test.ts` / `mappers-logic.test.ts` still copy helpers instead of importing them | Those two can drift from the shipped code | Import the real helpers when they lose their `@/` imports |
-| DRIFT-18 | CI has no secret scanning, SBOM or dependency audit | `devsecops-review` skill expects these gates; currently unmet |
+| DRIFT-18 | ~~No secret scanning, SBOM or dependency audit~~ → **RESOLVED (2026-12-06):** CI job `supply-chain` (gitleaks over history, `pnpm audit --prod --audit-level=high`, pip-audit over `uv.lock`, CycloneDX SBOM) and `govulncheck` per Go module. Go 1.26.11 toolchain; nx 21 dev-only advisories remain (fix needs nx 22) | Upgrade nx separately |
 
 ## 5. Stale environment notes
 
 | ID | Fact | Documented |
 |---|---|---|
 | DRIFT-19 | LocalStack `SERVICES: sqs,sns,s3` | `deploy/docker/.env.example` comment: "LocalStack (SQS / SNS / S3 / Cognito IdP emulator)" |
-| DRIFT-20 | Object storage is LocalStack S3 (GL-ADR-022/024) | `.cursor/skills/glitch-database-design/SKILL.md` and GLITCH_01/03 mention MinIO |
+| DRIFT-20 | Object storage is **real Amazon S3** since 2026-12-04 (`S3_MODE=aws`; GL-ADR-022/024 said LocalStack S3). The `S3_MODE=localstack` path remains in code | `.cursor/skills/glitch-database-design/SKILL.md` and GLITCH_01/03 mention MinIO; older plans say LocalStack S3 |
 | DRIFT-21 | Word baselines GLITCH_01..04 still mention Keycloak, ECS, `glitch-core`, MinIO | Historical; superseded by GL-ADR-001/005/019/022. Never use them as implementation truth |
 | DRIFT-22 | README "Contributing" refers to a PR template | No `.github/pull_request_template.md` exists |
 | DRIFT-24 | Search covers messages from the moment the indexer runs; older content needs `pnpm search:backfill <communityId>` (no automatic full backfill of every community). `message.edited` events emitted before 2026-11-22 lack `community_id` and are skipped by the indexer | search §3 assumes continuous indexing | Existing local data is not searchable until backfilled | Run the backfill per community after deploying Search |

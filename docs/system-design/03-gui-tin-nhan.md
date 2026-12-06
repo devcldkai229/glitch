@@ -57,7 +57,7 @@ GL-ADR-009: **commit (tin + seq + outbox) trước khi trả lời**, còn việ
 Client                Messaging (Go)                                   PostgreSQL           Community (gRPC)
   │ POST /v1/channels/{cid}/messages {client_message_id, body, …}        │                      │
   │──────────────────►│ 1. validate (độ dài, định dạng, sticker XOR file) │                      │
-  │                   │ 2. resolve user (Cognito subject → user_id; cache) │                      │
+  │                   │ 2. resolve user (issuer+subject → user_id; cache) │                      │
   │                   │ 3. tính quyền cần: SEND_MESSAGES [+ SEND_IN_THREADS│                      │
   │                   │    + MENTION_EVERYONE + ATTACH_FILES]              │                      │
   │                   │──────────────── Check(user, channel, need) ───────────────────────────────►│

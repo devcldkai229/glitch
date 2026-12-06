@@ -22,11 +22,12 @@ Ràng buộc của GLITCH:
 
 ## 2. Khái niệm
 
-### 2.1 OIDC, Cognito, access token, JWT
+### 2.1 Nhà cấp token, access token, JWT
 
-- **Cognito:** dịch vụ quản lý người dùng của AWS. GLITCH không lưu mật khẩu; Cognito lo đăng ký, đăng nhập, quên mật khẩu (GL-ADR-019).
-- **Access token:** chuỗi Cognito cấp sau khi đăng nhập, dạng **JWT**: ba phần base64 (header, claims, chữ ký). Claims gồm `sub` (id người dùng ở Cognito), `iss` (ai phát hành), `token_use`, `client_id`, `exp` (hết hạn).
-- **Chữ ký RS256:** Cognito ký token bằng khoá *riêng*; service kiểm bằng khoá *công khai* tải từ **JWKS** (JSON Web Key Set) của Cognito. Không cần hỏi Cognito mỗi request.
+- **Identity là nhà cấp token (GL-ADR-065):** Identity tự lo đăng ký, xác minh email, đăng nhập (mật khẩu băm argon2id), quên mật khẩu và đăng nhập Google (code + PKCE). Cognito đã bỏ từ 2026-12-05.
+- **Access token:** chuỗi Identity cấp sau khi đăng nhập (sống 15 phút), dạng **JWT**: ba phần base64 (header, claims, chữ ký). Claims gồm `sub` (id tài khoản), `iss` (ai phát hành), `token_use`, `client_id`, `exp` (hết hạn).
+- **Chữ ký RS256:** Identity ký token bằng khoá *riêng* (nằm ngoài repo); service kiểm bằng khoá *công khai* tải từ **JWKS** (`/.well-known/jwks.json`) của Identity. Không cần hỏi Identity mỗi request.
+- **Refresh token:** chuỗi ngẫu nhiên `glr_…`, chỉ lưu SHA-256, xoay vòng mỗi lần dùng; dùng lại token cũ thì thu hồi cả họ (phát hiện bị đánh cắp).
 - **Access token khác ID token:** ID token để *client* biết thông tin người dùng; access token để *gọi API*. Dùng nhầm ID token làm khoá API là lỗi bảo mật kinh điển. GLITCH chỉ nhận `token_use = access`.
 - **Refresh token:** dùng để xin access token mới khi token cũ hết hạn. Rất nhạy cảm: GLITCH **không bao giờ để nó tới JavaScript của trình duyệt**; nó nằm trong cookie HttpOnly của NextAuth.
 
@@ -71,7 +72,7 @@ Trình duyệt ── cookie NextAuth (HttpOnly) ──► Next.js BFF
 
 **Tại sao service kiểm lại token khi gateway đã kiểm?** *Defense in depth* (phòng thủ nhiều lớp). Một cấu hình Traefik sai (route quên ForwardAuth, hoặc ai đó gọi thẳng cổng của service trong mạng nội bộ) không được phép biến header `X-Glitch-Subject` thành một "tấm vé thông hành". Header chỉ là gợi ý; token mới là bằng chứng.
 
-**Đăng nhập (GL-ADR-025):** form đăng nhập của GLITCH → NextAuth Credentials → Identity `POST /auth/login` → Cognito `USER_PASSWORD_AUTH`. Refresh token nằm trong cookie HttpOnly của NextAuth; session phía client chỉ thấy access token và cờ onboarding.
+**Đăng nhập (GL-ADR-025):** form đăng nhập của GLITCH → NextAuth Credentials → Identity `POST /auth/login` (argon2id, khoá tạm sau nhiều lần sai). Refresh token nằm trong cookie HttpOnly của NextAuth; session phía client chỉ thấy access token và cờ onboarding.
 
 **JWKS không truy cập được:** trả **503** (fail closed), không phải 401 (401 nghĩa là "token sai"). Không có đường "bỏ qua xác minh".
 
@@ -124,7 +125,7 @@ Next.js BFF gom dữ liệu, đặt timeout, cắt DTO, nhưng **không quyết 
 
 | Quyết định | Được gì | Mất gì |
 |---|---|---|
-| Cognito thay vì tự làm auth hoặc Keycloak | Không lưu mật khẩu; MFA, quên mật khẩu, Google có sẵn | Phụ thuộc AWS: mất mạng thì không đăng nhập được (R-14, chấp nhận) |
+| Identity tự cấp token thay vì Cognito hoặc Keycloak (GL-ADR-065) | Không tốn phí MAU, chạy hoàn toàn local, kiểm soát được mọi luồng | Tự chịu trách nhiệm bảo mật auth: argon2id, refresh xoay vòng, test âm, security review |
 | Kiểm token hai lớp (gateway + service) | Một cấu hình sai không mở toang hệ thống | Mỗi service tốn thêm một lần kiểm chữ ký (rẻ nhờ JWKS cache) |
 | Một authority quyền (Community) | Mọi service cùng kết luận; logic quyền ở một chỗ | Phụ thuộc mạng vào Community trên đường nóng, nên phải có gRPC, cache, breaker |
 | gRPC cho đường nóng | Độ trễ và CPU thấp hơn REST | Thêm công cụ sinh code (`proto-gen`), hợp đồng protobuf |
@@ -137,14 +138,14 @@ Next.js BFF gom dữ liệu, đặt timeout, cắt DTO, nhưng **không quyết 
 - **`glitch-core` / `access-service` riêng cho quyền** (GL-ADR-001/002): tách quyền khỏi Community khi chưa có lý do về quy mô thì tốn một bước mạng mà không được gì. Có thể tách khi chứng minh được một bất biến độc lập.
 - **Mỗi service tự tính quyền từ bản sao dữ liệu vai trò:** sai lệch giữa các bản sao làm hai service ra hai kết luận khác nhau. Loại.
 - **Tin header của gateway:** một route quên ForwardAuth là đủ để giả bất kỳ ai. Loại.
-- **Dùng session JWT của NextAuth làm khoá API:** session JWT là của web, không phải token Cognito đã kiểm; dùng nó cho API là mở cửa cho token tự chế. Loại.
+- **Dùng session JWT của NextAuth làm khoá API:** session JWT là của web, không phải access token Identity đã ký; dùng nó cho API là mở cửa cho token tự chế. Loại.
 
 ## 6. Khi có sự cố
 
 | Sự cố | Kết quả |
 |---|---|
 | Token hết hạn | 401 → web tự làm mới bằng refresh token (phía server) hoặc chuyển về `/login` |
-| JWKS / Cognito không tới được | 503 (fail closed) |
+| JWKS của Identity không tới được | 503 (fail closed) |
 | Community chết | Breaker mở → 503 cho thao tác cần quyền; không bao giờ "cho qua" |
 | Người dùng bị ban | Lần hỏi quyền kế tiếp (sau khi cache hết hạn) từ chối; Realtime cắt subscription ngay khi nhận sự kiện |
 | Ai đó đổi id trong URL để đọc của người khác | Use case kiểm sở hữu → 404 |

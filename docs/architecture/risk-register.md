@@ -19,7 +19,7 @@
 | R-11 | Tỉ giá USD → Coin cố định (25.000 đ) là chính sách giả lập | 1 | 1 | 1 | Giá chốt trên đơn; ghi trong ADR-057 | Chủ dự án quyết khi có tiền thật | ACCEPTED |
 | R-12 | Trace dừng ở outbox của Community và Messaging: cột `traceparent` có sẵn nhưng chưa được ghi | 2 | 1 | 2 | Đã xong (2026-12-02): mọi service ghi traceparent trên đường request; Community 21 câu, Messaging 13 câu (send pipeline, sửa/xoá, ghim, reaction, thread, read-state), relay mở span producer; integration test ghi/NULL, EXPLAIN và race test vẫn qua | Job nền (erasure, retention, purge, scan) giữ NULL theo quy ước | CLOSED |
 | R-13 | Projection Elasticsearch có thể trễ so với nguồn | 2 | 1 | 2 | Kiểm quyền lần cuối khi trả kết quả (hai lớp); backfill | Đo độ trễ indexer | MITIGATED |
-| R-14 | Phụ thuộc Cognito thật: mất mạng thì không đăng nhập được | 1 | 3 | 3 | JWKS cache; fail closed 503 | Không có (chủ trương GL-ADR-019) | ACCEPTED |
+| R-14 | ~~Phụ thuộc Cognito thật~~ → Identity tự cấp token (GL-ADR-065): rủi ro chuyển thành bảo mật của code auth tự viết | 1 | 3 | 3 | argon2id, refresh xoay vòng phát hiện dùng lại, khoá ký ngoài repo, test âm, security review | — | MITIGATED |
 | R-16 | Dữ liệu test E2E tồn tại trong DB dùng chung (ledger append-only không xoá được) | 3 | 1 | 3 | Mỗi kịch bản archive hoặc retire dữ liệu của nó và khôi phục loadout | DB riêng cho E2E (testcontainers) khi chạy CI | MITIGATED |
 
 ## 2. Đã đóng (có test hoặc luật giữ lại)
