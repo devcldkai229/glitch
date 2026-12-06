@@ -80,9 +80,17 @@ func (r *BlockRepo) Upsert(ctx context.Context, b userprofile.Block, event *port
 		}
 
 		m := BlockToModel(b)
+		// A unique violation aborts the whole transaction; the savepoint keeps it
+		// usable so the conflict branch can reload the winner's row.
+		if err := tx.SavePoint("block_insert").Error; err != nil {
+			return fmt.Errorf("postgres: savepoint: %w", err)
+		}
 		if err := tx.Create(&m).Error; err != nil {
 			// Concurrent insert won; reload without emitting a second outbox.
 			if isUniqueViolation(err) {
+				if err2 := tx.RollbackTo("block_insert").Error; err2 != nil {
+					return fmt.Errorf("postgres: rollback to savepoint: %w", err2)
+				}
 				var stored models.UserBlock
 				if err2 := tx.Select(blockColumns).
 					Where("blocker_user_id = ? AND blocked_user_id = ?", b.BlockerUserID, b.BlockedUserID).
