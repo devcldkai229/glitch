@@ -1,6 +1,21 @@
 # AI-5 · Catch-up & GLITCH Radio Service (`services/catchup`)
 
-> **Status:** PROPOSED · 2026-11-22 · Owner review required
+> **Status:** IMPLEMENTED (trừ GLITCH Radio) · 2026-12-07 · hợp đồng: [contracts/catchup-api.md](../../../contracts/catchup-api.md)
+> - IMPLEMENTED:
+>   - segment summary dùng chung (50 seq, đóng 30 ngày, mở 5 phút);
+>   - digest cá nhân: xếp hạng bằng code, một lần LLM ghép, bản dự phòng tất định, dưới 15 tin thì không gọi model;
+>   - mỗi lần trả đều kiểm lại ACL và bỏ nguồn đã xoá (bỏ quá 30% thì dựng lại);
+>   - warmer, bản tin hằng ngày (scheduler, lease, outbox, sự kiện `catchup.digest_ready`, Notification tạo một dòng SYSTEM);
+>   - API #1 (JSON và SSE), #2, #5, #6, #7;
+>   - web: trang "Tóm tắt cho tôi" theo cộng đồng (SSE), kệ Home, trang bản tin hằng ngày cùng cài đặt;
+>   - observability (`rules/catchup.yml`).
+> - Không làm: **GLITCH Radio** (§3.4, API #3–#4), theo quyết định của owner ngày 2026-12-06.
+> - PARTIAL:
+>   - Messaging `range` chưa trả số reaction và vai trò tác giả, nên hai tín hiệu xếp hạng này đang bằng 0 (`pinned` đã có);
+>   - chưa có ngân sách hay quota token (D-AI3 chưa quyết);
+>   - warmer chỉ làm nóng các cộng đồng có người mở Catch-up trong 7 ngày qua, vì Community chưa có RPC "danh sách cộng đồng của tôi" (danh sách được ghi lại từ overview và catch-up);
+>   - segment dùng chung một ngôn ngữ (`CATCHUP_SEGMENT_LANGUAGE`).
+> - Thay đổi so với bản đề xuất: **port 8089** (8092 đã thuộc publishing), metrics 9189/9289. Không có route Traefik; web gọi qua BFF gateway `/api/gw/catchup` và SSE proxy `/api/bff/catchup-events`. Không dùng S3.
 > **Nghiệp vụ:** bạn vắng 2 ngày, community có 400 tin mới. Mở app là thấy **"3 điều quan trọng bạn đã bỏ lỡ"** cùng tóm tắt từng channel, mỗi ý bấm vào là tới tin gốc. Bản nâng cao **GLITCH Radio** là đoạn audio khoảng 2 phút, hai "host" đọc bản tin để nghe trên đường đi.
 > **Giá trị:** lý do quay lại hằng ngày. Đây là trái tim của **Community Activity Home (Option A)** và là điểm khác biệt với Discord.
 > **Nền tảng:** [ai-platform-foundation.md](ai-platform-foundation.md). Đọc dữ liệu qua Messaging internal (range, read-state); **không** tự đọc ES (nếu cần thì qua `search /internal/v1/retrieve`).

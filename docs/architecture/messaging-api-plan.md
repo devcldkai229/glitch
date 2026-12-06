@@ -193,6 +193,8 @@ Tất cả nằm sau `X-Glitch-Internal-Key` (`MESSAGING_INTERNAL_API_KEY`; chư
 | 31 | `DELETE /internal/v1/channels/{cid}/bot-messages/{mid}` | QA (rút câu trả lời khi bị report hoặc nguồn bị xoá) | Tombstone message của assistant; message của người khác trả 404. `MESSAGING_BOT_KEY`. IMPLEMENTED |
 | 32 | `POST /internal/v1/users/{uid}/read-states` `{channel_ids:[≤500]}` | Catch-up (unread ranges, cả bản tin sáng không có token của user) | Mỗi channel một dòng `{channel_id, last_seq, last_read_seq, last_activity_at}` (0 khi chưa có). Caller đã lọc channel qua Community `ReadableChannels`. Read key. IMPLEMENTED |
 
+Các dòng trả về của internal `messages/range` có thêm `pinned: bool` (2026-12-07), để Catch-up ưu tiên tin được pin.
+
 ---
 
 ## 4. Domain events (outbox)
