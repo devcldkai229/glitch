@@ -41,7 +41,7 @@
 |---|---|---|
 | DRIFT-16 | ~~Integration tests skip without Docker~~ → **RESOLVED (2026-12-06):** `libs/go/platform/testenv.Unavailable` skips on a developer machine but fails when `CI=true` or `GLITCH_REQUIRE_DOCKER=1`; search's conftest does the same | Locally, still read the output for `SKIP` |
 | DRIFT-17 | ~~web node tests not run~~ → **RESOLVED (2026-11-20):** `nx run web:test-unit` (`node --test --experimental-strip-types "src/**/*.test.ts"`) runs in CI; `validation.test.ts` / `mappers-logic.test.ts` still copy helpers instead of importing them | Those two can drift from the shipped code | Import the real helpers when they lose their `@/` imports |
-| DRIFT-18 | ~~No secret scanning, SBOM or dependency audit~~ → **RESOLVED (2026-12-06):** CI job `supply-chain` (gitleaks over history, `pnpm audit --prod --audit-level=high`, pip-audit over `uv.lock`, CycloneDX SBOM) and `govulncheck` per Go module. Go 1.26.11 toolchain; nx 21 dev-only advisories remain (fix needs nx 22) | Upgrade nx separately |
+| DRIFT-18 | ~~No secret scanning, SBOM or dependency audit~~ → **RESOLVED (2026-12-06):** CI job `supply-chain` (gitleaks over history, `pnpm audit --prod --audit-level=high`, pip-audit over `uv.lock`, CycloneDX SBOM) and `govulncheck` per Go module. Go 1.26.11 toolchain. nx 22.7.12 since 2026-12-06 with overrides for its axios, brace-expansion and smol-toml; only moderate dev-only `minimatch` advisories under eslint remain (fix is a major bump) | Bump eslint tooling when Next ships it |
 
 ## 5. Stale environment notes
 
