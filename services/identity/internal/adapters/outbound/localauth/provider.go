@@ -80,7 +80,14 @@ func (p *Provider) SignUp(ctx context.Context, email, password string) (ports.Si
 		return ports.SignUpResult{}, unavailable(ctx, "register", err)
 	}
 	if taken {
-		return ports.SignUpResult{}, ports.ErrEmailTaken
+		// Same answer as a new registration, so register cannot tell which
+		// emails have accounts. The owner gets a notice instead of a code, and
+		// the decoy ticket matches no code.
+		if err := p.Mail.SendCode(ctx, norm, ports.EmailNoticeAccountExists, ""); err != nil {
+			mailFailures.Inc()
+			return ports.SignUpResult{}, unavailable(ctx, "mail", err)
+		}
+		return ports.SignUpResult{UserConfirmed: false, VerificationTicket: ticket}, nil
 	}
 	if err := p.Mail.SendCode(ctx, norm, ports.EmailCodeVerify, code); err != nil {
 		mailFailures.Inc()
@@ -95,17 +102,13 @@ func (p *Provider) SignUp(ctx context.Context, email, password string) (ports.Si
 func (p *Provider) ConfirmSignUp(ctx context.Context, email, code, ticket string) error {
 	norm := normalize(email)
 	a, err := p.Store.accountByEmail(ctx, norm)
-	if errors.Is(err, errNoAccount) {
-		return ports.ErrUserNotFound
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, errNoAccount) {
 		return unavailable(ctx, "load account", err)
 	}
-	if a.VerifiedAt != nil {
-		return ports.ErrAlreadyConfirmed
-	}
-	if a.Status != "ACTIVE" {
-		return ports.ErrNotAuthorized
+	// Unknown, already verified and inactive accounts all answer "invalid
+	// code", like a wrong code, so verify cannot be used to probe emails.
+	if err != nil || a.VerifiedAt != nil || a.Status != "ACTIVE" {
+		return ports.ErrInvalidCode
 	}
 	now := p.now()
 	want := codeHash(norm, purposeVerify, strings.TrimSpace(code))
@@ -115,7 +118,9 @@ func (p *Provider) ConfirmSignUp(ctx context.Context, email, code, ticket string
 	return codeErr(ctx, err)
 }
 
-// ResendConfirmationCode emails a fresh verification code (at most once a minute).
+// ResendConfirmationCode emails a fresh verification code (at most once a
+// minute). Unknown, verified and inactive accounts get the same silent success
+// as a sent code, so resend cannot be used to probe emails.
 func (p *Provider) ResendConfirmationCode(ctx context.Context, email string) error {
 	if p.Mail == nil {
 		return ports.ErrAuthUnavailable
@@ -123,16 +128,13 @@ func (p *Provider) ResendConfirmationCode(ctx context.Context, email string) err
 	norm := normalize(email)
 	a, err := p.Store.accountByEmail(ctx, norm)
 	if errors.Is(err, errNoAccount) {
-		return ports.ErrUserNotFound
+		return nil
 	}
 	if err != nil {
 		return unavailable(ctx, "load account", err)
 	}
-	if a.VerifiedAt != nil {
-		return ports.ErrAlreadyConfirmed
-	}
-	if a.Status != "ACTIVE" {
-		return ports.ErrNotAuthorized
+	if a.VerifiedAt != nil || a.Status != "ACTIVE" {
+		return nil
 	}
 	return p.sendNewCode(ctx, a.ID, norm, purposeVerify, ports.EmailCodeVerify)
 }
@@ -144,7 +146,8 @@ func (p *Provider) sendNewCode(ctx context.Context, id uuid.UUID, norm, purpose,
 	}
 	if err := p.Store.issueCode(ctx, id, purpose, codeHash(norm, purpose, code), p.now()); err != nil {
 		if errors.Is(err, errThrottled) {
-			return ports.ErrAuthRateLimited
+			// Silent: a 429 here would only happen for real accounts.
+			return nil
 		}
 		return unavailable(ctx, "issue code", err)
 	}

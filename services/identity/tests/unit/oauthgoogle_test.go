@@ -185,10 +185,32 @@ func TestGoogleIDTokenVerification(t *testing.T) {
 		"unknown kid":  mk(func(jwt.MapClaims) {}, "k9"),
 		"not a token":  "abc.def.ghi",
 		"empty string": "",
+		"other azp":    mk(func(m jwt.MapClaims) { m["azp"] = "someone-else" }, "k1"),
 	}
 	for name, tok := range bad {
 		if _, err := c.Verify(ctx, tok, "n1"); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+	if _, err := c.Verify(ctx, mk(func(m jwt.MapClaims) { m["azp"] = "cid" }, "k1"), "n1"); err != nil {
+		t.Fatalf("own azp: %v", err)
+	}
+
+	// With a hosted domain, only signed hd claims of that domain pass.
+	hd, err := googleoidc.New(googleoidc.Config{ClientID: "cid", ClientSecret: "s", RedirectURL: "http://localhost:8081/cb",
+		JWKSURL: jwks.URL, HostedDomain: "glitch.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hd.Verify(ctx, mk(func(m jwt.MapClaims) { m["hd"] = "glitch.example" }, "k1"), "n1"); err != nil {
+		t.Fatalf("workspace account: %v", err)
+	}
+	for name, tok := range map[string]string{
+		"no hd":    mk(func(jwt.MapClaims) {}, "k1"),
+		"other hd": mk(func(m jwt.MapClaims) { m["hd"] = "evil.example" }, "k1"),
+	} {
+		if _, err := hd.Verify(ctx, tok, "n1"); err == nil {
+			t.Errorf("%s: accepted with a hosted domain", name)
 		}
 	}
 	if !strings.Contains(c.AuthCodeURL("s", "n", "cc"), "code_challenge_method=S256") {

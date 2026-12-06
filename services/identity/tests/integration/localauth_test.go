@@ -37,6 +37,19 @@ func (m *codeMail) SendCode(_ context.Context, to, purpose, code string) error {
 	m.sent++
 	return nil
 }
+func (m *codeMail) has(to, purpose string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.codes[to+"|"+purpose]
+	return c, ok
+}
+
+func (m *codeMail) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sent
+}
+
 func (m *codeMail) code(to, purpose string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -111,11 +124,23 @@ func TestLocalAuthRegisterVerifyLoginRefresh(t *testing.T) {
 	if err := p.ConfirmSignUp(ctx, email, mail.code(email, ports.EmailCodeVerify), ticket); err != nil {
 		t.Fatalf("confirm: %v", err)
 	}
-	if err := p.ConfirmSignUp(ctx, email, "123456", ticket); !errors.Is(err, ports.ErrAlreadyConfirmed) {
+	// No enumeration: verified, unknown and wrong-code all answer "invalid code".
+	if err := p.ConfirmSignUp(ctx, email, "123456", ticket); !errors.Is(err, ports.ErrInvalidCode) {
 		t.Fatalf("second confirm: %v", err)
 	}
-	if _, err := p.SignUp(ctx, email, pw); !errors.Is(err, ports.ErrEmailTaken) {
-		t.Fatalf("duplicate signup: %v", err)
+	if err := p.ConfirmSignUp(ctx, "ghost@example.com", "123456", ticket); !errors.Is(err, ports.ErrInvalidCode) {
+		t.Fatalf("confirm unknown: %v", err)
+	}
+	// Registering a taken email answers like a new account and mails the owner a notice.
+	dup, err := p.SignUp(ctx, email, "Someone-Else-123")
+	if err != nil || dup.VerificationTicket == "" || dup.UserSub != "" {
+		t.Fatalf("duplicate signup: %+v %v", dup, err)
+	}
+	if _, ok := mail.has(email, ports.EmailNoticeAccountExists); !ok {
+		t.Fatal("owner must get an account-exists notice")
+	}
+	if _, err := p.InitiatePasswordAuth(ctx, email, "Someone-Else-123"); !errors.Is(err, ports.ErrNotAuthorized) {
+		t.Fatalf("duplicate signup must not change the password: %v", err)
 	}
 	if _, err := p.InitiatePasswordAuth(ctx, "ghost@example.com", pw); !errors.Is(err, ports.ErrNotAuthorized) {
 		t.Fatalf("unknown email: %v", err)
@@ -242,26 +267,32 @@ func TestLocalAuthPasswordResetAndLockout(t *testing.T) {
 		t.Fatalf("after lock expiry: %v", err)
 	}
 
-	// Resend: unknown → not found; verified → already confirmed.
-	if err := p.ResendConfirmationCode(ctx, "nobody@example.com"); !errors.Is(err, ports.ErrUserNotFound) {
+	// Resend: unknown and verified answer like a sent code, and nothing is mailed.
+	sentBefore := mail.count()
+	if err := p.ResendConfirmationCode(ctx, "nobody@example.com"); err != nil {
 		t.Fatalf("resend unknown: %v", err)
 	}
-	if err := p.ResendConfirmationCode(ctx, email); !errors.Is(err, ports.ErrAlreadyConfirmed) {
+	if err := p.ResendConfirmationCode(ctx, email); err != nil {
 		t.Fatalf("resend verified: %v", err)
+	}
+	if mail.count() != sentBefore {
+		t.Fatal("resend for unknown or verified accounts must not send mail")
 	}
 }
 
 func TestLocalAuthResendThrottle(t *testing.T) {
-	p, _, clk, _ := newProvider(t)
+	p, mail, clk, _ := newProvider(t)
 	ctx := context.Background()
 	if _, err := p.SignUp(ctx, "cy@example.com", "Third-Pass-789"); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.ResendConfirmationCode(ctx, "cy@example.com"); !errors.Is(err, ports.ErrAuthRateLimited) {
-		t.Fatalf("immediate resend: %v", err)
+	sent := mail.count()
+	// Throttled resends succeed silently (a 429 would reveal the account) but send nothing.
+	if err := p.ResendConfirmationCode(ctx, "cy@example.com"); err != nil || mail.count() != sent {
+		t.Fatalf("immediate resend: %v (sent %d -> %d)", err, sent, mail.count())
 	}
 	clk.add(61 * time.Second)
-	if err := p.ResendConfirmationCode(ctx, "cy@example.com"); err != nil {
+	if err := p.ResendConfirmationCode(ctx, "cy@example.com"); err != nil || mail.count() != sent+1 {
 		t.Fatalf("resend after a minute: %v", err)
 	}
 }
@@ -353,5 +384,43 @@ func TestLocalAuthLinkGoogle(t *testing.T) {
 	// Unverified Google email never links.
 	if _, err := p.LinkGoogle(ctx, ports.GoogleIdentity{Subject: "g-4", Email: email, EmailVerified: false}, now); !errors.Is(err, ports.ErrNotAuthorized) {
 		t.Fatalf("unverified google email: %v", err)
+	}
+}
+
+// Expired refresh tokens and codes are deleted after the grace period; live
+// sessions are untouched.
+func TestLocalAuthPurgeExpired(t *testing.T) {
+	p, mail, clk, _ := newProvider(t)
+	ctx := context.Background()
+	const email, pw = "eve@example.com", "Purge-Pass-1234"
+	up, err := p.SignUp(ctx, email, pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ConfirmSignUp(ctx, email, mail.code(email, ports.EmailCodeVerify), up.VerificationTicket); err != nil {
+		t.Fatal(err)
+	}
+	old, err := p.InitiatePasswordAuth(ctx, email, pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	purger := &localauth.Purger{Store: p.Store, Now: clk.now, Batch: 1}
+	if r, c, err := purger.Once(ctx); err != nil || r != 0 || c != 0 {
+		t.Fatalf("nothing is expired yet: %d %d %v", r, c, err)
+	}
+	clk.add(31*24*time.Hour + 25*time.Hour) // past the refresh TTL and the grace period
+	live, err := p.InitiatePasswordAuth(ctx, email, pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, c, err := purger.Once(ctx)
+	if err != nil || r < 1 || c < 1 {
+		t.Fatalf("purge: refresh=%d codes=%d err=%v", r, c, err)
+	}
+	if _, err := p.Refresh(ctx, old.RefreshToken); !errors.Is(err, ports.ErrInvalidRefresh) {
+		t.Fatalf("purged token: %v", err)
+	}
+	if _, err := p.Refresh(ctx, live.RefreshToken); err != nil {
+		t.Fatalf("live session must survive the purge: %v", err)
 	}
 }

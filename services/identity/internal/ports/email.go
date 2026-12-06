@@ -6,6 +6,9 @@ import "context"
 const (
 	EmailCodeVerify = "verify_email"
 	EmailCodeReset  = "reset_password"
+	// EmailNoticeAccountExists tells the owner that someone tried to register
+	// their email again (no code; register answers as for a new account).
+	EmailNoticeAccountExists = "account_exists"
 )
 
 // TransactionalEmail sends transactional messages (never log bodies, codes or passwords).

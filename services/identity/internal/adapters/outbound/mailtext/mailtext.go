@@ -15,6 +15,12 @@ func TempPassword(tempPassword string) (subject, body string) {
 
 // Code is the mail carrying a one-time code.
 func Code(purpose, code string) (subject, body string) {
+	if purpose == ports.EmailNoticeAccountExists {
+		return "Someone tried to create a GLITCH account with your email",
+			"Someone (maybe you) tried to create a GLITCH account with this email, but you already have one.\n\n" +
+				"Sign in instead, or use \"Forgot password\" if you cannot remember it.\n\n" +
+				"If this was not you, you can ignore this email: nothing was changed.\n"
+	}
 	if purpose == ports.EmailCodeReset {
 		return "Your GLITCH password reset code",
 			"Use this code to reset your GLITCH password:\n\n    " + code + "\n\n" +

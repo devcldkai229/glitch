@@ -196,10 +196,15 @@ func main() {
 	default:
 		log.Printf("mail: not configured (register and password reset answer 503 until SMTP_ADDR or RESEND_API_KEY is set)")
 	}
+	authStore := localauth.NewStore(db.Pool)
 	credentials := &localauth.Provider{
-		Store: localauth.NewStore(db.Pool), Hasher: hasher, Signer: signer,
+		Store: authStore, Hasher: hasher, Signer: signer,
 		Mail: mail, RefreshTTL: cfg.RefreshTTL,
 	}
+	// Expired refresh tokens and email codes are deleted in batches; stopped on shutdown.
+	purgeCtx, stopPurge := context.WithCancel(context.Background())
+	defer stopPurge()
+	go (&localauth.Purger{Store: authStore}).Run(purgeCtx)
 	registerH := &register.Handler{Pool: credentials}
 	verifyH := &verifyemail.Handler{Pool: credentials}
 	resendH := &resendverification.Handler{Pool: credentials}
@@ -233,7 +238,8 @@ func main() {
 	default:
 		gc, err := googleoidc.New(googleoidc.Config{
 			ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret, RedirectURL: cfg.GoogleRedirectURL,
-			HTTP: obs.BreakerClient(10*time.Second, obs.NewBreaker("identity", "google")),
+			HostedDomain: cfg.GoogleHostedDomain,
+			HTTP:         obs.BreakerClient(10*time.Second, obs.NewBreaker("identity", "google")),
 		})
 		if err != nil {
 			log.Fatalf("google: %v", err)

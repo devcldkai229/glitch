@@ -29,6 +29,7 @@ type Config struct {
 	GoogleClientID     string
 	GoogleClientSecret string
 	GoogleRedirectURL  string // default http://localhost:<port>/auth/oauth/google/callback
+	GoogleHostedDomain string // optional: only accounts of this Workspace domain (signed hd claim)
 	WebBaseURL         string // WEB_BASE_URL, where the callback sends the browser (default http://localhost:3000)
 
 	// SMTP for verification and reset codes (Mailpit in dev).
@@ -104,6 +105,7 @@ func Load(defaultPort string) (Config, error) {
 		GoogleClientID:           strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
 		GoogleClientSecret:       strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
 		GoogleRedirectURL:        strings.TrimSpace(os.Getenv("GOOGLE_REDIRECT_URL")),
+		GoogleHostedDomain:       strings.TrimSpace(os.Getenv("GOOGLE_HOSTED_DOMAIN")),
 		WebBaseURL:               strings.TrimRight(strings.TrimSpace(os.Getenv("WEB_BASE_URL")), "/"),
 		SMTPAddr:                 strings.TrimSpace(os.Getenv("SMTP_ADDR")),
 		SMTPFrom:                 strings.TrimSpace(os.Getenv("SMTP_FROM")),

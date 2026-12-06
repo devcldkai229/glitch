@@ -96,6 +96,10 @@ func (c *Client) send(ctx context.Context, toEmail, subject, body string) error 
 		if err := cl.StartTLS(&tls.Config{ServerName: c.host, MinVersion: tls.VersionTLS12}); err != nil {
 			return fmt.Errorf("smtpmail: starttls: %w", err)
 		}
+	} else if !loopbackHost(c.host) {
+		// Codes and temporary passwords never cross a network in clear text;
+		// only a relay on this machine (Mailpit) may skip TLS.
+		return errors.New("smtpmail: relay offers no STARTTLS; refusing to send in clear text")
 	}
 	if c.cfg.Username != "" {
 		// net/smtp refuses PLAIN auth without TLS unless the server is loopback.
@@ -129,4 +133,13 @@ func (c *Client) send(ctx context.Context, toEmail, subject, body string) error 
 		return fmt.Errorf("smtpmail: close data: %w", err)
 	}
 	return cl.Quit()
+}
+
+// loopbackHost reports a relay on this machine (Mailpit in dev).
+func loopbackHost(h string) bool {
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }

@@ -39,6 +39,9 @@ type Config struct {
 	AuthURL      string
 	TokenURL     string
 	JWKSURL      string
+	// HostedDomain, when set, accepts only Google Workspace accounts of that
+	// domain (the signed "hd" claim; the authorize hint alone is not enough).
+	HostedDomain string
 	HTTP         *http.Client // default: 10 s timeout
 }
 
@@ -151,6 +154,16 @@ func (c *Client) Verify(ctx context.Context, idToken, nonce string) (ports.Googl
 	}
 	if got, _ := claims["nonce"].(string); nonce == "" || got != nonce {
 		return ports.GoogleIdentity{}, errors.New("googleoidc: nonce mismatch")
+	}
+	// azp, when present, must be our client too (a token minted for another
+	// client that lists us in aud is not a login to GLITCH).
+	if azp, ok := claims["azp"].(string); ok && azp != c.cfg.ClientID {
+		return ports.GoogleIdentity{}, errors.New("googleoidc: wrong azp")
+	}
+	if c.cfg.HostedDomain != "" {
+		if hd, _ := claims["hd"].(string); !strings.EqualFold(hd, c.cfg.HostedDomain) {
+			return ports.GoogleIdentity{}, errors.New("googleoidc: wrong hosted domain")
+		}
 	}
 	sub, _ := claims["sub"].(string)
 	email, _ := claims["email"].(string)
