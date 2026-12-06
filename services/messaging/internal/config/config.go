@@ -34,6 +34,7 @@ type Config struct {
 	InternalAPIKey     string // read: #26 last-seq, #27 batch-get (BFF, Notification)
 	ContentDeletionKey string // #28 (Identity account-deletion workflow only)
 	RetentionKey       string // retention jobs (Community only)
+	BotKey             string // assistant bot messages (QA service only, AI-3)
 
 	// RedisURL is optional; empty disables Redis-backed limits and relay pub (fail-open).
 	RedisURL string
@@ -139,6 +140,7 @@ func Load(defaultPort string) (Config, error) {
 		InternalAPIKey:       strings.TrimSpace(os.Getenv("MESSAGING_INTERNAL_API_KEY")),
 		ContentDeletionKey:   strings.TrimSpace(os.Getenv("MESSAGING_CONTENT_DELETION_KEY")),
 		RetentionKey:         strings.TrimSpace(os.Getenv("MESSAGING_RETENTION_KEY")),
+		BotKey:               strings.TrimSpace(os.Getenv("MESSAGING_BOT_KEY")),
 		RedisURL:             strings.TrimSpace(os.Getenv("REDIS_URL")),
 		Storage:              LoadStorage(),
 	}
@@ -162,13 +164,14 @@ func Load(defaultPort string) (Config, error) {
 		"MESSAGING_INTERNAL_API_KEY":     cfg.InternalAPIKey,
 		"MESSAGING_CONTENT_DELETION_KEY": cfg.ContentDeletionKey,
 		"MESSAGING_RETENTION_KEY":        cfg.RetentionKey,
+		"MESSAGING_BOT_KEY":              cfg.BotKey,
 	} {
 		if err := validateInternalKey(name, key); err != nil {
 			return Config{}, err
 		}
 	}
-	if cfg.InternalAPIKey != "" && (cfg.InternalAPIKey == cfg.ContentDeletionKey || cfg.InternalAPIKey == cfg.RetentionKey) {
-		return Config{}, fmt.Errorf("MESSAGING_INTERNAL_API_KEY must differ from the deletion and retention keys")
+	if cfg.InternalAPIKey != "" && (cfg.InternalAPIKey == cfg.ContentDeletionKey || cfg.InternalAPIKey == cfg.RetentionKey || cfg.InternalAPIKey == cfg.BotKey) {
+		return Config{}, fmt.Errorf("MESSAGING_INTERNAL_API_KEY must differ from the deletion, retention and bot keys")
 	}
 	if cfg.IdentityBaseURL == "" {
 		cfg.IdentityBaseURL = "http://127.0.0.1:8081"

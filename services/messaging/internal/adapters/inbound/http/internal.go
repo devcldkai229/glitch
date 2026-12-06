@@ -140,7 +140,10 @@ func rangeJSON(m message.Message) map[string]any {
 		"seq": m.ChannelSeq, "kind": string(m.Kind), "body": body, "deleted": deleted,
 		"content_revision": m.ContentRevision, "moderation_state": string(m.ModerationState),
 		"has_attachment": m.AttachmentsCount > 0, "created_at": m.CreatedAt.UTC().Format(time.RFC3339Nano),
-		"author_id": nil, "thread_root_id": nil,
+		"author_id": nil, "thread_root_id": nil, "reply_to_id": nil,
+	}
+	if m.ReplyToMessageID != nil {
+		out["reply_to_id"] = m.ReplyToMessageID.String()
 	}
 	if m.AuthorUserID != nil {
 		out["author_id"] = m.AuthorUserID.String()

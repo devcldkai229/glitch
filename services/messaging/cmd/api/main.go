@@ -24,6 +24,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/s3store"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/subscriptionclient"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/batchget"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/botmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/channelactivity"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/contentdeletion"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/deletemessage"
@@ -183,6 +184,7 @@ func main() {
 		"MESSAGING_INTERNAL_API_KEY (read #26/#27)": cfg.InternalAPIKey,
 		"MESSAGING_CONTENT_DELETION_KEY (#28)":      cfg.ContentDeletionKey,
 		"MESSAGING_RETENTION_KEY (retention jobs)":  cfg.RetentionKey,
+		"MESSAGING_BOT_KEY (assistant replies)":     cfg.BotKey,
 	} {
 		if key == "" {
 			log.Printf("internal: %s unset, those routes answer 503", name)
@@ -217,6 +219,8 @@ func main() {
 		InternalKey:        cfg.InternalAPIKey,
 		ContentDeletionKey: cfg.ContentDeletionKey,
 		RetentionKey:       cfg.RetentionKey,
+		BotKey:             cfg.BotKey,
+		Bot:                &botmessage.Handler{Repo: repo},
 		LastSeqs:           &channelactivity.Handler{Repo: internalRepo},
 		BatchGet:           &batchget.Handler{Repo: internalRepo, Messages: repo},
 		Range:              &messagerange.Handler{Repo: internalRepo},

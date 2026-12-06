@@ -189,12 +189,14 @@ Tất cả nằm sau `X-Glitch-Internal-Key` (`MESSAGING_INTERNAL_API_KEY`; chư
 | 27 | `POST /internal/v1/messages/batch-get` `{ids:[≤100]}` | Notification (click-through), Search | DTO message theo thứ tự request, kèm `moderation_state` chưa che; Messaging không tự kiểm ACL, caller phải recheck. IMPLEMENTED |
 | 28 | `POST /internal/v1/users/{uid}/content-deletion` `{cursor?, limit≤500}` | Identity deletion workflow | Tombstone message của user theo batch keyset trên `idx_messages_author_created`, trả `{tombstoned, done, next_cursor}`. IMPLEMENTED |
 | 29 | `POST /internal/v1/channels/{cid}/retention-jobs` `{community_id, cutoff_at}` | Community (chính sách retention), công cụ vận hành | Tạo hoặc siết job retention của channel; `cmd/retention-worker` xử lý. IMPLEMENTED (bổ sung ở M3) |
+| 30 | `POST /internal/v1/bot-messages` `{channel_id, reply_to_id, client_message_id, body≤4000}` | QA (AI-3, chế độ PUBLIC_REPLY) | GLITCH Assistant trả lời công khai: `kind=BOT`, `body_format=MARKDOWN`, author `message.AssistantUserID` (`01930000-0000-7000-8000-00000000a551`, không phải user Identity). Community lấy từ message được reply (phải ACTIVE, VISIBLE, thuộc community channel; DM không bao giờ nhận). Idempotent theo `client_message_id`: 201 tạo mới, 200 replay, 409 nếu body khác. Chỉ nhận `X-Glitch-Internal-Key` = `MESSAGING_BOT_KEY` (khác key đọc). IMPLEMENTED |
+| 31 | `DELETE /internal/v1/channels/{cid}/bot-messages/{mid}` | QA (rút câu trả lời khi bị report hoặc nguồn bị xoá) | Tombstone message của assistant; message của người khác trả 404. `MESSAGING_BOT_KEY`. IMPLEMENTED |
 
 ---
 
 ## 4. Domain events (outbox)
 
-`message.created` (payload: DTO đầy đủ + `mentions:{user_ids, role_ids, everyone}` + `reply_to_author_id` + `thread_id`), `message.edited`, `message.deleted`, `reaction.changed {message_id, emoji, count, actor_id, op}`, `thread.created`, `thread.updated {reply_count, last_reply_seq}`, `message.pinned|unpinned`, `read_cursor.advanced` (chỉ đi `rt:user`, không qua SNS).
+`message.created` (payload: DTO đầy đủ + `kind` (USER|BOT) + `mentions:{user_ids, role_ids, everyone}` + `reply_to_author_id` + `thread_id`), `message.edited`, `message.deleted`, `reaction.changed {message_id, emoji, count, actor_id, op}`, `thread.created`, `thread.updated {reply_count, last_reply_seq}`, `message.pinned|unpinned`, `read_cursor.advanced` (chỉ đi `rt:user`, không qua SNS).
 
 Payload của realtime **mang luôn DTO đầy đủ**. Client không phải gọi lại HTTP cho mỗi event, nhờ vậy tránh được thundering herd khi một channel có hàng nghìn người online.
 

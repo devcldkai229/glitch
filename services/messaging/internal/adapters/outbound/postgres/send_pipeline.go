@@ -46,7 +46,7 @@ const (
 		    id, community_id, channel_id, channel_seq, author_user_id, client_message_id,
 		    body_text, body_format, reply_to_message_id, thread_root_message_id, kind, status,
 		    attachments_count, created_at, updated_at, sticker_id, direct_conversation_id)
-		SELECT $4, $2, $3, s.last_seq, $5, $6, $7, $8, $9, $10, 'USER', 'ACTIVE', $12, $11, $11, $13, $14
+		SELECT $4, $2, $3, s.last_seq, $5, $6, $7, $8, $9, $10, $15, 'ACTIVE', $12, $11, $11, $13, $14
 		FROM s, r
 		RETURNING channel_seq`
 
@@ -157,8 +157,13 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 		now = time.Now().UTC()
 	}
 	body := in.BodyText
+	kind := in.Kind
+	if kind == "" {
+		kind = message.KindUser
+	}
 	payload := map[string]any{
-		"id": in.MessageID.String(), "channel_id": in.ChannelID.String(),
+		"kind": string(kind),
+		"id":   in.MessageID.String(), "channel_id": in.ChannelID.String(),
 		"author_id": in.AuthorUserID.String(), "body": body, "format": string(in.BodyFormat),
 		"attachment_ids": in.AttachmentIDs,
 	}
@@ -202,7 +207,7 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 	batch := &pgx.Batch{}
 	batch.Queue(SendMessageSQL,
 		uuid.Must(uuid.NewV7()), communityPtr(in.CommunityID), in.ChannelID, in.MessageID, in.AuthorUserID, in.ClientMessageID,
-		body, string(in.BodyFormat), in.ReplyToID, in.ThreadRootID, now, int16(len(in.AttachmentIDs)), in.StickerID, directID)
+		body, string(in.BodyFormat), in.ReplyToID, in.ThreadRootID, now, int16(len(in.AttachmentIDs)), in.StickerID, directID, string(kind))
 	if len(in.Mentions) > 0 {
 		ids := make([]uuid.UUID, len(in.Mentions))
 		types := make([]string, len(in.Mentions))
@@ -250,7 +255,7 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 		ID: in.MessageID, CommunityID: in.CommunityID, ChannelID: in.ChannelID, ChannelSeq: seq,
 		AuthorUserID: &author, ClientMessageID: &client, BodyText: &body, BodyFormat: in.BodyFormat,
 		ReplyToMessageID: in.ReplyToID, ThreadRootMessageID: in.ThreadRootID,
-		Kind: message.KindUser, Status: message.StatusActive,
+		Kind: kind, Status: message.StatusActive,
 		AttachmentsCount: int16(len(in.AttachmentIDs)), StickerID: in.StickerID,
 		ContentRevision: 1, ModerationState: message.ModerationVisible,
 		CreatedAt: now, UpdatedAt: now, Version: 1,
