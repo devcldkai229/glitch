@@ -8,6 +8,7 @@ import { UserProfileCard } from "@/components/profile/user-profile-card";
 export function PublicUserByHandle({ handle }: { handle: string }) {
   return (
     <AppShell title={`@${handle}`}>
+      <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-4xl space-y-8 px-4 py-8 sm:px-6">
         <div className="overflow-hidden rounded-2xl bg-glitch-surface ring-1 ring-glitch-border/70">
           <UserProfileCard handle={handle} />
@@ -15,6 +16,7 @@ export function PublicUserByHandle({ handle }: { handle: string }) {
         <div className="mx-auto max-w-2xl">
           <UserGlints handle={handle} />
         </div>
+      </div>
       </div>
     </AppShell>
   );

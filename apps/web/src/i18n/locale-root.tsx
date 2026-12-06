@@ -1,4 +1,4 @@
-import { getLocale, dictionaryFor } from "./server";
+import { getLocale, getTimeZone, dictionaryFor } from "./server";
 import { I18nProvider } from "./provider";
 
 /**
@@ -7,9 +7,9 @@ import { I18nProvider } from "./provider";
  * Components the request-time cookie read must sit under a boundary.
  */
 export async function LocaleRoot({ children }: { children: React.ReactNode }) {
-  const locale = await getLocale();
+  const [locale, timeZone] = await Promise.all([getLocale(), getTimeZone()]);
   return (
-    <I18nProvider locale={locale} messages={dictionaryFor(locale)}>
+    <I18nProvider locale={locale} timeZone={timeZone} messages={dictionaryFor(locale)}>
       {children}
     </I18nProvider>
   );

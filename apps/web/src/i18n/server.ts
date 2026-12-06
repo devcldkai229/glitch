@@ -1,6 +1,6 @@
 import { cookies, headers } from "next/headers";
 
-import { DEFAULT_LOCALE, isLocale, LOCALE_COOKIE, type Locale } from "./config";
+import { DEFAULT_LOCALE, DEFAULT_TIME_ZONE, isLocale, isTimeZone, LOCALE_COOKIE, TZ_COOKIE, type Locale } from "./config";
 import { en } from "./messages/en";
 import { vi } from "./messages/vi";
 import { translate, type Dictionary, type Vars } from "./translate";
@@ -25,6 +25,12 @@ export async function getLocale(): Promise<Locale> {
     if (isLocale(tag)) return tag;
   }
   return DEFAULT_LOCALE;
+}
+
+/** Time zone of this request: the account's zone (cookie set at sign-in / on save), else the default. */
+export async function getTimeZone(): Promise<string> {
+  const fromCookie = (await cookies()).get(TZ_COOKIE)?.value;
+  return isTimeZone(fromCookie) ? fromCookie : DEFAULT_TIME_ZONE;
 }
 
 /** Server-side t() for route handlers and server components. */

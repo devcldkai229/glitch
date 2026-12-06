@@ -80,6 +80,8 @@ export type MeSnapshot = {
   onboardingCompleted: boolean;
   /** Saved UI language (Identity user_profiles.locale), if any. */
   locale: string | null;
+  /** Saved IANA time zone (Identity user_profiles.timezone), if any. */
+  timezone: string | null;
 };
 
 /** Read-only Identity GET /me for session enrichment (server-side BFF). */
@@ -96,6 +98,7 @@ export async function fetchMeSnapshot(accessToken: string): Promise<MeSnapshot |
     handle?: string;
     onboarding_completed_at?: string | null;
     locale?: string | null;
+    timezone?: string | null;
   };
   if (!data.id || !data.handle) {
     return null;
@@ -105,5 +108,6 @@ export async function fetchMeSnapshot(accessToken: string): Promise<MeSnapshot |
     handle: data.handle,
     onboardingCompleted: Boolean(data.onboarding_completed_at),
     locale: data.locale ?? null,
+    timezone: data.timezone ?? null,
   };
 }

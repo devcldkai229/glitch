@@ -2,6 +2,9 @@
  * Locale-safe formatting for Membership Studio preview (leaf module).
  */
 
+import { INTL_TAG } from "../../i18n/config.ts";
+import { currentLocale, currentTimeZone } from "../../i18n/now.ts";
+
 export function formatMinorCurrency(
   minor: number,
   currency = "USD",
@@ -29,11 +32,11 @@ export function formatQuota(n: number | null | undefined): string {
 
 export function formatIsoDate(iso: string | null | undefined): string {
   if (!iso) return "—";
-  return new Intl.DateTimeFormat("en-US", {
+  return new Intl.DateTimeFormat(INTL_TAG[currentLocale()], {
     year: "numeric",
     month: "short",
     day: "numeric",
-    timeZone: "UTC",
+    timeZone: currentTimeZone(),
   }).format(new Date(iso));
 }
 

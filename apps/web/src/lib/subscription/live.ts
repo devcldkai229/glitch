@@ -1,5 +1,5 @@
 import { INTL_TAG } from "../../i18n/config.ts";
-import { currentLocale, tNow } from "../../i18n/now.ts";
+import { currentLocale, currentTimeZone, tNow } from "../../i18n/now.ts";
 /**
  * Live Subscription view model (subscription-api-plan #1–#11). Pure.
  */
@@ -123,7 +123,7 @@ export function featureLine(e: PlanWire["entitlements"][number]): { text: string
 export type StatusView = { label: string; tone: "success" | "info" | "warning" | "danger" | "muted"; detail: string | null };
 
 const fmtDate = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleDateString(INTL_TAG[currentLocale()], { month: "short", day: "numeric", year: "numeric" }) : "";
+  iso ? new Date(iso).toLocaleDateString(INTL_TAG[currentLocale()], { month: "short", day: "numeric", year: "numeric", timeZone: currentTimeZone() }) : "";
 
 /** Status chip and a plain sentence about what happens next. */
 export function statusView(s: SubscriptionWire | null): StatusView {

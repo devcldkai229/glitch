@@ -1,7 +1,7 @@
 import { encode } from "next-auth/jwt";
 import type { NextResponse } from "next/server";
 
-import { LOCALE_COOKIE, LOCALE_COOKIE_MAX_AGE, normalizeLocale } from "@/i18n/config";
+import { isTimeZone, LOCALE_COOKIE, LOCALE_COOKIE_MAX_AGE, normalizeLocale, TZ_COOKIE } from "@/i18n/config";
 import { fetchMeSnapshot, type MeSnapshot } from "@/lib/auth-token";
 import { identityUrl } from "@/lib/identity-url";
 import {
@@ -73,7 +73,7 @@ export async function prepareSession(
   return { jwt, me };
 }
 
-/** Writes the session cookie (chunked when large) and the saved locale. */
+/** Writes the session cookie (chunked when large), the saved locale and time zone. */
 export function writeSessionCookies(res: NextResponse, jwt: string, me: MeSnapshot | null) {
   const secure = secureCookies();
   const cookieOpts: SessionCookieOptions = {
@@ -93,6 +93,13 @@ export function writeSessionCookies(res: NextResponse, jwt: string, me: MeSnapsh
   // The account's saved language wins over the browser default.
   if (me?.locale) {
     res.cookies.set(LOCALE_COOKIE, normalizeLocale(me.locale), {
+      path: "/", sameSite: "lax", secure, maxAge: LOCALE_COOKIE_MAX_AGE,
+    });
+  }
+  // Same for the time zone every date and time is shown in.
+  const tz = me?.timezone;
+  if (isTimeZone(tz)) {
+    res.cookies.set(TZ_COOKIE, tz, {
       path: "/", sameSite: "lax", secure, maxAge: LOCALE_COOKIE_MAX_AGE,
     });
   }
