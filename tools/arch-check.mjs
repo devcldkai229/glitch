@@ -17,6 +17,9 @@
  *   7. local ports: every loopback port a Go binary binds by default
  *      (metrics, gRPC, HTTP) is bound by one binary only (a metrics server
  *      once took Identity's and Community's gRPC ports).
+ *   8. edge isolation (DRIFT-15): a service that serves /internal/* routes
+ *      and is routed by Traefik under /<svc> has a router that denies
+ *      /<svc>/internal (or the whole /<svc> prefix) at the edge.
  *
  *   node tools/arch-check.mjs                  # check
  *   node tools/arch-check.mjs --write-baseline # record today's DRIFT-11 imports
@@ -124,6 +127,29 @@ const catalogue = readFileSync(join(root, "tools", "services.ps1"), "utf8");
 for (const svc of services) {
   if (!affected.includes(`"${svc}"`)) errors.push(`[wiring] ${svc} is missing from tools/ci-affected.mjs GO_PROJECTS (CI would skip it)`);
   if (!catalogue.includes(`Name = "${svc}"`)) errors.push(`[wiring] ${svc} is missing from tools/services.ps1`);
+}
+
+// Edge isolation (DRIFT-15): internal routes are never reachable through Traefik.
+{
+  const routes = readFileSync(join(root, "deploy", "gateway", "dynamic", "routes.yml"), "utf8").split(/\r?\n/);
+  const routers = [];
+  let cur = null;
+  for (const line of routes) {
+    const name = line.match(/^ {4}([a-z0-9-]+):\s*$/);
+    if (name) routers.push((cur = { name: name[1], rule: "", mw: "" }));
+    else if (cur && /^ {6}rule:/.test(line)) cur.rule = line;
+    else if (cur && /^ {6}middlewares:/.test(line)) cur.mw = line;
+  }
+  const denied = (prefix) =>
+    routers.some((r) => r.mw.includes("glitch-deny-edge") && (r.rule.includes(`PathPrefix(\`/${prefix}/internal\`)`) || r.rule.includes(`PathPrefix(\`/${prefix}\`)`)));
+  for (const svc of services) {
+    const routed = routers.some((r) => r.rule.includes(`PathPrefix(\`/${svc}`));
+    if (!routed) continue;
+    const internal = walk(join(root, "services", svc, "internal", "adapters", "inbound"), [".go"])
+      .filter((f) => !f.endsWith("_test.go"))
+      .some((f) => /"(GET|POST|PUT|PATCH|DELETE) \/internal\//.test(readFileSync(f, "utf8")));
+    if (internal && !denied(svc)) errors.push(`[edge] ${svc} serves /internal/* but deploy/gateway/dynamic/routes.yml does not deny /${svc}/internal (DRIFT-15)`);
+  }
 }
 
 // Layering baseline (DRIFT-11): only existing application → outbound imports.

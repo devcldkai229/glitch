@@ -16,13 +16,14 @@ http:
       service: identity
       middlewares: [identity-auth-public]
       priority: 100
-    # Service-to-service provision (X-Glitch-Internal-Key; no ForwardAuth)
-    identity-internal:
+    # Internal service-to-service routes never cross the edge (DRIFT-15):
+    # callers use Identity's port directly (IDENTITY_INTERNAL_URL).
+    identity-internal-block:
       rule: Host(`api.localhost`) && PathPrefix(`/identity/internal`)
       entryPoints: [web]
       service: identity
-      middlewares: [identity-public]
-      priority: 100
+      middlewares: [glitch-deny-edge]
+      priority: 200
     community-health:
       rule: Host(`api.localhost`) && PathPrefix(`/community/health`)
       entryPoints: [web]
@@ -150,6 +151,12 @@ http:
       priority: 100
 
     # --- WebSocket (auth on handshake) ---
+    realtime-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/realtime/internal`)
+      entryPoints: [web]
+      service: realtime
+      middlewares: [glitch-deny-edge]
+      priority: 200
     realtime-ws:
       rule: Host(`api.localhost`) && PathPrefix(`/realtime/ws`)
       entryPoints: [web]
@@ -195,6 +202,12 @@ http:
       service: cosmetics
       middlewares: [cosmetics-public]
       priority: 100
+    cosmetics-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/cosmetics/internal`)
+      entryPoints: [web]
+      service: cosmetics
+      middlewares: [glitch-deny-edge]
+      priority: 200
     cosmetics-api:
       rule: Host(`api.localhost`) && PathPrefix(`/cosmetics`)
       entryPoints: [web]
