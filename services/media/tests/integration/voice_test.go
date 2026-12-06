@@ -89,6 +89,17 @@ type authz struct {
 	stale   *int // when set, what a cached (non-fresh) read returns
 	private map[uuid.UUID]bool
 	errDown bool
+	// outranked: actor → targets the actor may not moderate (hierarchy).
+	outranked map[uuid.UUID]map[uuid.UUID]bool
+}
+
+func (a *authz) CanModerate(_ context.Context, actor, target, _ uuid.UUID) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.errDown {
+		return false, errors.New("down")
+	}
+	return !a.outranked[actor][target], nil
 }
 
 func (a *authz) Check(_ context.Context, user, ch uuid.UUID, need []string) (ports.Decision, error) {
@@ -362,6 +373,16 @@ func TestVoiceAdmission(t *testing.T) {
 	if _, err := svc.Moderate(ctx, "iss", "u35", chB, us["u34"], voice.ActMute); !errors.Is(err, voice.ErrForbidden) {
 		t.Fatalf("mute without permission: %v", err)
 	}
+	// The permission bit is not enough against a higher role (or the owner).
+	az.mu.Lock()
+	az.outranked = map[uuid.UUID]map[uuid.UUID]bool{us["u36"]: {us["u34"]: true}}
+	az.mu.Unlock()
+	if _, err := svc.Moderate(ctx, "iss", "u36", chB, us["u34"], voice.ActMute); !errors.Is(err, voice.ErrForbidden) {
+		t.Fatalf("mute of a higher role: %v", err)
+	}
+	az.mu.Lock()
+	az.outranked = nil
+	az.mu.Unlock()
 	if p, err := svc.Moderate(ctx, "iss", "u36", chB, us["u34"], voice.ActMute); err != nil || !p.ServerMute {
 		t.Fatalf("server mute: %+v %v", p, err)
 	}

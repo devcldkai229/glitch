@@ -326,6 +326,17 @@ func (s *Service) Moderate(ctx context.Context, issuer, subject string, channelI
 	if !d.Allowed {
 		return nil, ErrForbidden
 	}
+	// The permission bit is not enough: a moderator may not act on the owner
+	// or on someone whose role is at or above theirs (security review 2026-12-06).
+	if targetID != actorID {
+		ok, err := s.Authz.CanModerate(ctx, actorID, targetID, d.CommunityID)
+		if err != nil {
+			return nil, ErrUnavailable
+		}
+		if !ok {
+			return nil, ErrForbidden
+		}
+	}
 	sess, err := s.Store.OpenSession(ctx, channelID)
 	if err != nil {
 		return nil, err

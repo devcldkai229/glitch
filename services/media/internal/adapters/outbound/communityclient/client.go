@@ -166,6 +166,25 @@ func (c *Client) Check(ctx context.Context, userID, channelID uuid.UUID, need []
 	return v.(ports.Decision), nil
 }
 
+// CanModerate implements ports.Authz through #65 community-check with
+// target_user_id. Never cached: a role change applies to the next action.
+func (c *Client) CanModerate(ctx context.Context, actorID, targetID, communityID uuid.UUID) (bool, error) {
+	var out struct {
+		CanModerate bool `json:"can_moderate"`
+	}
+	body := map[string]any{
+		"user_id": actorID.String(), "community_id": communityID.String(),
+		"need": []string{"VIEW_CHANNEL"}, "target_user_id": targetID.String(),
+	}
+	if err := c.do(ctx, http.MethodPost, "/internal/v1/authz/community-check", body, &out); err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return out.CanModerate, nil
+}
+
 // CheckBatch implements ports.Authz (#58, ≤100 ids).
 func (c *Client) CheckBatch(ctx context.Context, userID uuid.UUID, channelIDs []uuid.UUID, need []string) (map[uuid.UUID]bool, error) {
 	out := make(map[uuid.UUID]bool, len(channelIDs))

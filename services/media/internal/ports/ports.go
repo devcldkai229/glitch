@@ -46,6 +46,9 @@ type Authz interface {
 	// GuestVisible keeps the channels a guest of a PUBLIC community may see
 	// (Discover "Live now"): channel id → community id in, visible ids out.
 	GuestVisible(ctx context.Context, channels map[uuid.UUID]uuid.UUID) (map[uuid.UUID]bool, error)
+	// CanModerate asks whether actor outranks target in the community's role
+	// hierarchy (the owner outranks everyone and is outranked by nobody).
+	CanModerate(ctx context.Context, actorID, targetID, communityID uuid.UUID) (bool, error)
 }
 
 // Occupancy is the live state of one voice room (counts only, no identities).
