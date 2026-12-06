@@ -970,6 +970,30 @@ func TestModeratorsAndPanel(t *testing.T) {
 	if err != nil || len(st.Moderators) != 1 || st.Moderators[0] != w.viewer || len(st.Restrictions) != 1 || st.Restrictions[0].UserID != troll {
 		t.Fatalf("panel: %+v %v", st, err)
 	}
+	// A moderator acts on viewers, not on another moderator (security review 2026-12-06).
+	other := uuid.Must(uuid.NewV7())
+	w.users.ids["other"] = other
+	if err := w.svc.SetModerator(ctx, as("host"), id, other, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"BAN_CHAT", "TIMEOUT_CHAT", "BAN_WATCH"} {
+		in := app.ModerateInput{Principal: as("viewer"), ID: id, Action: action, Target: other, Duration: time.Hour}
+		if err := w.svc.Moderate(ctx, in); !errors.Is(err, app.ErrForbidden) {
+			t.Fatalf("moderator %s on a moderator: %v", action, err)
+		}
+	}
+	if err := w.svc.Moderate(ctx, app.ModerateInput{Principal: as("host"), ID: id, Action: "BAN_CHAT", Target: other}); err != nil {
+		t.Fatalf("the host may act on a moderator: %v", err)
+	}
+	// A moderator who may no longer watch (blocked by the host) loses the panel.
+	w.users.blocked[[2]uuid.UUID{w.host, other}] = true
+	if _, err := w.svc.Moderation(ctx, as("other"), id); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("a moderator who may not watch has no panel: %v", err)
+	}
+	if err := w.svc.Moderate(ctx, app.ModerateInput{Principal: as("other"), ID: id, Action: "BAN_CHAT", Target: troll}); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("a moderator who may not watch may not ban: %v", err)
+	}
+
 	if err := w.svc.SetModerator(ctx, as("host"), id, w.viewer, false); err != nil {
 		t.Fatal(err)
 	}

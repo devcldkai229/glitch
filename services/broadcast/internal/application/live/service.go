@@ -287,6 +287,23 @@ func (s *Service) mayWatch(ctx context.Context, me uuid.UUID, b live.Broadcast) 
 	return false, nil
 }
 
+// mayModerate: an active MODERATOR who may still watch the live (not
+// removed, not blocked by the host, still in the community or audience).
+// Anything else is 404, the live does not exist for them as a moderator.
+func (s *Service) mayModerate(ctx context.Context, me uuid.UUID, b live.Broadcast, roles []ports.Role) error {
+	if !activeRole(roles, me, "MODERATOR") {
+		return ErrNotFound
+	}
+	ok, err := s.mayWatch(ctx, me, b)
+	if err != nil {
+		return fail(err)
+	}
+	if !ok {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func activeRole(roles []ports.Role, user uuid.UUID, role string) bool {
 	for _, r := range roles {
 		if r.UserID == user && r.Role == role && r.State == "ACTIVE" {
@@ -929,8 +946,10 @@ func (s *Service) Moderation(ctx context.Context, p Principal, id uuid.UUID) (Mo
 	if err != nil {
 		return ModerationState{}, fail(err)
 	}
-	if b.HostID != me && !activeRole(roles, me, "MODERATOR") {
-		return ModerationState{}, ErrNotFound
+	if b.HostID != me {
+		if err := s.mayModerate(ctx, me, b, roles); err != nil {
+			return ModerationState{}, err
+		}
 	}
 	st := ModerationState{SlowModeSeconds: b.SlowModeSeconds, GiftsEnabled: b.GiftsEnabled, GiftsAllowed: live.GiftsAllowed(b.Orientation)}
 	for _, r := range roles {
@@ -1013,8 +1032,13 @@ func (s *Service) Moderate(ctx context.Context, in ModerateInput) error {
 		if err != nil {
 			return fail(err)
 		}
-		if !activeRole(roles, me, "MODERATOR") {
-			return ErrNotFound
+		if err := s.mayModerate(ctx, me, b, roles); err != nil {
+			return err
+		}
+		// A moderator acts on viewers, not on the live's staff: cohosts and
+		// other moderators answer to the host only.
+		if in.Target != uuid.Nil && (activeRole(roles, in.Target, "MODERATOR") || activeRole(roles, in.Target, "COHOST")) {
+			return ErrForbidden
 		}
 	}
 	now := s.now()
