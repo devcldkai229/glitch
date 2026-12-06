@@ -44,6 +44,13 @@ class ChannelDecision:
     channel_type: str
 
 
+@dataclass(frozen=True)
+class CommunityDecision:
+    allowed: bool
+    is_owner: bool
+    member_status: str
+
+
 class CommunityAuthz(Protocol):
     async def readable_channels(
         self, user_id: str, community_id: str, need: Sequence[str] = READ_NEED
@@ -107,6 +114,14 @@ class GrpcCommunityAuthz:
             self._stub.Check, authz_pb2.CheckRequest(user_id=user_id, channel_id=channel_id, need=list(need))
         )
         return ChannelDecision(allowed=bool(r.allowed), community_id=r.community_id, channel_type=r.channel_type)
+
+    async def community_check(self, user_id: str, community_id: str, need: Sequence[str]) -> CommunityDecision:
+        """Community-level permission (MANAGE_COMMUNITY, ...); non-members are denied."""
+        r = await self._g.call(
+            self._stub.CommunityCheck,
+            authz_pb2.CommunityCheckRequest(user_id=user_id, community_id=community_id, need=list(need)),
+        )
+        return CommunityDecision(allowed=bool(r.allowed), is_owner=bool(r.is_owner), member_status=r.member_status)
 
     async def aclose(self) -> None:
         await self._g.aclose()

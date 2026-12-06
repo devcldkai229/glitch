@@ -109,6 +109,13 @@ scrape_configs:
         labels: { unit: api }
       - targets: ["host.docker.internal:9298"]
         labels: { unit: worker }
+  # AI-3 Q&A: Python, prometheus_client on loopback.
+  - job_name: qa
+    static_configs:
+      - targets: ["host.docker.internal:9188"]
+        labels: { unit: api }
+      - targets: ["host.docker.internal:9288"]
+        labels: { unit: worker }
 
   # --- Platform and self-monitoring (GL-ADR-061) -------------------------
   # A monitoring component that is down fires MonitoringPipelineFailure.

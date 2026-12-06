@@ -13,6 +13,7 @@ rule_files:
   - ../observability.yml
   - ../interpreter.yml
   - ../voice-memory.yml
+  - ../qa.yml
   - ../search.yml
 
 evaluation_interval: 30s
@@ -625,3 +626,101 @@ tests:
               logs: '{service_name="realtime"} | severity_text=~"ERROR|WARN"'
               traces: http://localhost:16686/search?service=realtime
               runbook: docs/observability/runbooks.md#realtime-admission
+
+  # Q&A (AI-3): half the questions failing for an hour fires; skips do not count.
+  - name: qa answers failing
+    interval: 1m
+    input_series:
+      - series: 'qa_answers_total{mode="SUGGEST", outcome="failed", job="qa", unit="worker"}'
+        values: '0+1x90'
+      - series: 'qa_answers_total{mode="SUGGEST", outcome="suggested", job="qa", unit="worker"}'
+        values: '0+1x90'
+      - series: 'qa_answers_total{mode="SUGGEST", outcome="no_evidence", job="qa", unit="worker"}'
+        values: '0x90'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: QaAnswersFailing
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: QaAnswersFailing
+        exp_alerts:
+          - exp_labels: { alertname: QaAnswersFailing, priority: P3, severity: info, channel: services, owner: team-ai, service: qa, component: worker }
+            exp_annotations:
+              summary: "50% of detected questions failed to get an answer attempt."
+              impact: Askers get no suggestion where the community expects one; people answer as usual.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=qa
+              logs: '{service_name="qa", unit="worker"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=qa
+              runbook: docs/observability/runbooks.md#qa-answers
+
+  # Skips only (no evidence, low confidence) never fire.
+  - name: qa skips are not failures
+    interval: 1m
+    input_series:
+      - series: 'qa_answers_total{mode="PUBLIC_REPLY", outcome="low_confidence", job="qa", unit="worker"}'
+        values: '0+5x90'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: QaAnswersFailing
+        exp_alerts: []
+
+  # The poll stamp stops moving while the worker is up: stalled after 5 + 10 minutes.
+  - name: qa detector stalled
+    interval: 1m
+    input_series:
+      - series: 'qa_detector_last_poll_timestamp_seconds{job="qa", unit="worker"}'
+        values: '0x30'
+      - series: 'up{job="qa", unit="worker"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: QaDetectorStalled
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: QaDetectorStalled
+        exp_alerts:
+          - exp_labels: { alertname: QaDetectorStalled, priority: P3, severity: info, channel: services, owner: team-ai, service: qa, component: worker }
+            exp_annotations:
+              summary: "The Q&A detector has not finished a poll for 20m 0s."
+              impact: New questions are not detected; no suggestions or public answers until it recovers.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=qa
+              logs: '{service_name="qa", unit="worker"} |= "scan failed"'
+              traces: http://localhost:16686/search?service=qa
+              runbook: docs/observability/runbooks.md#qa-detector
+
+  # A detector that keeps polling never fires.
+  - name: qa detector healthy
+    interval: 1m
+    input_series:
+      - series: 'qa_detector_last_poll_timestamp_seconds{job="qa", unit="worker"}'
+        values: '0+60x30'
+      - series: 'up{job="qa", unit="worker"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: QaDetectorStalled
+        exp_alerts: []
+
+  # Messaging refuses public replies: one per minute for half an hour fires.
+  - name: qa bot messages failing
+    interval: 1m
+    input_series:
+      - series: 'qa_bot_messages_total{outcome="rejected", job="qa", unit="worker"}'
+        values: '0+1x60'
+      - series: 'qa_bot_messages_total{outcome="posted", job="qa", unit="worker"}'
+        values: '0+10x60'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: QaBotMessagesFailing
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: QaBotMessagesFailing
+        exp_alerts:
+          - exp_labels: { alertname: QaBotMessagesFailing, priority: P3, severity: info, channel: services, owner: team-ai, service: qa, component: worker }
+            exp_annotations:
+              summary: "30 public assistant replies failed in 30 minutes."
+              impact: Channels in PUBLIC_REPLY get no public answer; askers still see a private suggestion when Messaging was down.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=qa
+              logs: '{service_name="qa", unit="worker"} |= "bot"'
+              traces: http://localhost:16686/search?service=qa
+              runbook: docs/observability/runbooks.md#qa-answers

@@ -6,6 +6,7 @@ requires-python = "==3.12.*"
 members = [
     "glitch-ai",
     "glitch-interpreter",
+    "glitch-qa",
     "glitch-search",
     "glitch-voice-memory",
     "glitch-worldseed",
@@ -682,6 +683,29 @@ requires-dist = [
     { name = "asyncpg", specifier = ">=0.30" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "glitch-ai", extras = ["speech"], editable = "libs/py/glitch_ai" },
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
+]
+
+[[package]]
+name = "glitch-qa"
+version = "0.1.0"
+source = { editable = "services/qa" }
+dependencies = [
+    { name = "asyncpg" },
+    { name = "elasticsearch", extra = ["async"] },
+    { name = "fastapi" },
+    { name = "glitch-ai" },
+    { name = "httpx" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "asyncpg", specifier = ">=0.30" },
+    { name = "elasticsearch", extras = ["async"], specifier = ">=8.15,<9" },
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "glitch-ai", editable = "libs/py/glitch_ai" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]

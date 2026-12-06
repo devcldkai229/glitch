@@ -26,6 +26,7 @@ groups:
       - { record: "glitch:service_owner", expr: vector(1), labels: { service: search, owner: team-ai, tier: "2" } }
       - { record: "glitch:service_owner", expr: vector(1), labels: { service: interpreter, owner: team-ai, tier: "2" } }
       - { record: "glitch:service_owner", expr: vector(1), labels: { service: voice-memory, owner: team-ai, tier: "2" } }
+      - { record: "glitch:service_owner", expr: vector(1), labels: { service: qa, owner: team-ai, tier: "2" } }
 
   - name: service-red
     interval: 30s
@@ -54,10 +55,10 @@ groups:
         # The scrape target is down: the process is not running or not answering.
         # Missing data is an alert, never silence.
         expr: |
-          label_replace(max by (job) (up{job=~"gateway-auth|identity|community|messaging|payment|commerce|realtime|subscription|notification|broadcast|media|cosmetics|publishing|search|interpreter|voice-memory", optional!="true"}) == 0, "service", "$1", "job", "(.*)")
+          label_replace(max by (job) (up{job=~"gateway-auth|identity|community|messaging|payment|commerce|realtime|subscription|notification|broadcast|media|cosmetics|publishing|search|interpreter|voice-memory|qa", optional!="true"}) == 0, "service", "$1", "job", "(.*)")
             * on (service) group_left (owner, tier) glitch:service_owner
           or on (service)
-          label_replace(max by (job) (up{job=~"gateway-auth|identity|community|messaging|payment|commerce|realtime|subscription|notification|broadcast|media|cosmetics|publishing|search|interpreter|voice-memory", optional!="true"}) == 0, "service", "$1", "job", "(.*)")
+          label_replace(max by (job) (up{job=~"gateway-auth|identity|community|messaging|payment|commerce|realtime|subscription|notification|broadcast|media|cosmetics|publishing|search|interpreter|voice-memory|qa", optional!="true"}) == 0, "service", "$1", "job", "(.*)")
         for: 2m
         labels:
           priority: '{{ if eq $labels.tier "1" }}P1{{ else }}P2{{ end }}'
@@ -75,7 +76,7 @@ groups:
         # One unit (an outbox relay, a worker, a second replica) is down while
         # the service still has other targets up.
         expr: |
-          (up{job=~"commerce|broadcast|realtime|subscription|payment|search|interpreter|voice-memory", optional!="true"} == 0)
+          (up{job=~"commerce|broadcast|realtime|subscription|payment|search|interpreter|voice-memory|qa", optional!="true"} == 0)
             and on (job) (max by (job) (up) == 1)
         for: 3m
         labels: { priority: P2, severity: warning, channel: services, owner: team-platform }
