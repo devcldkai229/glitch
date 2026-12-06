@@ -31,6 +31,7 @@ class MessageRow:
     content_revision: int = 1
     has_attachment: bool = False
     reply_to_id: str | None = None
+    pinned: bool = False
 
     @property
     def visible(self) -> bool:
@@ -64,6 +65,7 @@ def _row(d: dict[str, Any]) -> MessageRow:
         content_revision=int(d.get("content_revision") or 1),
         has_attachment=bool(d.get("has_attachment") or d.get("attachments")),
         reply_to_id=_reply_to(d),
+        pinned=bool(d.get("pinned") or d.get("pinned_at")),
     )
 
 

@@ -674,10 +674,15 @@ func TestRangePagesInSeqOrderAndHidesDeletedBodies(t *testing.T) {
 		if seq == 3 {
 			st = message.StatusDeleted
 		}
+		var pinned *time.Time
+		if seq == 4 {
+			at := time.Now()
+			pinned = &at
+		}
 		e.internal.rows = append(e.internal.rows, message.Message{
 			ID: uuid.Must(uuid.NewV7()), CommunityID: e.channel, ChannelID: e.channel, ChannelSeq: seq,
 			AuthorUserID: &e.user, BodyText: &body, Status: st, ModerationState: message.ModerationVisible,
-			ContentRevision: 1, CreatedAt: time.Now(),
+			ContentRevision: 1, CreatedAt: time.Now(), PinnedAt: pinned,
 		})
 	}
 	call := func(body string) (int, map[string]any) {
@@ -696,6 +701,9 @@ func TestRangePagesInSeqOrderAndHidesDeletedBodies(t *testing.T) {
 	third := items[0].(map[string]any)
 	if code != http.StatusOK || third["seq"].(float64) != 3 || third["deleted"] != true || third["body"] != nil {
 		t.Fatalf("deleted row must carry no body: %v", third)
+	}
+	if third["pinned"] != false || items[1].(map[string]any)["pinned"] != true {
+		t.Fatalf("pinned flag: %v", items)
 	}
 	code, out = call(`{"channel_id":"` + e.channel.String() + `","after_seq":4}`)
 	if code != http.StatusOK || len(out["items"].([]any)) != 1 || out["next_after_seq"] != nil {
