@@ -31,7 +31,7 @@ def psql(sql: str, check: bool = True) -> str:
 
 def up() -> None:
     subprocess.run(["docker", "run", "-d", "--rm", "--name", NAME, "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=perf",
-                    "--memory", "2g", "--cpus", "4", "postgres:17-alpine", "-c", "shared_buffers=512MB", "-c", "work_mem=16MB",
+                    "--memory", "2g", "--cpus", "4", "postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b", "-c", "shared_buffers=512MB", "-c", "work_mem=16MB",
                     "-c", "max_wal_size=4GB", "-c", "synchronous_commit=off"], check=True)
     for _ in range(60):
         if subprocess.run(["docker", "exec", NAME, "pg_isready", "-U", "postgres"], capture_output=True).returncode == 0:

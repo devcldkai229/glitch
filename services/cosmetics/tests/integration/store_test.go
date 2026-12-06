@@ -37,7 +37,7 @@ func migrated(t *testing.T) *pgxpool.Pool {
 				err = fmt.Errorf("docker panic: %v", r)
 			}
 		}()
-		c, err = tcpostgres.Run(ctx, "postgres:17-alpine",
+		c, err = tcpostgres.Run(ctx, "postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
 			tcpostgres.WithDatabase("glitch"), tcpostgres.WithUsername("glitch"), tcpostgres.WithPassword("glitch"),
 			testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(60*time.Second)))
 	}()
