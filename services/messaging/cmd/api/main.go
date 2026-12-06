@@ -222,6 +222,7 @@ func main() {
 		BotKey:             cfg.BotKey,
 		Bot:                &botmessage.Handler{Repo: repo},
 		LastSeqs:           &channelactivity.Handler{Repo: internalRepo},
+		UserReadStates:     &channelactivity.ReadStates{Repo: readRepo},
 		BatchGet:           &batchget.Handler{Repo: internalRepo, Messages: repo},
 		Range:              &messagerange.Handler{Repo: internalRepo},
 		ContentDeletion:    &contentdeletion.Handler{Repo: internalRepo},

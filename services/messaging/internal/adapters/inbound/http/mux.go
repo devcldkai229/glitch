@@ -70,6 +70,7 @@ type Deps struct {
 	BotKey             string // assistant bot messages (QA, AI-3)
 	Bot                *botmessage.Handler
 	LastSeqs           *channelactivity.Handler
+	UserReadStates     *channelactivity.ReadStates
 	BatchGet           *batchget.Handler
 	Range              *messagerange.Handler
 	ContentDeletion    *contentdeletion.Handler
@@ -142,6 +143,7 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("POST /internal/v1/channels/last-seq", readMW(http.HandlerFunc(handleLastSeqs(deps.LastSeqs))))
 	mux.Handle("POST /internal/v1/messages/batch-get", readMW(http.HandlerFunc(handleBatchGet(deps.BatchGet))))
 	mux.Handle("POST /internal/v1/messages/range", readMW(http.HandlerFunc(handleRange(deps.Range))))
+	mux.Handle("POST /internal/v1/users/{uid}/read-states", readMW(http.HandlerFunc(handleUserReadStates(deps.UserReadStates))))
 	mux.Handle("POST /internal/v1/users/{uid}/content-deletion", deletionMW(http.HandlerFunc(handleContentDeletion(deps.ContentDeletion))))
 	mux.Handle("POST /internal/v1/bot-messages", botMW(http.HandlerFunc(handlePostBotMessage(deps.Bot))))
 	mux.Handle("DELETE /internal/v1/channels/{cid}/bot-messages/{mid}", botMW(http.HandlerFunc(handleRetractBotMessage(deps.Bot))))
