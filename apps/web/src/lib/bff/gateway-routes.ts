@@ -13,7 +13,7 @@
  */
 
 export type GatewayService = "identity" | "community" | "subscription" | "notification" | "search" | "media" | "cosmetics"
-  | "publishing" | "broadcast" | "commerce" | "interpreter" | "voicememory" | "qa";
+  | "publishing" | "broadcast" | "commerce" | "interpreter" | "voicememory" | "qa" | "catchup";
 
 export type GatewayMatch = {
   service: GatewayService;
@@ -94,6 +94,14 @@ const RULES: Record<GatewayService, ServiceRule> = {
     publicPaths: [],
     methods: new Set(["GET", "POST", "PUT", "PATCH"]),
   },
+  // Catch-up (AI-5, no Radio): a community's catch-up (JSON; the SSE form goes
+  // through /api/bff/catchup-events), the Home overview, the daily digest,
+  // settings (If-Match) and feedback. Catch-up decides who may.
+  catchup: {
+    prefixes: ["v1/communities", "v1/me/catchup", "v1/me/daily-digest", "v1/me/catchup-settings", "v1/digests"],
+    publicPaths: [],
+    methods: new Set(["GET", "POST", "PUT"]),
+  },
 };
 
 export function isGatewayService(s: string): s is GatewayService {
@@ -156,6 +164,8 @@ export function upstreamTimeout(service: string, servicePath: string): number | 
   if (service === "interpreter" && servicePath === "/v1/translate") return TRANSLATE_TIMEOUT_MS;
   // Ask / Catch me up run a model (voice_memory.ask profile timeout 30 s, then the local fallback).
   if (service === "voicememory" && /^\/v1\/meetings\/[^/]+\/(ask|catch-up)$/.test(servicePath)) return TRANSLATE_TIMEOUT_MS;
+  // A community catch-up may summarise several segments before composing (AI-5).
+  if (service === "catchup" && /^\/v1\/communities\/[^/]+\/catchup$/.test(servicePath)) return TRANSLATE_TIMEOUT_MS;
   return PAYMENT_ROUTES[service]?.some((re) => re.test(servicePath)) ? PAYMENT_TIMEOUT_MS : undefined;
 }
 

@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Compass, Flame, Headphones, Images, Megaphone, MessagesSquare, Radio, Sparkles, Users, UsersRound } from "lucide-react";
 
+import { CatchupHomeShelf } from "@/components/catchup/catchup-home-shelf";
 import { AnnouncementList, ContinueList, DiscussionList, LiveRoomCard, MediaGallery, PeopleStrip } from "@/components/discovery/activity";
 import { CommunityMark } from "@/components/discovery/artwork";
 import { CommunityTile, FeatureCard } from "@/components/discovery/community-cards";
@@ -134,6 +135,8 @@ export function HomeView() {
                 </div>
               </section>
             ) : null}
+
+            {d.communities ? <CatchupHomeShelf communities={d.communities} /> : null}
 
             {d.spotlight ? (
               <Section id="home-spotlight">
