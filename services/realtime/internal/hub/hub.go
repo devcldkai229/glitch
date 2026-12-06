@@ -352,6 +352,19 @@ func (h *Hub) ChannelCount() int {
 // Dropped is the number of events dropped on full client queues.
 func (h *Hub) Dropped() uint64 { return h.dropped.Load() }
 
+// QueueDepth is the number of frames waiting in client send queues: the
+// total and the deepest single queue.
+func (h *Hub) QueueDepth() (total, max int) {
+	for _, c := range h.snapshotClients() {
+		n := len(c.send)
+		total += n
+		if n > max {
+			max = n
+		}
+	}
+	return total, max
+}
+
 func (h *Hub) snapshotClients() []*Client {
 	h.clientsMu.Lock()
 	defer h.clientsMu.Unlock()

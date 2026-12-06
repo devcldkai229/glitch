@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { backoffMs, closeAction, invalidationKey, routeEvent, routeResync } from "./routing.ts";
+import { backoffMs, closeAction, invalidationKey, retryAfterMs, routeEvent, routeResync } from "./routing.ts";
 
 const CH = "ch-1";
 
@@ -50,6 +50,14 @@ test("close codes", () => {
   assert.equal(closeAction(4008), "reconnect");
   assert.equal(closeAction(1011), "reconnect");
   assert.equal(closeAction(1000), "stop");
+  assert.equal(closeAction(4429), "reconnect");
+});
+
+test("4429 sets a reconnect floor from retry_after", () => {
+  assert.equal(retryAfterMs(4429, "retry_after=3"), 3_000);
+  assert.equal(retryAfterMs(4429, "garbage"), 5_000);
+  assert.equal(retryAfterMs(4429, "retry_after=99999"), 5_000);
+  assert.equal(retryAfterMs(1006, "retry_after=3"), 0);
 });
 
 test("GL-ADR-031: friend events and DM messages", () => {

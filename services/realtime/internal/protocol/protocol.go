@@ -43,6 +43,9 @@ const (
 const (
 	CloseTokenExpired = 4401
 	CloseSlowConsumer = 4008
+	// CloseOverloaded: the node is over its admission rate; the reason is
+	// "retry_after=<seconds>" and the ticket was not consumed.
+	CloseOverloaded = 4429
 )
 
 // Error codes carried in OpError.

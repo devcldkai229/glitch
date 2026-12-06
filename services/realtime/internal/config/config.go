@@ -43,6 +43,12 @@ type Config struct {
 	Heartbeat    time.Duration
 	IdleTimeout  time.Duration
 	DrainTimeout time.Duration
+
+	// AdmissionRate is new WebSocket connections per second per node (FR-042);
+	// the burst equals the rate. Beyond it a handshake closes with 4429.
+	AdmissionRate int
+	// InternalKey gates /internal/v1/* (empty = those routes answer 503).
+	InternalKey string
 }
 
 // Load reads env and fails fast on missing required values.
@@ -67,6 +73,8 @@ func Load(defaultPort string) (Config, error) {
 		Heartbeat:            durationOr("WS_HEARTBEAT", 30*time.Second),
 		IdleTimeout:          durationOr("WS_IDLE_TIMEOUT", 75*time.Second),
 		DrainTimeout:         durationOr("WS_DRAIN_TIMEOUT", 15*time.Second),
+		AdmissionRate:        intOr("WS_ADMISSION_RATE", 500),
+		InternalKey:          strings.TrimSpace(os.Getenv("REALTIME_INTERNAL_API_KEY")),
 	}
 	if cfg.Issuer == "" || cfg.ClientID == "" || cfg.JWKSURL == "" {
 		return Config{}, fmt.Errorf("AUTH_ISSUER, AUTH_CLIENT_ID, and JWKS_URL are required")
@@ -77,8 +85,8 @@ func Load(defaultPort string) (Config, error) {
 	if cfg.RedisURL == "" {
 		return Config{}, fmt.Errorf("REDIS_URL is required (tickets and fan-out)")
 	}
-	if cfg.SendQueue < 1 || cfg.MaxSubs < 1 || cfg.MaxFrame < 1024 || cfg.IdleTimeout <= cfg.Heartbeat {
-		return Config{}, fmt.Errorf("invalid WS limits (queue, subs, frame >= 1KiB, idle > heartbeat)")
+	if cfg.SendQueue < 1 || cfg.MaxSubs < 1 || cfg.MaxFrame < 1024 || cfg.IdleTimeout <= cfg.Heartbeat || cfg.AdmissionRate < 1 {
+		return Config{}, fmt.Errorf("invalid WS limits (queue, subs, frame >= 1KiB, idle > heartbeat, admission rate >= 1)")
 	}
 	return cfg, nil
 }

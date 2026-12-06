@@ -125,7 +125,7 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P3 | `MetricsCardinalityHigh` | team-platform | `prometheus_tsdb_head_series > 150000` | 15m | Memory and query cost grow; a high-cardinality label probably slipped in. | [#cardinality](runbooks.md#cardinality) |
 | P3 | `RedisEvictions` | team-platform | `increase(redis_evicted_keys_total[10m]) > 0` | — | Caches are colder; correctness is unaffected because Redis is never the source of truth. | [#redis-memory](runbooks.md#redis-memory) |
 
-### #alerts-services (29)
+### #alerts-services (30)
 
 | Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
 |---|---|---|---|---|---|---|
@@ -148,6 +148,7 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P3 | `KeyRouteSlow` | team-live | `sli:route:latency_p95:5m{route="POST /v1/broadcasts/{id}/gifts"} > 0.3 or sli:route:latency_p95:5m{route="G…` | 10m | Live interactions (gifts, leaderboards, joining a broadcast) feel sluggish. | [#latency](runbooks.md#latency) |
 | P3 | `LoginSlow` | team-identity | `sli:login:latency_p95:5m > 1.5` | 10m | Sign-in feels slow; nobody is blocked. | [#login](runbooks.md#login) |
 | P3 | `OutboxPublishFailing` | team-platform | `label_replace(sum by (job) (increase(outbox_publish_failures_total[10m])), "service", "$1", "job", "(.*)") …` | — | None yet, because deliveries retry. Lag or dead letters follow if this continues. | [#outbox](runbooks.md#outbox) |
+| P3 | `RealtimeAdmissionRejecting` | team-realtime | `sum(rate(realtime_ws_admission_rejected_total{job="realtime"}[5m])) * 60 > 30` | 10m | Some users connect a few seconds later than usual; connected users are unaffected. | [#realtime-admission](runbooks.md#realtime-admission) |
 | P3 | `SearchChunkBacklogStale` | team-ai | `max(search_dirty_oldest_seconds{job="search"}) > 1800` | 15m | Ask and semantic search answer from older conversations; recent messages are only found by keyword. | [#search-indexing](runbooks.md#search-indexing) |
 | P3 | `SearchIndexerFailing` | team-ai | `sum(rate(search_index_events_total{job="search", outcome="failed"}[10m])) / clamp_min(sum(rate(search_index_e…` | 10m | New, edited and deleted messages do not show up (or still show up) in search and Ask until indexing recovers. | [#search-indexing](runbooks.md#search-indexing) |
 | P3 | `ServiceLatencyHigh` | registry (`glitch:service_owner`) | `(service:http_latency:p99_5m > 2 and service:http_requests:rate5m > 0.2) * on (service) group_left (owner) …` | 10m | … features feel slow. | [#latency](runbooks.md#latency) |

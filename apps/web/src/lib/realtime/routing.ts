@@ -128,5 +128,12 @@ export function backoffMs(attempt: number, random: () => number = Math.random, b
 export function closeAction(code: number): "refresh-session" | "reconnect" | "stop" {
   if (code === 4401) return "refresh-session"; // token expired: get a new ticket after a session refresh
   if (code === 1000) return "stop";
-  return "reconnect"; // 1001 drain, 1006 network, 1011 authz down, 4008 slow consumer
+  return "reconnect"; // 1001 drain, 1006 network, 1011 authz down, 4008 slow consumer, 4429 overloaded
+}
+
+/** Minimum wait (ms) a 4429 close asks for ("retry_after=<seconds>"), else 0. */
+export function retryAfterMs(code: number, reason: string): number {
+  if (code !== 4429) return 0;
+  const m = /^retry_after=(\d{1,3})$/.exec(reason);
+  return m ? Number(m[1]) * 1_000 : 5_000;
 }

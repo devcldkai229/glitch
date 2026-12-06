@@ -15,7 +15,7 @@
  * - Frames are handed to `onFrame`; the provider turns them into cache work.
  */
 
-import { backoffMs, closeAction, type ServerFrame } from "@/lib/realtime/routing";
+import { backoffMs, closeAction, retryAfterMs, type ServerFrame } from "@/lib/realtime/routing";
 import { renewSession } from "@/lib/bff/renew-session";
 
 export type ConnectionState = "idle" | "connecting" | "open" | "reconnecting" | "offline";
@@ -223,7 +223,7 @@ export class RealtimeConnection {
         void this.opts.refreshSession().finally(() => void this.connect());
         return;
       }
-      this.scheduleReconnect();
+      this.scheduleReconnect(retryAfterMs(e.code, e.reason));
     };
   }
 
@@ -248,10 +248,11 @@ export class RealtimeConnection {
     }
   }
 
-  private scheduleReconnect() {
+  private scheduleReconnect(minDelayMs = 0) {
     if (this.stopped) return;
     this.setState("reconnecting");
-    const delay = backoffMs(this.attempt++);
+    // A 4429 (node over its admission rate) sets a floor; jitter stays on top.
+    const delay = minDelayMs + backoffMs(this.attempt++);
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.connect(), delay);
   }

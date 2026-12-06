@@ -86,7 +86,7 @@ type wsEnv struct {
 	userID  uuid.UUID
 }
 
-func newWSEnv(t *testing.T) *wsEnv {
+func newWSEnv(t *testing.T, opts ...func(*httpapi.Deps)) *wsEnv {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -103,12 +103,16 @@ func newWSEnv(t *testing.T) *wsEnv {
 	tickets := &memTickets{}
 	authz := &communityclient.MemoryAuthz{Allowed: map[uuid.UUID]bool{}}
 	h := hub.New(&fakePubSub{}, hub.Options{})
-	mux := httpapi.NewMux(httpapi.Deps{
+	deps := httpapi.Deps{
 		Verifier:    &auth.StaticVerifier{Issuer: testIssuer, ClientID: testClient, PublicKey: &key.PublicKey},
 		IssueTicket: &issueticket.Handler{Users: users, Tickets: tickets, TTL: 30 * time.Second, WSURL: "ws://test/ws"},
 		Tickets:     tickets, Hub: h, Authz: authz,
 		MaxFrame: 16 << 10, MaxSubs: 3, Heartbeat: 30 * time.Second, IdleTimeout: 5 * time.Second,
-	})
+	}
+	for _, o := range opts {
+		o(&deps)
+	}
+	mux := httpapi.NewMux(deps)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &wsEnv{srv: srv, hub: h, authz: authz, tickets: tickets, key: key, userID: userID}

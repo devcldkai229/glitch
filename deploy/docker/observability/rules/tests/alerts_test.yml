@@ -601,3 +601,27 @@ tests:
               logs: docker logs glitch-elasticsearch --since 10m
               traces: http://localhost:16686/search?service=search
               runbook: docs/observability/runbooks.md#elasticsearch
+
+  # Realtime rejects 1 handshake per second for 20 minutes (60/min > 30/min).
+  - name: realtime admission rejecting
+    interval: 1m
+    input_series:
+      - series: 'realtime_ws_admission_rejected_total{job="realtime"}'
+        values: '0+60x25'
+      - series: 'realtime_ws_admission_rejected_total{job="realtime", instance="quiet"}'
+        values: '0x25'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RealtimeAdmissionRejecting
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: RealtimeAdmissionRejecting
+        exp_alerts:
+          - exp_labels: { priority: P3, severity: info, channel: services, owner: team-realtime, service: realtime }
+            exp_annotations:
+              summary: Realtime turns away 60 new connections per minute (admission limit).
+              impact: Some users connect a few seconds later than usual; connected users are unaffected.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=realtime
+              logs: '{service_name="realtime"} | severity_text=~"ERROR|WARN"'
+              traces: http://localhost:16686/search?service=realtime
+              runbook: docs/observability/runbooks.md#realtime-admission

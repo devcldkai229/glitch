@@ -150,3 +150,16 @@ groups:
           logs: '{service_name="{{ $labels.service }}", service_instance_unit="outbox-relay"} | severity_text=~"ERROR|WARN"'
           traces: http://localhost:16686/search?service={{ $labels.service }}
           runbook: docs/observability/runbooks.md#outbox
+      - alert: RealtimeAdmissionRejecting
+        # FR-042: a node over WS_ADMISSION_RATE closes new handshakes with 4429.
+        # Short bursts after a deploy are expected; sustained rejection is not.
+        expr: sum(rate(realtime_ws_admission_rejected_total{job="realtime"}[5m])) * 60 > 30
+        for: 10m
+        labels: { priority: P3, severity: info, channel: services, owner: team-realtime, service: realtime }
+        annotations:
+          summary: "Realtime turns away {{ $value | humanize }} new connections per minute (admission limit)."
+          impact: Some users connect a few seconds later than usual; connected users are unaffected.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=realtime
+          logs: '{service_name="realtime"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service=realtime
+          runbook: docs/observability/runbooks.md#realtime-admission

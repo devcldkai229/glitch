@@ -129,6 +129,14 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
   - Relay còn sống không (`ServiceUnitDown`).
 - **Xử lý:** sửa nguyên nhân trước, rồi phát lại: `GET /internal/v1/outbox/dead-letters`, sau đó `POST /internal/v1/outbox/dead-letters/replay` với body `{"event_ids":[…]}`.
 
+### <a id="realtime-admission"></a>Realtime từ chối kết nối mới (`RealtimeAdmissionRejecting`, P3)
+- **Ý nghĩa:** node Realtime nhận quá `WS_ADMISSION_RATE` (mặc định 500) kết nối mới mỗi giây. Handshake vượt mức được đóng với `4429 retry_after=N`. Ticket chưa bị tiêu nên client thử lại bằng chính ticket đó, sau ít nhất N giây cộng jitter. Người đang kết nối không bị ảnh hưởng.
+- **Kiểm:**
+  - `GET /internal/v1/stats` (header `X-Glitch-Internal-Key`, chỉ gọi thẳng cổng :8084, không qua Traefik): `connections`, `admission_rejected`, `max_queue_depth`, `draining`.
+  - Có đợt reconnect hàng loạt không (deploy, Redis reconnect, mạng chập). Nếu có thì đây là hành vi đúng và sẽ tự hết.
+  - Một client lỗi vòng lặp reconnect: tìm IP lặp lại trong access log của Traefik.
+- **Xử lý:** nếu tải thật sự tăng thì thêm node, hoặc nâng `WS_ADMISSION_RATE` sau khi đo CPU và Community authz. Không tắt giới hạn.
+
 ### <a id="degradation"></a>Breaker mở (`CircuitOpen`)
 - Ma trận hạ cấp: `docs/architecture/slo.md` §4. Breaker thử đóng lại sau 10 s. Sửa `target`, không sửa caller.
 

@@ -173,6 +173,8 @@ $keys = @{
   # GLINT & LIVE (GL-ADR-038/040/042): each new service's own internal key.
   PUBLISHING_INTERNAL_API_KEY     = Get-Or-NewKey "PUBLISHING_INTERNAL_API_KEY" @($existing["publishing"])
   BROADCAST_INTERNAL_API_KEY      = Get-Or-NewKey "BROADCAST_INTERNAL_API_KEY" @($existing["broadcast"], $existing["commerce"])
+  # Realtime /internal/v1/stats (operators only, never through Traefik).
+  REALTIME_INTERNAL_API_KEY       = Get-Or-NewKey "REALTIME_INTERNAL_API_KEY" @($existing["realtime"])
   COMMERCE_INTERNAL_API_KEY       = Get-Or-NewKey "COMMERCE_INTERNAL_API_KEY" @($existing["commerce"])
   COSMETICS_INTERNAL_API_KEY      = Get-Or-NewKey "COSMETICS_INTERNAL_API_KEY" @($existing["cosmetics"], $existing["commerce"])
   # Payment Service (GL-ADR-053): owners (Commerce) call it with this key.
@@ -452,6 +454,7 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
     }
     "realtime" {
       $v["WS_PUBLIC_URL"] = "ws://127.0.0.1:8084/ws"; $v["WS_ALLOWED_ORIGINS"] = "localhost:3000"
+      $v["REALTIME_INTERNAL_API_KEY"] = $keys.REALTIME_INTERNAL_API_KEY
       # Live lane (GL-ADR-041, cmd/live on :8095): verifies Broadcast's tickets, own Redis.
       $v["LIVE_GRANT_SECRET"] = $keys.LIVE_GRANT_SECRET; $v["REDIS_LIVE_URL"] = "redis://127.0.0.1:6380/0"; $v["LIVE_PORT"] = "8095"
       foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP")) { $v.Remove($k) }

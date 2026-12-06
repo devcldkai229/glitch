@@ -17,6 +17,7 @@ import (
 	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/outbound/grpcx"
 	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/outbound/redisx"
+	"github.com/devcldkai229/glitch/services/realtime/internal/admission"
 	"github.com/devcldkai229/glitch/services/realtime/internal/application/issueticket"
 	"github.com/devcldkai229/glitch/services/realtime/internal/auth"
 	"github.com/devcldkai229/glitch/services/realtime/internal/config"
@@ -97,6 +98,7 @@ func main() {
 			Tickets: tickets, Hub: h, Authz: authz, Presence: presence, Ephemeral: presence,
 			AllowedOrigins: cfg.AllowedOrigins, MaxFrame: cfg.MaxFrame, MaxSubs: cfg.MaxSubs,
 			Heartbeat: cfg.Heartbeat, IdleTimeout: cfg.IdleTimeout,
+			Admission: admission.New(cfg.AdmissionRate), InternalKey: cfg.InternalKey,
 		})),
 		ReadHeaderTimeout: 5 * time.Second,
 	}

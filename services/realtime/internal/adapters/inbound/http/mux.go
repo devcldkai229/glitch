@@ -5,9 +5,15 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
+	"math/rand/v2"
 	"net/http"
+	"sync/atomic"
 	"time"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/coder/websocket"
 	"github.com/devcldkai229/glitch/services/realtime/internal/adapters/inbound/ws"
@@ -38,7 +44,28 @@ type Deps struct {
 	Ephemeral ports.Ephemeral
 	// ReauthLead: reauth_required this long before token expiry (default 60s).
 	ReauthLead time.Duration
+	// Admission bounds new connections per second (nil = unbounded).
+	Admission Admitter
+	// InternalKey gates /internal/v1/* (empty = 503).
+	InternalKey string
+	// Jitter returns a random duration in [0, d) for retry hints (tests pin it).
+	Jitter func(d time.Duration) time.Duration
 }
+
+// Admitter is the per-node admission gate (admission.Bucket).
+type Admitter interface {
+	Allow() (bool, time.Duration)
+}
+
+var admissionRejected = prometheus.NewCounter(prometheus.CounterOpts{
+	Name: "realtime_ws_admission_rejected_total",
+	Help: "WebSocket handshakes closed with 4429 because the node was over its admission rate.",
+})
+
+func init() { obs.Registry.MustRegister(admissionRejected) }
+
+// rejectedCount mirrors the counter for /internal/v1/stats.
+var rejectedCount atomic.Uint64
 
 // NewMux returns the HTTP handler for Realtime.
 func NewMux(deps Deps) http.Handler {
@@ -49,7 +76,45 @@ func NewMux(deps Deps) http.Handler {
 		mux.Handle("POST /v1/presence/query", RequireAccessToken(deps.Verifier)(http.HandlerFunc(handlePresence(deps.Presence))))
 	}
 	mux.HandleFunc("GET /ws", handleWS(deps))
+	mux.Handle("GET /internal/v1/stats", RequireInternalKey(deps.InternalKey)(http.HandlerFunc(handleStats(deps.Hub))))
 	return mux
+}
+
+// handleStats reports this node's load for debugging and capacity checks.
+// Counts only: no user, channel or community IDs.
+func handleStats(h *hub.Hub) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "realtime not configured")
+			return
+		}
+		total, deepest := h.QueueDepth()
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"connections":        h.ClientCount(),
+			"users":              h.UserCount(),
+			"channels":           h.ChannelCount(),
+			"queued_frames":      total,
+			"max_queue_depth":    deepest,
+			"dropped_events":     h.Dropped(),
+			"admission_rejected": rejectedCount.Load(),
+			"draining":           h.Draining(),
+		})
+	}
+}
+
+// retryAfter turns the bucket's wait into a whole-second hint with jitter, so
+// clients rejected together do not come back together.
+func retryAfter(wait time.Duration, jitter func(time.Duration) time.Duration) int {
+	if jitter == nil {
+		jitter = func(d time.Duration) time.Duration { return time.Duration(rand.Int64N(int64(d))) }
+	}
+	d := wait + jitter(2*time.Second)
+	secs := int((d + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return secs
 }
 
 func handleLive(w http.ResponseWriter, _ *http.Request) {
@@ -107,6 +172,23 @@ func handleWS(d Deps) http.HandlerFunc {
 		if ticket.Validate(raw) != nil {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "invalid ticket")
 			return
+		}
+		// Admission runs before the ticket is redeemed: a rejected client keeps
+		// its ticket for the retry, and a storm never reaches Redis. The browser
+		// cannot read a handshake status, so the rejection is a close code.
+		if d.Admission != nil {
+			if ok, wait := d.Admission.Allow(); !ok {
+				admissionRejected.Inc()
+				rejectedCount.Add(1)
+				conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+					OriginPatterns: d.AllowedOrigins, CompressionMode: websocket.CompressionDisabled,
+				})
+				if err != nil {
+					return
+				}
+				_ = conn.Close(protocol.CloseOverloaded, fmt.Sprintf("retry_after=%d", retryAfter(wait, d.Jitter)))
+				return
+			}
 		}
 		t, err := d.Tickets.Redeem(r.Context(), ticket.Hash(raw))
 		switch {
