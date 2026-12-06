@@ -40,7 +40,7 @@ Authority: GL-ADR-007 (ownership) and GL-ADR-020 (goose + GORM + pgx). Full revi
 - Optimistic concurrency: `WHERE id = ? AND version = ?`, `RowsAffected == 0` → domain `ErrConflict`.
 - Outbox rows are inserted in the same transaction as the state change (see `preference_repo.go`, `block_repo.go`). No relay exists yet (DRIFT-12).
 - No N+1: batch with `WHERE id IN ?` (`FindByIDsProjected`). Never build SQL from user input; sort columns come from a server allowlist.
-- Never hold a transaction open across an HTTP, Cognito or S3 call.
+- Never hold a transaction open across an HTTP, mail, Google or S3 call.
 
 ## Indexes
 

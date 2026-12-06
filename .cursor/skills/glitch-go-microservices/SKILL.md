@@ -25,7 +25,7 @@ Act as a **senior/staff Go backend engineer, application security reviewer and p
 
 ## Architecture baseline and precedence
 
-GLITCH is a Go/Next.js/Python AI real-time community product, **local-first** with PostgreSQL, Redis (ephemeral), Elasticsearch (read projections), AWS Cognito User Pools/OIDC only (GL-ADR-019; offline JWT/JWKS fixtures are isolated tests, not an app login provider), Traefik, Docker Compose; later Kubernetes + Helm and optional AWS/Terraform. Real-time chat, private/community ACL, subscriptions, AI moderation, semantic RAG, ML recommendations and self-hosted OvenMediaEngine are separate problem domains.
+GLITCH is a Go/Next.js/Python AI real-time community product, **local-first** with PostgreSQL, Redis (ephemeral), Elasticsearch (read projections), Identity as the token issuer (GL-ADR-065; Cognito retired; test JWKS fixtures stay in `tests/`), Traefik, Docker Compose; later Kubernetes + Helm and optional AWS/Terraform. Real-time chat, private/community ACL, subscriptions, AI moderation, semantic RAG, ML recommendations and self-hosted OvenMediaEngine are separate problem domains.
 
 **Use latest approved decisions**:
 - `services/identity/`: OIDC-linked user profile/preferences; **identity provider owns passwords and tokens**, app owns public profile and lifecycle.

@@ -22,7 +22,7 @@ Identity is the reference implementation; copy its shapes, not the empty templat
 
 - stdlib `http.ServeMux` with method patterns in `internal/adapters/inbound/http/mux.go`: `mux.Handle("PATCH /me", authMW(http.HandlerFunc(handlePatchMe(deps.UpdateProfile))))`.
 - New handler dependency → field on `httpapi.Deps` → constructed in `cmd/api/main.go`.
-- Errors go through `writeError(w, status, code, message)` → `{"error": code, "message": msg}`. Map sentinel errors to status in the adapter; never echo `err.Error()` from SQL, Cognito or S3.
+- Errors go through `writeError(w, status, code, message)` → `{"error": code, "message": msg}`. Map sentinel errors to status in the adapter; never echo `err.Error()` from SQL, mail, Google or S3.
 - Bound bodies (`http.MaxBytesReader`), validate input, cap `limit` (existing lists default 20, max 50) and use keyset cursors, not OFFSET.
 - Routes behind `RequireAccessToken` read the actor with `auth.PrincipalFrom(r.Context())`. Internal routes use `RequireInternalKey`. Public routes are `/auth/*`, `/.well-known/*` (JWKS, discovery) and `/health/live` only.
 
