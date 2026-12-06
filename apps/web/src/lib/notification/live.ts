@@ -4,7 +4,7 @@
  */
 
 import { INTL_TAG } from "../../i18n/config.ts";
-import { currentLocale, tNow } from "../../i18n/now.ts";
+import { currentLocale, currentTimeZone, tNow } from "../../i18n/now.ts";
 
 export type NotificationWire = {
   id: string;
@@ -119,5 +119,5 @@ export function relativeTime(iso: string, now: Date = new Date()): string {
   if (h < 24) return `${h}h`;
   const d = Math.floor(h / 24);
   if (d < 7) return `${d}d`;
-  return new Date(iso).toLocaleDateString(INTL_TAG[currentLocale()], { month: "short", day: "numeric" });
+  return new Date(iso).toLocaleDateString(INTL_TAG[currentLocale()], { month: "short", day: "numeric", timeZone: currentTimeZone() });
 }

@@ -28,6 +28,7 @@ export function PublicUserByHandle({ handle }: { handle: string }) {
 
   return (
     <AppShell title={`@${handle}`}>
+      <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-lg px-4 py-10 sm:px-6">
         {q.isLoading || status === "loading" ? (
           <p className="text-sm text-glitch-muted">{t("profileView.loading")}</p>
@@ -69,6 +70,7 @@ export function PublicUserByHandle({ handle }: { handle: string }) {
             );
           })()
         )}
+      </div>
       </div>
     </AppShell>
   );

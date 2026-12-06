@@ -17,7 +17,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PROFILE_LOCALES, PROFILE_TIMEZONES } from "@/lib/profile/options";
-import { useT } from "@/i18n/provider";
+import { useLocale, useSetDisplayPrefs, useT, useTimeZone } from "@/i18n/provider";
+import { isLocale, isTimeZone } from "@/i18n/config";
 import { IdentityApiError } from "@/lib/api/errors";
 import type { ProfileVisibility } from "@/lib/profile/types";
 import {
@@ -38,6 +39,9 @@ export function ProfileEditor() {
   const isDirty = useProfileStore((s) => s.isDirty);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const uiLocale = useLocale();
+  const uiTimeZone = useTimeZone();
+  const { setPrefs } = useSetDisplayPrefs();
 
   const {
     register,
@@ -86,6 +90,11 @@ export function ProfileEditor() {
     });
     try {
       await commitIdentity();
+      // The account language and time zone drive the whole UI: apply them now
+      // (already saved on the account, so the route only sets the cookies).
+      const nextLocale = isLocale(values.locale) && values.locale !== uiLocale ? values.locale : undefined;
+      const nextTz = isTimeZone(values.timezone) && values.timezone !== uiTimeZone ? values.timezone : undefined;
+      if (nextLocale || nextTz) await setPrefs({ locale: nextLocale, timezone: nextTz, save: false });
     } catch (err) {
       setSaveError(
         err instanceof IdentityApiError && err.code === "handle_taken"

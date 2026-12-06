@@ -2,7 +2,7 @@ import { encode } from "next-auth/jwt";
 import { type NextRequest, NextResponse } from "next/server";
 
 import { rateLimitAnonymous } from "@/lib/bff/rate-limit";
-import { LOCALE_COOKIE, LOCALE_COOKIE_MAX_AGE, normalizeLocale } from "@/i18n/config";
+import { isTimeZone, LOCALE_COOKIE, LOCALE_COOKIE_MAX_AGE, normalizeLocale, TZ_COOKIE } from "@/i18n/config";
 import { fetchMeSnapshot } from "@/lib/cognito-token";
 import { deviceLabel, newSessionId, sessionHash } from "@/lib/session-device";
 import { identityUrl } from "@/lib/identity-url";
@@ -183,6 +183,13 @@ export async function POST(req: NextRequest) {
   // The account's saved language wins over the browser default.
   if (me?.locale) {
     res.cookies.set(LOCALE_COOKIE, normalizeLocale(me.locale), {
+      path: "/", sameSite: "lax", secure, maxAge: LOCALE_COOKIE_MAX_AGE,
+    });
+  }
+  // Same for the time zone every date and time is shown in.
+  const tz = me?.timezone;
+  if (isTimeZone(tz)) {
+    res.cookies.set(TZ_COOKIE, tz, {
       path: "/", sameSite: "lax", secure, maxAge: LOCALE_COOKIE_MAX_AGE,
     });
   }

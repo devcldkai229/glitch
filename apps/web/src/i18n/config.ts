@@ -24,6 +24,22 @@ export const INTL_TAG: Record<Locale, string> = {
   vi: "vi-VN",
 };
 
+/** Cookie with the account's IANA time zone (Identity user_profiles.timezone). */
+export const TZ_COOKIE = "glitch_tz";
+/** Used until the account's zone is known (GLITCH's home market). */
+export const DEFAULT_TIME_ZONE = "Asia/Ho_Chi_Minh";
+
+/** True for a zone Intl accepts (e.g. "Asia/Ho_Chi_Minh"). */
+export function isTimeZone(v: unknown): v is string {
+  if (typeof v !== "string" || v.length === 0 || v.length > 64 || !/^[A-Za-z0-9_+\-/]+$/.test(v)) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: v });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function isLocale(v: unknown): v is Locale {
   return typeof v === "string" && (LOCALES as readonly string[]).includes(v);
 }

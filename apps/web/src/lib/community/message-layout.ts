@@ -1,41 +1,44 @@
 /**
  * Message grouping / date helpers for Workspace V2 (presentation only).
- * Locale/timeZone fixed so SSR and client hydrate identically.
+ * Day boundaries, "Today"/"Yesterday" and times follow the account's language
+ * and time zone (I18nProvider sets them on <html>). Message lists render only
+ * after the client fetched them, so SSR never formats these.
  */
 
 import type { SampleMessage } from "@/data/community/types";
+import { INTL_TAG } from "../../i18n/config.ts";
+import { currentLocale, currentTimeZone, tNow } from "../../i18n/now.ts";
 
 const GROUP_MS = 5 * 60 * 1000;
-const LOCALE = "en-US";
-const TZ = "UTC";
 
 export type MessageListItem =
   | { kind: "date"; id: string; label: string; dateKey: string }
   | { kind: "unread"; id: string }
   | { kind: "message"; message: SampleMessage; showHeader: boolean };
 
-function dateKey(iso: string): string {
-  return iso.slice(0, 10);
+/** YYYY-MM-DD of an instant in the account time zone. */
+export function zonedDateKey(d: Date | string, timeZone: string = currentTimeZone()): string {
+  // en-CA formats dates as YYYY-MM-DD.
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
+    .format(typeof d === "string" ? new Date(d) : d);
 }
 
-function utcDateKey(d: Date): string {
-  return d.toISOString().slice(0, 10);
+function dateKey(iso: string): string {
+  return zonedDateKey(iso);
 }
 
 function dateLabel(iso: string): string {
-  const key = dateKey(iso);
-  const now = new Date();
-  const todayKey = utcDateKey(now);
-  const yday = new Date(now);
-  yday.setUTCDate(yday.getUTCDate() - 1);
-  if (key === todayKey) return "Today";
-  if (key === utcDateKey(yday)) return "Yesterday";
-  return new Date(iso).toLocaleDateString(LOCALE, {
+  const tz = currentTimeZone();
+  const key = zonedDateKey(iso, tz);
+  const now = Date.now();
+  if (key === zonedDateKey(new Date(now), tz)) return tNow("notif.groups.today");
+  if (key === zonedDateKey(new Date(now - 86_400_000), tz)) return tNow("notif.groups.yesterday");
+  return new Date(iso).toLocaleDateString(INTL_TAG[currentLocale()], {
     weekday: "short",
     month: "short",
     day: "numeric",
     year: "numeric",
-    timeZone: TZ,
+    timeZone: tz,
   });
 }
 
@@ -90,10 +93,10 @@ export function buildMessageListItems(
 }
 
 export function formatMessageTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString(LOCALE, {
+  return new Date(iso).toLocaleTimeString(INTL_TAG[currentLocale()], {
     hour: "numeric",
     minute: "2-digit",
-    timeZone: TZ,
+    timeZone: currentTimeZone(),
   });
 }
 
