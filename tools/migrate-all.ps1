@@ -32,8 +32,9 @@ foreach ($svc in $script:GlitchServices) {
   if (-not $isPy -and -not (Test-Path $migrateCmd)) {
     continue
   }
+  # The schema is the service name with '_' (voice-memory -> voice_memory).
   $migrateLine = if ($isPy) {
-    "& go run github.com/pressly/goose/v3/cmd/goose@v3.24.1 -dir migrations -table $($svc.Name).goose_db_version postgres `$env:MIGRATION_DATABASE_URL up"
+    "& go run github.com/pressly/goose/v3/cmd/goose@v3.24.1 -dir migrations -table $($svc.Name.Replace('-', '_')).goose_db_version postgres `$env:MIGRATION_DATABASE_URL up"
   } else {
     "& go run ./cmd/migrate up"
   }
