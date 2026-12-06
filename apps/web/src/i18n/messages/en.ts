@@ -141,6 +141,8 @@ export const en = {
     liveStarted: "{who} is live now",
     meetingReady: "Your meeting notes are ready",
     meetingAction: "An action item from a meeting was assigned to you",
+    dailyDigest_one: "Your daily digest is ready: {count} community",
+    dailyDigest_other: "Your daily digest is ready: {count} communities",
     payment: {
       paid: "Payment of {amount} received",
       paidTopup: "Your Coin top-up of {amount} went through",

@@ -139,6 +139,8 @@ export const vi: Messages = {
     liveStarted: "{who} đang phát trực tiếp",
     meetingReady: "Ghi chú cuộc họp của bạn đã sẵn sàng",
     meetingAction: "Bạn được giao một việc từ cuộc họp",
+    dailyDigest_one: "Bản tin hằng ngày của bạn đã sẵn sàng: {count} cộng đồng",
+    dailyDigest_other: "Bản tin hằng ngày của bạn đã sẵn sàng: {count} cộng đồng",
     payment: {
       paid: "Đã nhận thanh toán {amount}",
       paidTopup: "Nạp Coin {amount} thành công",

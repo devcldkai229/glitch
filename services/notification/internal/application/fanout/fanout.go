@@ -105,6 +105,8 @@ func (h *Handler) Handle(ctx context.Context, env Envelope) (Result, error) {
 		return h.payment(ctx, env)
 	case "voice_memory.report.ready", "voice_memory.action_item.confirmed":
 		return h.meetingNotes(ctx, env)
+	case "catchup.digest_ready":
+		return h.dailyDigest(ctx, env)
 	}
 	return Result{Skipped: true}, nil
 }
@@ -150,6 +152,43 @@ func (h *Handler) payment(ctx context.Context, env Envelope) (Result, error) {
 	inserted, err := h.Store.Insert(ctx, []ports.NewNotification{{
 		ID: uuid.Must(uuid.NewV7()), RecipientID: *recipient, SourceEventID: uuid.MustParse(env.EventID),
 		Type: notification.TypePayment, ObjectType: &objectType, ObjectID: intent, Title: &title, BodyPreview: &body,
+	}}, h.now())
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Inserted: inserted}, nil
+}
+
+// dailyDigest tells a user that their AI-5 daily digest is ready. The user
+// opted in through Catch-up settings, so channel preferences do not apply.
+// The payload carries ids and a date only, never digest text; Catch-up
+// re-checks access to every community when the digest is opened.
+func (h *Handler) dailyDigest(ctx context.Context, env Envelope) (Result, error) {
+	var p struct {
+		UserID       string   `json:"user_id"`
+		LocalDate    string   `json:"local_date"`
+		DigestIDs    []string `json:"digest_ids"`
+		CommunityIDs []string `json:"community_ids"`
+	}
+	if err := json.Unmarshal(env.Payload, &p); err != nil {
+		return Result{}, fmt.Errorf("%w: payload: %v", ErrPoison, err)
+	}
+	recipient := optID(p.UserID)
+	if recipient == nil || len(p.DigestIDs) == 0 {
+		return Result{}, fmt.Errorf("%w: %s ids", ErrPoison, env.EventType)
+	}
+	first := optID(p.DigestIDs[0])
+	if first == nil {
+		return Result{}, fmt.Errorf("%w: %s digest id", ErrPoison, env.EventType)
+	}
+	if _, err := time.Parse(time.DateOnly, p.LocalDate); err != nil {
+		return Result{}, fmt.Errorf("%w: %s local_date", ErrPoison, env.EventType)
+	}
+	raw, _ := json.Marshal(map[string]any{"local_date": p.LocalDate, "communities": len(p.CommunityIDs)})
+	body, objectType, title := string(raw), "daily_digest", env.EventType // the client maps the code to localized copy
+	inserted, err := h.Store.Insert(ctx, []ports.NewNotification{{
+		ID: uuid.Must(uuid.NewV7()), RecipientID: *recipient, SourceEventID: uuid.MustParse(env.EventID),
+		Type: notification.TypeSystem, ObjectType: &objectType, ObjectID: first, Title: &title, BodyPreview: &body,
 	}}, h.now())
 	if err != nil {
 		return Result{}, err
