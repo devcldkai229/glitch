@@ -45,6 +45,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/listroles"
 	"github.com/devcldkai229/glitch/services/community/internal/application/movechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/mypermissions"
+	"github.com/devcldkai229/glitch/services/community/internal/application/ownedcommunities"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchcategory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchmember"
@@ -79,6 +80,7 @@ type Deps struct {
 	InternalRoleMembers         *internalauthz.RoleMembersHandler
 	InternalChannel             *internalchannel.Handler
 	InternalMemberships         *internalmemberships.Handler
+	InternalOwnedCommunities    *ownedcommunities.Handler
 	Create                      *createcommunity.Handler
 	SlugAvailability            *slugavailability.Handler
 	Discover                    *discovercommunities.Handler
@@ -149,6 +151,7 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("POST /internal/v1/authz/check-batch", internalMW(http.HandlerFunc(handleInternalAuthzCheckBatch(deps.InternalAuthzBatch))))
 	mux.Handle("GET /internal/v1/channels/{id}", internalMW(http.HandlerFunc(handleInternalGetChannel(deps.InternalChannel))))
 	mux.Handle("GET /internal/v1/users/{id}/memberships", internalMW(http.HandlerFunc(handleInternalMemberships(deps.InternalMemberships))))
+	mux.Handle("GET /internal/v1/users/{id}/owned-communities", internalMW(http.HandlerFunc(handleInternalOwnedCommunities(deps.InternalOwnedCommunities))))
 	mux.Handle("POST /internal/v1/authz/check-users", internalMW(http.HandlerFunc(handleInternalAuthzCheckUsers(deps.InternalAuthzUsers))))
 	mux.Handle("POST /internal/v1/authz/community-check", internalMW(http.HandlerFunc(handleInternalAuthzCommunityCheck(deps.InternalAuthzCommunity))))
 	mux.Handle("GET /internal/v1/communities/{cid}/roles/{rid}/members", internalMW(http.HandlerFunc(handleInternalRoleMembers(deps.InternalRoleMembers))))

@@ -560,3 +560,39 @@ type PurgeRepository interface {
 type ObjectDeleter interface {
 	DeleteObject(ctx context.Context, objectKey string) error
 }
+
+// ErasureJob is a claimed account-erasure purge job (migration 00012).
+type ErasureJob struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	RequestID uuid.UUID
+	State     string
+	Attempts  int
+}
+
+// ErasureBatchInput runs one batch of a leased job.
+type ErasureBatchInput struct {
+	JobID             uuid.UUID
+	Owner             string
+	Limit             int
+	Lease             time.Duration
+	EventIDs          []uuid.UUID // ≥ Limit pre-generated ids (one per channel touched)
+	CompletionEventID uuid.UUID
+	Now               time.Time
+}
+
+// ErasureBatchResult reports one batch; Done = completion event written.
+type ErasureBatchResult struct {
+	Tombstoned int
+	Events     int
+	Total      int64
+	Done       bool
+}
+
+// ErasureRepository persists account erasure purge jobs.
+type ErasureRepository interface {
+	EnqueuePurge(ctx context.Context, userID, requestID uuid.UUID, now time.Time) (state string, err error)
+	ClaimPurge(ctx context.Context, owner string, lease time.Duration, now time.Time) (ErasureJob, bool, error)
+	PurgeBatch(ctx context.Context, in ErasureBatchInput) (ErasureBatchResult, error)
+	FailPurge(ctx context.Context, jobID uuid.UUID, owner string, maxAttempts int, code string) error
+}

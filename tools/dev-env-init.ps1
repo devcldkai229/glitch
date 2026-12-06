@@ -134,6 +134,14 @@ $sns = @{
   SNS_TOPIC_ARN = "arn:aws:sns:ap-southeast-1:000000000000:glitch-local-domain-events"
   SNS_ACCESS_KEY_ID = "test"; SNS_SECRET_ACCESS_KEY = "test"
 }
+# LocalStack SQS for the account erasure saga consumers (queue per service).
+function Get-SqsEnv([string]$Queue, [string]$UrlKey = "SQS_QUEUE_URL") {
+  return @{
+    SQS_ENDPOINT = "http://127.0.0.1:4566"; SQS_REGION = "ap-southeast-1"
+    $UrlKey = "http://127.0.0.1:4566/000000000000/glitch-local-$Queue"
+    SQS_ACCESS_KEY_ID = "test"; SQS_SECRET_ACCESS_KEY = "test"
+  }
+}
 
 # Host port of the compose Postgres (POSTGRES_PORT may move it off 5432 when
 # another local Postgres owns that port).
@@ -143,10 +151,16 @@ try {
   if ($mapped -match ':(\d+)$') { $pgPort = $Matches[1] }
 } catch { }
 Write-Host "Updating local env files (values are never printed):"
-Set-DotEnv $identityEnvPath @{
+$idVals = @{
   IDENTITY_INTERNAL_API_KEY = $keys.IDENTITY_INTERNAL_API_KEY; GRPC_PORT = "9081"
-  CACHE_REDIS_ADDRS = $cache; CACHE_REDIS_HOST_REMAP = "1"
-} "identity"
+  CACHE_REDIS_ADDRS = $cache; CACHE_REDIS_HOST_REMAP = "1"; REDIS_URL = "redis://127.0.0.1:6379"
+  # Deletion guard (#61) and the erasure saga (outbox-relay, deletion-worker).
+  COMMUNITY_INTERNAL_URL = "http://127.0.0.1:8082"; COMMUNITY_INTERNAL_API_KEY = $keys.COMMUNITY_INTERNAL_API_KEY
+}
+foreach ($k in $sns.Keys) { $idVals[$k] = $sns[$k] }
+$idSqs = Get-SqsEnv "identity"
+foreach ($k in $idSqs.Keys) { $idVals[$k] = $idSqs[$k] }
+Set-DotEnv $identityEnvPath $idVals "identity"
 
 foreach ($n in @("community", "messaging", "notification", "realtime", "subscription")) {
   $dir = & $svcDir $n
@@ -162,16 +176,22 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
     $v["MIGRATION_DATABASE_URL"] = "postgres://$($n)_migrate:$($dbPwEnc)@127.0.0.1:$($pgPort)/glitch?sslmode=disable&search_path=$n"
   }
   switch ($n) {
-    "community" { foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }; $v["GRPC_PORT"] = "9082"; $v.Remove("COMMUNITY_GRPC_ADDR") }
+    "community" {
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }; $v["GRPC_PORT"] = "9082"; $v.Remove("COMMUNITY_GRPC_ADDR")
+      $q = Get-SqsEnv "community"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
+    }
     "messaging" {
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
       foreach ($k in @("MESSAGING_INTERNAL_API_KEY", "MESSAGING_CONTENT_DELETION_KEY", "MESSAGING_RETENTION_KEY")) { $v[$k] = $keys[$k] }
+      $q = Get-SqsEnv "messaging" "ERASURE_SQS_QUEUE_URL"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
     }
     "subscription" {
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
       foreach ($k in @("SUBSCRIPTION_INTERNAL_API_KEY", "SUBSCRIPTION_QUOTA_KEY")) { $v[$k] = $keys[$k] }
+      $q = Get-SqsEnv "subscription"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
     }
     "notification" {
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
       $v["SQS_ENDPOINT"] = "http://127.0.0.1:4566"; $v["SQS_REGION"] = "ap-southeast-1"
       $v["SQS_QUEUE_URL"] = "http://127.0.0.1:4566/000000000000/glitch-local-notification"
       $v["SQS_ACCESS_KEY_ID"] = "test"; $v["SQS_SECRET_ACCESS_KEY"] = "test"

@@ -19,15 +19,25 @@ command -v awslocal >/dev/null || { echo "[glitch-localstack] awslocal missing: 
 REGION="${AWS_DEFAULT_REGION:-ap-southeast-1}"
 ACCOUNT="000000000000"
 TOPIC="glitch-local-domain-events"
-QUEUES=(glitch-local-realtime glitch-local-search glitch-local-moderation glitch-local-notification)
+QUEUES=(glitch-local-realtime glitch-local-search glitch-local-moderation glitch-local-notification
+        glitch-local-identity glitch-local-messaging glitch-local-community glitch-local-subscription)
 BUCKETS=(glitch-local-uploads glitch-local-assets)
 aws() { awslocal --region "$REGION" "$@"; }
 
 TOPIC_ARN=$(aws sns create-topic --name "$TOPIC" --query TopicArn --output text)
 echo "[glitch-localstack] topic $TOPIC_ARN"
 
-# Events the notification consumer handles (filter on the event_type attribute).
-NOTIFICATION_FILTER='{"event_type":["message.created","message.edited","message.deleted","member.kicked","member.banned","community.ownership_transferred"]}'
+# Per-queue filter on the event_type attribute: each consumer receives only
+# what it handles. Queues without an entry (realtime, search, moderation)
+# receive every durable event.
+declare -A FILTERS=(
+  [glitch-local-notification]='{"event_type":["message.created","message.edited","message.deleted","message.author_purged","member.kicked","member.banned","community.ownership_transferred","identity.user.deletion_started"]}'
+  # Account erasure saga: Identity collects each service's answer.
+  [glitch-local-identity]='{"event_type":["messaging.user_erasure_completed","community.user_erasure_completed","notification.user_erasure_completed","subscription.user_erasure_completed"]}'
+  [glitch-local-messaging]='{"event_type":["identity.user.deletion_started"]}'
+  [glitch-local-community]='{"event_type":["identity.user.deletion_started","entitlement.changed"]}'
+  [glitch-local-subscription]='{"event_type":["identity.user.deletion_started"]}'
+)
 
 for q in "${QUEUES[@]}"; do
   dlq_url=$(aws sqs create-queue --queue-name "$q-dlq" --attributes MessageRetentionPeriod=1209600 --query QueueUrl --output text)
@@ -46,8 +56,8 @@ JSON
   else
     sub="$existing"
   fi
-  if [[ "$q" == "glitch-local-notification" ]]; then
-    aws sns set-subscription-attributes --subscription-arn "$sub" --attribute-name FilterPolicy --attribute-value "$NOTIFICATION_FILTER"
+  if [[ -n "${FILTERS[$q]:-}" ]]; then
+    aws sns set-subscription-attributes --subscription-arn "$sub" --attribute-name FilterPolicy --attribute-value "${FILTERS[$q]}"
   fi
   echo "[glitch-localstack] queue $q (dlq $dlq_url) subscribed"
 done

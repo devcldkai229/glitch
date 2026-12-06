@@ -14,15 +14,18 @@ import (
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cachedrepo"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
+	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/communityclient"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/resendmail"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/s3store"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/avatar"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/canceldeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/checkblocks"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/completeonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/createblock"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/getdeletion"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getonboarding"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getpreferences"
@@ -114,7 +117,11 @@ func main() {
 	listSessionsH := &listsessions.Handler{Profiles: repo, Sessions: sessionRepo}
 	requestDeletionH := &requestdeletion.Handler{
 		Profiles: repo, Deletions: deletionRepo, GraceDays: cfg.AccountDeletionGraceDays,
+		// Fail closed: without Community the guard answers 503, never "no communities".
+		Ownership: &communityclient.Client{BaseURL: cfg.CommunityInternalURL, InternalKey: cfg.CommunityInternalKey},
 	}
+	getDeletionH := &getdeletion.Handler{Profiles: repo, Deletions: deletionRepo}
+	cancelDeletionH := &canceldeletion.Handler{Profiles: repo, Deletions: deletionRepo}
 	resolveBatchH := &resolvebatch.Handler{Profiles: repo}
 	resolveByOIDCH := &resolvebyoidc.Handler{Profiles: repo}
 	checkBlocksH := &checkblocks.Handler{Blocks: blockRepo}
@@ -192,6 +199,8 @@ func main() {
 		ListBlocks:         listBlocksH,
 		Unblock:            unblockH,
 		ListSessions:       listSessionsH,
+		GetDeletion:        getDeletionH,
+		CancelDeletion:     cancelDeletionH,
 		RequestDeletion:    requestDeletionH,
 		ResolveBatch:       resolveBatchH,
 		CheckBlocks:        checkBlocksH,

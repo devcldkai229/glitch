@@ -938,3 +938,17 @@ type CommunityRepository interface {
 	CancelOwnershipTransfer(ctx context.Context, in CancelOwnershipTransferInput) (OwnershipTransferRow, error)
 	ListAuditLog(ctx context.Context, communityID uuid.UUID, resourceType *string, cursor *AuditLogCursor, limit int) ([]AuditLogRow, error)
 }
+
+// OwnedCommunity is one row of #61 (Identity's deletion guard).
+type OwnedCommunity struct {
+	ID   uuid.UUID `json:"id"`
+	Slug string    `json:"slug"`
+	Name string    `json:"name"`
+}
+
+// ErasureRepository serves the account erasure saga.
+type ErasureRepository interface {
+	OwnedActive(ctx context.Context, userID uuid.UUID) ([]OwnedCommunity, error)
+	// EraseUserStep runs one short transaction; done=true after the completion event.
+	EraseUserStep(ctx context.Context, userID, requestID uuid.UUID, now time.Time) (bool, error)
+}

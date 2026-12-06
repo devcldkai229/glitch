@@ -142,6 +142,26 @@ func (p *Profiles) evict(ctx context.Context, pr userprofile.Profile, oldHandle 
 	p.Cache.Evict(ctx, keys...)
 }
 
+// EvictUser drops every cached key of a user whose row changed outside this
+// decorator (deletion request, cancel). The uncached read names the oidc key.
+func (p *Profiles) EvictUser(ctx context.Context, id uuid.UUID) {
+	if p == nil || p.Cache == nil {
+		return
+	}
+	if pr, err := p.ProfileRepository.FindByID(ctx, id); err == nil {
+		p.evict(ctx, pr, "")
+	}
+}
+
+// EvictProfile drops the keys of a profile as it was before an outside
+// change (erasure frees the handle, so the old handle key must go too).
+func (p *Profiles) EvictProfile(ctx context.Context, before userprofile.Profile) {
+	if p == nil || p.Cache == nil {
+		return
+	}
+	p.evict(ctx, before, before.HandleNormalized)
+}
+
 func (p *Profiles) previousHandle(ctx context.Context, id uuid.UUID) string {
 	if p.Cache == nil {
 		return ""

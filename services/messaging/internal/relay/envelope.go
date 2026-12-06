@@ -90,6 +90,9 @@ type Target struct {
 // means the payload lacks the id its event type routes on (the row is parked).
 func RedisChannelFor(t Target) (string, bool) {
 	switch t.EventType {
+	case "messaging.user_erasure_completed":
+		// Saga answer to Identity; on Redis only the erased user's own sessions see it.
+		return userChannel(t.UserID)
 	case "read_cursor.advanced":
 		// Private to the reader: never fanned out on the channel.
 		return userChannel(t.UserID)

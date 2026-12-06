@@ -110,6 +110,9 @@ type Store interface {
 	OnMessageChanged(ctx context.Context, messageID uuid.UUID, revision int64, preview *string, deleted bool, now time.Time) (int64, error)
 	// CancelMemberMessages hides a removed member's message notifications of a community.
 	CancelMemberMessages(ctx context.Context, userID, communityID uuid.UUID, now time.Time) (int64, error)
+	// EraseUserStep runs one batch of account erasure; done=true once the
+	// notification.user_erasure_completed answer is written.
+	EraseUserStep(ctx context.Context, userID, requestID uuid.UUID, now time.Time) (bool, error)
 
 	List(ctx context.Context, userID uuid.UUID, unreadOnly bool, after *Cursor, limit int) ([]Item, error)
 	// UnreadCount counts at most capAt unread rows.

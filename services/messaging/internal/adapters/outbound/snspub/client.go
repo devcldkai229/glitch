@@ -32,6 +32,9 @@ var durableEvents = map[string]bool{
 	"message.deleted": true,
 	"thread.created":  true,
 	"thread.updated":  true,
+	// Account erasure: one event per channel per batch, and the saga answer.
+	"message.author_purged":            true,
+	"messaging.user_erasure_completed": true,
 }
 
 // Durable reports whether an event type is published to SNS.
