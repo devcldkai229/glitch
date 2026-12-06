@@ -174,7 +174,7 @@ func TestSubscribeTrialLifecycleToExpiry(t *testing.T) {
 		t.Fatalf("worker changed %d", n)
 	}
 	st, _ = e.store.Get(ctx, st.Sub.ID)
-	if st.Sub.Status != "ACTIVE" || st.OpenInvoice == nil || st.OpenInvoice.TotalMinor != 499 {
+	if st.Sub.Status != "ACTIVE" || st.OpenInvoice == nil || st.OpenInvoice.TotalMinor != 99000 {
 		t.Fatalf("after trial: %+v invoice=%+v", st.Sub.Status, st.OpenInvoice)
 	}
 	if n := e.runWorker(); n != 0 {
@@ -386,7 +386,7 @@ func TestUpgradeProratedAndDowngradeScheduled(t *testing.T) {
 	// A higher tier plan (not seeded: tests only) to exercise upgrade/downgrade.
 	maxPlan, maxVersion := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
 	if _, err := e.db.Exec(`INSERT INTO subscription.plans (id, code, name, scope, tier_rank, state, billing_period, price_minor, currency, effective_from)
-		VALUES ($1, 'COMMUNITY_MAX', 'Community Max', 'COMMUNITY', 20, 'ACTIVE', 'MONTHLY', 5999, 'USD', now())`, maxPlan); err != nil {
+		VALUES ($1, 'COMMUNITY_MAX', 'Community Max', 'COMMUNITY', 20, 'ACTIVE', 'MONTHLY', 999000, 'VND', now())`, maxPlan); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.db.Exec(`INSERT INTO subscription.plan_versions (id, plan_id, revision, valid_from) VALUES ($1, $2, 1, now())`, maxVersion, maxPlan); err != nil {
@@ -403,7 +403,7 @@ func TestUpgradeProratedAndDowngradeScheduled(t *testing.T) {
 	if err != nil || st.Plan.Code != "COMMUNITY_MAX" || st.OpenInvoice == nil {
 		t.Fatalf("upgrade: %+v %v", st.Plan.Code, err)
 	}
-	if amount := st.OpenInvoice.TotalMinor; amount <= 0 || amount >= 5999-1999 {
+	if amount := st.OpenInvoice.TotalMinor; amount <= 0 || amount >= 999000-399000 {
 		t.Fatalf("prorated amount %d must be a fraction of the difference", amount)
 	}
 	if f := e.feature("COMMUNITY", e.community, "community.member_limit"); *f.Limit != 200000 {
@@ -426,7 +426,7 @@ func TestUpgradeProratedAndDowngradeScheduled(t *testing.T) {
 	e.clock.Advance(20 * 24 * time.Hour)
 	e.runWorker()
 	st, _ = e.store.Get(ctx, st.Sub.ID)
-	if st.Plan.Code != "COMMUNITY_PRO" || st.ScheduledPlan != nil || st.OpenInvoice == nil || st.OpenInvoice.TotalMinor != 1999 {
+	if st.Plan.Code != "COMMUNITY_PRO" || st.ScheduledPlan != nil || st.OpenInvoice == nil || st.OpenInvoice.TotalMinor != 399000 {
 		t.Fatalf("after renewal: plan=%s scheduled=%v invoice=%+v", st.Plan.Code, st.ScheduledPlan, st.OpenInvoice)
 	}
 	if f := e.feature("COMMUNITY", e.community, "community.member_limit"); *f.Limit != 50000 {

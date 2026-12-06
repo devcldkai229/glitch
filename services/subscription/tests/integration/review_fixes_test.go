@@ -101,7 +101,7 @@ func TestTrialDowngradeAppliesAtTrialEnd(t *testing.T) {
 	ctx := context.Background()
 	maxPlan, maxVersion := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
 	if _, err := e.db.Exec(`INSERT INTO subscription.plans (id, code, name, scope, tier_rank, state, billing_period, price_minor, currency, trial_days, effective_from)
-		VALUES ($1, 'COMMUNITY_MAX', 'Community Max', 'COMMUNITY', 20, 'ACTIVE', 'YEARLY', 59990, 'USD', 14, now())`, maxPlan); err != nil {
+		VALUES ($1, 'COMMUNITY_MAX', 'Community Max', 'COMMUNITY', 20, 'ACTIVE', 'YEARLY', 9990000, 'VND', 14, now())`, maxPlan); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.db.Exec(`INSERT INTO subscription.plan_versions (id, plan_id, revision, valid_from) VALUES ($1, $2, 1, now())`, maxVersion, maxPlan); err != nil {

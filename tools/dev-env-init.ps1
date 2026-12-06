@@ -118,6 +118,10 @@ $keys = @{
   MESSAGING_RETENTION_KEY         = Get-Or-NewKey "MESSAGING_RETENTION_KEY" @($existing["messaging"])
   SUBSCRIPTION_INTERNAL_API_KEY   = Get-Or-NewKey "SUBSCRIPTION_INTERNAL_API_KEY" @($existing["subscription"])
   SUBSCRIPTION_QUOTA_KEY          = Get-Or-NewKey "SUBSCRIPTION_QUOTA_KEY" @($existing["subscription"])
+  # Payments (GL-ADR-028): card fingerprint HMAC key and the local PayOS mock's merchant keys.
+  PAYMENT_CARD_FINGERPRINT_KEY    = Get-Or-NewKey "PAYMENT_CARD_FINGERPRINT_KEY" @($existing["subscription"])
+  PAYOS_API_KEY                   = Get-Or-NewKey "PAYOS_API_KEY" @($existing["subscription"])
+  PAYOS_CHECKSUM_KEY              = Get-Or-NewKey "PAYOS_CHECKSUM_KEY" @($existing["subscription"])
 }
 
 $cache = "127.0.0.1:7001,127.0.0.1:7002,127.0.0.1:7003,127.0.0.1:7004,127.0.0.1:7005,127.0.0.1:7006"
@@ -193,6 +197,14 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
     "subscription" {
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
       foreach ($k in @("SUBSCRIPTION_INTERNAL_API_KEY", "SUBSCRIPTION_QUOTA_KEY")) { $v[$k] = $keys[$k] }
+      # PayOS: the local mock (cmd/payos-mock) unless real merchant keys are already set.
+      $sub = $existing["subscription"]
+      if (-not $sub.ContainsKey("PAYOS_BASE_URL") -or (Test-Placeholder $sub["PAYOS_BASE_URL"]) -or $sub["PAYOS_BASE_URL"] -like "http://127.0.0.1:*") {
+        $v["PAYOS_BASE_URL"] = "http://127.0.0.1:8099"; $v["PAYOS_CLIENT_ID"] = "glitch-local-mock"
+        $v["PAYOS_API_KEY"] = $keys.PAYOS_API_KEY; $v["PAYOS_CHECKSUM_KEY"] = $keys.PAYOS_CHECKSUM_KEY
+      }
+      $v["PAYMENT_CARD_FINGERPRINT_KEY"] = $keys.PAYMENT_CARD_FINGERPRINT_KEY
+      $v["PAYMENT_RETURN_URL"] = "http://localhost:3000/app/billing/return"
       $q = Get-SqsEnv "subscription"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
     }
     "notification" {
