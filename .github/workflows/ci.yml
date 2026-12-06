@@ -5,7 +5,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, develop]
 
 permissions:
   contents: read
@@ -77,6 +77,54 @@ jobs:
 
       - name: Shared copies in sync
         run: node tools/check-cachex-sync.mjs
+
+  # Supply chain (DRIFT-18): leaked secrets, vulnerable shipped dependencies,
+  # and an SBOM of the repository. Always runs; no credentials beyond the
+  # job's read-only GITHUB_TOKEN.
+  supply-chain:
+    name: Secrets, dependency audit, SBOM
+    runs-on: ubuntu-latest
+    env:
+      UV_VERSION: "0.13.6"
+    steps:
+      - name: Checkout (full history for the secret scan)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+          GITLEAKS_ENABLE_SUMMARY: "true"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d # v4.1.0
+        with:
+          version: 10.20.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: "22"
+
+      - name: npm audit (shipped dependencies, high and above)
+        run: pnpm audit --prod --audit-level=high
+
+      - name: Python audit (uv.lock, pip-audit)
+        run: |
+          pipx install "uv==${UV_VERSION}"
+          uv export --frozen --all-packages --no-dev --no-emit-workspace --format requirements-txt -o "$RUNNER_TEMP/py-requirements.txt"
+          uvx pip-audit@2.10.0 -r "$RUNNER_TEMP/py-requirements.txt" --disable-pip --require-hashes
+
+      - name: SBOM (CycloneDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: cyclonedx-json
+          artifact-name: glitch-sbom.cdx.json
+          upload-release-assets: false
 
   web:
     name: Web (apps/web)
@@ -159,7 +207,14 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Lint / vet / test / build
+        env:
+          # DRIFT-16: an unavailable container fails the run instead of skipping.
+          GLITCH_REQUIRE_DOCKER: "1"
         run: npx nx run-many -t="lint,vet,test-unit,test-integration,build" -p ${{ matrix.service }} --parallel=1
+
+      - name: Vulnerability check (govulncheck, called code only)
+        working-directory: ${{ matrix.service == 'go-platform' && 'libs/go/platform' || format('services/{0}', matrix.service) }}
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
   # Python AI services (GL-ADR-029): uv workspace with one lock file.
   # Integration tests use testcontainers (Postgres 17 + Elasticsearch 8) on
