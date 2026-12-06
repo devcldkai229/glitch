@@ -7,13 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devcldkai229/glitch/services/gateway-auth/internal/application/fixture"
 	"github.com/devcldkai229/glitch/services/gateway-auth/internal/application/verify"
 	"github.com/golang-jwt/jwt/v5"
 )
 
 func TestStaticVerifier_ValidToken(t *testing.T) {
-	keys, err := fixture.Ensure("https://fixture.glitch.local/local", "glitch-local-client")
+	keys, err := ensureKeys("https://fixture.glitch.local/local", "glitch-local-client")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +39,7 @@ func TestStaticVerifier_ValidToken(t *testing.T) {
 }
 
 func TestStaticVerifier_Expired(t *testing.T) {
-	keys, err := fixture.Ensure("https://fixture.glitch.local/local", "glitch-local-client")
+	keys, err := ensureKeys("https://fixture.glitch.local/local", "glitch-local-client")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +69,7 @@ func TestStaticVerifier_Expired(t *testing.T) {
 }
 
 func TestStaticVerifier_AlgNone(t *testing.T) {
-	keys, err := fixture.Ensure("https://fixture.glitch.local/local", "glitch-local-client")
+	keys, err := ensureKeys("https://fixture.glitch.local/local", "glitch-local-client")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +88,7 @@ func TestStaticVerifier_AlgNone(t *testing.T) {
 }
 
 func TestStaticVerifier_WrongIssuer(t *testing.T) {
-	keys, err := fixture.Ensure("https://fixture.glitch.local/local", "glitch-local-client")
+	keys, err := ensureKeys("https://fixture.glitch.local/local", "glitch-local-client")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +117,7 @@ func TestStaticVerifier_WrongIssuer(t *testing.T) {
 }
 
 func TestStaticVerifier_WrongClientID(t *testing.T) {
-	keys, err := fixture.Ensure("https://fixture.glitch.local/local", "glitch-local-client")
+	keys, err := ensureKeys("https://fixture.glitch.local/local", "glitch-local-client")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +161,7 @@ func TestStaticVerifier_MissingToken(t *testing.T) {
 }
 
 func TestStaticVerifier_RejectsIDToken(t *testing.T) {
-	keys, err := fixture.Ensure("https://fixture.glitch.local/local", "glitch-local-client")
+	keys, err := ensureKeys("https://fixture.glitch.local/local", "glitch-local-client")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +190,7 @@ func TestStaticVerifier_RejectsIDToken(t *testing.T) {
 }
 
 func TestStaticVerifier_RejectsAudOnlyWithoutClientID(t *testing.T) {
-	keys, err := fixture.Ensure("https://fixture.glitch.local/local", "glitch-local-client")
+	keys, err := ensureKeys("https://fixture.glitch.local/local", "glitch-local-client")
 	if err != nil {
 		t.Fatal(err)
 	}

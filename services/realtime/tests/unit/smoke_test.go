@@ -44,7 +44,7 @@ func TestLoadUsesEnvPort(t *testing.T) {
 	}
 }
 
-func TestLoadFailsFastWithoutRedisOrCognito(t *testing.T) {
+func TestLoadFailsFastWithoutRedisOrAuth(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("REDIS_URL", "")
 	if _, err := config.Load(config.DefaultPort); err == nil {

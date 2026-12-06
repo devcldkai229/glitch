@@ -118,7 +118,7 @@ $idEnv = Read-DotEnv $identityEnvPath
 
 # Identity issues the access tokens (GL-ADR-065); every service verifies them.
 $issuer = $idEnv["AUTH_ISSUER"]
-if ((Test-Placeholder $issuer) -or $issuer -like "https://cognito-idp.*") { $issuer = "https://auth.glitch.local" }
+if (Test-Placeholder $issuer) { $issuer = "https://auth.glitch.local" }
 $clientId = $idEnv["AUTH_CLIENT_ID"]
 if (Test-Placeholder $clientId) { $clientId = "glitch-web" }
 $jwks = "http://localhost:8081/.well-known/jwks.json"
@@ -277,7 +277,12 @@ if (Test-Placeholder $idEnv["SMTP_ADDR"]) { $idVals["SMTP_ADDR"] = "localhost:10
 if (Test-Placeholder $idEnv["WEB_BASE_URL"]) { $idVals["WEB_BASE_URL"] = "http://localhost:3000" }
 Set-DotEnv $identityEnvPath $idVals "identity"
 
-Set-DotEnv $dockerEnvPath @{ ELASTIC_PASSWORD = $esPw; LIVEKIT_API_SECRET = $keys.LIVEKIT_API_SECRET } "deploy/docker"
+# gateway-auth in Compose verifies Identity tokens; the old fixture mode is gone (GL-ADR-065).
+Set-DotEnv $dockerEnvPath @{
+  ELASTIC_PASSWORD = $esPw; LIVEKIT_API_SECRET = $keys.LIVEKIT_API_SECRET
+  AUTH_MODE = "jwks"; AUTH_ISSUER = $issuer; AUTH_CLIENT_ID = $clientId
+  JWKS_URL = "http://host.docker.internal:8081/.well-known/jwks.json"
+} "deploy/docker"
 
 foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory")) {
   $dir = & $svcDir $n

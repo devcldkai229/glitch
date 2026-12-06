@@ -31,7 +31,7 @@ func TestFriendships(t *testing.T) {
 	db := mustOpenDB(t, dsn)
 	friends := pgadapter.NewFriendshipRepo(db)
 	ctx := context.Background()
-	const iss = "https://cognito-idp.example.com/pool"
+	const iss = "https://auth.glitch.test"
 	syncH := &syncprofile.Handler{Repo: profileRepo, Preferences: pgadapter.NewPreferenceRepo(db)}
 	type user struct {
 		id  uuid.UUID

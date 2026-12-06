@@ -41,7 +41,7 @@ func mintAccess(t *testing.T, priv *rsa.PrivateKey, iss, client, sub string, exp
 
 func TestStaticVerifier_Valid(t *testing.T) {
 	priv := newTestKey(t)
-	iss := "https://cognito-idp.ap-southeast-1.amazonaws.com/pool"
+	iss := "https://auth.glitch.test"
 	client := "client-1"
 	v := &auth.StaticVerifier{Issuer: iss, ClientID: client, PublicKey: &priv.PublicKey}
 	tok := mintAccess(t, priv, iss, client, "sub-1", time.Now().Add(time.Hour))
@@ -56,7 +56,7 @@ func TestStaticVerifier_Valid(t *testing.T) {
 
 func TestStaticVerifier_RejectIDToken(t *testing.T) {
 	priv := newTestKey(t)
-	iss := "https://cognito-idp.ap-southeast-1.amazonaws.com/pool"
+	iss := "https://auth.glitch.test"
 	client := "client-1"
 	v := &auth.StaticVerifier{Issuer: iss, ClientID: client, PublicKey: &priv.PublicKey}
 	claims := jwt.MapClaims{
@@ -72,7 +72,7 @@ func TestStaticVerifier_RejectIDToken(t *testing.T) {
 
 func TestStaticVerifier_WrongClient(t *testing.T) {
 	priv := newTestKey(t)
-	iss := "https://cognito-idp.ap-southeast-1.amazonaws.com/pool"
+	iss := "https://auth.glitch.test"
 	v := &auth.StaticVerifier{Issuer: iss, ClientID: "expected", PublicKey: &priv.PublicKey}
 	tok := mintAccess(t, priv, iss, "other", "sub-1", time.Now().Add(time.Hour))
 	if _, err := v.Verify(context.Background(), tok); err == nil {
@@ -93,7 +93,7 @@ func TestStaticVerifier_AlgNone(t *testing.T) {
 
 func TestStaticVerifier_Expired(t *testing.T) {
 	priv := newTestKey(t)
-	iss := "https://cognito-idp.ap-southeast-1.amazonaws.com/pool"
+	iss := "https://auth.glitch.test"
 	client := "client-1"
 	v := &auth.StaticVerifier{Issuer: iss, ClientID: client, PublicKey: &priv.PublicKey}
 	tok := mintAccess(t, priv, iss, client, "sub-1", time.Now().Add(-time.Hour))

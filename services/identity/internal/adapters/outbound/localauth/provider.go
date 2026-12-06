@@ -1,5 +1,5 @@
 // Package localauth is Identity's own credential store and token issuer
-// (GL-ADR-065, replaces AWS Cognito): argon2id passwords, one-time email codes,
+// (GL-ADR-065): argon2id passwords, one-time email codes,
 // RS256 access tokens and rotating refresh tokens. Nothing here calls an
 // external identity provider.
 package localauth

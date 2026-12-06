@@ -29,7 +29,7 @@ func TestPreferences_EnsureUniqueAndOptimisticUpdate(t *testing.T) {
 	ctx := context.Background()
 	syncH := &syncprofile.Handler{Repo: profileRepo, Preferences: prefRepo}
 	p, err := syncH.Handle(ctx, syncprofile.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-prefs", PreferredHandle: "prefuser",
+		Issuer: "https://auth.glitch.test", Subject: "sub-prefs", PreferredHandle: "prefuser",
 	})
 	if err != nil {
 		t.Fatalf("sync: %v", err)
@@ -135,7 +135,7 @@ func TestPreferences_OutboxFailureRollsBack(t *testing.T) {
 	now := time.Now().UTC()
 	uid := uuid.Must(uuid.NewV7())
 	p := userprofile.Profile{
-		ID: uid, OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: "sub-roll",
+		ID: uid, OIDCIssuer: "https://auth.glitch.test", OIDCSubject: "sub-roll",
 		Handle: "rolluser", HandleNormalized: "rolluser", DisplayName: "Roll",
 		AvatarKind: userprofile.AvatarKindNone,
 		Status:     userprofile.UserStatusActive, ProfileVisibility: userprofile.VisibilityPublic,

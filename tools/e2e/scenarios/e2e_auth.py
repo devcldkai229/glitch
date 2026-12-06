@@ -20,7 +20,7 @@ with sync_playwright() as p:
     check("Google button text", "Google" in txt, txt)
     check("Google icon present", g.locator("svg path").count() == 4)
     body = pg.locator("body").inner_text()
-    check("no SSO notice", "Cognito" not in body and "SSO" not in body)
+    check("no SSO notice", "SSO" not in body)
     pg.screenshot(path=os.path.join(SHOTS, "login-google.png"))
     # 2. Click: BFF binds the browser, Identity starts code + PKCE with Google
     #    (GL-ADR-065). Stop before Google; the binding never leaves as a raw value.

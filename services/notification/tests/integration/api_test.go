@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	iss      = "https://cognito.test/pool"
+	iss      = "https://auth.glitch.test"
 	clientID = "notification-test-client"
 )
 

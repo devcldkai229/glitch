@@ -34,7 +34,7 @@ import (
 )
 
 const (
-	testIssuer = "https://cognito.test/pool"
+	testIssuer = "https://auth.glitch.test"
 	testClient = "messaging-test-client"
 )
 

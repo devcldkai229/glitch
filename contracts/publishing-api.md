@@ -1,7 +1,7 @@
 # Publishing API (GL-ADR-038) — Glints
 
 Service: `services/publishing` (:8092, schema `publishing`). Browser access only through the BFF gateway
-`/api/gw/publishing/v1/*` (session access token attached server-side). Every route needs a verified Cognito
+`/api/gw/publishing/v1/*` (session access token attached server-side). Every route needs a verified Identity
 access token; `/internal/*` is never routed from the edge (Traefik internal-block + BFF prefix allowlist).
 
 Status: **IMPLEMENTED (M2 backend + M3 web, 2026-11-29)**. Web reads go through the BFF aggregate `/api/bff/glints/<path>` (same paths as below, GET only, plus profile/community/channel names); writes go through `/api/gw/publishing/v1/*`.

@@ -12,7 +12,7 @@ servers:
   - url: http://127.0.0.1:8094
     description: local host run
 security:
-  - cognitoAccess: []
+  - bearerAuth: []
 tags:
   - name: wallet
   - name: gifts
@@ -206,7 +206,7 @@ paths:
         "400": { $ref: "#/components/responses/Invalid" }
 components:
   securitySchemes:
-    cognitoAccess: { type: http, scheme: bearer, bearerFormat: JWT, description: "Cognito access token (token_use=access); the BFF attaches it" }
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT, description: "Identity access token (token_use=access); the BFF attaches it" }
   parameters:
     Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     BroadcastId: { name: id, in: path, required: true, description: broadcast id, schema: { type: string, format: uuid } }

@@ -90,7 +90,7 @@ func TestGetProfile_VisibilityPrivate(t *testing.T) {
 	putProfile(repo, "other", "bob")
 
 	h := &getprofile.Handler{Repo: repo}
-	viewerOther := getprofile.Viewer{Issuer: "https://cognito-idp.example.com/pool", Subject: "other"}
+	viewerOther := getprofile.Viewer{Issuer: "https://auth.glitch.test", Subject: "other"}
 	// A stranger sees a locked profile: basics only, no bio.
 	owner.Bio = strPtr("secret bio")
 	_ = repo.Update(context.Background(), owner)
@@ -99,7 +99,7 @@ func TestGetProfile_VisibilityPrivate(t *testing.T) {
 		t.Fatalf("private to other: %+v err=%v", v, err)
 	}
 
-	viewerOwner := getprofile.Viewer{Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1"}
+	viewerOwner := getprofile.Viewer{Issuer: "https://auth.glitch.test", Subject: "sub-1"}
 	p, err := h.ByHandle(context.Background(), viewerOwner, "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -227,7 +227,7 @@ func TestProvision_Idempotent(t *testing.T) {
 	h := &provision.Handler{Sync: syncH}
 
 	p1, err := h.Handle(context.Background(), provision.Input{
-		OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: "sub-x", PreferredHandle: "preferred",
+		OIDCIssuer: "https://auth.glitch.test", OIDCSubject: "sub-x", PreferredHandle: "preferred",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +236,7 @@ func TestProvision_Idempotent(t *testing.T) {
 		t.Fatalf("handle=%s", p1.HandleNormalized)
 	}
 	p2, err := h.Handle(context.Background(), provision.Input{
-		OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: "sub-x",
+		OIDCIssuer: "https://auth.glitch.test", OIDCSubject: "sub-x",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -268,7 +268,7 @@ func TestHTTP_HandleAvailabilityAndProvision(t *testing.T) {
 
 	rr = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, "/internal/users/provision", strings.NewReader(
-		`{"oidc_issuer":"https://cognito-idp.example.com/pool","oidc_subject":"sub-new","preferred_handle":"charlie"}`,
+		`{"oidc_issuer":"https://auth.glitch.test","oidc_subject":"sub-new","preferred_handle":"charlie"}`,
 	))
 	req.Header.Set("X-Glitch-Internal-Key", "test-internal-key")
 	mux.ServeHTTP(rr, req)

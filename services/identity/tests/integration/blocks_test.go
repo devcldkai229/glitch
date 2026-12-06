@@ -32,13 +32,13 @@ func TestBlocks_UniqueConcurrentUpsertOutboxAndList(t *testing.T) {
 	ctx := context.Background()
 	syncH := &syncprofile.Handler{Repo: profileRepo, Preferences: prefRepo}
 	alice, err := syncH.Handle(ctx, syncprofile.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-alice-b", PreferredHandle: "aliceb",
+		Issuer: "https://auth.glitch.test", Subject: "sub-alice-b", PreferredHandle: "aliceb",
 	})
 	if err != nil {
 		t.Fatalf("alice: %v", err)
 	}
 	bob, err := syncH.Handle(ctx, syncprofile.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-bob-b", PreferredHandle: "bobb",
+		Issuer: "https://auth.glitch.test", Subject: "sub-bob-b", PreferredHandle: "bobb",
 	})
 	if err != nil {
 		t.Fatalf("bob: %v", err)
@@ -167,13 +167,13 @@ func TestBlocks_OutboxFailureRollsBack(t *testing.T) {
 	bobID := uuid.Must(uuid.NewV7())
 	for _, p := range []userprofile.Profile{
 		{
-			ID: aliceID, OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: "sub-roll-a",
+			ID: aliceID, OIDCIssuer: "https://auth.glitch.test", OIDCSubject: "sub-roll-a",
 			Handle: "rolla", HandleNormalized: "rolla", DisplayName: "A",
 			AvatarKind: userprofile.AvatarKindNone, Status: userprofile.UserStatusActive,
 			ProfileVisibility: userprofile.VisibilityPublic, CreatedAt: now, UpdatedAt: now, Version: 1,
 		},
 		{
-			ID: bobID, OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: "sub-roll-b",
+			ID: bobID, OIDCIssuer: "https://auth.glitch.test", OIDCSubject: "sub-roll-b",
 			Handle: "rollb", HandleNormalized: "rollb", DisplayName: "B",
 			AvatarKind: userprofile.AvatarKindNone, Status: userprofile.UserStatusActive,
 			ProfileVisibility: userprofile.VisibilityPublic, CreatedAt: now, UpdatedAt: now, Version: 1,
@@ -193,7 +193,7 @@ func TestBlocks_OutboxFailureRollsBack(t *testing.T) {
 
 	createH := &createblock.Handler{Profiles: profileRepo, Blocks: blockRepo}
 	_, err = createH.Handle(context.Background(), createblock.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-roll-a", BlockedUserID: bobID,
+		Issuer: "https://auth.glitch.test", Subject: "sub-roll-a", BlockedUserID: bobID,
 	})
 	if err == nil {
 		t.Fatal("expected outbox failure")
@@ -219,13 +219,13 @@ func TestBlocks_ListExplainPredicate(t *testing.T) {
 	ctx := context.Background()
 	syncH := &syncprofile.Handler{Repo: profileRepo, Preferences: prefRepo}
 	alice, err := syncH.Handle(ctx, syncprofile.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-explain-a", PreferredHandle: "expla",
+		Issuer: "https://auth.glitch.test", Subject: "sub-explain-a", PreferredHandle: "expla",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	bob, err := syncH.Handle(ctx, syncprofile.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-explain-b", PreferredHandle: "explb",
+		Issuer: "https://auth.glitch.test", Subject: "sub-explain-b", PreferredHandle: "explb",
 	})
 	if err != nil {
 		t.Fatal(err)

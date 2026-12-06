@@ -11,7 +11,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 )
 
-// Input identifies the authenticated Cognito principal.
+// Input identifies the authenticated principal.
 type Input struct {
 	Issuer  string
 	Subject string

@@ -186,7 +186,7 @@ func TestPostLoginAPIMatrix(t *testing.T) {
 	do(t, http.MethodGet, "/users/by-handle/bob", "", auth, http.StatusOK)
 
 	do(t, http.MethodPost, "/internal/users/provision",
-		`{"oidc_issuer":"https://cognito-idp.example.com/pool","oidc_subject":"sub-provisioned","preferred_handle":"provuser"}`,
+		`{"oidc_issuer":"https://auth.glitch.test","oidc_subject":"sub-provisioned","preferred_handle":"provuser"}`,
 		internal, http.StatusOK)
 	batchBody := `{"user_ids":["` + bob.ID.String() + `","` + alice.ID.String() + `","` + uuid.Must(uuid.NewV7()).String() + `"]}`
 	batchRec := do(t, http.MethodPost, "/internal/users/resolve-batch", batchBody, internal, http.StatusOK)

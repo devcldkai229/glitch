@@ -6,7 +6,7 @@ Browser access only through the web BFF: `/api/gw/search/v1/*` (search, ask canc
 
 ## Auth
 
-Public routes need a Cognito **access** token (`Authorization: Bearer`), verified by Search itself (RS256, issuer, `client_id`, `token_use=access`, expiry). `X-Glitch-*` headers, when present, must match the claims. The user comes from Identity `ResolveByOIDC` (ACTIVE only).
+Public routes need an Identity **access** token (`Authorization: Bearer`), verified by Search itself (RS256, issuer, `client_id`, `token_use=access`, expiry). `X-Glitch-*` headers, when present, must match the claims. The user comes from Identity `ResolveByOIDC` (ACTIVE only).
 
 | Case | Status |
 |---|---|

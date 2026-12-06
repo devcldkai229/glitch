@@ -29,7 +29,7 @@ func TestGRPCUsersResolveAndAuth(t *testing.T) {
 	t.Cleanup(cleanup)
 	_, repo := migrateAndRepo(t, dsn)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	p := userprofile.Profile{ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: "sub-g",
+	p := userprofile.Profile{ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://auth.glitch.test", OIDCSubject: "sub-g",
 		Handle: "grpcuser", HandleNormalized: "grpcuser", DisplayName: "G", AvatarKind: userprofile.AvatarKindNone,
 		Status: userprofile.UserStatusActive, ProfileVisibility: userprofile.VisibilityPublic, CreatedAt: now, UpdatedAt: now, Version: 1}
 	seedProfile(t, repo, p)

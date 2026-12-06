@@ -9,24 +9,21 @@ import (
 	"github.com/devcldkai229/glitch/libs/go/platform/authcfg"
 )
 
-// Mode selects how tokens are verified.
+// Mode selects how tokens are verified. Only JWKS exists: tokens come from
+// Identity (GL-ADR-065). The old "fixture" mode minted tokens without a login
+// and was removed; AUTH_MODE=fixture now fails at startup.
 type Mode string
 
-const (
-	ModeFixture Mode = "fixture"
-	ModeJWKS    Mode = "jwks"
-)
+const ModeJWKS Mode = "jwks"
 
 // Config holds process configuration.
 type Config struct {
-	Port          string
-	Mode          Mode
-	Issuer        string
-	ClientID      string
-	JWKSURL       string
-	JWKSCacheTTL  time.Duration
-	FixtureIssuer string
-	FixtureClient string
+	Port         string
+	Mode         Mode
+	Issuer       string
+	ClientID     string
+	JWKSURL      string
+	JWKSCacheTTL time.Duration
 }
 
 // Load reads configuration from the environment.
@@ -37,16 +34,10 @@ func Load(defaultPort string) (Config, error) {
 	}
 	mode := Mode(strings.ToLower(strings.TrimSpace(os.Getenv("AUTH_MODE"))))
 	if mode == "" {
-		mode = ModeFixture
+		mode = ModeJWKS
 	}
-
-	fixtureIssuer := os.Getenv("FIXTURE_ISSUER")
-	if fixtureIssuer == "" {
-		fixtureIssuer = "https://fixture.glitch.local/local"
-	}
-	fixtureClient := os.Getenv("FIXTURE_CLIENT_ID")
-	if fixtureClient == "" {
-		fixtureClient = "glitch-local-client"
+	if mode != ModeJWKS {
+		return Config{}, fmt.Errorf("unsupported AUTH_MODE=%q (only jwks; fixture tokens were removed)", mode)
 	}
 
 	ttl := 5 * time.Minute
@@ -57,29 +48,18 @@ func Load(defaultPort string) (Config, error) {
 	}
 
 	cfg := Config{
-		Port:          port,
-		Mode:          mode,
-		JWKSCacheTTL:  ttl,
-		FixtureIssuer: fixtureIssuer,
-		FixtureClient: fixtureClient,
-		ClientID:      strings.TrimSpace(os.Getenv("AUTH_CLIENT_ID")),
-		Issuer:        strings.TrimSpace(os.Getenv("AUTH_ISSUER")),
-		JWKSURL:       strings.TrimSpace(os.Getenv("JWKS_URL")),
+		Port:         port,
+		Mode:         mode,
+		JWKSCacheTTL: ttl,
+		ClientID:     strings.TrimSpace(os.Getenv("AUTH_CLIENT_ID")),
+		Issuer:       strings.TrimSpace(os.Getenv("AUTH_ISSUER")),
+		JWKSURL:      strings.TrimSpace(os.Getenv("JWKS_URL")),
 	}
 
-	switch mode {
-	case ModeFixture:
-		cfg.Issuer = fixtureIssuer
-		cfg.ClientID = fixtureClient
-		return cfg, nil
-	case ModeJWKS:
-		if err := cfg.resolveJWKS(); err != nil {
-			return Config{}, err
-		}
-		return cfg, nil
-	default:
-		return Config{}, fmt.Errorf("unsupported AUTH_MODE=%q (use fixture|jwks)", mode)
+	if err := cfg.resolveJWKS(); err != nil {
+		return Config{}, err
 	}
+	return cfg, nil
 }
 
 // resolveJWKS validates the Identity-issued token settings (GL-ADR-065):

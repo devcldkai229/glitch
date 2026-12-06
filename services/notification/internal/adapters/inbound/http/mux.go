@@ -16,7 +16,7 @@ type Deps struct {
 }
 
 // NewMux returns the Notification HTTP API (notification-api-plan §2.1–§2.2).
-// Every /v1 route needs a verified Cognito access token; there are no
+// Every /v1 route needs a verified access token; there are no
 // internal routes (fan-out arrives over SQS, not HTTP).
 func NewMux(d Deps) http.Handler {
 	mux := http.NewServeMux()

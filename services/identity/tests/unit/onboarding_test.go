@@ -183,7 +183,7 @@ func (okVerifier) Verify(_ context.Context, raw string) (auth.Claims, error) {
 	if raw == "" {
 		return auth.Claims{}, auth.ErrMissingToken
 	}
-	return auth.Claims{Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1", ClientID: "client"}, nil
+	return auth.Claims{Issuer: "https://auth.glitch.test", Subject: "sub-1", ClientID: "client"}, nil
 }
 
 func putProfile(repo *memProfileRepo, subject, handle string) userprofile.Profile {
@@ -191,7 +191,7 @@ func putProfile(repo *memProfileRepo, subject, handle string) userprofile.Profil
 	style := userprofile.DiceBearStyleAllowlist
 	seed := "aurora"
 	p := userprofile.Profile{
-		ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: subject,
+		ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://auth.glitch.test", OIDCSubject: subject,
 		Handle: handle, HandleNormalized: handle, DisplayName: handle,
 		AvatarKind: userprofile.AvatarKindDicebear, AvatarStyle: &style, AvatarSeed: &seed,
 		Status: userprofile.UserStatusActive, ProfileVisibility: userprofile.VisibilityPublic,

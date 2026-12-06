@@ -84,7 +84,7 @@ func TestListSessions_Empty(t *testing.T) {
 	putProfile(repo, "sub-1", "alice")
 	h := &listsessions.Handler{Profiles: repo, Sessions: newMemSessions()}
 	out, err := h.Handle(context.Background(), listsessions.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +184,7 @@ func TestListSessions_StorageErrorNoFabrication(t *testing.T) {
 	sessions.err = errors.New("db unavailable")
 	h := &listsessions.Handler{Profiles: repo, Sessions: sessions}
 	_, err := h.Handle(context.Background(), listsessions.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 	})
 	if err == nil {
 		t.Fatal("expected error")

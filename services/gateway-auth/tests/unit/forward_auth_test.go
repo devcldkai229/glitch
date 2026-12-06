@@ -7,12 +7,11 @@ import (
 	"time"
 
 	httpadapter "github.com/devcldkai229/glitch/services/gateway-auth/internal/adapters/inbound/http"
-	"github.com/devcldkai229/glitch/services/gateway-auth/internal/application/fixture"
 	"github.com/devcldkai229/glitch/services/gateway-auth/internal/application/verify"
 )
 
 func TestForwardAuth_UnauthorizedWithoutToken(t *testing.T) {
-	keys, err := fixture.Ensure("https://fixture.glitch.local/local", "glitch-local-client")
+	keys, err := ensureKeys("https://fixture.glitch.local/local", "glitch-local-client")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +21,6 @@ func TestForwardAuth_UnauthorizedWithoutToken(t *testing.T) {
 			ClientID:  keys.Client,
 			PublicKey: keys.Public,
 		},
-		Fixture: keys,
 	})
 	req := httptest.NewRequest(http.MethodGet, "/forward-auth", nil)
 	rr := httptest.NewRecorder()
@@ -33,7 +31,7 @@ func TestForwardAuth_UnauthorizedWithoutToken(t *testing.T) {
 }
 
 func TestForwardAuth_SetsActorHeaders(t *testing.T) {
-	keys, err := fixture.Ensure("https://fixture.glitch.local/local", "glitch-local-client")
+	keys, err := ensureKeys("https://fixture.glitch.local/local", "glitch-local-client")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +41,6 @@ func TestForwardAuth_SetsActorHeaders(t *testing.T) {
 			ClientID:  keys.Client,
 			PublicKey: keys.Public,
 		},
-		Fixture: keys,
 	})
 	tok, err := keys.MintAccessToken("actor-42", time.Hour)
 	if err != nil {
@@ -65,7 +62,7 @@ func TestForwardAuth_SetsActorHeaders(t *testing.T) {
 }
 
 func TestHealthLive(t *testing.T) {
-	keys, err := fixture.Ensure("https://fixture.glitch.local/local", "glitch-local-client")
+	keys, err := ensureKeys("https://fixture.glitch.local/local", "glitch-local-client")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,5 +78,25 @@ func TestHealthLive(t *testing.T) {
 	mux.ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status=%d", rr.Code)
+	}
+}
+
+// No route may mint tokens: they come from Identity only (GL-ADR-065).
+func TestNoTokenMintingRoutes(t *testing.T) {
+	keys, err := ensureKeys("https://auth.glitch.test", "glitch-web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := httpadapter.NewMux(httpadapter.Deps{Verifier: &verify.StaticVerifier{
+		Issuer: keys.Issuer, ClientID: keys.Client, PublicKey: keys.Public,
+	}})
+	for _, path := range []string{"/fixture/token", "/.well-known/jwks.json"} {
+		for _, m := range []string{http.MethodGet, http.MethodPost} {
+			rr := httptest.NewRecorder()
+			mux.ServeHTTP(rr, httptest.NewRequest(m, path, nil))
+			if rr.Code != http.StatusNotFound && rr.Code != http.StatusMethodNotAllowed {
+				t.Fatalf("%s %s = %d, want 404", m, path, rr.Code)
+			}
+		}
 	}
 }

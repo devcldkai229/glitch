@@ -1,5 +1,5 @@
 """HTTP adapter (contracts/voice-memory-api.md). Public routes sit behind the
-BFF and re-verify the Cognito access token themselves; the actor is always
+BFF and re-verify the Identity access token themselves; the actor is always
 the verified user. Bodies of meetings are never logged.
 
 The live stream (`/events`) carries metadata only (status, item ids and

@@ -26,7 +26,7 @@ func TestProfileMapperRoundTrip(t *testing.T) {
 	bio := "hello"
 	p := userprofile.Profile{
 		ID:                uuid.Must(uuid.NewV7()),
-		OIDCIssuer:        "https://cognito-idp.example.com/pool",
+		OIDCIssuer:        "https://auth.glitch.test",
 		OIDCSubject:       "sub-1",
 		Handle:            "Alice",
 		HandleNormalized:  "alice",

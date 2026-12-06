@@ -142,7 +142,7 @@ func TestConfirmPasswordReset_OK_EmailsTempPassword(t *testing.T) {
 		t.Fatalf("mail calls=%d to=%q pwEmpty=%v", mail.calls, mail.to, mail.sentPW == "")
 	}
 	if pool.lastPW == "" || pool.lastPW != mail.sentPW {
-		t.Fatalf("cognito pw mismatch pool=%q mail=%q", pool.lastPW, mail.sentPW)
+		t.Fatalf("provider pw mismatch pool=%q mail=%q", pool.lastPW, mail.sentPW)
 	}
 	if !register.ValidatePassword(pool.lastPW) {
 		t.Fatalf("generated password fails policy")
@@ -190,7 +190,7 @@ func TestConfirmPasswordReset_InvalidCode(t *testing.T) {
 	}
 }
 
-func TestConfirmPasswordReset_MailFailAfterCognito(t *testing.T) {
+func TestConfirmPasswordReset_MailFailAfterProvider(t *testing.T) {
 	t.Parallel()
 	pool := &resetPool{}
 	mail := &fakeMail{err: errors.New("resend down")}
@@ -203,7 +203,7 @@ func TestConfirmPasswordReset_MailFailAfterCognito(t *testing.T) {
 		t.Fatalf("status=%d", rr.Code)
 	}
 	if pool.lastPW == "" {
-		t.Fatal("cognito should have been called before mail fail")
+		t.Fatal("provider should have been called before mail fail")
 	}
 }
 
@@ -233,7 +233,7 @@ func TestConfirmPasswordReset_TempPasswordCanLogin(t *testing.T) {
 		t.Fatalf("confirm status=%d body=%s", rr.Code, rr.Body.String())
 	}
 	if mail.sentPW == "" || !register.ValidatePassword(mail.sentPW) {
-		t.Fatalf("mailed password invalid for Cognito policy")
+		t.Fatalf("mailed password invalid for the password policy")
 	}
 
 	loginRR := httptest.NewRecorder()

@@ -38,7 +38,7 @@ func TestDiceBearHandler_RejectsUnknownSeed(t *testing.T) {
 	putProfile(repo, "sub-1", "alice")
 	h := &avatar.DiceBearHandler{Profiles: repo}
 	_, err := h.Handle(context.Background(), avatar.DiceBearInput{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 		Style: "critters", Seed: "evil",
 	})
 	if err != avatar.ErrInvalidInput {
@@ -59,7 +59,7 @@ func TestDiceBearHandler_ClearsObjectKey(t *testing.T) {
 
 	h := &avatar.DiceBearHandler{Profiles: repo}
 	out, err := h.Handle(context.Background(), avatar.DiceBearInput{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 		Style: "critters", Seed: "nexus",
 	})
 	if err != nil {
@@ -84,7 +84,7 @@ func TestPutInterests_MaxExceeded(t *testing.T) {
 	ir := &memInterestRepo{catalog: catalog, byUser: map[uuid.UUID][]userprofile.TopicInterest{}}
 	h := &interests.PutHandler{Profiles: repo, Interests: ir}
 	_, err := h.Handle(context.Background(), interests.PutInput{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1", TopicKeys: keys,
+		Issuer: "https://auth.glitch.test", Subject: "sub-1", TopicKeys: keys,
 	})
 	if err != interests.ErrInvalidInput {
 		t.Fatalf("err=%v", err)
@@ -102,7 +102,7 @@ func TestCompleteOnboarding_RequiresAvatar(t *testing.T) {
 
 	h := &completeonboarding.Handler{Repo: repo}
 	_, err := h.Handle(context.Background(), completeonboarding.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 	})
 	if err != completeonboarding.ErrIncomplete {
 		t.Fatalf("err=%v", err)
@@ -119,7 +119,7 @@ func TestGetOnboarding_DerivedSteps(t *testing.T) {
 	}
 	h := &getonboarding.Handler{Profiles: repo, Interests: ir}
 	out, err := h.Handle(context.Background(), getonboarding.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 	})
 	if err != nil {
 		t.Fatal(err)

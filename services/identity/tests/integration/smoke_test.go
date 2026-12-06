@@ -26,7 +26,7 @@ func (rejectVerifier) Verify(context.Context, string) (auth.Claims, error) {
 	return auth.Claims{}, auth.ErrMissingToken
 }
 
-// mockPool is an in-process Cognito stand-in — never calls AWS.
+// mockPool is an in-process credential-provider stand-in — never calls AWS.
 type mockPool struct {
 	signUpFn  func(ctx context.Context, email, password string) (ports.SignUpResult, error)
 	confirmFn func(ctx context.Context, email, code string) error
@@ -120,7 +120,7 @@ func TestAuthPublicMuxWiring(t *testing.T) {
 	pool := &mockPool{
 		signUpFn: func(_ context.Context, email, password string) (ports.SignUpResult, error) {
 			if password == "" {
-				t.Fatal("password must reach cognito mock")
+				t.Fatal("password must reach the provider mock")
 			}
 			if email != "user@example.com" {
 				t.Fatalf("email=%s", email)

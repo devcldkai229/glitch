@@ -38,7 +38,7 @@ func TestErasureSaga(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	mk := func(sub, handle string) userprofile.Profile {
-		p := userprofile.Profile{ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: sub,
+		p := userprofile.Profile{ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://auth.glitch.test", OIDCSubject: sub,
 			Handle: handle, HandleNormalized: handle, DisplayName: handle, AvatarKind: userprofile.AvatarKindNone,
 			Status: userprofile.UserStatusActive, ProfileVisibility: userprofile.VisibilityPublic, CreatedAt: now, UpdatedAt: now, Version: 1}
 		seedProfile(t, pg, p)

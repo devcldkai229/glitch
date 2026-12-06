@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	testIssuer = "https://cognito-idp.local.test/pool"
+	testIssuer = "https://auth.glitch.test"
 	testClient = "test-client"
 )
 

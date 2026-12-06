@@ -58,7 +58,7 @@ func TestCachedProfilesEvictOnWriteAndBatch(t *testing.T) {
 	repo := &cachedrepo.Profiles{ProfileRepository: pg, Cache: cache}
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	iss := "https://cognito-idp.example.com/pool"
+	iss := "https://auth.glitch.test"
 	mk := func(sub, handle string) userprofile.Profile {
 		return userprofile.Profile{ID: uuid.Must(uuid.NewV7()), OIDCIssuer: iss, OIDCSubject: sub, Handle: handle, HandleNormalized: handle,
 			DisplayName: handle, AvatarKind: userprofile.AvatarKindNone, Status: userprofile.UserStatusActive,

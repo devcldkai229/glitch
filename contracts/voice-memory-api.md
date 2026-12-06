@@ -5,7 +5,7 @@ The browser reaches it only through the BFF: `/api/gw/voicememory/v1/meetings/..
 (JSON) and `/api/bff/meeting-events?session=<id>` (SSE). The gateway refuses
 `/v1/meetings/{id}/events`; the SSE route proxies it with the session's token.
 
-Every route needs a Cognito **access** token; the service re-verifies it and
+Every route needs an Identity **access** token; the service re-verifies it and
 resolves the ACTIVE user through Identity. The actor is always the verified
 user. Errors are `{"error": "<code>", "message": "..."}`.
 

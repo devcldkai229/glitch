@@ -32,7 +32,7 @@ DRAFT ──start──▶ STARTING ──manifest playable──▶ LIVE ◀─
 
 Draft, failed and cancelled broadcasts are visible only to the host. Invisible → **404**; authority error → **503**.
 
-## Public routes (verified Cognito access token)
+## Public routes (verified Identity access token)
 
 | Method | Path | Notes |
 |---|---|---|

@@ -10,7 +10,7 @@ info:
 servers:
   - url: http://127.0.0.1:8093
 security:
-  - cognitoAccess: []
+  - bearerAuth: []
 paths:
   /v1/broadcasts:
     post:
@@ -145,7 +145,7 @@ paths:
       responses: { "204": { description: Done }, "400": { $ref: "#/components/responses/Invalid" }, "404": { $ref: "#/components/responses/NotFound" } }
 components:
   securitySchemes:
-    cognitoAccess: { type: http, scheme: bearer, bearerFormat: JWT }
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
   parameters:
     Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
   responses:

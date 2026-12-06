@@ -77,7 +77,7 @@ func TestGetPreferences_Defaults(t *testing.T) {
 	prefs := newMemPrefs()
 	h := &getpreferences.Handler{Profiles: repo, Preferences: prefs}
 	out, err := h.Handle(context.Background(), getpreferences.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -97,14 +97,14 @@ func TestUpdatePreferences_PartialAndFalse(t *testing.T) {
 	prefs := newMemPrefs()
 	getH := &getpreferences.Handler{Profiles: repo, Preferences: prefs}
 	cur, _ := getH.Handle(context.Background(), getpreferences.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 	})
 	f := false
 	h := &updatepreferences.Handler{
 		Profiles: repo, Preferences: prefs, PrivacyPolicyVersion: "2026-01-01",
 	}
 	out, err := h.Handle(context.Background(), updatepreferences.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 		Version: cur.Version, AllowMentions: &f,
 	})
 	if err != nil {
@@ -128,12 +128,12 @@ func TestUpdatePreferences_InvalidSafetyAndDigest(t *testing.T) {
 	prefs := newMemPrefs()
 	getH := &getpreferences.Handler{Profiles: repo, Preferences: prefs}
 	cur, _ := getH.Handle(context.Background(), getpreferences.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 	})
 	h := &updatepreferences.Handler{Profiles: repo, Preferences: prefs, PrivacyPolicyVersion: "p1"}
 	bad := int16(9)
 	_, err := h.Handle(context.Background(), updatepreferences.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 		Version: cur.Version, SafetyFilterLevel: &bad,
 	})
 	if !errors.Is(err, updatepreferences.ErrInvalidInput) {
@@ -141,7 +141,7 @@ func TestUpdatePreferences_InvalidSafetyAndDigest(t *testing.T) {
 	}
 	d := "HOURLY"
 	_, err = h.Handle(context.Background(), updatepreferences.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 		Version: cur.Version, DigestFrequency: &d,
 	})
 	if !errors.Is(err, updatepreferences.ErrInvalidInput) {
@@ -156,12 +156,12 @@ func TestUpdatePreferences_StaleVersion(t *testing.T) {
 	prefs := newMemPrefs()
 	getH := &getpreferences.Handler{Profiles: repo, Preferences: prefs}
 	_, _ = getH.Handle(context.Background(), getpreferences.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 	})
 	h := &updatepreferences.Handler{Profiles: repo, Preferences: prefs, PrivacyPolicyVersion: "p1"}
 	tTrue := true
 	_, err := h.Handle(context.Background(), updatepreferences.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 		Version: 99, AllowDM: &tTrue,
 	})
 	if !errors.Is(err, updatepreferences.ErrConflict) {
@@ -176,12 +176,12 @@ func TestUpdatePreferences_ConsentOptInOutbox(t *testing.T) {
 	prefs := newMemPrefs()
 	getH := &getpreferences.Handler{Profiles: repo, Preferences: prefs}
 	cur, _ := getH.Handle(context.Background(), getpreferences.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 	})
 	h := &updatepreferences.Handler{Profiles: repo, Preferences: prefs, PrivacyPolicyVersion: "pol-v2"}
 	on := true
 	out, err := h.Handle(context.Background(), updatepreferences.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 		Version: cur.Version, AllowBehaviorTracking: &on,
 	})
 	if err != nil {
@@ -207,7 +207,7 @@ func TestUpdatePreferences_CrossUserIsolation(t *testing.T) {
 	on := true
 	h := &updatepreferences.Handler{Profiles: repo, Preferences: prefs, PrivacyPolicyVersion: "p"}
 	_, err := h.Handle(context.Background(), updatepreferences.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1",
+		Issuer: "https://auth.glitch.test", Subject: "sub-1",
 		Version: pa.Version, AllowDiscovery: &on,
 	})
 	if err != nil {

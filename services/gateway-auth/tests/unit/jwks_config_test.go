@@ -75,7 +75,7 @@ func TestJWKSVerifier_ValidAccessToken(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	issuer := "https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_Example"
+	issuer := "https://auth.glitch.test"
 	clientID := "client123"
 	v := &verify.JWKSVerifier{
 		Issuer:     issuer,
@@ -141,7 +141,7 @@ func TestJWKSVerifier_ThrottleUnknownKid(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	issuer := "https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_Example"
+	issuer := "https://auth.glitch.test"
 	v := &verify.JWKSVerifier{
 		Issuer:     issuer,
 		ClientID:   "client123",
@@ -171,5 +171,26 @@ func TestJWKSVerifier_ThrottleUnknownKid(t *testing.T) {
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("throttle failed, hits=%d", hits.Load())
+	}
+}
+
+// The fixture mode minted tokens without a login; it must not come back.
+func TestConfig_RejectsFixtureMode(t *testing.T) {
+	t.Setenv("AUTH_MODE", "fixture")
+	t.Setenv("AUTH_ISSUER", "https://auth.glitch.local")
+	t.Setenv("AUTH_CLIENT_ID", "glitch-web")
+	t.Setenv("JWKS_URL", "http://localhost:8081/.well-known/jwks.json")
+	if _, err := config.Load("8080"); err == nil {
+		t.Fatal("AUTH_MODE=fixture must fail at startup")
+	}
+}
+
+func TestConfig_DefaultsToJWKS(t *testing.T) {
+	t.Setenv("AUTH_MODE", "")
+	t.Setenv("AUTH_ISSUER", "")
+	t.Setenv("AUTH_CLIENT_ID", "")
+	t.Setenv("JWKS_URL", "")
+	if _, err := config.Load("8080"); err == nil {
+		t.Fatal("no settings must fail closed, not fall back to a local key")
 	}
 }

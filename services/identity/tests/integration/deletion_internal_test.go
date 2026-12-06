@@ -34,7 +34,7 @@ func TestDeletion_AcceptIdempotentConflictOutbox(t *testing.T) {
 	ctx := context.Background()
 	syncH := &syncprofile.Handler{Repo: profileRepo, Preferences: prefRepo}
 	alice, err := syncH.Handle(ctx, syncprofile.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-del-a", PreferredHandle: "dela",
+		Issuer: "https://auth.glitch.test", Subject: "sub-del-a", PreferredHandle: "dela",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +169,7 @@ func TestDeletion_OutboxFailureRollsBack(t *testing.T) {
 	now := time.Now().UTC()
 	uid := uuid.Must(uuid.NewV7())
 	p := userprofile.Profile{
-		ID: uid, OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: "sub-del-roll",
+		ID: uid, OIDCIssuer: "https://auth.glitch.test", OIDCSubject: "sub-del-roll",
 		Handle: "delroll", HandleNormalized: "delroll", DisplayName: "Del",
 		AvatarKind: userprofile.AvatarKindNone, Status: userprofile.UserStatusActive,
 		ProfileVisibility: userprofile.VisibilityPublic, CreatedAt: now, UpdatedAt: now, Version: 1,
@@ -213,13 +213,13 @@ func TestInternal_ResolveBatchAndStatus(t *testing.T) {
 	ctx := context.Background()
 	syncH := &syncprofile.Handler{Repo: profileRepo, Preferences: prefRepo}
 	a, err := syncH.Handle(ctx, syncprofile.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-int-a", PreferredHandle: "inta",
+		Issuer: "https://auth.glitch.test", Subject: "sub-int-a", PreferredHandle: "inta",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, err := syncH.Handle(ctx, syncprofile.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-int-b", PreferredHandle: "intb",
+		Issuer: "https://auth.glitch.test", Subject: "sub-int-b", PreferredHandle: "intb",
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -24,7 +24,7 @@ from search.application.search_messages import SearchMessages
 
 from .fakes import FakeCommunity, FakeIndex, FakeMessages, FakeStore
 
-ISS = "https://cognito-idp.example/pool"
+ISS = "https://auth.glitch.test"
 C = "00000000-0000-7000-8000-00000000c001"
 KEY = "k" * 40
 USERS = {"alice": "00000000-0000-7000-8000-0000000000a1", "bob": "00000000-0000-7000-8000-0000000000b2"}

@@ -23,7 +23,7 @@ func TestBlocksCheck(t *testing.T) {
 	ctx := context.Background()
 	syncH := &syncprofile.Handler{Repo: profileRepo, Preferences: prefRepo}
 	mk := func(sub, handle string) (uuid.UUID, string, string) {
-		p, err := syncH.Handle(ctx, syncprofile.Input{Issuer: "https://cognito-idp.example.com/pool", Subject: sub, PreferredHandle: handle})
+		p, err := syncH.Handle(ctx, syncprofile.Input{Issuer: "https://auth.glitch.test", Subject: sub, PreferredHandle: handle})
 		if err != nil {
 			t.Fatal(err)
 		}

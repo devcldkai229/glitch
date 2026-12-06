@@ -37,7 +37,7 @@ func TestCachedDeletionEvictsProfile(t *testing.T) {
 	deletions := &cachedrepo.Deletions{DeletionRequestRepository: pgadapter.NewDeletionRepo(db), Profiles: profiles}
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	iss := "https://cognito-idp.example.com/pool"
+	iss := "https://auth.glitch.test"
 	p := userprofile.Profile{ID: uuid.Must(uuid.NewV7()), OIDCIssuer: iss, OIDCSubject: "sub-del", Handle: "leaver", HandleNormalized: "leaver",
 		DisplayName: "leaver", AvatarKind: userprofile.AvatarKindNone, Status: userprofile.UserStatusActive,
 		ProfileVisibility: userprofile.VisibilityPublic, CreatedAt: now, UpdatedAt: now, Version: 1}

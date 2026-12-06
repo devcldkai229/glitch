@@ -38,7 +38,7 @@ Contract: [docs/architecture/auth-login.md](../../docs/architecture/auth-login.m
 ## Rules
 
 - Accept only `token_use=access` with matching `client_id`, the configured `AUTH_ISSUER` (https), RS256, unexpired, a known `kid`. Never take issuer or JWKS URL from the token. Never accept ID tokens or the NextAuth JWT as API credentials.
-- `AUTH_MODE=fixture` and fixture keys are for local Compose and tests only. Never add a runtime "skip verification" switch, a default user, or a trust-the-header path.
+- gateway-auth only verifies with JWKS; the old `AUTH_MODE=fixture` (a route that minted tokens without a login) was removed and now fails at startup. Test keys live in `tests/` only. Never add a runtime "skip verification" switch, a token-minting route, a default user, or a trust-the-header path.
 - JWKS/authority unavailable → 503 (fail closed); bad token → 401. Keep that split.
 - The actor always comes from the verified principal. Path or body IDs identify a *target* resource, and the use case checks the actor may act on it (IDOR/BOLA). Private resources answer 404 rather than 403 where existence must stay hidden (blocks already do this).
 - Frontend visibility is never authorization. Hiding a button does not replace the server check.

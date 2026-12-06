@@ -2,7 +2,7 @@
 // (SESSIONS.md): register at sign-in, touch (+ revoked check) from the BFF,
 // revoke one device, sign out everywhere else, and sign out this session.
 // The session hash is SHA-256 of an opaque id the BFF mints; Identity never
-// sees the id itself or any Cognito token.
+// sees the id itself or any access token.
 package managesessions
 
 import (

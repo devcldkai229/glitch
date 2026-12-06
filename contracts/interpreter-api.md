@@ -2,7 +2,7 @@
 
 Service `services/interpreter`, port 8097. The browser reaches it only through
 the BFF: `/api/gw/interpreter/...` (JSON) and `/api/bff/captions` (SSE).
-Every route needs a Cognito **access** token; the service re-verifies it and
+Every route needs an Identity **access** token; the service re-verifies it and
 resolves the ACTIVE user through Identity. Errors are
 `{"error": "<code>", "message": "..."}`.
 

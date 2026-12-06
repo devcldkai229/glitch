@@ -58,7 +58,7 @@ type env struct {
 	resolver  *entitlements.Resolver
 }
 
-const iss = "https://cognito.test/pool"
+const iss = "https://auth.glitch.test"
 
 func newEnv(t *testing.T) *env {
 	t.Helper()

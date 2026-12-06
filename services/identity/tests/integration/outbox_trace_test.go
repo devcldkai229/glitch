@@ -21,7 +21,7 @@ func TestOutboxCarriesTrace(t *testing.T) {
 	_, profileRepo := migrateAndRepo(t, dsn)
 	db := mustOpenDB(t, dsn)
 	ctx := context.Background()
-	const iss = "https://cognito-idp.example.com/pool"
+	const iss = "https://auth.glitch.test"
 	syncH := &syncprofile.Handler{Repo: profileRepo, Preferences: pgadapter.NewPreferenceRepo(db)}
 	mk := func(sub, handle string) (uuid.UUID, follows.Principal) {
 		p, err := syncH.Handle(ctx, syncprofile.Input{Issuer: iss, Subject: sub, PreferredHandle: handle})

@@ -20,7 +20,7 @@ The SQL enforces these rules (migration 00001):
   Their balance is the sum of their entries.
 - Broadcast Control is asked before the transaction, never inside it.
 
-## Public routes (verified Cognito access token)
+## Public routes (verified Identity access token)
 
 | Method | Path | Notes |
 |---|---|---|

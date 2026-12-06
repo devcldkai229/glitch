@@ -1,4 +1,5 @@
-package fixture
+// Test-only RSA key pair; production has no way to mint tokens (GL-ADR-065).
+package unit_test
 
 import (
 	"crypto/rand"
@@ -12,10 +13,10 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-const keyID = "glitch-fixture-1"
+const keyID = "test-key-1"
 
-// KeyMaterial holds a local RSA key pair for AUTH_MODE=fixture.
-type KeyMaterial struct {
+// keyMaterial holds the test key pair.
+type keyMaterial struct {
 	Private *rsa.PrivateKey
 	Public  *rsa.PublicKey
 	KeyID   string
@@ -25,11 +26,11 @@ type KeyMaterial struct {
 
 var (
 	globalMu sync.Mutex
-	global   *KeyMaterial
+	global   *keyMaterial
 )
 
-// Ensure returns a process-wide fixture key pair.
-func Ensure(issuer, clientID string) (*KeyMaterial, error) {
+// ensureKeys returns a process-wide test key pair.
+func ensureKeys(issuer, clientID string) (*keyMaterial, error) {
 	globalMu.Lock()
 	defer globalMu.Unlock()
 	if global != nil {
@@ -39,7 +40,7 @@ func Ensure(issuer, clientID string) (*KeyMaterial, error) {
 	if err != nil {
 		return nil, err
 	}
-	global = &KeyMaterial{
+	global = &keyMaterial{
 		Private: priv,
 		Public:  &priv.PublicKey,
 		KeyID:   keyID,
@@ -49,8 +50,8 @@ func Ensure(issuer, clientID string) (*KeyMaterial, error) {
 	return global, nil
 }
 
-// JWKSJSON returns a JWKS document for the fixture public key.
-func (k *KeyMaterial) JWKSJSON() ([]byte, error) {
+// JWKSJSON returns a JWKS document for the test public key.
+func (k *keyMaterial) JWKSJSON() ([]byte, error) {
 	n := base64.RawURLEncoding.EncodeToString(k.Public.N.Bytes())
 	e := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(k.Public.E)).Bytes())
 	doc := map[string]any{
@@ -66,8 +67,8 @@ func (k *KeyMaterial) JWKSJSON() ([]byte, error) {
 	return json.Marshal(doc)
 }
 
-// MintAccessToken creates a short-lived fixture access token.
-func (k *KeyMaterial) MintAccessToken(subject string, ttl time.Duration) (string, error) {
+// MintAccessToken creates a short-lived test access token.
+func (k *keyMaterial) MintAccessToken(subject string, ttl time.Duration) (string, error) {
 	if ttl <= 0 {
 		ttl = time.Hour
 	}
