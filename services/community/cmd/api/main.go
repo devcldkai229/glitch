@@ -17,6 +17,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/s3store"
+	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/subscriptionclient"
 	"github.com/devcldkai229/glitch/services/community/internal/application/acceptownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/archivecategory"
 	"github.com/devcldkai229/glitch/services/community/internal/application/archivechannel"
@@ -83,6 +84,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/config"
 	identityv1 "github.com/devcldkai229/glitch/services/community/internal/gen/identity/v1"
 	"github.com/devcldkai229/glitch/services/community/internal/platform/cachex"
+	"github.com/devcldkai229/glitch/services/community/internal/ports"
 )
 
 func main() {
@@ -99,6 +101,14 @@ func main() {
 	defer db.Close()
 
 	repo := postgres.NewCommunityRepo(db)
+	// Plan limits (Subscription #13), fail closed when configured.
+	var plans ports.Entitlements
+	if cfg.SubscriptionInternalURL != "" {
+		plans = &subscriptionclient.Client{BaseURL: cfg.SubscriptionInternalURL, InternalKey: cfg.SubscriptionInternalKey}
+		log.Printf("community: plan limits from %s", cfg.SubscriptionInternalURL)
+	} else {
+		log.Printf("community: SUBSCRIPTION_INTERNAL_URL unset; plan limits not enforced (hard caps only)")
+	}
 	// Cache tier (cache-aside, epoch-invalidated by the outbox relay). Only
 	// read handlers get cached; mutations check PostgreSQL directly.
 	cache := cachex.FromEnv(ctx, "community:")
@@ -182,7 +192,7 @@ func main() {
 		InternalChannel:             &internalchannel.Handler{Repo: repo},
 		InternalMemberships:         &internalmemberships.Handler{Repo: repo},
 		InternalOwnedCommunities:    &ownedcommunities.Handler{Repo: repo},
-		Create:                      &createcommunity.Handler{Users: users, Repo: readRepo}, // adds the id to the Bloom filter
+		Create:                      &createcommunity.Handler{Users: users, Repo: readRepo, Plans: plans}, // adds the id to the Bloom filter
 		SlugAvailability:            &slugavailability.Handler{Users: users, Repo: repo},
 		Discover:                    &discovercommunities.Handler{Users: users, Repo: repo},
 		Get:                         &getcommunity.Handler{Users: users, Repo: readRepo},
@@ -219,7 +229,7 @@ func main() {
 		CreateCategory:              &createcategory.Handler{Users: users, Repo: repo},
 		PatchCategory:               &patchcategory.Handler{Users: users, Repo: repo},
 		ArchiveCategory:             &archivecategory.Handler{Users: users, Repo: repo},
-		CreateChannel:               &createchannel.Handler{Users: users, Repo: repo},
+		CreateChannel:               &createchannel.Handler{Users: users, Repo: repo, Plans: plans},
 		GetChannel:                  &getchannel.Handler{Users: users, Repo: readRepo},
 		PatchChannel:                &patchchannel.Handler{Users: users, Repo: repo},
 		MoveChannel:                 &movechannel.Handler{Users: users, Repo: repo},

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/redisx"
 	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/s3store"
+	"github.com/devcldkai229/glitch/services/messaging/internal/adapters/outbound/subscriptionclient"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/batchget"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/channelactivity"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/contentdeletion"
@@ -103,6 +105,15 @@ func main() {
 		Client:     &http.Client{Timeout: 10 * time.Second},
 	}
 
+	// Plan limits (Subscription #13–#16) for uploads; fail closed when configured.
+	var plans ports.PlanQuota
+	if u := os.Getenv("SUBSCRIPTION_INTERNAL_URL"); u != "" {
+		plans = &subscriptionclient.Client{BaseURL: strings.TrimRight(u, "/"),
+			ResolveKey: os.Getenv("SUBSCRIPTION_INTERNAL_API_KEY"), QuotaKey: os.Getenv("SUBSCRIPTION_QUOTA_KEY")}
+		log.Printf("messaging: upload plan limits from %s", u)
+	} else {
+		log.Printf("messaging: SUBSCRIPTION_INTERNAL_URL unset; upload plan limits not enforced")
+	}
 	var (
 		uploads   *upload.Create
 		completes *upload.Complete
@@ -117,8 +128,8 @@ func main() {
 			log.Fatalf("s3: %v", err)
 		}
 		assets := postgres.NewAssetRepo(db.Pool)
-		uploads = &upload.Create{Users: users, Authz: authz, Repo: assets, Store: store, Bucket: st.Bucket, MaxBytes: st.MaxBytes}
-		completes = &upload.Complete{Users: users, Repo: assets, Store: store}
+		uploads = &upload.Create{Users: users, Authz: authz, Repo: assets, Store: store, Bucket: st.Bucket, MaxBytes: st.MaxBytes, Plans: plans}
+		completes = &upload.Complete{Users: users, Repo: assets, Store: store, Plans: plans}
 		assetURLs = &upload.URL{Users: users, Authz: authz, Repo: assets, Store: store}
 		log.Printf("s3: attachments enabled (bucket=%s)", st.Bucket)
 	} else {

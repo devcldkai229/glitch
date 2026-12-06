@@ -178,12 +178,17 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
   switch ($n) {
     "community" {
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }; $v["GRPC_PORT"] = "9082"; $v.Remove("COMMUNITY_GRPC_ADDR")
+      # Plan limits (Subscription #13) for creates and member_limit sync.
+      $v["SUBSCRIPTION_INTERNAL_URL"] = "http://127.0.0.1:8086"; $v["SUBSCRIPTION_INTERNAL_API_KEY"] = $keys.SUBSCRIPTION_INTERNAL_API_KEY
       $q = Get-SqsEnv "community"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
     }
     "messaging" {
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
       foreach ($k in @("MESSAGING_INTERNAL_API_KEY", "MESSAGING_CONTENT_DELETION_KEY", "MESSAGING_RETENTION_KEY")) { $v[$k] = $keys[$k] }
       $q = Get-SqsEnv "messaging" "ERASURE_SQS_QUEUE_URL"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
+      # Upload plan limits (#13) and monthly storage quota (#14–#16).
+      $v["SUBSCRIPTION_INTERNAL_URL"] = "http://127.0.0.1:8086"; $v["SUBSCRIPTION_INTERNAL_API_KEY"] = $keys.SUBSCRIPTION_INTERNAL_API_KEY
+      $v["SUBSCRIPTION_QUOTA_KEY"] = $keys.SUBSCRIPTION_QUOTA_KEY
     }
     "subscription" {
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
