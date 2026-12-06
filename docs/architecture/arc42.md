@@ -32,7 +32,7 @@ GLITCH là nền tảng cộng đồng thời gian thực, có AI hỗ trợ (l�
 
 - **Local-first:** chạy toàn bộ bằng Docker Compose cùng tiến trình Go/Python trên máy dev (Windows). AWS thật chỉ dùng cho S3 (`infra/terraform/live/dev`, profile riêng); Cognito đã bỏ (GL-ADR-065), Identity tự cấp token.
 - **Miễn phí:** không dùng API trả phí. AI chạy bằng Ollama local; PayOS là bản mock; thẻ là giả lập.
-- **Ngôn ngữ:** Go 1.25 cho service, Python 3.12 cho AI, Next.js 16 / React 19 cho web và BFF.
+- **Ngôn ngữ:** Go 1.26 cho service, Python 3.12 cho AI, Next.js 16 / React 19 cho web và BFF.
 - **Dữ liệu:** PostgreSQL 17, mỗi service một schema, migration goose forward-only, không AutoMigrate.
 - **An toàn hạ tầng:** agent không chạy apply/destroy/mutation (GL-ADR-006).
 
