@@ -5,7 +5,7 @@ import { ProfileShell } from "@/components/profile/profile-shell";
 
 export default function ProfilePreviewPage() {
   return (
-    <ProfileShell title="Public Profile">
+    <ProfileShell title="profileView.publicProfile">
       <PublicProfilePreview />
     </ProfileShell>
   );

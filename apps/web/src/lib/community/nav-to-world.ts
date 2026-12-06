@@ -1,7 +1,7 @@
 import type { CommunityWorld } from "@/data/community/types";
 import type { WorkspaceHydrateNav } from "@/lib/community/workspace-hydrate";
 
-/** Minimal CommunityWorld for shell components that still take the fixture type. */
+/** Minimal CommunityWorld (the view model community components take) from the hydrate nav. */
 export function navToCommunityWorld(nav: WorkspaceHydrateNav): CommunityWorld {
   return {
     id: nav.id,

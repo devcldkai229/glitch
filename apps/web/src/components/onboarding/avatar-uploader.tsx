@@ -5,6 +5,7 @@ import { useCallback, useRef, useState } from "react";
 import { useDropzone } from "react-dropzone";
 
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const ACCEPT = {
@@ -23,6 +24,7 @@ export function AvatarUploader({
   onClear?: () => void;
   hasUpload?: boolean;
 }) {
+  const t = useT();
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -31,18 +33,18 @@ export function AvatarUploader({
       const file = files[0];
       if (!file) return;
       if (!file.type.startsWith("image/")) {
-        setError("Choose an image file (JPG, PNG, WebP, or GIF).");
+        setError(t("onboarding.notImage"));
         return;
       }
       if (file.size > MAX_BYTES) {
-        setError("Image must be 5 MB or smaller.");
+        setError(t("onboarding.tooBig"));
         return;
       }
       setError(null);
       const url = URL.createObjectURL(file);
       onFile(file, url);
     },
-    [onFile],
+    [onFile, t],
   );
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
@@ -52,7 +54,7 @@ export function AvatarUploader({
     maxSize: MAX_BYTES,
     onDrop: handleFiles,
     onDropRejected: () =>
-      setError("Could not use that file. Check type and size (max 5 MB)."),
+      setError(t("onboarding.badFile")),
   });
 
   return (
@@ -68,7 +70,7 @@ export function AvatarUploader({
           {...getInputProps()}
           ref={inputRef}
           className="sr-only"
-          aria-label="Upload avatar image"
+          aria-label={t("onboarding.uploadLabel")}
         />
         <button
           type="button"
@@ -77,10 +79,10 @@ export function AvatarUploader({
         >
           <IconUpload className="size-6 text-glitch-accent" aria-hidden />
           <span className="text-sm font-medium text-glitch-text">
-            Upload your own image
+            {t("onboarding.upload")}
           </span>
           <span className="text-xs text-glitch-muted">
-            Drag and drop or click · JPG, PNG, WebP · max 5 MB
+            {t("onboarding.uploadHint")}
           </span>
         </button>
       </div>
@@ -91,7 +93,7 @@ export function AvatarUploader({
           className="inline-flex items-center gap-1 text-xs text-glitch-muted hover:text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
         >
           <IconX className="size-3.5" aria-hidden />
-          Remove uploaded image
+          {t("onboarding.removeUpload")}
         </button>
       )}
       {error && (

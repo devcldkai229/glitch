@@ -5,8 +5,10 @@ import { useReducedMotion } from "motion/react";
 
 import WorldMap from "@/components/ui/world-map";
 import { illustrativeMapDots } from "@/data/landing/global-connections";
+import { useT } from "@/i18n/provider";
 
 export function GlobalConnectionSection() {
+  const t = useT();
   const reduced = useReducedMotion();
   const sectionRef = useRef<HTMLElement>(null);
   const [inView, setInView] = useState(false);
@@ -35,14 +37,13 @@ export function GlobalConnectionSection() {
             id="global-heading"
             className="font-display text-3xl font-semibold tracking-tight text-glitch-text sm:text-4xl md:text-5xl"
           >
-            Great communities know no borders.
+            {t("landing.global.title")}
           </h2>
           <p className="mt-5 text-base leading-relaxed text-glitch-muted sm:text-lg">
-            A shared interest can start anywhere. The right conversation can
-            bring people together from everywhere.
+            {t("landing.global.body")}
           </p>
           <p className="mt-4 text-xs text-glitch-muted/80">
-            Markers and arcs are illustrative — not live user activity.
+            {t("landing.global.note")}
           </p>
         </div>
 

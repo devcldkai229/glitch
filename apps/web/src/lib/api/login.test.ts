@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { loginFailureMessage, type LoginFailureReason } from "./login";
+import { loginFailureMessage, type LoginFailureReason } from "./login.ts";
 
 describe("loginFailureMessage", () => {
   const cases: [LoginFailureReason, string][] = [

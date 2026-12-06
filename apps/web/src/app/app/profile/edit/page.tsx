@@ -5,7 +5,7 @@ import { ProfileShell } from "@/components/profile/profile-shell";
 
 export default function ProfileEditPage() {
   return (
-    <ProfileShell title="Edit Profile">
+    <ProfileShell title="profile.nav.edit">
       <ProfileEditor />
     </ProfileShell>
   );

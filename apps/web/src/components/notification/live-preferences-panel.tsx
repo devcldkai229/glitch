@@ -218,7 +218,7 @@ export function LivePreferencesPanel() {
                       </p>
                       {override ? (
                         <Button size="sm" variant="ghost" disabled={reset.isPending} onClick={() => reset.mutate(current)}>
-                          Use default
+                          {t("misc.useDefault")}
                         </Button>
                       ) : null}
                     </div>

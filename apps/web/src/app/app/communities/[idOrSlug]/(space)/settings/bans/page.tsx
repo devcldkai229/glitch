@@ -3,12 +3,14 @@ import { Suspense } from "react";
 
 import { BansClient } from "./bans-client";
 import { PageSkeleton } from "@/components/common/states";
+import { getT } from "@/i18n/server";
 
 type Props = { params: Promise<{ idOrSlug: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { idOrSlug } = await params;
-  return { title: `Bans · ${idOrSlug}` };
+  const t = await getT();
+  return { title: t("meta.withName", { label: t("meta.bans"), name: idOrSlug }) };
 }
 
 async function Body({ params }: Props) {

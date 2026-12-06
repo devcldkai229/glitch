@@ -12,21 +12,16 @@ import { MessageRevisionsDialog } from "@/components/community/workspace/message
 import { PinnedMessageBanner } from "@/components/community/workspace/pinned-message-banner";
 import { ThreadPanel } from "@/components/community/workspace/thread-panel";
 import { AccessRevokedState } from "@/components/realtime/access-revoked-state";
-import { PreviewStateSwitcher } from "@/components/realtime/preview-state-switcher";
 import { ReconnectBanner } from "@/components/realtime/reconnect-banner";
 import { SyncProgressNotice } from "@/components/realtime/sync-progress-notice";
 import { Button } from "@/components/ui/button";
-import { messagesForChannel } from "@/data/community/workspace-fixtures";
+import { messagesForChannel } from "@/lib/community/workspace-selectors";
 import type { CommunityWorld } from "@/data/community/types";
 import { findChannel } from "@/lib/community/channel-tree";
-import { MESSAGING_CONNECTION_STATES } from "@/lib/community/messaging-connection";
-import {
-  canSendInChannel,
-  canViewChannel,
-  hasEffectiveCapability,
-} from "@/lib/community/permissions";
+import { canViewChannel } from "@/lib/community/permissions";
+import { useT } from "@/i18n/provider";
 import { useLiveChannel } from "@/hooks/messaging/use-live-messaging";
-import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
+import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 export function ChannelViewport({
@@ -36,7 +31,8 @@ export function ChannelViewport({
   community: CommunityWorld;
   channelId: string;
 }) {
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
+  const can = useMessagingCan();
+  const t = useT();
   const clearUnread = useCommunityWorkspaceStore((s) => s.clearChannelUnread);
   const openThreadId = useCommunityWorkspaceStore((s) => s.openThreadId);
   const setOpenThreadId = useCommunityWorkspaceStore((s) => s.setOpenThreadId);
@@ -44,29 +40,18 @@ export function ChannelViewport({
   const setConnectionState = useCommunityWorkspaceStore(
     (s) => s.setConnectionState,
   );
-  const runCatchUpDemo = useCommunityWorkspaceStore((s) => s.runCatchUpDemo);
-  const runEventConsistencyDemo = useCommunityWorkspaceStore(
-    (s) => s.runEventConsistencyDemo,
-  );
   const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
   const bundleFromStore = useCommunityWorkspaceStore(
     (s) => s.bundles[community.id],
   );
   const bundle = bundleFromStore ?? ensureBundle(community.id);
-  const liveBits = useCommunityWorkspaceStore((s) => s.livePermissionBits);
-  const messagingLive = isMessagingLive();
-
-  // Live: the Community tree is already filtered by the server for this user.
-  const channel = findChannel(bundle, channelId, (ch) =>
-    messagingLive
-      ? ch.state !== "DELETED" && hasEffectiveCapability(persona, liveBits, "VIEW_CHANNEL")
-      : canViewChannel(persona, ch),
-  );
+  // The Community tree is already filtered by the server for this user.
+  const channel = findChannel(bundle, channelId, (ch) => canViewChannel(can, ch));
   const resolvedChannelId = channel?.id;
   const liveChannel = useLiveChannel(community.id, resolvedChannelId);
   const newestSeq = useCommunityWorkspaceStore((s) =>
-    messagingLive && resolvedChannelId
+    resolvedChannelId
       ? (s.bundles[community.id]?.messages ?? []).reduce(
           (max, m) =>
             m.channelId === resolvedChannelId && !m.sendState ? Math.max(max, m.seq ?? 0) : max,
@@ -75,7 +60,7 @@ export function ChannelViewport({
       : 0,
   );
 
-  // Fixture: on open. Live: also whenever a newer server message arrives
+  // On open and whenever a newer server message arrives
   // (#21: the store debounces 1s and only sends forward progress).
   useEffect(() => {
     if (!resolvedChannelId) return;
@@ -91,40 +76,30 @@ export function ChannelViewport({
     const hash = window.location.hash;
     if (!hash.startsWith("#msg-")) return;
     const id = hash.slice(5);
-    const t = window.setTimeout(() => {
-      if (messagingLive && !document.getElementById(`msg-${id}`)) return; // not loaded yet
+    const timer = window.setTimeout(() => {
+      if (!document.getElementById(`msg-${id}`)) return; // not loaded yet
       jumpToMessage(id);
       // Jump once: later messages must not pull the view back.
-      if (messagingLive) window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
     }, 80);
-    return () => window.clearTimeout(t);
-    // Live history arrives after mount: try again once newer messages land.
-  }, [channelId, jumpToMessage, newestSeq, messagingLive]);
+    return () => window.clearTimeout(timer);
+    // History arrives after mount: try again once newer messages land.
+  }, [channelId, jumpToMessage, newestSeq]);
 
   if (!channel) {
     return (
       <div className="mx-auto flex min-h-[50vh] max-w-md flex-col items-center justify-center px-4 text-center">
         <h1 className="font-display text-xl font-semibold text-glitch-text">
-          Channel unavailable
+          {t("workspace.channelUnavailable")}
         </h1>
-        <p className="mt-2 text-sm text-glitch-muted">
-          This channel is hidden, deleted, or not part of your preview persona’s
-          permissions. Private channel names are not shown when access is denied.
-        </p>
+        <p className="mt-2 text-sm text-glitch-muted">{t("workspace.channelUnavailableBody")}</p>
       </div>
     );
   }
 
   const messages = messagesForChannel(bundle, channel.id);
-  // Live pins come from #20 (they may be older than the loaded page).
-  const pinned = messagingLive
-    ? (bundle.pinnedByChannel?.[channel.id] ?? []).filter((m) => m.status !== "DELETED")
-    : messages.filter((m) => m.pinned && m.status !== "DELETED");
-  const canSend = messagingLive
-    ? channel.state !== "ARCHIVED" &&
-      channel.state !== "DELETED" &&
-      hasEffectiveCapability(persona, liveBits, "SEND_MESSAGES")
-    : canSendInChannel(persona, channel);
+  // Pins come from #20 (they may be older than the loaded page).
+  const pinned = (bundle.pinnedByChannel?.[channel.id] ?? []).filter((m) => m.status !== "DELETED");
   const isLive = channel.channelType === "LIVE";
   const isAnnounce = channel.channelType === "ANNOUNCEMENT";
   const parentThread = openThreadId
@@ -142,38 +117,6 @@ export function ChannelViewport({
           pinnedCount={pinned.length}
         />
 
-        {messagingLive ? null : (
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-glitch-border/40 px-3 py-1.5 sm:px-4">
-          <p className="text-[10px] text-glitch-muted">
-            Messaging · local fixture — not Messaging Service
-          </p>
-          <div className="ml-auto flex max-w-full flex-wrap items-center gap-1">
-            <PreviewStateSwitcher
-              states={MESSAGING_CONNECTION_STATES}
-              value={connectionState}
-              onChange={(state) => {
-                if (state === "CATCHING_UP") {
-                  runCatchUpDemo(community.id, channel.id);
-                } else {
-                  setConnectionState(state);
-                }
-              }}
-            />
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-6 text-[9px] text-glitch-muted"
-              onClick={() =>
-                runEventConsistencyDemo(community.id, channel.id)
-              }
-            >
-              §8 demo
-            </Button>
-          </div>
-        </div>
-        )}
-
         <ReconnectBanner
           state={connectionState}
           onRetry={() => setConnectionState("CONNECTED")}
@@ -184,18 +127,9 @@ export function ChannelViewport({
           <div className="flex flex-1 flex-col items-center justify-center px-4 py-16 text-center">
             <Radio className="mb-4 size-12 text-glitch-accent/80" aria-hidden />
             <h2 className="font-display text-2xl font-semibold text-glitch-text">
-              Live channel shell
+              {t("workspace.liveSoonTitle")}
             </h2>
-            <p className="mt-3 max-w-md text-sm text-glitch-muted">
-              Scheduled / idle preview only. Live streaming is not available in
-              this frontend fixture — no fabricated participants or media
-              sessions.
-            </p>
-            {canSend ? (
-              <p className="mt-4 text-xs text-glitch-accent">
-                START_LIVE granted for this persona — UI affordance only.
-              </p>
-            ) : null}
+            <p className="mt-3 max-w-md text-sm text-glitch-muted">{t("workspace.liveSoonBody")}</p>
           </div>
         ) : accessRevoked ? (
           <AccessRevokedState channelName={channel.name} />
@@ -205,13 +139,13 @@ export function ChannelViewport({
             role="status"
           >
             <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
-            Loading messages…
+            {t("workspace.loadingMessages")}
           </div>
         ) : liveChannel.error && messages.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
             <p className="text-sm text-glitch-text">{liveChannel.error}</p>
             <Button type="button" size="sm" variant="outline" onClick={liveChannel.retry}>
-              Try again
+              {t("common.retry")}
             </Button>
           </div>
         ) : (

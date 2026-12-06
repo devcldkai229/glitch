@@ -16,18 +16,42 @@ export type PlanWire = {
   entitlements: { feature: string; enabled: boolean; limit: number | null; period: string | null }[];
 };
 
+export type InvoiceLineWire = {
+  feature: string;
+  description: string;
+  quantity: number;
+  unit_price_minor: number;
+  amount_minor: number;
+};
+
 export type InvoiceWire = {
   id: string;
+  subscription_id?: string;
   number: string;
   status: "DRAFT" | "ISSUED" | "PAID" | "VOID";
   period_start: string;
   period_end: string;
+  subtotal_minor?: number;
+  tax_minor?: number;
   total_minor: number;
   currency: string;
   issued_at: string | null;
   due_at: string | null;
   paid_at: string | null;
+  /** Only on GET /v1/invoices/{id}. */
+  lines?: InvoiceLineWire[];
 };
+
+export type TransitionWire = {
+  id: string;
+  from_status: string | null;
+  to_status: string;
+  cause: string;
+  effective_at: string;
+  actor_id: string | null;
+};
+
+export type Page<T> = { items: T[]; next_cursor: string | null };
 
 export type SubscriptionWire = {
   id: string;
@@ -43,6 +67,8 @@ export type SubscriptionWire = {
 };
 
 export type UsageWire = { feature: string; consumed: number; reserved: number; limit: number | null; period_end: string };
+
+export type UsagePageWire = { period_start: string; reset_at: string; items: UsageWire[] };
 
 export type BillingWire = {
   scope: "USER" | "COMMUNITY";

@@ -9,7 +9,6 @@ import { describe, it } from "node:test";
 import type { CommunityWorkspaceBundle } from "../../data/community/types.ts";
 import {
   deleteMessage,
-  editMessage,
   markRead,
   sendMessage,
   toggleReactionCap,
@@ -123,12 +122,6 @@ describe("messaging-mutations", () => {
     assert.equal(tomb?.status, "DELETED");
     assert.equal(tomb?.seq, seq);
     assert.equal(tomb?.body, "");
-  });
-
-  it("edit conflict when version mismatches", () => {
-    const b = baseBundle();
-    const res = editMessage(b, "m1", "edited", 99);
-    assert.equal(res.conflict, true);
   });
 
   it("caps reactions at 20 emoji keys", () => {

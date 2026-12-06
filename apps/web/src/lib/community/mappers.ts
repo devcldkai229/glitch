@@ -19,7 +19,6 @@ import type {
   CommunityVisibility,
   CreateCommunityDraft,
   CommunityWorld,
-  InvitePreview,
   InviteRedemption,
   JoinPolicy,
   JoinRequest,
@@ -47,7 +46,6 @@ import type {
   CreateOwnershipTransferBodyDto,
   DiscoverCommunityItemDto,
   InviteDto,
-  InvitePreviewDto,
   InviteRedemptionItemDto,
   JoinRequestItemDto,
   MemberCardDto,
@@ -585,20 +583,6 @@ export function createInviteBodyFromView(input: CreateInviteViewInput): CreateIn
     expires_in,
     channel_id: input.channelId ?? null,
     require_approval: input.requireApproval,
-  };
-}
-
-export function invitePreviewDtoToView(dto: InvitePreviewDto): InvitePreview {
-  const max = dto.max_uses ?? null;
-  const used = dto.used_count ?? 0;
-  return {
-    code: "",
-    communityId: dto.community_id,
-    status: "VALID",
-    requireApproval: dto.require_approval,
-    expiresAt: dto.expires_at ?? null,
-    usesRemaining: max == null ? null : Math.max(0, max - used),
-    maxUses: max,
   };
 }
 

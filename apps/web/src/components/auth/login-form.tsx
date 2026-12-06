@@ -171,7 +171,7 @@ export function LoginForm() {
 
       <div className="my-6 flex items-center gap-3" aria-hidden>
         <div className="h-px flex-1 bg-glitch-border" />
-        <span className="text-xs text-glitch-muted">or</span>
+        <span className="text-xs text-glitch-muted">{t("misc.or")}</span>
         <div className="h-px flex-1 bg-glitch-border" />
       </div>
 

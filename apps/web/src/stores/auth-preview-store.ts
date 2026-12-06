@@ -1,8 +1,8 @@
 import { create } from "zustand";
 
 /**
- * In-memory preview only — never persist passwords or OTP.
- * Email is carried across Register → Verify → Onboarding UI previews.
+ * In-memory only — never persist passwords or OTP.
+ * Carries the email from Register to Verify and the onboarding summary.
  */
 type AuthPreviewState = {
   previewEmail: string | null;

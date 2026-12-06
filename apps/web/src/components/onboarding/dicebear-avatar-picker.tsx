@@ -6,6 +6,7 @@ import {
   dicebearPreviewUrl,
 } from "@/lib/dicebear";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 export function DiceBearAvatarPicker({
   selectedSeed,
@@ -14,15 +15,16 @@ export function DiceBearAvatarPicker({
   selectedSeed: string | null;
   onSelect: (seed: string, previewUrl: string) => void;
 }) {
+  const t = useT();
   return (
     <div>
       <p className="mb-3 text-sm font-medium text-glitch-text">
-        Or choose a GLITCH avatar
+        {t("onboarding.orDicebear")}
       </p>
       <ul
         className="grid grid-cols-4 gap-2 sm:grid-cols-4 md:grid-cols-4"
         role="listbox"
-        aria-label="DiceBear avatar options"
+        aria-label={t("onboarding.dicebearLabel")}
       >
         {DICEBEAR_SEEDS.map((seed) => {
           const url = dicebearPreviewUrl(seed);

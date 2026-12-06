@@ -4,8 +4,8 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 
 /**
- * Profile settings entry redirects to Notification-owned preferences route
- * (avoids Identity hydrate gate for fixture preview).
+ * Notification preferences are owned by the Notification service; this
+ * profile-settings entry forwards to that page.
  */
 export default function NotificationsSettingsPage() {
   const router = useRouter();

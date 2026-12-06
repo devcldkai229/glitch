@@ -19,20 +19,21 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { CommunityBrandBadge } from "@/components/home/community-brand-badge";
+import { CommunityIcon } from "@/components/common/user-avatar";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useShell as useShellAggregate } from "@/hooks/bff/use-shell";
+import { useShellUser } from "@/hooks/use-shell-user";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { useFeedUiStore } from "@/stores/feed-ui-store";
 import { useUiStore } from "@/stores/ui-store";
 import { useT } from "@/i18n/provider";
 
 export function MobileNavigation() {
   const t = useT();
   const pathname = usePathname();
-  const { dataset, showNotice } = useShell();
-  const setCommunityPreviewId = useFeedUiStore(
-    (s) => s.setCommunityPreviewId,
-  );
+  const { showNotice } = useShell();
+  const user = useShellUser();
+  const communities = useShellAggregate().data?.communities ?? [];
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
   const isHome = pathname === "/app";
@@ -95,7 +96,7 @@ export function MobileNavigation() {
           </SheetHeader>
           <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
             <div className="flex items-center justify-between gap-2">
-              <UserMenu user={dataset.user} />
+              {user ? <UserMenu user={user} /> : <Skeleton className="h-9 w-32 rounded-lg" />}
               <Link
                 href="/app/discover/create"
                 aria-label={t("nav.createCommunity")}
@@ -107,35 +108,28 @@ export function MobileNavigation() {
                 <Plus className="size-4" />
               </Link>
             </div>
-            {dataset.communities.length > 0 ? (
+            {communities.length > 0 ? (
               <ul className="flex flex-col gap-1" aria-label={t("nav.yourCommunities")}>
-                {dataset.communities.map((c) => (
+                {communities.map((c) => (
                   <li key={c.id}>
-                    <button
-                      type="button"
+                    <Link
+                      href={`/app/communities/${encodeURIComponent(c.slug || c.id)}`}
                       className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-glitch-bg focus-visible:ring-2 focus-visible:ring-glitch-accent"
-                      onClick={() => {
-                        setCommunityPreviewId(c.id);
-                        setSidebarOpen(false);
-                      }}
+                      onClick={() => setSidebarOpen(false)}
                     >
-                      <CommunityBrandBadge community={c} size="sm" />
+                      <CommunityIcon name={c.name} size="sm" />
                       <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium">
-                          {c.name}
-                        </span>
+                        <span className="block truncate text-sm font-medium">{c.name}</span>
                         <span className="block truncate text-xs text-glitch-muted">
-                          {c.category}
+                          {t("nav.membersCount", { count: c.memberCount, n: c.memberCount })}
                         </span>
                       </span>
-                    </button>
+                    </Link>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-glitch-muted">
-                Join a community to pin shortcuts here.
-              </p>
+              <p className="text-sm text-glitch-muted">{t("nav.noCommunities")}</p>
             )}
           </div>
         </SheetContent>

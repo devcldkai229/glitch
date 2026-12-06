@@ -3,7 +3,6 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { messagingApi, type ReadStateWire } from "@/lib/messaging/live-client";
-import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 
 const EMPTY: Record<string, ReadStateWire> = {};
 
@@ -20,7 +19,7 @@ export function useReadStates(channelIds: string[]): Record<string, ReadStateWir
       const { items } = await messagingApi.readStates(ids);
       return Object.fromEntries(items.map((it) => [it.channel_id, it]));
     },
-    enabled: isMessagingLive() && ids.length > 0,
+    enabled: ids.length > 0,
     staleTime: 30_000,
   });
   return q.data ?? EMPTY;

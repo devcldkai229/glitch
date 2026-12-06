@@ -9,14 +9,9 @@ import type { CommunityWorld } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
 import { workspaceHydrateQueryKey } from "@/hooks/use-workspace-hydrate";
 import { IdentityApiError } from "@/lib/api/errors";
-import { draftFromMeta } from "@/lib/community/admin-settings";
 import { getCommunityClient } from "@/lib/community/community-client";
-import { canManageCommunity } from "@/lib/community/permissions";
-import { actorLabelForPersona } from "@/lib/community/persona-actor";
 import { communityQueryKeys } from "@/lib/community/query-keys";
-import { useCommunityAdminStore } from "@/stores/community-admin-store";
-import { useCommunityPeopleStore } from "@/stores/community-people-store";
-import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
 
 export function CommunityAppearanceEditor({
   community,
@@ -33,13 +28,10 @@ function CommunityAppearanceEditorInner({
 }: {
   community: CommunityWorld;
 }) {
-  const { live, accessToken, can } = useLiveCommunityGate();
-  if (live) {
-    return (
-      <LiveAppearance community={community} accessToken={accessToken} canManage={can("MANAGE_COMMUNITY")} />
-    );
-  }
-  return <FixtureAppearance community={community} />;
+  const { accessToken, can } = useLiveCommunityGate();
+  return (
+    <LiveAppearance community={community} accessToken={accessToken} canManage={can("MANAGE_COMMUNITY")} />
+  );
 }
 
 function LiveAppearance({
@@ -51,11 +43,12 @@ function LiveAppearance({
   accessToken: string | undefined;
   canManage: boolean;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const headerQ = useQuery({
     queryKey: [...communityQueryKeys.workspace(community.id), "header"],
     queryFn: () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().getHeader(accessToken, community.id);
     },
     enabled: Boolean(accessToken),
@@ -80,14 +73,14 @@ function LiveAppearance({
   if (!accessToken) {
     return (
       <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
-        Sign in to update appearance.
+        {t("appearance.signIn")}
       </div>
     );
   }
   if (headerQ.isLoading || !headerQ.data) {
     return (
       <div className="flex min-h-[30vh] items-center justify-center text-sm text-glitch-muted">
-        Loading…
+        {t("appearance.loading")}
       </div>
     );
   }
@@ -147,7 +140,7 @@ function LiveAppearance({
         bannerKey = await uploadOne(pendingCover, "banner");
       }
       if (iconKey === undefined && bannerKey === undefined) {
-        setNotice("Choose an icon or cover to upload.");
+        setNotice(t("appearance.pickOne"));
         return;
       }
       await getCommunityClient().patchCommunity(accessToken!, community.id, {
@@ -157,7 +150,7 @@ function LiveAppearance({
       });
       setPendingCover(null);
       setPendingIcon(null);
-      setNotice("Appearance saved.");
+      setNotice(t("appearance.saved"));
       void queryClient.invalidateQueries({
         queryKey: workspaceHydrateQueryKey(community.slug),
       });
@@ -169,7 +162,7 @@ function LiveAppearance({
       const e = err instanceof IdentityApiError ? err : null;
       setNotice(
         e?.message ??
-          (err instanceof Error ? err.message : "Upload / save failed."),
+          (err instanceof Error ? err.message : t("appearance.failed")),
       );
     } finally {
       setBusy(false);
@@ -180,15 +173,15 @@ function LiveAppearance({
     <div className="mx-auto max-w-xl space-y-6 px-4 py-6 sm:px-6">
       <div>
         <h1 className="font-display text-2xl font-semibold text-glitch-text">
-          Appearance
+          {t("appearance.title")}
         </h1>
         <p className="mt-1 text-sm text-glitch-muted">
-          Live #5 upload-url then PATCH #4 object keys. Version {header.version}.
+          {t("appearance.subtitle")}
         </p>
       </div>
 
       {!canManage ? (
-        <p className="text-sm text-glitch-muted">Requires MANAGE_COMMUNITY.</p>
+        <p className="text-sm text-glitch-muted">{t("appearance.noAccess")}</p>
       ) : null}
 
       <div className="relative aspect-[2.4/1] overflow-hidden rounded-xl border border-glitch-border">
@@ -202,7 +195,7 @@ function LiveAppearance({
         />
       </div>
       <label className="block space-y-1.5">
-        <span className="text-xs text-glitch-muted">Cover image (banner)</span>
+        <span className="text-xs text-glitch-muted">{t("appearance.cover")}</span>
         <input
           type="file"
           accept="image/*"
@@ -230,7 +223,7 @@ function LiveAppearance({
           )}
         </div>
         <label className="block flex-1 space-y-1.5">
-          <span className="text-xs text-glitch-muted">Icon</span>
+          <span className="text-xs text-glitch-muted">{t("appearance.icon")}</span>
           <input
             type="file"
             accept="image/*"
@@ -247,7 +240,7 @@ function LiveAppearance({
           disabled={readOnly || busy}
           onClick={() => void onSave()}
         >
-          {busy ? "Uploading…" : "Save appearance"}
+          {busy ? t("appearance.uploading") : t("appearance.save")}
         </Button>
       ) : null}
       {notice ? (
@@ -259,127 +252,3 @@ function LiveAppearance({
   );
 }
 
-function FixtureAppearance({ community }: { community: CommunityWorld }) {
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
-  const ensure = useCommunityAdminStore((s) => s.ensureBundle);
-  const saveSettings = useCommunityAdminStore((s) => s.saveSettings);
-  const meta = useCommunityAdminStore(
-    (s) => s.bundles[community.id]?.meta ?? ensure(community.id).meta,
-  );
-  const peopleEnsure = useCommunityPeopleStore((s) => s.ensureBundle);
-  const members = useCommunityPeopleStore(
-    (s) => s.bundles[community.id]?.members ?? peopleEnsure(community.id).members,
-  );
-
-  const [coverUrl, setCoverUrl] = useState(meta.coverImage);
-  const [iconUrl, setIconUrl] = useState(meta.iconImage ?? "");
-  const coverObj = useRef<string | null>(null);
-  const iconObj = useRef<string | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (coverObj.current) URL.revokeObjectURL(coverObj.current);
-      if (iconObj.current) URL.revokeObjectURL(iconObj.current);
-    };
-  }, []);
-
-  const allowed = canManageCommunity(persona) || persona === "owner";
-  const readOnly = !allowed || meta.lifecycleState !== "ACTIVE";
-
-  function onFile(kind: "cover" | "icon", file: File | undefined) {
-    if (!file || readOnly) return;
-    const url = URL.createObjectURL(file);
-    if (kind === "cover") {
-      if (coverObj.current) URL.revokeObjectURL(coverObj.current);
-      coverObj.current = url;
-      setCoverUrl(url);
-    } else {
-      if (iconObj.current) URL.revokeObjectURL(iconObj.current);
-      iconObj.current = url;
-      setIconUrl(url);
-    }
-  }
-
-  function onSave() {
-    const draft = {
-      ...draftFromMeta(meta),
-      coverImage: coverUrl,
-      iconImage: iconUrl || undefined,
-    };
-    const label = actorLabelForPersona(persona, members, meta.ownerUserId);
-    saveSettings(community.id, draft, label);
-  }
-
-  return (
-    <div className="mx-auto max-w-xl space-y-6 px-4 py-6 sm:px-6">
-      <div>
-        <h1 className="font-display text-2xl font-semibold text-glitch-text">
-          Appearance
-        </h1>
-        <p className="mt-1 text-sm text-glitch-muted">
-          Local Object URL preview only — no S3 upload.
-        </p>
-      </div>
-
-      {!allowed ? (
-        <p className="text-sm text-glitch-muted">Requires MANAGE_COMMUNITY.</p>
-      ) : null}
-
-      <div className="relative aspect-[2.4/1] overflow-hidden rounded-xl border border-glitch-border">
-        <Image
-          src={coverUrl}
-          alt=""
-          fill
-          unoptimized={coverUrl.startsWith("blob:")}
-          className="object-cover"
-          sizes="640px"
-        />
-      </div>
-      <label className="block space-y-1.5">
-        <span className="text-xs text-glitch-muted">Cover image</span>
-        <input
-          type="file"
-          accept="image/*"
-          disabled={readOnly}
-          onChange={(e) => onFile("cover", e.target.files?.[0])}
-          className="block w-full text-sm text-glitch-muted file:mr-3 file:rounded-md file:border-0 file:bg-glitch-surface file:px-3 file:py-1.5 file:text-glitch-text"
-        />
-      </label>
-
-      <div className="flex items-center gap-4">
-        <div className="relative size-16 overflow-hidden rounded-xl border border-glitch-border bg-glitch-surface">
-          {iconUrl ? (
-            <Image
-              src={iconUrl}
-              alt=""
-              fill
-              unoptimized={iconUrl.startsWith("blob:")}
-              className="object-cover"
-              sizes="64px"
-            />
-          ) : (
-            <span className="flex size-full items-center justify-center font-display text-lg text-glitch-muted">
-              {community.lettermark}
-            </span>
-          )}
-        </div>
-        <label className="block flex-1 space-y-1.5">
-          <span className="text-xs text-glitch-muted">Icon</span>
-          <input
-            type="file"
-            accept="image/*"
-            disabled={readOnly}
-            onChange={(e) => onFile("icon", e.target.files?.[0])}
-            className="block w-full text-sm text-glitch-muted file:mr-3 file:rounded-md file:border-0 file:bg-glitch-surface file:px-3 file:py-1.5 file:text-glitch-text"
-          />
-        </label>
-      </div>
-
-      {allowed ? (
-        <Button type="button" disabled={readOnly} onClick={onSave}>
-          Save appearance
-        </Button>
-      ) : null}
-    </div>
-  );
-}

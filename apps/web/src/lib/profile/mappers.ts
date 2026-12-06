@@ -10,7 +10,7 @@ import type {
   DigestFrequency,
   BlockReason,
   SessionStatus,
-} from "@/data/profile/types";
+} from "@/lib/profile/types";
 import type {
   BlockListItemDto,
   MeProfile,
@@ -18,7 +18,6 @@ import type {
   PreferencesDto,
   SessionItemDto,
 } from "@/lib/api/identity-types";
-import { getFakeObjectPreview } from "@/lib/api/fake-identity-client";
 import { DICEBEAR_STYLE, dicebearPreviewUrl } from "@/lib/dicebear";
 
 export function avatarPreviewFromMe(
@@ -28,7 +27,6 @@ export function avatarPreviewFromMe(
   if (me.avatar_kind === "OBJECT" && me.avatar_object_key) {
     const preview =
       signedObjectUrl ||
-      getFakeObjectPreview(me.avatar_object_key) ||
       dicebearPreviewUrl(me.avatar_seed ?? "nexus");
     return {
       kind: "OBJECT",
@@ -66,11 +64,11 @@ export function meToIdentityView(
   };
 }
 
-/** Fields Identity PATCH /me accepts — never includes profile_visibility. */
+/** Fields Identity PATCH /me accepts. */
 export function identityPatchFromView(
   identity: Pick<
     ProfileIdentity,
-    "displayName" | "handle" | "bio" | "locale" | "timezone"
+    "displayName" | "handle" | "bio" | "locale" | "timezone" | "visibility"
   >,
 ): PatchMeBody {
   return {
@@ -79,6 +77,7 @@ export function identityPatchFromView(
     bio: identity.bio,
     locale: identity.locale,
     timezone: identity.timezone,
+    profile_visibility: identity.visibility,
   };
 }
 

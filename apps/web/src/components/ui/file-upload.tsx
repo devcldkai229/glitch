@@ -4,6 +4,7 @@ import React, { useRef, useState } from "react";
 import { motion } from "motion/react";
 import { IconUpload } from "@tabler/icons-react";
 import { useDropzone } from "react-dropzone";
+import { useT } from "@/i18n/provider";
 
 const mainVariant = {
   initial: {
@@ -31,6 +32,7 @@ export const FileUpload = ({
 }: {
   onChange?: (files: File[]) => void;
 }) => {
+  const t = useT();
   const [files, setFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -71,10 +73,10 @@ export const FileUpload = ({
         </div>
         <div className="flex flex-col items-center justify-center">
           <p className="relative z-20 font-sans text-base font-bold text-neutral-700 dark:text-neutral-300">
-            Upload file
+            {t("misc.uploadFile")}
           </p>
           <p className="relative z-20 mt-2 font-sans text-base font-normal text-neutral-400 dark:text-neutral-400">
-            Drag or drop your files here or click to upload
+            {t("misc.uploadHint")}
           </p>
           <div className="relative mx-auto mt-10 w-full max-w-xl">
             {files.length > 0 &&
@@ -147,7 +149,7 @@ export const FileUpload = ({
                     animate={{ opacity: 1 }}
                     className="flex flex-col items-center text-neutral-600"
                   >
-                    Drop it
+                    {t("misc.dropIt")}
                     <IconUpload className="h-4 w-4 text-neutral-600 dark:text-neutral-400" />
                   </motion.p>
                 ) : (

@@ -25,7 +25,6 @@ import {
 } from "@/components/ui/tooltip";
 import type { ChannelNode, CommunityWorld } from "@/data/community/types";
 import {
-  canManageRoles,
   channelTypeLabel,
 } from "@/lib/community/permissions";
 import { cn } from "@/lib/utils";
@@ -33,6 +32,7 @@ import {
   type ContextPanelMode,
   useCommunityWorkspaceStore,
 } from "@/stores/community-workspace-store";
+import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { useT } from "@/i18n/provider";
 
 function HeaderIcon({ channel }: { channel: ChannelNode }) {
@@ -55,7 +55,7 @@ export function ChannelHeader({
   pinnedCount: number;
 }) {
   const t = useT();
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
+  const can = useMessagingCan();
   const contextPanel = useCommunityWorkspaceStore((s) => s.contextPanel);
   const setContextPanel = useCommunityWorkspaceStore((s) => s.setContextPanel);
   const connectionState = useCommunityWorkspaceStore((s) => s.connectionState);
@@ -87,7 +87,7 @@ export function ChannelHeader({
               </StatusBadge>
             ) : null}
             {channel.visibility === "PRIVATE" ? (
-              <StatusBadge tone="danger">Private</StatusBadge>
+              <StatusBadge tone="danger">{t("workspace.private")}</StatusBadge>
             ) : null}
             <ConnectionStatusIndicator state={connectionState} />
           </div>
@@ -125,7 +125,7 @@ export function ChannelHeader({
           >
             <Users className="size-3.5" />
           </HeaderTool>
-          {canManageRoles(persona) || persona === "owner" ? (
+          {can("MANAGE_ROLES") || can("ADMINISTRATOR") ? (
             <Tooltip>
               <TooltipTrigger
                 render={

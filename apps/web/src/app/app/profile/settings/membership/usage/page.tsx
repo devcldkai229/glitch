@@ -1,18 +1,16 @@
 "use client";
 
-import { UsageStudioView } from "@/components/subscription/usage-studio-view";
 import { SettingsLayout } from "@/components/profile/settings/settings-layout";
-import { DEMO_USER_ID } from "@/data/subscription/types";
+import { BillingTabs } from "@/components/subscription/billing-tabs";
+import { UsagePanel } from "@/components/subscription/usage-panel";
+import { useT } from "@/i18n/provider";
 
 export default function ProfileMembershipUsagePage() {
+  const t = useT();
   return (
-    <SettingsLayout title="Membership usage">
-      <UsageStudioView
-        subscriberType="USER"
-        subscriberId={DEMO_USER_ID}
-        backHref="/app/profile/settings/membership"
-        title="Personal usage & limits"
-      />
+    <SettingsLayout title={t("billingPages.tabs.usage")}>
+      <BillingTabs base="/app/profile/settings/membership" />
+      <UsagePanel scope={{ type: "USER" }} />
     </SettingsLayout>
   );
 }

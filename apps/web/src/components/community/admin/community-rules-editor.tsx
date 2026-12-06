@@ -9,36 +9,25 @@ import { Input } from "@/components/ui/input";
 import type { CommunityWorld } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
 import { workspaceHydrateQueryKey } from "@/hooks/use-workspace-hydrate";
-import { IdentityApiError } from "@/lib/api/errors";
 import { draftFromMeta } from "@/lib/community/admin-settings";
 import { getCommunityClient } from "@/lib/community/community-client";
-import {
-  communityHeaderToAdminMeta,
-  patchCommunityBodyFromDraft,
-} from "@/lib/community/mappers";
-import { canManageCommunity } from "@/lib/community/permissions";
-import { actorLabelForPersona } from "@/lib/community/persona-actor";
+import { communityHeaderToAdminMeta, patchCommunityBodyFromDraft } from "@/lib/community/mappers";
 import { communityQueryKeys } from "@/lib/community/query-keys";
-import { useCommunityAdminStore } from "@/stores/community-admin-store";
-import { useCommunityPeopleStore } from "@/stores/community-people-store";
-import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
 
 export function CommunityRulesEditor({
   community,
 }: {
   community: CommunityWorld;
 }) {
-  const { live, accessToken, can } = useLiveCommunityGate();
-  if (live) {
-    return (
-      <LiveRulesEditor
-        community={community}
-        accessToken={accessToken}
-        canManage={can("MANAGE_COMMUNITY")}
-      />
-    );
-  }
-  return <FixtureRulesEditor community={community} />;
+  const { accessToken, can } = useLiveCommunityGate();
+  return (
+    <LiveRulesEditor
+      community={community}
+      accessToken={accessToken}
+      canManage={can("MANAGE_COMMUNITY")}
+    />
+  );
 }
 
 function LiveRulesEditor({
@@ -50,11 +39,12 @@ function LiveRulesEditor({
   accessToken: string | undefined;
   canManage: boolean;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const headerQ = useQuery({
     queryKey: [...communityQueryKeys.workspace(community.id), "header"],
     queryFn: () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().getHeader(accessToken, community.id);
     },
     enabled: Boolean(accessToken),
@@ -63,14 +53,14 @@ function LiveRulesEditor({
   if (!accessToken) {
     return (
       <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
-        Sign in to edit rules.
+        {t("rulesEditor.signIn")}
       </div>
     );
   }
   if (headerQ.isLoading) {
     return (
       <div className="flex min-h-[30vh] items-center justify-center text-sm text-glitch-muted">
-        Loading rules…
+        {t("rulesEditor.loading")}
       </div>
     );
   }
@@ -79,7 +69,7 @@ function LiveRulesEditor({
       <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
         {headerQ.error instanceof Error
           ? headerQ.error.message
-          : "Failed to load."}
+          : t("rulesEditor.loadFailed")}
       </div>
     );
   }
@@ -114,6 +104,7 @@ function LiveRulesEditorForm({
   queryClient: ReturnType<typeof useQueryClient>;
   onHeaderRefresh: () => void;
 }) {
+  const t = useT();
   const [rules, setRules] = useState<string[]>(() => [...meta.rules]);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -145,7 +136,7 @@ function LiveRulesEditorForm({
       );
       const next = communityHeaderToAdminMeta(updated);
       setRules([...next.rules]);
-      setNotice("Rules saved.");
+      setNotice(t("rulesEditor.saved"));
       void queryClient.invalidateQueries({
         queryKey: workspaceHydrateQueryKey(community.slug),
       });
@@ -153,9 +144,8 @@ function LiveRulesEditorForm({
         queryKey: communityQueryKeys.workspace(community.id),
       });
       onHeaderRefresh();
-    } catch (err) {
-      const e = err instanceof IdentityApiError ? err : null;
-      setNotice(e?.message ?? "Save failed.");
+    } catch {
+      setNotice(t("rulesEditor.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -163,7 +153,7 @@ function LiveRulesEditorForm({
 
   return (
     <RulesEditorLayout
-      subtitle="Live #4 — persisted in Community settings.rules"
+      subtitle={t("rulesEditor.subtitle")}
       rules={rules}
       setRules={setRules}
       move={move}
@@ -172,57 +162,6 @@ function LiveRulesEditorForm({
       notice={notice}
       onSave={() => void onSave()}
       showSave={canManage}
-    />
-  );
-}
-
-function FixtureRulesEditor({ community }: { community: CommunityWorld }) {
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
-  const ensure = useCommunityAdminStore((s) => s.ensureBundle);
-  const saveSettings = useCommunityAdminStore((s) => s.saveSettings);
-  const meta = useCommunityAdminStore(
-    (s) => s.bundles[community.id]?.meta ?? ensure(community.id).meta,
-  );
-  const peopleEnsure = useCommunityPeopleStore((s) => s.ensureBundle);
-  const members = useCommunityPeopleStore(
-    (s) =>
-      s.bundles[community.id]?.members ?? peopleEnsure(community.id).members,
-  );
-
-  const [rules, setRules] = useState<string[]>(() => [...meta.rules]);
-
-  const allowed = canManageCommunity(persona) || persona === "owner";
-  const readOnly = !allowed || meta.lifecycleState !== "ACTIVE";
-
-  function move(i: number, dir: -1 | 1) {
-    const j = i + dir;
-    if (j < 0 || j >= rules.length) return;
-    setRules((prev) => {
-      const next = [...prev];
-      const tmp = next[i]!;
-      next[i] = next[j]!;
-      next[j] = tmp;
-      return next;
-    });
-  }
-
-  function onSave() {
-    const draft = { ...draftFromMeta(meta), rules };
-    const label = actorLabelForPersona(persona, members, meta.ownerUserId);
-    saveSettings(community.id, draft, label);
-  }
-
-  return (
-    <RulesEditorLayout
-      subtitle="Community guidelines shown on preview surfaces."
-      rules={rules}
-      setRules={setRules}
-      move={move}
-      readOnly={readOnly}
-      allowed={allowed}
-      notice={null}
-      onSave={onSave}
-      showSave={allowed}
     />
   );
 }
@@ -248,17 +187,18 @@ function RulesEditorLayout({
   onSave: () => void;
   showSave: boolean;
 }) {
+  const t = useT();
   return (
     <div className="mx-auto max-w-xl space-y-6 px-4 py-6 sm:px-6">
       <div>
         <h1 className="font-display text-2xl font-semibold text-glitch-text">
-          Rules
+          {t("rulesEditor.title")}
         </h1>
         <p className="mt-1 text-sm text-glitch-muted">{subtitle}</p>
       </div>
 
       {!allowed ? (
-        <p className="text-sm text-glitch-muted">Requires MANAGE_COMMUNITY.</p>
+        <p className="text-sm text-glitch-muted">{t("rulesEditor.noAccess")}</p>
       ) : null}
 
       <ul className="space-y-2">
@@ -271,7 +211,7 @@ function RulesEditorLayout({
               <button
                 type="button"
                 disabled={readOnly || i === 0}
-                aria-label="Move up"
+                aria-label={t("rulesEditor.moveUp")}
                 className="text-glitch-muted disabled:opacity-30"
                 onClick={() => move(i, -1)}
               >
@@ -293,7 +233,7 @@ function RulesEditorLayout({
               variant="ghost"
               size="icon-sm"
               disabled={readOnly}
-              aria-label="Remove rule"
+              aria-label={t("rulesEditor.remove")}
               onClick={() =>
                 setRules((prev) => prev.filter((_, idx) => idx !== i))
               }
@@ -310,14 +250,14 @@ function RulesEditorLayout({
           variant="outline"
           size="sm"
           disabled={readOnly}
-          onClick={() => setRules((prev) => [...prev, "New rule"])}
+          onClick={() => setRules((prev) => [...prev, t("rulesEditor.newRule")])}
         >
           <Plus className="size-4" />
-          Add rule
+          {t("rulesEditor.add")}
         </Button>
         {showSave ? (
           <Button type="button" size="sm" disabled={readOnly} onClick={onSave}>
-            Save rules
+            {t("rulesEditor.save")}
           </Button>
         ) : null}
       </div>
@@ -329,7 +269,7 @@ function RulesEditorLayout({
 
       <div className="rounded-xl border border-glitch-border/60 bg-glitch-surface/30 p-4">
         <p className="text-xs font-medium tracking-wide text-glitch-muted uppercase">
-          Preview
+          {t("rulesEditor.preview")}
         </p>
         <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-glitch-text">
           {rules.filter(Boolean).map((r, i) => (

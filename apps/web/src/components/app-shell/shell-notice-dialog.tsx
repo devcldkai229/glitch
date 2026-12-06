@@ -10,9 +10,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useT } from "@/i18n/provider";
 
-/** Non-deceptive preview for routes that are not implemented yet. */
+/** Explains features that are not available yet (e.g. direct messages). */
 export function ShellNoticeDialog() {
+  const t = useT();
   const { notice, clearNotice } = useShell();
 
   return (
@@ -24,14 +26,14 @@ export function ShellNoticeDialog() {
     >
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{notice?.title ?? "Unavailable"}</DialogTitle>
+          <DialogTitle>{notice?.title ?? t("shellNotice.title")}</DialogTitle>
           <DialogDescription>
             {notice?.description ??
-              "This action is not available in the current preview."}
+              t("shellNotice.body")}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button onClick={clearNotice}>Got it</Button>
+          <Button onClick={clearNotice}>{t("shellNotice.ok")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

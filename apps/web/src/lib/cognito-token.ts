@@ -3,7 +3,7 @@
  * Never log tokens or refresh tokens.
  */
 
-import { identityUrl } from "@/lib/identity-url";
+import { identityUrl } from "./identity-url.ts";
 
 export type CognitoTokenResponse = {
   access_token: string;

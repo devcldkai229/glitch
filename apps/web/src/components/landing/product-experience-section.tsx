@@ -3,8 +3,10 @@
 import { motion, useReducedMotion } from "motion/react";
 
 import { ProductPreview } from "@/components/landing/product-preview";
+import { useT } from "@/i18n/provider";
 
 export function ProductExperienceSection() {
+  const t = useT();
   const reduced = useReducedMotion();
 
   return (
@@ -19,11 +21,10 @@ export function ProductExperienceSection() {
             id="product-heading"
             className="font-display text-3xl font-semibold tracking-tight text-glitch-text sm:text-4xl md:text-5xl"
           >
-            Every conversation has its place.
+            {t("landing.experience.title")}
           </h2>
           <p className="mt-5 text-base leading-relaxed text-glitch-muted sm:text-lg">
-            From a quick exchange to a discussion worth keeping, GLITCH brings
-            structure to the way communities communicate.
+            {t("landing.experience.body")}
           </p>
         </div>
 

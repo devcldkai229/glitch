@@ -2,8 +2,7 @@
 // Fails when a service's copy of a shared platform package differs from its
 // source of truth in services/community. Services are independent Go
 // modules, so these small packages are copied (repo convention) and kept
-// identical here; .sonarcloud.properties leaves the copies out of CPD on
-// that basis. Portable: runs on Windows and in Linux CI.
+// identical here. Portable: runs on Windows and in Linux CI.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";

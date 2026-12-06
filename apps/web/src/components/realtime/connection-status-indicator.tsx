@@ -1,6 +1,7 @@
 "use client";
 
 import type { MessagingConnectionState } from "@/data/community/types";
+import { useT } from "@/i18n/provider";
 import { cn } from "@/lib/utils";
 
 const DOT: Record<
@@ -22,11 +23,12 @@ export function ConnectionStatusIndicator({
   state: MessagingConnectionState;
   className?: string;
 }) {
+  const t = useT();
   if (state === "CONNECTED") return null;
   return (
     <span
       className={cn("inline-flex items-center gap-1.5", className)}
-      title={`SIMULATED CONNECTION — ${state}`}
+      title={t(`connection.${state}.label`)}
       role="status"
       aria-live="polite"
       aria-atomic="true"
@@ -35,7 +37,7 @@ export function ConnectionStatusIndicator({
         className={cn("size-1.5 shrink-0 rounded-full", DOT[state])}
         aria-hidden
       />
-      <span className="sr-only">Connection: {state.replaceAll("_", " ")}</span>
+      <span className="sr-only">{t("connection.status", { state: t(`connection.${state}.label`) })}</span>
     </span>
   );
 }

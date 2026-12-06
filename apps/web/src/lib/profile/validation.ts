@@ -10,7 +10,7 @@ export const BIO_MAX = 280;
 
 export const bioSchema = z
   .string()
-  .max(BIO_MAX, `Keep it under ${BIO_MAX} characters`);
+  .max(BIO_MAX, "validation.bioMax");
 
 export const profileEditSchema = z.object({
   displayName: displayNameSchema,

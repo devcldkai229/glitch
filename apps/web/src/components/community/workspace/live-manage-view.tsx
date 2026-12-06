@@ -74,7 +74,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
   const treeQ = useQuery({
     queryKey: [...communityQueryKeys.workspace(community.id), "channels"],
     queryFn: async () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().listChannels(accessToken, community.id);
     },
     enabled: Boolean(accessToken) && allowed,
@@ -399,7 +399,7 @@ export function LiveManageView({ community }: { community: CommunityWorld }) {
                     }, t("manage.done.categoryUpdated"));
                   }}
                 >
-                  <option value="">Uncategorized</option>
+                  <option value="">{t("workspace.uncategorized")}</option>
                   {categories.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}

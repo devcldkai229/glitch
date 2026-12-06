@@ -22,24 +22,18 @@ import { IdentityApiError } from "@/lib/api/errors";
 import { reauthForSensitiveAction } from "@/lib/auth/reauth-sensitive";
 import { getCommunityClient } from "@/lib/community/community-client";
 import { communityHeaderToAdminMeta } from "@/lib/community/mappers";
-import { actorLabelForPersona } from "@/lib/community/persona-actor";
 import { communityQueryKeys } from "@/lib/community/query-keys";
-import { useCommunityAdminStore } from "@/stores/community-admin-store";
-import { useCommunityPeopleStore } from "@/stores/community-people-store";
-import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
+import { useT } from "@/i18n/provider";
 
 export function CommunityLifecycleSettings({
   community,
 }: {
   community: CommunityWorld;
 }) {
-  const { live, accessToken } = useLiveCommunityGate();
-  if (live) {
-    return (
-      <LiveLifecycle community={community} accessToken={accessToken} />
-    );
-  }
-  return <FixtureLifecycle community={community} />;
+  const { accessToken } = useLiveCommunityGate();
+  return (
+    <LiveLifecycle community={community} accessToken={accessToken} />
+  );
 }
 
 function LiveLifecycle({
@@ -49,12 +43,13 @@ function LiveLifecycle({
   community: CommunityWorld;
   accessToken: string | undefined;
 }) {
+  const t = useT();
   const router = useRouter();
   const queryClient = useQueryClient();
   const headerQ = useQuery({
     queryKey: [...communityQueryKeys.workspace(community.id), "header"],
     queryFn: () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error(t("common.sessionExpired"));
       return getCommunityClient().getHeader(accessToken, community.id);
     },
     enabled: Boolean(accessToken),
@@ -71,14 +66,14 @@ function LiveLifecycle({
   if (!accessToken) {
     return (
       <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
-        Sign in for lifecycle actions.
+        {t("lifecycle.signIn")}
       </div>
     );
   }
   if (headerQ.isLoading) {
     return (
       <div className="flex min-h-[30vh] items-center justify-center text-sm text-glitch-muted">
-        Loading…
+        {t("lifecycle.loading")}
       </div>
     );
   }
@@ -87,7 +82,7 @@ function LiveLifecycle({
       <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
         {headerQ.error instanceof Error
           ? headerQ.error.message
-          : "Failed to load community."}
+          : t("lifecycle.loadFailed")}
       </div>
     );
   }
@@ -115,12 +110,11 @@ function LiveLifecycle({
       await getCommunityClient().archiveCommunity(accessToken!, community.id, {
         version,
       });
-      setNotice("Community archived.");
+      setNotice(t("lifecycle.archived"));
       setArchiveOpen(false);
       await invalidate();
-    } catch (err) {
-      const e = err instanceof IdentityApiError ? err : null;
-      setNotice(e?.message ?? "Archive failed.");
+    } catch {
+      setNotice(t("lifecycle.archiveFailed"));
     } finally {
       setBusy(false);
     }
@@ -133,11 +127,10 @@ function LiveLifecycle({
       await getCommunityClient().restoreCommunity(accessToken!, community.id, {
         version,
       });
-      setNotice("Community restored.");
+      setNotice(t("lifecycle.restored"));
       await invalidate();
-    } catch (err) {
-      const e = err instanceof IdentityApiError ? err : null;
-      setNotice(e?.message ?? "Restore failed.");
+    } catch {
+      setNotice(t("lifecycle.restoreFailed"));
     } finally {
       setBusy(false);
     }
@@ -151,7 +144,7 @@ function LiveLifecycle({
       await getCommunityClient().deleteCommunity(accessToken!, community.id, {
         version,
       });
-      setNotice("Community deleted.");
+      setNotice(t("lifecycle.deleted"));
       setDeleteOpen(false);
       await invalidate();
     } catch (err) {
@@ -159,10 +152,10 @@ function LiveLifecycle({
       if (e?.status === 403) {
         setNeedsReauth(true);
         setNotice(
-          "Delete forbidden (403). Confirm identity so Cognito auth_time is fresh, then retry.",
+          t("lifecycle.deleteForbidden"),
         );
       } else {
-        setNotice(e?.message ?? "Delete failed.");
+        setNotice(t("lifecycle.deleteFailed"));
       }
     } finally {
       setBusy(false);
@@ -177,9 +170,8 @@ function LiveLifecycle({
       setLeaveOpen(false);
       void queryClient.invalidateQueries({ queryKey: communityQueryKeys.all });
       router.push("/app/discover/communities");
-    } catch (err) {
-      const e = err instanceof IdentityApiError ? err : null;
-      setNotice(e?.message ?? "Leave failed.");
+    } catch {
+      setNotice(t("lifecycle.leaveFailed"));
       setBusy(false);
     }
   }
@@ -188,7 +180,7 @@ function LiveLifecycle({
     <div className="mx-auto max-w-xl space-y-6 px-4 py-6 sm:px-6">
       <div>
         <h1 className="font-display text-2xl font-semibold text-glitch-text">
-          Advanced
+          {t("lifecycle.title")}
         </h1>
         <p className="mt-1 text-sm text-glitch-muted">
           Archive / restore (#9) and delete (#10) via Community Service. Owner
@@ -199,7 +191,7 @@ function LiveLifecycle({
       {needsReauth ? (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3">
           <p className="text-sm text-glitch-text">
-            Confirm identity to refresh Cognito auth_time, then delete again.
+            {t("lifecycle.stepUp")}
           </p>
           <Button
             type="button"
@@ -208,15 +200,15 @@ function LiveLifecycle({
             disabled={busy}
             onClick={() => void reauthForSensitiveAction()}
           >
-            Confirm identity
+            {t("lifecycle.confirmIdentity")}
           </Button>
         </div>
       ) : null}
 
       <div className="flex items-center gap-2">
-        <span className="text-sm text-glitch-muted">Lifecycle:</span>
+        <span className="text-sm text-glitch-muted">{t("lifecycle.state")}</span>
         {meta.lifecycleState === "ACTIVE" ? (
-          <span className="text-sm text-emerald-200">ACTIVE</span>
+          <span className="text-sm text-emerald-700 dark:text-emerald-200">{t("lifecycle.active")}</span>
         ) : (
           <LifecycleStateBadge state={meta.lifecycleState} />
         )}
@@ -224,12 +216,12 @@ function LiveLifecycle({
 
       {!isOwner ? (
         <p className="rounded-lg border border-glitch-border/70 px-3 py-2 text-sm text-glitch-muted">
-          Archive, restore, and delete require community ownership.
+          {t("lifecycle.ownerOnly")}
         </p>
       ) : null}
 
       <section className="space-y-3 rounded-xl border border-glitch-border/70 p-4">
-        <h2 className="text-sm font-medium text-glitch-text">Archive</h2>
+        <h2 className="text-sm font-medium text-glitch-text">{t("lifecycle.archive")}</h2>
         {meta.lifecycleState === "ACTIVE" ? (
           <Button
             type="button"
@@ -238,7 +230,7 @@ function LiveLifecycle({
             disabled={!isOwner || busy}
             onClick={() => setArchiveOpen(true)}
           >
-            Archive community
+            {t("lifecycle.archiveCommunity")}
           </Button>
         ) : meta.lifecycleState === "ARCHIVED" ? (
           <Button
@@ -247,17 +239,17 @@ function LiveLifecycle({
             disabled={!isOwner || busy}
             onClick={() => void runRestore()}
           >
-            Restore community
+            {t("lifecycle.restoreCommunity")}
           </Button>
         ) : (
           <p className="text-xs text-glitch-muted">
-            Community is not active or archived.
+            {t("lifecycle.notActive")}
           </p>
         )}
       </section>
 
       <section className="space-y-3 rounded-xl border border-red-500/40 bg-red-500/5 p-4">
-        <h2 className="text-sm font-medium text-red-200">Danger Zone</h2>
+        <h2 className="text-sm font-medium text-red-200">{t("lifecycle.dangerZone")}</h2>
         <Button
           type="button"
           variant="destructive"
@@ -268,13 +260,13 @@ function LiveLifecycle({
             setDeleteOpen(true);
           }}
         >
-          Delete community…
+          {t("lifecycle.deleteCommunity")}
         </Button>
       </section>
 
       {isMember && !isOwner ? (
         <section className="space-y-3 rounded-xl border border-glitch-border/70 p-4">
-          <h2 className="text-sm font-medium text-glitch-text">Leave</h2>
+          <h2 className="text-sm font-medium text-glitch-text">{t("lifecycle.leave")}</h2>
           <p className="text-xs text-glitch-muted">
             Leave this community (#12). Owners must transfer ownership first.
           </p>
@@ -285,7 +277,7 @@ function LiveLifecycle({
             disabled={busy}
             onClick={() => setLeaveOpen(true)}
           >
-            Leave community
+            {t("lifecycle.leaveCommunity")}
           </Button>
         </section>
       ) : null}
@@ -299,17 +291,17 @@ function LiveLifecycle({
       <Dialog open={archiveOpen} onOpenChange={setArchiveOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Archive {meta.name}?</DialogTitle>
+            <DialogTitle>{t("lifecycle.archiveTitle", { name: meta.name })}</DialogTitle>
             <DialogDescription>
-              The community becomes read-only. Owner can restore later.
+              {t("lifecycle.archiveBody")}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => setArchiveOpen(false)}>
-              Cancel
+              {t("lifecycle.cancel")}
             </Button>
             <Button type="button" disabled={busy} onClick={() => void runArchive()}>
-              Archive
+              {t("lifecycle.archive")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -318,10 +310,9 @@ function LiveLifecycle({
       <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Delete {meta.name}?</DialogTitle>
+            <DialogTitle>{t("lifecycle.deleteTitle", { name: meta.name })}</DialogTitle>
             <DialogDescription>
-              Type <strong className="text-glitch-text">{meta.name}</strong> to
-              confirm. This calls Community #10.
+              {t("lifecycle.deleteBody")}
             </DialogDescription>
           </DialogHeader>
           <Input
@@ -332,7 +323,7 @@ function LiveLifecycle({
           />
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => setDeleteOpen(false)}>
-              Cancel
+              {t("lifecycle.cancel")}
             </Button>
             <Button
               type="button"
@@ -340,7 +331,7 @@ function LiveLifecycle({
               disabled={confirmName !== meta.name || busy}
               onClick={() => void runDelete()}
             >
-              Delete
+              {t("lifecycle.delete")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -349,14 +340,14 @@ function LiveLifecycle({
       <Dialog open={leaveOpen} onOpenChange={setLeaveOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Leave {meta.name}?</DialogTitle>
+            <DialogTitle>{t("lifecycle.leaveTitle", { name: meta.name })}</DialogTitle>
             <DialogDescription>
-              You will lose access until you join again (policy permitting).
+              {t("lifecycle.leaveBody")}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => setLeaveOpen(false)}>
-              Cancel
+              {t("lifecycle.cancel")}
             </Button>
             <Button
               type="button"
@@ -364,7 +355,7 @@ function LiveLifecycle({
               disabled={busy}
               onClick={() => void runLeave()}
             >
-              Leave
+              {t("lifecycle.leave")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -373,196 +364,3 @@ function LiveLifecycle({
   );
 }
 
-function FixtureLifecycle({ community }: { community: CommunityWorld }) {
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
-  const ensure = useCommunityAdminStore((s) => s.ensureBundle);
-  const archive = useCommunityAdminStore((s) => s.archiveCommunity);
-  const restore = useCommunityAdminStore((s) => s.restoreCommunity);
-  const deleteCommunity = useCommunityAdminStore((s) => s.deleteCommunity);
-  const resetBundle = useCommunityAdminStore((s) => s.resetBundle);
-  const notice = useCommunityAdminStore((s) => s.lastNotice);
-  const meta = useCommunityAdminStore(
-    (s) => (s.bundles[community.id] ?? ensure(community.id)).meta,
-  );
-  const peopleEnsure = useCommunityPeopleStore((s) => s.ensureBundle);
-  const members = useCommunityPeopleStore(
-    (s) => s.bundles[community.id]?.members ?? peopleEnsure(community.id).members,
-  );
-
-  const [archiveOpen, setArchiveOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [confirmName, setConfirmName] = useState("");
-
-  const isOwner = persona === "owner";
-  const label = actorLabelForPersona(persona, members, meta.ownerUserId);
-
-  return (
-    <div className="mx-auto max-w-xl space-y-6 px-4 py-6 sm:px-6">
-      <div>
-        <h1 className="font-display text-2xl font-semibold text-glitch-text">
-          Advanced
-        </h1>
-        <p className="mt-1 text-sm text-glitch-muted">
-          Archive / restore and Danger Zone — owner-only. No message purge;
-          delete is a local DELETING preview.
-        </p>
-      </div>
-
-      <div className="flex items-center gap-2">
-        <span className="text-sm text-glitch-muted">Lifecycle:</span>
-        {meta.lifecycleState === "ACTIVE" ? (
-          <span className="text-sm text-emerald-200">ACTIVE</span>
-        ) : (
-          <LifecycleStateBadge state={meta.lifecycleState} />
-        )}
-      </div>
-
-      {!isOwner ? (
-        <p className="rounded-lg border border-glitch-border/70 px-3 py-2 text-sm text-glitch-muted">
-          Archive, restore, and delete require the Owner persona (API #9 / #10).
-        </p>
-      ) : null}
-
-      <section className="space-y-3 rounded-xl border border-glitch-border/70 p-4">
-        <h2 className="text-sm font-medium text-glitch-text">Archive</h2>
-        <p className="text-xs text-glitch-muted">
-          Archived communities are read-only in this preview. Messaging purge is
-          not simulated.
-        </p>
-        {meta.lifecycleState === "ACTIVE" ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!isOwner}
-            onClick={() => setArchiveOpen(true)}
-          >
-            Archive community
-          </Button>
-        ) : meta.lifecycleState === "ARCHIVED" ? (
-          <Button
-            type="button"
-            size="sm"
-            disabled={!isOwner}
-            onClick={() => restore(community.id, isOwner, label)}
-          >
-            Restore community
-          </Button>
-        ) : (
-          <p className="text-xs text-glitch-muted">
-            Community is DELETING — restore fixtures to continue testing.
-          </p>
-        )}
-      </section>
-
-      <section className="space-y-3 rounded-xl border border-red-500/40 bg-red-500/5 p-4">
-        <h2 className="text-sm font-medium text-red-200">Danger Zone</h2>
-        <p className="text-xs text-glitch-muted">
-          Marks local DELETING state. No real erase. Type the exact community
-          name to confirm.
-        </p>
-        <Button
-          type="button"
-          variant="destructive"
-          size="sm"
-          disabled={!isOwner || meta.lifecycleState === "DELETING"}
-          onClick={() => {
-            setConfirmName("");
-            setDeleteOpen(true);
-          }}
-        >
-          Delete community…
-        </Button>
-      </section>
-
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="text-xs"
-        onClick={() => resetBundle(community.id)}
-      >
-        Reset admin fixtures
-      </Button>
-
-      {notice ? (
-        <p className="text-xs text-glitch-muted" role="status">
-          {notice}
-        </p>
-      ) : null}
-
-      <Dialog open={archiveOpen} onOpenChange={setArchiveOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Archive {meta.name}?</DialogTitle>
-            <DialogDescription>
-              The community becomes read-only in this preview. Owner can restore
-              later.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setArchiveOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              onClick={() => {
-                archive(community.id, isOwner, label);
-                setArchiveOpen(false);
-              }}
-            >
-              Archive
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete {meta.name}?</DialogTitle>
-            <DialogDescription>
-              Type <strong className="text-glitch-text">{meta.name}</strong> to
-              confirm. Local DELETING only — use Reset fixtures after.
-            </DialogDescription>
-          </DialogHeader>
-          <Input
-            value={confirmName}
-            onChange={(e) => setConfirmName(e.target.value)}
-            placeholder={meta.name}
-            className="border-glitch-border"
-          />
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setDeleteOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={confirmName !== meta.name}
-              onClick={() => {
-                const res = deleteCommunity(
-                  community.id,
-                  isOwner,
-                  confirmName,
-                  label,
-                );
-                if (res.ok) setDeleteOpen(false);
-              }}
-            >
-              Mark DELETING
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
-  );
-}

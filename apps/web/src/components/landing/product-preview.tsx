@@ -10,8 +10,10 @@ import {
   demoThread,
 } from "@/data/landing/product-preview";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 export function ProductPreview() {
+  const t = useT();
   const [channelId, setChannelId] = useState("build-in-public");
   const [threadOpen, setThreadOpen] = useState(true);
 
@@ -38,7 +40,7 @@ export function ProductPreview() {
         <span className="size-2.5 rounded-full bg-[#febc2e]" />
         <span className="size-2.5 rounded-full bg-[#28c840]" />
         <span className="ml-3 text-xs text-glitch-muted">
-          Product preview · illustrative demo content
+          {t("landing.experience.previewLabel")}
         </span>
       </div>
 
@@ -137,7 +139,7 @@ export function ProductPreview() {
                 type="button"
                 onClick={() => setThreadOpen(false)}
                 className="rounded p-1 text-glitch-muted hover:text-glitch-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
-                aria-label="Close thread"
+                aria-label={t("landing.experience.closeThread")}
               >
                 <X className="size-4" />
               </button>

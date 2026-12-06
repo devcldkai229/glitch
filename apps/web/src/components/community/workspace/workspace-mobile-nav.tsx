@@ -13,12 +13,14 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import type { CommunityWorld } from "@/data/community/types";
+import { useT } from "@/i18n/provider";
 
 export function WorkspaceMobileNav({
   community,
 }: {
   community: CommunityWorld;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
 
   return (
@@ -28,7 +30,7 @@ export function WorkspaceMobileNav({
         variant="outline"
         size="icon-sm"
         className="border-glitch-border"
-        aria-label="Open channel list"
+        aria-label={t("workspace.openChannelList")}
         onClick={() => setOpen(true)}
       >
         <Menu className="size-4" />

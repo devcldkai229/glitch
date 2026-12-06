@@ -13,30 +13,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import type { CommunityWorld, MemberRecord } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
-import { IdentityApiError } from "@/lib/api/errors";
 import { getCommunityClient } from "@/lib/community/community-client";
 import { roleDtoToView } from "@/lib/community/mappers";
-import {
-  actorTopPriority,
-  canBanMembers,
-  canKickMembers,
-  canManageRoles,
-  canModerateMembers,
-  hasCapability,
-  hasEffectiveCapability,
-} from "@/lib/community/permissions";
+import { actorTopPriority } from "@/lib/community/permissions";
 import { communityQueryKeys } from "@/lib/community/query-keys";
-import { useCommunityPeopleStore } from "@/stores/community-people-store";
+import { useFormat, useT } from "@/i18n/provider";
 
 export function MemberDetailSheet({
   community,
@@ -49,15 +34,9 @@ export function MemberDetailSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { live: isLive, accessToken, can, liveBits, persona } =
-    useLiveCommunityGate();
-  const ensureBundle = useCommunityPeopleStore((s) => s.ensureBundle);
-  const assignRole = useCommunityPeopleStore((s) => s.assignRole);
-  const revokeRole = useCommunityPeopleStore((s) => s.revokeRole);
-  const setNickname = useCommunityPeopleStore((s) => s.setNickname);
-  const timeoutMember = useCommunityPeopleStore((s) => s.timeoutMember);
-  const kickMember = useCommunityPeopleStore((s) => s.kickMember);
-  const banMember = useCommunityPeopleStore((s) => s.banMember);
+  const t = useT();
+  const fmt = useFormat();
+  const { accessToken, can, liveBits } = useLiveCommunityGate();
 
   const [confirm, setConfirm] = useState<"kick" | "ban" | null>(null);
   const [banReason, setBanReason] = useState("");
@@ -68,47 +47,25 @@ export function MemberDetailSheet({
   const rolesQ = useQuery({
     queryKey: communityQueryKeys.roles(community.id),
     queryFn: async () => {
-      if (!accessToken) throw new Error("Sign in required");
+      if (!accessToken) throw new Error("unauthorized");
       return getCommunityClient().listRoles(accessToken, community.id);
     },
-    enabled: isLive && Boolean(accessToken) && open,
+    enabled: Boolean(accessToken) && open,
   });
 
-  const bundle = ensureBundle(community.id);
-  const live = member
-    ? bundle.members.find((m) => m.id === member.id) ?? member
-    : null;
+  const live = member;
+  const roles = (rolesQ.data?.items ?? []).map((r) => roleDtoToView(r, community.id));
 
-  const roles = isLive
-    ? (rolesQ.data?.items ?? []).map((r) => roleDtoToView(r, community.id))
-    : bundle.roles;
-
-  const actorIsOwner = isLive
-    ? Boolean(liveBits?.includes("ADMINISTRATOR"))
-    : persona === "owner";
+  const actorIsOwner = Boolean(liveBits?.includes("ADMINISTRATOR"));
   const top = actorIsOwner
     ? Number.MAX_SAFE_INTEGER
-    : actorTopPriority(
-        roles,
-        persona === "moderator"
-          ? roles.filter((r) => r.name === "Moderator").map((r) => r.id)
-          : roles.filter((r) => r.isDefault).map((r) => r.id),
-        actorIsOwner,
-      );
+    : actorTopPriority(roles, roles.filter((r) => r.isDefault).map((r) => r.id), actorIsOwner);
 
-  const manageRoles = isLive
-    ? can("MANAGE_ROLES")
-    : canManageRoles(persona);
-  const moderate = isLive
-    ? can("MODERATE_MEMBERS")
-    : canModerateMembers(persona);
-  const kick = isLive ? can("KICK_MEMBERS") : canKickMembers(persona);
-  const ban = isLive ? can("BAN_MEMBERS") : canBanMembers(persona);
-  const nickOk = isLive
-    ? hasEffectiveCapability(persona, liveBits, "MANAGE_NICKNAMES") ||
-      hasEffectiveCapability(persona, liveBits, "CHANGE_NICKNAME")
-    : hasCapability(persona, "MANAGE_NICKNAMES") ||
-      hasCapability(persona, "CHANGE_NICKNAME");
+  const manageRoles = can("MANAGE_ROLES");
+  const moderate = can("MODERATE_MEMBERS");
+  const kick = can("KICK_MEMBERS");
+  const ban = can("BAN_MEMBERS");
+  const nickOk = can("MANAGE_NICKNAMES") || can("CHANGE_NICKNAME");
 
   async function runLive(fn: () => Promise<void>, okMsg: string) {
     if (!accessToken || !live) return;
@@ -117,9 +74,8 @@ export function MemberDetailSheet({
     try {
       await fn();
       setNotice(okMsg);
-    } catch (err) {
-      const e = err instanceof IdentityApiError ? err : null;
-      setNotice(e?.message ?? "Action failed.");
+    } catch {
+      setNotice(t("memberSheet.failed"));
     } finally {
       setBusy(false);
     }
@@ -158,10 +114,10 @@ export function MemberDetailSheet({
                   )}
                 </p>
                 <p className="text-xs text-glitch-muted">
-                  Joined {new Date(live.joinedAt).toLocaleString()}
+                  {t("memberSheet.joined", { date: fmt.dateTime(live.joinedAt) })}
                 </p>
                 <div className="mt-1 flex flex-wrap gap-1">
-                  {live.isOwner ? <StatusBadge tone="accent">Owner</StatusBadge> : null}
+                  {live.isOwner ? <StatusBadge tone="accent">{t("memberSheet.owner")}</StatusBadge> : null}
                   <StatusBadge>{live.status}</StatusBadge>
                 </div>
               </div>
@@ -169,7 +125,7 @@ export function MemberDetailSheet({
 
             <section>
               <h3 className="mb-2 text-xs font-medium tracking-wide text-glitch-muted uppercase">
-                Roles
+                {t("memberSheet.roles")}
               </h3>
               <ul className="flex flex-wrap gap-1.5">
                 {roles
@@ -190,10 +146,6 @@ export function MemberDetailSheet({
                           className="h-6 px-1.5 text-[10px]"
                           disabled={busy}
                           onClick={() => {
-                            if (!isLive) {
-                              revokeRole(community.id, live.id, r.id);
-                              return;
-                            }
                             void runLive(
                               () =>
                                 getCommunityClient().revokeRole(
@@ -202,11 +154,11 @@ export function MemberDetailSheet({
                                   live.id,
                                   r.id,
                                 ),
-                              "Role revoked.",
+                              t("memberSheet.roleRevoked"),
                             );
                           }}
                         >
-                          Remove
+                          {t("memberSheet.remove")}
                         </Button>
                       ) : null}
                     </li>
@@ -216,16 +168,11 @@ export function MemberDetailSheet({
                 <select
                   className="mt-2 h-8 w-full rounded-lg border border-glitch-border bg-glitch-bg px-2 text-sm"
                   defaultValue=""
-                  aria-label="Assign role"
+                  aria-label={t("memberSheet.assignRoleLabel")}
                   disabled={busy}
                   onChange={(e) => {
                     const roleId = e.target.value;
                     if (!roleId) return;
-                    if (!isLive) {
-                      assignRole(community.id, live.id, roleId);
-                      e.target.value = "";
-                      return;
-                    }
                     void runLive(async () => {
                       await getCommunityClient().grantRole(
                         accessToken!,
@@ -233,12 +180,12 @@ export function MemberDetailSheet({
                         live.id,
                         roleId,
                       );
-                    }, "Role granted.").then(() => {
+                    }, t("memberSheet.roleGranted")).then(() => {
                       e.target.value = "";
                     });
                   }}
                 >
-                  <option value="">Assign role…</option>
+                  <option value="">{t("memberSheet.assignRole")}</option>
                   {roles
                     .filter(
                       (r) =>
@@ -258,24 +205,19 @@ export function MemberDetailSheet({
             {nickOk ? (
               <section>
                 <h3 className="mb-2 text-xs font-medium tracking-wide text-glitch-muted uppercase">
-                  Nickname
+                  {t("memberSheet.nickname")}
                 </h3>
                 <div className="flex gap-2">
                   <Input
                     value={nick}
                     onChange={(e) => setNick(e.target.value)}
-                    placeholder={live.nickname ?? "Community nickname"}
+                    placeholder={live.nickname ?? t("memberSheet.nicknamePlaceholder")}
                   />
                   <Button
                     type="button"
                     size="sm"
                     disabled={busy}
                     onClick={() => {
-                      if (!isLive) {
-                        setNickname(community.id, live.id, nick);
-                        setNick("");
-                        return;
-                      }
                       void runLive(async () => {
                         const card = await getCommunityClient().getMember(
                           accessToken!,
@@ -289,10 +231,10 @@ export function MemberDetailSheet({
                           { version: card.version, nickname: nick || null },
                         );
                         setNick("");
-                      }, "Nickname saved.");
+                      }, t("memberSheet.nicknameSaved"));
                     }}
                   >
-                    Save
+                    {t("memberSheet.save")}
                   </Button>
                 </div>
               </section>
@@ -300,7 +242,7 @@ export function MemberDetailSheet({
 
             <section className="flex flex-col gap-2 border-t border-glitch-border/60 pt-4">
               <h3 className="text-xs font-medium tracking-wide text-glitch-muted uppercase">
-                Moderation
+                {t("memberSheet.moderation")}
               </h3>
               {moderate ? (
                 <Button
@@ -312,10 +254,6 @@ export function MemberDetailSheet({
                     const until = new Date(
                       Date.now() + 60 * 60 * 1000,
                     ).toISOString();
-                    if (!isLive) {
-                      timeoutMember(community.id, live.id, until, actorIsOwner);
-                      return;
-                    }
                     void runLive(async () => {
                       const card = await getCommunityClient().getMember(
                         accessToken!,
@@ -328,10 +266,10 @@ export function MemberDetailSheet({
                         live.id,
                         { version: card.version, muted_until: until },
                       );
-                    }, "Timed out 1 hour.");
+                    }, t("memberSheet.timedOut"));
                   }}
                 >
-                  Timeout 1 hour
+                  {t("memberSheet.timeout1h")}
                 </Button>
               ) : null}
               {kick ? (
@@ -342,7 +280,7 @@ export function MemberDetailSheet({
                   disabled={live.isOwner || busy}
                   onClick={() => setConfirm("kick")}
                 >
-                  Kick
+                  {t("memberSheet.kick")}
                 </Button>
               ) : null}
               {ban ? (
@@ -352,12 +290,12 @@ export function MemberDetailSheet({
                   disabled={live.isOwner || busy}
                   onClick={() => setConfirm("ban")}
                 >
-                  Ban
+                  {t("memberSheet.ban")}
                 </Button>
               ) : null}
               {!moderate && !kick && !ban ? (
                 <p className="text-xs text-glitch-muted">
-                  No moderation actions for this preview persona.
+                  {t("memberSheet.noActions")}
                 </p>
               ) : null}
               {notice ? (
@@ -374,46 +312,30 @@ export function MemberDetailSheet({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {confirm === "kick" ? "Kick member?" : "Ban member?"}
+              {confirm === "kick" ? t("memberSheet.kickTitle") : t("memberSheet.banTitle")}
             </DialogTitle>
             <DialogDescription>
               {confirm === "kick"
-                ? "Removes them from the community in this preview. They may rejoin if policy allows."
-                : "Creates an active ban. Unban will leave them as LEFT — they must rejoin."}
+                ? t("memberSheet.kickBody")
+                : t("memberSheet.banBody")}
             </DialogDescription>
           </DialogHeader>
           {confirm === "ban" ? (
             <Input
               value={banReason}
               onChange={(e) => setBanReason(e.target.value)}
-              placeholder="Reason"
+              placeholder={t("memberSheet.reason")}
             />
           ) : null}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setConfirm(null)}>
-              Cancel
+              {t("memberSheet.cancel")}
             </Button>
             <Button
               type="button"
               variant={confirm === "ban" ? "destructive" : "default"}
               disabled={busy}
               onClick={() => {
-                if (!isLive) {
-                  if (confirm === "kick") {
-                    kickMember(community.id, live.id, actorIsOwner);
-                  } else {
-                    banMember(
-                      community.id,
-                      live.id,
-                      actorIsOwner,
-                      banReason,
-                      null,
-                    );
-                  }
-                  setConfirm(null);
-                  onOpenChange(false);
-                  return;
-                }
                 void runLive(async () => {
                   if (confirm === "kick") {
                     await getCommunityClient().kickMember(
@@ -431,10 +353,10 @@ export function MemberDetailSheet({
                   }
                   setConfirm(null);
                   onOpenChange(false);
-                }, confirm === "kick" ? "Member kicked." : "Member banned.");
+                }, confirm === "kick" ? t("memberSheet.kicked") : t("memberSheet.banned"));
               }}
             >
-              Confirm
+              {t("memberSheet.confirm")}
             </Button>
           </DialogFooter>
         </DialogContent>

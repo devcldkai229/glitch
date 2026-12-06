@@ -9,10 +9,8 @@ import { useRouter } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell/app-shell";
 import { ProfileNav } from "@/components/profile/profile-nav";
-import { ProfilePreviewBanner } from "@/components/profile/profile-preview-banner";
-import { getHomeDataset } from "@/data/home/home-fixtures";
-import { isProfileLive } from "@/lib/profile/profile-client";
-import { useProfileDemoStore } from "@/stores/profile-demo-store";
+import { useT } from "@/i18n/provider";
+import { useProfileStore } from "@/stores/profile-store";
 import { sessionCredential } from "@/lib/bff/session-shape";
 
 type ProfileShellProps = {
@@ -22,39 +20,30 @@ type ProfileShellProps = {
 
 /**
  * Profile experience chrome: App Shell + secondary profile nav.
- * Live mode hydrates from Identity with the session access token.
+ * Hydrates from Identity with the session access token.
  */
 export function ProfileShell({ title, children }: ProfileShellProps) {
-  const dataset = getHomeDataset("returning");
   const { data: session, status: authStatus } = useSession();
   const router = useRouter();
-  const hydrate = useProfileDemoStore((s) => s.hydrate);
-  const setAccessToken = useProfileDemoStore((s) => s.setAccessToken);
-  const status = useProfileDemoStore((s) => s.hydrateStatus);
-  const error = useProfileDemoStore((s) => s.hydrateError);
-  const live = isProfileLive();
+  const hydrate = useProfileStore((s) => s.hydrate);
+  const setAccessToken = useProfileStore((s) => s.setAccessToken);
+  const status = useProfileStore((s) => s.hydrateStatus);
+  const t = useT();
   const credential = sessionCredential(session);
 
   useEffect(() => {
-    if (live) {
-      if (authStatus === "loading") return;
-      if (authStatus !== "authenticated" || !credential) {
-        router.replace(
-          `/login?callbackUrl=${encodeURIComponent("/app/profile")}`,
-        );
-        return;
-      }
-      setAccessToken(credential);
-    } else {
-      setAccessToken(null);
+    if (authStatus === "loading") return;
+    if (authStatus !== "authenticated" || !credential) {
+      router.replace(`/login?callbackUrl=${encodeURIComponent("/app/profile")}`);
+      return;
     }
+    setAccessToken(credential);
     // Only the first load is automatic; after an error the user retries
     // (re-running on "error" looped against a failing Identity).
     if (status === "idle") {
       void hydrate();
     }
   }, [
-    live,
     authStatus,
     credential,
     setAccessToken,
@@ -64,19 +53,13 @@ export function ProfileShell({ title, children }: ProfileShellProps) {
   ]);
 
   return (
-    <AppShell dataset={dataset} title={title}>
+    <AppShell title={title}>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
           <header className="space-y-3">
-            {!live ? (
-              <p className="inline-flex rounded-full bg-glitch-warning/15 px-2.5 py-0.5 text-[11px] font-medium text-glitch-warning">
-                Offline demo data
-              </p>
-            ) : null}
-            <h1 className="sr-only">{title}</h1>
+            <h1 className="sr-only">{t(title)}</h1>
             <ProfileNav />
           </header>
-          <ProfilePreviewBanner />
           {authStatus === "loading" ||
           status === "loading" ||
           status === "idle" ? (
@@ -85,8 +68,8 @@ export function ProfileShell({ title, children }: ProfileShellProps) {
             </div>
           ) : status === "error" ? (
             <ErrorState
-              title="Couldn't load your profile"
-              description={error ?? "Check your connection and try again."}
+              title={t("profileSettings.loadFailed")}
+              description={t("states.errorBody")}
               onRetry={() => void hydrate()}
               className="rounded-2xl border border-glitch-border/70 bg-glitch-surface"
             />

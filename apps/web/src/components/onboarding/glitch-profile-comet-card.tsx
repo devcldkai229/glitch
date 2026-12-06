@@ -4,12 +4,9 @@ import { useReducedMotion } from "motion/react";
 
 import { CometCard } from "@/components/ui/comet-card";
 import { maskEmail } from "@/stores/auth-preview-store";
-import {
-  TOPIC_META,
-  type SelectedAvatar,
-  type TopicKey,
-} from "@/stores/onboarding-store";
+import { type SelectedAvatar, type TopicKey } from "@/stores/onboarding-store";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 export function GlitchProfileCometCard({
   displayName,
@@ -24,6 +21,7 @@ export function GlitchProfileCometCard({
   email: string | null;
   selectedTopicKeys: TopicKey[];
 }) {
+  const t = useT();
   const reduced = useReducedMotion();
 
   const body = (
@@ -34,7 +32,7 @@ export function GlitchProfileCometCard({
       )}
     >
       <p className="text-[10px] font-medium tracking-[0.2em] text-glitch-accent/80">
-        YOUR GLITCH IDENTITY
+        {t("onboarding.cardEyebrow")}
       </p>
 
       <div className="mt-5 flex items-center gap-4">
@@ -48,7 +46,7 @@ export function GlitchProfileCometCard({
         </div>
         <div className="min-w-0">
           <p className="truncate font-display text-xl font-semibold text-glitch-text">
-            {displayName || "Your name"}
+            {displayName || t("onboarding.yourName")}
           </p>
           <p className="truncate font-mono text-sm text-glitch-muted">
             @{username || "username"}
@@ -62,9 +60,9 @@ export function GlitchProfileCometCard({
       </div>
 
       <div className="mt-6">
-        <p className="text-xs font-medium text-glitch-muted">Your interests</p>
+        <p className="text-xs font-medium text-glitch-muted">{t("onboarding.cardInterests")}</p>
         {selectedTopicKeys.length === 0 ? (
-          <p className="mt-2 text-sm text-glitch-text/80">Still exploring</p>
+          <p className="mt-2 text-sm text-glitch-text/80">{t("onboarding.cardExploring")}</p>
         ) : (
           <ul className="mt-2 flex flex-wrap gap-2">
             {selectedTopicKeys.map((key) => (
@@ -72,7 +70,7 @@ export function GlitchProfileCometCard({
                 key={key}
                 className="rounded-full border border-glitch-border bg-glitch-bg/60 px-3 py-1 text-xs text-glitch-text"
               >
-                {TOPIC_META[key].label}
+                {t(`topics.labels.${key}`)}
               </li>
             ))}
           </ul>
@@ -80,7 +78,7 @@ export function GlitchProfileCometCard({
       </div>
 
       <p className="mt-8 text-sm text-glitch-muted italic">
-        Your space starts here.
+        {t("onboarding.cardStarts")}
       </p>
     </div>
   );

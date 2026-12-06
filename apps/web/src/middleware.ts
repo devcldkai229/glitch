@@ -1,10 +1,8 @@
 import { withAuth } from "next-auth/middleware";
 
 /**
- * Every /app/* page and onboarding needs a session. The fixture-preview
- * bypass (membership, notifications, community space) is gone now that those
- * screens read real data through the BFF; public design previews stay under
- * /ui-preview/*, outside this matcher.
+ * Every /app/* page and onboarding needs a session; those screens read real
+ * data through the BFF.
  */
 export default withAuth({
   pages: {

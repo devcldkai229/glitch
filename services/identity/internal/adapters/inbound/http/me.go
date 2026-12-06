@@ -97,6 +97,7 @@ type patchMeRequest struct {
 	Bio         *string `json:"bio"`
 	Locale      *string `json:"locale"`
 	Timezone    *string `json:"timezone"`
+	Visibility  *string `json:"profile_visibility"`
 	AvatarKind  *string `json:"avatar_kind"`
 	AvatarStyle *string `json:"avatar_style"`
 	AvatarSeed  *string `json:"avatar_seed"`
@@ -122,6 +123,7 @@ func handlePatchMe(h *updateprofile.Handler) http.HandlerFunc {
 			Bio:         req.Bio,
 			Locale:      req.Locale,
 			Timezone:    req.Timezone,
+			Visibility:  req.Visibility,
 			AvatarKind:  req.AvatarKind,
 			AvatarStyle: req.AvatarStyle,
 			AvatarSeed:  req.AvatarSeed,

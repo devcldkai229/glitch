@@ -16,6 +16,7 @@ import { listOnboardingTopics } from "@/lib/api/identity";
 import { useOnboardingStore } from "@/stores/onboarding-store";
 import { cn } from "@/lib/utils";
 import { sessionCredential } from "@/lib/bff/session-shape";
+import { useT } from "@/i18n/provider";
 
 const DESKTOP_COUNT = 12;
 const MOBILE_COUNT = 5;
@@ -23,6 +24,7 @@ const MOBILE_COUNT = 5;
 type ViewMode = "photos" | "list";
 
 export function InterestsStep() {
+  const t = useT();
   const { data: session } = useSession();
   const { selectedTopicKeys, toggleTopic, setStep } = useOnboardingStore();
   const [enableDrag, setEnableDrag] = useState(false);
@@ -57,26 +59,18 @@ export function InterestsStep() {
     if (!sessionCredential(session)) return;
     let cancelled = false;
     void listOnboardingTopics(sessionCredential(session)!)
-      .then((res) => {
-        if (cancelled) return;
-        const remote = new Set(res.topics.map((t) => t.key));
-        const local = allTopicKeys();
-        const overlap = local.filter((k) => remote.has(k));
-        if (overlap.length > 0) {
-          setCatalogNote(
-            `Topic catalog synced with Identity (${overlap.length} keys overlap local UI).`,
-          );
-        }
+      .then(() => {
+        if (!cancelled) setCatalogNote(null);
       })
       .catch(() => {
         if (!cancelled) {
-          setCatalogNote("Using local topic catalog (Identity topics unavailable).");
+          setCatalogNote(t("onboarding.catalogFallback"));
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [sessionCredential(session)]);
+  }, [sessionCredential(session), t]);
 
   const displayKeys = useMemo(
     () => visibleKeys.slice(0, mobile ? MOBILE_COUNT : DESKTOP_COUNT),
@@ -112,10 +106,10 @@ export function InterestsStep() {
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="mb-2 shrink-0 sm:mb-3">
         <h1 className="font-display text-[1.45rem] leading-tight font-semibold tracking-tight text-glitch-text sm:text-[1.85rem] lg:text-[2rem]">
-          Find what makes you, you.
+          {t("onboarding.interestsEyebrow")}
         </h1>
         <p className="mt-1 max-w-xl text-sm text-glitch-muted">
-          A world of interests. Pick yours.
+          {t("onboarding.interestsTitle")}
         </p>
         {catalogNote ? (
           <p className="mt-1 text-xs text-glitch-muted/80">{catalogNote}</p>
@@ -152,7 +146,7 @@ export function InterestsStep() {
             className="h-10"
             onClick={() => setStep(1, -1)}
           >
-            ← Back
+            {t("onboarding.back")}
           </Button>
           <div className="flex min-w-0 items-center gap-2.5">
             <SelectedInterestsFan selectedTopicKeys={selectedTopicKeys} />
@@ -173,7 +167,7 @@ export function InterestsStep() {
                 onClick={() => setViewMode("list")}
                 className="text-xs text-glitch-muted underline-offset-4 hover:text-glitch-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
               >
-                Browse all
+                {t("onboarding.browseAll")}
               </button>
               <button
                 type="button"
@@ -183,7 +177,7 @@ export function InterestsStep() {
                   "hover:bg-glitch-surface/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent",
                 )}
               >
-                Shuffle ↗
+                {t("onboarding.shuffle")}
               </button>
             </>
           ) : (
@@ -192,7 +186,7 @@ export function InterestsStep() {
               onClick={() => setViewMode("photos")}
               className="text-xs text-glitch-muted underline-offset-4 hover:text-glitch-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
             >
-              Back to photos
+              {t("onboarding.backToPhotos")}
             </button>
           )}
           <button
@@ -200,14 +194,14 @@ export function InterestsStep() {
             onClick={() => setStep(3, 1)}
             className="text-sm text-glitch-muted underline-offset-4 hover:text-glitch-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
           >
-            Skip
+            {t("onboarding.skip")}
           </button>
           <Button
             type="button"
             className="h-10 px-5"
             onClick={() => setStep(3, 1)}
           >
-            Continue →
+            {t("onboarding.continue")}
           </Button>
         </div>
       </div>

@@ -7,9 +7,7 @@ import type {
   CommunityWorkspaceBundle,
   MessagingEntitlement,
   SampleMessage,
-  SampleThread,
   SampleThreadReply,
-  ThreadState,
 } from "../../data/community/types";
 
 const MAX_EMOJI = 20;
@@ -183,46 +181,6 @@ export function markSendFailed(
   };
 }
 
-export function editMessage(
-  bundle: CommunityWorkspaceBundle,
-  messageId: string,
-  body: string,
-  expectedVersion: number,
-): { bundle: CommunityWorkspaceBundle; error?: string; conflict?: boolean } {
-  const e = ent(bundle);
-  if (body.trim().length > e.maxBodyChars) {
-    return { bundle, error: `Max ${e.maxBodyChars} characters.` };
-  }
-  const msg = bundle.messages.find((m) => m.id === messageId);
-  if (!msg) return { bundle, error: "Message not found." };
-  if (msg.status === "DELETED") return { bundle, error: "Cannot edit deleted message." };
-  if ((msg.version ?? 1) !== expectedVersion) {
-    return { bundle, conflict: true, error: "Version conflict (local demo)." };
-  }
-  const now = new Date().toISOString();
-  const rev = (msg.contentRevision ?? 1) + 1;
-  return {
-    bundle: {
-      ...bundle,
-      messages: bundle.messages.map((m) =>
-        m.id === messageId
-          ? {
-              ...m,
-              body: body.trim(),
-              editedAt: now,
-              contentRevision: rev,
-              version: (m.version ?? 1) + 1,
-              revisions: [
-                ...(m.revisions ?? []),
-                { revision: rev - 1, body: msg.body, editedAt: now },
-              ],
-            }
-          : m,
-      ),
-    },
-  };
-}
-
 export function deleteMessage(
   bundle: CommunityWorkspaceBundle,
   messageId: string,
@@ -302,49 +260,6 @@ export function setPinned(
   };
 }
 
-export function openThread(
-  bundle: CommunityWorkspaceBundle,
-  rootMessageId: string,
-  name?: string,
-): CommunityWorkspaceBundle {
-  const root = bundle.messages.find((m) => m.id === rootMessageId);
-  if (!root) return bundle;
-  const threads = [...(bundle.threads ?? [])];
-  if (threads.some((t) => t.rootMessageId === rootMessageId)) return bundle;
-  const thread: SampleThread = {
-    id: newId("thread"),
-    channelId: root.channelId,
-    rootMessageId,
-    name: name?.trim() || root.body.slice(0, 48) || "Thread",
-    state: "OPEN",
-    replyCount: 0,
-    lastReplySeq: root.seq ?? 0,
-    createdById: root.authorId,
-  };
-  return {
-    ...bundle,
-    threads: [...threads, thread],
-    messages: bundle.messages.map((m) =>
-      m.id === rootMessageId
-        ? { ...m, threadReplyCount: m.threadReplyCount ?? 0 }
-        : m,
-    ),
-  };
-}
-
-export function patchThreadState(
-  bundle: CommunityWorkspaceBundle,
-  rootMessageId: string,
-  state: ThreadState,
-): CommunityWorkspaceBundle {
-  return {
-    ...bundle,
-    threads: (bundle.threads ?? []).map((t) =>
-      t.rootMessageId === rootMessageId ? { ...t, state } : t,
-    ),
-  };
-}
-
 export function markRead(
   bundle: CommunityWorkspaceBundle,
   channelId: string,
@@ -381,76 +296,7 @@ export function validateAttachmentDraft(
   return null;
 }
 
-/** In-memory “older page” prepend for local preview scrolling demos. */
-export function prependOlderPage(
-  bundle: CommunityWorkspaceBundle,
-  channelId: string,
-  authorId: string,
-): CommunityWorkspaceBundle {
-  const channelMsgs = bundle.messages.filter((m) => m.channelId === channelId);
-  const minSeq = channelMsgs.reduce(
-    (min, m) => Math.min(min, m.seq ?? Number.MAX_SAFE_INTEGER),
-    Number.MAX_SAFE_INTEGER,
-  );
-  const nextSeq = Number.isFinite(minSeq) && minSeq < Number.MAX_SAFE_INTEGER
-    ? Math.max(1, minSeq - 1)
-    : 1;
-  const oldest = channelMsgs.sort((a, b) =>
-    a.createdAt.localeCompare(b.createdAt),
-  )[0];
-  const createdAt = oldest
-    ? new Date(new Date(oldest.createdAt).getTime() - 3_600_000).toISOString()
-    : new Date().toISOString();
-  const message: SampleMessage = {
-    id: newId("msg-older"),
-    channelId,
-    authorId,
-    body: "Earlier context loaded from the local fixture page (not a server history fetch).",
-    createdAt,
-    reactions: [],
-    attachments: [],
-    seq: nextSeq,
-    clientMessageId: newId("cli-older"),
-    kind: "USER",
-    format: "PLAIN",
-    status: "ACTIVE",
-    version: 1,
-    contentRevision: 1,
-    editedAt: null,
-    deletedAt: null,
-    threadRootId: null,
-    sendState: "LOCAL",
-    moderationState: "VISIBLE",
-  };
-  return {
-    ...bundle,
-    messages: [message, ...bundle.messages],
-  };
-}
-
-export function actorMemberId(
-  bundle: CommunityWorkspaceBundle,
-  persona: string,
-): string {
-  // Live Messaging: the signed-in user is the actor, never a persona fixture.
-  if (bundle.actorId) return bundle.actorId;
-  if (persona === "owner") {
-    return (
-      bundle.members.find((m) => m.roleLabel === "Owner")?.id ??
-      bundle.members[0]?.id ??
-      "wm-demo"
-    );
-  }
-  if (persona === "moderator") {
-    return (
-      bundle.members.find((m) => m.roleLabel === "Moderator")?.id ??
-      bundle.members[0]?.id ??
-      "wm-demo"
-    );
-  }
-  return (
-    bundle.members.find((m) => m.roleLabel === "Member" || !m.roleLabel)?.id ??
-    bundle.members[0]?.id ??
-    "wm-demo"
-  );
+/** The signed-in user (author of own messages), set by live Messaging. */
+export function actorMemberId(bundle: CommunityWorkspaceBundle): string {
+  return bundle.actorId ?? "";
 }

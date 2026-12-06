@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { PublicUserByHandle } from "@/components/profile/public-user-by-handle";
+import { getT } from "@/i18n/server";
 
 type Props = { params: Promise<{ handle: string }> };
 
@@ -9,7 +10,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { handle } = await params;
   return {
     title: `@${handle}`,
-    description: "Public profile — Identity by-handle.",
+    description: (await getT())("meta.userDescription"),
   };
 }
 

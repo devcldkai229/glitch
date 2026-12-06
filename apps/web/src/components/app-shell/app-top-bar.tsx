@@ -27,7 +27,7 @@ export function AppTopBar({ title }: { title?: string }) {
 
       <div className="min-w-0 flex-1">
         <h1 className="truncate font-display text-base font-semibold tracking-tight text-glitch-text sm:text-lg">
-          {title ?? t("nav.home")}
+          {title ? t(title) : t("nav.home")}
         </h1>
       </div>
 

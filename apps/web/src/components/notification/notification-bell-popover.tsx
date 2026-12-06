@@ -61,7 +61,7 @@ export function NotificationBellPopover({
           <PopoverTitle className="font-display text-base">{t("notif.title")}</PopoverTitle>
           <div className="flex items-center gap-1">
             <Button size="sm" variant="ghost" disabled={unread === 0 || markAll.isPending} onClick={() => markAll.mutate(undefined)}>
-              <CheckCheck /> Mark all read
+              <CheckCheck /> {t("misc.markAllRead")}
             </Button>
             <Link
               href="/app/notifications/settings"
@@ -98,7 +98,7 @@ export function NotificationBellPopover({
             onClick={() => setOpen(false)}
             className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "w-full justify-center text-glitch-accent")}
           >
-            See all notifications
+            {t("misc.seeAllNotifications")}
           </Link>
         </div>
       </PopoverContent>

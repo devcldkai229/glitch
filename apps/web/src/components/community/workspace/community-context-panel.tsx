@@ -8,11 +8,9 @@ import type {
   CommunityWorkspaceBundle,
   SampleMessage,
 } from "@/data/community/types";
-import { memberById } from "@/data/community/workspace-fixtures";
+import { memberById } from "@/lib/community/workspace-selectors";
 import { formatMessageTime } from "@/lib/community/message-layout";
-import { hasCapability } from "@/lib/community/permissions";
 import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
-import { isMessagingLive } from "@/lib/messaging/messaging-data-source";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useT } from "@/i18n/provider";
 import { usePresence } from "@/hooks/use-presence";
@@ -28,14 +26,13 @@ export function CommunityContextPanel({
   pinned: SampleMessage[];
 }) {
   const t = useT();
-  const online = usePresence(isMessagingLive() ? bundle.members.slice(0, 100).map((m) => m.id) : []);
+  const online = usePresence(bundle.members.slice(0, 100).map((m) => m.id));
   const mode = useCommunityWorkspaceStore((s) => s.contextPanel);
   const setMode = useCommunityWorkspaceStore((s) => s.setContextPanel);
-  const persona = useCommunityWorkspaceStore((s) => s.persona);
   const pinMessage = useCommunityWorkspaceStore((s) => s.pinMessage);
   const jumpToMessage = useCommunityWorkspaceStore((s) => s.jumpToMessage);
   const can = useMessagingCan();
-  const canManage = isMessagingLive() ? can("MANAGE_MESSAGES") : hasCapability(persona, "MANAGE_MESSAGES");
+  const canManage = can("MANAGE_MESSAGES");
 
   if (!mode) return null;
 
@@ -88,9 +85,6 @@ export function CommunityContextPanel({
                 </div>
               </li>
             ))}
-            <p className="pt-2 text-[10px] text-glitch-muted">
-              Presence is sample data only.
-            </p>
           </ul>
         ) : null}
 
@@ -104,8 +98,7 @@ export function CommunityContextPanel({
                 />
                 <p className="text-sm font-medium text-glitch-text">{t("workspace.noPins")}</p>
                 <p className="mt-1 text-xs text-glitch-muted">
-                  Pin important updates from the message menu. Cap is a product
-                  concept — this preview does not enforce a remote limit.
+                  {t("workspace.pinsHint")}
                 </p>
               </li>
             ) : (
@@ -181,18 +174,18 @@ export function CommunityContextPanel({
         {mode === "channel" ? (
           <dl className="space-y-3 text-sm">
             <div>
-              <dt className="text-[11px] uppercase text-glitch-muted">Name</dt>
+              <dt className="text-[11px] uppercase text-glitch-muted">{t("workspace.infoName")}</dt>
               <dd className="text-glitch-text">#{channel.name}</dd>
             </div>
             <div>
-              <dt className="text-[11px] uppercase text-glitch-muted">Topic</dt>
+              <dt className="text-[11px] uppercase text-glitch-muted">{t("workspace.infoTopic")}</dt>
               <dd className="text-glitch-text">
                 {channel.topic || t("workspace.noTopic")}
               </dd>
             </div>
             <div>
-              <dt className="text-[11px] uppercase text-glitch-muted">Type</dt>
-              <dd className="text-glitch-text">{channel.channelType}</dd>
+              <dt className="text-[11px] uppercase text-glitch-muted">{t("workspace.infoType")}</dt>
+              <dd className="text-glitch-text">{t(`manage.types.${channel.channelType}`)}</dd>
             </div>
             {channel.slowmodeSeconds > 0 ? (
               <div>

@@ -8,6 +8,7 @@ import {
 } from "react";
 
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 const LENGTH = 6;
 
@@ -24,6 +25,7 @@ export function OtpInput({
   error?: boolean;
   id?: string;
 }) {
+  const t = useT();
   const digits = Array.from({ length: LENGTH }, (_, i) => value[i] ?? "");
   const refs = useRef<(HTMLInputElement | null)[]>([]);
 
@@ -75,7 +77,7 @@ export function OtpInput({
       className="flex justify-between gap-2 sm:gap-3"
     >
       <span id={`${id}-label`} className="sr-only">
-        6-digit verification code
+        {t("misc.otpLabel")}
       </span>
       {digits.map((digit, i) => (
         <input

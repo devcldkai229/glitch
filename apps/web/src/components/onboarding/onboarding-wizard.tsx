@@ -9,8 +9,10 @@ import { OnboardingProgress } from "@/components/onboarding/onboarding-progress"
 import { ProfileSummaryStep } from "@/components/onboarding/profile-summary-step";
 import { useOnboardingStore } from "@/stores/onboarding-store";
 import { cn } from "@/lib/utils";
+import { useT } from "@/i18n/provider";
 
 export function OnboardingWizard() {
+  const t = useT();
   const reduced = useReducedMotion();
   const currentStep = useOnboardingStore((s) => s.currentStep);
   const direction = useOnboardingStore((s) => s.direction);
@@ -63,10 +65,10 @@ export function OnboardingWizard() {
           </Link>
           {isInterests ? (
             <p className="font-sans text-[0.7rem] tracking-[0.14em] text-glitch-muted sm:text-xs">
-              02 / 03 — FIND YOUR INTERESTS
+              {t("onboarding.interestsBadge")}
             </p>
           ) : (
-            <p className="text-xs text-glitch-muted">UI preview</p>
+            <p className="text-xs text-glitch-muted">{t("onboarding.welcome")}</p>
           )}
         </header>
 

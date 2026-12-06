@@ -7,39 +7,32 @@ import { Hash, Megaphone, Sparkles, Users } from "lucide-react";
 import { LifecycleBadges } from "@/components/community/admin/lifecycle-badges";
 import { StatusBadge } from "@/components/community/status-badge";
 import { buttonVariants } from "@/components/ui/button";
-import { memberById, messagesForChannel } from "@/data/community/workspace-fixtures";
 import type { CommunityWorld } from "@/data/community/types";
-import { overviewEntryPoints } from "@/lib/community/channel-tree";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
-import {
-  canCreateInvite,
-  canManageChannels,
-  canManageCommunity,
-  canViewChannel,
-  hasEffectiveCapability,
-} from "@/lib/community/permissions";
+import { useWorkspaceMembers } from "@/hooks/use-workspace-members";
+import { useT } from "@/i18n/provider";
+import { overviewEntryPoints } from "@/lib/community/channel-tree";
+import { canViewChannel } from "@/lib/community/permissions";
+import { memberById } from "@/lib/community/workspace-selectors";
 import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
 export function OverviewView({ community }: { community: CommunityWorld }) {
-  const { live, can, persona, liveBits } = useLiveCommunityGate();
+  const { can } = useLiveCommunityGate();
+  const t = useT();
   const ensureBundle = useCommunityWorkspaceStore((s) => s.ensureBundle);
-  const bundle = ensureBundle(community.id);
-  const entries = overviewEntryPoints(bundle, (ch) =>
-    live
-      ? hasEffectiveCapability(persona, liveBits, "VIEW_CHANNEL")
-      : canViewChannel(persona, ch),
-  );
+  const bundle = useCommunityWorkspaceStore((s) => s.bundles[community.id]) ?? ensureBundle(community.id);
+  const membersQ = useWorkspaceMembers(community.slug, true);
+  const entries = overviewEntryPoints(bundle, (ch) => canViewChannel(can, ch));
   const announceMsgs = entries.announcements
-    ? messagesForChannel(bundle, entries.announcements.id).filter((m) => m.pinned)
+    ? (bundle.pinnedByChannel?.[entries.announcements.id] ?? []).filter((m) => m.status !== "DELETED")
     : [];
 
-  const isOwner = live ? can("MANAGE_COMMUNITY") : canManageCommunity(persona);
-  const canManageCh = live
-    ? can("MANAGE_CHANNELS")
-    : canManageChannels(persona);
-  const canInvite = live ? can("CREATE_INVITE") : canCreateInvite(persona);
-  const isNew = community.demoCreated || bundle.messages.length === 0;
+  const isManager = can("MANAGE_COMMUNITY");
+  const canManageCh = can("MANAGE_CHANNELS");
+  const canInvite = can("CREATE_INVITE") || can("MANAGE_INVITES");
+  const isNew = bundle.messages.length === 0;
+  const faces = (membersQ.data?.items ?? []).slice(0, 5);
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
@@ -53,66 +46,51 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
           sizes="(max-width:768px) 100vw, 768px"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-glitch-bg via-glitch-bg/40 to-transparent" />
-        <div className="absolute bottom-4 left-4 right-4">
+        <div className="absolute right-4 bottom-4 left-4">
           <div className="mb-2 flex flex-wrap gap-2">
-            <StatusBadge tone="accent">{community.visibility}</StatusBadge>
+            <StatusBadge tone="accent">{t(`manage.visibilities.${community.visibility}`)}</StatusBadge>
             <LifecycleBadges communityId={community.id} />
-            {!live ? (
-              <StatusBadge>Preview persona: {persona}</StatusBadge>
-            ) : null}
           </div>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-glitch-text sm:text-4xl">
             {community.name}
           </h1>
-          <p className="mt-2 max-w-xl text-sm text-glitch-muted sm:text-base">
-            {community.description}
-          </p>
+          <p className="mt-2 max-w-xl text-sm text-glitch-muted sm:text-base">{community.description}</p>
         </div>
       </div>
 
       <section className="mb-8">
-        <h2 className="font-display text-lg font-semibold text-glitch-text">
-          House rules
-        </h2>
-        <ul className="mt-3 space-y-2 text-sm text-glitch-muted">
-          {community.rules.map((rule) => (
-            <li
-              key={rule}
-              className="border-l-2 border-glitch-accent/40 pl-3 leading-relaxed"
-            >
-              {rule}
-            </li>
-          ))}
-        </ul>
+        <h2 className="font-display text-lg font-semibold text-glitch-text">{t("overview.rules")}</h2>
+        {community.rules.length > 0 ? (
+          <ul className="mt-3 space-y-2 text-sm text-glitch-muted">
+            {community.rules.map((rule) => (
+              <li key={rule} className="border-l-2 border-glitch-accent/40 pl-3 leading-relaxed">
+                {rule}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-3 text-sm text-glitch-muted">{t("overview.noRules")}</p>
+        )}
       </section>
 
-      {announceMsgs.length > 0 ? (
+      {announceMsgs.length > 0 && entries.announcements ? (
         <section className="mb-8">
-          <h2 className="mb-3 font-display text-lg font-semibold text-glitch-text">
-            Featured announcements
-          </h2>
+          <h2 className="mb-3 font-display text-lg font-semibold text-glitch-text">{t("overview.announcements")}</h2>
           <div className="space-y-3">
             {announceMsgs.map((msg) => {
               const author = memberById(bundle, msg.authorId);
               return (
-                <article
-                  key={msg.id}
-                  className="rounded-xl border border-glitch-border/80 bg-glitch-surface/40 p-4"
-                >
+                <article key={msg.id} className="rounded-xl border border-glitch-border/80 bg-glitch-surface/40 p-4">
                   <p className="text-xs text-glitch-muted">
-                    {author?.displayName ?? "Member"} · pinned
+                    {t("overview.pinnedBy", { name: author?.displayName ?? t("workspace.member") })}
                   </p>
-                  <p className="mt-2 text-sm leading-relaxed text-glitch-text">
-                    {msg.body}
-                  </p>
-                  {entries.announcements ? (
-                    <Link
-                      href={`/app/communities/${community.slug}/channels/${entries.announcements.id}`}
-                      className="mt-3 inline-block text-xs text-glitch-accent hover:underline"
-                    >
-                      Open #announcements
-                    </Link>
-                  ) : null}
+                  <p className="mt-2 text-sm leading-relaxed text-glitch-text">{msg.body}</p>
+                  <Link
+                    href={`/app/communities/${community.slug}/channels/${entries.announcements!.id}`}
+                    className="mt-3 inline-block text-xs text-glitch-accent hover:underline"
+                  >
+                    {t("overview.openChannel", { name: entries.announcements!.name })}
+                  </Link>
                 </article>
               );
             })}
@@ -128,10 +106,8 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
           >
             <Hash className="mt-0.5 size-5 text-glitch-accent" aria-hidden />
             <span>
-              <span className="block font-medium text-glitch-text">#general</span>
-              <span className="text-xs text-glitch-muted">
-                {entries.general.topic || "Jump into conversation"}
-              </span>
+              <span className="block font-medium text-glitch-text">#{entries.general.name}</span>
+              <span className="text-xs text-glitch-muted">{entries.general.topic || t("overview.generalHint")}</span>
             </span>
           </Link>
         ) : null}
@@ -142,11 +118,9 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
           >
             <Megaphone className="mt-0.5 size-5 text-glitch-accent" aria-hidden />
             <span>
-              <span className="block font-medium text-glitch-text">
-                #announcements
-              </span>
+              <span className="block font-medium text-glitch-text">#{entries.announcements.name}</span>
               <span className="text-xs text-glitch-muted">
-                Releases and important notes
+                {entries.announcements.topic || t("overview.announceHint")}
               </span>
             </span>
           </Link>
@@ -156,13 +130,11 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
       <section className="mb-8">
         <h2 className="mb-3 flex items-center gap-2 font-display text-lg font-semibold text-glitch-text">
           <Users className="size-5 text-glitch-accent" aria-hidden />
-          Members
+          {t("overview.members")}
         </h2>
-        <p className="mb-3 text-sm text-glitch-muted">
-          {community.memberCount.toLocaleString()} members · showing sample faces
-        </p>
+        <p className="mb-3 text-sm text-glitch-muted">{t("members.summary", { count: community.memberCount })}</p>
         <ul className="flex flex-wrap gap-2">
-          {bundle.members.slice(0, 5).map((m) => (
+          {faces.map((m) => (
             <li
               key={m.id}
               className="flex items-center gap-2 rounded-full border border-glitch-border/70 px-2.5 py-1 text-xs text-glitch-text"
@@ -170,7 +142,7 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
               <span className="flex size-6 items-center justify-center rounded-full bg-glitch-surface font-display text-[10px]">
                 {m.lettermark}
               </span>
-              {m.displayName}
+              {m.nickname || m.displayName}
             </li>
           ))}
         </ul>
@@ -179,60 +151,37 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
       <section className="mb-8 rounded-2xl border border-dashed border-glitch-border/80 p-5">
         <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-glitch-text">
           <Sparkles className="size-5 text-glitch-accent" aria-hidden />
-          {isNew ? "Set up your space" : "Getting started"}
+          {isNew ? t("overview.setupTitle") : t("overview.startTitle")}
         </h2>
         <ul className="mt-3 space-y-2 text-sm text-glitch-muted">
-          <li>✓ Browse the channel tree on the left</li>
-          {!live ? (
-            <li>✓ Switch preview persona to see gated actions</li>
-          ) : (
-            <li>✓ Actions follow your live Community permissions</li>
-          )}
-          {entries.general ? (
-            <li>✓ Say hello conceptually in #general (local draft only)</li>
-          ) : null}
-          {isOwner ? <li>✓ Invite members and configure channels</li> : null}
+          <li>✓ {t("overview.tipTree")}</li>
+          <li>✓ {t("overview.tipPerms")}</li>
+          {entries.general ? <li>✓ {t("overview.tipHello", { name: entries.general.name })}</li> : null}
+          {isManager ? <li>✓ {t("overview.tipInvite")}</li> : null}
         </ul>
         <div className="mt-4 flex flex-wrap gap-2">
-          {isOwner || canManageCh ? (
+          {canManageCh ? (
             <Link
               href={`/app/communities/${community.slug}/manage`}
-              className={cn(
-                buttonVariants(),
-                "bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90",
-              )}
+              className={cn(buttonVariants(), "bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90")}
             >
-              Manage channels
+              {t("overview.manageChannels")}
             </Link>
           ) : null}
           {canInvite ? (
             <Link
-              href={
-                live
-                  ? `/app/communities/${community.slug}/settings/invites`
-                  : "/invite/demo-open"
-              }
-              className={cn(
-                buttonVariants({ variant: "outline" }),
-                "border-glitch-border",
-              )}
+              href={`/app/communities/${community.slug}/settings/invites`}
+              className={cn(buttonVariants({ variant: "outline" }), "border-glitch-border")}
             >
-              Invite friends
+              {t("overview.invite")}
             </Link>
           ) : null}
-          {!canManageCh ? (
+          {!canManageCh && entries.general ? (
             <Link
-              href={
-                entries.general
-                  ? `/app/communities/${community.slug}/channels/${entries.general.id}`
-                  : `/app/discover/communities`
-              }
-              className={cn(
-                buttonVariants({ variant: "outline" }),
-                "border-glitch-border",
-              )}
+              href={`/app/communities/${community.slug}/channels/${entries.general.id}`}
+              className={cn(buttonVariants({ variant: "outline" }), "border-glitch-border")}
             >
-              Browse channels
+              {t("overview.browse")}
             </Link>
           ) : null}
         </div>
