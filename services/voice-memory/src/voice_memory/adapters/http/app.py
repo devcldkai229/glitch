@@ -33,7 +33,14 @@ from glitch_ai.speech.tts import TtsUnavailable
 from glitch_ai.tracing import inject
 from voice_memory.adapters.postgres.store import SessionConflict
 from voice_memory.application.ask import AnswerUnavailable, Unanswerable
-from voice_memory.application.notes import BadCursor, InvalidMove, ItemNotFound, NotAParticipant, NotTrackable
+from voice_memory.application.notes import (
+    BadCursor,
+    DecisionForbidden,
+    InvalidMove,
+    ItemNotFound,
+    NotAParticipant,
+    NotTrackable,
+)
 from voice_memory.application.sessions import (
     AccessDenied,
     AiDisabledHere,
@@ -69,6 +76,7 @@ _ERRORS: tuple[tuple[type[Exception], int, str, str], ...] = (
     (NotReady, 409, "not_ready", "not possible in the meeting's current state"),
     (InvalidMove, 409, "invalid_transition", "this item cannot move to that state"),
     (NotAParticipant, 422, "assignee_invalid", "the assignee must be a meeting participant"),
+    (DecisionForbidden, 403, "decision_forbidden", "only a participant or a channel manager can decide on this item"),
     (NotTrackable, 403, "not_trackable", "only the assignee or the confirmer can tick this action item"),
     (BadCursor, 400, "invalid_cursor", "invalid cursor"),
     (TtsUnavailable, 503, "tts_unavailable", "spoken briefings are unavailable right now"),

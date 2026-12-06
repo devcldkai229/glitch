@@ -278,6 +278,31 @@ def user_move(item: Item, to: str) -> bool:
     return item.state in USER_MOVES.get(item.kind, {}).get(to, frozenset())
 
 
+_POSITIVE = frozenset({"CONFIRMED", "CONFIRMED_BY_USER"})
+
+
+def may_decide(
+    item: Item, to: str, *, user_id: str, can_manage: bool, participant: bool, assignee_id: str | None
+) -> bool:
+    """Who may confirm, reject or reassign an item (security review 2026-12-06).
+
+    Reading the notes is not enough. A channel manager may do anything. A
+    meeting participant may confirm (and take an unassigned action item for
+    themselves); rejecting or revoking is for managers, except that whoever
+    confirmed an item may take their own confirmation back. Reassigning an
+    item to someone else is for managers only."""
+    if can_manage:
+        return True
+    if not participant:
+        return False
+    reassign = assignee_id is not None and assignee_id != item.assignee_id
+    if reassign and not (assignee_id == user_id and item.assignee_id is None):
+        return False
+    if to in _POSITIVE:
+        return True
+    return item.state in _POSITIVE and item.confirmed_by == user_id
+
+
 def can_track(item: Item, user_id: str) -> bool:
     """A confirmed action item is ticked done (or reopened) by its assignee or
     by whoever confirmed it."""

@@ -255,3 +255,30 @@ def test_action_cursor_round_trips_and_rejects_garbage() -> None:
     assert _parse_cursor(_cursor(at, "item-1")) == (at, "item-1")
     with pytest.raises(BadCursor):
         _parse_cursor("not-a-cursor")
+
+
+def test_reading_is_not_deciding() -> None:
+    from voice_memory.domain.memory import may_decide
+
+    cand = _action(state="CANDIDATE", assignee_id=None, confirmed_by=None)
+    confirmed = _action()  # CONFIRMED by u-confirmer, assigned to u-assignee
+
+    def decide(
+        item: Item, to: str, user: str, *, manage: bool = False, part: bool = True, assignee: str | None = None
+    ) -> bool:
+        return may_decide(item, to, user_id=user, can_manage=manage, participant=part, assignee_id=assignee)
+
+    # A reader who was not in the meeting decides nothing; a manager decides anything.
+    assert not decide(cand, "CONFIRMED", "u-reader", part=False)
+    assert decide(cand, "REJECTED", "u-mgr", manage=True, part=False)
+    assert decide(confirmed, "REJECTED", "u-mgr", manage=True, part=False)
+    # A participant confirms, and may take an unassigned item for themselves...
+    assert decide(cand, "CONFIRMED", "u-p")
+    assert decide(cand, "CONFIRMED", "u-p", assignee="u-p")
+    # ...but not assign it to someone else, nor reassign an assigned one.
+    assert not decide(cand, "CONFIRMED", "u-p", assignee="u-q")
+    assert not decide(_action(state="CANDIDATE", confirmed_by=None), "CONFIRMED", "u-p", assignee="u-p")
+    # Rejecting is for managers, except taking back one's own confirmation.
+    assert not decide(cand, "REJECTED", "u-p")
+    assert not decide(confirmed, "REJECTED", "u-p")
+    assert decide(confirmed, "REJECTED", "u-confirmer")

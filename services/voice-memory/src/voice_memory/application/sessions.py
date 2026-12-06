@@ -236,6 +236,9 @@ class Sessions:
         s = await self.store.get(session_id)
         if s is None or s.status not in LIVE:
             raise SessionGone(session_id)
+        # Someone who cannot read the channel learns nothing (404, not 403).
+        if user_id != s.requested_by and not await self.can_read_channel(user_id, s.channel_id):
+            raise SessionGone(session_id)
         if user_id != s.requested_by and not await self.is_manager(user_id, s.channel_id):
             raise AccessDenied(session_id)
         return await self.finish(s, "STOPPED")

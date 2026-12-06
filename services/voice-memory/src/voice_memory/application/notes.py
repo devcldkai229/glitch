@@ -21,7 +21,7 @@ from voice_memory.adapters.postgres.store import OutboxEvent, SessionConflict, S
 from voice_memory.application.analysis import Speakers
 from voice_memory.application.ask import Asker
 from voice_memory.application.sessions import Access, AccessDenied, NotReady, SessionGone, session_json
-from voice_memory.domain.memory import Item, Kind, can_track, user_move
+from voice_memory.domain.memory import Item, Kind, can_track, may_decide, user_move
 from voice_memory.domain.session import DONE, LIVE
 
 
@@ -43,6 +43,10 @@ _LABELS = {
     "vi": {"decision": "Quyết định", "action": "Việc cần làm", "untitled": "Cuộc họp"},
     "en": {"decision": "Decision", "action": "Action item", "untitled": "Meeting"},
 }
+
+
+class DecisionForbidden(Exception):
+    """DECISION_FORBIDDEN: reading the notes does not allow deciding on them (may_decide)."""
 
 
 class NotTrackable(Exception):
@@ -174,9 +178,17 @@ class Notes:
             raise ItemNotFound(item_id)
         if not user_move(item, to_state):
             raise InvalidMove(to_state)
-        if assignee_id is not None and (
-            item.kind != Kind.ACTION or assignee_id not in await self._store.participants(s.id)
+        participants = await self._store.participants(s.id)
+        if not may_decide(
+            item,
+            to_state,
+            user_id=a.user_id,
+            can_manage=a.can_manage,
+            participant=a.user_id in participants,
+            assignee_id=assignee_id,
         ):
+            raise DecisionForbidden(item_id)
+        if assignee_id is not None and (item.kind != Kind.ACTION or assignee_id not in participants):
             raise NotAParticipant(assignee_id)
         events: list[OutboxEvent] = []
         final_assignee = assignee_id or item.assignee_id
