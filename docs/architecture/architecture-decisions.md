@@ -82,6 +82,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-063 | **Accepted** (2026-12-03) | AI providers are routed per use case. In the dev phase every LLM use case calls the **Meta Model API** first (`api.meta.ai/v1`, `muse-spark-1.3`, reasoning effort and budget per profile, strict JSON schema) with local Ollama as the fallback; speech-to-text is Meta `muse-voice-transcribe-1.0` first, local faster-whisper second (breaker-guarded). Paid providers run only with `AI_ALLOW_PAID_PROVIDERS=true` and `META_API_KEY` (one key per service, in its untracked `.env`). Embeddings stay local (`bge-m3`: Meta has none); read-aloud stays in the browser (Meta has no TTS). Consent copy discloses the external processor (Interpreter policy v2) | Amends GL-ADR-062 ("local only") and GL-ADR-030 for chat/STT; at deploy each use case moves to Bedrock AgentCore or a local model, decided per use case |
 | GL-ADR-064 | **Accepted** (2026-12-03) | AI-11 Voice Memory is its own Python service (`services/voice-memory`, api 8098 / metrics 9198, worker 9298, schema `voice_memory`): consented meeting notes for voice channels. All-participant consent (purpose `MEETING_NOTES`, separate from AI-10 captions), fenced worker lease, transcript stored 30 days; 5-minute windows where the model proposes candidates with segment evidence, evidence is checked in code and a deterministic reducer decides (supersede keeps history, silence is never agreement); final report READY/PARTIAL with coverage and gaps; presence-scoped reading until a manager publishes to the channel; private Ask/Catch-up with cited answers (optional chat knowledge through Search with the reader's ACL); confirm/reject with expected version; outbox events (ids only) → Notification `MEETING_NOTES`; async purge on delete | Lens (AI-9) is only a seam through Search; a channel running AI-10 and AI-11 transcribes twice (V1); `report.published` notifies nobody yet: channel-wide fanout, like `@everyone`, waits for Notification phase N3 |
 | GL-ADR-065 | **Accepted** (2026-12-05) | AWS Cognito is retired: Identity (Go) is the token issuer. Accounts in `identity.auth_accounts` (argon2id, email codes, lockout), RS256 access tokens (15 min, `token_use=access`, `client_id`, `auth_time`) published at `/.well-known/jwks.json`, opaque rotated refresh tokens (SHA-256 stored, reuse revokes the family), Google sign-in in Go (code + PKCE + nonce, one-time login code bound to the browser by the BFF). Services verify with `AUTH_ISSUER`/`AUTH_CLIENT_ID`/`JWKS_URL`; accounts migrated from Cognito keep their sub as account id, so stable user ids do not change | Supersedes the provider parts of GL-ADR-019/021/023 (Cognito); the 49.5K demo accounts created on Cognito Lite were billed as MAU. Removing the pool is owner-run (two Terraform applies) |
+| GL-ADR-066 | **Proposed** (2026-12-07, awaiting owner acceptance) | AI-9 Lens as its own Python service (`services/lens`, api 8095 / metrics 9195, worker 9295, schema `lens`). Opt-in per channel (`MANAGE_CHANNELS`). Sources: attachments of that channel, GitHub repos connected **to that channel** by a user with a valid sharing right on GitHub, and public URLs. Search stays the only retrieval index (`glitch-lens-chunks`). Private data runs on local models only unless the channel grants cloud separately. Each AI workload has a hard budget | Built on the owner's answers to Q1–Q8 (2026-12-07); phases A–D. No new bucket; the parse role holds no GitHub credentials. Detail: §3.48 |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -1542,3 +1543,53 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
     - khoá tài khoản;
     - liên kết Google;
     - di trú tài khoản.
+
+## 3.48 GL-ADR-066 — Lens (AI-9): OCR, tài liệu và GitHub kết nối theo channel (Proposed)
+
+- **Ngày:** 2026-12-07. **Trạng thái:** Proposed, chờ owner Accept. Agent không tự chuyển trạng thái.
+- **Bối cảnh:**
+  - Thiết kế AI-9 (`docs/architecture/ai/GLITCH_AI-09_Lens_Connected_Knowledge_Master_Design.md`); kế hoạch và audit: [ai/ai-lens-service.md](ai/ai-lens-service.md).
+  - Owner duyệt phase A → D và trả lời Q1–Q8 ngày 2026-12-07.
+- **Quyết định đề xuất:**
+  - **Service** `services/lens`: Python 3.12 trên `glitch_ai`, theo quy tắc mỗi use case một service.
+    - `lens-api` chạy cổng 8095, metric 9195. `lens-worker` có metric 9295 và các role `parse`, `sync`, `outbox`, `janitor`.
+    - Schema `lens`, migration goose. Hợp đồng: `contracts/lens-api.md`, `contracts/events-lens.md`.
+  - **Bật Lens theo channel:**
+    - Mặc định tắt.
+    - Người có `MANAGE_CHANNELS` trên channel bật Lens qua một màn hình đồng ý có phiên bản (`consent_version`).
+    - Điều kiện: AI của community đang bật và channel không opt-out AI.
+  - **GitHub (Q1, Q2):**
+    - Dùng GitHub App với quyền `Contents: read` và `Metadata: read`. Mỗi binding gắn với đúng **một** channel.
+    - Người kết nối phải có `MANAGE_CHANNELS` trên channel đó **và** quyền chia sẻ hợp lệ trên GitHub. Lens kiểm quyền GitHub bằng user authorization (code + PKCE) ngay lúc kết nối:
+      - repo private: cần quyền `admin` hoặc `maintain`;
+      - repo public: quyền đọc là đủ.
+    - Repo private chỉ gắn được vào channel private hoặc restricted, tức channel không có trong kết quả của Community `POST /internal/v1/channels/guest-visible`.
+    - Token người dùng chỉ dùng một lần. Installation token sống 1 giờ và chỉ nằm trong bộ nhớ. Khoá App nằm ngoài repo (`LENS_GITHUB_APP_KEY_FILE`).
+  - **Thu hồi (Q3):**
+    - Khi gỡ binding, tắt Lens hoặc tắt AI: ngừng phục vụ ngay, vì mọi truy vấn đều kiểm lại trạng thái. Artifact, chunk và index Search bị purge trong 5 phút.
+    - Khi GitHub trả 401 hoặc 404: binding chuyển `REVOKED`, rồi bị purge như trên.
+  - **Provider theo độ nhạy dữ liệu (Q4):**
+    - Dữ liệu public dùng được Meta API theo GL-ADR-063. Dữ liệu public gồm: repo public, URL công khai, file trong channel guest-visible.
+    - Dữ liệu private mặc định chỉ chạy model local (profile `*.local`).
+    - Dùng cloud cho dữ liệu private cần cấp phép riêng `cloud_for_private` trên channel, có đồng ý riêng.
+  - **OCR (Q5):** RapidOCR + ONNX Runtime, cài bằng pip, chạy trong process và offline.
+  - **Sync (Q6):**
+    - Local: poll mỗi 10 phút, dùng ETag và compare.
+    - Môi trường có URL công khai: thêm webhook, vẫn reconcile định kỳ.
+  - **Ngân sách (Q8):**
+    - Mỗi workload có hard limit riêng trong `glitch_ai.guard.budget`, khoá `ai:budget:{workload}:{scope}:{period}`:
+      - `lens.ask`: token mỗi community mỗi tháng;
+      - `lens.ocr`: trang mỗi community mỗi ngày;
+      - `lens.parse`: file mỗi community mỗi ngày;
+      - `lens.sync`: request GitHub mỗi installation mỗi giờ.
+    - Vượt hạn mức thì từ chối (`429 budget_exceeded`) hoặc hoãn job. Không bao giờ tự nới.
+  - **Retrieval:** Search là index duy nhất. Lens phát `lens.artifact.ready` và `lens.source.removed`; Search giữ `glitch-lens-chunks`, lọc theo `ReadableChannels` lúc truy vấn.
+  - **File đính kèm:** Messaging thêm route internal presign GET cho một asset `CLEAN` của một channel, với key riêng `MESSAGING_LENS_KEY`. Lens không đọc bucket trực tiếp và không tạo bucket mới.
+  - **Tách lớp:**
+    - Role `parse` không giữ credential GitHub.
+    - Giới hạn: 25 MB mỗi file, 300 trang, 100k ô, giải nén tối đa 100 MB, có timeout.
+- **Hệ quả:**
+  - Search có thêm một nguồn tài liệu.
+  - Messaging có thêm một route internal và một key.
+  - Chi phí AWS chỉ gồm lượt S3 GET và data transfer khi tải file đính kèm (kế hoạch §6).
+  - Deep Audit (E) và Voice Memory (F) chưa làm.
