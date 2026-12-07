@@ -22,7 +22,7 @@ import type {
 import { validateAttachmentDraft } from "@/lib/community/messaging-mutations";
 import { createLiveMessaging, type LiveMessaging } from "@/stores/live-messaging";
 
-export type ContextPanelMode = "members" | "pins" | "channel" | null;
+export type ContextPanelMode = "members" | "pins" | "channel" | "lens" | null;
 
 type WorkspaceState = {
   collapsed: Record<string, boolean>;

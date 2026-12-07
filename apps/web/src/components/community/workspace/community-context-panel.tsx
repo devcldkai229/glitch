@@ -18,6 +18,7 @@ import { DecoratedAvatar, Nameplate } from "@/components/cosmetics/decorations";
 import { MemberProfilePopover } from "@/components/community/workspace/member-profile-popover";
 import { usePresence } from "@/hooks/use-presence";
 import { cn } from "@/lib/utils";
+import { LensPanel } from "@/components/lens/lens-panel";
 
 export function CommunityContextPanel({
   bundle,
@@ -47,7 +48,9 @@ export function CommunityContextPanel({
             ? t("workspace.members")
             : mode === "pins"
               ? t("workspace.pinnedMessages")
-              : t("workspace.channel")}
+              : mode === "lens"
+                ? t("lens.title")
+                : t("workspace.channel")}
         </h2>
         <Button
           type="button"
@@ -199,6 +202,8 @@ export function CommunityContextPanel({
             )}
           </ul>
         ) : null}
+
+        {mode === "lens" ? <LensPanel key={channel.id} channelId={channel.id} /> : null}
 
         {mode === "channel" ? (
           <dl className="space-y-3 text-sm">

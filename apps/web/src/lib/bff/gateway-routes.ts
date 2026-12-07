@@ -13,7 +13,7 @@
  */
 
 export type GatewayService = "identity" | "community" | "subscription" | "notification" | "search" | "media" | "cosmetics"
-  | "publishing" | "broadcast" | "commerce" | "interpreter" | "voicememory" | "qa" | "catchup";
+  | "publishing" | "broadcast" | "commerce" | "interpreter" | "voicememory" | "qa" | "catchup" | "lens";
 
 export type GatewayMatch = {
   service: GatewayService;
@@ -101,6 +101,16 @@ const RULES: Record<GatewayService, ServiceRule> = {
     prefixes: ["v1/communities", "v1/me/catchup", "v1/me/daily-digest", "v1/me/catchup-settings", "v1/digests"],
     publicPaths: [],
     methods: new Set(["GET", "POST", "PUT"]),
+  },
+  // Lens (AI-9, GL-ADR-066): channel settings, sources, GitHub and URL
+  // bindings, manual sync and ask feedback. Lens decides who may. The ask SSE
+  // stream goes through /api/bff/lens-ask and the GitHub OAuth callback through
+  // /api/bff/lens-github/callback; the webhook is server-to-server only.
+  lens: {
+    prefixes: ["v1/channels", "v1/lens", "v1/github/pick"],
+    publicPaths: [],
+    methods: new Set(["GET", "POST", "PUT", "DELETE"]),
+    deny: [/^v1\/channels\/[^/]+\/lens\/ask$/],
   },
 };
 
@@ -190,7 +200,7 @@ const ACTION_RE = /^[a-z][a-z-]{0,40}$/;
 const ID_COLLECTIONS = new Set([
   "channels", "categories", "roles", "members", "bans", "notifications", "subscriptions", "invoices",
   "ownership-transfers", "join-requests", "overrides", "blocks", "sessions", "threads", "messages", "pins",
-  "ask", "friends",
+  "ask", "friends", "bindings", "asks",
 ]);
 
 /**

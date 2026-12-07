@@ -7,6 +7,7 @@ import {
   Hash,
   Info,
   Megaphone,
+  ScanSearch,
   Pin,
   Radio,
   Volume2,
@@ -129,6 +130,13 @@ export function ChannelHeader({
             onClick={() => toggle("channel")}
           >
             <Info className="size-3.5" />
+          </HeaderTool>
+          <HeaderTool
+            label={t("lens.open")}
+            active={contextPanel === "lens"}
+            onClick={() => toggle("lens")}
+          >
+            <ScanSearch className="size-3.5" />
           </HeaderTool>
           <HeaderTool label={t("workspace.searchOpen")} active={searchOpen} onClick={() => setSearchOpen(true)}>
             <Search className="size-3.5" />
