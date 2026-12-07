@@ -146,7 +146,7 @@ if (-not $dbPw) { throw "Identity DATABASE_URL must carry the local Postgres rol
 $dbPwEnc = [System.Uri]::EscapeDataString($dbPw)
 
 $existing = @{}
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory", "qa", "catchup")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory", "qa", "catchup", "lens")) {
   $existing[$n] = Read-DotEnv (Join-Path (& $svcDir $n) ".env")
 }
 $all = @($idEnv) + @($existing.Values)
@@ -158,6 +158,8 @@ $keys = @{
   MESSAGING_RETENTION_KEY         = Get-Or-NewKey "MESSAGING_RETENTION_KEY" @($existing["messaging"])
   # GLITCH Assistant replies (AI-3): only Q&A holds it, never the read key.
   MESSAGING_BOT_KEY               = Get-Or-NewKey "MESSAGING_BOT_KEY" @($existing["messaging"], $existing["qa"])
+  # Lens channel files (AI-9): attachment list + CLEAN presign, Lens only.
+  MESSAGING_LENS_KEY              = Get-Or-NewKey "MESSAGING_LENS_KEY" @($existing["messaging"], $existing["lens"])
   SUBSCRIPTION_INTERNAL_API_KEY   = Get-Or-NewKey "SUBSCRIPTION_INTERNAL_API_KEY" @($existing["subscription"])
   SUBSCRIPTION_QUOTA_KEY          = Get-Or-NewKey "SUBSCRIPTION_QUOTA_KEY" @($existing["subscription"])
   # Payment Service → Subscription callback (GL-ADR-059), its own caller class.
@@ -321,7 +323,7 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
         if ($PublicCdnUrl -notmatch '^https://[a-z0-9.-]+/?$') { throw "-PublicCdnUrl must look like https://dxxxx.cloudfront.net" }
         $v["STICKER_PUBLIC_BASE_URL"] = $PublicCdnUrl.TrimEnd("/")
       }
-      foreach ($k in @("MESSAGING_INTERNAL_API_KEY", "MESSAGING_CONTENT_DELETION_KEY", "MESSAGING_RETENTION_KEY", "MESSAGING_BOT_KEY")) { $v[$k] = $keys[$k] }
+      foreach ($k in @("MESSAGING_INTERNAL_API_KEY", "MESSAGING_CONTENT_DELETION_KEY", "MESSAGING_RETENTION_KEY", "MESSAGING_BOT_KEY", "MESSAGING_LENS_KEY")) { $v[$k] = $keys[$k] }
       $q = Get-SqsEnv "messaging" "ERASURE_SQS_QUEUE_URL"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
       # Upload plan limits (#13) and monthly storage quota (#14–#16).
       $v["SUBSCRIPTION_INTERNAL_URL"] = "http://127.0.0.1:8086"; $v["SUBSCRIPTION_INTERNAL_API_KEY"] = $keys.SUBSCRIPTION_INTERNAL_API_KEY

@@ -32,6 +32,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/dmaccess"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/lensasset"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/listhistory"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/messagerange"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/pin"
@@ -158,6 +159,7 @@ func main() {
 		uploads   *upload.Create
 		completes *upload.Complete
 		assetURLs *upload.URL
+		lensFiles = &lensasset.Handler{Repo: postgres.NewAssetRepo(db.Pool)}
 	)
 	if st := cfg.Storage; st.Configured() {
 		store, err := s3store.New(s3store.Config{
@@ -172,6 +174,7 @@ func main() {
 		completes = &upload.Complete{Users: users, Repo: assets, Store: store, Plans: plans}
 		assetURLs = &upload.URL{Users: users, Authz: authz, Repo: assets, Store: store}
 		stickers.Objects = store
+		lensFiles.Store = store
 		log.Printf("s3: attachments enabled (mode=%s bucket=%s)", st.Mode, st.Bucket)
 	} else {
 		log.Printf("s3: S3_ENDPOINT/S3_BUCKET unset, attachment routes answer 503")
@@ -185,6 +188,7 @@ func main() {
 		"MESSAGING_CONTENT_DELETION_KEY (#28)":      cfg.ContentDeletionKey,
 		"MESSAGING_RETENTION_KEY (retention jobs)":  cfg.RetentionKey,
 		"MESSAGING_BOT_KEY (assistant replies)":     cfg.BotKey,
+		"MESSAGING_LENS_KEY (Lens channel files)":   cfg.LensKey,
 	} {
 		if key == "" {
 			log.Printf("internal: %s unset, those routes answer 503", name)
@@ -221,6 +225,8 @@ func main() {
 		RetentionKey:       cfg.RetentionKey,
 		BotKey:             cfg.BotKey,
 		Bot:                &botmessage.Handler{Repo: repo},
+		LensKey:            cfg.LensKey,
+		LensAssets:         lensFiles,
 		LastSeqs:           &channelactivity.Handler{Repo: internalRepo},
 		UserReadStates:     &channelactivity.ReadStates{Repo: readRepo},
 		BatchGet:           &batchget.Handler{Repo: internalRepo, Messages: repo},

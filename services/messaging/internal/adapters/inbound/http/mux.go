@@ -15,6 +15,7 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/directmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/editmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/getmessage"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/lensasset"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/listhistory"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/messagerange"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/pin"
@@ -69,6 +70,8 @@ type Deps struct {
 	RetentionKey       string // retention jobs
 	BotKey             string // assistant bot messages (QA, AI-3)
 	Bot                *botmessage.Handler
+	LensKey            string // Lens channel files (AI-9)
+	LensAssets         *lensasset.Handler
 	LastSeqs           *channelactivity.Handler
 	UserReadStates     *channelactivity.ReadStates
 	BatchGet           *batchget.Handler
@@ -140,6 +143,7 @@ func NewMux(deps Deps) http.Handler {
 	deletionMW := RequireInternalKey(deps.ContentDeletionKey)
 	retentionMW := RequireInternalKey(deps.RetentionKey)
 	botMW := RequireInternalKey(deps.BotKey)
+	lensMW := RequireInternalKey(deps.LensKey)
 	mux.Handle("POST /internal/v1/channels/last-seq", readMW(http.HandlerFunc(handleLastSeqs(deps.LastSeqs))))
 	mux.Handle("POST /internal/v1/messages/batch-get", readMW(http.HandlerFunc(handleBatchGet(deps.BatchGet))))
 	mux.Handle("POST /internal/v1/messages/range", readMW(http.HandlerFunc(handleRange(deps.Range))))
@@ -148,6 +152,8 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("POST /internal/v1/bot-messages", botMW(http.HandlerFunc(handlePostBotMessage(deps.Bot))))
 	mux.Handle("DELETE /internal/v1/channels/{cid}/bot-messages/{mid}", botMW(http.HandlerFunc(handleRetractBotMessage(deps.Bot))))
 	mux.Handle("POST /internal/v1/channels/{cid}/retention-jobs", retentionMW(http.HandlerFunc(handleEnqueueRetention(deps.Retention))))
+	mux.Handle("POST /internal/v1/channels/{cid}/attachments", lensMW(http.HandlerFunc(handleLensAttachments(deps.LensAssets))))
+	mux.Handle("POST /internal/v1/channels/{cid}/assets/{aid}/download-url", lensMW(http.HandlerFunc(handleLensDownloadURL(deps.LensAssets))))
 
 	return mux
 }

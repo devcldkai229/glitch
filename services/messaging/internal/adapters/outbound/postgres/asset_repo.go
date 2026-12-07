@@ -31,7 +31,8 @@ const (
 	// idx_message_attachments_asset_id, the message by PK — one round trip.
 	GetAssetAccessSQL = `
 		SELECT u.owner_user_id, u.object_key, COALESCE(u.content_type, ''), COALESCE(u.original_filename, ''),
-		       u.scan_state, u.upload_state, m.channel_id, m.status, m.author_user_id, m.moderation_state
+		       u.scan_state, u.upload_state, COALESCE(u.size_bytes, 0),
+		       m.channel_id, m.status, m.author_user_id, m.moderation_state
 		FROM messaging.uploaded_assets u
 		LEFT JOIN LATERAL (
 		    SELECT msg.channel_id, msg.status, msg.author_user_id, msg.moderation_state
@@ -210,7 +211,7 @@ func (r *AssetRepo) GetAccess(ctx context.Context, assetID uuid.UUID) (ports.Ass
 	var status, modState *string
 	err := r.pool.QueryRow(ctx, GetAssetAccessSQL, assetID).Scan(
 		&out.OwnerUserID, &out.ObjectKey, &out.ContentType, &out.OriginalFilename,
-		&out.ScanState, &out.UploadState, &channelID, &status, &author, &modState)
+		&out.ScanState, &out.UploadState, &out.SizeBytes, &channelID, &status, &author, &modState)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.AssetAccess{}, ports.ErrNotFound
 	}
@@ -251,4 +252,78 @@ func (r *AssetRepo) FinishScan(ctx context.Context, v ports.ScanVerdict) error {
 	var emitted int64
 	return r.pool.QueryRow(ctx, FinishScanSQL, v.ID, v.ScanState, v.WidthPx, v.HeightPx,
 		uuid.Must(uuid.NewV7())).Scan(&emitted)
+}
+
+// Lens (AI-9) reads a channel's attachments in two bounded statements.
+const (
+	// LensAttachmentMessagesSQL walks uq_messages_channel_seq (channel_id,
+	// channel_seq) from $2 and keeps active, visible messages with files. The
+	// filter is applied on the walk, so a long run of messages without files
+	// costs index reads but never more than $3 returned rows.
+	LensAttachmentMessagesSQL = `
+		SELECT id, channel_seq
+		FROM messaging.messages
+		WHERE channel_id = $1 AND channel_seq > $2
+		  AND status = 'ACTIVE' AND moderation_state = 'VISIBLE' AND attachments_count > 0
+		ORDER BY channel_seq
+		LIMIT $3`
+
+	// LensAttachmentFilesSQL probes uq_message_attachments_message_asset
+	// (message_id, asset_id) for the page's messages, then each asset by PK.
+	LensAttachmentFilesSQL = `
+		SELECT a.message_id, a.asset_id, COALESCE(u.original_filename, a.filename_snapshot, ''),
+		       COALESCE(u.content_type, a.mime_snapshot, ''), COALESCE(u.size_bytes, 0), u.scan_state, u.created_at
+		FROM messaging.message_attachments a
+		JOIN messaging.uploaded_assets u ON u.id = a.asset_id
+		WHERE a.message_id = ANY($1) AND u.deleted_at IS NULL
+		  AND u.upload_state IN ('UPLOADED', 'FINALIZED')
+		ORDER BY a.message_id, a.position`
+)
+
+// ChannelAttachments implements lensasset.Reader.
+func (r *AssetRepo) ChannelAttachments(ctx context.Context, channelID uuid.UUID, afterSeq int64, limit int) ([]ports.ChannelAttachment, int64, bool, error) {
+	rows, err := r.pool.Query(ctx, LensAttachmentMessagesSQL, channelID, afterSeq, limit)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	seqs := map[uuid.UUID]int64{}
+	ids := make([]uuid.UUID, 0, limit)
+	last := afterSeq
+	for rows.Next() {
+		var id uuid.UUID
+		var seq int64
+		if err := rows.Scan(&id, &seq); err != nil {
+			rows.Close()
+			return nil, 0, false, err
+		}
+		seqs[id], last = seq, seq
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, 0, false, err
+	}
+	more := len(ids) == limit
+	if len(ids) == 0 {
+		return nil, last, false, nil
+	}
+	files, err := r.pool.Query(ctx, LensAttachmentFilesSQL, ids)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer files.Close()
+	var out []ports.ChannelAttachment
+	for files.Next() {
+		var a ports.ChannelAttachment
+		if err := files.Scan(&a.MessageID, &a.AssetID, &a.Filename, &a.ContentType, &a.SizeBytes, &a.ScanState, &a.CreatedAt); err != nil {
+			return nil, 0, false, err
+		}
+		a.ChannelSeq = seqs[a.MessageID]
+		out = append(out, a)
+	}
+	if err := files.Err(); err != nil {
+		return nil, 0, false, err
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].ChannelSeq < out[j].ChannelSeq })
+	return out, last, more, nil
 }
