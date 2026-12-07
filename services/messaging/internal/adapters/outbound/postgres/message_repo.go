@@ -141,7 +141,7 @@ func collectMessages(rows pgx.Rows) ([]message.Message, error) {
 	return out, rows.Err()
 }
 
-var errDedupConflict = errors.New("postgres: client dedup conflict")
+var errDedupConflict = fmt.Errorf("postgres: %w", ports.ErrDedupConflict)
 
 // IsDedupConflict reports a unique violation on client_message_id.
 func IsDedupConflict(err error) bool {

@@ -46,6 +46,23 @@ type memInternal struct {
 	deletionRes ports.ContentDeletionResult
 	clears      []ports.ClearReactionInput
 	clearFound  bool
+	reads       []ports.ReadState
+	readUser    uuid.UUID
+}
+
+func (m *memInternal) QueryReadStates(_ context.Context, userID uuid.UUID, ids []uuid.UUID) ([]ports.ReadState, error) {
+	if userID != m.readUser {
+		return nil, nil
+	}
+	var out []ports.ReadState
+	for _, r := range m.reads {
+		for _, id := range ids {
+			if r.ChannelID == id {
+				out = append(out, r)
+			}
+		}
+	}
+	return out, nil
 }
 
 func (m *memInternal) LastSeqs(_ context.Context, ids []uuid.UUID) ([]ports.ChannelActivity, error) {
@@ -122,6 +139,7 @@ func newM3Env(t *testing.T, key string) *m3Env {
 		ContentDeletionKey: deletionKey,
 		RetentionKey:       retentionKey,
 		LastSeqs:           &channelactivity.Handler{Repo: e.internal},
+		UserReadStates:     &channelactivity.ReadStates{Repo: e.internal},
 		BatchGet:           &batchget.Handler{Repo: e.internal, Messages: base.repo},
 		Range:              &messagerange.Handler{Repo: e.internal},
 		ContentDeletion:    &contentdeletion.Handler{Repo: e.internal},
@@ -191,6 +209,54 @@ func TestLastSeqsValidationAndShape(t *testing.T) {
 		"too-big": `{"channel_ids":[` + strings.TrimSuffix(strings.Repeat(`"`+uuid.NewString()+`",`, channelactivity.MaxChannels+1), ",") + `]}`,
 	} {
 		if code, _ := e.internalCall(internalKey, http.MethodPost, "/internal/v1/channels/last-seq", body); code != http.StatusBadRequest {
+			t.Fatalf("%s: want 400, got %d", name, code)
+		}
+	}
+}
+
+func TestUserReadStatesForCatchup(t *testing.T) {
+	t.Parallel()
+	e := newM3Env(t, internalKey)
+	e.internal.readUser = e.user
+	e.internal.reads = []ports.ReadState{{ChannelID: e.channel, LastSeq: 90, LastReadSeq: 40}}
+	path := "/internal/v1/users/" + e.user.String() + "/read-states"
+	body := `{"channel_ids":["` + e.channel.String() + `","` + uuid.NewString() + `"]}`
+
+	code, out := e.internalCall(internalKey, http.MethodPost, path, body)
+	if code != http.StatusOK {
+		t.Fatalf("code %d", code)
+	}
+	items := out["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("items %v", items)
+	}
+	row := items[0].(map[string]any)
+	if row["last_seq"].(float64) != 90 || row["last_read_seq"].(float64) != 40 {
+		t.Fatalf("row %v", row)
+	}
+	// Another user sees their own (empty) cursors, never this user's.
+	_, other := e.internalCall(internalKey, http.MethodPost, "/internal/v1/users/"+uuid.NewString()+"/read-states", body)
+	if len(other["items"].([]any)) != 0 {
+		t.Fatalf("other user %v", other)
+	}
+	for name, c := range map[string]struct{ key, path, body string }{
+		"no key":    {"", path, body},
+		"wrong key": {"wrong", path, body},
+	} {
+		if code, _ := e.internalCall(c.key, http.MethodPost, c.path, c.body); code != http.StatusUnauthorized {
+			t.Fatalf("%s: want 401, got %d", name, code)
+		}
+	}
+	if code, _ := e.internalCall(deletionKey, http.MethodPost, path, body); code != http.StatusUnauthorized {
+		t.Fatalf("deletion key must not read cursors: %d", code)
+	}
+	for name, c := range map[string]struct{ path, body string }{
+		"bad uid":  {"/internal/v1/users/x/read-states", body},
+		"nil uid":  {"/internal/v1/users/" + uuid.Nil.String() + "/read-states", body},
+		"no chans": {path, `{"channel_ids":[]}`},
+		"bad chan": {path, `{"channel_ids":["x"]}`},
+	} {
+		if code, _ := e.internalCall(internalKey, http.MethodPost, c.path, c.body); code != http.StatusBadRequest {
 			t.Fatalf("%s: want 400, got %d", name, code)
 		}
 	}
@@ -608,10 +674,15 @@ func TestRangePagesInSeqOrderAndHidesDeletedBodies(t *testing.T) {
 		if seq == 3 {
 			st = message.StatusDeleted
 		}
+		var pinned *time.Time
+		if seq == 4 {
+			at := time.Now()
+			pinned = &at
+		}
 		e.internal.rows = append(e.internal.rows, message.Message{
 			ID: uuid.Must(uuid.NewV7()), CommunityID: e.channel, ChannelID: e.channel, ChannelSeq: seq,
 			AuthorUserID: &e.user, BodyText: &body, Status: st, ModerationState: message.ModerationVisible,
-			ContentRevision: 1, CreatedAt: time.Now(),
+			ContentRevision: 1, CreatedAt: time.Now(), PinnedAt: pinned,
 		})
 	}
 	call := func(body string) (int, map[string]any) {
@@ -630,6 +701,9 @@ func TestRangePagesInSeqOrderAndHidesDeletedBodies(t *testing.T) {
 	third := items[0].(map[string]any)
 	if code != http.StatusOK || third["seq"].(float64) != 3 || third["deleted"] != true || third["body"] != nil {
 		t.Fatalf("deleted row must carry no body: %v", third)
+	}
+	if third["pinned"] != false || items[1].(map[string]any)["pinned"] != true {
+		t.Fatalf("pinned flag: %v", items)
 	}
 	code, out = call(`{"channel_id":"` + e.channel.String() + `","after_seq":4}`)
 	if code != http.StatusOK || len(out["items"].([]any)) != 1 || out["next_after_seq"] != nil {

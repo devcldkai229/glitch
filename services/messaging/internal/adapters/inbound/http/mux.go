@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/batchget"
+	"github.com/devcldkai229/glitch/services/messaging/internal/application/botmessage"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/channelactivity"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/contentdeletion"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/deletemessage"
@@ -66,7 +67,10 @@ type Deps struct {
 	InternalKey        string // read routes
 	ContentDeletionKey string // #28
 	RetentionKey       string // retention jobs
+	BotKey             string // assistant bot messages (QA, AI-3)
+	Bot                *botmessage.Handler
 	LastSeqs           *channelactivity.Handler
+	UserReadStates     *channelactivity.ReadStates
 	BatchGet           *batchget.Handler
 	Range              *messagerange.Handler
 	ContentDeletion    *contentdeletion.Handler
@@ -135,10 +139,14 @@ func NewMux(deps Deps) http.Handler {
 	readMW := RequireInternalKey(deps.InternalKey)
 	deletionMW := RequireInternalKey(deps.ContentDeletionKey)
 	retentionMW := RequireInternalKey(deps.RetentionKey)
+	botMW := RequireInternalKey(deps.BotKey)
 	mux.Handle("POST /internal/v1/channels/last-seq", readMW(http.HandlerFunc(handleLastSeqs(deps.LastSeqs))))
 	mux.Handle("POST /internal/v1/messages/batch-get", readMW(http.HandlerFunc(handleBatchGet(deps.BatchGet))))
 	mux.Handle("POST /internal/v1/messages/range", readMW(http.HandlerFunc(handleRange(deps.Range))))
+	mux.Handle("POST /internal/v1/users/{uid}/read-states", readMW(http.HandlerFunc(handleUserReadStates(deps.UserReadStates))))
 	mux.Handle("POST /internal/v1/users/{uid}/content-deletion", deletionMW(http.HandlerFunc(handleContentDeletion(deps.ContentDeletion))))
+	mux.Handle("POST /internal/v1/bot-messages", botMW(http.HandlerFunc(handlePostBotMessage(deps.Bot))))
+	mux.Handle("DELETE /internal/v1/channels/{cid}/bot-messages/{mid}", botMW(http.HandlerFunc(handleRetractBotMessage(deps.Bot))))
 	mux.Handle("POST /internal/v1/channels/{cid}/retention-jobs", retentionMW(http.HandlerFunc(handleEnqueueRetention(deps.Retention))))
 
 	return mux

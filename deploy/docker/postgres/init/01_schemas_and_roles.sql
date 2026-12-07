@@ -20,6 +20,8 @@ CREATE SCHEMA IF NOT EXISTS commerce;
 CREATE SCHEMA IF NOT EXISTS payment;
 CREATE SCHEMA IF NOT EXISTS interpreter;
 CREATE SCHEMA IF NOT EXISTS voice_memory;
+CREATE SCHEMA IF NOT EXISTS qa;
+CREATE SCHEMA IF NOT EXISTS catchup;
 
 -- Migration owners (DDL) and runtime app roles (DML) per context
 DO $$
@@ -143,11 +145,25 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'voice_memory_app') THEN
     EXECUTE format('CREATE ROLE voice_memory_app LOGIN PASSWORD %L', local_pw);
   END IF;
+  -- qa (Python AI service, AI-3 Q&A)
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'qa_migrate') THEN
+    EXECUTE format('CREATE ROLE qa_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'qa_app') THEN
+    EXECUTE format('CREATE ROLE qa_app LOGIN PASSWORD %L', local_pw);
+  END IF;
+  -- catchup (Python AI service, AI-5 Catch-up)
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'catchup_migrate') THEN
+    EXECUTE format('CREATE ROLE catchup_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'catchup_app') THEN
+    EXECUTE format('CREATE ROLE catchup_app LOGIN PASSWORD %L', local_pw);
+  END IF;
 END
 $$;
 
 -- migrate CLIs may run CREATE SCHEMA IF NOT EXISTS (needs DB CREATE)
-GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate, media_migrate, cosmetics_migrate, publishing_migrate, broadcast_migrate, commerce_migrate, payment_migrate, interpreter_migrate, voice_memory_migrate;
+GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate, media_migrate, cosmetics_migrate, publishing_migrate, broadcast_migrate, commerce_migrate, payment_migrate, interpreter_migrate, voice_memory_migrate, qa_migrate, catchup_migrate;
 
 -- Ownership + grants: migrate owns schema; app has DML only after migrations
 GRANT USAGE, CREATE ON SCHEMA identity TO identity_migrate;
@@ -201,6 +217,12 @@ ALTER SCHEMA interpreter OWNER TO interpreter_migrate;
 GRANT USAGE, CREATE ON SCHEMA voice_memory TO voice_memory_migrate;
 GRANT USAGE ON SCHEMA voice_memory TO voice_memory_app;
 ALTER SCHEMA voice_memory OWNER TO voice_memory_migrate;
+GRANT USAGE, CREATE ON SCHEMA qa TO qa_migrate;
+GRANT USAGE ON SCHEMA qa TO qa_app;
+ALTER SCHEMA qa OWNER TO qa_migrate;
+GRANT USAGE, CREATE ON SCHEMA catchup TO catchup_migrate;
+GRANT USAGE ON SCHEMA catchup TO catchup_app;
+ALTER SCHEMA catchup OWNER TO catchup_migrate;
 
 -- Default privileges so future tables created by migrate are usable by app
 ALTER DEFAULT PRIVILEGES FOR ROLE identity_migrate IN SCHEMA identity
@@ -269,3 +291,11 @@ ALTER DEFAULT PRIVILEGES FOR ROLE voice_memory_migrate IN SCHEMA voice_memory
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO voice_memory_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE voice_memory_migrate IN SCHEMA voice_memory
   GRANT USAGE, SELECT ON SEQUENCES TO voice_memory_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE qa_migrate IN SCHEMA qa
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO qa_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE qa_migrate IN SCHEMA qa
+  GRANT USAGE, SELECT ON SEQUENCES TO qa_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE catchup_migrate IN SCHEMA catchup
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO catchup_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE catchup_migrate IN SCHEMA catchup
+  GRANT USAGE, SELECT ON SEQUENCES TO catchup_app;

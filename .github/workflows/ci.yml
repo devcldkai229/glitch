@@ -258,7 +258,9 @@ jobs:
       - name: Lint / typecheck / test / build
         run: |
           targets="lint,typecheck,test-unit,build"
-          if [ "${{ matrix.project }}" = "search" ]; then targets="lint,typecheck,test-unit,test-integration,build"; fi
+          case "${{ matrix.project }}" in
+            search|qa|catchup) targets="lint,typecheck,test-unit,test-integration,build" ;;
+          esac
           npx nx run-many -t="$targets" -p ${{ matrix.project }} --parallel=1
 
   # Kubernetes lab chart (GL-ADR-004/005): render and check only. No cluster,

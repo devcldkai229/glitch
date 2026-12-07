@@ -198,6 +198,45 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
   - Tăng `timeout_s` trong `services/voice-memory/config/ai-profiles.yaml` nếu chỉ chậm.
   - Evidence bị loại nhiều sau khi đổi prompt: tăng `PROMPT_VERSION`, chạy lại replay (`voice-memory-cli replay`) với kịch bản mẫu và so kết quả. Không nới bộ kiểm bằng chứng.
 
+### <a id="qa-answers"></a>Trợ lý Q&A không trả lời được (`QaAnswersFailing`, `QaBotMessagesFailing`, P3)
+- **Ý nghĩa:**
+  - Answers: câu hỏi bị bỏ sau 3 lần thử, do chuỗi model, Search hoặc Messaging lỗi. Các trường hợp im lặng có chủ đích (`no_evidence`, `low_confidence`, `no_citation`, `unanswerable`) là bình thường và không được tính.
+  - Bot messages: Messaging từ chối (`rejected`: câu hỏi đã bị xoá hoặc ẩn) hoặc không nhận (`unavailable`) tin trả lời công khai của GLITCH Assistant. Khi Messaging không nhận, người hỏi vẫn có thẻ gợi ý riêng.
+- **Kiểm:**
+  - `qa_answers_total{outcome}` và `qa_dependency_errors_total{dependency}`, để biết lỗi nằm ở `llm`, `dependency` (Search, Messaging) hay `elasticsearch` (chỉ mất knowledge card, câu trả lời vẫn chạy).
+  - `ai_requests_total{task=~"qa.*", outcome}` theo provider: Meta lỗi thì chuỗi chuyển sang Ollama, chậm hơn.
+  - Search có sống không (`/health/ready` ở :8090); Messaging có sống không, và `MESSAGING_BOT_KEY` ở Messaging và Q&A có khớp không (không in key; chạy lại `pnpm services:env` để đồng bộ).
+- **Xử lý:**
+  - Sửa dependency; worker tự thử lại ở lần claim sau (lease 120 giây).
+  - Cần tắt khẩn cấp: `QA_ENABLED=false` rồi khởi động lại `qa-worker`. API, thư viện tri thức và nút "Gỡ" vẫn hoạt động. Hoặc admin chuyển channel về `OFF`.
+  - Không sửa tay bảng `qa.questions` để "đẩy" câu hỏi: trạng thái đi theo lease.
+
+### <a id="qa-detector"></a>Bộ phát hiện câu hỏi bị treo (`QaDetectorStalled`, P3)
+- **Ý nghĩa:** detector ghi lại thời điểm mỗi lần poll xong (mặc định 10 giây một lần). Hơn 5 phút không có lần nào trong khi worker vẫn sống. Câu hỏi mới không được phát hiện.
+- **Kiểm:** log worker `|= "scan failed"`; Messaging `channels/last-seq` và `messages/range` có trả lời không; Postgres có sống không (`PostgresDown`).
+- **Xử lý:** sửa Messaging hoặc Postgres rồi khởi động lại `qa-worker`. Cursor chỉ tiến lên và câu hỏi idempotent theo `message_id`, nên poll lại không tạo trùng. Khi channel bật lại sau thời gian tắt, detector bắt đầu từ tin mới nhất, không quét lại lịch sử.
+
+### <a id="catchup-digests"></a>Catch-up không dùng được model (`CatchupDigestsDegraded`, P3)
+- **Ý nghĩa:** hơn một nửa số digest trong một giờ được dựng bằng bản dự phòng: xếp hạng bằng code, không có đoạn tóm tắt do model viết, vì chuỗi model lỗi. Digest yên lặng (dưới 15 tin chưa đọc) và digest lấy từ cache không được tính. Người dùng vẫn thấy các điểm chính, kèm link tới tin gốc.
+- **Kiểm:**
+  - `ai_requests_total{task=~"catchup.*", outcome}` theo provider: Meta lỗi thì chuỗi chuyển sang Ollama;
+  - Ollama có sống không (`:11434`);
+  - `catchup_segments_total{outcome="failed"}`: tóm tắt segment cũng lỗi thì digest chỉ còn các segment đã có trong cache;
+  - `catchup_dependency_errors_total{dependency}` (messaging, community).
+- **Xử lý:** sửa provider (hạn mức key Meta, hoặc model Ollama chưa pull). Nếu chỉ chậm thì tăng `timeout_s` trong `services/catchup/config/ai-profiles.yaml`. Không cần dọn gì: digest dự phòng hết hạn theo TTL, và lần mở sau sẽ dựng lại bằng model.
+
+### <a id="catchup-worker"></a>Worker Catch-up treo hoặc lỗi (`CatchupWarmerStalled`, `CatchupDailyFailing`, `CatchupOutboxStuck`, P3)
+- **Ý nghĩa:**
+  - Warmer: không xong lượt nào trong 10 phút, dù worker vẫn sống. Warmer vẫn ghi dấu thời gian khi `CATCHUP_ENABLED=false`, nên tắt bằng kill switch không làm alert này kêu.
+  - Daily: bản tin hằng ngày bị bỏ sau 3 lần thử. `SKIPPED` (không có gì đáng đọc) là bình thường.
+  - Outbox: `catchup.digest_ready` nằm trong outbox hơn 30 phút. Người dùng không nhận thông báo, nhưng trang daily digest vẫn hiển thị bản tin.
+- **Kiểm:**
+  - log worker `| severity_text=~"WARN|ERROR"`, `|= "daily digest failed"` hoặc `|= "outbox"`;
+  - Community gRPC (:9082) và Messaging (`/internal/v1/users/{uid}/read-states`, `messages/range`) có trả lời không;
+  - Postgres có sống không (`PostgresDown`);
+  - LocalStack SNS (`:4566`) và `SNS_TOPIC_ARN` trong env của catchup.
+- **Xử lý:** sửa dependency rồi khởi động lại `catchup-worker`. Run daily dùng lease 5 phút nên tự được nhận lại; outbox tự thử lại với backoff. Không sửa tay `catchup.daily_runs` hoặc `catchup.outbox`. Muốn tắt khẩn cấp: đặt `CATCHUP_ENABLED=false` rồi khởi động lại worker; API on-demand vẫn chạy.
+
 ### <a id="voice-memory-capture"></a>Mất lời nói trong cuộc họp (`VoiceMemorySpeechDropped`, P3)
 - **Ý nghĩa:** lời nói bị bỏ vì hàng đợi STT đầy (`QUEUE_FULL`) hoặc STT lỗi (`STT_ERROR`). Khoảng `CONSENT_PENDING` (chờ đồng ý) là bình thường. Metric `speech_*` dùng chung tên với AI-10, nên alert lọc theo `job="voice-memory"`.
 - **Kiểm:** `speech_stt_seconds{job="voice-memory"}`; STT Meta lỗi thì chuyển sang Whisper local (CPU, chậm); `speech_active_sessions` theo worker.

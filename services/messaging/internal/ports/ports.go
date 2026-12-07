@@ -121,6 +121,8 @@ var (
 	ErrThreadClosed = errors.New("messaging: thread closed")
 	// ErrReplyInvalid means reply_to does not name a message of the same channel.
 	ErrReplyInvalid = errors.New("messaging: reply target invalid")
+	// ErrDedupConflict means a concurrent send with the same client_message_id won.
+	ErrDedupConflict = errors.New("messaging: client dedup conflict")
 	// ErrStickerInvalid means the sticker does not exist or is not ACTIVE.
 	ErrStickerInvalid = errors.New("messaging: sticker invalid")
 	// ErrConflict means an optimistic-concurrency (If-Match) check failed.
@@ -248,7 +250,9 @@ type SendInput struct {
 	ThreadRootID *uuid.UUID
 	// Direct is set for a DM send (CommunityID is Nil, ChannelID = Direct.ID).
 	Direct *Conversation
-	Now    time.Time
+	// Kind is USER when empty; BOT for assistant replies (botmessage).
+	Kind message.Kind
+	Now  time.Time
 }
 
 // MessageRow is a message loaded for API responses.

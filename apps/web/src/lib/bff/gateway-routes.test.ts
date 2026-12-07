@@ -153,3 +153,34 @@ test("voice memory: meeting routes pass; the live events stream and other prefix
   assert.equal(upstreamTimeout("voicememory", `/v1/meetings/${id}/ask`), TRANSLATE_TIMEOUT_MS);
   assert.equal(upstreamTimeout("voicememory", `/v1/meetings/${id}`), undefined);
 });
+
+test("qa: settings, suggestions, cards and stats pass; health, internal and DELETE do not", () => {
+  const id = "0190c3a2-1111-7000-8000-000000000001";
+  assert.equal(matchGatewayRoute("qa", "GET", ["v1", "channels", id, "qa-config"])?.servicePath, `/v1/channels/${id}/qa-config`);
+  assert.notEqual(matchGatewayRoute("qa", "PUT", ["v1", "channels", id, "qa-config"]), null);
+  assert.notEqual(matchGatewayRoute("qa", "GET", ["v1", "channels", id, "qa-suggestions", "mine"]), null);
+  assert.notEqual(matchGatewayRoute("qa", "POST", ["v1", "suggestions", id, "promote"]), null);
+  assert.notEqual(matchGatewayRoute("qa", "POST", ["v1", "questions", id, "resolve"]), null);
+  assert.notEqual(matchGatewayRoute("qa", "PATCH", ["v1", "knowledge-cards", id]), null);
+  assert.notEqual(matchGatewayRoute("qa", "GET", ["v1", "communities", id, "qa-stats"]), null);
+  assert.equal(matchGatewayRoute("qa", "DELETE", ["v1", "knowledge-cards", id]), null);
+  assert.equal(matchGatewayRoute("qa", "GET", ["health", "ready"]), null);
+  assert.equal(matchGatewayRoute("qa", "GET", ["internal", "v1", "x"]), null);
+  assert.equal(matchGatewayRoute("qa", "GET", ["v1", "channels", id, "internal"]), null);
+});
+
+test("catchup: catch-up, overview, daily digest, settings and feedback pass; others do not", () => {
+  const id = "0190a5f0-0000-7000-8000-000000000001";
+  assert.equal(matchGatewayRoute("catchup", "GET", ["v1", "communities", id, "catchup"])?.servicePath, `/v1/communities/${id}/catchup`);
+  assert.notEqual(matchGatewayRoute("catchup", "GET", ["v1", "me", "catchup", "overview"]), null);
+  assert.notEqual(matchGatewayRoute("catchup", "GET", ["v1", "me", "daily-digest"]), null);
+  assert.notEqual(matchGatewayRoute("catchup", "PUT", ["v1", "me", "catchup-settings"]), null);
+  assert.notEqual(matchGatewayRoute("catchup", "POST", ["v1", "digests", id, "feedback"]), null);
+  assert.equal(matchGatewayRoute("catchup", "DELETE", ["v1", "me", "catchup-settings"]), null);
+  assert.equal(matchGatewayRoute("catchup", "GET", ["v1", "me"]), null);
+  assert.equal(matchGatewayRoute("catchup", "GET", ["v1", "me", "catchupx"]), null);
+  assert.equal(matchGatewayRoute("catchup", "GET", ["health", "ready"]), null);
+  assert.equal(matchGatewayRoute("catchup", "GET", ["v1", "communities", id, "internal"]), null);
+  assert.equal(upstreamTimeout("catchup", `/v1/communities/${id}/catchup`), TRANSLATE_TIMEOUT_MS);
+  assert.equal(upstreamTimeout("catchup", "/v1/me/catchup/overview"), undefined);
+});

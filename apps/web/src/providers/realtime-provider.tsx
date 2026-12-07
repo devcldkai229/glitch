@@ -16,6 +16,7 @@ import { invalidationKey, routeEvent, routeResync, type EventData, type Invalida
 import { useFxStore } from "@/lib/cosmetics/triggers";
 import type { Trigger } from "@/lib/cosmetics/types";
 import { onRosterEvent } from "@/lib/voice/controller";
+import { QA_SUGGESTION_EVENT } from "@/lib/qa/api";
 import type { VoiceParticipantWire } from "@/lib/voice/roster";
 import { useTypingStore } from "@/stores/typing-store";
 import { useVoiceStore } from "@/stores/voice-store";
@@ -146,6 +147,11 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
               onRosterEvent(ev.channel_id, v);
             }
             return; // ephemeral roster delta (GL-ADR-032)
+          }
+          if (ev.type === "qa.suggestion") {
+            // Private card for the asker (AI-3); the message list renders it.
+            window.dispatchEvent(new CustomEvent(QA_SUGGESTION_EVENT, { detail: { channelId: ev.channel_id, ...(ev.payload ?? {}) } }));
+            return;
           }
           if (ev.type === "message.created" && ev.channel_id && p.author_id) {
             useTypingStore.getState().clear(ev.channel_id, p.author_id);

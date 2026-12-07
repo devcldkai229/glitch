@@ -1,0 +1,55 @@
+{
+  "name": "qa",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "root": "services/qa",
+  "sourceRoot": "services/qa/src",
+  "tags": [
+    "type:service",
+    "lang:py",
+    "scope:qa"
+  ],
+  "implicitDependencies": [
+    "glitch-ai"
+  ],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/qa",
+        "command": "uv run --frozen ruff check . && uv run --frozen ruff format --check ."
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/qa",
+        "command": "uv run --frozen mypy src"
+      }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/qa",
+        "command": "uv run --frozen pytest tests/unit -q"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": [
+        "{workspaceRoot}/dist/py/qa"
+      ],
+      "options": {
+        "cwd": "services/qa",
+        "command": "uv build --package glitch-qa --out-dir ../../dist/py/qa"
+      }
+    },
+    "test-integration": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/qa",
+        "command": "uv run --frozen pytest tests/integration -q -rs"
+      }
+    }
+  }
+}

@@ -5,7 +5,9 @@ requires-python = "==3.12.*"
 [manifest]
 members = [
     "glitch-ai",
+    "glitch-catchup",
     "glitch-interpreter",
+    "glitch-qa",
     "glitch-search",
     "glitch-voice-memory",
     "glitch-worldseed",
@@ -666,6 +668,29 @@ requires-dist = [
 provides-extras = ["speech", "tts"]
 
 [[package]]
+name = "glitch-catchup"
+version = "0.1.0"
+source = { editable = "services/catchup" }
+dependencies = [
+    { name = "aioboto3" },
+    { name = "asyncpg" },
+    { name = "fastapi" },
+    { name = "glitch-ai" },
+    { name = "httpx" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aioboto3", specifier = ">=13.2" },
+    { name = "asyncpg", specifier = ">=0.30" },
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "glitch-ai", editable = "libs/py/glitch_ai" },
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
+]
+
+[[package]]
 name = "glitch-interpreter"
 version = "0.1.0"
 source = { editable = "services/interpreter" }
@@ -682,6 +707,29 @@ requires-dist = [
     { name = "asyncpg", specifier = ">=0.30" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "glitch-ai", extras = ["speech"], editable = "libs/py/glitch_ai" },
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
+]
+
+[[package]]
+name = "glitch-qa"
+version = "0.1.0"
+source = { editable = "services/qa" }
+dependencies = [
+    { name = "asyncpg" },
+    { name = "elasticsearch", extra = ["async"] },
+    { name = "fastapi" },
+    { name = "glitch-ai" },
+    { name = "httpx" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "asyncpg", specifier = ">=0.30" },
+    { name = "elasticsearch", extras = ["async"], specifier = ">=8.15,<9" },
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "glitch-ai", editable = "libs/py/glitch_ai" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]

@@ -146,7 +146,7 @@ if (-not $dbPw) { throw "Identity DATABASE_URL must carry the local Postgres rol
 $dbPwEnc = [System.Uri]::EscapeDataString($dbPw)
 
 $existing = @{}
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory", "qa", "catchup")) {
   $existing[$n] = Read-DotEnv (Join-Path (& $svcDir $n) ".env")
 }
 $all = @($idEnv) + @($existing.Values)
@@ -156,6 +156,8 @@ $keys = @{
   MESSAGING_INTERNAL_API_KEY      = Get-Or-NewKey "MESSAGING_INTERNAL_API_KEY" @($existing["messaging"])
   MESSAGING_CONTENT_DELETION_KEY  = Get-Or-NewKey "MESSAGING_CONTENT_DELETION_KEY" @($existing["messaging"])
   MESSAGING_RETENTION_KEY         = Get-Or-NewKey "MESSAGING_RETENTION_KEY" @($existing["messaging"])
+  # GLITCH Assistant replies (AI-3): only Q&A holds it, never the read key.
+  MESSAGING_BOT_KEY               = Get-Or-NewKey "MESSAGING_BOT_KEY" @($existing["messaging"], $existing["qa"])
   SUBSCRIPTION_INTERNAL_API_KEY   = Get-Or-NewKey "SUBSCRIPTION_INTERNAL_API_KEY" @($existing["subscription"])
   SUBSCRIPTION_QUOTA_KEY          = Get-Or-NewKey "SUBSCRIPTION_QUOTA_KEY" @($existing["subscription"])
   # Payment Service → Subscription callback (GL-ADR-059), its own caller class.
@@ -284,9 +286,11 @@ Set-DotEnv $dockerEnvPath @{
   ELASTIC_PASSWORD = $esPw; LIVEKIT_API_SECRET = $keys.LIVEKIT_API_SECRET
   AUTH_MODE = "jwks"; AUTH_ISSUER = $issuer; AUTH_CLIENT_ID = $clientId
   JWKS_URL = "http://host.docker.internal:8081/.well-known/jwks.json"
+  # 8088 is the Q&A service (AI-3); the Traefik dashboard moved to 8079.
+  TRAEFIK_DASHBOARD_PORT = "8079"
 } "deploy/docker"
 
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory", "qa", "catchup")) {
   $dir = & $svcDir $n
   $envPath = Join-Path $dir ".env"
   if (-not (Test-Path -LiteralPath $envPath)) {
@@ -317,7 +321,7 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
         if ($PublicCdnUrl -notmatch '^https://[a-z0-9.-]+/?$') { throw "-PublicCdnUrl must look like https://dxxxx.cloudfront.net" }
         $v["STICKER_PUBLIC_BASE_URL"] = $PublicCdnUrl.TrimEnd("/")
       }
-      foreach ($k in @("MESSAGING_INTERNAL_API_KEY", "MESSAGING_CONTENT_DELETION_KEY", "MESSAGING_RETENTION_KEY")) { $v[$k] = $keys[$k] }
+      foreach ($k in @("MESSAGING_INTERNAL_API_KEY", "MESSAGING_CONTENT_DELETION_KEY", "MESSAGING_RETENTION_KEY", "MESSAGING_BOT_KEY")) { $v[$k] = $keys[$k] }
       $q = Get-SqsEnv "messaging" "ERASURE_SQS_QUEUE_URL"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
       # Upload plan limits (#13) and monthly storage quota (#14–#16).
       $v["SUBSCRIPTION_INTERNAL_URL"] = "http://127.0.0.1:8086"; $v["SUBSCRIPTION_INTERNAL_API_KEY"] = $keys.SUBSCRIPTION_INTERNAL_API_KEY
@@ -348,6 +352,28 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["ES_URL"] = "http://127.0.0.1:9200"; $v["ES_USERNAME"] = "elastic"; $v["ES_PASSWORD"] = $esPw
       $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
       $q = Get-SqsEnv "search"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
+    }
+    "qa" {
+      # Q&A (AI-3): Messaging read key + bot key, Search retrieve, its own ES
+      # index (glitch-qa-cards), Redis rt:user for private suggestions.
+      # META_API_KEY is the owner's, never set here.
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_INTERNAL_URL", "COMMUNITY_INTERNAL_URL")) { $v.Remove($k) }
+      $v["PORT"] = "8088"; $v["HTTP_BIND"] = "127.0.0.1"; $v["METRICS_PORT"] = "9188"; $v["WORKER_METRICS_PORT"] = "9288"
+      $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"; $v["MESSAGING_INTERNAL_API_KEY"] = $keys.MESSAGING_INTERNAL_API_KEY
+      $v["MESSAGING_BOT_KEY"] = $keys.MESSAGING_BOT_KEY
+      $v["SEARCH_INTERNAL_URL"] = "http://127.0.0.1:8090"; $v["SEARCH_INTERNAL_API_KEY"] = $keys.SEARCH_INTERNAL_API_KEY
+      $v["ES_URL"] = "http://127.0.0.1:9200"; $v["ES_USERNAME"] = "elastic"; $v["ES_PASSWORD"] = $esPw
+      $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
+    }
+    "catchup" {
+      # Catch-up (AI-5, no Radio): Messaging read key (range, last-seq, read
+      # states #32), Community gRPC for ACL, SNS outbox (LocalStack only).
+      # META_API_KEY is the owner's, never set here.
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_INTERNAL_URL", "COMMUNITY_INTERNAL_URL")) { $v.Remove($k) }
+      $v["PORT"] = "8089"; $v["HTTP_BIND"] = "127.0.0.1"; $v["METRICS_PORT"] = "9189"; $v["WORKER_METRICS_PORT"] = "9289"
+      $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"; $v["MESSAGING_INTERNAL_API_KEY"] = $keys.MESSAGING_INTERNAL_API_KEY
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+      $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
     }
     "interpreter" {
       # Interpreter (AI-10, GL-ADR-062): Messaging + Identity on behalf of the
@@ -475,7 +501,7 @@ Set-DotEnv $webEnv @{
   SEARCH_INTERNAL_URL = "http://127.0.0.1:8090"; MEDIA_INTERNAL_URL = "http://127.0.0.1:8087"
   COSMETICS_INTERNAL_URL = "http://127.0.0.1:8091"
   PUBLISHING_INTERNAL_URL = "http://127.0.0.1:8092"; BROADCAST_INTERNAL_URL = "http://127.0.0.1:8093"
-  COMMERCE_INTERNAL_URL = "http://127.0.0.1:8094"; INTERPRETER_INTERNAL_URL = "http://127.0.0.1:8097"; VOICE_MEMORY_INTERNAL_URL = "http://127.0.0.1:8098"
+  COMMERCE_INTERNAL_URL = "http://127.0.0.1:8094"; INTERPRETER_INTERNAL_URL = "http://127.0.0.1:8097"; VOICE_MEMORY_INTERNAL_URL = "http://127.0.0.1:8098"; QA_INTERNAL_URL = "http://127.0.0.1:8088"; CATCHUP_INTERNAL_URL = "http://127.0.0.1:8089"
   NEXT_PUBLIC_REALTIME_WS_URL = "ws://127.0.0.1:8084/ws"; NEXT_PUBLIC_LIVE_BOARD_WS_URL = "ws://127.0.0.1:8095/live/board"
   IDENTITY_INTERNAL_KEY = $keys.IDENTITY_INTERNAL_API_KEY
   NEXT_PUBLIC_COMMUNITY_DATA_SOURCE = "live"; NEXT_PUBLIC_MESSAGING_DATA_SOURCE = "live"

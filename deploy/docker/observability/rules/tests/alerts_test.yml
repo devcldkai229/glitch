@@ -13,6 +13,8 @@ rule_files:
   - ../observability.yml
   - ../interpreter.yml
   - ../voice-memory.yml
+  - ../qa.yml
+  - ../catchup.yml
   - ../search.yml
 
 evaluation_interval: 30s
@@ -625,3 +627,223 @@ tests:
               logs: '{service_name="realtime"} | severity_text=~"ERROR|WARN"'
               traces: http://localhost:16686/search?service=realtime
               runbook: docs/observability/runbooks.md#realtime-admission
+
+  # Q&A (AI-3): half the questions failing for an hour fires; skips do not count.
+  - name: qa answers failing
+    interval: 1m
+    input_series:
+      - series: 'qa_answers_total{mode="SUGGEST", outcome="failed", job="qa", unit="worker"}'
+        values: '0+1x90'
+      - series: 'qa_answers_total{mode="SUGGEST", outcome="suggested", job="qa", unit="worker"}'
+        values: '0+1x90'
+      - series: 'qa_answers_total{mode="SUGGEST", outcome="no_evidence", job="qa", unit="worker"}'
+        values: '0x90'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: QaAnswersFailing
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: QaAnswersFailing
+        exp_alerts:
+          - exp_labels: { alertname: QaAnswersFailing, priority: P3, severity: info, channel: services, owner: team-ai, service: qa, component: worker }
+            exp_annotations:
+              summary: "50% of detected questions failed to get an answer attempt."
+              impact: Askers get no suggestion where the community expects one; people answer as usual.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=qa
+              logs: '{service_name="qa", unit="worker"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=qa
+              runbook: docs/observability/runbooks.md#qa-answers
+
+  # Skips only (no evidence, low confidence) never fire.
+  - name: qa skips are not failures
+    interval: 1m
+    input_series:
+      - series: 'qa_answers_total{mode="PUBLIC_REPLY", outcome="low_confidence", job="qa", unit="worker"}'
+        values: '0+5x90'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: QaAnswersFailing
+        exp_alerts: []
+
+  # The poll stamp stops moving while the worker is up: stalled after 5 + 10 minutes.
+  - name: qa detector stalled
+    interval: 1m
+    input_series:
+      - series: 'qa_detector_last_poll_timestamp_seconds{job="qa", unit="worker"}'
+        values: '0x30'
+      - series: 'up{job="qa", unit="worker"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: QaDetectorStalled
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: QaDetectorStalled
+        exp_alerts:
+          - exp_labels: { alertname: QaDetectorStalled, priority: P3, severity: info, channel: services, owner: team-ai, service: qa, component: worker }
+            exp_annotations:
+              summary: "The Q&A detector has not finished a poll for 20m 0s."
+              impact: New questions are not detected; no suggestions or public answers until it recovers.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=qa
+              logs: '{service_name="qa", unit="worker"} |= "scan failed"'
+              traces: http://localhost:16686/search?service=qa
+              runbook: docs/observability/runbooks.md#qa-detector
+
+  # A detector that keeps polling never fires.
+  - name: qa detector healthy
+    interval: 1m
+    input_series:
+      - series: 'qa_detector_last_poll_timestamp_seconds{job="qa", unit="worker"}'
+        values: '0+60x30'
+      - series: 'up{job="qa", unit="worker"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: QaDetectorStalled
+        exp_alerts: []
+
+  # Messaging refuses public replies: one per minute for half an hour fires.
+  - name: qa bot messages failing
+    interval: 1m
+    input_series:
+      - series: 'qa_bot_messages_total{outcome="rejected", job="qa", unit="worker"}'
+        values: '0+1x60'
+      - series: 'qa_bot_messages_total{outcome="posted", job="qa", unit="worker"}'
+        values: '0+10x60'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: QaBotMessagesFailing
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: QaBotMessagesFailing
+        exp_alerts:
+          - exp_labels: { alertname: QaBotMessagesFailing, priority: P3, severity: info, channel: services, owner: team-ai, service: qa, component: worker }
+            exp_annotations:
+              summary: "30 public assistant replies failed in 30 minutes."
+              impact: Channels in PUBLIC_REPLY get no public answer; askers still see a private suggestion when Messaging was down.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=qa
+              logs: '{service_name="qa", unit="worker"} |= "bot"'
+              traces: http://localhost:16686/search?service=qa
+              runbook: docs/observability/runbooks.md#qa-answers
+
+  # Catch-up (AI-5): two thirds of digests on the fallback for an hour fires.
+  - name: catchup digests degraded
+    interval: 1m
+    input_series:
+      - series: 'catchup_digests_total{kind="ON_DEMAND", outcome="fallback", job="catchup", unit="api"}'
+        values: '0+2x90'
+      - series: 'catchup_digests_total{kind="ON_DEMAND", outcome="ready", job="catchup", unit="api"}'
+        values: '0+1x90'
+      - series: 'catchup_digests_total{kind="ON_DEMAND", outcome="cached", job="catchup", unit="api"}'
+        values: '0+20x90'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CatchupDigestsDegraded
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: CatchupDigestsDegraded
+        exp_alerts:
+          - exp_labels: { alertname: CatchupDigestsDegraded, priority: P3, severity: info, channel: services, owner: team-ai, service: catchup, component: api }
+            exp_annotations:
+              summary: "66.67% of catch-up digests were built without the model."
+              impact: People get a plainer catch-up (ranked points, no written summary); nothing is wrong or missing.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
+              logs: '{service_name="catchup"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=catchup
+              runbook: docs/observability/runbooks.md#catchup-digests
+
+  # Quiet and cached digests never fire.
+  - name: catchup quiet digests are not degraded
+    interval: 1m
+    input_series:
+      - series: 'catchup_digests_total{kind="ON_DEMAND", outcome="quiet", job="catchup", unit="api"}'
+        values: '0+5x90'
+    alert_rule_test:
+      - eval_time: 75m
+        alertname: CatchupDigestsDegraded
+        exp_alerts: []
+
+  # The warmer stamp stops moving while the worker is up: stalled after 10 + 10 minutes.
+  - name: catchup warmer stalled
+    interval: 1m
+    input_series:
+      - series: 'catchup_warmer_last_run_timestamp_seconds{job="catchup", unit="worker"}'
+        values: '0x30'
+      - series: 'up{job="catchup", unit="worker"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CatchupWarmerStalled
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: CatchupWarmerStalled
+        exp_alerts:
+          - exp_labels: { alertname: CatchupWarmerStalled, priority: P3, severity: info, channel: services, owner: team-ai, service: catchup, component: worker }
+            exp_annotations:
+              summary: "The catch-up warmer has not finished a pass for 25m 0s."
+              impact: Catch-up still works but is slower (segments are summarised on request); daily digests may be late.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
+              logs: '{service_name="catchup", unit="worker"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=catchup
+              runbook: docs/observability/runbooks.md#catchup-worker
+
+  # A warmer that keeps stamping never fires.
+  - name: catchup warmer healthy
+    interval: 1m
+    input_series:
+      - series: 'catchup_warmer_last_run_timestamp_seconds{job="catchup", unit="worker"}'
+        values: '0+60x30'
+      - series: 'up{job="catchup", unit="worker"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: CatchupWarmerStalled
+        exp_alerts: []
+
+  # Three daily runs given up within an hour fire; skips do not.
+  - name: catchup daily failing
+    interval: 1m
+    input_series:
+      - series: 'catchup_daily_runs_total{outcome="failed", job="catchup", unit="worker"}'
+        values: '0 1 2 3 3 3 3 3 3 3 3 3'
+      - series: 'catchup_daily_runs_total{outcome="skipped", job="catchup", unit="worker"}'
+        values: '0+10x11'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: CatchupDailyFailing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CatchupDailyFailing
+        exp_alerts:
+          - exp_labels: { alertname: CatchupDailyFailing, priority: P3, severity: info, channel: services, owner: team-ai, service: catchup, component: worker }
+            exp_annotations:
+              summary: "3 daily digests failed in the last hour."
+              impact: Some people who turned on the daily digest get none today; on-demand catch-up still works.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
+              logs: '{service_name="catchup", unit="worker"} |= "daily digest failed"'
+              traces: http://localhost:16686/search?service=catchup
+              runbook: docs/observability/runbooks.md#catchup-worker
+
+  # Notices waiting for 30 minutes fire; a drained outbox does not.
+  - name: catchup outbox stuck
+    interval: 1m
+    input_series:
+      - series: 'catchup_outbox_pending{job="catchup", unit="worker"}'
+        values: '2x40'
+      - series: 'catchup_outbox_pending{job="catchup", unit="api"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CatchupOutboxStuck
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: CatchupOutboxStuck
+        exp_alerts:
+          - exp_labels: { alertname: CatchupOutboxStuck, priority: P3, severity: info, channel: services, owner: team-ai, service: catchup, component: worker }
+            exp_annotations:
+              summary: "2 daily digest notices are waiting in the outbox."
+              impact: People are not notified that their daily digest is ready; the digest page still shows it.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
+              logs: '{service_name="catchup", unit="worker"} |= "outbox"'
+              traces: http://localhost:16686/search?service=catchup
+              runbook: docs/observability/runbooks.md#catchup-worker

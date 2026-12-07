@@ -1,0 +1,51 @@
+# Model routing for services/qa (AI-3, GL-ADR-030/063).
+# Dev phase (owner decision 2026-12-03): Meta Model API first (key META_API_KEY
+# in this service's environment, AI_ALLOW_PAID_PROVIDERS=true), local Ollama as
+# the fallback. Reasoning tokens count against the output budget.
+providers:
+  meta:
+    base_url: https://api.meta.ai/v1   # META_BASE_URL overrides
+    max_concurrency: 4
+    queue_wait_s: 10
+    reasoning_effort: low
+    reasoning_budget: 1024
+  ollama:
+    base_url: http://127.0.0.1:11434   # OLLAMA_BASE_URL overrides
+    max_concurrency: 1
+    queue_wait_s: 30
+    embed_concurrency: 2
+    embed_queue_wait_s: 10
+    num_ctx: 8192
+    keep_alive: 30m
+
+profiles:
+  # Ambiguous heuristic score only (0.3..0.6): {is_question, topic}.
+  qa.classify:
+    chain: [meta:muse-spark-1.3, ollama:qwen2.5:latest]
+    max_out: 120
+    timeout_s: 15
+    temperature: 0.0
+    reasoning_effort: minimal
+    reasoning_budget: 256
+  # Grounded answer with E#/K# citations (qa.answer@v1).
+  qa.answer:
+    chain: [meta:muse-spark-1.3, ollama:qwen2.5:latest]
+    max_out: 700
+    timeout_s: 40
+    temperature: 0.1
+    reasoning_effort: low
+    reasoning_budget: 1536
+  # Knowledge card extraction from a resolved question (qa.card@v1).
+  qa.card.extract:
+    chain: [meta:muse-spark-1.3, ollama:qwen2.5:latest]
+    max_out: 900
+    timeout_s: 60
+    temperature: 0.0
+    reasoning_effort: low
+    reasoning_budget: 1536
+
+embeddings:
+  # Changing the model or dimensions = new glitch-qa-cards index + re-embed.
+  cards:
+    model: ollama:bge-m3
+    dimensions: 1024

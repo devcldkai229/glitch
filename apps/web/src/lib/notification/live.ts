@@ -5,6 +5,7 @@
 
 import { INTL_TAG } from "../../i18n/config.ts";
 import { currentLocale, currentTimeZone, tNow } from "../../i18n/now.ts";
+import { isAssistantUser } from "../qa/assistant.ts";
 
 export type NotificationWire = {
   id: string;
@@ -49,6 +50,8 @@ export type LiveNotification = {
   systemCode: string | null;
   /** PAYMENT: where the money was for (TOPUP, SUBSCRIPTION); opens its page. */
   paymentPurpose: string | null;
+  /** SYSTEM catchup.digest_ready (AI-5): the local date of the daily digest it opens. */
+  digestDate: string | null;
   read: boolean;
   createdAt: string;
 };
@@ -61,6 +64,19 @@ const SYSTEM_COPY: Record<string, (community: string, who: string) => string> = 
   "member.banned": (c) => tNow("notif.banned", { where: c }),
   "community.ownership_transferred": (c) => tNow("notif.ownership", { where: c }),
 };
+
+const DAILY_DIGEST = "catchup.digest_ready";
+
+/** The daily digest row's preview: {local_date, communities} written by Notification. */
+export function dailyDigestPreview(raw: string | null): { date: string | null; communities: number } {
+  try {
+    const v = raw ? (JSON.parse(raw) as { local_date?: unknown; communities?: unknown }) : {};
+    const date = typeof v.local_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.local_date) ? v.local_date : null;
+    return { date, communities: typeof v.communities === "number" ? v.communities : 0 };
+  } catch {
+    return { date: null, communities: 0 };
+  }
+}
 
 type PaymentPreview = { purpose?: string; amount_minor?: number; currency?: string; refund_reason?: string; failure_code?: string };
 
@@ -119,7 +135,8 @@ export function toLive(
 ): LiveNotification {
   const actor = w.actor_user_id ? (profiles[w.actor_user_id] ?? null) : null;
   const community = w.community_id ? (communityNames[w.community_id] ?? null) : null;
-  const who = actor?.displayName || tNow("notif.someone");
+  // GLITCH Assistant (AI-3) has no Identity profile.
+  const who = isAssistantUser(w.actor_user_id) ? tNow("qa.assistantName") : actor?.displayName || tNow("notif.someone");
   const v = { who, where: community ?? "" };
   let headline: string;
   switch (w.type) {
@@ -149,6 +166,11 @@ export function toLive(
       headline = tNow(w.title === "voice_memory.action_item.confirmed" ? "notif.meetingAction" : "notif.meetingReady", v);
       break;
     default: {
+      if (w.title === DAILY_DIGEST) {
+        // AI-5: ids and a date only; the digest text stays in Catch-up.
+        headline = tNow("notif.dailyDigest", { count: dailyDigestPreview(w.body_preview).communities });
+        break;
+      }
       const copy = w.title ? SYSTEM_COPY[w.title] : undefined;
       headline = copy ? copy(community ?? tNow("notif.aCommunity"), who) : tNow("notif.accountUpdate");
     }
@@ -160,11 +182,12 @@ export function toLive(
         ? w.title
         : w.type === "PAYMENT"
           ? paymentCopy(w.title, w.body_preview).detail
-          : w.type === "MEETING_NOTES"
+          : w.type === "MEETING_NOTES" || w.title === DAILY_DIGEST
             ? null
             : w.body_preview,
     actor, actorId: w.actor_user_id,
     paymentPurpose: w.type === "PAYMENT" ? (paymentPreview(w.body_preview).purpose ?? null) : null,
+    digestDate: w.type === "SYSTEM" && w.title === DAILY_DIGEST ? dailyDigestPreview(w.body_preview).date : null,
     objectId: w.object_id,
     communityId: w.community_id, communityName: community, channelId: w.channel_id,
     systemCode: w.type === "SYSTEM" ? w.title : null,

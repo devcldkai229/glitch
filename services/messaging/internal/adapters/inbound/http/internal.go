@@ -63,6 +63,44 @@ func handleLastSeqs(h *channelactivity.Handler) http.HandlerFunc {
 	}
 }
 
+// POST /internal/v1/users/{uid}/read-states {channel_ids:[≤500]} (#32)
+func handleUserReadStates(h *channelactivity.ReadStates) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "handler not configured")
+			return
+		}
+		uid, err := uuid.Parse(r.PathValue("uid"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "uid must be a uuid")
+			return
+		}
+		var body struct {
+			ChannelIDs []string `json:"channel_ids"`
+		}
+		if !decodeJSON(w, r, &body) {
+			return
+		}
+		ids, ok := parseUUIDList(w, body.ChannelIDs, "channel_ids")
+		if !ok {
+			return
+		}
+		rows, err := h.Handle(r.Context(), uid, ids)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		items := make([]map[string]any, 0, len(rows))
+		for _, s := range rows {
+			items = append(items, map[string]any{
+				"channel_id": s.ChannelID.String(), "last_seq": s.LastSeq, "last_read_seq": s.LastReadSeq,
+				"last_activity_at": formatTimePtr(s.LastActivityAt),
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
 // POST /internal/v1/messages/batch-get {ids:[≤100]} (#27)
 func handleBatchGet(h *batchget.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -140,7 +178,11 @@ func rangeJSON(m message.Message) map[string]any {
 		"seq": m.ChannelSeq, "kind": string(m.Kind), "body": body, "deleted": deleted,
 		"content_revision": m.ContentRevision, "moderation_state": string(m.ModerationState),
 		"has_attachment": m.AttachmentsCount > 0, "created_at": m.CreatedAt.UTC().Format(time.RFC3339Nano),
-		"author_id": nil, "thread_root_id": nil,
+		"pinned":    m.PinnedAt != nil,
+		"author_id": nil, "thread_root_id": nil, "reply_to_id": nil,
+	}
+	if m.ReplyToMessageID != nil {
+		out["reply_to_id"] = m.ReplyToMessageID.String()
 	}
 	if m.AuthorUserID != nil {
 		out["author_id"] = m.AuthorUserID.String()

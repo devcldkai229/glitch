@@ -1,10 +1,13 @@
 # AI-3 · Q&A Agent Service (`services/qa`)
 
-> **Status:** PROPOSED · 2026-11-22 · Owner review required
+> **Status:** IMPLEMENTED (phần lớn) · 2026-12-06 · hợp đồng: [contracts/qa-api.md](../../../contracts/qa-api.md)
+> - IMPLEMENTED: detector, answer worker, curator, API #1–#10 cùng #3b (`qa-suggestions/mine`), tin BOT qua Messaging, sự kiện realtime `qa.suggestion`, web (thẻ gợi ý, tin trả lời của GLITCH Assistant, Cài đặt › Trợ lý hỏi đáp, kho kiến thức), observability (`rules/qa.yml`).
+> - PARTIAL: Q5 công khai chỉ dùng **channel hiện tại** (chưa có RPC Community cho các channel `@everyone` đọc được). Detector chạy chế độ pull vì queue `glitch-local-qa` chưa được apply. Card chỉ bị đánh dấu STALE khi được dùng lại (nguồn bị xoá hoặc bị ẩn); sửa nguồn thì chưa phát hiện được. Chưa có cờ `settings.ai.qa` riêng: dùng `ai_enabled` của community và opt-out theo kênh.
+> - Thay đổi so với bản đề xuất: **port 8088** (8091 đã thuộc cosmetics), metrics 9188/9288. Không có route Traefik; web gọi qua BFF gateway `/api/gw/qa`.
 > **Nghiệp vụ:** "trợ giảng" cho channel hỏi đáp. Một bạn mới hỏi *"cài Docker bị lỗi port 5432 thì sửa sao?"*. Câu này đã được giải đáp vài lần trước đó, nên AI gợi ý ngay lời giải cũ kèm link tới thread gốc. Thread nào được giải quyết thì AI rút thành **Knowledge Card** để lần sau trả lời nhanh và chính xác hơn.
 > **Giá trị:** giảm câu hỏi lặp lại cho admin; người hỏi có câu trả lời trong vài giây thay vì vài giờ; lịch sử hỏi đáp tự tích luỹ thành tri thức.
 > **Nền tảng:** [ai-platform-foundation.md](ai-platform-foundation.md) · Retrieval qua [search](ai-search-ask-service.md) `/internal/v1/retrieve`.
-> **Port:** 8091 · **Edge:** `api.localhost/qa` · **Schema:** `qa` · **Index ES riêng:** `glitch-qa-cards` · **Queue:** `glitch-local-qa` (**cần duyệt Terraform apply trên LocalStack**; trước đó chạy chế độ pull, §3.1).
+> **Port:** 8088 · **Edge:** BFF gateway `/api/gw/qa` (không có route Traefik) · **Schema:** `qa` · **Index ES riêng:** `glitch-qa-cards` · **Queue:** `glitch-local-qa` (**cần duyệt Terraform apply trên LocalStack**; trước đó chạy chế độ pull, §3.1).
 
 ---
 

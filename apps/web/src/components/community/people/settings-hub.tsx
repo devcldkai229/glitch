@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {
   Ban,
+  Bot,
   ClipboardList,
   Crown,
   ImageIcon,
@@ -44,6 +45,7 @@ export const SETTINGS_SECTIONS: SettingsLink[] = [
   { href: "audit", key: "audit", icon: ClipboardList, anyOf: ["VIEW_AUDIT_LOG"] },
   { href: "ownership", key: "ownership", icon: Crown, anyOf: ["MANAGE_COMMUNITY"] },
   { href: "ai", key: "ai", icon: Sparkles, anyOf: ["MANAGE_COMMUNITY"] },
+  { href: "qa", key: "qa", icon: Bot, anyOf: ["MANAGE_COMMUNITY", "MANAGE_CHANNELS", "MANAGE_MESSAGES"] },
   { href: "membership", key: "membership", icon: WalletCards, anyOf: ["MANAGE_COMMUNITY"] },
   { href: "advanced", key: "advanced", icon: TriangleAlert, anyOf: ["MANAGE_COMMUNITY"] },
 ];

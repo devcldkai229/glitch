@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { groupByDay, relativeTime, toLive, type NotificationWire } from "./live.ts";
+import { dailyDigestPreview, groupByDay, relativeTime, toLive, type NotificationWire } from "./live.ts";
 
 const base: NotificationWire = {
   id: "n1", type: "MENTION", community_id: "c1", channel_id: "ch1", actor_user_id: "u1", object_type: "message",
@@ -71,4 +71,16 @@ test("meeting notes rows (AI-11) use localized copy, never the payload, and keep
     title: "voice_memory.action_item.confirmed", body_preview: '{"item_id":"i1"}' }, {}, {});
   assert.equal(action.headline, "An action item from a meeting was assigned to you");
   assert.equal(action.preview, null);
+});
+
+test("daily digest rows (AI-5) use localized copy, keep the date, and never show the payload", () => {
+  const row = toLive({ ...base, type: "SYSTEM", actor_user_id: null, community_id: null, object_type: "daily_digest",
+    object_id: "d1", title: "catchup.digest_ready", body_preview: '{"local_date":"2026-12-07","communities":2}' }, {}, {});
+  assert.equal(row.headline, "Your daily digest is ready: 2 communities");
+  assert.equal(row.preview, null);
+  assert.equal(row.digestDate, "2026-12-07");
+  assert.equal(row.systemCode, "catchup.digest_ready");
+  const broken = toLive({ ...base, type: "SYSTEM", title: "catchup.digest_ready", body_preview: '{"local_date":"../x"}' }, {}, {});
+  assert.equal(broken.digestDate, null);
+  assert.equal(dailyDigestPreview(null).communities, 0);
 });

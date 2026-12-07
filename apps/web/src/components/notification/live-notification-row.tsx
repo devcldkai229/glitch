@@ -72,6 +72,12 @@ export function LiveNotificationRow({ n, compact = false, onNavigate }: { n: Liv
       router.push(`/app/meetings/${n.objectId}`);
       return;
     }
+    // AI-5 daily digest: Catch-up rechecks access to each community there.
+    if (n.systemCode === "catchup.digest_ready") {
+      onNavigate?.();
+      router.push(n.digestDate ? `/app/catchup/daily?date=${n.digestDate}` : "/app/catchup/daily");
+      return;
+    }
     if (n.type === "FRIEND_ACCEPTED" && n.actorId) {
       onNavigate?.();
       openDM.mutate(n.actorId);
