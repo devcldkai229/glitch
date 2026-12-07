@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from glitch_ai.guard.budget import WorkloadBudget, WorkloadLimit
-from lens.adapters.outbound.web import MAX_BYTES, Page, SafeFetcher, UrlRejected, ip_allowed, normalize
+from lens.adapters.outbound.web import MAX_BYTES, Page, SafeFetcher, UrlRejected, content_length, ip_allowed, normalize
 from lens.adapters.postgres.store import ChannelSettings, SavedArtifact
 from lens.application.parsing import detect_format, parse, parse_html
 from lens.application.service import AlreadyBound, ConsentRequired, Forbidden, LensOff, LensService
@@ -72,6 +72,9 @@ HTML = httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"},
         ("https://printer.local/", "host"),
         ("https://metadata.google.internal/", "host"),
         ("https://exa mple.com/", "invalid_url"),
+        ("https://bucket.s3.amazonaws.com/f.pdf?X-Amz-Signature=abc&X-Amz-Credential=x", "credentials"),
+        ("https://example.com/doc?token=abc", "credentials"),
+        ("https://example.com/doc?a=1&api_key=abc", "credentials"),
     ],
 )
 def test_normalize_refuses(url: str, code: str) -> None:
@@ -100,6 +103,10 @@ def test_normalize_canonical_form() -> None:
         "fd00::1",
         "fe80::1",
         "::ffff:10.0.0.1",
+        "64:ff9b::a9fe:a9fe",  # NAT64 → 169.254.169.254
+        "64:ff9b::a00:1",  # NAT64 → 10.0.0.1
+        "2002:a9fe:a9fe::1",  # 6to4
+        "2001:0:4136:e378:8000:63bf:3fff:fdd2",  # Teredo
     ],
 )
 def test_internal_addresses_are_blocked(addr: str) -> None:
@@ -108,6 +115,14 @@ def test_internal_addresses_are_blocked(addr: str) -> None:
 
 def test_public_addresses_are_allowed() -> None:
     assert ip_allowed(PUBLIC) and ip_allowed("2606:4700::1111")
+
+
+def test_content_length_parsing() -> None:
+    assert content_length({}) is None
+    assert content_length({"content-length": "12"}) == 12
+    for bad in ("abc", "-1", "1e9", "12, 12"):
+        with pytest.raises(ValueError):
+            content_length({"content-length": bad})
 
 
 # -- fetch ----------------------------------------------------------------------------
@@ -288,9 +303,11 @@ async def test_add_url_checks_consent_role_lens_and_duplicates() -> None:
     assert src.kind == "URL"
     with pytest.raises(AlreadyBound):
         await urls.add(manager, ch, url="https://docs.example.com/", consent=True)
-    fetcher.reject["https://intranet.example.com/"] = "blocked_address"
-    with pytest.raises(UrlRejected):
-        await urls.add(manager, ch, url="https://intranet.example.com/", consent=True)
+    for code in ("blocked_address", "dns_failed"):  # one answer: no internal-hostname oracle
+        fetcher.reject["https://intranet.example.com/"] = code
+        with pytest.raises(UrlRejected) as e:
+            await urls.add(manager, ch, url="https://intranet.example.com/", consent=True)
+        assert e.value.code == "unreachable"
     m2, _, ch2, _, urls2, _ = world(lens_on=False)
     with pytest.raises(LensOff):
         await urls2.add(m2, ch2, url="https://docs.example.com/", consent=True)

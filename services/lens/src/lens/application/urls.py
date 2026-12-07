@@ -50,7 +50,14 @@ class UrlBindings:
         if not consent:
             raise ConsentRequired()
         community_id = await self.service.manageable_lens(user_id, channel_id)
-        normalized = await self.fetcher.check(url)  # UrlRejected → 422
+        try:
+            normalized = await self.fetcher.check(url)  # UrlRejected → 422
+        except UrlRejected as e:
+            # One code for "does not resolve" and "resolves inside": the answer
+            # must not tell a manager which internal host names exist.
+            if e.code in ("dns_failed", "blocked_address"):
+                raise UrlRejected("unreachable") from e
+            raise
         counts = await self.service.store.source_counts(channel_id)
         if counts.get("URL", 0) >= MAX_URLS_PER_CHANNEL:
             raise BindingLimit()

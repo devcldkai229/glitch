@@ -141,6 +141,9 @@ class AskService:
             metrics.asks.labels("REFUSED", "none").inc()
             return p
         serving = await self.store.serving_sources(channel_id)  # revocation is effective here, at once
+        guest = channel_id in await self.service.visibility.guest_visible([(channel_id, community_id)])
+        if guest:
+            serving = await self._drop_private_repos(serving)
         got = await self.search.retrieve(
             user_id=user_id,
             community_id=community_id,
@@ -152,8 +155,7 @@ class AskService:
         )
         if not got.ai_enabled:
             raise AiDisabled()
-        guest = channel_id in await self.service.visibility.guest_visible([(channel_id, community_id)])
-        await self._evidence(p, got, serving, message_sensitivity="PUBLIC" if guest else "PRIVATE")
+        await self._evidence(p, got, serving, current_attachment="PUBLIC" if guest else "PRIVATE")
         if not p.evidence:
             p.status = "INSUFFICIENT_EVIDENCE"
             metrics.asks.labels("INSUFFICIENT_EVIDENCE", "none").inc()
@@ -169,9 +171,21 @@ class AskService:
         p.reservation = await self.budget.reserve(community_id, estimate)  # WorkloadBudgetExceeded → 429
         return p
 
-    async def _evidence(
-        self, p: Prepared, got: Retrieved, serving: dict[str, str], *, message_sensitivity: str
-    ) -> None:
+    async def _drop_private_repos(self, serving: dict[str, str]) -> dict[str, str]:
+        """Q2 at ask time: a guest-visible channel never serves a private repo,
+        even before the sync worker revokes the binding."""
+        private = sorted(sid for sid, sens in serving.items() if sens == "PRIVATE")
+        if not private:
+            return serving
+        info = await self.store.sources_info(private)
+        drop = {sid for sid in private if (info.get(sid) or {}).get("kind") != "ATTACHMENT"}
+        return {sid: sens for sid, sens in serving.items() if sid not in drop}
+
+    async def _evidence(self, p: Prepared, got: Retrieved, serving: dict[str, str], *, current_attachment: str) -> None:
+        """`current_attachment` is the channel's sensitivity now (Q4): files and
+        messages follow the channel's current guest visibility, not the value
+        stamped at ingest, so a channel made private never sends them to the
+        cloud model without `cloud_for_private`."""
         lens = [h for h in got.lens if str(h.get("source_id")) in serving and h.get("channel_id") == p.channel_id]
         info = await self.store.sources_info(sorted({str(h["source_id"]) for h in lens}))
         n = 0
@@ -189,7 +203,8 @@ class AskService:
                 "artifact_id": str(h.get("artifact_id")),
                 "title": str(h.get("path") or h.get("title") or src["title"]),
                 "anchor": str(h.get("anchor") or ""),
-                "sensitivity": serving[str(h["source_id"])],  # current value, not the indexed one
+                # Serving value, not the indexed one; attachments follow the channel now.
+                "sensitivity": current_attachment if kind == "ATTACHMENT" else serving[str(h["source_id"])],
             }
             if kind == "GITHUB":
                 item["commit"] = h.get("commit")
@@ -212,7 +227,7 @@ class AskService:
                     "message_id": str(m.get("anchor_message_id") or (m.get("message_ids") or [""])[-1]),
                     "channel_id": p.channel_id,
                     "created_at": m.get("created_at"),
-                    "sensitivity": message_sensitivity,
+                    "sensitivity": current_attachment,
                 }
             )
             p.texts[ref] = str(m.get("text") or "")

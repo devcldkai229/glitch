@@ -89,6 +89,7 @@ class Store:
         self.states: list[tuple[str, str | None]] = []
         self.saved = 0
         self.gone = False
+        self.texts: dict[str, str] = {}
 
     async def due_github_sources(self, limit: int, every_s: int) -> list[Binding]:
         return [self.b]
@@ -109,6 +110,7 @@ class Store:
         if prev and prev[1] == kw["content_sha256"]:
             return SavedArtifact(prev[0], 1, created=False)
         self.saved += 1
+        self.texts[kw["path"]] = "\n".join(c.text for c in kw["chunks"])
         self.active[kw["path"]] = (f"a{self.saved}", kw["content_sha256"])
         assert kw["commit_sha"] and kw["parser"] == "github-text@1"
         return SavedArtifact(f"a{self.saved}", 1, created=True)
@@ -233,3 +235,49 @@ def test_wanted_filters() -> None:
     for skipped in ("node_modules/a.js", "web/node_modules/a.js", "pnpm-lock.yaml", "go.sum", "img.png"):
         assert not wanted(skipped, ()), skipped
     assert wanted("Dockerfile", ()) and wanted("Makefile", ())
+
+
+class Guest:
+    def __init__(self, visible: bool) -> None:
+        self.visible = visible
+
+    async def guest_visible(self, pairs: Any) -> set[str]:
+        return {c for c, _ in pairs} if self.visible else set()
+
+
+async def test_private_repo_in_a_channel_that_became_guest_visible_is_revoked() -> None:
+    """Q2 holds for the life of the binding (review P1)."""
+    repo = Repo()
+    repo.commit("c1", {"a.md": b"a"})
+    store = Store(Binding(**{**binding().__dict__, "private": True}))
+    budget = WorkloadBudget(fakeredis.aioredis.FakeRedis(), WorkloadLimit("lens.sync", 0, "hour"))
+    s = GithubSync(store=store, github=repo, budget=budget, every_s=600, visibility=Guest(True))  # type: ignore[arg-type]
+    await s.run_once()
+    assert store.removed == ["REVOKED"] and repo.calls == [] and store.active == {}
+    # Still private: syncs as usual. A public repo in a guest channel is fine.
+    for private, guest in ((True, False), (False, True)):
+        store = Store(Binding(**{**binding().__dict__, "private": private}))
+        s = GithubSync(store=store, github=repo, budget=budget, every_s=600, visibility=Guest(guest))  # type: ignore[arg-type]
+        await s.run_once()
+        assert store.removed == [] and sorted(store.active) == ["a.md"]
+
+
+async def test_committed_credentials_skip_the_file_and_assignments_are_redacted() -> None:
+    """Review P2: the content is scanned, not only the file name."""
+    repo, store = Repo(), Store(binding())
+    key = "AKIA" + "ABCDEFGHIJKLMNOP"
+    repo.commit(
+        "c1",
+        {
+            "config/prod.yaml": f"aws:\n  key: {key}\n".encode(),
+            "docs/setup.md": b"# Setup\ndb password: hunter2hunter\nuse ${DB_PASSWORD} in CI\n",
+        },
+    )
+    await sync(store, repo).run_once()
+    assert sorted(store.active) == ["docs/setup.md"]
+    assert "hunter2hunter" not in store.texts["docs/setup.md"]
+    assert "[REDACTED]" in store.texts["docs/setup.md"] and "${DB_PASSWORD}" in store.texts["docs/setup.md"]
+    # A file that gains a key later loses its indexed version.
+    repo.commit("c2", {"config/prod.yaml": b"x", "docs/setup.md": f"token: {key}".encode()})
+    await sync(store, repo).run_once()
+    assert "docs/setup.md" not in store.active

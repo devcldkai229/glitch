@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 import socket
 import time
 from collections.abc import Awaitable, Callable
@@ -36,6 +37,31 @@ ALLOWED_TYPES = frozenset({"text/html", "text/plain", "application/pdf"})
 MAX_URL_LEN = 2048
 
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")
+# IPv6 ranges that carry an IPv4 address (NAT64, 6to4, Teredo): a DNS64/NAT64
+# network would route them to an internal IPv4 host. Refused outright.
+_V6_EMBEDS_V4 = (
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("64:ff9b:1::/48"),
+    ipaddress.ip_network("2002::/16"),
+    ipaddress.ip_network("2001::/32"),
+)
+# Query parameters that carry a credential or a signature: such a URL is
+# private to whoever holds it, and its title is shown to every reader.
+_SECRET_QUERY = re.compile(
+    r"(?i)(?:^|&)(?:x-amz-(?:signature|credential|security-token)|x-goog-(?:signature|credential)|"
+    r"sig|signature|token|access_token|key|api_key|apikey|password|secret)="
+)
+
+
+def content_length(headers: httpx.Headers | dict[str, str]) -> int | None:
+    """Content-Length as an int, or None when absent; ValueError when malformed."""
+    raw = headers.get("content-length")
+    if raw is None or raw == "":
+        return None
+    value = raw.strip()
+    if not value.isdigit():
+        raise ValueError("content-length")
+    return int(value)
 
 
 class UrlRejected(Exception):
@@ -76,8 +102,11 @@ def ip_allowed(addr: str) -> bool:
         ip = ipaddress.ip_address(addr.split("%", 1)[0])
     except ValueError:
         return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif any(ip in net for net in _V6_EMBEDS_V4):
+            return False
     return bool(
         ip.is_global
         and not ip.is_multicast
@@ -101,7 +130,7 @@ def normalize(url: str) -> str:
         raise UrlRejected("invalid_url") from e
     if parts.scheme.lower() != "https":
         raise UrlRejected("scheme")
-    if parts.username or parts.password or "@" in parts.netloc:
+    if parts.username or parts.password or "@" in parts.netloc or _SECRET_QUERY.search(parts.query):
         raise UrlRejected("credentials")
     if port not in (None, 443):
         raise UrlRejected("port")
@@ -168,7 +197,11 @@ class SafeFetcher:
             ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
             if ctype not in types:
                 raise UrlRejected("content_type")
-            if int(resp.headers.get("content-length") or 0) > max_bytes:
+            try:
+                declared = content_length(resp.headers)
+            except ValueError as e:
+                raise FetchFailed("bad_response") from e
+            if declared is not None and declared > max_bytes:
                 raise UrlRejected("too_large")
             buf = bytearray()
             async for part in resp.aiter_bytes():

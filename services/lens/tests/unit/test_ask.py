@@ -269,3 +269,23 @@ def test_github_citation_url() -> None:
         == "https://github.com/acme/api/blob/abc123/api/webhook.go#L40-L58"
     )
     assert _github_url("acme/api@main", "a.md", None, "L1-L2") is None
+
+
+async def test_guest_channel_never_serves_a_private_repo() -> None:
+    """Q2 at ask time (review P1): even before the sync worker revokes it."""
+    w = World(guest=True)
+    gh = w.store.add_source(w.ch, w.cid, kind="GITHUB", asset="11@main")
+    w.store.sources[gh].s = replace(w.store.sources[gh].s, sensitivity="PRIVATE", title="acme/secret@main")
+    w.search.lens.append({**w.search.lens[0], "source_id": gh, "path": "x.go", "commit": "c1", "anchor": "L1-L2"})
+    events = await w.run()
+    assert gh not in w.search.calls[0]["source_ids"]
+    assert all(e["kind"] != "GITHUB" for e in events[0][1]["items"])
+
+
+async def test_attachment_sensitivity_follows_the_channel_now() -> None:
+    """Q4 (review P2): stamped PUBLIC while guest-visible, channel now private → local model."""
+    w = World()  # not guest-visible now
+    w.store.sources[w.src].s = replace(w.store.sources[w.src].s, sensitivity="PUBLIC")
+    w.search.messages.clear()
+    done = (await w.run())[-1][1]
+    assert done["model_scope"] == "local" and w.registry.profiles == ["lens.ask.local"]

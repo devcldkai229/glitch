@@ -161,7 +161,7 @@ async def build(settings: Settings, *, pool_size: int = 8) -> Container:
             timeout_s=float(settings.parse_timeout_s),
         ),
         recheck=Recheck(store=store, files=files),
-        sync=GithubSync(store=store, github=github, budget=budgets.sync, every_s=g.poll_s),
+        sync=GithubSync(store=store, github=github, budget=budgets.sync, every_s=g.poll_s, visibility=visibility),
         purger=Purger(store=store),
         outbox=OutboxRelay(store=store, events=events),
         rate=RateLimiter(redis, "lens:rl"),

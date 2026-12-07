@@ -274,6 +274,13 @@ def test_webhook_needs_a_valid_signature_and_only_schedules(env: SimpleNamespace
     assert calls[-1] == {"installation_id": 7}
 
 
+def test_webhook_malformed_content_length_is_400(env: SimpleNamespace) -> None:
+    r = env.client.post(
+        "/v1/github/webhook", content=b"{}", headers={"Content-Length": "abc", "X-GitHub-Event": "push"}
+    )
+    assert r.status_code in (400, 413)  # never a 500
+
+
 def test_webhook_is_not_mounted_without_a_secret(env: SimpleNamespace) -> None:
     env.settings.github.webhook_secret = ""
     assert env.client.post("/v1/github/webhook", content=b"{}").status_code == 404

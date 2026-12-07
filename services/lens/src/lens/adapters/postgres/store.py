@@ -469,7 +469,7 @@ class Store:
             "SELECT id FROM lens.sources WHERE kind = 'GITHUB' AND state IN ('ACTIVE', 'PENDING', 'DEFERRED', "
             "'ERROR') AND next_sync_at <= now() ORDER BY next_sync_at LIMIT $1 FOR UPDATE SKIP LOCKED)) "
             "RETURNING id, channel_id, community_id, installation_id, repo_id, branch, path_globs, "
-            "last_synced_ref, etag",
+            "last_synced_ref, etag, sensitivity",
             limit,
             float(every_s),
         )
@@ -484,6 +484,7 @@ class Store:
                 path_globs=tuple(r["path_globs"] or ()),
                 last_synced_ref=r["last_synced_ref"],
                 etag=r["etag"],
+                private=r["sensitivity"] == "PRIVATE",
             )
             for r in rows
         ]

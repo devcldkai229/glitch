@@ -24,7 +24,7 @@ from glitch_ai.clients.http import NotFound, Unavailable
 from glitch_ai.clients.identity import InactiveUser
 from glitch_ai.guard.budget import WorkloadBudgetExceeded
 from glitch_ai.guard.ratelimit import Limit
-from lens.adapters.outbound.web import UrlRejected
+from lens.adapters.outbound.web import UrlRejected, content_length
 from lens.adapters.postgres.store import NotFoundError, VersionConflict
 from lens.application.github_connect import (
     AppNotInstalled,
@@ -440,7 +440,11 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
         secret = c.settings.github.webhook_secret
         if not secret:
             raise ApiError(404, "not_found", "not found")
-        if int(request.headers.get("content-length") or 0) > WEBHOOK_MAX_BYTES:
+        try:
+            declared = content_length(dict(request.headers))
+        except ValueError as e:
+            raise ApiError(400, "invalid_input", "bad Content-Length") from e
+        if declared is not None and declared > WEBHOOK_MAX_BYTES:
             raise ApiError(413, "too_large", "payload too large")
         raw = await request.body()
         if len(raw) > WEBHOOK_MAX_BYTES:

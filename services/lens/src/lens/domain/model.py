@@ -121,6 +121,7 @@ class Binding:
     path_globs: tuple[str, ...]
     last_synced_ref: str | None
     etag: str | None
+    private: bool = False  # Q2: re-checked against guest visibility on every pass
 
 
 def sensitivity_for_attachment(guest_visible: bool) -> Sensitivity:

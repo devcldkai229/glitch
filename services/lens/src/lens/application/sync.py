@@ -32,7 +32,8 @@ from glitch_ai.guard.budget import WorkloadBudget, WorkloadBudgetExceeded
 from lens.adapters.outbound.github import GitHubRejected
 from lens.adapters.postgres.store import Store
 from lens.application.parsing import parse_text
-from lens.domain.model import Binding, ParseRejected, chunk
+from lens.domain.model import Binding, Parsed, ParseRejected, Segment, chunk
+from lens.domain.secrets import has_hard_secret, redact
 from lens.metrics import metrics
 
 log = logging.getLogger("lens")
@@ -125,7 +126,8 @@ _SKIP_NAMES = frozenset(
 # Never read: secrets committed by mistake must not become searchable.
 _SECRETS = re.compile(
     r"(^|/)(\.env(\..*)?|.*\.(pem|key|p12|pfx|jks|keystore|tfstate|tfvars)|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|"
-    r"credentials(\..*)?|\.npmrc|\.pypirc|\.netrc|secrets?\.(ya?ml|json))$",
+    r"credentials(\..*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|\.htpasswd|\.dockercfg|\.docker/config\.json|"
+    r".*service[-_]?account.*\.json|.*\.kubeconfig|kubeconfig|secrets?\.(ya?ml|json|toml))$",
     re.IGNORECASE,
 )
 
@@ -183,6 +185,12 @@ def wanted(path: str, globs: Sequence[str]) -> bool:
     return not globs or any(_glob_re(g).match(path) for g in globs)
 
 
+def _redacted(parsed: Parsed) -> Parsed:
+    """Generic secret assignments and URL passwords become [REDACTED]."""
+    segments = tuple(Segment(seg.anchor, redact(seg.text)[0]) for seg in parsed.segments)
+    return Parsed(parsed.parser, segments, parsed.ocr_units)
+
+
 class GitHubApi(Protocol):
     async def installation_token(self, installation_id: int, repo_id: int) -> str: ...
 
@@ -212,15 +220,40 @@ class _Spend:
         await self.budget.commit(r, units)
 
 
+class GuestVisibility(Protocol):
+    async def guest_visible(self, pairs: Any) -> set[str]: ...
+
+
 class GithubSync:
-    def __init__(self, *, store: Store, github: GitHubApi, budget: WorkloadBudget, every_s: int) -> None:
+    def __init__(
+        self,
+        *,
+        store: Store,
+        github: GitHubApi,
+        budget: WorkloadBudget,
+        every_s: int,
+        visibility: GuestVisibility | None = None,
+    ) -> None:
         self.store, self.github, self.budget, self.every_s = store, github, budget, every_s
+        self.visibility = visibility
+
+    async def _now_guest_visible(self, b: Binding) -> bool:
+        if self.visibility is None:
+            return False
+        return b.channel_id in await self.visibility.guest_visible([(b.channel_id, b.community_id)])
 
     async def run_once(self, limit: int = 4) -> int:
         due = await self.store.due_github_sources(limit, self.every_s)
         for b in due:
             outcome = "error"
             try:
+                # Q2 holds for the life of the binding, not only at bind time: a
+                # private repo in a channel that became guest-visible is revoked
+                # (stops serving now, purged within 5 minutes).
+                if b.private and await self._now_guest_visible(b):
+                    await self.store.remove_source(b.id, "REVOKED")
+                    metrics.sync.labels("GITHUB", "revoked").inc()
+                    continue
                 outcome = await self._sync(b)
             except _SourceGone:
                 outcome = "removed"
@@ -327,6 +360,12 @@ class GithubSync:
         except ParseRejected:
             metrics.sync_files.labels("GITHUB", "binary").inc()
             return
+        if any(has_hard_secret(seg.text) for seg in parsed.segments):
+            # A committed credential: never index the file, and drop any older version.
+            metrics.sync_files.labels("GITHUB", "secret").inc()
+            await self.store.delete_artifact_paths(b.id, [path])
+            return
+        parsed = _redacted(parsed)
         chunks = chunk(parsed.segments)
         if not chunks:
             return
