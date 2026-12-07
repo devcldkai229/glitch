@@ -1,0 +1,92 @@
+# Lens alerts (AI-9, GL-ADR-066), channel #alerts-services.
+# Sources: lens-api (:9195) and lens-worker (:9295, roles parse, sync, outbox,
+# janitor). Labels are bounded (format, outcome, kind, role, status,
+# model_scope, dependency): never a user, a channel, a repo, a URL or any
+# document text. A process that is down is ServiceDown / ServiceUnitDown.
+groups:
+  - name: lens
+    rules:
+      - alert: LensPurgeOverdue
+        # Q3: a revoked source stops serving at once and is purged within
+        # 5 minutes. The janitor publishes the age of the oldest source still
+        # in REMOVING on every pass.
+        expr: max(lens_purge_oldest_age_seconds{job="lens"}) > 300
+        for: 1m
+        labels: { priority: P2, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+        annotations:
+          summary: "A removed Lens source has waited {{ $value | humanizeDuration }} for its purge (promise: 5 minutes)."
+          impact: The source no longer answers (Ask filters it), but its chunks are still stored in Postgres or Elasticsearch past the privacy promise.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+          logs: '{service_name="lens", unit="worker"} |= "purge"'
+          traces: http://localhost:16686/search?service=lens
+          runbook: docs/observability/runbooks.md#lens-purge
+      - alert: LensPurgeStalled
+        # The purge loop stamps every pass, also with LENS_ENABLED=false. Five
+        # minutes without one while the worker is up: LensPurgeOverdue cannot
+        # fire either, because the age gauge is set by the same loop.
+        expr: |
+          (time() - max(lens_worker_last_run_timestamp_seconds{job="lens", role="purge"})) > 300
+          and on () max(up{job="lens", unit="worker"}) == 1
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+        annotations:
+          summary: "The Lens purge loop has not finished a pass for {{ $value | humanizeDuration }}."
+          impact: Removed sources and disabled channels are not purged; their content stays stored until the loop runs again.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+          logs: '{service_name="lens", unit="worker"} | severity_text=~"WARN|ERROR"'
+          traces: http://localhost:16686/search?service=lens
+          runbook: docs/observability/runbooks.md#lens-purge
+      - alert: LensParserFailing
+        # Parser timeouts and crashes (the child process). Rejections caused by
+        # the file itself (too_large, encrypted, unsupported_*) are not counted.
+        expr: sum(increase(lens_parse_total{job="lens", outcome=~"timeout|parser_crashed|parser_error"}[1h])) >= 5
+        for: 5m
+        labels: { priority: P3, severity: info, channel: services, owner: team-ai, service: lens, component: worker }
+        annotations:
+          summary: "{{ $value | humanize }} Lens parses timed out or crashed in the last hour."
+          impact: Those files show as ERROR and are not searchable by Ask; other files keep working.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+          logs: '{service_name="lens", unit="worker"} |= "parse"'
+          traces: http://localhost:16686/search?service=lens
+          runbook: docs/observability/runbooks.md#lens-ingest
+      - alert: LensSyncFailing
+        # GitHub or URL passes that failed (dependency down, unexpected error).
+        # Budget waits, revocations and rejected URLs are expected outcomes.
+        expr: sum by (kind) (increase(lens_sync_total{job="lens", outcome=~"error|unavailable"}[1h])) >= 5
+        for: 10m
+        labels: { priority: P3, severity: info, channel: services, owner: team-ai, service: lens, component: worker }
+        annotations:
+          summary: "{{ $value | humanize }} Lens {{ $labels.kind }} syncs failed in the last hour."
+          impact: Connected repos or web pages go stale; Ask answers from the last synced content.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+          logs: '{service_name="lens", unit="worker"} |= "sync"'
+          traces: http://localhost:16686/search?service=lens
+          runbook: docs/observability/runbooks.md#lens-ingest
+      - alert: LensAskModelUnavailable
+        # Answers that ended in model_unavailable (the whole profile chain failed).
+        expr: |
+          sum(increase(lens_asks_total{job="lens", status="FAILED"}[30m]))
+            / clamp_min(sum(increase(lens_asks_total{job="lens", status=~"FAILED|ANSWERED|INSUFFICIENT_EVIDENCE"}[30m])), 1e-9) > 0.3
+          and sum(increase(lens_asks_total{job="lens", status="FAILED"}[30m])) >= 3
+        for: 5m
+        labels: { priority: P3, severity: info, channel: services, owner: team-ai, service: lens, component: api }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of Lens answers failed because no model answered."
+          impact: People asking Lens get "model unavailable"; sources and settings still work.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+          logs: '{service_name="lens", unit="api"} | severity_text=~"WARN|ERROR"'
+          traces: http://localhost:16686/search?service=lens
+          runbook: docs/observability/runbooks.md#lens-ask
+      - alert: LensOutboxStuck
+        # lens.* events waiting in the outbox (SNS down or relay off). Search
+        # then neither indexes new chunks nor deletes removed ones.
+        expr: max(lens_outbox_pending{job="lens"}) > 0
+        for: 30m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+        annotations:
+          summary: "{{ $value | humanize }} Lens events are waiting to be published."
+          impact: New sources are not searchable yet and removed ones stay in the Search index (Ask still filters them out).
+          dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+          logs: '{service_name="lens", unit="worker"} |= "outbox"'
+          traces: http://localhost:16686/search?service=lens
+          runbook: docs/observability/runbooks.md#lens-ingest

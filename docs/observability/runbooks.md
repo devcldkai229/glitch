@@ -237,6 +237,31 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
   - LocalStack SNS (`:4566`) và `SNS_TOPIC_ARN` trong env của catchup.
 - **Xử lý:** sửa dependency rồi khởi động lại `catchup-worker`. Run daily dùng lease 5 phút nên tự được nhận lại; outbox tự thử lại với backoff. Không sửa tay `catchup.daily_runs` hoặc `catchup.outbox`. Muốn tắt khẩn cấp: đặt `CATCHUP_ENABLED=false` rồi khởi động lại worker; API on-demand vẫn chạy.
 
+### <a id="lens-purge"></a>Lens chưa xoá nguồn đã gỡ (`LensPurgeOverdue`, `LensPurgeStalled`, P2)
+- **Ý nghĩa:** Q3 của GL-ADR-066 hứa: nguồn bị gỡ (unbind, tắt Lens, tắt AI, mất quyền GitHub) ngừng phục vụ ngay và bị xoá trong 5 phút. Ask đã lọc nguồn này nên người dùng không thấy nữa, nhưng chunk và artifact vẫn nằm trong `lens.*` hoặc index `glitch-lens-chunks`. Đây là lời hứa về quyền riêng tư nên xử lý trong ngày. `LensPurgeStalled` nghĩa là chính vòng purge không chạy, nên gauge tuổi cũng đứng yên.
+- **Kiểm:**
+  - log worker `|= "purge"`; đếm `state = 'REMOVING'` trong `lens.sources` bằng một truy vấn chỉ đọc;
+  - Postgres có sống không (`PostgresDown`);
+  - outbox có kẹt không (`LensOutboxStuck`): `lens.source.removed` không phát thì Search không xoá chunk khỏi Elasticsearch.
+- **Xử lý:** sửa nguyên nhân rồi khởi động lại `lens-worker`; purge tự chạy lại ở lượt sau và idempotent. Không xoá tay bằng SQL hoặc gọi thẳng Elasticsearch: purge ghi `lens.source.removed` vào outbox trong cùng transaction, và Search dựa vào sự kiện đó để xoá chunk. Kill switch `LENS_ENABLED=false` không dừng purge.
+
+### <a id="lens-ingest"></a>Lens không nạp được nguồn (`LensParserFailing`, `LensSyncFailing`, `LensOutboxStuck`, P3)
+- **Ý nghĩa:**
+  - Parser: tiến trình con parse file bị timeout (`LENS_PARSE_TIMEOUT_S`) hoặc crash. File bị từ chối vì chính nó (`too_large`, `encrypted`, `unsupported_*`) không được tính.
+  - Sync: lượt đồng bộ GitHub hoặc URL lỗi (GitHub/trang đích không trả lời, lỗi bất ngờ). Chờ ngân sách (`budget`), bị thu hồi (`revoked`) và URL bị chặn (`rejected`) là kết quả bình thường.
+  - Outbox: sự kiện `lens.*` nằm trong outbox hơn 30 phút. Search không index chunk mới và không xoá chunk đã gỡ; Ask vẫn lọc nguồn đã gỡ.
+- **Kiểm:**
+  - log worker `|= "parse"`, `|= "sync"` hoặc `|= "outbox"`; `lens_dependency_errors_total{dependency}` (github, messaging_or_community);
+  - GitHub: `https://www.githubstatus.com`; GitHub App còn được cài không; `LENS_GITHUB_*` trong env của lens (không in giá trị);
+  - LocalStack SNS (`:4566`), `SNS_TOPIC_ARN`, và queue `glitch-local-lens` cho Search;
+  - parser: `lens_parse_duration_seconds` theo `format`; RAM máy (OCR tốn bộ nhớ).
+- **Xử lý:** sửa dependency rồi khởi động lại `lens-worker`; job và outbox tự thử lại với backoff. Parser timeout lặp lại với một định dạng: tăng `LENS_PARSE_TIMEOUT_S` hoặc tắt OCR extra. Muốn tắt khẩn cấp phần nạp: `LENS_ENABLED=false` rồi khởi động lại worker; API và purge vẫn chạy.
+
+### <a id="lens-ask"></a>Lens Ask không có model trả lời (`LensAskModelUnavailable`, P3)
+- **Ý nghĩa:** hơn 30% câu trả lời Lens trong 30 phút kết thúc bằng `model_unavailable` vì cả chuỗi profile lỗi. Kênh riêng tư chỉ dùng `lens.ask.local` (Ollama), nên Ollama chết là đủ làm alert này kêu.
+- **Kiểm:** `ai_requests_total{task=~"lens.ask.*", outcome}` theo provider; Ollama có sống không (`:11434`) và đã pull model trong `services/lens/config/ai-profiles.yaml` chưa; hạn mức key Meta (profile `lens.ask`).
+- **Xử lý:** sửa provider. Không bật `cloud_for_private` để "chữa cháy": đó là quyết định của người quản lý kênh (Q4), không phải của on-call.
+
 ### <a id="voice-memory-capture"></a>Mất lời nói trong cuộc họp (`VoiceMemorySpeechDropped`, P3)
 - **Ý nghĩa:** lời nói bị bỏ vì hàng đợi STT đầy (`QUEUE_FULL`) hoặc STT lỗi (`STT_ERROR`). Khoảng `CONSENT_PENDING` (chờ đồng ý) là bình thường. Metric `speech_*` dùng chung tên với AI-10, nên alert lọc theo `job="voice-memory"`.
 - **Kiểm:** `speech_stt_seconds{job="voice-memory"}`; STT Meta lỗi thì chuyển sang Whisper local (CPU, chậm); `speech_active_sessions` theo worker.
