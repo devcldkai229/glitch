@@ -19,7 +19,7 @@
 | Lưu credential OAuth bên ngoài | Chưa có. Identity giữ khoá ký ngoài repo (`AUTH_SIGNING_KEY_FILE`); Google OAuth dùng code và PKCE, không lưu token | PLANNED | Làm theo mẫu đó: khoá GitHub App nằm ngoài repo; **không lưu** token người dùng (§3.3) | **Có** |
 | Outbox, job, lease, SSE | Mẫu Python đã có ở qa, catchup, voice-memory: outbox, lease `SKIP LOCKED`, SSE qua BFF | IMPLEMENTED | Dùng lại nguyên mẫu | Không |
 | Deployable mới | Quy tắc: một use case AI là một service Python; deployable mới phải có ADR | — | `services/lens` (api và worker). Số ADR: **GL-ADR-066** (số trống tiếp theo trong register) | **Có** |
-| Port | Đã dùng: 8080–8094, 8096–8099; 9097 thuộc Alertmanager | — | **8095** cho API, metrics 9195 và 9295 | Không |
+| Port | Đã dùng: 8080–8099 (8095 là live lane, GL-ADR-041; 8099 là payos-mock); 9097 thuộc Alertmanager | — | **8100** cho API (sửa 2026-12-07: bản đầu chọn 8095, trùng live lane), metrics 9195 và 9295 | Không |
 
 **Xung đột phát hiện khi audit (không thuộc AI-9):** Compose map dashboard Traefik ra host port `${TRAEFIK_DASHBOARD_PORT:-8088}`, trùng với qa (8088). Xem §7, câu Q7.
 
@@ -75,7 +75,7 @@
 ```text
 web (panel Lens trong channel, màn hình đồng ý, kết nối GitHub)
   └─ BFF /api/gw/lens, SSE /api/bff/lens-ask
-       └─ services/lens (api :8095)
+       └─ services/lens (api :8100)
             ├─ control plane: channel_settings, bindings, resources, consent, OAuth GitHub
             ├─ Quick Ask: Search /internal/v1/retrieve (tin nhắn + chunk Lens của channel) → LLM → guard trích dẫn
             └─ outbox → SNS lens.artifact.ready / lens.source.removed

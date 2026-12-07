@@ -155,7 +155,7 @@ class Settings:
         if not issuer.startswith("https://"):
             raise RuntimeError("AUTH_ISSUER must be an https URL")
         return cls(
-            port=_int("PORT", 8095, 1, 65535),
+            port=_int("PORT", 8100, 1, 65535),
             metrics_port=_int("METRICS_PORT", 9195, 1, 65535),
             worker_metrics_port=_int("WORKER_METRICS_PORT", 9295, 1, 65535),
             database_url=_req("DATABASE_URL"),

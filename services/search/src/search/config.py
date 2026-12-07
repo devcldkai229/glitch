@@ -122,7 +122,7 @@ class Settings:
             chunk_debounce_s=_int("CHUNK_DEBOUNCE_SECONDS", 120),
             chunk_poll_s=_float("CHUNK_POLL_SECONDS", 30.0),
             # Lens (AI-9): chunks are read from Lens; its events come on their own queue.
-            lens_url=os.environ.get("LENS_INTERNAL_URL", "http://127.0.0.1:8095"),
+            lens_url=os.environ.get("LENS_INTERNAL_URL", "http://127.0.0.1:8100"),
             lens_internal_key=os.environ.get("LENS_INTERNAL_API_KEY", "").strip(),
             sqs_lens_queue_url=os.environ.get("SQS_LENS_QUEUE_URL", ""),
             lens_indexer_metrics_port=_int("LENS_INDEXER_METRICS_PORT", 9490),

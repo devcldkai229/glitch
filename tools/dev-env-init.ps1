@@ -358,7 +358,7 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $q = Get-SqsEnv "search"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
       # Lens (AI-9): lens.* on their own queue; chunks read from Lens with its key.
       $v["SQS_LENS_QUEUE_URL"] = "http://127.0.0.1:4566/000000000000/glitch-local-lens"
-      $v["LENS_INTERNAL_URL"] = "http://127.0.0.1:8095"; $v["LENS_INTERNAL_API_KEY"] = $keys.LENS_INTERNAL_API_KEY
+      $v["LENS_INTERNAL_URL"] = "http://127.0.0.1:8100"; $v["LENS_INTERNAL_API_KEY"] = $keys.LENS_INTERNAL_API_KEY
     }
     "qa" {
       # Q&A (AI-3): Messaging read key + bot key, Search retrieve, its own ES
@@ -387,7 +387,7 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       # Community gRPC + guest-visible (HTTP), SNS outbox (LocalStack only), and
       # the key Search uses to read chunks. META_API_KEY is the owner's, never set here.
       foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_INTERNAL_URL")) { $v.Remove($k) }
-      $v["PORT"] = "8095"; $v["HTTP_BIND"] = "127.0.0.1"; $v["METRICS_PORT"] = "9195"; $v["WORKER_METRICS_PORT"] = "9295"
+      $v["PORT"] = "8100"; $v["HTTP_BIND"] = "127.0.0.1"; $v["METRICS_PORT"] = "9195"; $v["WORKER_METRICS_PORT"] = "9295"
       $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"; $v["MESSAGING_LENS_KEY"] = $keys.MESSAGING_LENS_KEY
       $v["LENS_INTERNAL_API_KEY"] = $keys.LENS_INTERNAL_API_KEY
       # Quick Ask retrieves messages and Lens chunks through Search (one ACL).
@@ -521,7 +521,7 @@ Set-DotEnv $webEnv @{
   SEARCH_INTERNAL_URL = "http://127.0.0.1:8090"; MEDIA_INTERNAL_URL = "http://127.0.0.1:8087"
   COSMETICS_INTERNAL_URL = "http://127.0.0.1:8091"
   PUBLISHING_INTERNAL_URL = "http://127.0.0.1:8092"; BROADCAST_INTERNAL_URL = "http://127.0.0.1:8093"
-  COMMERCE_INTERNAL_URL = "http://127.0.0.1:8094"; INTERPRETER_INTERNAL_URL = "http://127.0.0.1:8097"; VOICE_MEMORY_INTERNAL_URL = "http://127.0.0.1:8098"; QA_INTERNAL_URL = "http://127.0.0.1:8088"; CATCHUP_INTERNAL_URL = "http://127.0.0.1:8089"
+  COMMERCE_INTERNAL_URL = "http://127.0.0.1:8094"; INTERPRETER_INTERNAL_URL = "http://127.0.0.1:8097"; VOICE_MEMORY_INTERNAL_URL = "http://127.0.0.1:8098"; QA_INTERNAL_URL = "http://127.0.0.1:8088"; CATCHUP_INTERNAL_URL = "http://127.0.0.1:8089"; LENS_INTERNAL_URL = "http://127.0.0.1:8100"
   NEXT_PUBLIC_REALTIME_WS_URL = "ws://127.0.0.1:8084/ws"; NEXT_PUBLIC_LIVE_BOARD_WS_URL = "ws://127.0.0.1:8095/live/board"
   IDENTITY_INTERNAL_KEY = $keys.IDENTITY_INTERNAL_API_KEY
   NEXT_PUBLIC_COMMUNITY_DATA_SOURCE = "live"; NEXT_PUBLIC_MESSAGING_DATA_SOURCE = "live"
