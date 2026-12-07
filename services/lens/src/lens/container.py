@@ -14,10 +14,12 @@ from glitch_ai.guard.budget import WorkloadBudget, WorkloadLimit
 from glitch_ai.guard.ratelimit import RateLimiter
 from lens.adapters.outbound.clients import GuestVisibility, MessagingFiles, SnsPublisher
 from lens.adapters.outbound.github import GitHubClient, GitHubConfig
+from lens.adapters.outbound.web import SafeFetcher
 from lens.adapters.postgres.store import Store, create_pool
 from lens.application.github_connect import GithubConnect
 from lens.application.service import LensService
 from lens.application.sync import GithubSync
+from lens.application.urls import UrlBindings, UrlFetch
 from lens.application.worker import Discovery, OutboxRelay, Parser, Purger, Recheck
 from lens.config import Settings
 
@@ -46,6 +48,9 @@ class Container:
     service: LensService
     github: GitHubClient
     connect: GithubConnect
+    fetcher: SafeFetcher
+    urls: UrlBindings
+    url_fetch: UrlFetch
     discovery: Discovery
     parser: Parser
     recheck: Recheck
@@ -62,6 +67,7 @@ class Container:
             self.visibility.aclose,
             self.files.aclose,
             self.github.aclose,
+            self.fetcher.aclose,
         ):
             try:
                 await close()
@@ -108,6 +114,7 @@ async def build(settings: Settings, *, pool_size: int = 8) -> Container:
             web_url=g.web_url,
         )
     )
+    fetcher = SafeFetcher()
     events = SnsPublisher(
         endpoint=settings.sns_endpoint,
         region=settings.sns_region,
@@ -128,6 +135,11 @@ async def build(settings: Settings, *, pool_size: int = 8) -> Container:
         service=service,
         github=github,
         connect=GithubConnect(service=service, github=github, kv=redis, enabled=g.oauth_ready),
+        fetcher=fetcher,
+        urls=UrlBindings(service=service, fetcher=fetcher),
+        url_fetch=UrlFetch(
+            store=store, fetcher=fetcher, parse_budget=budgets.parse, timeout_s=float(settings.parse_timeout_s)
+        ),
         discovery=Discovery(store=store, community=community, visibility=visibility, files=files),
         parser=Parser(
             store=store,

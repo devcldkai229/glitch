@@ -24,24 +24,31 @@ from glitch_ai.clients.http import NotFound, Unavailable
 from glitch_ai.clients.identity import InactiveUser
 from glitch_ai.guard.budget import WorkloadBudgetExceeded
 from glitch_ai.guard.ratelimit import Limit
+from lens.adapters.outbound.web import UrlRejected
 from lens.adapters.postgres.store import NotFoundError, VersionConflict
 from lens.application.github_connect import (
-    AlreadyBound,
     AppNotInstalled,
-    BindingLimit,
-    ConsentRequired,
     GithubPermission,
     GithubUnconfigured,
     InvalidState,
-    LensOff,
     PrivateRepoPublicChannel,
 )
-from lens.application.service import AiDisabled, ConsentOutdated, Forbidden, InvalidInput
+from lens.application.service import (
+    AiDisabled,
+    AlreadyBound,
+    BindingLimit,
+    ConsentOutdated,
+    ConsentRequired,
+    Forbidden,
+    InvalidInput,
+    LensOff,
+)
 from lens.container import Container
 from lens.metrics import metrics
 
 WRITE_LIMIT = Limit(capacity=30, per_second=0.5)
 WEBHOOK_MAX_BYTES = 1024 * 1024
+SYNC_LIMIT = Limit(capacity=1, per_second=1 / 300)  # #10: one manual sync per 5 minutes per binding
 
 _ERRORS: tuple[tuple[type[Exception], int, str, str], ...] = (
     (NotFoundError, 404, "not_found", "not found"),
@@ -58,10 +65,10 @@ _ERRORS: tuple[tuple[type[Exception], int, str, str], ...] = (
         "a private repo cannot be bound to a channel guests can read",
     ),
     (AppNotInstalled, 409, "app_not_installed", "install the GLITCH Lens GitHub App on this repo first"),
-    (AlreadyBound, 409, "already_bound", "this repo and branch are already connected to the channel"),
-    (BindingLimit, 409, "binding_limit", "this channel has the maximum number of GitHub bindings"),
+    (AlreadyBound, 409, "already_bound", "this resource is already connected to the channel"),
+    (BindingLimit, 409, "binding_limit", "this channel has the maximum number of bindings of this kind"),
     (LensOff, 409, "lens_disabled", "turn Lens on for this channel first"),
-    (ConsentRequired, 422, "consent_required", "confirm who will be able to ask about this repo"),
+    (ConsentRequired, 422, "consent_required", "confirm who will be able to ask about this resource"),
     (InvalidState, 400, "invalid_state", "the GitHub authorization expired or does not belong to you, start again"),
     (GithubUnconfigured, 503, "github_unconfigured", "GitHub is not configured on this server"),
     (VersionConflict, 412, "version_conflict", "it changed meanwhile, reload and retry"),
@@ -148,6 +155,11 @@ class BindingBody(BaseModel):
     consent: bool = False
 
 
+class UrlBody(BaseModel):
+    url: str = Field(min_length=1, max_length=2048)
+    consent: bool = False
+
+
 class ChunksBody(BaseModel):
     artifact_id: str
     artifact_version: int = Field(ge=1)
@@ -193,6 +205,17 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
             {"error": "budget_exceeded", "message": "the AI budget for this period is used up"},
             status_code=429,
             headers={"Retry-After": str(e.retry_after_s)},
+        )
+
+    @app.exception_handler(UrlRejected)
+    async def _url_rejected(_: Request, e: UrlRejected) -> JSONResponse:
+        return JSONResponse(
+            {
+                "error": "url_rejected",
+                "reason": e.code,
+                "message": "this URL cannot be added (https public pages only)",
+            },
+            status_code=422,
         )
 
     @app.exception_handler(AuthError)
@@ -326,6 +349,32 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
         )
         metrics.github_connects.labels("bound").inc()
         return src.to_json()
+
+    # ---- #8 public URL (C3) / #10 sync now ------------------------------------------
+    @app.post("/v1/channels/{channel_id}/lens/urls", status_code=201)
+    async def add_url(
+        channel_id: str,
+        body: UrlBody,
+        c: Annotated[Container, Depends(container)],
+        user_id: Annotated[str, Depends(principal)],
+    ) -> dict[str, Any]:
+        await _limit(c, "url", user_id)
+        src = await c.urls.add(user_id, _uuid(channel_id, "channel_id"), url=body.url, consent=body.consent)
+        return src.to_json()
+
+    @app.post("/v1/lens/bindings/{binding_id}/sync", status_code=202)
+    async def sync_now(
+        binding_id: str,
+        c: Annotated[Container, Depends(container)],
+        user_id: Annotated[str, Depends(principal)],
+    ) -> Response:
+        bid = _uuid(binding_id, "binding_id")
+
+        async def gate() -> None:  # after authorization, so strangers cannot spend the binding's limit
+            await _limit(c, "sync", bid, SYNC_LIMIT)
+
+        await c.service.sync_now(user_id, bid, gate)
+        return Response(status_code=202)
 
     # ---- #13 GitHub webhook (optional, production) -------------------------------
     @app.post("/v1/github/webhook", status_code=204)

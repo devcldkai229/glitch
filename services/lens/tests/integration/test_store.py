@@ -204,3 +204,19 @@ async def test_github_binding_sync_cycle_and_file_delete_event(store: Store) -> 
     assert removed[-1] == {"source_id": src.id, "channel_id": ch, "reason": "REVOKED"}
     inst = await store.pool.fetchval("SELECT account_login FROM lens.github_installations WHERE installation_id = 77")
     assert inst == "acme"
+
+
+async def test_url_binding_claim_schedule_and_sync_state(store: Store) -> None:
+    ch, cid, actor = uid(), uid(), uid()
+    src = await store.add_url_source(channel_id=ch, community_id=cid, url="https://docs.example.com/guide",
+                                     title="docs.example.com/guide", granted_by=actor)  # fmt: skip
+    assert src is not None and (src.kind, src.sensitivity, src.state) == ("URL", "PUBLIC", "PENDING")
+    assert await store.add_url_source(channel_id=ch, community_id=cid, url="https://docs.example.com/guide",
+                                      title="x", granted_by=actor) is None  # fmt: skip
+    [(sid, community, url, etag, lm)] = await store.due_url_sources(5, 86400)
+    assert (sid, community, url, etag, lm) == (src.id, cid, "https://docs.example.com/guide", None, None)
+    assert await store.due_url_sources(5, 86400) == []
+    await store.mark_synced(src.id, "Tue, 01 Dec 2026 00:00:00 GMT", '"e1"')
+    await store.schedule_source(src.id)
+    [(_, _, _, etag, lm)] = await store.due_url_sources(5, 86400)
+    assert (etag, lm) == ('"e1"', "Tue, 01 Dec 2026 00:00:00 GMT")

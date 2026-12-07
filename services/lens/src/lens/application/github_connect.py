@@ -25,7 +25,7 @@ from typing import Any, Protocol
 
 from lens.adapters.outbound.github import GitHubRejected, Repo, may_share
 from lens.adapters.postgres.store import NotFoundError, Source
-from lens.application.service import AiDisabled, InvalidInput, LensService
+from lens.application.service import AlreadyBound, BindingLimit, ConsentRequired, InvalidInput, LensService
 
 STATE_TTL_S = 600
 PICK_TTL_S = 600
@@ -53,22 +53,6 @@ class PrivateRepoPublicChannel(Exception):
 
 
 class AppNotInstalled(Exception):
-    pass
-
-
-class ConsentRequired(Exception):
-    pass
-
-
-class LensOff(Exception):
-    pass
-
-
-class AlreadyBound(Exception):
-    pass
-
-
-class BindingLimit(Exception):
     pass
 
 
@@ -108,13 +92,7 @@ class GithubConnect:
 
     async def _lens_ready(self, user_id: str, channel_id: str) -> str:
         """Manager of a channel with Lens and AI on; returns the community id."""
-        community_id = await self.service.manageable(user_id, channel_id)
-        s = await self.service.store.get_settings(channel_id)
-        if s is None or not s.lens_enabled:
-            raise LensOff()
-        if not await self.service.ai_on(community_id, channel_id):
-            raise AiDisabled()
-        return community_id
+        return await self.service.manageable_lens(user_id, channel_id)
 
     # -- #4 --------------------------------------------------------------------
     async def start(self, user_id: str, channel_id: str) -> str:

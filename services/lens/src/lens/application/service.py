@@ -32,6 +32,22 @@ class InvalidInput(Exception):
     pass
 
 
+class LensOff(Exception):
+    pass
+
+
+class ConsentRequired(Exception):
+    pass
+
+
+class AlreadyBound(Exception):
+    pass
+
+
+class BindingLimit(Exception):
+    pass
+
+
 class Authz(Protocol):
     async def check(self, user_id: str, channel_id: str, need: Any = READ_NEED) -> ChannelDecision: ...
 
@@ -71,6 +87,32 @@ class LensService:
     async def ai_on(self, community_id: str, channel_id: str) -> bool:
         directory = await self.community.list_channels(community_id)
         return directory.ai_enabled and channel_id not in directory.ai_disabled_channel_ids
+
+    async def manageable_lens(self, user_id: str, channel_id: str) -> str:
+        """Manager of a channel with Lens and AI on (adding resources); community id."""
+        community_id = await self.manageable(user_id, channel_id)
+        s = await self.store.get_settings(channel_id)
+        if s is None or not s.lens_enabled:
+            raise LensOff()
+        if not await self.ai_on(community_id, channel_id):
+            raise AiDisabled()
+        return community_id
+
+    # -- #10 -------------------------------------------------------------------
+    async def sync_now(self, user_id: str, source_id: str, gate: Any = None) -> None:
+        """Poll a GitHub or URL binding now. `gate` (the route's rate limit) runs
+        after the authorization check and before anything is scheduled."""
+        src = await self.store.get_source(source_id)
+        if src is None or src.state == "REMOVING" or src.kind == "ATTACHMENT":
+            raise NotFoundError()
+        await self.readable(user_id, src.channel_id)
+        if src.granted_by != user_id:
+            d = await self.community.check(user_id, src.channel_id, MANAGE_NEED)
+            if not d.allowed:
+                raise Forbidden()
+        if gate is not None:
+            await gate()
+        await self.store.schedule_source(source_id)
 
     # -- #1 ------------------------------------------------------------------
     async def get(self, user_id: str, channel_id: str) -> dict[str, Any]:

@@ -443,6 +443,43 @@ class Store:
         )
         return int(status.split()[-1])
 
+    async def schedule_source(self, source_id: str) -> None:
+        await self.pool.execute(
+            "UPDATE lens.sources SET next_sync_at = now() WHERE id = $1 AND kind <> 'ATTACHMENT' "
+            "AND state <> 'REMOVING'",
+            source_id,
+        )
+
+    # -- public URLs (C3) ------------------------------------------------------
+    async def add_url_source(
+        self, *, channel_id: str, community_id: str, url: str, title: str, granted_by: str
+    ) -> Source | None:
+        """Public URL binding, due now. Public web content is PUBLIC (Q4). None: already bound."""
+        sid = await self.pool.fetchval(
+            "INSERT INTO lens.sources (id, channel_id, community_id, kind, ref, title, sensitivity, granted_by, "
+            "url, next_sync_at) VALUES ($1, $2, $3, 'URL', $4, $5, 'PUBLIC', $6, $4, now()) "
+            "ON CONFLICT (channel_id, kind, ref) DO NOTHING RETURNING id",
+            uuid7(),
+            channel_id,
+            community_id,
+            url,
+            title[:200],
+            granted_by,
+        )
+        return await self.get_source(str(sid)) if sid is not None else None
+
+    async def due_url_sources(self, limit: int, every_s: int) -> list[tuple[str, str, str, str | None, str | None]]:
+        """Claim URL bindings due for a fetch: (id, community_id, url, etag, last_modified)."""
+        rows = await self.pool.fetch(
+            "UPDATE lens.sources SET next_sync_at = now() + make_interval(secs => $2) WHERE id = ANY(ARRAY("
+            "SELECT id FROM lens.sources WHERE kind = 'URL' AND state IN ('ACTIVE', 'PENDING', 'DEFERRED', "
+            "'ERROR') AND next_sync_at <= now() ORDER BY next_sync_at LIMIT $1 FOR UPDATE SKIP LOCKED)) "
+            "RETURNING id, community_id, url, etag, last_synced_ref",
+            limit,
+            float(every_s),
+        )
+        return [(str(r["id"]), str(r["community_id"]), r["url"], r["etag"], r["last_synced_ref"]) for r in rows]
+
     async def active_paths(self, source_id: str) -> dict[str, str]:
         rows = await self.pool.fetch(
             "SELECT path, id FROM lens.artifacts WHERE source_id = $1 AND state = 'ACTIVE'", source_id

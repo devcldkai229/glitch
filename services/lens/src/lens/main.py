@@ -2,8 +2,8 @@
 
 `lens-worker --role=parse|sync|outbox|janitor|all` (default all):
 
-- parse: attachment discovery, parse jobs, hourly attachment recheck. It needs
-  no GitHub credential (R5).
+- parse: attachment discovery, parse jobs, hourly attachment recheck, public
+  URL fetch through the SSRF guard. It needs no GitHub credential (R5).
 - sync: GitHub polling (Q6, every LENS_GITHUB_POLL_S). The only role that uses
   the GitHub App key; it never runs a third-party parser. Off when the App is
   not configured.
@@ -39,6 +39,7 @@ DISCOVERY_IDLE_S = 30.0
 PARSE_IDLE_S = 5.0
 RECHECK_IDLE_S = 300.0
 SYNC_IDLE_S = 30.0
+URL_IDLE_S = 60.0
 OUTBOX_IDLE_S = 2.0
 PURGE_IDLE_S = 30.0  # Q3: a removed source is purged well within 5 minutes
 CLEANUP_INTERVAL_S = 3600.0
@@ -116,6 +117,7 @@ async def _worker(roles: tuple[str, ...]) -> None:
             ("discovery", gated(c.discovery.run_once, "discovery"), DISCOVERY_IDLE_S),
             ("parse", gated(c.parser.run_once, "parse"), PARSE_IDLE_S),
             ("recheck", gated(c.recheck.run_once, "recheck"), RECHECK_IDLE_S),
+            ("url", gated(c.url_fetch.run_once, "url"), URL_IDLE_S),
         ],
         "sync": [("sync", gated(c.sync.run_once, "sync"), SYNC_IDLE_S)] if settings.github.app_ready else [],
         "outbox": [("outbox", c.outbox.run_once, OUTBOX_IDLE_S)],

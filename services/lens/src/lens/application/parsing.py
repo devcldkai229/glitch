@@ -14,6 +14,7 @@ import io
 import re
 import zipfile
 from collections.abc import Callable
+from html.parser import HTMLParser
 from typing import Any
 
 from lens.domain.model import (
@@ -52,7 +53,7 @@ OCR_MIN_PAGE_CHARS = 20  # a PDF page with less text than this is treated as sca
 
 
 def detect_format(content_type: str, filename: str) -> str:
-    """pdf | docx | xlsx | image | text, or ParseRejected('unsupported_type')."""
+    """pdf | docx | xlsx | image | html | text, or ParseRejected('unsupported_type')."""
     ct = (content_type or "").split(";")[0].strip().lower()
     ext = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in (filename or "") else ""
     if ct == "application/pdf" or ext == ".pdf":
@@ -63,6 +64,8 @@ def detect_format(content_type: str, filename: str) -> str:
         return "xlsx"
     if ct in IMAGE_TYPES or ext in (".png", ".jpg", ".jpeg", ".webp"):
         return "image"
+    if ct in ("text/html", "application/xhtml+xml") or ext in (".html", ".htm"):
+        return "html"
     if ct.startswith("text/") or ct in TEXT_TYPES or ext in TEXT_EXTENSIONS:
         return "text"
     raise ParseRejected("unsupported_type")
@@ -117,6 +120,77 @@ def parse_text(data: bytes) -> Parsed:
         if not out.add(f"L{start + 1}-L{end}", "\n".join(block)):
             break
     return Parsed(parser="text@1", segments=tuple(out.segments))
+
+
+class _HtmlText(HTMLParser):
+    """Visible text of a page, split at headings. stdlib only: no scripts run,
+    nothing is fetched (images, frames and links are ignored)."""
+
+    SKIP = frozenset({"script", "style", "noscript", "template", "svg", "head", "iframe", "object", "canvas"})
+    BLOCK = frozenset(
+        {"p", "div", "li", "tr", "br", "section", "article", "pre", "blockquote", "table", "ul", "ol", "dd", "dt"}
+    )
+    HEADINGS = frozenset({"h1", "h2", "h3", "h4"})
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.skip = 0
+        self.heading: list[str] | None = None
+        self.anchor = "top"
+        self.buf: list[str] = []
+        self.out = _Text()
+        self.full = False
+
+    def _flush(self) -> None:
+        text = re.sub(r"[ \t]+", " ", "".join(self.buf))
+        text = re.sub(r"\n\s*\n+", "\n\n", text).strip()
+        self.buf = []
+        if text and not self.full and not self.out.add(self.anchor, text):
+            self.full = True
+
+    def handle_starttag(self, tag: str, attrs: Any) -> None:
+        if tag in self.SKIP:
+            self.skip += 1
+        elif tag in self.HEADINGS and not self.skip:
+            self._flush()
+            self.heading = []
+        elif tag in self.BLOCK:
+            self.buf.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self.SKIP:
+            self.skip = max(0, self.skip - 1)
+        elif tag in self.HEADINGS and self.heading is not None:
+            title = re.sub(r"\s+", " ", "".join(self.heading)).strip()
+            self.anchor = ("#" + title[:120]) if title else self.anchor
+            self.buf.append(title + "\n")
+            self.heading = None
+        elif tag in self.BLOCK:
+            self.buf.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if self.skip or self.full:
+            return
+        if self.heading is not None:
+            self.heading.append(data)
+        else:
+            self.buf.append(data)
+
+
+def parse_html(data: bytes) -> Parsed:
+    text = data.decode("utf-8", errors="replace")
+    if "\x00" in text[:8192]:
+        raise ParseRejected("binary_content")
+    p = _HtmlText()
+    try:
+        p.feed(text)
+        p.close()
+    except AssertionError as e:  # malformed markup the stdlib parser gives up on
+        raise ParseRejected("corrupt_file") from e
+    p._flush()
+    if not p.out.segments:
+        raise ParseRejected("no_text")
+    return Parsed(parser="html@1", segments=tuple(p.out.segments))
 
 
 def parse_pdf(data: bytes, *, ocr: OcrFn | None, ocr_budget: int) -> Parsed:
@@ -270,4 +344,6 @@ def parse(data: bytes, content_type: str, filename: str, *, ocr: OcrFn | None, o
         return parse_xlsx(data)
     if kind == "image":
         return parse_image(data, ocr=ocr, ocr_budget=ocr_budget)
+    if kind == "html":
+        return parse_html(data)
     return parse_text(data)

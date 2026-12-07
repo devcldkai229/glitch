@@ -15,18 +15,15 @@ import pytest
 from lens.adapters.outbound.github import GitHubClient, GitHubConfig, GitHubRejected, Repo, may_share, permission_of
 from lens.adapters.postgres.store import ChannelSettings, NotFoundError
 from lens.application.github_connect import (
-    AlreadyBound,
-    ConsentRequired,
     GithubConnect,
     GithubPermission,
     GithubUnconfigured,
     InvalidState,
-    LensOff,
     PrivateRepoPublicChannel,
     valid_branch,
     valid_glob,
 )
-from lens.application.service import Forbidden, InvalidInput, LensService
+from lens.application.service import AlreadyBound, ConsentRequired, Forbidden, InvalidInput, LensOff, LensService
 from tests.unit.fakes import FakeCommunity, FakeStore, FakeUsage, FakeVisibility, uid
 
 PRIVATE_ADMIN = Repo(11, "acme/api", True, "admin", 7, "acme", "main")
