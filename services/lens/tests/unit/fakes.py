@@ -75,6 +75,7 @@ class FakeStore:
         self.channel_disabled: list[tuple[str, str]] = []
         self.states: dict[str, tuple[str, str | None]] = {}
         self.scan: dict[str, int] = {}
+        self.github: dict[str, dict[str, Any]] = {}
 
     async def ping(self) -> bool:
         return True
@@ -149,6 +150,17 @@ class FakeStore:
             asset or sid,
         )
         return sid
+
+    async def add_github_source(self, **kw: Any) -> Source | None:
+        ref = f"{kw['repo_id']}@{kw['branch']}"
+        if any(x.asset == ref and x.s.channel_id == kw["channel_id"] for x in self.sources.values()):
+            return None
+        sid = self.add_source(
+            kw["channel_id"], kw["community_id"], kind="GITHUB", granted_by=kw["granted_by"], state="PENDING", asset=ref
+        )
+        self.sources[sid].s = replace(self.sources[sid].s, sensitivity=kw["sensitivity"], title=kw["repo_full_name"])
+        self.github[sid] = dict(kw)
+        return self.sources[sid].s
 
     async def list_sources(self, channel_id: str, after: str | None, limit: int) -> list[Source]:
         rows = sorted(

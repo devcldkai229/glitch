@@ -64,6 +64,58 @@ class Budgets:
     sync_requests_hour: int
 
 
+def _url(name: str, default: str = "") -> str:
+    v = os.environ.get(name, "").strip() or default
+    if v and not v.startswith(("https://", "http://127.0.0.1", "http://localhost")):
+        raise RuntimeError(f"{name} must be an https URL (http only on localhost)")
+    return v
+
+
+@dataclass(frozen=True)
+class GitHubSettings:
+    """GitHub App (plan §3.3). The owner sets these in the service env; the
+    private key stays in a file outside the repo. All empty = GitHub off."""
+
+    app_id: str
+    app_slug: str
+    client_id: str
+    client_secret: str
+    key_file: str
+    redirect_uri: str
+    webhook_secret: str
+    poll_s: int
+    api_url: str
+    web_url: str
+
+    @property
+    def oauth_ready(self) -> bool:
+        return bool(self.client_id and self.client_secret and self.redirect_uri)
+
+    @property
+    def app_ready(self) -> bool:
+        return bool(self.app_id and self.key_file)
+
+    @classmethod
+    def from_env(cls) -> GitHubSettings:
+        g = cls(
+            app_id=os.environ.get("LENS_GITHUB_APP_ID", "").strip(),
+            app_slug=os.environ.get("LENS_GITHUB_APP_SLUG", "").strip(),
+            client_id=os.environ.get("LENS_GITHUB_CLIENT_ID", "").strip(),
+            client_secret=os.environ.get("LENS_GITHUB_CLIENT_SECRET", "").strip(),
+            key_file=os.environ.get("LENS_GITHUB_APP_KEY_FILE", "").strip(),
+            redirect_uri=_url("LENS_GITHUB_REDIRECT_URI"),
+            webhook_secret=_key("LENS_GITHUB_WEBHOOK_SECRET"),
+            poll_s=_int("LENS_GITHUB_POLL_S", 600, 60, 86_400),
+            api_url=_url("LENS_GITHUB_API_URL", "https://api.github.com"),
+            web_url=_url("LENS_GITHUB_WEB_URL", "https://github.com"),
+        )
+        if g.client_secret.startswith("<") or g.app_id.startswith("<"):
+            raise RuntimeError("LENS_GITHUB_* still holds a placeholder")
+        if g.key_file and not Path(g.key_file).is_file():
+            raise RuntimeError("LENS_GITHUB_APP_KEY_FILE does not point to a file")
+        return g
+
+
 @dataclass(frozen=True)
 class Settings:
     port: int
@@ -89,6 +141,7 @@ class Settings:
     sns_secret_access_key: str
     ai_profiles_path: str
     budgets: Budgets
+    github: GitHubSettings
     parse_timeout_s: int
     enabled: bool
     log_level: str
@@ -129,6 +182,7 @@ class Settings:
                 parse_files_day=_int("LENS_BUDGET_PARSE_FILES_DAY", 200, 0, 1_000_000),
                 sync_requests_hour=_int("LENS_BUDGET_SYNC_REQUESTS_HOUR", 2_000, 0, 5_000),
             ),
+            github=GitHubSettings.from_env(),
             parse_timeout_s=_int("LENS_PARSE_TIMEOUT_S", 60, 5, 600),
             # Kill switch: false stops discovery, parsing and sync; the API keeps
             # serving settings and the purge keeps running.

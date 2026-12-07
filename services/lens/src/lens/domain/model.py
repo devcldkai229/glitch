@@ -108,6 +108,21 @@ def chunk(segments: Sequence[Segment], *, target: int = CHUNK_TARGET_CHARS) -> l
     return out
 
 
+@dataclass(frozen=True)
+class Binding:
+    """A GitHub source as the sync worker sees it (no credential in here)."""
+
+    id: str
+    channel_id: str
+    community_id: str
+    installation_id: int
+    repo_id: int
+    branch: str
+    path_globs: tuple[str, ...]
+    last_synced_ref: str | None
+    etag: str | None
+
+
 def sensitivity_for_attachment(guest_visible: bool) -> Sensitivity:
     """Q4: a file posted where guests can read it is public; anywhere else private."""
     return "PUBLIC" if guest_visible else "PRIVATE"

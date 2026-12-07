@@ -20,7 +20,7 @@ from search.adapters.es.lens import LensChunkDoc, LensIndex
 
 log = logging.getLogger("search.lens")
 
-LENS_EVENTS = {"lens.artifact.ready", "lens.source.removed"}
+LENS_EVENTS = {"lens.artifact.ready", "lens.artifact.deleted", "lens.source.removed"}
 
 
 class Stale(Exception):
@@ -43,6 +43,8 @@ class LensIndexer:
             try:
                 if env.event_type == "lens.artifact.ready":
                     await self._ready(env.payload, env.community_id or "")
+                elif env.event_type == "lens.artifact.deleted":
+                    await self._deleted(env.payload, env.community_id or "")
                 elif env.event_type == "lens.source.removed":
                     await self._removed(env.payload, env.community_id or "")
                 # Any other type on this queue is acknowledged and skipped.
@@ -82,6 +84,14 @@ class LensIndexer:
         await self.index.upsert(docs)
         supersedes = [str(x) for x in p.get("supersedes") or []]
         await self.index.delete_by(community, "artifact_id", supersedes)
+
+    async def _deleted(self, p: dict[str, Any], community_id: str) -> None:
+        """A file removed upstream (GitHub sync): drop every chunk of those artifacts."""
+        if not community_id:
+            raise ValueError("lens.artifact.deleted without community_id")
+        ids = [str(x) for x in p.get("artifact_ids") or []]
+        if ids:
+            await self.index.delete_by(community_id, "artifact_id", ids)
 
     async def _removed(self, p: dict[str, Any], community_id: str) -> None:
         if not community_id:

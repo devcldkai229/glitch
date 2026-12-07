@@ -5,7 +5,9 @@ verified user. Questions, answers and file text are never logged.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
+import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -23,11 +25,23 @@ from glitch_ai.clients.identity import InactiveUser
 from glitch_ai.guard.budget import WorkloadBudgetExceeded
 from glitch_ai.guard.ratelimit import Limit
 from lens.adapters.postgres.store import NotFoundError, VersionConflict
+from lens.application.github_connect import (
+    AlreadyBound,
+    AppNotInstalled,
+    BindingLimit,
+    ConsentRequired,
+    GithubPermission,
+    GithubUnconfigured,
+    InvalidState,
+    LensOff,
+    PrivateRepoPublicChannel,
+)
 from lens.application.service import AiDisabled, ConsentOutdated, Forbidden, InvalidInput
 from lens.container import Container
 from lens.metrics import metrics
 
 WRITE_LIMIT = Limit(capacity=30, per_second=0.5)
+WEBHOOK_MAX_BYTES = 1024 * 1024
 
 _ERRORS: tuple[tuple[type[Exception], int, str, str], ...] = (
     (NotFoundError, 404, "not_found", "not found"),
@@ -36,6 +50,20 @@ _ERRORS: tuple[tuple[type[Exception], int, str, str], ...] = (
     (AiDisabled, 403, "ai_disabled", "AI features are turned off for this community or channel"),
     (ConsentOutdated, 400, "consent_outdated", "the consent text changed, show it again"),
     (InvalidInput, 400, "invalid_input", "invalid request"),
+    (GithubPermission, 403, "github_permission", "you cannot share this repo (private needs admin or maintain)"),
+    (
+        PrivateRepoPublicChannel,
+        409,
+        "private_repo_public_channel",
+        "a private repo cannot be bound to a channel guests can read",
+    ),
+    (AppNotInstalled, 409, "app_not_installed", "install the GLITCH Lens GitHub App on this repo first"),
+    (AlreadyBound, 409, "already_bound", "this repo and branch are already connected to the channel"),
+    (BindingLimit, 409, "binding_limit", "this channel has the maximum number of GitHub bindings"),
+    (LensOff, 409, "lens_disabled", "turn Lens on for this channel first"),
+    (ConsentRequired, 422, "consent_required", "confirm who will be able to ask about this repo"),
+    (InvalidState, 400, "invalid_state", "the GitHub authorization expired or does not belong to you, start again"),
+    (GithubUnconfigured, 503, "github_unconfigured", "GitHub is not configured on this server"),
     (VersionConflict, 412, "version_conflict", "it changed meanwhile, reload and retry"),
     (Unavailable, 503, "unavailable", "a dependency is unavailable"),
     (AuthorityUnavailable, 503, "unavailable", "a dependency is unavailable"),
@@ -105,6 +133,19 @@ class SettingsBody(BaseModel):
     lens_enabled: bool
     cloud_for_private: bool = False
     consent_version: str = Field(default="", max_length=64)
+
+
+class CallbackBody(BaseModel):
+    code: str = Field(min_length=1, max_length=200)
+    state: str = Field(min_length=1, max_length=200)
+
+
+class BindingBody(BaseModel):
+    pick_token: str = Field(min_length=1, max_length=200)
+    repo_id: int = Field(ge=1)
+    branch: str = Field(min_length=1, max_length=200)
+    path_globs: list[str] = Field(default_factory=list, max_length=10)
+    consent: bool = False
 
 
 class ChunksBody(BaseModel):
@@ -235,6 +276,99 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
     ) -> dict[str, Any]:
         after = _uuid(cursor, "cursor") if cursor else None
         return await c.service.sources(user_id, _uuid(channel_id, "channel_id"), after, limit)
+
+    # ---- #4-#7 GitHub connect (C1) ---------------------------------------------
+    @app.post("/v1/channels/{channel_id}/lens/github/start")
+    async def github_start(
+        channel_id: str,
+        c: Annotated[Container, Depends(container)],
+        user_id: Annotated[str, Depends(principal)],
+    ) -> JSONResponse:
+        await _limit(c, "github", user_id)
+        url = await c.connect.start(user_id, _uuid(channel_id, "channel_id"))
+        return JSONResponse({"authorize_url": url}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/github/callback")
+    async def github_callback(
+        body: CallbackBody,
+        c: Annotated[Container, Depends(container)],
+        user_id: Annotated[str, Depends(principal)],
+    ) -> JSONResponse:
+        await _limit(c, "github", user_id)
+        out = await c.connect.callback(user_id, body.code, body.state)
+        metrics.github_connects.labels("authorized").inc()
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+    @app.get("/v1/github/pick/{token}/repos")
+    async def github_repos(
+        token: str,
+        c: Annotated[Container, Depends(container)],
+        user_id: Annotated[str, Depends(principal)],
+    ) -> JSONResponse:
+        return JSONResponse(await c.connect.repos(user_id, token), headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/channels/{channel_id}/lens/bindings", status_code=201)
+    async def github_bind(
+        channel_id: str,
+        body: BindingBody,
+        c: Annotated[Container, Depends(container)],
+        user_id: Annotated[str, Depends(principal)],
+    ) -> dict[str, Any]:
+        await _limit(c, "github", user_id)
+        src = await c.connect.bind(
+            user_id,
+            _uuid(channel_id, "channel_id"),
+            pick_token=body.pick_token,
+            repo_id=body.repo_id,
+            branch=body.branch,
+            path_globs=body.path_globs,
+            consent=body.consent,
+        )
+        metrics.github_connects.labels("bound").inc()
+        return src.to_json()
+
+    # ---- #13 GitHub webhook (optional, production) -------------------------------
+    @app.post("/v1/github/webhook", status_code=204)
+    async def github_webhook(request: Request, c: Annotated[Container, Depends(container)]) -> Response:
+        """Only schedules a sync; the payload never reaches the index. Unknown
+        or unsigned deliveries are refused; no secret configured = not mounted."""
+        secret = c.settings.github.webhook_secret
+        if not secret:
+            raise ApiError(404, "not_found", "not found")
+        if int(request.headers.get("content-length") or 0) > WEBHOOK_MAX_BYTES:
+            raise ApiError(413, "too_large", "payload too large")
+        raw = await request.body()
+        if len(raw) > WEBHOOK_MAX_BYTES:
+            raise ApiError(413, "too_large", "payload too large")
+        want = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+        got = request.headers.get("x-hub-signature-256") or ""
+        if not hmac.compare_digest(got.encode(), want.encode()):
+            raise ApiError(401, "unauthorized", "invalid signature")
+        event = request.headers.get("x-github-event") or ""
+        try:
+            p = json.loads(raw)
+        except ValueError as e:
+            raise ApiError(400, "invalid_input", "invalid JSON") from e
+        n = 0
+        if event == "push" and str(p.get("ref", "")).startswith("refs/heads/"):
+            repo_id = int((p.get("repository") or {}).get("id") or 0)
+            if repo_id:
+                n = await c.store.schedule_github(repo_ids=[repo_id], branch=p["ref"].removeprefix("refs/heads/"))
+        elif event == "installation":
+            iid = int((p.get("installation") or {}).get("id") or 0)
+            if iid:
+                n = await c.store.schedule_github(installation_id=iid)
+        elif event == "installation_repositories":
+            iid = int((p.get("installation") or {}).get("id") or 0)
+            ids = [int(r["id"]) for r in p.get("repositories_removed") or [] if r.get("id")]
+            if iid and ids:
+                n = await c.store.schedule_github(repo_ids=ids, installation_id=iid)
+        metrics.github_webhooks.labels(
+            event if event in ("push", "installation", "installation_repositories", "ping") else "other"
+        ).inc()
+        if n:
+            metrics.github_connects.labels("webhook_scheduled").inc()
+        return Response(status_code=204)
 
     # ---- #9 remove a source ------------------------------------------------------
     @app.delete("/v1/lens/bindings/{binding_id}", status_code=202)

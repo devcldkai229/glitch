@@ -30,6 +30,10 @@ class _Metrics:
         self.outbox_pending = Gauge("lens_outbox_pending", "Outbox rows not yet published")
         self.jobs_pending = Gauge("lens_jobs_pending", "Open jobs by kind", ["kind"])
         self.worker_last = Gauge("lens_worker_last_run_timestamp_seconds", "Unix time of the last loop pass", ["role"])
+        self.github_connects = Counter("lens_github_connects_total", "GitHub connect steps that succeeded", ["step"])
+        self.github_webhooks = Counter("lens_github_webhooks_total", "Verified GitHub deliveries by event", ["event"])
+        self.sync = Counter("lens_sync_total", "GitHub and URL sync passes by kind and outcome", ["kind", "outcome"])
+        self.sync_files = Counter("lens_sync_files_total", "Files seen by sync by action", ["kind", "action"])
         self.dependency_errors = Counter(
             "lens_dependency_errors_total", "Calls to other services that failed", ["dependency"]
         )

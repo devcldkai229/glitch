@@ -157,6 +157,15 @@ async def test_source_removed_deletes_by_source() -> None:
     assert idx.deleted[-1] == (C, "source_id", [SRC])
 
 
+async def test_artifact_deleted_drops_those_artifacts_only() -> None:
+    idx, lens = FakeLensIndex(), FakeLens()
+    li = LensIndexer(idx, lens)  # type: ignore[arg-type]
+    await li.handle([_ready("a1"), _ready("a2", mid="m2")])
+    deleted = _event("lens.artifact.deleted", {"source_id": SRC, "channel_id": CH, "artifact_ids": ["a1"]}, "m3")
+    assert await li.handle([deleted]) == {"m3"}
+    assert sorted(idx.docs) == ["a2:0", "a2:1"]
+
+
 async def test_mismatched_scope_is_never_indexed() -> None:
     idx, lens = FakeLensIndex(), FakeLens()
     ev = _ready("a1")

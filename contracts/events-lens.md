@@ -22,6 +22,14 @@ Search takes the following steps:
 
 Processing is idempotent on `(artifact_id, artifact_version)`. An older version arriving after a newer one is ignored.
 
+## `lens.artifact.deleted`
+
+```json
+{"source_id": "uuid", "channel_id": "uuid", "artifact_ids": ["uuid"]}
+```
+
+The GitHub sync found files removed upstream (or no longer matching the binding). Lens has already deleted those artifacts; Search deletes their chunks by `artifact_id`. The event never carries paths or text.
+
 ## `lens.source.removed`
 
 ```json

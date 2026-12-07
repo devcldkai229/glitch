@@ -145,3 +145,62 @@ async def test_disable_community_and_listing(store: Store) -> None:
     assert s.lens_enabled is False
     assert len(await store.purge_batch(limit=10)) == 4
     assert await store.janitor() >= 0
+
+
+async def test_github_binding_sync_cycle_and_file_delete_event(store: Store) -> None:
+    ch, cid, actor = uid(), uid(), uid()
+    kw = {
+        "channel_id": ch,
+        "community_id": cid,
+        "installation_id": 77,
+        "account_login": "acme",
+        "repo_id": 1001,
+        "repo_full_name": "acme/api",
+        "repo_private": True,
+        "branch": "main",
+        "path_globs": ["docs/**"],
+        "sensitivity": "PRIVATE",
+        "granted_by": actor,
+    }
+    src = await store.add_github_source(**kw)
+    assert src is not None
+    assert (src.kind, src.state, src.granted_by) == ("GITHUB", "PENDING", actor)
+    assert await store.add_github_source(**kw) is None  # same repo and branch in this channel
+
+    [b] = await store.due_github_sources(5, 600)
+    assert (b.id, b.repo_id, b.branch, b.path_globs, b.last_synced_ref) == (src.id, 1001, "main", ("docs/**",), None)
+    assert await store.due_github_sources(5, 600) == []  # claimed until the next poll
+
+    for path in ("docs/a.md", "docs/b.md"):
+        saved = await store.save_artifact(source_id=src.id, path=path, content_sha256=path.encode().ljust(32, b"0"),
+                                          parser="github-text@1", title=path, commit_sha="c1",
+                                          chunks=[Chunk(0, "L1-L1", path)])  # fmt: skip
+        assert saved is not None
+    await store.mark_synced(src.id, "c1", '"etag1"')
+    assert sorted(await store.active_paths(src.id)) == ["docs/a.md", "docs/b.md"]
+    assert (await store.get_source(src.id)).state == "ACTIVE"  # type: ignore[union-attr]
+
+    assert await store.delete_artifact_paths(src.id, ["docs/b.md", "docs/missing.md"]) == 1
+    assert list(await store.active_paths(src.id)) == ["docs/a.md"]
+    events = await _outbox(store)
+    deleted = [p for t, p in events if t == "lens.artifact.deleted"]
+    assert len(deleted) == 1 and len(deleted[0]["artifact_ids"]) == 1
+    assert set(deleted[0]) == {"source_id", "channel_id", "artifact_ids"}  # ids only, never paths or text
+
+    await store.defer_source(src.id, 60, "github_unavailable")
+    row = await store.pool.fetchrow("SELECT state, error_code, last_synced_ref FROM lens.sources WHERE id = $1", src.id)
+    assert (row["state"], row["error_code"], row["last_synced_ref"]) == ("DEFERRED", "github_unavailable", "c1")
+
+    assert await store.schedule_github(repo_ids=[1001], branch="main") == 1
+    assert await store.schedule_github(repo_ids=[1001], branch="dev") == 0
+    assert await store.schedule_github(installation_id=77) == 1
+    [again] = await store.due_github_sources(5, 600)
+    assert (again.last_synced_ref, again.etag) == ("c1", '"etag1"')
+
+    assert await store.remove_source(src.id, "REVOKED")
+    assert await store.delete_artifact_paths(src.id, ["docs/a.md"]) == 0  # removing: the purge owns it now
+    await store.purge_batch()
+    removed = [p for t, p in await _outbox(store) if t == "lens.source.removed"]
+    assert removed[-1] == {"source_id": src.id, "channel_id": ch, "reason": "REVOKED"}
+    inst = await store.pool.fetchval("SELECT account_login FROM lens.github_installations WHERE installation_id = 77")
+    assert inst == "acme"

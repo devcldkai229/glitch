@@ -20,6 +20,7 @@ from lens.domain.model import CONSENT_VERSION, Chunk
 from tests.unit.fakes import FakeCommunity, FakeStore, FakeUsage, FakeVisibility, uid
 
 INTERNAL = "k" * 40
+WEBHOOK = "w" * 40
 
 
 class FakeVerifier:
@@ -83,7 +84,9 @@ def env() -> Iterator[SimpleNamespace]:
         rate=FakeRate(),
         store=store,
         redis=SimpleNamespace(ping=ping),
-        settings=SimpleNamespace(enabled=True, lens_internal_key=INTERNAL),
+        settings=SimpleNamespace(
+            enabled=True, lens_internal_key=INTERNAL, github=SimpleNamespace(webhook_secret=WEBHOOK)
+        ),
     )
 
     async def build() -> Any:
@@ -232,3 +235,45 @@ def test_internal_chunks_key_and_states(env: SimpleNamespace) -> None:
     assert env.client.post(url, json=body, headers={"X-Glitch-Internal-Key": INTERNAL}).status_code == 404
     env.settings.lens_internal_key = ""
     assert env.client.post(url, json=body, headers={"X-Glitch-Internal-Key": INTERNAL}).status_code == 503
+
+
+# ---- #13 GitHub webhook -----------------------------------------------------------
+
+
+def _signed(body: bytes, secret: str = WEBHOOK) -> str:
+    import hashlib
+    import hmac
+
+    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def test_webhook_needs_a_valid_signature_and_only_schedules(env: SimpleNamespace) -> None:
+    import json
+
+    calls: list[dict[str, Any]] = []
+
+    async def schedule_github(**kw: Any) -> int:
+        calls.append(kw)
+        return 1
+
+    env.store.schedule_github = schedule_github
+    body = json.dumps({"ref": "refs/heads/main", "repository": {"id": 11}}).encode()
+    url = "/v1/github/webhook"
+    assert env.client.post(url, content=body, headers={"X-GitHub-Event": "push"}).status_code == 401
+    bad = {"X-GitHub-Event": "push", "X-Hub-Signature-256": _signed(body, "x" * 40)}
+    assert env.client.post(url, content=body, headers=bad).status_code == 401
+    assert calls == []
+    ok = {"X-GitHub-Event": "push", "X-Hub-Signature-256": _signed(body)}
+    assert env.client.post(url, content=body, headers=ok).status_code == 204
+    assert calls == [{"repo_ids": [11], "branch": "main"}]
+    gone = json.dumps({"action": "deleted", "installation": {"id": 7}}).encode()
+    r = env.client.post(
+        url, content=gone, headers={"X-GitHub-Event": "installation", "X-Hub-Signature-256": _signed(gone)}
+    )
+    assert r.status_code == 204
+    assert calls[-1] == {"installation_id": 7}
+
+
+def test_webhook_is_not_mounted_without_a_secret(env: SimpleNamespace) -> None:
+    env.settings.github.webhook_secret = ""
+    assert env.client.post("/v1/github/webhook", content=b"{}").status_code == 404

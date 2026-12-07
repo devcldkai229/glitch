@@ -16,7 +16,7 @@ import asyncpg
 
 from glitch_ai.ids import uuid7
 from glitch_ai.tracing import inject
-from lens.domain.model import SERVING_STATES, Chunk
+from lens.domain.model import SERVING_STATES, Binding, Chunk
 
 
 async def create_pool(dsn: str, *, max_size: int = 8) -> asyncpg.Pool:
@@ -300,6 +300,58 @@ class Store:
             await self._enqueue(conn, "PARSE", str(sid), community_id, str(sid), {"asset_id": asset_id})
             return True
 
+    async def add_github_source(
+        self,
+        *,
+        channel_id: str,
+        community_id: str,
+        installation_id: int,
+        account_login: str,
+        repo_id: int,
+        repo_full_name: str,
+        repo_private: bool,
+        branch: str,
+        path_globs: Sequence[str],
+        sensitivity: str,
+        granted_by: str,
+    ) -> Source | None:
+        """GitHub binding (C1), due for its first sync now. None: already bound here."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                "INSERT INTO lens.github_installations (installation_id, account_login, created_by) "
+                "VALUES ($1, $2, $3) ON CONFLICT (installation_id) DO UPDATE SET "
+                "account_login = EXCLUDED.account_login, suspended_at = NULL, "
+                "version = lens.github_installations.version + 1, updated_at = now()",
+                installation_id,
+                account_login[:100],
+                granted_by,
+            )
+            sid = await conn.fetchval(
+                "INSERT INTO lens.sources (id, channel_id, community_id, kind, ref, title, sensitivity, granted_by, "
+                "installation_id, repo_id, repo_private, branch, path_globs, next_sync_at) "
+                "VALUES ($1, $2, $3, 'GITHUB', $4, $5, $6, $7, $8, $9, $10, $11, $12::text[], now()) "
+                "ON CONFLICT (channel_id, kind, ref) DO NOTHING RETURNING id",
+                uuid7(),
+                channel_id,
+                community_id,
+                f"{repo_id}@{branch}",
+                f"{repo_full_name[:180]}@{branch}"[:200],
+                sensitivity,
+                granted_by,
+                installation_id,
+                repo_id,
+                repo_private,
+                branch,
+                list(path_globs),
+            )
+            if sid is None:
+                return None
+            r = await conn.fetchrow(
+                f"SELECT {_SOURCE_COLUMNS} FROM lens.sources s WHERE s.id = $1",  # noqa: S608 - constant column list
+                sid,
+            )
+            return _source(r) if r is not None else None
+
     async def _enqueue(
         self,
         conn: Any,
@@ -349,6 +401,102 @@ class Store:
             limit,
         )
         return [(str(r["id"]), str(r["channel_id"]), r["ref"]) for r in rows]
+
+    # -- GitHub sync (C2) ----------------------------------------------------
+    async def due_github_sources(self, limit: int, every_s: int) -> list[Binding]:
+        """Claim GitHub bindings due for a poll (the next one is pushed `every_s` away)."""
+        rows = await self.pool.fetch(
+            "UPDATE lens.sources SET next_sync_at = now() + make_interval(secs => $2) WHERE id = ANY(ARRAY("
+            "SELECT id FROM lens.sources WHERE kind = 'GITHUB' AND state IN ('ACTIVE', 'PENDING', 'DEFERRED', "
+            "'ERROR') AND next_sync_at <= now() ORDER BY next_sync_at LIMIT $1 FOR UPDATE SKIP LOCKED)) "
+            "RETURNING id, channel_id, community_id, installation_id, repo_id, branch, path_globs, "
+            "last_synced_ref, etag",
+            limit,
+            float(every_s),
+        )
+        return [
+            Binding(
+                id=str(r["id"]),
+                channel_id=str(r["channel_id"]),
+                community_id=str(r["community_id"]),
+                installation_id=int(r["installation_id"]),
+                repo_id=int(r["repo_id"]),
+                branch=r["branch"],
+                path_globs=tuple(r["path_globs"] or ()),
+                last_synced_ref=r["last_synced_ref"],
+                etag=r["etag"],
+            )
+            for r in rows
+        ]
+
+    async def schedule_github(
+        self, *, repo_ids: Sequence[int] = (), branch: str | None = None, installation_id: int | None = None
+    ) -> int:
+        """Webhook: poll now. Never carries content; the sync reads GitHub itself."""
+        status = await self.pool.execute(
+            "UPDATE lens.sources SET next_sync_at = now() WHERE kind = 'GITHUB' AND state <> 'REMOVING' "
+            "AND (cardinality($1::bigint[]) = 0 OR repo_id = ANY($1::bigint[])) "
+            "AND ($2::text IS NULL OR branch = $2) AND ($3::bigint IS NULL OR installation_id = $3)",
+            list(repo_ids),
+            branch,
+            installation_id,
+        )
+        return int(status.split()[-1])
+
+    async def active_paths(self, source_id: str) -> dict[str, str]:
+        rows = await self.pool.fetch(
+            "SELECT path, id FROM lens.artifacts WHERE source_id = $1 AND state = 'ACTIVE'", source_id
+        )
+        return {r["path"]: str(r["id"]) for r in rows}
+
+    async def delete_artifact_paths(self, source_id: str, paths: Sequence[str]) -> int:
+        """Files gone upstream: delete every version now and tell Search (one transaction)."""
+        if not paths:
+            return 0
+        async with self.pool.acquire() as conn, conn.transaction():
+            src = await conn.fetchrow(
+                "SELECT channel_id, community_id, state FROM lens.sources WHERE id = $1 FOR UPDATE", source_id
+            )
+            if src is None or src["state"] == "REMOVING":
+                return 0
+            rows = await conn.fetch(
+                "DELETE FROM lens.artifacts WHERE source_id = $1 AND path = ANY($2::text[]) RETURNING id",
+                source_id,
+                list(paths),
+            )
+            ids = [str(r["id"]) for r in rows]
+            if ids:
+                await conn.execute(
+                    _INSERT_OUTBOX,
+                    uuid7(),
+                    "lens.artifact.deleted",
+                    src["community_id"],
+                    src["channel_id"],
+                    json.dumps({"source_id": source_id, "channel_id": str(src["channel_id"]), "artifact_ids": ids}),
+                    _traceparent(),
+                )
+            return len(ids)
+
+    async def mark_synced(self, source_id: str, ref: str, etag: str | None) -> None:
+        await self.pool.execute(
+            "UPDATE lens.sources SET state = 'ACTIVE', error_code = NULL, last_synced_ref = NULLIF($2, ''), "
+            "etag = $3, last_synced_at = now(), version = version + 1, updated_at = now() "
+            "WHERE id = $1 AND state <> 'REMOVING'",
+            source_id,
+            ref,
+            etag,
+        )
+
+    async def defer_source(self, source_id: str, seconds: float, error_code: str) -> None:
+        """Wait (budget, GitHub down) without losing the last synced commit."""
+        await self.pool.execute(
+            "UPDATE lens.sources SET state = CASE WHEN state = 'PENDING' THEN 'PENDING' ELSE 'DEFERRED' END, "
+            "error_code = $3, next_sync_at = now() + make_interval(secs => $2), version = version + 1, "
+            "updated_at = now() WHERE id = $1 AND state <> 'REMOVING'",
+            source_id,
+            seconds,
+            error_code,
+        )
 
     # -- discovery -----------------------------------------------------------
     async def channels_to_scan(self, limit: int, every_s: int) -> list[tuple[str, str, int]]:

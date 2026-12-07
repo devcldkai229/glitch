@@ -1,9 +1,12 @@
 """Process entrypoints: api (uvicorn) and worker.
 
-`lens-worker --role=parse|outbox|janitor|all` (default all):
+`lens-worker --role=parse|sync|outbox|janitor|all` (default all):
 
-- parse: attachment discovery, parse jobs, hourly attachment recheck. It holds
-  no GitHub credential (R5); the GitHub `sync` role arrives with phase C.
+- parse: attachment discovery, parse jobs, hourly attachment recheck. It needs
+  no GitHub credential (R5).
+- sync: GitHub polling (Q6, every LENS_GITHUB_POLL_S). The only role that uses
+  the GitHub App key; it never runs a third-party parser. Off when the App is
+  not configured.
 - outbox: relay `lens.*` to SNS (LocalStack).
 - janitor: the Q3 purge every 30 s, plus hourly cleanup.
 """
@@ -31,10 +34,11 @@ from lens.metrics import metrics
 
 log = logging.getLogger("lens")
 
-ROLES = ("parse", "outbox", "janitor")
+ROLES = ("parse", "sync", "outbox", "janitor")
 DISCOVERY_IDLE_S = 30.0
 PARSE_IDLE_S = 5.0
 RECHECK_IDLE_S = 300.0
+SYNC_IDLE_S = 30.0
 OUTBOX_IDLE_S = 2.0
 PURGE_IDLE_S = 30.0  # Q3: a removed source is purged well within 5 minutes
 CLEANUP_INTERVAL_S = 3600.0
@@ -113,6 +117,7 @@ async def _worker(roles: tuple[str, ...]) -> None:
             ("parse", gated(c.parser.run_once, "parse"), PARSE_IDLE_S),
             ("recheck", gated(c.recheck.run_once, "recheck"), RECHECK_IDLE_S),
         ],
+        "sync": [("sync", gated(c.sync.run_once, "sync"), SYNC_IDLE_S)] if settings.github.app_ready else [],
         "outbox": [("outbox", c.outbox.run_once, OUTBOX_IDLE_S)],
         "janitor": [("purge", c.purger.run_once, PURGE_IDLE_S), ("cleanup", cleanup, CLEANUP_INTERVAL_S)],
     }

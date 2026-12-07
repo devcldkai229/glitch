@@ -13,8 +13,11 @@ from glitch_ai.clients.identity import GrpcUserResolver
 from glitch_ai.guard.budget import WorkloadBudget, WorkloadLimit
 from glitch_ai.guard.ratelimit import RateLimiter
 from lens.adapters.outbound.clients import GuestVisibility, MessagingFiles, SnsPublisher
+from lens.adapters.outbound.github import GitHubClient, GitHubConfig
 from lens.adapters.postgres.store import Store, create_pool
+from lens.application.github_connect import GithubConnect
 from lens.application.service import LensService
+from lens.application.sync import GithubSync
 from lens.application.worker import Discovery, OutboxRelay, Parser, Purger, Recheck
 from lens.config import Settings
 
@@ -41,9 +44,12 @@ class Container:
     files: MessagingFiles
     budgets: Budgets
     service: LensService
+    github: GitHubClient
+    connect: GithubConnect
     discovery: Discovery
     parser: Parser
     recheck: Recheck
+    sync: GithubSync
     purger: Purger
     outbox: OutboxRelay
     rate: RateLimiter
@@ -55,6 +61,7 @@ class Container:
             self.verifier.aclose,
             self.visibility.aclose,
             self.files.aclose,
+            self.github.aclose,
         ):
             try:
                 await close()
@@ -88,6 +95,19 @@ async def build(settings: Settings, *, pool_size: int = 8) -> Container:
         ask_budget=budgets.ask,
         ask_cap=settings.budgets.ask_tokens_month,
     )
+    g = settings.github
+    github = GitHubClient(
+        GitHubConfig(
+            app_id=g.app_id,
+            client_id=g.client_id,
+            client_secret=g.client_secret,
+            key_file=g.key_file,
+            app_slug=g.app_slug,
+            redirect_uri=g.redirect_uri,
+            api_url=g.api_url,
+            web_url=g.web_url,
+        )
+    )
     events = SnsPublisher(
         endpoint=settings.sns_endpoint,
         region=settings.sns_region,
@@ -106,6 +126,8 @@ async def build(settings: Settings, *, pool_size: int = 8) -> Container:
         files=files,
         budgets=budgets,
         service=service,
+        github=github,
+        connect=GithubConnect(service=service, github=github, kv=redis, enabled=g.oauth_ready),
         discovery=Discovery(store=store, community=community, visibility=visibility, files=files),
         parser=Parser(
             store=store,
@@ -115,6 +137,7 @@ async def build(settings: Settings, *, pool_size: int = 8) -> Container:
             timeout_s=float(settings.parse_timeout_s),
         ),
         recheck=Recheck(store=store, files=files),
+        sync=GithubSync(store=store, github=github, budget=budgets.sync, every_s=g.poll_s),
         purger=Purger(store=store),
         outbox=OutboxRelay(store=store, events=events),
         rate=RateLimiter(redis, "lens:rl"),
