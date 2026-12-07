@@ -28,6 +28,8 @@ $script:GlitchServices = @(
   @{ Name = "qa";           Port = 8088; RelPath = "services/qa"; Lang = "py"; Workers = @("worker") }
   # AI-5 Catch-up (no Radio): catchup-api + catchup-worker (warmer, daily, outbox, janitor).
   @{ Name = "catchup";      Port = 8089; RelPath = "services/catchup"; Lang = "py"; Workers = @("worker") }
+  # AI-9 Lens (GL-ADR-066): lens-api + lens-worker (parse, outbox, janitor/purge).
+  @{ Name = "lens";         Port = 8095; RelPath = "services/lens"; Lang = "py"; Workers = @("worker") }
 )
 
 # Every process run-all starts: one per cmd/api plus one per worker.

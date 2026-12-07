@@ -35,8 +35,8 @@ There is no Traefik route. The GitHub webhook is the only unauthenticated route.
 
 | # | Method and path | Body / query | Answer |
 |---|---|---|---|
-| 1 | `GET /v1/channels/{channel_id}/lens` | — | `200 {channel_id, lens_enabled, cloud_for_private, guest_visible, consent_version, resources: {attachments, bindings}, budgets: {ask_used, ask_cap}, version}`, with `ETag`. Version `0` means no settings row yet |
-| 2 | `PUT /v1/channels/{channel_id}/lens` | `{lens_enabled, cloud_for_private, consent_version}`; `If-Match` to update | `200` settings. `412 version_conflict`, `400 consent_outdated`. Disabling starts the purge |
+| 1 | `GET /v1/channels/{channel_id}/lens` | — | `200 {channel_id, lens_enabled, cloud_for_private, guest_visible, ai_enabled, consent_version, accepted_consent_version, resources: {attachments, bindings}, budgets: {ask_used, ask_cap}, version}`, with `ETag`. `consent_version` is the text to show now; `accepted_consent_version` is what the channel accepted (null before). Version `0` means no settings row yet |
+| 2 | `PUT /v1/channels/{channel_id}/lens` | `{lens_enabled, cloud_for_private, consent_version}`; `If-Match` to update (omit only to create) | `200` settings (same body as #1). `412 version_conflict`, `400 consent_outdated`, `400 invalid_input` (`cloud_for_private` without Lens), `403 ai_disabled` (enabling while AI is off). Disabling stops serving in the same transaction and starts the purge |
 | 3 | `GET /v1/channels/{channel_id}/lens/sources` | `cursor`, `limit` 1–50 | `200 {items: [{id, kind: ATTACHMENT\|GITHUB\|URL, title, state, sensitivity, artifacts, last_synced_at, error_code}], next_cursor}` |
 | 4 | `POST /v1/channels/{channel_id}/lens/github/start` | — | `200 {authorize_url}`: GitHub user authorization (state, PKCE). The BFF redirects to it |
 | 5 | `GET /v1/github/callback` | `code`, `state` (from GitHub, through the BFF) | `302` to the web picker with a one-time `pick` token (60 s, bound to the user and the channel) |

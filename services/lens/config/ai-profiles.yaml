@@ -1,0 +1,35 @@
+# Model routing for services/lens (AI-9, GL-ADR-030/063/066).
+# Q4: `lens.*` may use the Meta Model API (public evidence only); `lens.*.local`
+# is Ollama only and is used whenever the evidence holds private data, unless
+# the channel granted cloud_for_private. OCR never leaves the machine.
+providers:
+  meta:
+    base_url: https://api.meta.ai/v1   # META_BASE_URL overrides
+    max_concurrency: 4
+    queue_wait_s: 10
+    reasoning_effort: low
+    reasoning_budget: 1024
+  ollama:
+    base_url: http://127.0.0.1:11434   # OLLAMA_BASE_URL overrides
+    max_concurrency: 1
+    queue_wait_s: 30
+    num_ctx: 8192
+    keep_alive: 30m
+
+profiles:
+  # Quick Ask over channel evidence (lens.ask@v1), public evidence only.
+  lens.ask:
+    chain: [meta:muse-spark-1.3, ollama:qwen2.5:latest]
+    max_out: 900
+    timeout_s: 45
+    temperature: 0.1
+    reasoning_effort: low
+    reasoning_budget: 1024
+  # Same prompt when any evidence is private: never leaves the machine.
+  lens.ask.local:
+    chain: [ollama:qwen2.5:latest]
+    max_out: 900
+    timeout_s: 90
+    temperature: 0.1
+
+embeddings: {}

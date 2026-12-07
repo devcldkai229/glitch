@@ -170,6 +170,8 @@ $keys = @{
   PAYOS_CHECKSUM_KEY              = Get-Or-NewKey "PAYOS_CHECKSUM_KEY" @($existing["subscription"])
   # Search (GL-ADR-029): internal key for QA/Catch-up/BFF callers.
   SEARCH_INTERNAL_API_KEY         = Get-Or-NewKey "SEARCH_INTERNAL_API_KEY" @($existing["search"])
+  # Lens chunks for Search (AI-9): only Search holds it.
+  LENS_INTERNAL_API_KEY           = Get-Or-NewKey "LENS_INTERNAL_API_KEY" @($existing["lens"], $existing["search"])
   # LiveKit (GL-ADR-032): one secret shared by the SFU container and Media Control.
   LIVEKIT_API_SECRET              = Get-Or-NewKey "LIVEKIT_API_SECRET" @($existing["media"], (Read-DotEnv (Join-Path $root "deploy\docker\.env")))
   # Media internal reads (GL-ADR-036): Cosmetics asks who is in which voice room.
@@ -292,7 +294,7 @@ Set-DotEnv $dockerEnvPath @{
   TRAEFIK_DASHBOARD_PORT = "8079"
 } "deploy/docker"
 
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory", "qa", "catchup")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory", "qa", "catchup", "lens")) {
   $dir = & $svcDir $n
   $envPath = Join-Path $dir ".env"
   if (-not (Test-Path -LiteralPath $envPath)) {
@@ -374,6 +376,17 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_INTERNAL_URL", "COMMUNITY_INTERNAL_URL")) { $v.Remove($k) }
       $v["PORT"] = "8089"; $v["HTTP_BIND"] = "127.0.0.1"; $v["METRICS_PORT"] = "9189"; $v["WORKER_METRICS_PORT"] = "9289"
       $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"; $v["MESSAGING_INTERNAL_API_KEY"] = $keys.MESSAGING_INTERNAL_API_KEY
+      foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+      $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
+    }
+    "lens" {
+      # Lens (AI-9, GL-ADR-066): Messaging Lens key (attachments, CLEAN presign),
+      # Community gRPC + guest-visible (HTTP), SNS outbox (LocalStack only), and
+      # the key Search uses to read chunks. META_API_KEY is the owner's, never set here.
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "IDENTITY_INTERNAL_URL")) { $v.Remove($k) }
+      $v["PORT"] = "8095"; $v["HTTP_BIND"] = "127.0.0.1"; $v["METRICS_PORT"] = "9195"; $v["WORKER_METRICS_PORT"] = "9295"
+      $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"; $v["MESSAGING_LENS_KEY"] = $keys.MESSAGING_LENS_KEY
+      $v["LENS_INTERNAL_API_KEY"] = $keys.LENS_INTERNAL_API_KEY
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
       $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
     }

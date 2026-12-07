@@ -180,6 +180,16 @@ Các thư viện trên là dependency Python của uv workspace. Không gọi bi
 
 ## 8. Kế hoạch thực hiện (sau khi duyệt)
 
+**Trạng thái (2026-12-07):**
+- A1, A2, B1: xong.
+- B2: phần backend đã xong (settings và đồng ý, discovery, parse, recheck, purge, ngân sách). Màn hình đồng ý nằm ở D2.
+- Còn lại: B3 → D4.
+
+**Ghi chú triển khai:**
+- `bindings` và file đính kèm dùng chung bảng `lens.sources` (kind `ATTACHMENT`/`GITHUB`/`URL`). Vì vậy `source_id` trong sự kiện và `binding_id` trong API là cùng một id.
+- Purge gửi một `lens.source.removed` cho mỗi source và không gửi bản xoá cả channel với `source_id` null. Lý do: một sự kiện xoá cả channel đến muộn có thể xoá chunk mới sau khi channel bật lại.
+- OCR là extra `ocr` (onnxruntime và OpenCV, khoảng 150 MB). Không cài extra này thì file scan và ảnh nhận mã `ocr_unavailable`. Owner cài bằng `uv sync --all-packages --inexact --extra ocr`.
+
 | Bước | Việc | Kiểm chứng |
 |---|---|---|
 | A1 | ADR GL-ADR-066 (Proposed, chờ Accept), contract API và sự kiện, DRIFT mới | Owner duyệt ADR |

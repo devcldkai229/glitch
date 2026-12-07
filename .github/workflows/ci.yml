@@ -259,7 +259,7 @@ jobs:
         run: |
           targets="lint,typecheck,test-unit,build"
           case "${{ matrix.project }}" in
-            search|qa|catchup) targets="lint,typecheck,test-unit,test-integration,build" ;;
+            search|qa|catchup|lens) targets="lint,typecheck,test-unit,test-integration,build" ;;
           esac
           npx nx run-many -t="$targets" -p ${{ matrix.project }} --parallel=1
 

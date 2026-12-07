@@ -1,0 +1,38 @@
+"""Lens metrics (GL-ADR-061: bounded labels only, never ids, paths or text)."""
+
+from __future__ import annotations
+
+from prometheus_client import Counter, Gauge, Histogram
+
+
+class _Metrics:
+    def __init__(self) -> None:
+        self.settings_changes = Counter("lens_settings_changes_total", "Channel Lens settings changes", ["action"])
+        self.parse = Counter("lens_parse_total", "Parse jobs by format and outcome", ["format", "outcome"])
+        self.parse_seconds = Histogram(
+            "lens_parse_duration_seconds",
+            "One file: download, parse, chunk and store",
+            ["format"],
+            buckets=(0.1, 0.5, 1, 2, 5, 10, 30, 60, 120),
+        )
+        self.ocr_pages = Counter("lens_ocr_pages_total", "Pages or images sent to OCR", ["outcome"])
+        self.discovery = Counter("lens_discovery_total", "Attachment discovery passes by outcome", ["outcome"])
+        self.budget_refusals = Counter("lens_budget_refusals_total", "Hard budget refusals", ["workload"])
+        self.purge_seconds = Histogram(
+            "lens_purge_duration_seconds",
+            "Source removed to purge finished (Q3: under 300 s)",
+            buckets=(1, 5, 15, 30, 60, 120, 300, 600),
+        )
+        self.purge_oldest_age = Gauge(
+            "lens_purge_oldest_age_seconds", "Age of the oldest source still waiting for its purge"
+        )
+        self.outbox = Counter("lens_outbox_total", "Outbox relay by outcome", ["outcome"])
+        self.outbox_pending = Gauge("lens_outbox_pending", "Outbox rows not yet published")
+        self.jobs_pending = Gauge("lens_jobs_pending", "Open jobs by kind", ["kind"])
+        self.worker_last = Gauge("lens_worker_last_run_timestamp_seconds", "Unix time of the last loop pass", ["role"])
+        self.dependency_errors = Counter(
+            "lens_dependency_errors_total", "Calls to other services that failed", ["dependency"]
+        )
+
+
+metrics = _Metrics()
