@@ -1,6 +1,6 @@
 # AI-9 · Lens & Connected Knowledge: kế hoạch triển khai Phase A → D
 
-> **Status:** PLAN đã duyệt (Q1–Q8 chốt 2026-12-07) · ADR [GL-ADR-066](../architecture-decisions.md) **Proposed**, chờ owner Accept trước khi viết code service
+> **Status:** PLAN đã duyệt (Q1–Q8 chốt 2026-12-07) · ADR [GL-ADR-066](../architecture-decisions.md) **Accepted** (2026-12-07)
 > **Thiết kế gốc:** [GLITCH_AI-09_Lens_Connected_Knowledge_Master_Design.md](GLITCH_AI-09_Lens_Connected_Knowledge_Master_Design.md) (target design, PROPOSED).
 > **Quyết định của owner (2026-12-07):** làm Phase A → D. Lens chỉ chạy trên một channel khi **người dùng đã cho phép đọc** và **đã kết nối GitHub cho đúng channel đó**. Không có chế độ "đọc toàn community" và không tự kết nối.
 > Chưa viết code. Mọi mục dưới đây cần owner duyệt, nhất là §7 (các câu hỏi cần chốt).

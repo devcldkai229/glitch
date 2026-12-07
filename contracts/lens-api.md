@@ -1,4 +1,4 @@
-# Lens API (AI-9): draft for GL-ADR-066 (Proposed)
+# Lens API (AI-9): GL-ADR-066 (Accepted)
 
 Service `services/lens`, port 8095 (metrics: api 9195, worker 9295).
 

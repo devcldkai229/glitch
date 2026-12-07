@@ -1,4 +1,4 @@
-# Lens events (AI-9): draft for GL-ADR-066 (Proposed)
+# Lens events (AI-9): GL-ADR-066 (Accepted)
 
 The producer is `services/lens`, through its outbox relay. Events go to SNS topic `glitch-local-domain-events` (LocalStack only) and use the standard envelope (`schema_version 1`, CloudEvents attributes, `traceparent`).
 
