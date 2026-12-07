@@ -286,6 +286,8 @@ Set-DotEnv $dockerEnvPath @{
   ELASTIC_PASSWORD = $esPw; LIVEKIT_API_SECRET = $keys.LIVEKIT_API_SECRET
   AUTH_MODE = "jwks"; AUTH_ISSUER = $issuer; AUTH_CLIENT_ID = $clientId
   JWKS_URL = "http://host.docker.internal:8081/.well-known/jwks.json"
+  # 8088 is the Q&A service (AI-3); the Traefik dashboard moved to 8079.
+  TRAEFIK_DASHBOARD_PORT = "8079"
 } "deploy/docker"
 
 foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory", "qa", "catchup")) {
