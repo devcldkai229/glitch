@@ -18,6 +18,11 @@ chunk_claims = Counter(
     "Dirty channels processed by the chunker (retry: released with backoff after an error)",
     ["outcome"],
 )
+lens_events = Counter(
+    "search_lens_events_total",
+    "Lens events handled by the lens indexer (ok: acked, stale ones included; failed: left for redelivery)",
+    ["outcome"],
+)
 dirty_channels = Gauge("search_dirty_channels", "Channels waiting in the chunk queue")
 dirty_oldest = Gauge("search_dirty_oldest_seconds", "Age of the oldest entry in the chunk queue")
 

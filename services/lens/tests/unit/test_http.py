@@ -227,7 +227,7 @@ def test_internal_chunks_key_and_states(env: SimpleNamespace) -> None:
     assert ok.status_code == 200
     assert ok.json()["chunks"] == [{"ordinal": 0, "anchor": "p.1", "text": "x"}]
     stale = env.client.post(url, json={**body, "artifact_version": 1}, headers={"X-Glitch-Internal-Key": INTERNAL})
-    assert stale.status_code == 412  # superseded: Search acks and skips
+    assert stale.status_code == 409  # superseded: Search acks and skips
     env.store.sources[sid].s = replace(env.store.sources[sid].s, state="REMOVING")
     assert env.client.post(url, json=body, headers={"X-Glitch-Internal-Key": INTERNAL}).status_code == 404
     env.settings.lens_internal_key = ""

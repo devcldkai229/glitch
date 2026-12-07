@@ -250,6 +250,9 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
     # ---- internal: Search reads chunks (contracts/events-lens.md) ------------------
     @app.post("/internal/v1/artifacts/chunks", dependencies=[Depends(internal)])
     async def chunks(body: ChunksBody, c: Annotated[Container, Depends(container)]) -> dict[str, Any]:
-        return await c.service.chunks(_uuid(body.artifact_id, "artifact_id"), body.artifact_version)
+        try:
+            return await c.service.chunks(_uuid(body.artifact_id, "artifact_id"), body.artifact_version)
+        except VersionConflict as e:  # superseded: Search acks the stale event and skips
+            raise ApiError(409, "superseded", "a newer version of this artifact exists") from e
 
     return app

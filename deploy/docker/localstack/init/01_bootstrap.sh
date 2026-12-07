@@ -21,7 +21,7 @@ ACCOUNT="000000000000"
 TOPIC="glitch-local-domain-events"
 QUEUES=(glitch-local-realtime glitch-local-search glitch-local-moderation glitch-local-notification
         glitch-local-identity glitch-local-messaging glitch-local-community glitch-local-subscription
-        glitch-local-community-discovery)
+        glitch-local-community-discovery glitch-local-lens)
 aws() { awslocal --region "$REGION" "$@"; }
 
 TOPIC_ARN=$(aws sns create-topic --name "$TOPIC" --query TopicArn --output text)
@@ -39,6 +39,8 @@ declare -A FILTERS=(
   [glitch-local-subscription]='{"event_type":["identity.user.deletion_started"]}'
   # Home & Discover read models (GL-ADR-033): activity of public communities.
   # + trending Glints (GL-ADR-038 M3b): Publishing lifecycle and engagement.
+  # Lens (AI-9): Search's lens indexer reads only lens.* (ids only, text via the Lens API).
+  [glitch-local-lens]='{"event_type":[{"prefix":"lens."}]}'
   [glitch-local-community-discovery]='{"event_type":["message.created","message.deleted","message.author_purged","thread.created","thread.updated","member.joined","member.left","glint.published","glint.updated","glint.removed","glint.engagement"]}'
 )
 

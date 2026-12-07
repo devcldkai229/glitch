@@ -1,4 +1,5 @@
-"""Process entrypoints: api (uvicorn), indexer (SQS consumer), chunker (worker)."""
+"""Process entrypoints: api (uvicorn), indexer (SQS consumer), chunker (worker),
+lens-indexer (SQS consumer of `lens.*`, AI-9)."""
 
 from __future__ import annotations
 
@@ -133,6 +134,60 @@ async def _chunker() -> None:
     finally:
         await c.aclose()
         shutdown_tracing()
+
+
+async def _lens_indexer() -> None:
+    settings = Settings.from_env()
+    setup_logging("search", settings.log_level, unit="lens-indexer")
+    setup_tracing("search", "lens-indexer")
+    metrics.serve(settings.lens_indexer_metrics_port)
+    if not settings.sqs_lens_queue_url or not settings.lens_internal_key:
+        log.warning("SQS_LENS_QUEUE_URL or LENS_INTERNAL_API_KEY unset: lens indexer idle")
+    c = await build(settings, pool_size=2)
+    stop = _stop_event()
+    if not settings.sqs_lens_queue_url or not settings.lens_internal_key:
+        try:
+            await stop.wait()
+        finally:
+            await c.aclose()
+            shutdown_tracing()
+        return
+    lens_indexer, client = c.lens_indexer()
+
+    async def handle(batch: Sequence[Received]) -> set[str]:
+        done = await lens_indexer.handle(batch)
+        metrics.lens_events.labels(outcome="ok").inc(len(done))
+        metrics.lens_events.labels(outcome="failed").inc(len(batch) - len(done))
+        return done
+
+    consumer = SqsConsumer(
+        SqsConfig(
+            queue_url=settings.sqs_lens_queue_url,
+            endpoint=settings.sqs_endpoint,
+            region=settings.sqs_region,
+            access_key_id=settings.sqs_access_key_id,
+            secret_access_key=settings.sqs_secret_access_key,
+        ),
+        handle,
+    )
+    task = asyncio.create_task(consumer.run())
+    log.info("lens indexer started")
+    try:
+        await stop.wait()
+    except asyncio.CancelledError:
+        pass
+    finally:
+        consumer.stop()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        await client.aclose()
+        await c.aclose()
+        shutdown_tracing()
+
+
+def run_lens_indexer() -> None:
+    asyncio.run(_lens_indexer())
 
 
 def run_indexer() -> None:

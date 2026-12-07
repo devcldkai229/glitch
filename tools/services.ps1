@@ -19,7 +19,7 @@ $script:GlitchServices = @(
   @{ Name = "payment";      Port = 8096; RelPath = "services/payment"; Workers = @("outbox-relay", "payos-mock") }
   # Python (uv workspace, GL-ADR-029): entry points from services/search/pyproject.toml
   # (search-api, search-indexer, search-chunker). Skipped when uv is missing.
-  @{ Name = "search";       Port = 8090; RelPath = "services/search"; Lang = "py"; Workers = @("indexer", "chunker") }
+  @{ Name = "search";       Port = 8090; RelPath = "services/search"; Lang = "py"; Workers = @("indexer", "chunker", "lens-indexer") }
   # AI-10 Interpreter (GL-ADR-062): interpreter-api + interpreter-worker (voice capture, STT, captions).
   @{ Name = "interpreter";  Port = 8097; RelPath = "services/interpreter"; Lang = "py"; Workers = @("worker") }
   # AI-11 Voice Memory (GL-ADR-064): voice-memory-api + voice-memory-worker (capture, analysis, report, outbox).

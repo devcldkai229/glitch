@@ -14,6 +14,7 @@ import logging
 
 from glitch_ai.telemetry import setup_logging
 from search.adapters.es.index import CHUNKS_ALIAS, MESSAGES_ALIAS, MESSAGES_INDEX, chunks_body, messages_body
+from search.adapters.es.lens import LENS_ALIAS, LENS_INDEX, lens_body
 from search.application.chunker import schedule_backfill
 from search.config import Settings
 from search.container import build
@@ -29,6 +30,7 @@ async def es_init(settings: Settings) -> dict[str, object]:
             MESSAGES_INDEX, MESSAGES_ALIAS, messages_body(settings.es_shards, icu)
         )
         out: dict[str, object] = {"icu": icu, "messages_created": created_messages}
+        out["lens_created"] = await c.index.ensure_index(LENS_INDEX, LENS_ALIAS, lens_body(settings.es_shards, icu))
         if c.embedder is not None:
             created = await c.index.ensure_index(
                 c.chunks_index, CHUNKS_ALIAS, chunks_body(settings.es_shards, icu, c.embedder.dimensions)
@@ -38,6 +40,7 @@ async def es_init(settings: Settings) -> dict[str, object]:
             )
             out.update(chunks_index=c.chunks_index, chunks_created=created)
         await c.store.register_index(MESSAGES_INDEX, MESSAGES_ALIAS, None, None)
+        await c.store.register_index(LENS_INDEX, LENS_ALIAS, None, None)
         return out
     finally:
         await c.aclose()

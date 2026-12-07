@@ -16,8 +16,8 @@ The consumer is Search, on queue `glitch-local-lens`, filtered by `event_type` p
 
 Search takes the following steps:
 
-1. Fetch the chunks with `artifact_id` and `artifact_version`. A `404` or `409` means the artifact was superseded or purged; Search acks and skips.
-2. Index the chunks in `glitch-lens-chunks` with fields `channel_id`, `community_id`, `artifact_id`, `artifact_version`, `source`, `anchor`, `sensitivity`, BM25 text and an embedding.
+1. Fetch the chunks with `artifact_id` and `artifact_version`. A `404` (purged) or `409 superseded` means the event is stale; Search acks and skips. The chunks response must name the same `community_id` and `channel_id` as the event, or nothing is indexed.
+2. Index the chunks in `glitch-lens-chunks` with fields `channel_id`, `community_id`, `artifact_id`, `artifact_version`, `source`, `anchor`, `sensitivity` and BM25 text. **V1 is BM25 only** (IMPLEMENTED); an embedding field is PLANNED and will be added with a new index version behind the `glitch-lens-chunks` alias.
 3. Delete the chunks of the `supersedes` ids.
 
 Processing is idempotent on `(artifact_id, artifact_version)`. An older version arriving after a newer one is ignored.
@@ -40,5 +40,7 @@ The Q3 promise is to stop serving at once and purge within 5 minutes. It holds e
 `POST /internal/v1/retrieve` gains three optional fields:
 
 - `lens: {channel_id, active_source_ids: [...], max_sensitivity: "PUBLIC"|"PRIVATE"}`.
-- With these fields, Search also returns hits from `glitch-lens-chunks` for that channel, limited to the active sources. Each hit carries `kind: "LENS"`, plus `artifact_id`, `anchor` and `sensitivity`.
+- With these fields, Search also returns hits from `glitch-lens-chunks` for that channel, limited to the active sources and to `PUBLIC` when `max_sensitivity` is `PUBLIC`.
+- Hits come back in a **separate list `lens_evidence`** (ids `L1…`), so existing callers that read only `evidence` are unchanged. Each hit carries `kind: "LENS"`, `artifact_id`, `artifact_version`, `source_id`, `source`, `channel_id`, `title`, `path`, `commit`, `anchor`, `sensitivity`, `text` and `score`.
+- Empty `active_source_ids`, a channel the user cannot read, or AI off for the channel → `lens_evidence: []`.
 - ACL stays the same: the caller must be able to read the channel (`ReadableChannels`).

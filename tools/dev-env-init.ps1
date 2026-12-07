@@ -356,6 +356,9 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["ES_URL"] = "http://127.0.0.1:9200"; $v["ES_USERNAME"] = "elastic"; $v["ES_PASSWORD"] = $esPw
       $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
       $q = Get-SqsEnv "search"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
+      # Lens (AI-9): lens.* on their own queue; chunks read from Lens with its key.
+      $v["SQS_LENS_QUEUE_URL"] = "http://127.0.0.1:4566/000000000000/glitch-local-lens"
+      $v["LENS_INTERNAL_URL"] = "http://127.0.0.1:8095"; $v["LENS_INTERNAL_API_KEY"] = $keys.LENS_INTERNAL_API_KEY
     }
     "qa" {
       # Q&A (AI-3): Messaging read key + bot key, Search retrieve, its own ES
