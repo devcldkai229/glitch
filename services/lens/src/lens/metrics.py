@@ -34,6 +34,13 @@ class _Metrics:
         self.github_webhooks = Counter("lens_github_webhooks_total", "Verified GitHub deliveries by event", ["event"])
         self.sync = Counter("lens_sync_total", "GitHub and URL sync passes by kind and outcome", ["kind", "outcome"])
         self.sync_files = Counter("lens_sync_files_total", "Files seen by sync by action", ["kind", "action"])
+        self.asks = Counter("lens_asks_total", "Quick Ask outcomes", ["status", "model_scope"])
+        self.ask_seconds = Histogram(
+            "lens_ask_duration_seconds",
+            "Quick Ask, first event to done (model answers only)",
+            buckets=(0.5, 1, 2, 5, 10, 20, 45, 90),
+        )
+        self.citations_dropped = Counter("lens_citations_dropped_total", "Model citations removed as unknown")
         self.dependency_errors = Counter(
             "lens_dependency_errors_total", "Calls to other services that failed", ["dependency"]
         )

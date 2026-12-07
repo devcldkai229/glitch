@@ -277,3 +277,38 @@ def test_webhook_needs_a_valid_signature_and_only_schedules(env: SimpleNamespace
 def test_webhook_is_not_mounted_without_a_secret(env: SimpleNamespace) -> None:
     env.settings.github.webhook_secret = ""
     assert env.client.post("/v1/github/webhook", content=b"{}").status_code == 404
+
+
+# ---- #11 / #12 Quick Ask routes ------------------------------------------------------
+
+
+def test_ask_route_streams_sse_and_json(env: SimpleNamespace) -> None:
+    from lens.application.ask import Prepared
+
+    class FakeAsk:
+        async def prepare(self, user_id: str, channel_id: str, question: str) -> Prepared:
+            return Prepared("a1", user_id, channel_id, env.cid, question, status="")
+
+        async def stream(self, p: Prepared) -> Any:
+            yield "evidence", {"ask_id": p.ask_id, "items": []}
+            yield "delta", {"text": "Hi [E1]"}
+            yield "done", {"ask_id": p.ask_id, "status": "ANSWERED", "answer_md": "Hi [E1]"}
+
+        async def feedback(self, user_id: str, ask_id: str, rating: int, reason: str | None) -> bool:
+            return user_id == env.reader
+
+    env.client.app.state.container.ask = FakeAsk()
+    url = f"/v1/channels/{env.ch}/lens/ask"
+    r = env.client.post(url, json={"question": "q"}, headers=h(env.reader, Accept="text/event-stream"))
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    assert r.text.startswith("event: evidence\ndata: ") and "event: done" in r.text
+    r = env.client.post(url, json={"question": "q"}, headers=h(env.reader))
+    assert r.json()["status"] == "ANSWERED" and r.headers["x-ask-id"] == "a1"
+    assert env.client.post(url, json={"question": "q"}).status_code == 401
+    assert env.client.post(url, json={"question": ""}, headers=h(env.reader)).status_code == 422
+    r = env.client.post(url, json={"question": "q", "image_asset_id": uid()}, headers=h(env.reader))
+    assert r.json()["error"] == "image_not_supported"
+    fb = f"/v1/lens/asks/{uid()}/feedback"
+    assert env.client.post(fb, json={"rating": 1}, headers=h(env.reader)).status_code == 204
+    assert env.client.post(fb, json={"rating": 1}, headers=h(env.manager)).status_code == 404
+    assert env.client.post(fb, json={"rating": 5}, headers=h(env.reader)).status_code == 422

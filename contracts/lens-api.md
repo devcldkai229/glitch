@@ -45,8 +45,8 @@ There is no Traefik route. The GitHub webhook is the only unauthenticated route.
 | 8 | `POST /v1/channels/{channel_id}/lens/urls` | `{url, consent: true}` | `201` binding (kind `URL`, sensitivity `PUBLIC`, fetched within a minute, then every 24 h with ETag / Last-Modified). `422 url_rejected` with `reason` (`scheme`, `credentials`, `port`, `ip_literal`, `host`, `invalid_url`, `dns_failed`, `blocked_address`), `422 consent_required`, `409 already_bound`, `409 binding_limit` (20 URLs per channel), `409 lens_disabled`. Later fetch failures show on the source as `error_code` `url_gone`, `url_forbidden`, `url_robots_disallowed`, `url_content_type`, `url_too_large`, `url_blocked_address` (the URL stops serving) or `url_unavailable` (retried in an hour) |
 | 9 | `DELETE /v1/lens/bindings/{binding_id}` | — | `202`. Serving stops at once; the purge finishes within 5 min |
 | 10 | `POST /v1/lens/bindings/{binding_id}/sync` | — | `202`: the GitHub or URL binding is polled at the next worker pass. `MANAGE_CHANNELS` or the user who granted it (`403`); attachments and unknown ids `404`. Rate limited to one request per 5 min per binding (`429`), counted only after authorization |
-| 11 | `POST /v1/channels/{channel_id}/lens/ask` | `{question (≤ 2 000 chars), image_asset_id?}`. JSON, or SSE with `Accept: text/event-stream` | Answer below |
-| 12 | `POST /v1/lens/asks/{ask_id}/feedback` | `{rating: 1\|-1, reason?}` | `204` |
+| 11 | `POST /v1/channels/{channel_id}/lens/ask` | `{question (≤ 2 000 chars), image_asset_id?}`. JSON, or SSE with `Accept: text/event-stream` | Answer below; `X-Ask-Id` header. Checked before the stream starts: `404` (cannot read), `409 lens_disabled`, `403 ai_disabled`, `400 invalid_input`, `429 rate_limited` (10 a minute per user), `429 budget_exceeded`, `503` (Search or Community down). `image_asset_id` is PLANNED: `400 image_not_supported` for now. JSON mode answers `503` when the model is unavailable |
+| 12 | `POST /v1/lens/asks/{ask_id}/feedback` | `{rating: 1\|-1, reason?: INACCURATE\|MISSING_SOURCE\|NOT_USEFUL\|WRONG_CITATION}` | `204` (upsert). Only the asker, while the ask is kept (7 days); anyone else `404` |
 | 13 | `POST /v1/github/webhook` | GitHub `push`, `installation`, `installation_repositories` | `204`. HMAC `X-Hub-Signature-256` is required (`401` otherwise), body ≤ 1 MB. A webhook only schedules a sync; it never carries content into the index. `404` when `LENS_GITHUB_WEBHOOK_SECRET` is unset |
 
 ## Ask answer
@@ -74,7 +74,9 @@ There is no Traefik route. The GitHub webhook is the only unauthenticated route.
   - `cloud`: public evidence only;
   - `local`: there is private evidence and `cloud_for_private` is off;
   - `cloud_private`: there is private evidence and `cloud_for_private` is on.
-- **Visibility:** only the asker sees the answer in V1. It is kept for 7 days.
+- **Visibility:** only the asker sees the answer in V1. It is kept for 7 days (the question as a SHA-256 hash only) and deleted at once when Lens or AI is turned off for the channel.
+- **Evidence:** Lens chunks of sources serving *now* (a removed binding is filtered by Lens even if Search still has it) and channel messages, both from Search under the asker's channel ACL. Up to 6 Lens items and 4 messages, packed as escaped data blocks. `done.evidence` lists only the cited items; each item carries `sensitivity`.
+- **Model routing (Q4):** profile `lens.ask.local` (Ollama only) when `model_scope` is `local`, otherwise `lens.ask` (Meta first).
 
 **SSE events:**
 
@@ -83,7 +85,7 @@ There is no Traefik route. The GitHub webhook is the only unauthenticated route.
 | `evidence` | Evidence list as soon as it is retrieved |
 | `delta` | `{text}` |
 | `done` | The full answer above |
-| `error` | `{error}` |
+| `error` | `{error: "model_unavailable"}` |
 
 The server closes the stream after `done` or `error`.
 

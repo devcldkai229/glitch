@@ -12,10 +12,12 @@ from glitch_ai.clients.community import GrpcCommunityAuthz
 from glitch_ai.clients.identity import GrpcUserResolver
 from glitch_ai.guard.budget import WorkloadBudget, WorkloadLimit
 from glitch_ai.guard.ratelimit import RateLimiter
-from lens.adapters.outbound.clients import GuestVisibility, MessagingFiles, SnsPublisher
+from glitch_ai.providers.registry import ProviderRegistry, RegistryConfig
+from lens.adapters.outbound.clients import GuestVisibility, MessagingFiles, SearchRetrieve, SnsPublisher
 from lens.adapters.outbound.github import GitHubClient, GitHubConfig
 from lens.adapters.outbound.web import SafeFetcher
 from lens.adapters.postgres.store import Store, create_pool
+from lens.application.ask import AskService
 from lens.application.github_connect import GithubConnect
 from lens.application.service import LensService
 from lens.application.sync import GithubSync
@@ -46,6 +48,9 @@ class Container:
     files: MessagingFiles
     budgets: Budgets
     service: LensService
+    search: SearchRetrieve
+    registry: ProviderRegistry
+    ask: AskService
     github: GitHubClient
     connect: GithubConnect
     fetcher: SafeFetcher
@@ -68,6 +73,8 @@ class Container:
             self.files.aclose,
             self.github.aclose,
             self.fetcher.aclose,
+            self.search.aclose,
+            self.registry.aclose,
         ):
             try:
                 await close()
@@ -115,6 +122,8 @@ async def build(settings: Settings, *, pool_size: int = 8) -> Container:
         )
     )
     fetcher = SafeFetcher()
+    search = SearchRetrieve(settings.search_url, settings.search_internal_key)
+    registry = ProviderRegistry(RegistryConfig.load(settings.ai_profiles_path))
     events = SnsPublisher(
         endpoint=settings.sns_endpoint,
         region=settings.sns_region,
@@ -133,6 +142,9 @@ async def build(settings: Settings, *, pool_size: int = 8) -> Container:
         files=files,
         budgets=budgets,
         service=service,
+        search=search,
+        registry=registry,
+        ask=AskService(service=service, store=store, search=search, registry=registry, budget=budgets.ask),
         github=github,
         connect=GithubConnect(service=service, github=github, kv=redis, enabled=g.oauth_ready),
         fetcher=fetcher,

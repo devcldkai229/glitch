@@ -390,6 +390,8 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["PORT"] = "8095"; $v["HTTP_BIND"] = "127.0.0.1"; $v["METRICS_PORT"] = "9195"; $v["WORKER_METRICS_PORT"] = "9295"
       $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"; $v["MESSAGING_LENS_KEY"] = $keys.MESSAGING_LENS_KEY
       $v["LENS_INTERNAL_API_KEY"] = $keys.LENS_INTERNAL_API_KEY
+      # Quick Ask retrieves messages and Lens chunks through Search (one ACL).
+      $v["SEARCH_INTERNAL_URL"] = "http://127.0.0.1:8090"; $v["SEARCH_INTERNAL_API_KEY"] = $keys.SEARCH_INTERNAL_API_KEY
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
       $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
     }

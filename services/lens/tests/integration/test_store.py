@@ -220,3 +220,32 @@ async def test_url_binding_claim_schedule_and_sync_state(store: Store) -> None:
     await store.schedule_source(src.id)
     [(_, _, _, etag, lm)] = await store.due_url_sources(5, 86400)
     assert (etag, lm) == ('"e1"', "Tue, 01 Dec 2026 00:00:00 GMT")
+
+
+async def test_asks_history_feedback_and_purge_with_the_channel(store: Store) -> None:
+    import hashlib
+
+    ch, cid, asker, other = uid(), uid(), uid(), uid()
+    await store.put_settings(channel_id=ch, community_id=cid, lens_enabled=True, cloud_for_private=False,
+                             consent_version="v1", actor=asker, if_match=None)  # fmt: skip
+    ask_id = uid()
+    await store.save_ask(ask_id=ask_id, user_id=asker, channel_id=ch, community_id=cid,
+                         question_hash=hashlib.sha256(b"q").digest(), status="ANSWERED", model_scope="local",
+                         answer={"ask_id": ask_id, "status": "ANSWERED", "answer_md": "x [E1]"})  # fmt: skip
+    assert await store.put_feedback(ask_id=ask_id, user_id=asker, rating=1, reason=None)
+    assert await store.put_feedback(ask_id=ask_id, user_id=asker, rating=-1, reason="INACCURATE")  # upsert
+    assert not await store.put_feedback(ask_id=ask_id, user_id=other, rating=1, reason=None)
+    assert not await store.put_feedback(ask_id=uid(), user_id=asker, rating=1, reason=None)
+    row = await store.pool.fetchrow("SELECT rating, reason FROM lens.ask_feedback WHERE ask_id = $1", ask_id)
+    assert (row["rating"], row["reason"]) == (-1, "INACCURATE")
+
+    src = await store.add_url_source(channel_id=ch, community_id=cid, url="https://docs.example.com/",
+                                     title="docs", granted_by=asker)  # fmt: skip
+    assert src is not None
+    assert await store.sources_info([src.id]) == {}  # PENDING does not serve yet
+    await store.mark_synced(src.id, "", None)
+    assert (await store.sources_info([src.id]))[src.id]["url"] == "https://docs.example.com/"
+
+    await store.put_settings(channel_id=ch, community_id=cid, lens_enabled=False, cloud_for_private=False,
+                             consent_version="v1", actor=asker, if_match=1)  # fmt: skip
+    assert await store.pool.fetchval("SELECT count(*) FROM lens.asks WHERE channel_id = $1", ch) == 0

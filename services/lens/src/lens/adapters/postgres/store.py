@@ -210,6 +210,8 @@ class Store:
             return _settings(r), was
 
     async def _remove_channel(self, conn: Any, channel_id: str, reason: str) -> int:
+        # Answers quote channel content: they go with the channel's Lens data.
+        await conn.execute("DELETE FROM lens.asks WHERE channel_id = $1", channel_id)
         status = await conn.execute(
             "UPDATE lens.sources SET state = 'REMOVING', removed_at = now(), remove_reason = $2, "
             "version = version + 1, updated_at = now() WHERE channel_id = $1 AND state <> 'REMOVING'",
@@ -234,6 +236,11 @@ class Store:
             await conn.execute(
                 "UPDATE lens.channel_settings SET lens_enabled = false, version = version + 1, updated_at = now() "
                 "WHERE community_id = $1 AND lens_enabled",
+                community_id,
+            )
+            await conn.execute(
+                "DELETE FROM lens.asks WHERE channel_id IN "
+                "(SELECT channel_id FROM lens.channel_settings WHERE community_id = $1)",
                 community_id,
             )
             status = await conn.execute(
@@ -277,6 +284,58 @@ class Store:
             list(SERVING_STATES),
         )
         return {str(r["id"]): r["sensitivity"] for r in rows}
+
+    async def sources_info(self, source_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """Citation details of serving sources: kind, ref (asset id), title, url."""
+        if not source_ids:
+            return {}
+        rows = await self.pool.fetch(
+            "SELECT id, kind, ref, title, url FROM lens.sources WHERE id = ANY($1::uuid[]) AND state = ANY($2::text[])",
+            list(source_ids),
+            list(SERVING_STATES),
+        )
+        return {str(r["id"]): {"kind": r["kind"], "ref": r["ref"], "title": r["title"], "url": r["url"]} for r in rows}
+
+    # -- asks (D1) -------------------------------------------------------------
+    async def save_ask(
+        self,
+        *,
+        ask_id: str,
+        user_id: str,
+        channel_id: str,
+        community_id: str,
+        question_hash: bytes,
+        status: str,
+        model_scope: str,
+        answer: dict[str, Any],
+    ) -> None:
+        """Kept 7 days for the asker only (the janitor deletes expired rows)."""
+        await self.pool.execute(
+            "INSERT INTO lens.asks (id, user_id, channel_id, community_id, question_hash, status, model_scope, "
+            "answer, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, now() + interval '7 days')",
+            ask_id,
+            user_id,
+            channel_id,
+            community_id,
+            question_hash,
+            status,
+            model_scope,
+            json.dumps(answer),
+        )
+
+    async def put_feedback(self, *, ask_id: str, user_id: str, rating: int, reason: str | None) -> bool:
+        """Only the asker, only while the ask exists. False: not found for this user."""
+        status = await self.pool.execute(
+            "INSERT INTO lens.ask_feedback (ask_id, user_id, rating, reason) "
+            "SELECT id, user_id, $3, $4 FROM lens.asks WHERE id = $1 AND user_id = $2 AND expires_at > now() "
+            "ON CONFLICT (ask_id) DO UPDATE SET rating = EXCLUDED.rating, reason = EXCLUDED.reason, "
+            "updated_at = now()",
+            ask_id,
+            user_id,
+            rating,
+            reason,
+        )
+        return not status.endswith(" 0")
 
     async def add_attachment_source(
         self, *, channel_id: str, community_id: str, asset_id: str, title: str, sensitivity: str

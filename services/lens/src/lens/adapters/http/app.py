@@ -11,10 +11,10 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Header, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from glitch_ai.asgi import FASTAPI_TELEMETRY_OFF, ObservabilityMiddleware
@@ -48,6 +48,7 @@ from lens.metrics import metrics
 
 WRITE_LIMIT = Limit(capacity=30, per_second=0.5)
 WEBHOOK_MAX_BYTES = 1024 * 1024
+ASK_LIMIT = Limit(capacity=10, per_second=1 / 6)  # #11: ten asks a minute per user
 SYNC_LIMIT = Limit(capacity=1, per_second=1 / 300)  # #10: one manual sync per 5 minutes per binding
 
 _ERRORS: tuple[tuple[type[Exception], int, str, str], ...] = (
@@ -153,6 +154,21 @@ class BindingBody(BaseModel):
     branch: str = Field(min_length=1, max_length=200)
     path_globs: list[str] = Field(default_factory=list, max_length=10)
     consent: bool = False
+
+
+class AskBody(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    image_asset_id: str | None = None
+
+
+class FeedbackBody(BaseModel):
+    rating: Literal[1, -1]
+    reason: Literal["INACCURATE", "MISSING_SOURCE", "NOT_USEFUL", "WRONG_CITATION"] | None = None
+
+
+def _sse(event: str, data: dict[str, Any]) -> bytes:
+    body = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return f"event: {event}\ndata: {body}\n\n".encode()
 
 
 class UrlBody(BaseModel):
@@ -375,6 +391,46 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
 
         await c.service.sync_now(user_id, bid, gate)
         return Response(status_code=202)
+
+    # ---- #11 Quick Ask / #12 feedback (D1) -------------------------------------------
+    @app.post("/v1/channels/{channel_id}/lens/ask", response_model=None)
+    async def ask(
+        channel_id: str,
+        body: AskBody,
+        request: Request,
+        c: Annotated[Container, Depends(container)],
+        user_id: Annotated[str, Depends(principal)],
+    ) -> StreamingResponse | JSONResponse:
+        if body.image_asset_id:
+            raise ApiError(400, "image_not_supported", "images in questions are not supported yet")
+        await _limit(c, "ask", user_id, ASK_LIMIT)
+        prepared = await c.ask.prepare(user_id, _uuid(channel_id, "channel_id"), body.question)
+        headers = {"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "X-Ask-Id": prepared.ask_id}
+        if "text/event-stream" in (request.headers.get("accept") or ""):
+
+            async def events() -> AsyncIterator[bytes]:
+                async for event, data in c.ask.stream(prepared):
+                    yield _sse(event, data)
+
+            return StreamingResponse(events(), media_type="text/event-stream", headers=headers)
+        final: dict[str, Any] | None = None
+        async for event, data in c.ask.stream(prepared):
+            if event == "done":
+                final = data
+            elif event == "error":
+                return JSONResponse({"error": "unavailable", "message": "the model is unavailable"}, 503)
+        return JSONResponse(final or {}, headers={"Cache-Control": "no-store", "X-Ask-Id": prepared.ask_id})
+
+    @app.post("/v1/lens/asks/{ask_id}/feedback", status_code=204)
+    async def feedback(
+        ask_id: str,
+        body: FeedbackBody,
+        c: Annotated[Container, Depends(container)],
+        user_id: Annotated[str, Depends(principal)],
+    ) -> Response:
+        if not await c.ask.feedback(user_id, _uuid(ask_id, "ask_id"), body.rating, body.reason):
+            raise ApiError(404, "not_found", "not found")  # another user's ask looks like a missing one
+        return Response(status_code=204)
 
     # ---- #13 GitHub webhook (optional, production) -------------------------------
     @app.post("/v1/github/webhook", status_code=204)

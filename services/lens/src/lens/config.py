@@ -134,6 +134,8 @@ class Settings:
     messaging_url: str
     messaging_lens_key: str
     lens_internal_key: str
+    search_url: str
+    search_internal_key: str
     sns_endpoint: str
     sns_region: str
     sns_topic_arn: str
@@ -170,6 +172,9 @@ class Settings:
             messaging_lens_key=_key("MESSAGING_LENS_KEY"),
             # Search reads chunks with this key (contracts/events-lens.md).
             lens_internal_key=_key("LENS_INTERNAL_API_KEY"),
+            # Quick Ask retrieves through Search (messages + Lens chunks, one ACL).
+            search_url=os.environ.get("SEARCH_INTERNAL_URL", "http://127.0.0.1:8090"),
+            search_internal_key=_key("SEARCH_INTERNAL_API_KEY"),
             sns_endpoint=os.environ.get("SNS_ENDPOINT", ""),
             sns_region=os.environ.get("SNS_REGION", "ap-southeast-1"),
             sns_topic_arn=os.environ.get("SNS_TOPIC_ARN", ""),

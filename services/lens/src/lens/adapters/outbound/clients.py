@@ -170,6 +170,64 @@ class GuestVisibility:
         await self._http.aclose()
 
 
+@dataclass(frozen=True)
+class Retrieved:
+    """Search internal retrieve (contracts/search-api.md): messages and Lens chunks,
+    both already checked against the user's channel ACL and AI consent."""
+
+    messages: list[dict[str, Any]]
+    lens: list[dict[str, Any]]
+    ai_enabled: bool
+
+
+class SearchRetrieve:
+    def __init__(self, base_url: str, internal_key: str, *, timeout_s: float = 8.0) -> None:
+        self.enabled = bool(base_url and internal_key)
+        self._http = httpx.AsyncClient(
+            base_url=base_url.rstrip("/"), timeout=timeout_s, headers={"X-Glitch-Internal-Key": internal_key}
+        )
+
+    async def retrieve(
+        self,
+        *,
+        user_id: str,
+        community_id: str,
+        channel_id: str,
+        query: str,
+        source_ids: Sequence[str],
+        max_sensitivity: str,
+        k: int = 8,
+    ) -> Retrieved:
+        if not self.enabled:
+            raise Unavailable("search internal key not configured")
+        body: dict[str, Any] = {
+            "user_id": user_id,
+            "community_id": community_id,
+            "query": query[:1000],
+            "channel_ids": [channel_id],
+            "k": k,
+            "mode": "hybrid",
+            "lens": {
+                "channel_id": channel_id,
+                "active_source_ids": list(source_ids)[:500],
+                "max_sensitivity": max_sensitivity,
+            },
+        }
+        try:
+            r = await send(self._http, "POST", "/internal/v1/retrieve", "search.retrieve", json=body)
+        except NotFound as e:  # 401/403/404 from Search is a key or wiring problem
+            raise Unavailable("search retrieve refused") from e
+        d = r.json()
+        return Retrieved(
+            messages=list(d.get("evidence") or []),
+            lens=list(d.get("lens_evidence") or []),
+            ai_enabled=bool(d.get("ai_enabled", True)),
+        )
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "localstack", "glitch-localstack", "host.docker.internal"}
 
 
