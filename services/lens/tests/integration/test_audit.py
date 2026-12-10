@@ -1,5 +1,6 @@
 """Lens audit trail against real Postgres (migration 00006): one row per change,
-written in the change's transaction; append-only and kept; no private text."""
+written in the change's transaction; append-only with a 30-day retention
+(migration 00007); no private text."""
 
 from __future__ import annotations
 
@@ -106,7 +107,7 @@ async def test_system_disable_and_message_deletion(store: Store) -> None:
     assert a2 == [("USER", "LENS_ENABLED", None), ("SYSTEM", "LENS_DISABLED", "AI_DISABLED")]
 
 
-async def test_append_only_and_kept(store: Store) -> None:
+async def test_append_only_and_fresh_rows_kept(store: Store) -> None:
     ch, cid, manager = uid(), uid(), uid()
     await store.put_settings(channel_id=ch, community_id=cid, lens_enabled=True, cloud_for_private=False,
                              consent_version="v1", actor=manager, if_match=None)  # fmt: skip
@@ -122,9 +123,29 @@ async def test_append_only_and_kept(store: Store) -> None:
             cid,
             ch,
         )
-    await store.janitor()  # retention is not decided yet: the janitor never touches the audit
+    await store.janitor()  # a fresh row is inside the retention
     assert len(await _rows(store, ch)) == 1
 
     page = await store.list_audit(ch, None, 10)
     assert [(e.action, e.actor_id) for e in page] == [("LENS_ENABLED", manager)]
     assert await store.list_audit(ch, page[0].id, 10) == []
+
+
+async def test_retention_deletes_only_rows_past_30_days(store: Store) -> None:
+    ch, cid = uid(), uid()
+    insert = (
+        "INSERT INTO lens.audit_events (id, at, community_id, channel_id, actor_type, action, target_type) "
+        "VALUES ($1, now() - make_interval(days => $2), $3, $4, 'SYSTEM', 'LENS_DISABLED', 'CHANNEL')"
+    )
+    old, young = uid(), uid()
+    await store.pool.execute(insert, old, 31, cid, ch)
+    await store.pool.execute(insert, young, 29, cid, ch)
+
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):  # inside the retention: still refused
+        await store.pool.execute("DELETE FROM lens.audit_events WHERE id = $1", young)
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):  # expired rows still cannot be edited
+        await store.pool.execute("UPDATE lens.audit_events SET reason = 'x' WHERE id = $1", old)
+
+    assert await store.expire_audit(batch=1) >= 1  # batches until nothing expired is left
+    left = [str(r["id"]) for r in await store.pool.fetch("SELECT id FROM lens.audit_events WHERE channel_id = $1", ch)]
+    assert left == [young]

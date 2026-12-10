@@ -134,6 +134,14 @@ def _traceparent() -> str | None:
     return inject({}).get("traceparent")
 
 
+# Owner decision 2026-12-10. The trigger in migration 00007 refuses to delete a
+# younger row, so this constant and that interval must change together.
+AUDIT_RETENTION_DAYS = 30
+_EXPIRE_AUDIT = (
+    "DELETE FROM lens.audit_events WHERE id IN (SELECT id FROM lens.audit_events "
+    "WHERE at < now() - make_interval(days => $2) ORDER BY at LIMIT $1)"
+)
+
 _INSERT_AUDIT = (
     "INSERT INTO lens.audit_events (id, community_id, channel_id, actor_type, actor_id, action, target_type, "
     "target_id, reason, request_id, details) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)"
@@ -1198,4 +1206,17 @@ class Store:
             "DELETE FROM lens.artifacts WHERE state = 'SUPERSEDED' AND created_at < now() - interval '1 day'",
         ):
             n += int((await self.pool.execute(sql)).split()[-1])
+        return n + await self.expire_audit()
+
+    async def expire_audit(self, batch: int = 5000, max_batches: int = 20) -> int:
+        """Delete audit rows past AUDIT_RETENTION_DAYS in short batches, so one
+        hourly pass never holds a long lock; what is left goes next hour."""
+        n = 0
+        for _ in range(max_batches):
+            done = int((await self.pool.execute(_EXPIRE_AUDIT, batch, AUDIT_RETENTION_DAYS)).split()[-1])
+            n += done
+            if done < batch:
+                break
+        if n:
+            metrics.audit_expired.inc(n)
         return n

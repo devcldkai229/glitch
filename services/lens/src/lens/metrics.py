@@ -13,6 +13,9 @@ class _Metrics:
             "Audit rows written with their change (lens.audit_events), by action and actor type",
             ["action", "actor_type"],
         )
+        self.audit_expired = Counter(
+            "lens_audit_events_expired_total", "Audit rows deleted by the 30-day retention (janitor)"
+        )
         self.parse = Counter("lens_parse_total", "Parse jobs by format and outcome", ["format", "outcome"])
         self.parse_seconds = Histogram(
             "lens_parse_duration_seconds",

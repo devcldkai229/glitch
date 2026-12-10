@@ -3927,7 +3927,7 @@ export const vi: Messages = {
     },
     activity: {
       title: "Nhật ký hoạt động",
-      hint: "Ai đã thay đổi Lens trong kênh này và vào lúc nào. Chỉ người quản lý kênh xem được.",
+      hint: "Ai đã thay đổi Lens trong kênh này và vào lúc nào, trong 30 ngày gần nhất. Chỉ người quản lý kênh xem được.",
       empty: "Chưa có gì được ghi lại.",
       loadFailed: "Không tải được nhật ký hoạt động.",
       you: "Bạn",

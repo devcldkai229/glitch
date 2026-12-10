@@ -3929,7 +3929,7 @@ export const en = {
     },
     activity: {
       title: "Activity log",
-      hint: "Who changed Lens in this channel, and when. Visible to moderators only.",
+      hint: "Who changed Lens in this channel, and when, over the last 30 days. Visible to moderators only.",
       empty: "Nothing recorded yet.",
       loadFailed: "The activity log could not be loaded.",
       you: "You",
