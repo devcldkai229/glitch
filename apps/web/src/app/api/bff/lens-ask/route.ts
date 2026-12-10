@@ -5,6 +5,7 @@ import { bffAuthOptions } from "@/lib/auth";
 import { BUCKETS, rateLimit } from "@/lib/bff/rate-limit";
 import { appOriginFrom, BodyTooLarge, checkSameOrigin, readBoundedBody } from "@/lib/bff/request-guard";
 import { serviceUrl } from "@/lib/bff/services";
+import { parseAskBody, safeAskId, upstreamFailure } from "@/lib/lens/bff";
 
 /**
  * Lens Quick Ask (AI-9) SSE proxy: POST /api/bff/lens-ask {channel_id, question}
@@ -15,11 +16,9 @@ import { serviceUrl } from "@/lib/bff/services";
  */
 
 const MAX_BODY_BYTES = 8 * 1024;
-const MAX_QUESTION = 2000;
 // Upper bound for one answer: connect + retrieval + generation (local model may queue).
 const TOTAL_TIMEOUT_MS = 120_000;
 const CONNECT_TIMEOUT_MS = 15_000;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function json(status: number, error: string, message: string, headers?: Record<string, string>) {
   return NextResponse.json({ error, message }, { status, headers });
@@ -44,16 +43,9 @@ export async function POST(req: Request): Promise<Response> {
     if (err instanceof BodyTooLarge) return json(413, "invalid_input", "Body too large");
     throw err;
   }
-  let parsed: { channel_id?: unknown; question?: unknown };
-  try {
-    parsed = JSON.parse(raw) as typeof parsed;
-  } catch {
-    return json(400, "invalid_input", "JSON body required");
-  }
-  const channelId = typeof parsed.channel_id === "string" ? parsed.channel_id : "";
-  const question = typeof parsed.question === "string" ? parsed.question.trim() : "";
-  if (!UUID_RE.test(channelId)) return json(400, "invalid_input", "channel_id must be a UUID");
-  if (!question || question.length > MAX_QUESTION) return json(400, "invalid_input", "question must be 1-2000 characters");
+  const body = parseAskBody(raw);
+  if ("error" in body) return json(body.status, body.error, body.message);
+  const { channelId, question } = body;
 
   const upstream = new AbortController();
   const onClientAbort = () => upstream.abort();
@@ -68,7 +60,7 @@ export async function POST(req: Request): Promise<Response> {
 
   let res: Response;
   try {
-    res = await fetch(serviceUrl("lens", `/v1/channels/${channelId.toLowerCase()}/lens/ask`), {
+    res = await fetch(serviceUrl("lens", `/v1/channels/${channelId}/lens/ask`), {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "text/event-stream" },
       body: JSON.stringify({ question }),
@@ -84,21 +76,11 @@ export async function POST(req: Request): Promise<Response> {
   const type = res.headers.get("content-type") ?? "";
   if (!res.ok || !type.startsWith("text/event-stream") || !res.body) {
     cleanup();
-    const text = await res.text().catch(() => "");
-    let code = "http_error";
-    let message = `lens answered ${res.status}`;
-    try {
-      const b = JSON.parse(text) as { error?: string; message?: string; detail?: { error?: string; message?: string } };
-      const e = b.detail ?? b;
-      if (e.error) code = e.error;
-      if (e.message) message = e.message;
-    } catch {
-      /* non-JSON error body */
-    }
+    const failure = upstreamFailure(res.status, res.ok, await res.text().catch(() => ""));
     const headers: Record<string, string> = {};
     const ra = res.headers.get("retry-after");
     if (ra) headers["Retry-After"] = ra;
-    return json(res.ok ? 502 : res.status, code, message, headers);
+    return json(failure.status, failure.error, failure.message, headers);
   }
 
   const reader = res.body.getReader();
@@ -130,7 +112,7 @@ export async function POST(req: Request): Promise<Response> {
     "x-accel-buffering": "no",
     "x-content-type-options": "nosniff",
   });
-  const askId = res.headers.get("x-ask-id");
-  if (askId && UUID_RE.test(askId)) out.set("x-ask-id", askId);
+  const askId = safeAskId(res.headers.get("x-ask-id"));
+  if (askId) out.set("x-ask-id", askId);
   return new Response(stream, { status: 200, headers: out });
 }

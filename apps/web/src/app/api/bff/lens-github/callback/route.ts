@@ -3,6 +3,7 @@ import { type NextRequest, NextResponse } from "next/server";
 
 import { bffAuthOptions } from "@/lib/auth";
 import { serviceUrl } from "@/lib/bff/services";
+import { callbackFailure, callbackInput, pickFragment } from "@/lib/lens/bff";
 
 /**
  * GitHub OAuth callback for Lens (AI-9 C1, contract lens-api.md #5).
@@ -14,9 +15,6 @@ import { serviceUrl } from "@/lib/bff/services";
  * Referer header. The GitHub code never leaves this request.
  */
 
-const CODE_RE = /^[A-Za-z0-9_-]{1,100}$/;
-const STATE_RE = /^[A-Za-z0-9_-]{20,128}$/;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PICKER = "/app/lens/github";
 
 function go(req: NextRequest, path: string, fragment: Record<string, string>) {
@@ -37,10 +35,9 @@ export async function GET(req: NextRequest) {
     // cannot finish it, so the user starts again from the channel.
     return go(req, "/login", {});
   }
-  if (q.get("error")) return go(req, PICKER, { error: "github_denied" });
-  const code = q.get("code") ?? "";
-  const state = q.get("state") ?? "";
-  if (!CODE_RE.test(code) || !STATE_RE.test(state)) return go(req, PICKER, { error: "invalid_state" });
+  const input = callbackInput(q);
+  if ("error" in input) return go(req, PICKER, { error: input.error });
+  const { code, state } = input;
 
   let res: Response;
   try {
@@ -55,23 +52,9 @@ export async function GET(req: NextRequest) {
     return go(req, PICKER, { error: "unavailable" });
   }
   if (!res.ok) {
-    let err = res.status >= 500 ? "unavailable" : "invalid_state";
-    try {
-      const b = (await res.json()) as { error?: string };
-      if (typeof b.error === "string" && /^[a-z_]{1,40}$/.test(b.error)) err = b.error;
-    } catch {
-      /* non-JSON */
-    }
-    return go(req, PICKER, { error: err });
+    const b: unknown = await res.json().catch(() => null);
+    return go(req, PICKER, { error: callbackFailure(res.status, b) });
   }
-  let body: { pick_token?: unknown; channel_id?: unknown };
-  try {
-    body = (await res.json()) as typeof body;
-  } catch {
-    return go(req, PICKER, { error: "unavailable" });
-  }
-  const pick = typeof body.pick_token === "string" ? body.pick_token : "";
-  const channel = typeof body.channel_id === "string" ? body.channel_id : "";
-  if (!STATE_RE.test(pick) || !UUID_RE.test(channel)) return go(req, PICKER, { error: "unavailable" });
-  return go(req, PICKER, { pick, channel });
+  const body: unknown = await res.json().catch(() => null);
+  return go(req, PICKER, pickFragment(body));
 }

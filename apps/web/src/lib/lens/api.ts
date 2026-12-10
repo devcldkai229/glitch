@@ -69,8 +69,13 @@ export function putLensSettings(
   });
 }
 
-export function listLensSources(channelId: string, signal?: AbortSignal) {
-  return bffFetch<{ items: LensSource[]; next_cursor: string | null }>(`${ch(channelId)}/sources?limit=50`, { signal });
+export const LENS_SOURCES_PAGE = 50;
+
+/** One page of a channel's sources (keyset on id); `cursor` is the previous page's `next_cursor`. */
+export function listLensSources(channelId: string, cursor: string | null, signal?: AbortSignal) {
+  const q = new URLSearchParams({ limit: String(LENS_SOURCES_PAGE) });
+  if (cursor) q.set("cursor", cursor);
+  return bffFetch<{ items: LensSource[]; next_cursor: string | null }>(`${ch(channelId)}/sources?${q}`, { signal });
 }
 
 export function startGithubConnect(channelId: string) {

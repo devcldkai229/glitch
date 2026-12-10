@@ -1,9 +1,9 @@
 "use client";
 
 import { IconBrandGithub } from "@tabler/icons-react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, Globe, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { ErrorState } from "@/components/common/states";
@@ -28,7 +28,8 @@ import { isGithubUrl, RETURN_KEY } from "@/lib/lens/flow";
 import { cn } from "@/lib/utils";
 
 import { LensAsk } from "./lens-ask";
-import { lensErrorKey } from "./lens-errors";
+import { LensConfirm } from "./lens-confirm";
+import { lensErrorKey, sourceErrorKey } from "./lens-errors";
 
 const BUSY_STATES = new Set(["PENDING", "SYNCING", "REMOVING"]);
 const CHECKBOX = "mt-0.5 size-4 shrink-0 accent-[var(--glitch-accent)]";
@@ -45,6 +46,7 @@ export function LensPanel({ channelId }: { channelId: string }) {
   const canManage = can("MANAGE_CHANNELS") || can("ADMINISTRATOR");
   const queryClient = useQueryClient();
   const settingsKey = ["lens", channelId, "settings"] as const;
+  const [confirmOff, setConfirmOff] = useState(false);
 
   const settings = useQuery({
     queryKey: settingsKey,
@@ -144,14 +146,20 @@ export function LensPanel({ channelId }: { channelId: string }) {
             variant="outline"
             className="w-full"
             disabled={save.isPending}
-            onClick={() => {
-              if (window.confirm(t("lens.disableConfirm"))) {
-                save.mutate({ lens_enabled: false, cloud_for_private: false, consent_version: s.consent_version });
-              }
-            }}
+            onClick={() => setConfirmOff(true)}
           >
             {t("lens.disable")}
           </Button>
+          <LensConfirm
+            open={confirmOff}
+            onOpenChange={setConfirmOff}
+            title={t("lens.disable")}
+            body={t("lens.disableConfirm")}
+            confirmLabel={t("lens.disable")}
+            onConfirm={() =>
+              save.mutate({ lens_enabled: false, cloud_for_private: false, consent_version: s.consent_version })
+            }
+          />
         </section>
       ) : null}
     </div>
@@ -191,13 +199,18 @@ function Sources({ channelId, canManage }: { channelId: string; canManage: boole
   const f = useFormat();
   const queryClient = useQueryClient();
   const key = ["lens", channelId, "sources"] as const;
-  const q = useQuery({
+  const [removeId, setRemoveId] = useState<string | null>(null);
+  const q = useInfiniteQuery({
     queryKey: key,
-    queryFn: ({ signal }) => listLensSources(channelId, signal),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => listLensSources(channelId, pageParam, signal),
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
     staleTime: 15_000,
     // Keep polling while a source is still moving between states.
-    refetchInterval: (query) => (query.state.data?.items.some((x) => BUSY_STATES.has(x.state)) ? 15_000 : false),
+    refetchInterval: (query) =>
+      query.state.data?.pages.some((p) => p.items.some((x) => BUSY_STATES.has(x.state))) ? 15_000 : false,
   });
+  const items = useMemo(() => (q.data?.pages ?? []).flatMap((p) => p.items), [q.data]);
 
   const remove = useMutation({
     mutationFn: removeLensBinding,
@@ -225,14 +238,14 @@ function Sources({ channelId, canManage }: { channelId: string; canManage: boole
         <ErrorState compact title={t("lens.loadFailed")} onRetry={() => void q.refetch()} />
       ) : !q.data ? (
         <div className="h-16 animate-pulse rounded-lg bg-glitch-surface motion-reduce:animate-none" />
-      ) : q.data.items.length === 0 ? (
+      ) : items.length === 0 ? (
         <div className="rounded-lg border border-dashed border-glitch-border/60 px-3 py-4 text-center">
           <p className="text-xs font-medium text-glitch-text">{t("lens.noSources")}</p>
           <p className="mt-0.5 text-[11px] text-glitch-muted">{t("lens.noSourcesHint")}</p>
         </div>
       ) : (
         <ul className="space-y-1.5">
-          {q.data.items.map((src) => (
+          {items.map((src) => (
             <li key={src.id} className="rounded-lg border border-glitch-border/50 bg-glitch-surface/20 px-2.5 py-2">
               <div className="flex items-center gap-2">
                 <SourceIcon kind={src.kind} />
@@ -259,7 +272,11 @@ function Sources({ channelId, canManage }: { channelId: string; canManage: boole
                     <time dateTime={src.last_synced_at}>{t("lens.lastSynced", { time: f.relative(src.last_synced_at) })}</time>
                   </>
                 ) : null}
-                {src.error_code ? <span className="truncate">· {src.error_code}</span> : null}
+                {src.error_code ? (
+                  <span className="truncate" title={src.error_code}>
+                    · {t(sourceErrorKey(src.error_code))}
+                  </span>
+                ) : null}
                 {canManage && src.kind !== "ATTACHMENT" && src.state !== "REMOVING" ? (
                   <span className="ml-auto flex shrink-0 gap-0.5">
                     <Button
@@ -280,9 +297,7 @@ function Sources({ channelId, canManage }: { channelId: string; canManage: boole
                       className="h-6 w-6 p-0"
                       aria-label={t("lens.remove")}
                       disabled={remove.isPending}
-                      onClick={() => {
-                        if (window.confirm(t("lens.removeConfirm"))) remove.mutate(src.id);
-                      }}
+                      onClick={() => setRemoveId(src.id)}
                     >
                       <Trash2 className="size-3" aria-hidden />
                     </Button>
@@ -293,6 +308,27 @@ function Sources({ channelId, canManage }: { channelId: string; canManage: boole
           ))}
         </ul>
       )}
+      {q.hasNextPage ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="w-full text-xs"
+          disabled={q.isFetchingNextPage}
+          onClick={() => void q.fetchNextPage()}
+        >
+          {q.isFetchingNextPage ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> : null}
+          {t("lens.loadMore")}
+        </Button>
+      ) : null}
+      <LensConfirm
+        open={removeId !== null}
+        onOpenChange={(open) => !open && setRemoveId(null)}
+        title={t("lens.remove")}
+        body={t("lens.removeConfirm")}
+        confirmLabel={t("lens.remove")}
+        onConfirm={() => removeId && remove.mutate(removeId)}
+      />
     </section>
   );
 }
