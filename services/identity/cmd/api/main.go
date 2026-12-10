@@ -304,6 +304,7 @@ func main() {
 			Relation: &friendrelation.Handler{Profiles: repo, Friends: friendRepo},
 			DM:       &dmeligibility.Handler{Friends: friendRepo},
 		},
+		Ops: wireOps(purgeCtx, cfg, db, signer),
 		Follows: httpapi.FollowDeps{
 			Follow:    &follows.FollowHandler{Deps: followDeps},
 			Accept:    &follows.AcceptHandler{Deps: followDeps},

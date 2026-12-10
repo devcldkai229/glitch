@@ -131,6 +131,21 @@ if (-not (Test-Path -LiteralPath $signingKey)) {
   if (-not (Test-Path -LiteralPath $signingKey)) { throw "could not create the signing key (go run ./cmd/auth-keygen)." }
   Write-Host "  created signing key under %USERPROFILE%\.glitch\auth"
 }
+# Ops realm (GL-ADR-068): its own issuer, signing key and MFA key, never the user ones.
+$opsIssuer = $idEnv["AUTH_OPS_ISSUER"]
+if (Test-Placeholder $opsIssuer) { $opsIssuer = "https://auth.glitch.local/ops" }
+$opsSigningKey = $idEnv["AUTH_OPS_SIGNING_KEY_FILE"]
+if (Test-Placeholder $opsSigningKey) { $opsSigningKey = Join-Path $env:USERPROFILE ".glitch\auth\ops-signing.pem" }
+$opsMfaKey = $idEnv["AUTH_OPS_MFA_KEY_FILE"]
+if (Test-Placeholder $opsMfaKey) { $opsMfaKey = Join-Path $env:USERPROFILE ".glitch\auth\ops-mfa.b64" }
+Push-Location (Join-Path $root "services\identity")
+try {
+  if (-not (Test-Path -LiteralPath $opsSigningKey)) { go run ./cmd/auth-keygen -out $opsSigningKey | Out-Null }
+  if (-not (Test-Path -LiteralPath $opsMfaKey)) { go run ./cmd/auth-keygen -aes -out $opsMfaKey | Out-Null }
+} finally { Pop-Location }
+if (-not (Test-Path -LiteralPath $opsSigningKey) -or -not (Test-Path -LiteralPath $opsMfaKey)) {
+  throw "could not create the ops keys (go run ./cmd/auth-keygen)."
+}
 
 # Local role password: every <svc>_app/_migrate role shares the one Identity
 # already connects with (deploy/docker/postgres/init), so reuse it from
@@ -281,6 +296,10 @@ foreach ($k in @("DATABASE_URL", "MIGRATION_DATABASE_URL")) {
 }
 $idVals["AUTH_ISSUER"] = $issuer; $idVals["AUTH_CLIENT_ID"] = $clientId
 $idVals["AUTH_SIGNING_KEY_FILE"] = $signingKey
+$idVals["AUTH_OPS_ISSUER"] = $opsIssuer
+$idVals["AUTH_OPS_SIGNING_KEY_FILE"] = $opsSigningKey
+$idVals["AUTH_OPS_MFA_KEY_FILE"] = $opsMfaKey
+$idVals["OPS_BFF_KEY"] = Get-Or-NewKey "OPS_BFF_KEY" @($idEnv)
 if (Test-Placeholder $idEnv["SMTP_ADDR"]) { $idVals["SMTP_ADDR"] = "localhost:1025"; $idVals["SMTP_FROM"] = "GLITCH <no-reply@glitch.local>" }
 if (Test-Placeholder $idEnv["WEB_BASE_URL"]) { $idVals["WEB_BASE_URL"] = "http://localhost:3000" }
 Set-DotEnv $identityEnvPath $idVals "identity"

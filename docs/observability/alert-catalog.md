@@ -84,7 +84,7 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P2 | `SagaInstancesFailedOpen` | team-payments | `max by (service, saga) (saga_failed_instances) > 0` | 5m | Purchases are left half done until an operator resolves them. | [#saga](runbooks.md#saga) |
 | P3 | `PaymentLateSuccessRefunds` | team-payments | `sum(increase(payment_refunds_total{reason="LATE_PAYMENT", outcome="requested"}[1h])) >= 3` | — | Users paid too late, were refunded, and must buy again. | [#payment-late-success](runbooks.md#payment-late-success) |
 
-### #alerts-security (7)
+### #alerts-security (10)
 
 | Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
 |---|---|---|---|---|---|---|
@@ -95,6 +95,9 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P2 | `RefreshTokenReuse` | team-security | `increase(identity_auth_refresh_reuse_total[10m]) >= 3` | — | Possible session theft; the affected sessions are revoked and those users must sign in again. | [#refresh-reuse](runbooks.md#refresh-reuse) |
 | P2 | `AuthEmailSendFailing` | team-identity | `increase(identity_auth_email_send_failures_total[15m]) >= 3` | — | New users cannot verify their email and nobody can reset a password. | [#auth-email](runbooks.md#auth-email) |
 | P3 | `RateLimitedSpike` | team-security | `sum by (service) (rate(http_server_requests_total{code="429"}[5m])) * 60 > 60` | 10m | A client is being throttled (abuse, or a buggy retry loop in the web app). | [#rate-limited](runbooks.md#rate-limited) |
+| P2 | `OpsIntrospectionUnavailable` | team-identity | `sum by (service) (increase(ops_introspect_requests_total{result="unavailable"}[5m])) >= 3` | 5m | Operators cannot run any write on the service (refund retry, settlements, suspensions); reads keep working. | [#ops-introspection](runbooks.md#ops-introspection) |
+| P3 | `OpsStaffLoginFailures` | team-security | `sum(increase(ops_auth_logins_total{job="identity", result=~"invalid\|locked"}[15m])) >= 10` | — | Someone is guessing staff credentials, or a staff member is locked out of the Operations Center for 15 minutes. | [#ops-login-failures](runbooks.md#ops-login-failures) |
+| P3 | `OpsAuditRetentionStalled` | team-identity | `(time() - max(ops_audit_retention_last_run_timestamp_seconds{job="identity"})) > 7200 and … > 0` | 15m | Operator audit rows older than 365 days are not deleted on time; nothing is lost. | [#ops-audit-retention](runbooks.md#ops-audit-retention) |
 
 ### #alerts-infrastructure (24)
 

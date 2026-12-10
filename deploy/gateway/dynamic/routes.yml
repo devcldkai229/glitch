@@ -38,6 +38,15 @@ http:
       service: identity
       middlewares: [glitch-deny-edge]
       priority: 200
+    # Ops routes of every service never cross the public edge (GL-ADR-068):
+    # only the ops BFF, on the internal network, calls /ops/auth/* and /ops/v1/*
+    # on each service's port. Highest priority, so no service router wins.
+    ops-edge-block:
+      rule: Host(`api.localhost`) && PathRegexp(`^/[a-z0-9-]+/ops(/|$)`)
+      entryPoints: [web]
+      service: identity
+      middlewares: [glitch-deny-edge]
+      priority: 300
     community-health:
       rule: Host(`api.localhost`) && PathPrefix(`/community/health`)
       entryPoints: [web]

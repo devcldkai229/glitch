@@ -1333,3 +1333,84 @@ tests:
               logs: '{service_name="lens", unit="api"} |= "ask"'
               traces: http://localhost:16686/search?service=lens&minDuration=20s
               runbook: docs/observability/runbooks.md#lens-ask
+
+  # Ops staff login: ten failed steps in 15 min fire; nine do not.
+  - name: ops staff login failures
+    interval: 1m
+    input_series:
+      - series: 'ops_auth_logins_total{job="identity", unit="api", result="invalid"}'
+        values: '0 3 6 9 9 9'
+      - series: 'ops_auth_logins_total{job="identity", unit="api", result="locked"}'
+        values: '0 0 0 1 1 1'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: OpsStaffLoginFailures
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OpsStaffLoginFailures
+        exp_alerts:
+          - exp_labels: { alertname: OpsStaffLoginFailures, priority: P3, severity: info, channel: security, owner: team-security, service: identity }
+            exp_annotations:
+              summary: "10 failed staff sign-in steps in 15 minutes."
+              impact: Someone is guessing staff credentials, or a staff member is locked out of the Operations Center for 15 minutes.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+              logs: '{service_name="identity"} |= "ops auth"'
+              traces: http://localhost:16686/search?service=identity&operation=POST%20%2Fops%2Fauth%2Flogin
+              runbook: docs/observability/runbooks.md#ops-login-failures
+
+  # Introspection: unavailable answers for 5 min fire per service; allowed ones never.
+  - name: ops introspection unavailable
+    interval: 1m
+    input_series:
+      - series: 'ops_introspect_requests_total{job="payment", service="payment", result="unavailable"}'
+        values: '0+2x15'
+      - series: 'ops_introspect_requests_total{job="commerce", service="commerce", result="allowed"}'
+        values: '0+50x15'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: OpsIntrospectionUnavailable
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: OpsIntrospectionUnavailable
+        exp_alerts:
+          - exp_labels: { alertname: OpsIntrospectionUnavailable, priority: P2, severity: warning, channel: security, owner: team-identity, service: payment }
+            exp_annotations:
+              summary: "payment failed 10 ops introspection calls to Identity in 5 minutes."
+              impact: Operators cannot run any write on payment (refund retry, settlements, suspensions); reads keep working.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=payment
+              logs: '{service_name="payment"} |= "introspect"'
+              traces: http://localhost:16686/search?service=payment
+              runbook: docs/observability/runbooks.md#ops-introspection
+
+  # Ops audit retention: a disabled realm (gauge 0) is silent; a stale pass fires.
+  - name: ops audit retention stalled
+    interval: 5m
+    input_series:
+      - series: 'ops_audit_retention_last_run_timestamp_seconds{job="identity", unit="api"}'
+        values: '300x40'
+      - series: 'ops_audit_retention_last_run_timestamp_seconds{job="identity", unit="worker"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: OpsAuditRetentionStalled
+        exp_alerts: []
+      - eval_time: 2h30m
+        alertname: OpsAuditRetentionStalled
+        exp_alerts:
+          - exp_labels: { alertname: OpsAuditRetentionStalled, priority: P3, severity: info, channel: security, owner: team-identity, service: identity }
+            exp_annotations:
+              summary: "The ops audit retention pass has not run for 2h 25m 0s."
+              impact: Operator audit rows older than 365 days are not deleted on time; nothing is lost.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+              logs: '{service_name="identity"} |= "ops audit retention"'
+              traces: http://localhost:16686/search?service=identity
+              runbook: docs/observability/runbooks.md#ops-audit-retention
+  - name: ops audit retention silent while the realm is disabled
+    interval: 5m
+    input_series:
+      - series: 'ops_audit_retention_last_run_timestamp_seconds{job="identity", unit="api"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: OpsAuditRetentionStalled
+        exp_alerts: []

@@ -91,6 +91,8 @@ type Deps struct {
 	Friends FriendDeps
 	// Follows (GL-ADR-039).
 	Follows FollowDeps
+	// Staff realm and ops tokens (GL-ADR-068).
+	Ops OpsDeps
 }
 
 // NewMux returns the HTTP handler for Identity.
@@ -123,6 +125,7 @@ func NewMux(deps Deps) http.Handler {
 	mux.HandleFunc("GET /.well-known/openid-configuration", handleOpenIDConfig(deps.Issuer, deps.JWKSURI))
 
 	internalMW := RequireInternalKey(deps.InternalKey)
+	registerOps(mux, deps.Ops, internalMW)
 	mux.Handle("POST /internal/users/provision", internalMW(http.HandlerFunc(handleProvision(deps.Provision))))
 	mux.Handle("POST /internal/users/resolve-batch", internalMW(http.HandlerFunc(handleResolveBatch(deps.ResolveBatch))))
 	mux.Handle("POST /internal/users/blocks/check", internalMW(http.HandlerFunc(handleCheckBlocks(deps.CheckBlocks))))

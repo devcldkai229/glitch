@@ -85,3 +85,46 @@ groups:
           logs: '{service_name="{{ $labels.service }}"} | code="429"'
           traces: http://localhost:16686/search?service={{ $labels.service }}
           runbook: docs/observability/runbooks.md#rate-limited
+      - alert: OpsStaffLoginFailures
+        # Wrong staff passwords or MFA codes at the ops login (GL-ADR-068).
+        # Identity locks a staff account for 15 min after 5 failures; staff
+        # are few, so ten failures in 15 minutes is a probe or a stolen
+        # password, not typing mistakes.
+        expr: sum(increase(ops_auth_logins_total{job="identity", result=~"invalid|locked"}[15m])) >= 10
+        for: 0m
+        labels: { priority: P3, severity: info, channel: security, owner: team-security, service: identity }
+        annotations:
+          summary: "{{ $value | humanize }} failed staff sign-in steps in 15 minutes."
+          impact: Someone is guessing staff credentials, or a staff member is locked out of the Operations Center for 15 minutes.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "ops auth"'
+          traces: http://localhost:16686/search?service=identity&operation=POST%20%2Fops%2Fauth%2Flogin
+          runbook: docs/observability/runbooks.md#ops-login-failures
+      - alert: OpsIntrospectionUnavailable
+        # A service could not reach Identity to introspect an ops session. It
+        # fails closed (503), so every operator write on that service stops.
+        expr: sum by (service) (increase(ops_introspect_requests_total{result="unavailable"}[5m])) >= 3
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: security, owner: team-identity }
+        annotations:
+          summary: "{{ $labels.service }} failed {{ $value | humanize }} ops introspection calls to Identity in 5 minutes."
+          impact: Operators cannot run any write on {{ $labels.service }} (refund retry, settlements, suspensions); reads keep working.
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} |= "introspect"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}
+          runbook: docs/observability/runbooks.md#ops-introspection
+      - alert: OpsAuditRetentionStalled
+        # The ops audit retention pass stamps every hour; only once the realm is
+        # enabled (the gauge stays 0 otherwise).
+        expr: |
+          (time() - max(ops_audit_retention_last_run_timestamp_seconds{job="identity"})) > 7200
+          and on () max(ops_audit_retention_last_run_timestamp_seconds{job="identity"}) > 0
+        for: 15m
+        labels: { priority: P3, severity: info, channel: security, owner: team-identity, service: identity }
+        annotations:
+          summary: "The ops audit retention pass has not run for {{ $value | humanizeDuration }}."
+          impact: Operator audit rows older than 365 days are not deleted on time; nothing is lost.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "ops audit retention"'
+          traces: http://localhost:16686/search?service=identity
+          runbook: docs/observability/runbooks.md#ops-audit-retention

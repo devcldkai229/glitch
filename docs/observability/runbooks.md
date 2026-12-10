@@ -414,6 +414,21 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 - Dev: Mailpit (`docker ps --filter name=mailpit`, UI http://localhost:8025). Nếu dùng Resend: kiểm key và quota.
 - Người dùng chưa xác minh có thể bấm "Gửi lại mã" sau khi mail chạy lại.
 
+### <a id="ops-login-failures"></a>Đăng nhập staff sai nhiều (`OpsStaffLoginFailures`, P3)
+- **Ý nghĩa:** mật khẩu hoặc mã MFA của staff sai nhiều lần ở `POST /ops/auth/*` (GL-ADR-068). Identity khoá một tài khoản staff 15 phút sau 5 lần sai.
+- **Kiểm:** `identity.ops_audit` có các dòng `action='identity.staff.login'` với `outcome='FAILED'` và `details.step` (`password`, `totp`, `recovery`). Nếu chỉ một `actor_id` thì hỏi người đó; nhiều tài khoản cùng lúc là có người dò.
+- **Xử lý:** route `/ops/auth/*` chỉ mở cho ops BFF (`OPS_BFF_KEY`) và bị chặn ở edge. Nếu nghi lộ mật khẩu: PLATFORM_ADMIN đình chỉ staff đó (mọi phiên bị thu hồi), rồi reset MFA. Không bao giờ log mật khẩu, mã hay ticket.
+
+### <a id="ops-introspection"></a>Không introspect được phiên ops (`OpsIntrospectionUnavailable`, P2)
+- **Ý nghĩa:** một service gọi `POST /internal/v1/ops/introspect` của Identity thất bại. Service đó fail closed: mọi thao tác ghi của operator trả 503, thao tác đọc vẫn chạy.
+- **Kiểm:** Identity có chạy không (`ServiceDown`)? `AUTH_OPS_ISSUER` có được đặt trên Identity không (route trả `503 ops_disabled` khi chưa bật)? Internal key của service có khớp `IDENTITY_INTERNAL_API_KEY` không (401)?
+- **Xử lý:** sửa nguyên nhân; không có cách bỏ qua introspection. Thao tác ghi của operator chạy lại khi Identity trả lời, cùng `Idempotency-Key`.
+
+### <a id="ops-audit-retention"></a>Retention audit ops không chạy (`OpsAuditRetentionStalled`, P3)
+- **Ý nghĩa:** vòng xoá dòng `identity.ops_audit` quá 365 ngày không chạy trong 2 giờ. Trigger vẫn chặn xoá dòng mới hơn, nên không mất gì; chỉ là dữ liệu cũ nằm lâu hơn hạn.
+- **Kiểm:** log `ops audit retention` của Identity; vòng này chạy trong tiến trình API mỗi giờ.
+- **Xử lý:** sửa lỗi DB rồi khởi động lại Identity. Không xoá tay và không tắt trigger.
+
 ### <a id="rate-limited"></a>Rate limit nhiều (`RateLimitedSpike`)
 - Một client bị throttle. Nếu là chính web app (vòng retry lỗi), sửa client; nếu là lạm dụng, chặn ở edge.
 

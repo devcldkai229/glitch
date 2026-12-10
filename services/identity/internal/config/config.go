@@ -65,7 +65,18 @@ type Config struct {
 	// Community internal API (#61 ownership guard on deletion requests).
 	CommunityInternalURL string
 	CommunityInternalKey string
+
+	// Staff realm and ops tokens (GL-ADR-068). Empty OpsIssuer disables the
+	// realm: /ops and /internal/v1/ops routes answer 503.
+	OpsIssuer           string   // AUTH_OPS_ISSUER (https, differs from AUTH_ISSUER)
+	OpsSigningKeyFile   string   // AUTH_OPS_SIGNING_KEY_FILE (RSA PEM, outside the repo, not the user key)
+	OpsPreviousKeyFiles []string // AUTH_OPS_PREVIOUS_KEY_FILES
+	OpsMFAKeyFile       string   // AUTH_OPS_MFA_KEY_FILE (32-byte AES key, outside the repo)
+	OpsBFFKey           string   // OPS_BFF_KEY: only the ops BFF calls /ops/auth/*
 }
+
+// OpsEnabled reports whether the staff realm is configured.
+func (c Config) OpsEnabled() bool { return c.OpsIssuer != "" }
 
 // Load reads configuration from the environment. Issuer settings and a signing key are required.
 func Load(defaultPort string) (Config, error) {
@@ -127,6 +138,11 @@ func Load(defaultPort string) (Config, error) {
 		AccountDeletionGraceDays: 30,
 		CommunityInternalURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("COMMUNITY_INTERNAL_URL")), "/"),
 		CommunityInternalKey:     strings.TrimSpace(os.Getenv("COMMUNITY_INTERNAL_API_KEY")),
+		OpsIssuer:                strings.TrimSpace(os.Getenv("AUTH_OPS_ISSUER")),
+		OpsSigningKeyFile:        strings.TrimSpace(os.Getenv("AUTH_OPS_SIGNING_KEY_FILE")),
+		OpsPreviousKeyFiles:      splitList(os.Getenv("AUTH_OPS_PREVIOUS_KEY_FILES")),
+		OpsMFAKeyFile:            strings.TrimSpace(os.Getenv("AUTH_OPS_MFA_KEY_FILE")),
+		OpsBFFKey:                strings.TrimSpace(os.Getenv("OPS_BFF_KEY")),
 	}
 	if cfg.PrivacyPolicyVersion == "" {
 		cfg.PrivacyPolicyVersion = "2026-01-01"
@@ -159,6 +175,9 @@ func Load(defaultPort string) (Config, error) {
 	}
 	if cfg.WebBaseURL == "" {
 		cfg.WebBaseURL = "http://localhost:3000"
+	}
+	if err := validateOps(cfg); err != nil {
+		return Config{}, err
 	}
 	if cfg.GoogleClientID != "" || cfg.GoogleClientSecret != "" {
 		if cfg.GoogleClientID == "" || cfg.GoogleClientSecret == "" {
@@ -195,6 +214,33 @@ func (c Config) GoogleConfigured() bool { return c.GoogleClientID != "" && c.Goo
 
 // SMTPConfigured reports whether verification and reset codes can be emailed over SMTP.
 func (c Config) SMTPConfigured() bool { return c.SMTPAddr != "" }
+
+// validateOps refuses a half-configured staff realm, or one that shares the
+// user realm's issuer, signing key or internal key.
+func validateOps(c Config) error {
+	if !c.OpsEnabled() {
+		return nil
+	}
+	if err := authcfg.ValidateIssuer(c.OpsIssuer); err != nil {
+		return fmt.Errorf("AUTH_OPS_ISSUER: %w", err)
+	}
+	if strings.TrimRight(c.OpsIssuer, "/") == strings.TrimRight(c.Issuer, "/") {
+		return fmt.Errorf("AUTH_OPS_ISSUER must differ from AUTH_ISSUER")
+	}
+	if c.OpsSigningKeyFile == "" || c.OpsMFAKeyFile == "" {
+		return fmt.Errorf("AUTH_OPS_SIGNING_KEY_FILE and AUTH_OPS_MFA_KEY_FILE are required with AUTH_OPS_ISSUER (run cmd/auth-keygen)")
+	}
+	if c.OpsSigningKeyFile == c.SigningKeyFile {
+		return fmt.Errorf("AUTH_OPS_SIGNING_KEY_FILE must not be the user signing key")
+	}
+	if len(c.OpsBFFKey) < 32 {
+		return fmt.Errorf("OPS_BFF_KEY is required with AUTH_OPS_ISSUER (at least 32 characters)")
+	}
+	if c.OpsBFFKey == c.InternalAPIKey {
+		return fmt.Errorf("OPS_BFF_KEY must differ from IDENTITY_INTERNAL_API_KEY")
+	}
+	return nil
+}
 
 func durationEnv(key string, def, lo, hi time.Duration) (time.Duration, error) {
 	v := strings.TrimSpace(os.Getenv(key))

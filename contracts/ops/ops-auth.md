@@ -8,7 +8,7 @@ Staff are a separate realm inside Identity. They are not user accounts: their ow
 
 | Piece | Owner | Notes |
 |---|---|---|
-| Staff accounts, credentials, MFA factors, recovery codes, role assignments, ops sessions | Identity (`identity.staff_*`, `identity.ops_sessions`) | Migrations `00015`–`00017` |
+| Staff accounts, credentials, MFA factors, recovery codes, role assignments, ops sessions | Identity (`identity.staff_*`, `identity.ops_sessions`) | Migrations `00015_staff_realm` (accounts, factors, codes, roles, sessions, tickets), `00016_ops_audit`; approvals come in `00017` |
 | Staff login routes `/ops/auth/*` | Identity | Callable only by the ops BFF, with `X-Glitch-Internal-Key: <OPS_BFF_KEY>`. Empty key → `503`. Never routed at the edge |
 | Ops token signer | Identity | Issuer `AUTH_OPS_ISSUER` (`https://auth.glitch.local/ops` locally), key `AUTH_OPS_SIGNING_KEY_FILE` (outside the repo), separate from the user signer |
 | Ops JWKS | Identity | `GET /internal/v1/ops/jwks` with the service's Identity internal key. Not public |
@@ -18,30 +18,30 @@ Staff are a separate realm inside Identity. They are not user accounts: their ow
 
 ## Login
 
-All bodies are JSON, at most 4 KiB. Every failure of the first two steps answers the same `401 invalid_credentials`, whether the email exists or not (password check uses `localauth.Hasher.VerifyDummy` for unknown emails). Five failed passwords or MFA codes within 15 minutes lock the staff account for 15 minutes (`423 locked`, `Retry-After`).
+All bodies are JSON, at most 4 KiB. Every failure of the first two steps answers the same `401 invalid_credentials`, whether the email exists or not (password check uses `localauth.Hasher.VerifyDummy` for unknown emails). There is no lock status of its own: a distinct answer would tell a guesser that the email exists or that a password was right. Limits, as for user sign-in: five wrong passwords or codes within 15 minutes lock the staff account for 15 minutes; a source (the client IP the ops BFF forwards, stored as SHA-256) is refused after five failures in the window, or after one while the account is locked, so another network can still reach the operator's login. Refused tries answer `401` like a wrong password and are not counted. Every wrong password or code writes a `FAILED` audit row whose actor is the staff member targeted and whose `details.source` is a short prefix of the source hash. The ops realm has its own argon2 slots, so a flood of staff logins does not queue user logins.
 
 | # | Route | Body | Answer |
 |---|---|---|---|
-| 1 | `POST /ops/auth/login` | `{email, password}` | `200 {mfa_ticket, factors: ["TOTP"], expires_in: 300}`. The ticket is opaque, single use, valid 5 minutes. Only `ACTIVE` staff reach this step |
+| 1 | `POST /ops/auth/login` | `{email, password}` | `200 {mfa_ticket, factors: ["TOTP"], expires_in: 300}`. The ticket is opaque, single use, valid 5 minutes, and takes at most 5 code guesses: each guess is counted before the code is checked, so parallel requests get no more. A new ticket voids the previous one. Only `ACTIVE` staff reach this step |
 | 2a | `POST /ops/auth/mfa/totp/verify` | `{mfa_ticket, code}` | `200 {session, session_expires_at, idle_timeout_s: 1800, staff: {id, display_name, roles}}` |
 | 2b | `POST /ops/auth/mfa/recovery/verify` | `{mfa_ticket, recovery_code}` | Same as 2a. The code is spent. `amr` is `["pwd","rcv"]` and the staff is asked to re-enrol |
 | 3 | `POST /ops/auth/token` | `{session}` | `200 {access_token, token_type: "Bearer", expires_in: 300}`. `401 session_inactive` when the session is revoked, idle-expired or past 10 hours |
-| 4 | `POST /ops/auth/step-up` | `{session, code}` (TOTP or recovery code) | `200 {mfa_at}`. Refreshes `mfa_at` on the session |
+| 4 | `POST /ops/auth/step-up` | `{session, code}` (TOTP or recovery code) | `200 {mfa_at}`. Refreshes `mfa_at` on the session. Each guess is counted on the session first; after 5 wrong codes the session is revoked (`MFA_FAILED`) and the operator signs in again |
 | 5 | `POST /ops/auth/logout` | `{session}` | `204`. Revokes the session (`revoke_reason='LOGOUT'`). Idempotent |
 
 Invitation and enrolment (a new staff member, created by `POST /ops/v1/staff/invite` or by `identity-cli staff bootstrap`):
 
 | # | Route | Body | Answer |
 |---|---|---|---|
-| 6 | `POST /ops/auth/invite/accept` | `{invite_token, password}` | `200 {enrolment_ticket, totp_uri}`. The invite token is single use, valid 72 hours, stored as SHA-256 only. The password policy is the user policy |
-| 7 | `POST /ops/auth/mfa/totp/enrol` | `{enrolment_ticket, code}` | `200 {recovery_codes: [10 codes]}`, shown once. The staff becomes `ACTIVE` only after this step |
+| 6 | `POST /ops/auth/invite/accept` | `{invite_token, password}` | `200 {enrolment_ticket, totp_uri}`. The invite token is valid 72 hours, stored as SHA-256 only, and spent when enrolment is confirmed (step 7). Until then an invitee whose enrolment ticket lapsed may accept again, but only with the password set the first time (a leaked invitation alone cannot take the account); each accept counts against 5 guesses of the invitation and is audited as `identity.staff.invite_accept`. The password policy is the user policy |
+| 7 | `POST /ops/auth/mfa/totp/enrol` | `{enrolment_ticket, code}` | `200 {recovery_codes: [10 codes]}`, shown once. The ticket lives 30 minutes and takes at most 5 code guesses. The staff becomes `ACTIVE` only after this step |
 
 Rules:
 
 - The session handle, the MFA ticket, invite and enrolment tickets are 32 random bytes, base64url; Identity stores only their SHA-256.
 - TOTP: RFC 6238, HMAC-SHA1, 30-second step, 6 digits, ±1 step of drift. A step that was already accepted for this factor is refused (no replay). The secret is stored encrypted (AES-256-GCM, key `AUTH_OPS_MFA_KEY_FILE`, outside the repo) and is never logged or returned after enrolment.
-- Recovery codes: 10, single use, stored as SHA-256.
-- Session lifetime: idle 30 minutes, absolute 10 hours. Password change, MFA reset, a role removed, or staff `SUSPENDED`/`DISABLED` revoke every session of that staff member.
+- Recovery codes: 10, single use, stored as HMAC-SHA256 under a key derived from `AUTH_OPS_MFA_KEY_FILE` and bound to the staff member (a table dump cannot be brute-forced without the key, and one guess never tests everyone's codes). A code is spent in the same transaction as the session or step-up it opens: a refused login does not burn it.
+- Session lifetime: idle 30 minutes, absolute 10 hours. Token and introspection refuse a staff member who is not `ACTIVE`, and a session is only created for an `ACTIVE` one (checked in the same transaction). Revoking every session on password change, MFA reset, a removed role or `SUSPENDED`/`DISABLED` comes with the staff admin routes (PLANNED, approvals migration).
 - Never logged: passwords, codes, tickets, session handles, tokens, emails (log `staff_id` and the outcome only).
 
 ## Ops token
@@ -71,10 +71,10 @@ Verification in every service (`opsauth`): RS256 only; known `kid` from the ops 
 4. **Writes (T1–T3):** introspect (below). The answer, not the token, decides. Cached per `(sid, permission)` for at most 10 seconds; approvals and break-glass checks are never cached. Identity unreachable or slow (timeout 2 s) → `503 authority_unavailable`.
 5. T2 and T3: `mfa_at` within 5 minutes, else `403 step_up_required`.
 6. T1–T3: `X-Glitch-Ops-Reason` present and in the reason catalogue, else `400 reason_required`. T2–T3 also need `Idempotency-Key`.
-7. T3: `X-Glitch-Approval-Id`, claimed through [ops-approvals.md](ops-approvals.md), else `403 approval_required` with an `approval_template`.
+7. T3: `X-Glitch-Approval-Id`, claimed through [ops-approvals.md](ops-approvals.md) by the guard itself before the handler runs (Go `Guard.RequireApproved`; `Guard.Require` refuses such permissions at registration), else `403 approval_required` with an `approval_template`. An approval that does not match this action, target, `params_hash` and requester, or is used or expired, answers `409 approval_invalid`. The Python library has no approvals client yet and answers `503` for T3 actions with an approval id.
 8. The use case then applies the domain's own rules on the target (for example a staff member cannot act on the user account linked to them).
 
-Every refusal from step 2 on is audited with `outcome=DENIED` ([ops-audit.md](ops-audit.md)).
+Every refusal after the token verified is audited with `outcome=DENIED` ([ops-audit.md](ops-audit.md)), including a malformed ops header (`400 invalid_header`) and `policy_outdated`; headers are read first so the row carries reason, case and approval. An unavailable authority (`503 authority_unavailable`) is not a denial and is not audited.
 
 ## Introspection
 

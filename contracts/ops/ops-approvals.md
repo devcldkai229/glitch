@@ -59,7 +59,7 @@ Internal (service → Identity, `X-Glitch-Internal-Key`):
 ## Governance rules
 
 - Approver ≠ requester, always, including PLATFORM_ADMIN.
-- Granting `PLATFORM_ADMIN` or `SECURITY_AUDITOR` needs `governance.access.approve` from another PLATFORM_ADMIN. The bootstrap exception (`identity-cli staff bootstrap`, fewer than 2 active admins) is the only path without an approval, and it is audited with `actor_type=SYSTEM`.
+- Granting `PLATFORM_ADMIN` or `SECURITY_AUDITOR` needs `governance.access.approve` from another PLATFORM_ADMIN. The bootstrap exception (`identity-cli staff bootstrap`, fewer than 2 live admins, counting `INVITED` and `ACTIVE`) is the only path without an approval, and it is audited with `actor_type=SYSTEM`.
 - A decision needs step-up within 5 minutes.
 - Every create, decision, claim, completion and expiry is a row in `identity.ops_audit`.
 - Metric `ops_approvals_pending{domain}`; approvals older than 12 hours raise a P3 alert (Phase 1 observability).

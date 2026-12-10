@@ -28,10 +28,10 @@ Any `operator_id`, `actor_id` or `requested_by` field in a body is ignored. The 
 | Column | Type | Rules |
 |---|---|---|
 | `id` | uuid | UUIDv7 from Go |
-| `at` | timestamptz | `DEFAULT now()` (database clock) |
+| `at` | timestamptz | Set by a `BEFORE INSERT` trigger to the database clock; a writer cannot backdate a row past the retention |
 | `actor_type` | text | `CHECK (actor_type IN ('OPERATOR','SYSTEM'))` |
-| `actor_id` | uuid | Staff id from the verified token; NULL only for `SYSTEM` |
-| `ops_session_id` | uuid | `sid` from the token; NULL only for `SYSTEM` |
+| `actor_id` | uuid | Staff id from the verified token; NULL only for `SYSTEM`. On a `FAILED` sign-in row it is the staff member targeted, not an authenticated caller |
+| `ops_session_id` | uuid | `sid` from the token. NULL for `SYSTEM` rows and for sign-in rows written before a session exists (failed password or code, invite accept, enrolment) |
 | `action` | text | Permission id |
 | `target_type`, `target_id` | text | e.g. `refund`, the refund id |
 | `reason_code` | text | Required for T1–T3 |

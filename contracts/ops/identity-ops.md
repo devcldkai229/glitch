@@ -21,7 +21,7 @@ Approvals: [ops-approvals.md](ops-approvals.md), served by Identity under `/ops/
 
 Command line (owner, on the database host only; never an HTTP route):
 
-- `identity-cli staff bootstrap --email <e> --display-name <n>`: creates an `INVITED` staff member with `PLATFORM_ADMIN`, only while fewer than 2 `PLATFORM_ADMIN` are `ACTIVE`; prints the invite token once. Audited with `actor_type=SYSTEM`, `action=identity.role.assign`, `reason_code=ACCESS_CHANGE`.
+- `identity-cli staff bootstrap --email <e> --display-name <n>`: creates an `INVITED` staff member with `PLATFORM_ADMIN`, only while fewer than 2 live `PLATFORM_ADMIN` assignments exist (an `ACTIVE` account, or an `INVITED` one whose invitation is still open: two pending invites close it, lapsed ones do not); serialized by an advisory lock; prints the invite token once. Audited with `actor_type=SYSTEM`, `action=identity.role.assign`, `reason_code=ACCESS_CHANGE`.
 - `identity-cli staff enroll-totp --invite-token -`: reads the token and password from the terminal, prints the `otpauth://` URI once for the owner to scan, then asks for the first code and prints the recovery codes once. Nothing is written to logs or files.
 
 ## Users (Phase 3)

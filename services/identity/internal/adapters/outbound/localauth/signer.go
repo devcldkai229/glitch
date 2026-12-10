@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
@@ -98,6 +99,9 @@ func (s *Signer) ClientID() string { return s.clientID }
 // AccessTTL is the lifetime of issued access tokens.
 func (s *Signer) AccessTTL() time.Duration { return s.ttl }
 
+// CurrentKID is the kid of the signing key.
+func (s *Signer) CurrentKID() string { return s.kid }
+
 // JWKS returns the public key set document (application/json).
 func (s *Signer) JWKS() []byte { return s.jwks }
 
@@ -121,6 +125,51 @@ func (s *Signer) Sign(subject, sid string, authTime, now time.Time) (string, err
 	}
 	if sid != "" {
 		claims["sid"] = sid
+	}
+	t := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	t.Header["kid"] = s.kid
+	t.Header["typ"] = "at+jwt"
+	return t.SignedString(s.key)
+}
+
+// OpsClaims are the claims of an ops token (contracts/ops/ops-auth.md).
+type OpsClaims struct {
+	StaffID   string
+	SessionID string
+	Roles     []string
+	PermVer   int
+	AuthTime  time.Time
+	MFAAt     time.Time
+	AMR       []string
+}
+
+// SignOps issues an ops token (token_use=ops_access, aud=client_id). Use it
+// only on the ops Signer, whose issuer and key differ from the user Signer:
+// user verifiers refuse the token_use, ops verifiers refuse user tokens.
+func (s *Signer) SignOps(c OpsClaims, now time.Time) (string, error) {
+	if c.StaffID == "" || c.SessionID == "" || c.PermVer < 1 {
+		return "", errors.New("localauth: ops token needs staff, session and policy version")
+	}
+	roles := c.Roles
+	if roles == nil {
+		roles = []string{}
+	}
+	claims := jwt.MapClaims{
+		"iss":       s.issuer,
+		"aud":       s.clientID,
+		"client_id": s.clientID,
+		"token_use": "ops_access",
+		"sub":       c.StaffID,
+		"sid":       c.SessionID,
+		"roles":     roles,
+		"perm_ver":  c.PermVer,
+		"auth_time": c.AuthTime.Unix(),
+		"mfa_at":    c.MFAAt.Unix(),
+		"amr":       c.AMR,
+		"iat":       now.Unix(),
+		"nbf":       now.Unix(),
+		"exp":       now.Add(s.ttl).Unix(),
+		"jti":       uuid.NewString(),
 	}
 	t := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	t.Header["kid"] = s.kid
@@ -226,4 +275,13 @@ func buildJWKS(current string, keys map[string]*rsa.PublicKey) ([]byte, error) {
 		}
 	}
 	return json.Marshal(doc)
+}
+
+// OpsTokens adapts the ops Signer to ports.OpsTokenSigner.
+func (s *Signer) OpsTokens() ports.OpsTokenSigner { return opsTokens{s} }
+
+type opsTokens struct{ s *Signer }
+
+func (o opsTokens) SignOps(c ports.OpsTokenClaims, now time.Time) (string, error) {
+	return o.s.SignOps(OpsClaims(c), now)
 }

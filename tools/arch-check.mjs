@@ -150,6 +150,15 @@ for (const svc of services) {
       .some((f) => /"(GET|POST|PUT|PATCH|DELETE) \/internal\//.test(readFileSync(f, "utf8")));
     if (internal && !denied(svc)) errors.push(`[edge] ${svc} serves /internal/* but deploy/gateway/dynamic/routes.yml does not deny /${svc}/internal (DRIFT-15)`);
   }
+  // Ops routes (GL-ADR-068) are reachable only from the ops BFF: one router
+  // denies /<svc>/ops* for every service at the edge.
+  const opsDenied = routers.some((r) => r.mw.includes("glitch-deny-edge") && r.rule.includes("PathRegexp(`^/[a-z0-9-]+/ops(/|$)`)"));
+  for (const svc of services) {
+    const ops = walk(join(root, "services", svc, "internal", "adapters", "inbound"), [".go"])
+      .filter((f) => !f.endsWith("_test.go"))
+      .some((f) => /"(GET|POST|PUT|PATCH|DELETE) \/ops\//.test(readFileSync(f, "utf8")));
+    if (ops && !opsDenied) errors.push(`[edge] ${svc} serves /ops/* but deploy/gateway/dynamic/routes.yml has no ops-edge-block (GL-ADR-068)`);
+  }
 }
 
 // Layering baseline (DRIFT-11): only existing application → outbound imports.
