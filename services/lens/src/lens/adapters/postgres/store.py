@@ -276,25 +276,44 @@ class Store:
         )
         return _source(r) if r else None
 
-    async def serving_sources(self, channel_id: str) -> dict[str, str]:
-        """{source_id: sensitivity} of the sources a channel may answer from now."""
+    async def ask_exclusions(self, channel_id: str, limit: int = 500) -> list[tuple[str, bool]]:
+        """(id, stopped) of a channel's sources that Search may have to skip at
+        ask time: stopped ones whose chunks can still be indexed (stopped=True),
+        and private repos and URLs (stopped=False; skipped when the channel is
+        guest-visible). A recall aid only: `sources_info` checks every hit."""
         rows = await self.pool.fetch(
-            "SELECT id, sensitivity FROM lens.sources WHERE channel_id = $1 AND state = ANY($2::text[])",
+            "SELECT id, state IN ('PAUSED', 'ERROR', 'REVOKED', 'REMOVING') AS stopped "
+            "FROM lens.sources WHERE channel_id = $1 AND ("
+            "state IN ('PAUSED', 'ERROR', 'REVOKED', 'REMOVING') "
+            "OR (kind <> 'ATTACHMENT' AND sensitivity = 'PRIVATE')) "
+            "ORDER BY updated_at DESC LIMIT $2",
             channel_id,
-            list(SERVING_STATES),
+            limit,
         )
-        return {str(r["id"]): r["sensitivity"] for r in rows}
+        return [(str(r["id"]), bool(r["stopped"])) for r in rows]
 
     async def sources_info(self, source_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
-        """Citation details of serving sources: kind, ref (asset id), title, url."""
+        """Serving sources only (revocation is exact here, whatever Search still
+        holds): channel, kind, sensitivity, ref (asset id), title, url."""
         if not source_ids:
             return {}
         rows = await self.pool.fetch(
-            "SELECT id, kind, ref, title, url FROM lens.sources WHERE id = ANY($1::uuid[]) AND state = ANY($2::text[])",
+            "SELECT id, channel_id, kind, sensitivity, ref, title, url FROM lens.sources "
+            "WHERE id = ANY($1::uuid[]) AND state = ANY($2::text[])",
             list(source_ids),
             list(SERVING_STATES),
         )
-        return {str(r["id"]): {"kind": r["kind"], "ref": r["ref"], "title": r["title"], "url": r["url"]} for r in rows}
+        return {
+            str(r["id"]): {
+                "channel_id": str(r["channel_id"]),
+                "kind": r["kind"],
+                "sensitivity": r["sensitivity"],
+                "ref": r["ref"],
+                "title": r["title"],
+                "url": r["url"],
+            }
+            for r in rows
+        }
 
     # -- asks (D1) -------------------------------------------------------------
     async def save_ask(
@@ -338,14 +357,21 @@ class Store:
         return not status.endswith(" 0")
 
     async def add_attachment_source(
-        self, *, channel_id: str, community_id: str, asset_id: str, title: str, sensitivity: str
+        self,
+        *,
+        channel_id: str,
+        community_id: str,
+        asset_id: str,
+        title: str,
+        sensitivity: str,
+        message_id: str | None = None,
     ) -> bool:
         """New attachment → source + PARSE job (one transaction). False if known."""
         async with self.pool.acquire() as conn, conn.transaction():
             sid = uuid7()
             got = await conn.fetchval(
-                "INSERT INTO lens.sources (id, channel_id, community_id, kind, ref, title, sensitivity, next_sync_at) "
-                "VALUES ($1, $2, $3, 'ATTACHMENT', $4, $5, $6, now() + interval '1 hour') "
+                "INSERT INTO lens.sources (id, channel_id, community_id, kind, ref, title, sensitivity, next_sync_at, "
+                "message_id) VALUES ($1, $2, $3, 'ATTACHMENT', $4, $5, $6, now() + interval '1 hour', $7) "
                 "ON CONFLICT (channel_id, kind, ref) DO NOTHING RETURNING id",
                 sid,
                 channel_id,
@@ -353,6 +379,7 @@ class Store:
                 asset_id,
                 title[:200],
                 sensitivity,
+                message_id,
             )
             if got is None:
                 return False
@@ -608,6 +635,71 @@ class Store:
         )
         return [(str(r["channel_id"]), str(r["community_id"]), int(r["attachments_after_seq"])) for r in rows]
 
+    # -- event-driven discovery (S1) -------------------------------------------
+    async def nudge_scans(self, channel_ids: Sequence[str]) -> int:
+        """message.created with attachments: scan these enabled channels now."""
+        if not channel_ids:
+            return 0
+        status = await self.pool.execute(
+            "UPDATE lens.channel_settings SET attachments_scan_at = now() "
+            "WHERE channel_id = ANY($1::uuid[]) AND lens_enabled AND attachments_scan_at > now()",
+            list(channel_ids),
+        )
+        return int(status.split()[-1])
+
+    async def nudge_community_scans(self, community_ids: Sequence[str]) -> int:
+        """community.ai_settings_changed: the next scan re-reads the AI switches."""
+        if not community_ids:
+            return 0
+        status = await self.pool.execute(
+            "UPDATE lens.channel_settings SET attachments_scan_at = now() "
+            "WHERE community_id = ANY($1::uuid[]) AND lens_enabled AND attachments_scan_at > now()",
+            list(community_ids),
+        )
+        return int(status.split()[-1])
+
+    async def remove_message_sources(self, message_ids: Sequence[str]) -> int:
+        """message.deleted: its attachments stop serving now (purge within 5 min)."""
+        if not message_ids:
+            return 0
+        status = await self.pool.execute(
+            "UPDATE lens.sources SET state = 'REMOVING', removed_at = now(), remove_reason = 'ASSET_DELETED', "
+            "version = version + 1, updated_at = now() "
+            "WHERE message_id = ANY($1::uuid[]) AND kind = 'ATTACHMENT' AND state <> 'REMOVING'",
+            list(message_ids),
+        )
+        return int(status.split()[-1])
+
+    async def recheck_channel_attachments(self, channel_ids: Sequence[str]) -> int:
+        """message.author_purged: re-check this channel's files at the next pass."""
+        if not channel_ids:
+            return 0
+        status = await self.pool.execute(
+            "UPDATE lens.sources SET next_sync_at = now() "
+            "WHERE channel_id = ANY($1::uuid[]) AND kind = 'ATTACHMENT' AND state <> 'REMOVING' "
+            "AND next_sync_at > now()",
+            list(channel_ids),
+        )
+        return int(status.split()[-1])
+
+    async def retry_scans(self, channel_ids: Sequence[str], seconds: float) -> None:
+        """A failed scan comes back soon, not at the next reconciliation."""
+        if channel_ids:
+            await self.pool.execute(
+                "UPDATE lens.channel_settings SET attachments_scan_at = LEAST(attachments_scan_at, "
+                "now() + make_interval(secs => $2)) WHERE channel_id = ANY($1::uuid[])",
+                list(channel_ids),
+                float(seconds),
+            )
+
+    async def discovery_lag(self) -> float:
+        """Seconds the most overdue enabled channel has waited for its scan (0 = none due)."""
+        v = await self.pool.fetchval(
+            "SELECT extract(epoch FROM now() - min(attachments_scan_at)) FROM lens.channel_settings "
+            "WHERE lens_enabled AND attachments_scan_at <= now()"
+        )
+        return max(float(v or 0), 0.0)
+
     async def advance_scan(self, channel_id: str, after_seq: int, *, more: bool) -> None:
         await self.pool.execute(
             "UPDATE lens.channel_settings SET attachments_after_seq = GREATEST(attachments_after_seq, $2), "
@@ -667,6 +759,15 @@ class Store:
             "SELECT kind, count(*) AS n FROM lens.jobs WHERE state IN ('PENDING', 'DEFERRED') GROUP BY kind"
         )
         return {r["kind"]: int(r["n"]) for r in rows}
+
+    async def jobs_oldest_due(self) -> dict[str, float]:
+        """Per kind, seconds the oldest runnable job has waited past its run_after
+        (idx_jobs_due). Budget waits are DEFERRED into the future, so they do not count."""
+        rows = await self.pool.fetch(
+            "SELECT kind, extract(epoch FROM now() - min(run_after)) AS age FROM lens.jobs "
+            "WHERE state IN ('PENDING', 'DEFERRED') AND run_after <= now() GROUP BY kind"
+        )
+        return {r["kind"]: max(float(r["age"] or 0), 0.0) for r in rows}
 
     # -- artifacts -----------------------------------------------------------
     async def save_artifact(

@@ -76,6 +76,11 @@ class FakeStore:
         self.states: dict[str, tuple[str, str | None]] = {}
         self.scan: dict[str, int] = {}
         self.github: dict[str, dict[str, Any]] = {}
+        self.retries: list[tuple[str, float]] = []
+        self.nudged: list[str] = []
+        self.community_nudged: list[str] = []
+        self.rechecked: list[str] = []
+        self.message_of: dict[str, str] = {}  # source id → message id
 
     async def ping(self) -> bool:
         return True
@@ -213,7 +218,35 @@ class FakeStore:
         sid = self.add_source(kw["channel_id"], kw["community_id"], state="PENDING", asset=kw["asset_id"])
         self.sources[sid].s = replace(self.sources[sid].s, sensitivity=kw["sensitivity"], title=kw["title"])
         self.jobs.append({"source_id": sid, "asset_id": kw["asset_id"]})
+        if kw.get("message_id"):
+            self.message_of[sid] = kw["message_id"]
         return True
+
+    async def retry_scans(self, channel_ids: Sequence[str], seconds: float) -> int:
+        self.retries.extend((c, seconds) for c in channel_ids)
+        return len(channel_ids)
+
+    async def discovery_lag(self) -> float:
+        return 0.0
+
+    async def nudge_scans(self, channel_ids: Sequence[str]) -> int:
+        self.nudged.extend(channel_ids)
+        return len(channel_ids)
+
+    async def nudge_community_scans(self, community_ids: Sequence[str]) -> int:
+        self.community_nudged.extend(community_ids)
+        return len(community_ids)
+
+    async def recheck_channel_attachments(self, channel_ids: Sequence[str]) -> int:
+        self.rechecked.extend(channel_ids)
+        return len(channel_ids)
+
+    async def remove_message_sources(self, message_ids: Sequence[str]) -> int:
+        n = 0
+        for sid, mid in self.message_of.items():
+            if mid in message_ids and await self.remove_source(sid, "ASSET_DELETED"):
+                n += 1
+        return n
 
     async def disable_channel(self, channel_id: str, reason: str = "AI_DISABLED") -> int:
         self.channel_disabled.append((channel_id, reason))

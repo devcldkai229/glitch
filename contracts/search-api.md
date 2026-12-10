@@ -61,7 +61,7 @@ Only the asker; anyone else gets 404. Feedback body: `{rating: 1|-1, issue_type?
 ```json
 { "user_id": "…", "community_id": "…", "query": "…", "channel_ids": ["…"]?,
   "time_range": {"from": "…", "to": "…"}?, "k": 8, "mode": "hybrid|lexical",
-  "lens": {"channel_id": "…", "active_source_ids": ["…"], "max_sensitivity": "PUBLIC|PRIVATE"}? }
+  "lens": {"channel_id": "…", "excluded_source_ids": ["…"], "max_sensitivity": "PUBLIC|PRIVATE"}? }
 → { "evidence": [{ "id": "E1", "chunk_id": "…|null", "channel_id": "…", "message_ids": ["…"],
                    "anchor_message_id": "…", "text": "[HH:mm] u:abcd: …", "score": 0.031, "created_at": "…" }],
     "lens_evidence": [{ "id": "L1", "kind": "LENS", "artifact_id": "…", "anchor": "p.4", "sensitivity": "PRIVATE", "text": "…", … }],

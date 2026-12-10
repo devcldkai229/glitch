@@ -29,6 +29,15 @@ class _Metrics:
         self.outbox = Counter("lens_outbox_total", "Outbox relay by outcome", ["outcome"])
         self.outbox_pending = Gauge("lens_outbox_pending", "Outbox rows not yet published")
         self.jobs_pending = Gauge("lens_jobs_pending", "Open jobs by kind", ["kind"])
+        self.jobs_oldest = Gauge(
+            "lens_jobs_oldest_due_seconds", "Seconds the oldest runnable job has waited, by kind", ["kind"]
+        )
+        self.discovery_lag = Gauge(
+            "lens_discovery_lag_seconds", "Seconds the most overdue Lens channel has waited for its attachment scan"
+        )
+        self.events = Counter(
+            "lens_events_total", "Domain events consumed (S1) by type and outcome", ["event_type", "outcome"]
+        )
         self.worker_last = Gauge("lens_worker_last_run_timestamp_seconds", "Unix time of the last loop pass", ["role"])
         self.github_connects = Counter("lens_github_connects_total", "GitHub connect steps that succeeded", ["step"])
         self.github_webhooks = Counter("lens_github_webhooks_total", "Verified GitHub deliveries by event", ["event"])

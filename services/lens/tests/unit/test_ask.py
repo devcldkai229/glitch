@@ -19,7 +19,7 @@ from glitch_ai.providers.fake import FakeChat
 from glitch_ai.providers.ports import ChatRequest
 from lens.adapters.outbound.clients import Retrieved
 from lens.adapters.postgres.store import ChannelSettings, NotFoundError
-from lens.application.ask import AskService, _github_url
+from lens.application.ask import AskService, _github_url, _together
 from lens.application.service import AiDisabled, InvalidInput, LensOff, LensService
 from tests.unit.fakes import FakeCommunity, FakeStore, FakeUsage, FakeVisibility, uid
 
@@ -51,13 +51,14 @@ class Search:
         self.messages: list[dict[str, Any]] = []
         self.calls: list[dict[str, Any]] = []
         self.ai = True
+        self.stale = False  # True: the index still holds chunks Lens has stopped serving
 
     async def retrieve(self, **kw: Any) -> Retrieved:
         self.calls.append(kw)
-        allowed = set(kw["source_ids"])
+        excluded = set() if self.stale else set(kw["excluded_source_ids"])
         return Retrieved(
             messages=list(self.messages),
-            lens=[h for h in self.lens if h["source_id"] in allowed],
+            lens=[h for h in self.lens if h["source_id"] not in excluded],
             ai_enabled=self.ai,
         )
 
@@ -68,23 +69,27 @@ class Store(FakeStore):
         self.asks: list[dict[str, Any]] = []
         self.feedbacks: list[tuple[str, str, int]] = []
 
-    async def serving_sources(self, channel_id: str) -> dict[str, str]:
-        return {
-            sid: x.s.sensitivity
+    async def ask_exclusions(self, channel_id: str, limit: int = 500) -> list[tuple[str, bool]]:
+        stopped = ("PAUSED", "ERROR", "REVOKED", "REMOVING")
+        return [
+            (sid, x.s.state in stopped)
             for sid, x in self.sources.items()
-            if x.s.channel_id == channel_id and x.s.state in ("ACTIVE", "SYNCING", "DEFERRED")
-        }
+            if x.s.channel_id == channel_id
+            and (x.s.state in stopped or (x.s.kind != "ATTACHMENT" and x.s.sensitivity == "PRIVATE"))
+        ][:limit]
 
     async def sources_info(self, ids: Sequence[str]) -> dict[str, dict[str, Any]]:
         return {
             i: {
+                "channel_id": self.sources[i].s.channel_id,
                 "kind": self.sources[i].s.kind,
+                "sensitivity": self.sources[i].s.sensitivity,
                 "ref": self.sources[i].asset,
                 "title": self.sources[i].s.title,
                 "url": None,
             }
             for i in ids
-            if i in self.sources
+            if i in self.sources and self.sources[i].s.state in ("ACTIVE", "SYNCING", "DEFERRED")
         }
 
     async def save_ask(self, **kw: Any) -> None:
@@ -189,7 +194,7 @@ async def test_revoked_source_never_reaches_search_or_the_model() -> None:
     w = World()
     await w.store.remove_source(w.src, "UNBOUND")
     events = await w.run()
-    assert w.search.calls[0]["source_ids"] == []
+    assert w.search.calls[0]["excluded_source_ids"] == [w.src]
     ev = events[0][1]["items"]
     assert [e["kind"] for e in ev] == ["MESSAGE"]
 
@@ -278,7 +283,7 @@ async def test_guest_channel_never_serves_a_private_repo() -> None:
     w.store.sources[gh].s = replace(w.store.sources[gh].s, sensitivity="PRIVATE", title="acme/secret@main")
     w.search.lens.append({**w.search.lens[0], "source_id": gh, "path": "x.go", "commit": "c1", "anchor": "L1-L2"})
     events = await w.run()
-    assert gh not in w.search.calls[0]["source_ids"]
+    assert gh in w.search.calls[0]["excluded_source_ids"]
     assert all(e["kind"] != "GITHUB" for e in events[0][1]["items"])
 
 
@@ -289,3 +294,68 @@ async def test_attachment_sensitivity_follows_the_channel_now() -> None:
     w.search.messages.clear()
     done = (await w.run())[-1][1]
     assert done["model_scope"] == "local" and w.registry.profiles == ["lens.ask.local"]
+
+
+async def test_stale_search_hits_are_checked_against_lens_state() -> None:
+    """S2: exclusions are a recall aid; the Postgres check keeps revocation exact
+    even when Search still returns a stopped source or another channel's chunk."""
+    w = World()
+    w.search.stale = True
+    await w.store.remove_source(w.src, "UNBOUND")
+    other = w.store.add_source(uid(), w.cid, asset="asset-2")
+    w.search.lens.append({**w.search.lens[0], "source_id": other})  # claims this channel, source says otherwise
+    events = await w.run()
+    assert [e["kind"] for e in events[0][1]["items"]] == ["MESSAGE"]
+
+
+async def test_private_repo_serves_a_members_only_channel() -> None:
+    w = World()  # not guest-visible
+    gh = w.store.add_source(w.ch, w.cid, kind="GITHUB", asset="11@main")
+    w.store.sources[gh].s = replace(w.store.sources[gh].s, sensitivity="PRIVATE", title="acme/secret@main")
+    w.search.lens.insert(0, {**w.search.lens[0], "source_id": gh, "path": "x.go", "commit": "c1", "anchor": "L1-L2"})
+    events = await w.run()
+    assert w.search.calls[0]["excluded_source_ids"] == []
+    first = events[0][1]["items"][0]
+    assert (first["kind"], first["sensitivity"]) == ("GITHUB", "PRIVATE")
+
+
+async def test_together_raises_the_first_failure_after_all_finish() -> None:
+    done: list[str] = []
+
+    async def ok() -> int:
+        done.append("ok")
+        return 1
+
+    async def boom(msg: str) -> int:
+        raise RuntimeError(msg)
+
+    assert await _together(ok(), ok()) == [1, 1]
+    with pytest.raises(RuntimeError, match="first"):
+        await _together(boom("first"), ok(), boom("second"))
+    assert done == ["ok", "ok", "ok"]
+
+
+class CountingCommunity(FakeCommunity):
+    def __init__(self, **kw: Any) -> None:
+        super().__init__(**kw)
+        self.lists = 0
+
+    async def list_channels(self, community_id: str) -> Any:
+        self.lists += 1
+        return await super().list_channels(community_id)
+
+
+async def test_channel_directory_is_reused_only_when_a_ttl_is_set() -> None:
+    ch, cid = uid(), uid()
+    for ttl, calls in ((0.0, 2), (10.0, 1)):
+        community = CountingCommunity(community_of={ch: cid})
+        service = LensService(
+            store=FakeStore(),  # type: ignore[arg-type]
+            community=community,
+            visibility=FakeVisibility(),
+            ask_budget=FakeUsage(),
+            ask_cap=0,
+            directory_ttl_s=ttl,
+        )
+        assert await service.ai_on(cid, ch) and await service.ai_on(cid, ch)
+        assert community.lists == calls

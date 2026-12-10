@@ -141,6 +141,12 @@ class Settings:
     sns_topic_arn: str
     sns_access_key_id: str
     sns_secret_access_key: str
+    sqs_ingest_queue_url: str
+    sqs_endpoint: str
+    sqs_region: str
+    sqs_access_key_id: str
+    sqs_secret_access_key: str
+    discovery_reconcile_s: int
     ai_profiles_path: str
     budgets: Budgets
     github: GitHubSettings
@@ -152,6 +158,7 @@ class Settings:
     def from_env(cls) -> Settings:
         load_dotenv()
         issuer = _req("AUTH_ISSUER")
+        ingest_queue = os.environ.get("SQS_LENS_INGEST_QUEUE_URL", "").strip()
         if not issuer.startswith("https://"):
             raise RuntimeError("AUTH_ISSUER must be an https URL")
         return cls(
@@ -180,6 +187,15 @@ class Settings:
             sns_topic_arn=os.environ.get("SNS_TOPIC_ARN", ""),
             sns_access_key_id=os.environ.get("SNS_ACCESS_KEY_ID", "test"),
             sns_secret_access_key=os.environ.get("SNS_SECRET_ACCESS_KEY", "test"),
+            # message.created / deleted, channel and community lifecycle (S1):
+            # empty = no event consumer, discovery polls every channel each minute.
+            sqs_ingest_queue_url=ingest_queue,
+            sqs_endpoint=os.environ.get("SQS_ENDPOINT", "http://127.0.0.1:4566"),
+            sqs_region=os.environ.get("SQS_REGION", "ap-southeast-1"),
+            sqs_access_key_id=os.environ.get("SQS_ACCESS_KEY_ID", "test"),
+            sqs_secret_access_key=os.environ.get("SQS_SECRET_ACCESS_KEY", "test"),
+            # With events, the scan of a quiet channel is only a reconciliation.
+            discovery_reconcile_s=_int("LENS_DISCOVERY_RECONCILE_S", 900 if ingest_queue else 60, 30, 86_400),
             ai_profiles_path=os.environ.get("AI_PROFILES_PATH", str(SERVICE_ROOT / "config" / "ai-profiles.yaml")),
             budgets=Budgets(
                 ask_tokens_month=_int("LENS_BUDGET_ASK_TOKENS_MONTH", 300_000, 0, 100_000_000),

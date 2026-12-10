@@ -8,10 +8,10 @@ import fakeredis.aioredis
 import pytest
 
 from glitch_ai.guard.budget import WorkloadBudget, WorkloadLimit
-from lens.adapters.outbound.clients import AttachmentPage
+from lens.adapters.outbound.clients import AttachmentPage, Unavailable
 from lens.adapters.postgres.store import ChannelSettings, Job
 from lens.application.parsing import parse
-from lens.application.worker import Discovery, Parser, Recheck
+from lens.application.worker import RETRY_SCAN_S, Discovery, Parser, Recheck
 from lens.domain.model import ParseRejected
 from tests.unit.fakes import FakeCommunity, FakeFiles, FakeStore, FakeVisibility, attachment, uid
 
@@ -85,6 +85,52 @@ async def test_discovery_purges_when_ai_is_turned_off(world: Any) -> None:
     store.channel_disabled.clear()
     await Discovery(store=store, community=whole, visibility=FakeVisibility(), files=FakeFiles()).run_once()  # type: ignore[arg-type]
     assert store.channel_disabled == [(cid, "AI_DISABLED")]
+
+
+class _CountingCommunity(FakeCommunity):
+    def __init__(self, **kw: Any) -> None:
+        super().__init__(**kw)
+        self.lists = 0
+
+    async def list_channels(self, community_id: str) -> Any:
+        self.lists += 1
+        if self.down:
+            raise Unavailable("community down")
+        return await super().list_channels(community_id)
+
+
+class _CountingVisibility(FakeVisibility):
+    calls: int = 0
+
+    async def guest_visible(self, pairs: Any) -> set[str]:
+        self.calls += 1
+        return await super().guest_visible(pairs)
+
+
+async def test_discovery_reads_each_community_once_and_keeps_the_message_id(world: Any) -> None:
+    """S1: one directory and one guest-visibility call per community, not per channel."""
+    cid, ch, store = world
+    ch2 = uid()
+    store.settings[ch2] = ChannelSettings(ch2, cid, True, False, "v", 1)
+    community = _CountingCommunity(community_of={ch: cid, ch2: cid})
+    visibility = _CountingVisibility()
+    files = FakeFiles()
+    a = attachment("a1", 1)
+    files.pages.append(AttachmentPage([a], None))
+    d = Discovery(store=store, community=community, visibility=visibility, files=files)  # type: ignore[arg-type]
+    assert await d.run_once() == 2
+    assert (community.lists, visibility.calls) == (1, 1)
+    [sid] = store.sources
+    assert store.message_of[sid] == a.message_id
+
+
+async def test_discovery_failure_retries_the_channels_soon(world: Any) -> None:
+    cid, ch, store = world
+    community = _CountingCommunity(community_of={ch: cid}, down=True)
+    d = Discovery(store=store, community=community, visibility=FakeVisibility(), files=FakeFiles())  # type: ignore[arg-type]
+    await d.run_once()
+    assert store.retries == [(ch, RETRY_SCAN_S)]
+    assert store.sources == {}
 
 
 def _job(store: FakeStore, cid: str, ch: str, asset: str) -> Job:

@@ -27,6 +27,10 @@ from lens.config import Settings
 
 log = logging.getLogger("lens")
 
+# Community's channel directory (AI flags) is reused for this long by the API:
+# a Quick Ask then costs one Community call less. Search re-checks AI on each ask.
+DIRECTORY_TTL_S = 10.0
+
 
 @dataclass
 class Budgets:
@@ -107,6 +111,7 @@ async def build(settings: Settings, *, pool_size: int = 8) -> Container:
         visibility=visibility,
         ask_budget=budgets.ask,
         ask_cap=settings.budgets.ask_tokens_month,
+        directory_ttl_s=DIRECTORY_TTL_S,
     )
     g = settings.github
     github = GitHubClient(
@@ -152,7 +157,13 @@ async def build(settings: Settings, *, pool_size: int = 8) -> Container:
         url_fetch=UrlFetch(
             store=store, fetcher=fetcher, parse_budget=budgets.parse, timeout_s=float(settings.parse_timeout_s)
         ),
-        discovery=Discovery(store=store, community=community, visibility=visibility, files=files),
+        discovery=Discovery(
+            store=store,
+            community=community,
+            visibility=visibility,
+            files=files,
+            every_s=settings.discovery_reconcile_s,
+        ),
         parser=Parser(
             store=store,
             files=files,

@@ -194,10 +194,13 @@ class SearchRetrieve:
         community_id: str,
         channel_id: str,
         query: str,
-        source_ids: Sequence[str],
+        excluded_source_ids: Sequence[str],
         max_sensitivity: str,
         k: int = 8,
     ) -> Retrieved:
+        """Search scopes Lens chunks to the channel and skips the excluded
+        sources (Search caps the list at 500); the caller still checks every
+        hit against Lens state, so the cap only costs recall, never safety."""
         if not self.enabled:
             raise Unavailable("search internal key not configured")
         body: dict[str, Any] = {
@@ -209,7 +212,7 @@ class SearchRetrieve:
             "mode": "hybrid",
             "lens": {
                 "channel_id": channel_id,
-                "active_source_ids": list(source_ids)[:500],
+                "excluded_source_ids": list(dict.fromkeys(excluded_source_ids))[:500],
                 "max_sensitivity": max_sensitivity,
             },
         }

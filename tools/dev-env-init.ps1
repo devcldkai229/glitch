@@ -393,6 +393,10 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       # Quick Ask retrieves messages and Lens chunks through Search (one ACL).
       $v["SEARCH_INTERNAL_URL"] = "http://127.0.0.1:8090"; $v["SEARCH_INTERNAL_API_KEY"] = $keys.SEARCH_INTERNAL_API_KEY
       foreach ($k in $sns.Keys) { $v[$k] = $sns[$k] }
+      # Event-driven discovery (S1): message and channel lifecycle on its own queue.
+      $v["SQS_ENDPOINT"] = "http://127.0.0.1:4566"; $v["SQS_REGION"] = "ap-southeast-1"
+      $v["SQS_LENS_INGEST_QUEUE_URL"] = "http://127.0.0.1:4566/000000000000/glitch-local-lens-ingest"
+      $v["SQS_ACCESS_KEY_ID"] = "test"; $v["SQS_SECRET_ACCESS_KEY"] = "test"
       $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
     }
     "interpreter" {

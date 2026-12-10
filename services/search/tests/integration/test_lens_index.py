@@ -47,6 +47,16 @@ async def test_lens_index_scope_sensitivity_and_purge(index: EsIndex, es: AsyncE
         "webhook", community_id=C, channel_id=CH, source_ids=[S2], sensitivities=["PUBLIC", "PRIVATE"], size=10
     )
     assert ids(only_s2) == {"a2"}  # a source Lens no longer serves is filtered out
+    channel_wide = await lens.search(
+        "webhook",
+        community_id=C,
+        channel_id=CH,
+        source_ids=None,
+        excluded_source_ids=[S1],
+        sensitivities=["PUBLIC", "PRIVATE"],
+        size=10,
+    )
+    assert ids(channel_wide) == {"a2"}  # S2: no whitelist, the excluded source is skipped
     hit = next(h for h in both if h.artifact_id == "a1")
     assert (hit.anchor, hit.sensitivity) == ("p.1", "PRIVATE")
 

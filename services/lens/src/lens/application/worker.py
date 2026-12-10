@@ -31,7 +31,10 @@ from lens.metrics import metrics
 
 log = logging.getLogger("lens")
 
-DISCOVERY_EVERY_S = 60
+DISCOVERY_EVERY_S = 60  # without the event consumer; with it, LENS_DISCOVERY_RECONCILE_S
+SCAN_BATCH = 40
+SCAN_CONCURRENCY = 4
+RETRY_SCAN_S = 60
 SCAN_STATES = ("CLEAN", "PENDING")  # PENDING files are parsed once Messaging marks them CLEAN
 MAX_ATTEMPTS = 5
 # Rejections that will not change on retry, and those that wait for a budget period.
@@ -62,33 +65,87 @@ def _format(content_type: str, filename: str) -> str:
 
 
 class Discovery:
-    def __init__(self, *, store: Store, community: Authz, visibility: Visibility, files: MessagingFiles) -> None:
-        self.store, self.community, self.visibility, self.files = store, community, visibility, files
+    """Scans Lens channels for new attachments (S1).
 
-    async def run_once(self, limit: int = 10) -> int:
-        work = await self.store.channels_to_scan(limit, DISCOVERY_EVERY_S)
-        for channel_id, community_id, after_seq in work:
-            try:
-                await self._scan(channel_id, community_id, after_seq)
-                metrics.discovery.labels("ok").inc()
-            except Unavailable:
-                metrics.discovery.labels("unavailable").inc()
-                metrics.dependency_errors.labels("messaging_or_community").inc()
-            except Exception:
-                metrics.discovery.labels("error").inc()
-                log.warning("discovery failed", exc_info=True)
+    With the event consumer on, a channel is scanned when a message with
+    attachments arrives (nudge) and otherwise only every `every_s` as a
+    reconciliation. One pass groups the due channels by community: one
+    directory read per community, one guest-visibility call per community,
+    and at most `concurrency` scans at a time.
+    """
+
+    def __init__(
+        self,
+        *,
+        store: Store,
+        community: Authz,
+        visibility: Visibility,
+        files: MessagingFiles,
+        every_s: int = DISCOVERY_EVERY_S,
+        concurrency: int = SCAN_CONCURRENCY,
+    ) -> None:
+        self.store, self.community, self.visibility, self.files = store, community, visibility, files
+        self.every_s, self.concurrency = every_s, concurrency
+
+    async def run_once(self, limit: int = SCAN_BATCH) -> int:
+        work = await self.store.channels_to_scan(limit, self.every_s)
+        if work:
+            by_community: dict[str, list[tuple[str, int]]] = {}
+            for channel_id, community_id, after_seq in work:
+                by_community.setdefault(community_id, []).append((channel_id, after_seq))
+            sem = asyncio.Semaphore(self.concurrency)
+            await asyncio.gather(*(self._community(c, chans, sem) for c, chans in by_community.items()))
+        metrics.discovery_lag.set(await self.store.discovery_lag())
         metrics.worker_last.labels("discovery").set(time.time())
         return len(work)
 
-    async def _scan(self, channel_id: str, community_id: str, after_seq: int) -> None:
-        directory = await self.community.list_channels(community_id)
-        if not directory.ai_enabled:
-            await self.store.disable_community(community_id, "AI_DISABLED")
+    async def _failed(self, outcome: str, channel_ids: list[str]) -> None:
+        metrics.discovery.labels(outcome).inc(len(channel_ids))
+        if outcome == "unavailable":
+            metrics.dependency_errors.labels("messaging_or_community").inc()
+        # Retry soon instead of at the next reconciliation (a nudge is not repeated).
+        await self.store.retry_scans(channel_ids, RETRY_SCAN_S)
+
+    async def _community(self, community_id: str, chans: list[tuple[str, int]], sem: asyncio.Semaphore) -> None:
+        ids = [c for c, _ in chans]
+        try:
+            async with sem:
+                directory = await self.community.list_channels(community_id)
+                if not directory.ai_enabled:
+                    await self.store.disable_community(community_id, "AI_DISABLED")
+                    metrics.discovery.labels("ok").inc(len(chans))
+                    return
+                live = {c for c, _ in directory.channels}
+                keep: list[tuple[str, int]] = []
+                for channel_id, after_seq in chans:
+                    if channel_id not in live or channel_id in directory.ai_disabled_channel_ids:
+                        await self.store.disable_channel(channel_id, "AI_DISABLED")
+                        metrics.discovery.labels("ok").inc()
+                    else:
+                        keep.append((channel_id, after_seq))
+                guests = await self.visibility.guest_visible([(c, community_id) for c, _ in keep]) if keep else set()
+        except Unavailable:
+            await self._failed("unavailable", ids)
             return
-        if channel_id not in {c for c, _ in directory.channels} or channel_id in directory.ai_disabled_channel_ids:
-            await self.store.disable_channel(channel_id, "AI_DISABLED")
+        except Exception:
+            log.warning("discovery failed", exc_info=True)
+            await self._failed("error", ids)
             return
-        guest = channel_id in await self.visibility.guest_visible([(channel_id, community_id)])
+
+        async def one(channel_id: str, after_seq: int) -> None:
+            async with sem:
+                try:
+                    await self._scan(channel_id, community_id, after_seq, channel_id in guests)
+                    metrics.discovery.labels("ok").inc()
+                except Unavailable:
+                    await self._failed("unavailable", [channel_id])
+                except Exception:
+                    log.warning("discovery failed", exc_info=True)
+                    await self._failed("error", [channel_id])
+
+        await asyncio.gather(*(one(c, seq) for c, seq in keep))
+
+    async def _scan(self, channel_id: str, community_id: str, after_seq: int, guest: bool) -> None:
         sensitivity = sensitivity_for_attachment(guest)
         page = await self.files.attachments(channel_id, after_seq)
         for a in page.items:
@@ -104,6 +161,7 @@ class Discovery:
                 asset_id=a.asset_id,
                 title=a.filename or "attachment",
                 sensitivity=sensitivity,
+                message_id=a.message_id or None,
             )
         if page.next_after_seq is not None:
             await self.store.advance_scan(channel_id, page.next_after_seq, more=True)

@@ -3,11 +3,13 @@
 A deterministic pipeline, not an agent loop:
 
 1. prepare (before any byte is streamed, so errors are plain HTTP answers):
-   the asker reads the channel, Lens and AI are on, the question is valid;
-   sources serving *now* come from Lens (a revoked binding stops at once,
-   even if Search has not dropped it yet); Search retrieves messages and
-   Lens chunks under the same channel ACL; the evidence is labelled
-   [E1]…; the model scope follows Q4; the lens.ask budget is reserved.
+   the asker reads the channel (checked first), then Lens settings, the AI
+   flags, guest visibility and the sources to exclude are read together;
+   Search retrieves messages and Lens chunks under the same channel ACL,
+   skipping the excluded sources; every Lens hit is checked again against
+   the source's state in Postgres (a revoked binding stops at once, even if
+   Search has not dropped it yet); the evidence is labelled [E1]…; the model
+   scope follows Q4; the lens.ask budget is reserved.
 2. stream: `evidence` first, then `delta`s with citations filtered while
    streaming, then `done` with the stored answer. No evidence, or an answer
    left without a valid citation, ends as INSUFFICIENT_EVIDENCE: nothing is
@@ -20,12 +22,13 @@ asker. Nothing here logs the question, the answer or evidence text.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import logging
 import re
 import time
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -80,10 +83,20 @@ class Search(Protocol):
         community_id: str,
         channel_id: str,
         query: str,
-        source_ids: Sequence[str],
+        excluded_source_ids: Sequence[str],
         max_sensitivity: str,
         k: int = 8,
     ) -> Retrieved: ...
+
+
+async def _together(*aws: Awaitable[Any]) -> list[Any]:
+    """Run independent reads at once; the first failure (in argument order) is
+    raised after all of them have finished, so nothing is left running."""
+    out = await asyncio.gather(*aws, return_exceptions=True)
+    for r in out:
+        if isinstance(r, BaseException):
+            raise r
+    return list(out)
 
 
 @dataclass
@@ -128,34 +141,39 @@ class AskService:
         q = " ".join((question or "").split())
         if not q or len(q) > MAX_QUESTION_CHARS:
             raise InvalidInput()
-        community_id = await self.service.readable(user_id, channel_id)
-        settings = await self.store.get_settings(channel_id)
+        community_id = await self.service.readable(user_id, channel_id)  # authorization before anything else
+        settings, ai, visible, exclusions = await _together(
+            self.store.get_settings(channel_id),
+            self.service.ai_on(community_id, channel_id),
+            self.service.visibility.guest_visible([(channel_id, community_id)]),
+            self.store.ask_exclusions(channel_id),
+        )
         if settings is None or not settings.lens_enabled:
             raise LensOff()
-        if not await self.service.ai_on(community_id, channel_id):
+        if not ai:
             raise AiDisabled()
+        guest = channel_id in visible
         p = Prepared(uuid7(), user_id, channel_id, community_id, q, status="")
         if _SECRET_ASK.search(q):
             p.status = "REFUSED"
             p.limitations = "Lens does not answer requests for passwords, keys or tokens."
             metrics.asks.labels("REFUSED", "none").inc()
             return p
-        serving = await self.store.serving_sources(channel_id)  # revocation is effective here, at once
-        guest = channel_id in await self.service.visibility.guest_visible([(channel_id, community_id)])
-        if guest:
-            serving = await self._drop_private_repos(serving)
+        # Q2: a guest-visible channel never serves a private repo or URL, even
+        # before the sync worker revokes the binding.
+        excluded = [sid for sid, stopped in exclusions if stopped or guest]
         got = await self.search.retrieve(
             user_id=user_id,
             community_id=community_id,
             channel_id=channel_id,
             query=q,
-            source_ids=sorted(serving),
+            excluded_source_ids=excluded,
             max_sensitivity="PRIVATE",
             k=8,
         )
         if not got.ai_enabled:
             raise AiDisabled()
-        await self._evidence(p, got, serving, current_attachment="PUBLIC" if guest else "PRIVATE")
+        await self._evidence(p, got, guest=guest)
         if not p.evidence:
             p.status = "INSUFFICIENT_EVIDENCE"
             metrics.asks.labels("INSUFFICIENT_EVIDENCE", "none").inc()
@@ -171,28 +189,24 @@ class AskService:
         p.reservation = await self.budget.reserve(community_id, estimate)  # WorkloadBudgetExceeded → 429
         return p
 
-    async def _drop_private_repos(self, serving: dict[str, str]) -> dict[str, str]:
-        """Q2 at ask time: a guest-visible channel never serves a private repo,
-        even before the sync worker revokes the binding."""
-        private = sorted(sid for sid, sens in serving.items() if sens == "PRIVATE")
-        if not private:
-            return serving
-        info = await self.store.sources_info(private)
-        drop = {sid for sid in private if (info.get(sid) or {}).get("kind") != "ATTACHMENT"}
-        return {sid: sens for sid, sens in serving.items() if sid not in drop}
-
-    async def _evidence(self, p: Prepared, got: Retrieved, serving: dict[str, str], *, current_attachment: str) -> None:
-        """`current_attachment` is the channel's sensitivity now (Q4): files and
-        messages follow the channel's current guest visibility, not the value
-        stamped at ingest, so a channel made private never sends them to the
-        cloud model without `cloud_for_private`."""
-        lens = [h for h in got.lens if str(h.get("source_id")) in serving and h.get("channel_id") == p.channel_id]
-        info = await self.store.sources_info(sorted({str(h["source_id"]) for h in lens}))
+    async def _evidence(self, p: Prepared, got: Retrieved, *, guest: bool) -> None:
+        """Every Lens hit is checked against the source's state now: serving,
+        same channel, and no private repo in a guest-visible channel. Files and
+        messages follow the channel's current guest visibility (Q4), not the
+        value stamped at ingest, so a channel made private never sends them to
+        the cloud model without `cloud_for_private`."""
+        current_attachment = "PUBLIC" if guest else "PRIVATE"
+        info = await self.store.sources_info(sorted({str(h.get("source_id")) for h in got.lens}))
+        lens: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        for h in got.lens:
+            src = info.get(str(h.get("source_id")))
+            if src is None or src["channel_id"] != p.channel_id or h.get("channel_id") != p.channel_id:
+                continue  # stopped, removed, or not this channel's
+            if guest and src["kind"] != "ATTACHMENT" and src["sensitivity"] == "PRIVATE":
+                continue
+            lens.append((h, src))
         n = 0
-        for h in lens[:MAX_LENS_EVIDENCE]:
-            src = info.get(str(h["source_id"]))
-            if src is None:
-                continue  # removed between the two reads
+        for h, src in lens[:MAX_LENS_EVIDENCE]:
             n += 1
             ref = f"E{n}"
             kind = src["kind"]
@@ -203,8 +217,8 @@ class AskService:
                 "artifact_id": str(h.get("artifact_id")),
                 "title": str(h.get("path") or h.get("title") or src["title"]),
                 "anchor": str(h.get("anchor") or ""),
-                # Serving value, not the indexed one; attachments follow the channel now.
-                "sensitivity": current_attachment if kind == "ATTACHMENT" else serving[str(h["source_id"])],
+                # Lens's value now, not the indexed one; attachments follow the channel now.
+                "sensitivity": current_attachment if kind == "ATTACHMENT" else src["sensitivity"],
             }
             if kind == "GITHUB":
                 item["commit"] = h.get("commit")

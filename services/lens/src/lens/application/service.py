@@ -7,6 +7,7 @@ read is "not found"; Community down means 503 (fail closed).
 
 from __future__ import annotations
 
+import time
 from typing import Any, Protocol
 
 from glitch_ai.clients.community import READ_NEED, ChannelDecision, ChannelDirectory
@@ -62,12 +63,46 @@ class AskUsage(Protocol):
     async def used(self, scope: str) -> int: ...
 
 
+class _Directories:
+    """Per-process TTL cache of Community's channel directory. Only the AI
+    flags are read from it, the same flags Search caches for its ACL view; an
+    error is never cached (fail closed), and Search re-checks AI on every ask."""
+
+    MAX = 2048
+
+    def __init__(self, ttl_s: float) -> None:
+        self.ttl_s = ttl_s
+        self._items: dict[str, tuple[float, ChannelDirectory]] = {}
+
+    def get(self, community_id: str) -> ChannelDirectory | None:
+        hit = self._items.get(community_id)
+        if hit is None or hit[0] <= time.monotonic():
+            return None
+        return hit[1]
+
+    def put(self, community_id: str, d: ChannelDirectory) -> None:
+        if len(self._items) >= self.MAX:
+            now = time.monotonic()
+            self._items = {k: v for k, v in self._items.items() if v[0] > now}
+            if len(self._items) >= self.MAX:
+                self._items.clear()
+        self._items[community_id] = (time.monotonic() + self.ttl_s, d)
+
+
 class LensService:
     def __init__(
-        self, *, store: Store, community: Authz, visibility: Visibility, ask_budget: AskUsage, ask_cap: int
+        self,
+        *,
+        store: Store,
+        community: Authz,
+        visibility: Visibility,
+        ask_budget: AskUsage,
+        ask_cap: int,
+        directory_ttl_s: float = 0.0,
     ) -> None:
         self.store, self.community, self.visibility = store, community, visibility
         self.ask_budget, self.ask_cap = ask_budget, ask_cap
+        self._dirs = _Directories(directory_ttl_s) if directory_ttl_s > 0 else None
 
     # -- access --------------------------------------------------------------
     async def readable(self, user_id: str, channel_id: str) -> str:
@@ -85,7 +120,11 @@ class LensService:
         return community_id
 
     async def ai_on(self, community_id: str, channel_id: str) -> bool:
-        directory = await self.community.list_channels(community_id)
+        directory = self._dirs.get(community_id) if self._dirs else None
+        if directory is None:
+            directory = await self.community.list_channels(community_id)
+            if self._dirs:
+                self._dirs.put(community_id, directory)
         return directory.ai_enabled and channel_id not in directory.ai_disabled_channel_ids
 
     async def manageable_lens(self, user_id: str, channel_id: str) -> str:

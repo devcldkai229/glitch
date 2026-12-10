@@ -41,14 +41,34 @@ Search deletes every chunk of `source_id` with delete-by-query. When `source_id`
 The Q3 promise is to stop serving at once and purge within 5 minutes. It holds even if this event is late, for two reasons:
 
 - Lens checks binding and channel state on every ask.
-- Search's internal retrieve takes `active_source_ids` from Lens and filters on them.
+- Lens checks every Lens hit Search returns against the source's state in Postgres (`sources_info`: serving, same channel). A stopped source is dropped even while its chunks are still indexed.
 
 ## Retrieve (Search internal, extended)
 
 `POST /internal/v1/retrieve` gains three optional fields:
 
-- `lens: {channel_id, active_source_ids: [...], max_sensitivity: "PUBLIC"|"PRIVATE"}`.
-- With these fields, Search also returns hits from `glitch-lens-chunks` for that channel, limited to the active sources and to `PUBLIC` when `max_sensitivity` is `PUBLIC`.
+- `lens: {channel_id, excluded_source_ids: [...], max_sensitivity: "PUBLIC"|"PRIVATE"}`.
+- With these fields, Search also returns hits from `glitch-lens-chunks` for that channel, minus the excluded sources, and only `PUBLIC` ones when `max_sensitivity` is `PUBLIC`.
+- `excluded_source_ids` (at most 500) lists the sources Lens has stopped (`PAUSED`, `ERROR`, `REVOKED`, `REMOVING`) and, in a guest-visible channel, private repos and URLs. It only saves result slots: Lens re-checks every hit, so a list past 500 costs recall, never safety (scale review S2).
+- `active_source_ids` (a whitelist, at most 500) is still accepted for older callers. Lens stopped sending it, because the request grew with the number of sources and the list was cut at 500.
 - Hits come back in a **separate list `lens_evidence`** (ids `L1…`), so existing callers that read only `evidence` are unchanged. Each hit carries `kind: "LENS"`, `artifact_id`, `artifact_version`, `source_id`, `source`, `channel_id`, `title`, `path`, `commit`, `anchor`, `sensitivity`, `text` and `score`.
-- Empty `active_source_ids`, a channel the user cannot read, or AI off for the channel → `lens_evidence: []`.
+- An empty `active_source_ids` (when sent), a channel the user cannot read, or AI off for the channel → `lens_evidence: []`.
 - ACL stays the same: the caller must be able to read the channel (`ReadableChannels`).
+
+## Events Lens consumes (S1)
+
+Lens no longer finds new files only by polling. Queue `glitch-local-lens-ingest` (provisioned by `deploy/docker/localstack/init/01_bootstrap.sh`) subscribes to the domain-events topic. Its filter is these `event_type` values; the worker role `events` reads it.
+
+| Event (producer) | Fields used | Lens action |
+|---|---|---|
+| `message.created` (Messaging) | `channel_id`, `community_id`, `attachment_ids` | With attachments, the channel's scan runs now. The scan keeps its own checks (`CLEAN`, size, format); the event carries no file. DMs (no `community_id`) are ignored. |
+| `message.deleted` (Messaging) | `id` | Attachment sources of that message go to `REMOVING` (`ASSET_DELETED`) at once; the purge follows within 5 minutes. |
+| `message.author_purged` (Messaging) | `channel_id` | The channel's files are re-checked at the next pass. |
+| `channel.deleted` (Community) | `channel_id` | Lens turns off for the channel and purges. |
+| `community.deleting` (Community) | `community_id` | Lens turns off for every channel of the community and purges. |
+| `community.ai_settings_changed` (Community) | `community_id` | The community's channels are scanned next pass, which re-reads the AI switches. |
+
+- Every action is idempotent (SQS is at-least-once). One batch is a few set-based statements, revocations first. Ids that are not UUIDs are ignored.
+- A handler error retries the whole batch; after the queue's `maxReceiveCount` it goes to the DLQ.
+- Polling stays as a slow reconciliation: `LENS_DISCOVERY_RECONCILE_S`, 900 s with the queue and 60 s without it. A failed scan is retried after 60 s.
+- Metrics: `lens_events_total{event_type,outcome}` and `lens_discovery_lag_seconds`.

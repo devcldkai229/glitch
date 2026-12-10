@@ -107,7 +107,12 @@ class LensScope(BaseModel):
     """AI-9: Lens chunks of one channel, limited to what Lens serves now."""
 
     channel_id: str
-    active_source_ids: list[str] = Field(default_factory=list, max_length=500)
+    # Legacy whitelist. Lens now sends `excluded_source_ids` instead: the
+    # channel filter is the scope, and Lens re-checks every hit against the
+    # source's current state, so the request size no longer grows with the
+    # number of sources (scale review S2).
+    active_source_ids: list[str] | None = Field(default=None, max_length=500)
+    excluded_source_ids: list[str] = Field(default_factory=list, max_length=500)
     max_sensitivity: Literal["PUBLIC", "PRIVATE"] = "PUBLIC"
 
 
@@ -135,15 +140,20 @@ async def _lens_hits(
     if body.lens is None:
         return []
     channel_id = _uuid(body.lens.channel_id, "lens.channel_id")
-    if channel_id not in ai_channels or not body.lens.active_source_ids:
+    if channel_id not in ai_channels:
         return []
-    sources = [_uuid(x, "lens.active_source_ids") for x in body.lens.active_source_ids]
+    active = body.lens.active_source_ids
+    if active is not None and not active:
+        return []
+    sources = None if active is None else [_uuid(x, "lens.active_source_ids") for x in active]
+    excluded = [_uuid(x, "lens.excluded_source_ids") for x in body.lens.excluded_source_ids]
     sens = ["PUBLIC"] if body.lens.max_sensitivity == "PUBLIC" else ["PUBLIC", "PRIVATE"]
     hits = await c.lens_index.search(
         body.query,
         community_id=community_id,
         channel_id=channel_id,
         source_ids=sources,
+        excluded_source_ids=excluded,
         sensitivities=sens,
         size=body.k,
     )

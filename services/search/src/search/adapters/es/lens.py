@@ -137,25 +137,31 @@ class LensIndex:
         *,
         community_id: str,
         channel_id: str,
-        source_ids: Sequence[str],
+        source_ids: Sequence[str] | None,
         sensitivities: Sequence[str],
         size: int,
+        excluded_source_ids: Sequence[str] = (),
     ) -> list[LensHit]:
-        """BM25 over one channel, limited to the sources Lens serves right now."""
-        if not source_ids or not sensitivities:
+        """BM25 over one channel. `source_ids` (legacy) limits to a whitelist;
+        `excluded_source_ids` drops sources Lens no longer serves. Lens re-checks
+        every hit, so this filter only saves result slots."""
+        if (source_ids is not None and not source_ids) or not sensitivities:
             return []
+        filters: list[dict[str, Any]] = [
+            {"term": {"community_id": community_id}},
+            {"term": {"channel_id": channel_id}},
+            {"terms": {"sensitivity": list(sensitivities)}},
+        ]
+        if source_ids is not None:
+            filters.append({"terms": {"source_id": list(source_ids)}})
+        query: dict[str, Any] = {
+            "filter": filters,
+            "must": [{"multi_match": {"query": q, "fields": ["text^2", "title"], "operator": "or"}}],
+        }
+        if excluded_source_ids:
+            query["must_not"] = [{"terms": {"source_id": list(excluded_source_ids)}}]
         body: dict[str, Any] = {
-            "query": {
-                "bool": {
-                    "filter": [
-                        {"term": {"community_id": community_id}},
-                        {"term": {"channel_id": channel_id}},
-                        {"terms": {"source_id": list(source_ids)}},
-                        {"terms": {"sensitivity": list(sensitivities)}},
-                    ],
-                    "must": [{"multi_match": {"query": q, "fields": ["text^2", "title"], "operator": "or"}}],
-                }
-            },
+            "query": {"bool": query},
             "size": size,
             "track_total_hits": False,
         }

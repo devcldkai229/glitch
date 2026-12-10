@@ -75,7 +75,8 @@ There is no Traefik route. The GitHub webhook is the only unauthenticated route.
   - `local`: there is private evidence and `cloud_for_private` is off;
   - `cloud_private`: there is private evidence and `cloud_for_private` is on.
 - **Visibility:** only the asker sees the answer in V1. It is kept for 7 days (the question as a SHA-256 hash only) and deleted at once when Lens or AI is turned off for the channel.
-- **Evidence:** Lens chunks of sources serving *now* (a removed binding is filtered by Lens even if Search still has it) and channel messages, both from Search under the asker's channel ACL. Up to 6 Lens items and 4 messages, packed as escaped data blocks. `done.evidence` lists only the cited items; each item carries `sensitivity`.
+- **Evidence:** Lens chunks of sources serving *now* and channel messages, both from Search under the asker's channel ACL. Search scopes Lens chunks to the channel and skips the sources Lens sends as excluded. Lens then checks every hit against the source's state in Postgres, so a removed binding is dropped even if Search still has it. Up to 6 Lens items and 4 messages, packed as escaped data blocks. `done.evidence` lists only the cited items; each item carries `sensitivity`.
+- **Order of checks:** the channel read check comes first. Lens settings, the AI flags, guest visibility and the exclusions are then read in parallel. The API reuses Community's channel directory (AI flags) for up to 10 s; Search checks AI again on every ask.
 - **Model routing (Q4):** profile `lens.ask.local` (Ollama only) when `model_scope` is `local`, otherwise `lens.ask` (Meta first).
 
 **SSE events:**

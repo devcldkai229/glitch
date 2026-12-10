@@ -61,7 +61,8 @@ class FakeLensIndex:
             )
             for d in self.docs.values()
             if d.channel_id == kw["channel_id"]
-            and d.source_id in kw["source_ids"]
+            and (kw["source_ids"] is None or d.source_id in kw["source_ids"])
+            and d.source_id not in kw.get("excluded_source_ids", ())
             and d.sensitivity in kw["sensitivities"]
         ]
 
@@ -224,6 +225,21 @@ def test_retrieve_lens_acl_sources_and_sensitivity(env: SimpleNamespace) -> None
     assert _retrieve(env, ALICE, {**scope, "active_source_ids": []})["lens_evidence"] == []  # nothing served
     assert _retrieve(env, ALICE, {**scope, "max_sensitivity": "PUBLIC"})["lens_evidence"] == []  # private hidden
     assert _retrieve(env, ALICE, None)["lens_evidence"] == []
+
+
+def test_retrieve_lens_channel_scope_with_exclusions(env: SimpleNamespace) -> None:
+    """S2: Lens sends what to skip, not a whitelist that grows with the sources."""
+    scope = {"channel_id": CH, "excluded_source_ids": [SRC.upper()], "max_sensitivity": "PRIVATE"}
+    _retrieve(env, ALICE, scope)
+    kw = env.lens_index.searches[-1]
+    assert kw["source_ids"] is None and kw["excluded_source_ids"] == [SRC]
+    bad = {**scope, "excluded_source_ids": ["not-a-uuid"]}
+    r = env.client.post(
+        "/internal/v1/retrieve",
+        json={"user_id": ALICE, "community_id": C, "query": "retry", "mode": "lexical", "lens": bad},
+        headers={"X-Glitch-Internal-Key": KEY},
+    )
+    assert r.status_code == 400
 
 
 def test_retrieve_lens_respects_channel_ai_off(env: SimpleNamespace) -> None:

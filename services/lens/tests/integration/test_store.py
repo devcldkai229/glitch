@@ -54,7 +54,7 @@ async def test_attachment_source_job_artifact_versions_and_purge(store: Store) -
     assert jobs[0].payload == {"asset_id": asset}
     assert await store.lease_jobs("PARSE", 5, 60) == []  # leased
     sid = jobs[0].source_id
-    assert await store.serving_sources(ch) == {}  # PENDING does not serve yet
+    assert await store.sources_info([sid]) == {}  # PENDING does not serve yet
 
     v1 = await store.save_artifact(source_id=sid, path="", content_sha256=b"a" * 32, parser="pypdf@1",
                                    title="spec.pdf", commit_sha=None,
@@ -69,7 +69,8 @@ async def test_attachment_source_job_artifact_versions_and_purge(store: Store) -
                                    title="spec.pdf", commit_sha=None, chunks=[Chunk(0, "p.1", "new")])  # fmt: skip
     assert v2 is not None
     assert v2.version == 2
-    assert await store.serving_sources(ch) == {sid: "PRIVATE"}
+    info = (await store.sources_info([sid]))[sid]
+    assert (info["channel_id"], info["kind"], info["sensitivity"]) == (ch, "ATTACHMENT", "PRIVATE")
 
     meta, chunks = await store.artifact_chunks(v2.artifact_id, 2)
     assert [c.text for c in chunks] == ["new"]
@@ -88,7 +89,8 @@ async def test_attachment_source_job_artifact_versions_and_purge(store: Store) -
     assert s is not None
     await store.put_settings(channel_id=ch, community_id=cid, lens_enabled=False, cloud_for_private=False,
                              consent_version="v1", actor=uid(), if_match=s.version)  # fmt: skip
-    assert await store.serving_sources(ch) == {}
+    assert await store.sources_info([sid]) == {}
+    assert await store.ask_exclusions(ch) == [(sid, True)]  # stopped: Search must skip it until purged
     with pytest.raises(NotFoundError):
         await store.artifact_chunks(v2.artifact_id, 2)
     ages = await store.purge_batch()
@@ -249,3 +251,43 @@ async def test_asks_history_feedback_and_purge_with_the_channel(store: Store) ->
     await store.put_settings(channel_id=ch, community_id=cid, lens_enabled=False, cloud_for_private=False,
                              consent_version="v1", actor=asker, if_match=1)  # fmt: skip
     assert await store.pool.fetchval("SELECT count(*) FROM lens.asks WHERE channel_id = $1", ch) == 0
+
+
+async def test_event_driven_discovery_and_ask_exclusions(store: Store) -> None:
+    """S1 (events nudge, message delete, retry, lag) and S2 (ask exclusions)."""
+    cid, ch, other, mid = uid(), uid(), uid(), uid()
+    for c in (ch, other):
+        await store.put_settings(channel_id=c, community_id=cid, lens_enabled=True, cloud_for_private=False,
+                                 consent_version="v1", actor=uid(), if_match=None)  # fmt: skip
+    assert len(await store.channels_to_scan(10, 900)) == 2  # both claimed for 15 minutes
+    assert await store.discovery_lag() == 0.0
+    assert await store.nudge_scans([ch]) == 1
+    assert await store.nudge_scans([ch]) == 0  # already due: idempotent
+    assert [w[0] for w in await store.channels_to_scan(10, 900)] == [ch]
+    assert await store.nudge_community_scans([cid]) == 2
+    assert await store.discovery_lag() >= 0.0
+    assert len(await store.channels_to_scan(10, 900)) == 2
+    await store.retry_scans([other], 60)
+    await store.retry_scans([other], 3600)  # LEAST: never pushes a retry later
+    row = await store.pool.fetchval(
+        "SELECT attachments_scan_at <= now() + interval '61 seconds' FROM lens.channel_settings WHERE channel_id = $1",
+        other,
+    )
+    assert row is True
+
+    await store.add_attachment_source(channel_id=ch, community_id=cid, asset_id=uid(), title="a.pdf",
+                                      sensitivity="PRIVATE", message_id=mid)  # fmt: skip
+    await store.add_attachment_source(channel_id=ch, community_id=cid, asset_id=uid(), title="b.pdf",
+                                      sensitivity="PRIVATE")  # fmt: skip
+    assert await store.recheck_channel_attachments([ch]) == 2
+    assert await store.remove_message_sources([mid]) == 1
+    assert await store.remove_message_sources([mid]) == 0  # redelivered event
+    gh = await store.add_github_source(channel_id=ch, community_id=cid, installation_id=1, account_login="acme",
+                                       repo_id=7, repo_full_name="acme/secret", repo_private=True, branch="main",
+                                       path_globs=[], sensitivity="PRIVATE", granted_by=uid())  # fmt: skip
+    assert gh is not None
+    exclusions = dict(await store.ask_exclusions(ch))
+    assert len(exclusions) == 2
+    assert exclusions[gh.id] is False  # private repo: skipped only in a guest-visible channel
+    assert sorted(exclusions.values()) == [False, True]
+    assert await store.ask_exclusions(other) == []
