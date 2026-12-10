@@ -1,6 +1,7 @@
 "use client";
 
 import { Pin, X } from "lucide-react";
+import { useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui/button";
 import type {
@@ -18,6 +19,19 @@ import { DecoratedAvatar, Nameplate } from "@/components/cosmetics/decorations";
 import { MemberProfilePopover } from "@/components/community/workspace/member-profile-popover";
 import { usePresence } from "@/hooks/use-presence";
 import { cn } from "@/lib/utils";
+import { LensPanel } from "@/components/lens/lens-panel";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+
+// Below xl the side panel is hidden; Lens then opens as a bottom sheet so it
+// stays reachable on phones and tablets.
+const NARROW = "(max-width: 1279px)";
+function subscribeNarrow(onChange: () => void) {
+  const mq = window.matchMedia(NARROW);
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
+const readNarrow = () => window.matchMedia(NARROW).matches;
+const serverNarrow = () => false;
 
 export function CommunityContextPanel({
   bundle,
@@ -36,8 +50,24 @@ export function CommunityContextPanel({
   const revealMessage = useCommunityWorkspaceStore((s) => s.revealMessage);
   const can = useMessagingCan();
   const canManage = can("MANAGE_MESSAGES");
+  const narrow = useSyncExternalStore(subscribeNarrow, readNarrow, serverNarrow);
 
   if (!mode) return null;
+
+  if (mode === "lens" && narrow) {
+    return (
+      <Sheet open onOpenChange={(open) => !open && setMode(null)}>
+        <SheetContent side="bottom" className="flex h-[85vh] flex-col border-glitch-border bg-glitch-bg p-0">
+          <SheetHeader className="border-b border-glitch-border/70 px-4 py-3">
+            <SheetTitle>{t("lens.title")}</SheetTitle>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+            <LensPanel key={channel.id} channelId={channel.id} />
+          </div>
+        </SheetContent>
+      </Sheet>
+    );
+  }
 
   return (
     <aside className="hidden w-[300px] shrink-0 flex-col border-l border-glitch-border/80 bg-glitch-bg motion-safe:animate-in motion-safe:slide-in-from-right-2 motion-safe:duration-200 xl:flex">
@@ -47,7 +77,9 @@ export function CommunityContextPanel({
             ? t("workspace.members")
             : mode === "pins"
               ? t("workspace.pinnedMessages")
-              : t("workspace.channel")}
+              : mode === "lens"
+                ? t("lens.title")
+                : t("workspace.channel")}
         </h2>
         <Button
           type="button"
@@ -199,6 +231,8 @@ export function CommunityContextPanel({
             )}
           </ul>
         ) : null}
+
+        {mode === "lens" ? <LensPanel key={channel.id} channelId={channel.id} /> : null}
 
         {mode === "channel" ? (
           <dl className="space-y-3 text-sm">

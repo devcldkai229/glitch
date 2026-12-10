@@ -103,6 +103,19 @@ class TimeRangeBody(BaseModel):
     to: str | None = None
 
 
+class LensScope(BaseModel):
+    """AI-9: Lens chunks of one channel, limited to what Lens serves now."""
+
+    channel_id: str
+    # Legacy whitelist. Lens now sends `excluded_source_ids` instead: the
+    # channel filter is the scope, and Lens re-checks every hit against the
+    # source's current state, so the request size no longer grows with the
+    # number of sources (scale review S2).
+    active_source_ids: list[str] | None = Field(default=None, max_length=500)
+    excluded_source_ids: list[str] = Field(default_factory=list, max_length=500)
+    max_sensitivity: Literal["PUBLIC", "PRIVATE"] = "PUBLIC"
+
+
 class RetrieveBody(BaseModel):
     user_id: str
     community_id: str
@@ -111,11 +124,59 @@ class RetrieveBody(BaseModel):
     time_range: TimeRangeBody | None = None
     k: int = Field(default=8, ge=1, le=16)
     mode: Literal["lexical", "hybrid"] = "hybrid"
+    lens: LensScope | None = None
 
 
 class RebuildBody(BaseModel):
     community_id: str
     lexical: bool = False
+
+
+async def _lens_hits(
+    c: Container, body: RetrieveBody, community_id: str, ai_channels: frozenset[str]
+) -> list[dict[str, Any]]:
+    """Lens chunks (kind LENS) of one channel the user can read with AI on.
+    Same ACL as messages: a channel outside `ai_channels` yields nothing."""
+    if body.lens is None:
+        return []
+    channel_id = _uuid(body.lens.channel_id, "lens.channel_id")
+    if channel_id not in ai_channels:
+        return []
+    active = body.lens.active_source_ids
+    if active is not None and not active:
+        return []
+    sources = None if active is None else [_uuid(x, "lens.active_source_ids") for x in active]
+    excluded = [_uuid(x, "lens.excluded_source_ids") for x in body.lens.excluded_source_ids]
+    sens = ["PUBLIC"] if body.lens.max_sensitivity == "PUBLIC" else ["PUBLIC", "PRIVATE"]
+    # GL-ADR-067: BM25 ‖ kNN fused with RRF; BM25 alone when the vector leg is unavailable.
+    hits, _mode = await c.lens_retriever.retrieve(
+        body.query,
+        community_id=community_id,
+        channel_id=channel_id,
+        source_ids=sources,
+        excluded_source_ids=excluded,
+        sensitivities=sens,
+        k=body.k,
+    )
+    return [
+        {
+            "id": f"L{i}",
+            "kind": "LENS",
+            "artifact_id": h.artifact_id,
+            "artifact_version": h.artifact_version,
+            "source_id": h.source_id,
+            "source": h.source,
+            "channel_id": h.channel_id,
+            "title": h.title,
+            "path": h.path,
+            "commit": h.commit,
+            "anchor": h.anchor,
+            "sensitivity": h.sensitivity,
+            "text": h.text,
+            "score": h.score,
+        }
+        for i, h in enumerate(hits, start=1)
+    ]
 
 
 def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
@@ -272,8 +333,14 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
         community_id = _uuid(body.community_id, "community_id")
         readable = await c.acl.readable(user_id, community_id)
         if not readable.ai_enabled:
-            return {"evidence": [], "acl_policy_version": readable.policy_version, "ai_enabled": False}
+            return {
+                "evidence": [],
+                "lens_evidence": [],
+                "acl_policy_version": readable.policy_version,
+                "ai_enabled": False,
+            }
         channels = set(readable.ai_channel_ids)
+        lens_hits = await _lens_hits(c, body, community_id, frozenset(readable.ai_channel_ids))
         if body.channel_ids:
             channels &= {_uuid(x, "channel_ids") for x in body.channel_ids}
         tr = None
@@ -302,6 +369,7 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
                 }
                 for e in res.evidence
             ],
+            "lens_evidence": lens_hits,
             "acl_policy_version": readable.policy_version,
             "ai_enabled": True,
         }

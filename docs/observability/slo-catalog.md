@@ -37,6 +37,9 @@ Tỉ lệ lỗi được ghi là 0, không phải rỗng, khi có traffic mà kh
 | **Thanh toán qua PSP** | intent mới không FAILED do PSP | 99 % | `PaymentFailureRateHigh`, `PaymentProviderUnavailable` | **PARTIAL**: ngưỡng tĩnh |
 | **Thông báo** | thông báo giao dịch tới trong 1 phút | 99 % | — | **PLANNED** |
 | **Search và Ask (AI-2)** | `/v1/search` không 5xx; p95 < 1 s; Ask có trích dẫn | 99 % | — | **PLANNED**: có `ai_requests_total`, chưa có rule |
+| **Lens Quick Ask (AI-9)** | `POST /v1/channels/{id}/lens/ask` không 5xx và stream không kết thúc `FAILED` (4xx, từ chối vì thiếu bằng chứng là "good") | 99 % (không phải đường cốt lõi: fast burn P2, slow burn P3) | `LensAskErrorBudgetFastBurn`, `…SlowBurn` | **IMPLEMENTED** |
+| Lens Quick Ask: latency | p95 thời gian trả lời có model (`lens_ask_duration_seconds`) | < 20 s (model local trên GPU nhỏ) | `LensAskSlow` | **IMPLEMENTED** |
+| Lens: độ tươi của nguồn | file mới được nạp và tìm thấy trong 10 phút | 99 % | `LensDiscoveryLagging`, `LensParseBacklog`, `LensEventsFailing` | **PARTIAL**: ngưỡng tĩnh; SLI đầu-cuối cần mốc thời gian từ tin nhắn tới khi index |
 | **Upload tệp đính kèm** | presign và scan hoàn tất | 99 % | — | **PLANNED** |
 
 ## 3. Thêm một SLO

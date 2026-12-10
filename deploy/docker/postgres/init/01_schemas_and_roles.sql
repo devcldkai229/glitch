@@ -22,6 +22,7 @@ CREATE SCHEMA IF NOT EXISTS interpreter;
 CREATE SCHEMA IF NOT EXISTS voice_memory;
 CREATE SCHEMA IF NOT EXISTS qa;
 CREATE SCHEMA IF NOT EXISTS catchup;
+CREATE SCHEMA IF NOT EXISTS lens;
 
 -- Migration owners (DDL) and runtime app roles (DML) per context
 DO $$
@@ -159,11 +160,18 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'catchup_app') THEN
     EXECUTE format('CREATE ROLE catchup_app LOGIN PASSWORD %L', local_pw);
   END IF;
+  -- lens (Python AI service, AI-9 Lens, GL-ADR-066)
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lens_migrate') THEN
+    EXECUTE format('CREATE ROLE lens_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lens_app') THEN
+    EXECUTE format('CREATE ROLE lens_app LOGIN PASSWORD %L', local_pw);
+  END IF;
 END
 $$;
 
 -- migrate CLIs may run CREATE SCHEMA IF NOT EXISTS (needs DB CREATE)
-GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate, media_migrate, cosmetics_migrate, publishing_migrate, broadcast_migrate, commerce_migrate, payment_migrate, interpreter_migrate, voice_memory_migrate, qa_migrate, catchup_migrate;
+GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate, media_migrate, cosmetics_migrate, publishing_migrate, broadcast_migrate, commerce_migrate, payment_migrate, interpreter_migrate, voice_memory_migrate, qa_migrate, catchup_migrate, lens_migrate;
 
 -- Ownership + grants: migrate owns schema; app has DML only after migrations
 GRANT USAGE, CREATE ON SCHEMA identity TO identity_migrate;
@@ -223,6 +231,9 @@ ALTER SCHEMA qa OWNER TO qa_migrate;
 GRANT USAGE, CREATE ON SCHEMA catchup TO catchup_migrate;
 GRANT USAGE ON SCHEMA catchup TO catchup_app;
 ALTER SCHEMA catchup OWNER TO catchup_migrate;
+GRANT USAGE, CREATE ON SCHEMA lens TO lens_migrate;
+GRANT USAGE ON SCHEMA lens TO lens_app;
+ALTER SCHEMA lens OWNER TO lens_migrate;
 
 -- Default privileges so future tables created by migrate are usable by app
 ALTER DEFAULT PRIVILEGES FOR ROLE identity_migrate IN SCHEMA identity
@@ -299,3 +310,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE catchup_migrate IN SCHEMA catchup
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO catchup_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE catchup_migrate IN SCHEMA catchup
   GRANT USAGE, SELECT ON SEQUENCES TO catchup_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE lens_migrate IN SCHEMA lens
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO lens_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE lens_migrate IN SCHEMA lens
+  GRANT USAGE, SELECT ON SEQUENCES TO lens_app;

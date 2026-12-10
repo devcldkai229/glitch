@@ -35,6 +35,7 @@ type Config struct {
 	ContentDeletionKey string // #28 (Identity account-deletion workflow only)
 	RetentionKey       string // retention jobs (Community only)
 	BotKey             string // assistant bot messages (QA service only, AI-3)
+	LensKey            string // channel attachments and CLEAN presign (Lens only, AI-9)
 
 	// RedisURL is optional; empty disables Redis-backed limits and relay pub (fail-open).
 	RedisURL string
@@ -141,6 +142,7 @@ func Load(defaultPort string) (Config, error) {
 		ContentDeletionKey:   strings.TrimSpace(os.Getenv("MESSAGING_CONTENT_DELETION_KEY")),
 		RetentionKey:         strings.TrimSpace(os.Getenv("MESSAGING_RETENTION_KEY")),
 		BotKey:               strings.TrimSpace(os.Getenv("MESSAGING_BOT_KEY")),
+		LensKey:              strings.TrimSpace(os.Getenv("MESSAGING_LENS_KEY")),
 		RedisURL:             strings.TrimSpace(os.Getenv("REDIS_URL")),
 		Storage:              LoadStorage(),
 	}
@@ -165,6 +167,7 @@ func Load(defaultPort string) (Config, error) {
 		"MESSAGING_CONTENT_DELETION_KEY": cfg.ContentDeletionKey,
 		"MESSAGING_RETENTION_KEY":        cfg.RetentionKey,
 		"MESSAGING_BOT_KEY":              cfg.BotKey,
+		"MESSAGING_LENS_KEY":             cfg.LensKey,
 	} {
 		if err := validateInternalKey(name, key); err != nil {
 			return Config{}, err
@@ -172,6 +175,9 @@ func Load(defaultPort string) (Config, error) {
 	}
 	if cfg.InternalAPIKey != "" && (cfg.InternalAPIKey == cfg.ContentDeletionKey || cfg.InternalAPIKey == cfg.RetentionKey || cfg.InternalAPIKey == cfg.BotKey) {
 		return Config{}, fmt.Errorf("MESSAGING_INTERNAL_API_KEY must differ from the deletion, retention and bot keys")
+	}
+	if cfg.LensKey != "" && (cfg.LensKey == cfg.InternalAPIKey || cfg.LensKey == cfg.ContentDeletionKey || cfg.LensKey == cfg.RetentionKey || cfg.LensKey == cfg.BotKey) {
+		return Config{}, fmt.Errorf("MESSAGING_LENS_KEY must differ from every other internal key")
 	}
 	if cfg.IdentityBaseURL == "" {
 		cfg.IdentityBaseURL = "http://127.0.0.1:8081"

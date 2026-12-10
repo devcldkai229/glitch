@@ -174,6 +174,7 @@ type AssetAccess struct {
 	OriginalFilename string
 	ScanState        string
 	UploadState      string
+	SizeBytes        int64
 	// Attached is set when the asset belongs to a message; ChannelID/MessageDeleted describe it.
 	Attached       bool
 	ChannelID      uuid.UUID
@@ -182,6 +183,18 @@ type AssetAccess struct {
 	// as message reads: a non-VISIBLE message's files are author/moderator only.
 	MessageAuthorID        *uuid.UUID
 	MessageModerationState string
+}
+
+// ChannelAttachment is one file of an active, visible channel message (Lens, AI-9).
+type ChannelAttachment struct {
+	AssetID     uuid.UUID
+	MessageID   uuid.UUID
+	ChannelSeq  int64
+	Filename    string
+	ContentType string
+	SizeBytes   int64
+	ScanState   string
+	CreatedAt   time.Time
 }
 
 // ScanJob is one leased PENDING asset for the scanner.

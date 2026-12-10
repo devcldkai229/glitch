@@ -237,6 +237,78 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
   - LocalStack SNS (`:4566`) và `SNS_TOPIC_ARN` trong env của catchup.
 - **Xử lý:** sửa dependency rồi khởi động lại `catchup-worker`. Run daily dùng lease 5 phút nên tự được nhận lại; outbox tự thử lại với backoff. Không sửa tay `catchup.daily_runs` hoặc `catchup.outbox`. Muốn tắt khẩn cấp: đặt `CATCHUP_ENABLED=false` rồi khởi động lại worker; API on-demand vẫn chạy.
 
+### <a id="lens-purge"></a>Lens chưa xoá nguồn đã gỡ (`LensPurgeOverdue`, `LensPurgeStalled`, P2)
+- **Ý nghĩa:** Q3 của GL-ADR-066 hứa: nguồn bị gỡ (unbind, tắt Lens, tắt AI, mất quyền GitHub) ngừng phục vụ ngay và bị xoá trong 5 phút. Ask đã lọc nguồn này nên người dùng không thấy nữa, nhưng chunk và artifact vẫn nằm trong `lens.*` hoặc index `glitch-lens-chunks`. Đây là lời hứa về quyền riêng tư nên xử lý trong ngày. `LensPurgeStalled` nghĩa là chính vòng purge không chạy, nên gauge tuổi cũng đứng yên.
+- **Kiểm:**
+  - log worker `|= "purge"`; đếm `state = 'REMOVING'` trong `lens.sources` bằng một truy vấn chỉ đọc;
+  - Postgres có sống không (`PostgresDown`);
+  - outbox có kẹt không (`LensOutboxStuck`): `lens.source.removed` không phát thì Search không xoá chunk khỏi Elasticsearch.
+- **Xử lý:** sửa nguyên nhân rồi khởi động lại `lens-worker`; purge tự chạy lại ở lượt sau và idempotent. Không xoá tay bằng SQL hoặc gọi thẳng Elasticsearch: purge ghi `lens.source.removed` vào outbox trong cùng transaction, và Search dựa vào sự kiện đó để xoá chunk. Kill switch `LENS_ENABLED=false` không dừng purge.
+
+### <a id="lens-ingest"></a>Lens không nạp được nguồn (`LensParserFailing`, `LensSyncFailing`, `LensOutboxStuck`, `SearchLensIndexerFailing`, P3)
+- **Ý nghĩa:**
+  - Parser: tiến trình con parse file bị timeout (`LENS_PARSE_TIMEOUT_S`) hoặc crash. File bị từ chối vì chính nó (`too_large`, `encrypted`, `unsupported_*`) không được tính.
+  - Sync: lượt đồng bộ GitHub hoặc URL lỗi (GitHub/trang đích không trả lời, lỗi bất ngờ). Chờ ngân sách (`budget`), bị thu hồi (`revoked`) và URL bị chặn (`rejected`) là kết quả bình thường.
+  - Outbox: sự kiện `lens.*` nằm trong outbox hơn 30 phút. Search không index chunk mới và không xoá chunk đã gỡ; Ask vẫn lọc nguồn đã gỡ.
+  - Search lens indexer: sự kiện `lens.*` đã tới queue `glitch-local-lens` nhưng Search không áp dụng được (Lens API chunks không trả lời, Elasticsearch lỗi). Log `{service_name="search", unit="lens-indexer"}`.
+- **Kiểm:**
+  - log worker `|= "parse"`, `|= "sync"` hoặc `|= "outbox"`; `lens_dependency_errors_total{dependency}` (github, messaging_or_community);
+  - GitHub: `https://www.githubstatus.com`; GitHub App còn được cài không; `LENS_GITHUB_*` trong env của lens (không in giá trị);
+  - LocalStack SNS (`:4566`), `SNS_TOPIC_ARN`, và queue `glitch-local-lens` cho Search;
+  - parser: `lens_parse_duration_seconds` theo `format`; RAM máy (OCR tốn bộ nhớ).
+- **Xử lý:** sửa dependency rồi khởi động lại `lens-worker`; job và outbox tự thử lại với backoff. Parser timeout lặp lại với một định dạng: tăng `LENS_PARSE_TIMEOUT_S` hoặc tắt OCR extra. Muốn tắt khẩn cấp phần nạp: `LENS_ENABLED=false` rồi khởi động lại worker; API và purge vẫn chạy.
+
+### <a id="lens-backlog"></a>Lens chậm nạp hoặc vòng worker đứng (`LensDiscoveryLagging`, `LensParseBacklog`, `LensWorkerLoopStalled`, `LensEventsFailing`, `LensBudgetExhausted`, P3)
+- **Ý nghĩa:**
+  - Discovery: kênh Lens quá hạn quét file đính kèm hơn 10 phút. Có consumer sự kiện (S1) thì kênh có file mới được quét ngay, nên lag tăng nghĩa là discovery không theo kịp hoặc đang lỗi (Messaging hoặc Community không trả lời; kênh lỗi được thử lại sau 60 giây).
+  - Parse: job parse chạy được cũ nhất đã chờ hơn 30 phút. Job chờ ngân sách bị hoãn sang kỳ sau nên không tính.
+  - Vòng `discovery`, `parse` hoặc `sync` không xong lượt nào trong 15 phút khi worker vẫn sống, tức vòng bị treo.
+  - Sự kiện: consumer `events` không áp dụng được lô sự kiện. SQS giao lại, sau `maxReceiveCount` thì vào DLQ. Trong lúc đó file mới chờ lượt đối soát 15 phút, và file của tin nhắn đã xoá vẫn phục vụ tới lượt recheck hằng giờ.
+  - Ngân sách: một hạn mức cứng (`lens.ask`, `lens.ocr`, `lens.parse`, `lens.sync`) từ chối hơn 20 lần trong một giờ.
+- **Kiểm:**
+  - dashboard *GLITCH services*, hàng *Lens (AI-9)*: discovery lag, oldest job, tuổi vòng worker, sự kiện theo `event_type`/`outcome`;
+  - log worker `|= "discovery"`, `|= "parse"`; `lens_dependency_errors_total{dependency}`;
+  - queue `glitch-local-lens-ingest` (LocalStack `:4566`) và DLQ của nó: chỉ đọc số lượng, không move hay xoá message trong DLQ;
+  - `SQS_LENS_INGEST_QUEUE_URL` trong env của lens có được đặt không (không in giá trị khác); thiếu thì worker log cảnh báo và discovery quét mọi kênh mỗi phút;
+  - ngân sách: `lens_budget_refusals_total{workload}`; cộng đồng nào chạm hạn mức xem bằng truy vấn chỉ đọc `lens.jobs` có `state = 'DEFERRED'` và `error_code` ngân sách.
+- **Xử lý:**
+  - sửa dependency rồi khởi động lại `lens-worker`; việc nào cũng idempotent nên chạy lại an toàn;
+  - vòng treo: khởi động lại `lens-worker` và giữ log để tìm bước bị treo;
+  - backlog parse kéo dài vì máy yếu: chạy thêm một `lens-worker --role=parse` (job lease bằng `SKIP LOCKED`);
+  - ngân sách: chỉ owner quyết định tăng hạn mức qua env `LENS_BUDGET_*`. On-call không tự nâng.
+
+### <a id="lens-retention"></a>Lens không xoá dữ liệu hết hạn (`LensRetentionStalled`, P3)
+- **Ý nghĩa:** vòng `cleanup` của `lens-worker --role=janitor` chạy mỗi giờ. Nó xoá câu hỏi Quick Ask quá 7 ngày (lịch sử chỉ người hỏi thấy), dòng audit quá 30 ngày (migration 00007), job và outbox cũ. Hơn 2 giờ không xong lượt nào khi worker vẫn sống nghĩa là Lens đang giữ dữ liệu quá hạn đã hứa.
+- **Kiểm:**
+  - log worker `|= "cleanup step failed"` (có stack trace);
+  - Postgres của Lens có sống không, role của Lens có quyền DELETE trên `lens.asks` và `lens.audit_events` không;
+  - `lens_audit_events_expired_total` trên dashboard *GLITCH services*, panel audit của Lens;
+  - đếm chỉ đọc: `SELECT count(*) FROM lens.asks WHERE expires_at < now()` và `SELECT count(*) FROM lens.audit_events WHERE at < now() - interval '30 days'`.
+- **Xử lý:**
+  - sửa lỗi rồi khởi động lại `lens-worker`; lượt đầu chạy ngay khi khởi động và xoá dần theo lô 5000 dòng audit;
+  - không xoá tay bằng SQL và không tắt trigger của `lens.audit_events`: trigger chỉ cho xoá dòng đã quá 30 ngày, và đó là chủ ý.
+
+### <a id="lens-ask"></a>Lens Ask lỗi hoặc chậm (`LensAskModelUnavailable`, `LensAskErrorBudgetFastBurn` P2, `LensAskErrorBudgetSlowBurn`, `LensAskSlow`, P3)
+- **Ý nghĩa:** hơn 30% câu trả lời Lens trong 30 phút kết thúc bằng `model_unavailable` vì cả chuỗi profile lỗi. Kênh riêng tư chỉ dùng `lens.ask.local` (Ollama), nên Ollama chết là đủ làm alert này kêu.
+- **Kiểm:** `ai_requests_total{task=~"lens.ask.*", outcome}` theo provider; Ollama có sống không (`:11434`) và đã pull model trong `services/lens/config/ai-profiles.yaml` chưa; hạn mức key Meta (profile `lens.ask`).
+- **SLO (`lens-ask-availability`, 99 %):** câu hỏi lỗi là route trả 5xx (Search, Community hoặc model chết trước khi stream) hoặc stream kết thúc `FAILED`. 4xx (không có quyền, Lens tắt, rate limit, hết ngân sách) và từ chối trả lời vì thiếu bằng chứng không tính là lỗi. Fast burn: xem `lens_dependency_errors_total{dependency}` và trace có `error=true` để biết phụ thuộc nào hỏng. `LensAskSlow`: p95 thời gian trả lời (chỉ khi có model trả lời) quá 20 giây; thường do Ollama chạy CPU hoặc GPU bận việc khác.
+- **Xử lý:** sửa provider. Không bật `cloud_for_private` để "chữa cháy": đó là quyết định của người quản lý kênh (Q4), không phải của on-call.
+
+### <a id="lens-hybrid"></a>Lens tìm bằng vector bị suy giảm (`SearchLensHybridDegraded`, `SearchLensVectorsBacklog`, P3)
+- **Ý nghĩa:** GL-ADR-067. Lens tìm nguồn bằng BM25 cùng kNN trên vector `bge-m3`.
+  - `SearchLensHybridDegraded`: quá nửa lượt tìm trong 15 phút chỉ dùng BM25, vì không embed được câu hỏi hoặc truy vấn kNN lỗi.
+  - `SearchLensVectorsBacklog`: hơn 500 chunk đã vào index nhưng chưa có vector, do embedder chết lúc index, và vòng backfill chưa đuổi kịp.
+  - Cả hai trường hợp Lens vẫn trả lời. Chỉ là tìm kém hơn với câu hỏi diễn đạt khác hoặc hỏi tiếng Việt trên tài liệu tiếng Anh.
+- **Kiểm:**
+  - Ollama có sống không (`:11434`) và đã pull `bge-m3` chưa;
+  - `search_lens_retrieval_total{mode}` và `search_lens_vectors_total{outcome}` (`deferred` tăng nghĩa là embed lỗi lúc index; `failed` nghĩa là backfill lỗi);
+  - log `search` có `lens knn failed` (lỗi Elasticsearch, ví dụ trường vector chưa có trong mapping thì chạy lại `search-cli es-init`);
+  - breaker của embedder (`ai_requests_total{task=~"embed.*"}`).
+- **Xử lý:**
+  - Sửa Ollama hoặc Elasticsearch. Backfill tự chạy lại mỗi phút, không cần làm tay.
+  - Nếu vector gây lỗi kéo dài, tắt hybrid bằng `LENS_HYBRID=off` cho `search` và `search-lens-indexer` rồi khởi động lại. Lens trở về BM25, không mất dữ liệu.
+  - Không xoá index hay xoá trường vector để "chữa cháy".
+
 ### <a id="voice-memory-capture"></a>Mất lời nói trong cuộc họp (`VoiceMemorySpeechDropped`, P3)
 - **Ý nghĩa:** lời nói bị bỏ vì hàng đợi STT đầy (`QUEUE_FULL`) hoặc STT lỗi (`STT_ERROR`). Khoảng `CONSENT_PENDING` (chờ đồng ý) là bình thường. Metric `speech_*` dùng chung tên với AI-10, nên alert lọc theo `job="voice-memory"`.
 - **Kiểm:** `speech_stt_seconds{job="voice-memory"}`; STT Meta lỗi thì chuyển sang Whisper local (CPU, chậm); `speech_active_sessions` theo worker.

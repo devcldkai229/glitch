@@ -184,3 +184,26 @@ test("catchup: catch-up, overview, daily digest, settings and feedback pass; oth
   assert.equal(upstreamTimeout("catchup", `/v1/communities/${id}/catchup`), TRANSLATE_TIMEOUT_MS);
   assert.equal(upstreamTimeout("catchup", "/v1/me/catchup/overview"), undefined);
 });
+
+test("lens: settings, sources, bindings, pick and feedback pass; ask stream, callback and webhook do not", () => {
+  const id = ID;
+  assert.equal(matchGatewayRoute("lens", "GET", ["v1", "channels", id, "lens"])?.servicePath, `/v1/channels/${id}/lens`);
+  assert.notEqual(matchGatewayRoute("lens", "PUT", ["v1", "channels", id, "lens"]), null);
+  assert.notEqual(matchGatewayRoute("lens", "GET", ["v1", "channels", id, "lens", "sources"]), null);
+  assert.notEqual(matchGatewayRoute("lens", "GET", ["v1", "channels", id, "lens", "audit"]), null);
+  assert.notEqual(matchGatewayRoute("lens", "POST", ["v1", "channels", id, "lens", "github", "start"]), null);
+  assert.notEqual(matchGatewayRoute("lens", "POST", ["v1", "channels", id, "lens", "bindings"]), null);
+  assert.notEqual(matchGatewayRoute("lens", "POST", ["v1", "channels", id, "lens", "urls"]), null);
+  assert.notEqual(matchGatewayRoute("lens", "DELETE", ["v1", "lens", "bindings", id]), null);
+  assert.notEqual(matchGatewayRoute("lens", "POST", ["v1", "lens", "bindings", id, "sync"]), null);
+  assert.notEqual(matchGatewayRoute("lens", "POST", ["v1", "lens", "asks", id, "feedback"]), null);
+  assert.notEqual(matchGatewayRoute("lens", "GET", ["v1", "github", "pick", "Ab-c_9xYz", "repos"]), null);
+  assert.equal(matchGatewayRoute("lens", "POST", ["v1", "channels", id, "lens", "ask"]), null);
+  assert.equal(matchGatewayRoute("lens", "POST", ["v1", "github", "callback"]), null);
+  assert.equal(matchGatewayRoute("lens", "POST", ["v1", "github", "webhook"]), null);
+  assert.equal(matchGatewayRoute("lens", "PATCH", ["v1", "channels", id, "lens"]), null);
+  assert.equal(matchGatewayRoute("lens", "GET", ["internal", "v1", "artifacts"]), null);
+  assert.equal(validateParams("lens", ["v1", "lens", "bindings", "x'1"]), "bindings id");
+  assert.equal(validateParams("lens", ["v1", "lens", "asks", "1;drop"]), "asks id");
+  assert.equal(serviceUrl("lens", "/v1/x", { LENS_INTERNAL_URL: "http://127.0.0.1:8100/" }), "http://127.0.0.1:8100/v1/x");
+});

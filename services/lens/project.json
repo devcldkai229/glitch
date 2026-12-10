@@ -1,0 +1,55 @@
+{
+  "name": "lens",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "root": "services/lens",
+  "sourceRoot": "services/lens/src",
+  "tags": [
+    "type:service",
+    "lang:py",
+    "scope:lens"
+  ],
+  "implicitDependencies": [
+    "glitch-ai"
+  ],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/lens",
+        "command": "uv run --frozen ruff check . && uv run --frozen ruff format --check ."
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/lens",
+        "command": "uv run --frozen mypy src"
+      }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/lens",
+        "command": "uv run --frozen pytest tests/unit -q"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": [
+        "{workspaceRoot}/dist/py/lens"
+      ],
+      "options": {
+        "cwd": "services/lens",
+        "command": "uv build --package glitch-lens --out-dir ../../dist/py/lens"
+      }
+    },
+    "test-integration": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/lens",
+        "command": "uv run --frozen pytest tests/integration -q -rs"
+      }
+    }
+  }
+}

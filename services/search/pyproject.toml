@@ -16,6 +16,7 @@ dependencies = [
 search-api = "search.main:run_api"
 search-indexer = "search.main:run_indexer"
 search-chunker = "search.main:run_chunker"
+search-lens-indexer = "search.main:run_lens_indexer"
 search-cli = "search.cli:main"
 
 [tool.uv.sources]
