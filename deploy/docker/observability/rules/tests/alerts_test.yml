@@ -1164,6 +1164,61 @@ tests:
               traces: http://localhost:16686/search?service=search
               runbook: docs/observability/runbooks.md#lens-ingest
 
+  # GL-ADR-067: most Lens retrievals fall back to BM25 → fires; a quiet hour does not.
+  - name: search lens hybrid degraded
+    interval: 1m
+    input_series:
+      - series: 'search_lens_retrieval_total{mode="lexical_fallback", job="search", unit="api"}'
+        values: '0+3x60'
+      - series: 'search_lens_retrieval_total{mode="hybrid", job="search", unit="api"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SearchLensHybridDegraded
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: SearchLensHybridDegraded
+        exp_alerts:
+          - exp_labels: { alertname: SearchLensHybridDegraded, priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: lens-retrieval }
+            exp_annotations:
+              summary: "75% of Lens retrievals fell back to BM25 in the last 15 minutes."
+              impact: Lens still answers, but finds fewer sources for paraphrased and cross-language questions until embeddings recover.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=search
+              logs: '{service_name="search"} |= "lens knn failed"'
+              traces: http://localhost:16686/search?service=search
+              runbook: docs/observability/runbooks.md#lens-hybrid
+
+  - name: search lens hybrid low traffic
+    interval: 1m
+    input_series:
+      - series: 'search_lens_retrieval_total{mode="lexical_fallback", job="search", unit="api"}'
+        values: '0+0.1x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: SearchLensHybridDegraded
+        exp_alerts: []
+
+  - name: search lens vectors backlog
+    interval: 1m
+    input_series:
+      - series: 'search_lens_vectors_missing{job="search", unit="lens-indexer"}'
+        values: '800x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SearchLensVectorsBacklog
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: SearchLensVectorsBacklog
+        exp_alerts:
+          - exp_labels: { alertname: SearchLensVectorsBacklog, priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: lens-indexer }
+            exp_annotations:
+              summary: "800 Lens chunks have no vector yet."
+              impact: Those chunks are only found by keyword search; Vietnamese questions over English sources miss them.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=search
+              logs: '{service_name="search", unit="lens-indexer"} |= "backfill"'
+              traces: http://localhost:16686/search?service=search
+              runbook: docs/observability/runbooks.md#lens-hybrid
+
   # Lens Ask SLO: streams that end FAILED (sent with 200) burn the budget like 5xx.
   - name: lens ask error budget fast burn
     interval: 1m

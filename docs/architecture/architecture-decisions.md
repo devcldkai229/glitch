@@ -83,7 +83,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-064 | **Accepted** (2026-12-03) | AI-11 Voice Memory is its own Python service (`services/voice-memory`, api 8098 / metrics 9198, worker 9298, schema `voice_memory`): consented meeting notes for voice channels. All-participant consent (purpose `MEETING_NOTES`, separate from AI-10 captions), fenced worker lease, transcript stored 30 days; 5-minute windows where the model proposes candidates with segment evidence, evidence is checked in code and a deterministic reducer decides (supersede keeps history, silence is never agreement); final report READY/PARTIAL with coverage and gaps; presence-scoped reading until a manager publishes to the channel; private Ask/Catch-up with cited answers (optional chat knowledge through Search with the reader's ACL); confirm/reject with expected version; outbox events (ids only) → Notification `MEETING_NOTES`; async purge on delete | Lens (AI-9) is only a seam through Search; a channel running AI-10 and AI-11 transcribes twice (V1); `report.published` notifies nobody yet: channel-wide fanout, like `@everyone`, waits for Notification phase N3 |
 | GL-ADR-065 | **Accepted** (2026-12-05) | AWS Cognito is retired: Identity (Go) is the token issuer. Accounts in `identity.auth_accounts` (argon2id, email codes, lockout), RS256 access tokens (15 min, `token_use=access`, `client_id`, `auth_time`) published at `/.well-known/jwks.json`, opaque rotated refresh tokens (SHA-256 stored, reuse revokes the family), Google sign-in in Go (code + PKCE + nonce, one-time login code bound to the browser by the BFF). Services verify with `AUTH_ISSUER`/`AUTH_CLIENT_ID`/`JWKS_URL`; accounts migrated from Cognito keep their sub as account id, so stable user ids do not change | Supersedes the provider parts of GL-ADR-019/021/023 (Cognito); the 49.5K demo accounts created on Cognito Lite were billed as MAU. Removing the pool is owner-run (two Terraform applies) |
 | GL-ADR-066 | **Accepted** (2026-12-07, by the owner) | AI-9 Lens as its own Python service (`services/lens`, api 8100 / metrics 9195, worker 9295, schema `lens`; port corrected 2026-12-07, 8095 is the live lane). Opt-in per channel (`MANAGE_CHANNELS`). Sources: attachments of that channel, GitHub repos connected **to that channel** by a user with a valid sharing right on GitHub, and public URLs. Search stays the only retrieval index (`glitch-lens-chunks`). Private data runs on local models only unless the channel grants cloud separately. Each AI workload has a hard budget | Built on the owner's answers to Q1–Q8 (2026-12-07); phases A–D. No new bucket; the parse role holds no GitHub credentials. Detail: §3.48 |
-| GL-ADR-067 | **Proposed** (2026-12-10, chờ owner) | Lens retrieval becomes hybrid: `glitch-lens-chunks-v2` adds a `bge-m3` dense vector (local Ollama, the model Search already uses for messages), embedded by the Search lens indexer; an ask fuses BM25 and kNN with RRF (k=60) and falls back to BM25 when embeddings are down. A reranker is a separate later step, only if the eval shows a gain. Ships only if `lens-eval-v1` improves (cross-language hit@5 from 0.33) without lowering any baseline floor | Not implemented. No paid API, no AWS: cost is local GPU time and Elasticsearch disk. Detail: §3.49 |
+| GL-ADR-067 | **Accepted** (2026-12-10, owner) | Lens retrieval becomes hybrid: Lens chunks carry a `bge-m3` dense vector (local Ollama, the model Search already uses for messages) in a model-named field added in place (`emb_bge_m3_1024`, addendum), embedded by the Search lens indexer with a backfill loop; an ask fuses BM25 and kNN with RRF (k=60) and falls back to BM25 when embeddings are down (`search_lens_retrieval_total{mode}`). A reranker is a separate later step, only if the eval shows a gain | IMPLEMENTED 2026-12-10. `lens-eval-v1` hit@5: 0.76 → 1.00 (cross-language 0.33 → 1.00). Kill switch `LENS_HYBRID=off`. No paid API, no AWS: cost is local GPU time and Elasticsearch disk. Detail: §3.49 |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -1595,9 +1595,9 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
   - Chi phí AWS chỉ gồm lượt S3 GET và data transfer khi tải file đính kèm (kế hoạch §6).
   - Deep Audit (E) và Voice Memory (F) chưa làm.
 
-## 3.49 GL-ADR-067 — Hybrid retrieval cho Lens (BM25 + vector, RRF) (Proposed)
+## 3.49 GL-ADR-067 — Hybrid retrieval cho Lens (BM25 + vector, RRF) (Accepted)
 
-- **Ngày:** 2026-12-10. **Trạng thái:** **Proposed**, chờ owner quyết. Chưa có dòng code nào triển khai ADR này.
+- **Ngày:** 2026-12-10. **Trạng thái:** **Accepted** (owner, 2026-12-10). Đã triển khai cùng ngày; cách triển khai khác đề xuất ở một điểm (index), xem phụ lục cuối mục.
 - **Bối cảnh:**
   - Lens (GL-ADR-066) hiện chỉ tìm bằng BM25 trên `glitch-lens-chunks`.
   - Bộ eval `services/lens/evals/lens-eval-v1.json` (scale review Q1) đo được hit@5 như sau (2026-12-10):
@@ -1661,4 +1661,33 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
   - test purge xoá cả vector.
 - **Rollback:** đổi alias về v1. Lens không đổi gì.
 - **Nguồn:** GL-ADR-030 (Search), GL-ADR-063 (embedding local), GL-ADR-066 (Lens), scale review S2/Q1.
+- **Phụ lục triển khai (2026-12-10):**
+  - **Index: trường vector đặt tên theo model, thêm tại chỗ; không dùng v2 + đổi alias.**
+    - `glitch-lens-chunks-v1` giữ nguyên. `put_mapping` thêm `emb_bge_m3_1024` (`dense_vector` 1024 chiều, cosine, `int8_hnsw`), được làm bởi `search-cli es-init` và lúc lens indexer khởi động. Thao tác idempotent.
+    - Lý do: alias swap cần dừng ghi hoặc ghi kép trong lúc backfill, nếu không sẽ mất các sự kiện `lens.*` đến giữa chừng (thêm chunk, purge). Thêm trường tại chỗ thì không mất lần ghi nào, purge vẫn xoá cả document lẫn vector.
+    - Quy tắc "hai model không bao giờ lẫn vector" vẫn giữ: tên trường chứa tên model và số chiều (`lens_vector_field`). Đổi model tạo trường mới và backfill lại, trường cũ bỏ đi khi reindex.
+  - **Chunk thiếu vector:**
+    - Embedder lỗi lúc index thì chunk vẫn vào index để BM25 dùng ngay (`search_lens_vectors_total{outcome="deferred"}`).
+    - Vòng backfill trong tiến trình `search-lens-indexer` embed từng lô 64 chunk thiếu vector. Lô đầy thì chạy tiếp, lô rỗng hoặc lỗi thì nghỉ 60 s.
+    - Update từng phần không bao giờ tạo lại document đã bị purge (lỗi 404 được bỏ qua).
+    - Số chunk thiếu vector nằm ở gauge `search_lens_vectors_missing`.
+  - **Lúc hỏi:** `LensRetriever` (`search.application.lens_retrieval`):
+    - BM25 top 40 song song với kNN (k 40, `num_candidates` 200), cả hai cùng bộ lọc community, channel, sensitivity, `source_ids` và `excluded_source_ids`;
+    - kNN lọc ngay trong lúc duyệt HNSW;
+    - hợp nhất bằng RRF theo id chunk, cắt còn `k`;
+    - embedding câu hỏi dùng chung cache Redis với Ask tin nhắn (`Retriever.embed_query`);
+    - kNN lỗi hoặc không có embedding thì dùng BM25, metric `mode="lexical_fallback"`.
+  - **Kill switch:** `LENS_HYBRID=off` thì không ghi và không truy vấn vector. Đây là đường rollback, thay cho "đổi alias về v1".
+  - **Kết quả eval** (`lens-eval-v1`, Elasticsearch 8.17 testcontainer, `bge-m3` qua Ollama local, 2026-12-10):
+
+    | Loại câu hỏi | BM25 | Hybrid |
+    |---|---|---|
+    | Tổng | 0.76 | **1.00** |
+    | `lexical` | 0.83 | 1.00 |
+    | `paraphrase` | 0.71 | 1.00 |
+    | `cross-language` | 0.33 | **1.00** |
+
+    - Đạt điều kiện ship. Mức sàn của hybrid nằm trong `test_lens_eval_hybrid.py` (test tự bỏ qua khi không có Ollama); mức sàn BM25 vẫn kiểm trong `test_lens_eval_baseline.py`.
+    - Bộ eval chỉ có 27 câu hỏi và 20 chunk, nên 1.00 không có nghĩa là hoàn hảo trên dữ liệu thật. Muốn kết luận về chất lượng thì phải mở rộng bộ eval.
+  - **Chưa đo:** thông lượng embed khi backfill khối lượng lớn, dung lượng đĩa thật mỗi chunk.
 

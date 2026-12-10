@@ -23,6 +23,18 @@ lens_events = Counter(
     "Lens events handled by the lens indexer (ok: acked, stale ones included; failed: left for redelivery)",
     ["outcome"],
 )
+lens_retrieval = Counter(
+    "search_lens_retrieval_total",
+    "Lens retrievals by mode (hybrid: BM25+kNN fused; lexical: no embedder; lexical_fallback: vector leg failed)",
+    ["mode"],
+)
+lens_vectors = Counter(
+    "search_lens_vectors_total",
+    "Lens chunk vectors (embedded: at index time; deferred: embedder failed, left for backfill; "
+    "backfilled: filled later; failed: a backfill batch failed)",
+    ["outcome"],
+)
+lens_vectors_missing = Gauge("search_lens_vectors_missing", "Lens chunks without the current model's vector")
 dirty_channels = Gauge("search_dirty_channels", "Channels waiting in the chunk queue")
 dirty_oldest = Gauge("search_dirty_oldest_seconds", "Age of the oldest entry in the chunk queue")
 

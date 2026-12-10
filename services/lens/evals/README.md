@@ -23,12 +23,13 @@ Mỗi câu có:
 
 Muốn sửa câu đã có thì tạo `lens-eval-v2.json`. Đừng sửa v1, nếu không các số đo cũ không còn so được với nhau.
 
-## Retrieval (Search sở hữu, BM25 hiện tại)
+## Retrieval (Search sở hữu; hybrid từ GL-ADR-067)
 
 ```bash
 cd services/search
 uv run --no-sync python -m search.evals.lens_retrieval --dataset ../lens/evals/lens-eval-v1.json \
-  --es http://127.0.0.1:9200 --out ranked.json   # chỉ nhận Elasticsearch local; index tạm, xoá khi xong
+  --es http://127.0.0.1:9200 --ollama http://127.0.0.1:11434 --out ranked.json
+# chỉ nhận Elasticsearch và Ollama local; index tạm, xoá khi xong. Bỏ --ollama thì đo BM25.
 cd ../lens
 uv run --no-sync python -m lens.evals retrieval --dataset evals/lens-eval-v1.json --ranked ../search/ranked.json
 ```
@@ -42,6 +43,14 @@ Ngoài ra, `services/search/tests/integration/test_lens_eval_baseline.py` chạy
 | 0.76 | 0.83 | 0.71 | 0.33 |
 
 Câu hỏi tiếng Việt trên tài liệu tiếng Anh là điểm yếu rõ nhất của BM25.
+
+**Hybrid ngày 2026-12-10** (BM25 + kNN `bge-m3`, RRF; `test_lens_eval_hybrid.py`, tự bỏ qua khi không có Ollama):
+
+| Tổng | lexical | paraphrase | cross-language |
+|---|---|---|---|
+| 1.00 | 1.00 | 1.00 | 1.00 |
+
+Bộ eval còn nhỏ (27 câu hỏi, 20 chunk), nên 1.00 chỉ có nghĩa là hybrid đã sửa được các lỗi mà bộ này bắt được. Muốn đo tiếp thì thêm câu khó vào v2.
 
 ## Câu trả lời (Lens)
 

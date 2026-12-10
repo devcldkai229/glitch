@@ -31,6 +31,9 @@ async def es_init(settings: Settings) -> dict[str, object]:
         )
         out: dict[str, object] = {"icu": icu, "messages_created": created_messages}
         out["lens_created"] = await c.index.ensure_index(LENS_INDEX, LENS_ALIAS, lens_body(settings.es_shards, icu))
+        if c.lens_index.vector_field is not None:
+            out["lens_vector_field"] = c.lens_index.vector_field
+            out["lens_vector_added"] = await c.lens_index.ensure_vector_field()
         if c.embedder is not None:
             created = await c.index.ensure_index(
                 c.chunks_index, CHUNKS_ALIAS, chunks_body(settings.es_shards, icu, c.embedder.dimensions)

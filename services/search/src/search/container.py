@@ -16,7 +16,7 @@ from glitch_ai.guard.budget import BudgetGuard
 from glitch_ai.guard.ratelimit import RateLimiter
 from glitch_ai.providers.registry import ProviderRegistry, RegistryConfig, ResilientEmbedding
 from search.adapters.es.index import CHUNKS_ALIAS, EsIndex, chunks_index_name
-from search.adapters.es.lens import LensIndex
+from search.adapters.es.lens import LensIndex, lens_vector_field
 from search.adapters.outbound.lens import HttpLensChunks
 from search.adapters.postgres.store import SearchStore, create_pool
 from search.application.acl import Acl
@@ -24,6 +24,7 @@ from search.application.ask import AskService
 from search.application.chunker import Chunker
 from search.application.indexer import Indexer
 from search.application.lens_indexer import LensIndexer
+from search.application.lens_retrieval import LensRetriever
 from search.application.retrieval import Retriever
 from search.application.search_messages import SearchMessages
 from search.config import Settings
@@ -53,10 +54,12 @@ class Container:
     ask: AskService
     rate: RateLimiter
     lens_index: LensIndex
+    lens_retriever: LensRetriever
 
-    def lens_indexer(self) -> tuple[LensIndexer, HttpLensChunks]:
+    def lens_indexer(self, *, vectors: bool = True) -> tuple[LensIndexer, HttpLensChunks]:
+        """`vectors=False` indexes BM25 only (the vector field could not be ensured)."""
         client = HttpLensChunks(self.settings.lens_url, self.settings.lens_internal_key)
-        return LensIndexer(self.lens_index, client), client
+        return LensIndexer(self.lens_index, client, self.embedder if vectors else None), client
 
     def indexer(self) -> Indexer:
         return Indexer(self.store, self.index, self.community)
@@ -122,6 +125,12 @@ async def build(settings: Settings, *, pool_size: int = 10) -> Container:
     verifier = JWKSVerifier(settings.auth_issuer, settings.auth_client_id, settings.jwks_url)
     acl = Acl(community, redis)
     retriever = Retriever(index, acl, messages, redis, embedder)
+    # GL-ADR-067: Lens chunks carry the same model's vector in a model-named field.
+    lens_index = (
+        LensIndex(es, vector_field=lens_vector_field(embedder.model_id, embedder.dimensions), dims=embedder.dimensions)
+        if embedder is not None and settings.lens_hybrid
+        else LensIndex(es)
+    )
     ask = AskService(
         acl=acl,
         retriever=retriever,
@@ -149,5 +158,6 @@ async def build(settings: Settings, *, pool_size: int = 10) -> Container:
         search=SearchMessages(index, acl, messages),
         ask=ask,
         rate=RateLimiter(redis, "search:rl"),
-        lens_index=LensIndex(es),
+        lens_index=lens_index,
+        lens_retriever=LensRetriever(lens_index, retriever.embed_query if lens_index.vector_field else None),
     )

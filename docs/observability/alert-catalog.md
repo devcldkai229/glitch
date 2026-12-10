@@ -125,7 +125,7 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P3 | `MetricsCardinalityHigh` | team-platform | `prometheus_tsdb_head_series > 150000` | 15m | Memory and query cost grow; a high-cardinality label probably slipped in. | [#cardinality](runbooks.md#cardinality) |
 | P3 | `RedisEvictions` | team-platform | `increase(redis_evicted_keys_total[10m]) > 0` | — | Caches are colder; correctness is unaffected because Redis is never the source of truth. | [#redis-memory](runbooks.md#redis-memory) |
 
-### #alerts-services (53)
+### #alerts-services (55)
 
 | Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
 |---|---|---|---|---|---|---|
@@ -173,6 +173,8 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P3 | `SearchChunkBacklogStale` | team-ai | `max(search_dirty_oldest_seconds{job="search"}) > 1800` | 15m | Ask and semantic search answer from older conversations; recent messages are only found by keyword. | [#search-indexing](runbooks.md#search-indexing) |
 | P3 | `SearchIndexerFailing` | team-ai | `sum(rate(search_index_events_total{job="search", outcome="failed"}[10m])) / clamp_min(sum(rate(search_index_e…` | 10m | New, edited and deleted messages do not show up (or still show up) in search and Ask until indexing recovers. | [#search-indexing](runbooks.md#search-indexing) |
 | P3 | `SearchLensIndexerFailing` | team-ai | `sum(increase(search_lens_events_total{job="search", outcome="failed"}[15m])) >= 3` | 10m | New Lens files and repos are not searchable by Ask, and removed ones stay in the index longer (Lens still filters them out of answers). | [#lens-ingest](runbooks.md#lens-ingest) |
+| P3 | `SearchLensHybridDegraded` | team-ai | `sum(rate(search_lens_retrieval_total{job="search", mode="lexical_fallback"}[15m])) / sum(rate(search_lens_retr…` | 15m | Lens still answers, but finds fewer sources for paraphrased and cross-language questions until embeddings recover. | [#lens-hybrid](runbooks.md#lens-hybrid) |
+| P3 | `SearchLensVectorsBacklog` | team-ai | `max(search_lens_vectors_missing{job="search", unit="lens-indexer"}) > 500` | 30m | Those chunks are only found by keyword search; Vietnamese questions over English sources miss them. | [#lens-hybrid](runbooks.md#lens-hybrid) |
 | P3 | `ServiceLatencyHigh` | registry (`glitch:service_owner`) | `(service:http_latency:p99_5m > 2 and service:http_requests:rate5m > 0.2) * on (service) group_left (owner) …` | 10m | … features feel slow. | [#latency](runbooks.md#latency) |
 | P3 | `VoiceMemoryEvidenceRejectedHigh` | team-ai | `sum(increase(voice_memory_evidence_validation_failures_total{job="voice-memory"}[1h])) > 50` | 5m | Fewer decisions and actions are captured; nothing unproven is shown. | [#voice-memory-analysis](runbooks.md#voice-memory-analysis) |
 | P3 | `VoiceMemoryFinalizeSlow` | team-ai | `histogram_quantile(0.95, sum by (le) (rate(voice_memory_finalize_duration_seconds_bucket{job="voice-memory"}[1…` | 10m | People wait longer for the report and its notification. | [#voice-memory-analysis](runbooks.md#voice-memory-analysis) |

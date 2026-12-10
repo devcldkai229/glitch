@@ -17,7 +17,7 @@ The consumer is Search, on queue `glitch-local-lens`, filtered by `event_type` p
 Search takes the following steps:
 
 1. Fetch the chunks with `artifact_id` and `artifact_version`. A `404` (purged) or `409 superseded` means the event is stale; Search acks and skips. The chunks response must name the same `community_id` and `channel_id` as the event, or nothing is indexed.
-2. Index the chunks in `glitch-lens-chunks` with fields `channel_id`, `community_id`, `artifact_id`, `artifact_version`, `source`, `anchor`, `sensitivity` and BM25 text. **V1 is BM25 only** (IMPLEMENTED); an embedding field is PLANNED and will be added with a new index version behind the `glitch-lens-chunks` alias.
+2. Index the chunks in `glitch-lens-chunks` with fields `channel_id`, `community_id`, `artifact_id`, `artifact_version`, `source`, `anchor`, `sensitivity` and BM25 text, plus the chunk's embedding in a model-named field (`emb_bge_m3_1024`, GL-ADR-067, IMPLEMENTED 2026-12-10). The consumer embeds the chunk text from Lens; if the embedder is down the chunk is indexed without a vector and a backfill loop adds it later, so an outage never delays BM25 or blocks the queue. A purge or supersede deletes the document, vector included. Retrieval fuses BM25 and kNN with RRF and falls back to BM25 (`LENS_HYBRID=off` turns the vector side off). The event itself is unchanged: ids only.
 3. Delete the chunks of the `supersedes` ids.
 
 Processing is idempotent on `(artifact_id, artifact_version)`. An older version arriving after a newer one is ignored.

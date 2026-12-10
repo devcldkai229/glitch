@@ -148,14 +148,15 @@ async def _lens_hits(
     sources = None if active is None else [_uuid(x, "lens.active_source_ids") for x in active]
     excluded = [_uuid(x, "lens.excluded_source_ids") for x in body.lens.excluded_source_ids]
     sens = ["PUBLIC"] if body.lens.max_sensitivity == "PUBLIC" else ["PUBLIC", "PRIVATE"]
-    hits = await c.lens_index.search(
+    # GL-ADR-067: BM25 ‖ kNN fused with RRF; BM25 alone when the vector leg is unavailable.
+    hits, _mode = await c.lens_retriever.retrieve(
         body.query,
         community_id=community_id,
         channel_id=channel_id,
         source_ids=sources,
         excluded_source_ids=excluded,
         sensitivities=sens,
-        size=body.k,
+        k=body.k,
     )
     return [
         {

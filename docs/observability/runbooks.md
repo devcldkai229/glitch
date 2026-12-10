@@ -283,6 +283,21 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 - **SLO (`lens-ask-availability`, 99 %):** câu hỏi lỗi là route trả 5xx (Search, Community hoặc model chết trước khi stream) hoặc stream kết thúc `FAILED`. 4xx (không có quyền, Lens tắt, rate limit, hết ngân sách) và từ chối trả lời vì thiếu bằng chứng không tính là lỗi. Fast burn: xem `lens_dependency_errors_total{dependency}` và trace có `error=true` để biết phụ thuộc nào hỏng. `LensAskSlow`: p95 thời gian trả lời (chỉ khi có model trả lời) quá 20 giây; thường do Ollama chạy CPU hoặc GPU bận việc khác.
 - **Xử lý:** sửa provider. Không bật `cloud_for_private` để "chữa cháy": đó là quyết định của người quản lý kênh (Q4), không phải của on-call.
 
+### <a id="lens-hybrid"></a>Lens tìm bằng vector bị suy giảm (`SearchLensHybridDegraded`, `SearchLensVectorsBacklog`, P3)
+- **Ý nghĩa:** GL-ADR-067. Lens tìm nguồn bằng BM25 cùng kNN trên vector `bge-m3`.
+  - `SearchLensHybridDegraded`: quá nửa lượt tìm trong 15 phút chỉ dùng BM25, vì không embed được câu hỏi hoặc truy vấn kNN lỗi.
+  - `SearchLensVectorsBacklog`: hơn 500 chunk đã vào index nhưng chưa có vector, do embedder chết lúc index, và vòng backfill chưa đuổi kịp.
+  - Cả hai trường hợp Lens vẫn trả lời. Chỉ là tìm kém hơn với câu hỏi diễn đạt khác hoặc hỏi tiếng Việt trên tài liệu tiếng Anh.
+- **Kiểm:**
+  - Ollama có sống không (`:11434`) và đã pull `bge-m3` chưa;
+  - `search_lens_retrieval_total{mode}` và `search_lens_vectors_total{outcome}` (`deferred` tăng nghĩa là embed lỗi lúc index; `failed` nghĩa là backfill lỗi);
+  - log `search` có `lens knn failed` (lỗi Elasticsearch, ví dụ trường vector chưa có trong mapping thì chạy lại `search-cli es-init`);
+  - breaker của embedder (`ai_requests_total{task=~"embed.*"}`).
+- **Xử lý:**
+  - Sửa Ollama hoặc Elasticsearch. Backfill tự chạy lại mỗi phút, không cần làm tay.
+  - Nếu vector gây lỗi kéo dài, tắt hybrid bằng `LENS_HYBRID=off` cho `search` và `search-lens-indexer` rồi khởi động lại. Lens trở về BM25, không mất dữ liệu.
+  - Không xoá index hay xoá trường vector để "chữa cháy".
+
 ### <a id="voice-memory-capture"></a>Mất lời nói trong cuộc họp (`VoiceMemorySpeechDropped`, P3)
 - **Ý nghĩa:** lời nói bị bỏ vì hàng đợi STT đầy (`QUEUE_FULL`) hoặc STT lỗi (`STT_ERROR`). Khoảng `CONSENT_PENDING` (chờ đồng ý) là bình thường. Metric `speech_*` dùng chung tên với AI-10, nên alert lọc theo `job="voice-memory"`.
 - **Kiểm:** `speech_stt_seconds{job="voice-memory"}`; STT Meta lỗi thì chuyển sang Whisper local (CPU, chậm); `speech_active_sessions` theo worker.

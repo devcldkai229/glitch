@@ -83,7 +83,7 @@ class Retriever:
         self.redis = redis
         self.embedder = embedder
 
-    async def _embed_query(self, q: str) -> list[float] | None:
+    async def embed_query(self, q: str) -> list[float] | None:
         if self.embedder is None:
             return None
         key = f"emb:q:{self.embedder.model_id}:{hashlib.sha256(q.encode()).hexdigest()}"
@@ -108,7 +108,7 @@ class Retriever:
     async def _semantic(
         self, q: str, community_id: str, channels: Sequence[str], tr: TimeRange | None
     ) -> list[ChunkHit]:
-        vec = await self._embed_query(q)
+        vec = await self.embed_query(q)
         if vec is None:
             return []
         hits = await self.index.knn_chunks(

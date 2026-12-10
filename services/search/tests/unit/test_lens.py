@@ -11,10 +11,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from glitch_ai.events.sqs import EventEnvelope, Received
-from search.adapters.es.lens import LensChunkDoc, LensHit
+from glitch_ai.providers.errors import ProviderUnavailable
+from glitch_ai.providers.fake import FakeEmbedding
+from search.adapters.es.lens import LensChunkDoc, LensHit, MissingVector
 from search.adapters.http.app import create_app
 from search.application.acl import Acl
 from search.application.lens_indexer import LensIndexer, Stale
+from search.application.lens_retrieval import LensRetriever, fuse
 from search.application.retrieval import Retriever
 
 from .fakes import FakeCommunity, FakeIndex, FakeMessages
@@ -29,14 +32,37 @@ BOB = "00000000-0000-7000-8000-0000000000b2"
 
 
 class FakeLensIndex:
-    def __init__(self) -> None:
+    def __init__(self, vector_field: str | None = None) -> None:
+        self.vector_field = vector_field
         self.docs: dict[str, LensChunkDoc] = {}
+        self.vectors: dict[str, list[float]] = {}
         self.deleted: list[tuple[str, str, list[str]]] = []
         self.searches: list[dict[str, Any]] = []
+        self.knn_fail = False
 
-    async def upsert(self, docs: Sequence[LensChunkDoc]) -> None:
-        for d in docs:
+    async def upsert(self, docs: Sequence[LensChunkDoc], vectors: Sequence[Sequence[float]] | None = None) -> None:
+        for i, d in enumerate(docs):
             self.docs[f"{d.artifact_id}:{d.ordinal}"] = d
+            if vectors is not None:
+                self.vectors[f"{d.artifact_id}:{d.ordinal}"] = list(vectors[i])
+
+    async def missing_vectors(self, size: int) -> list[MissingVector]:
+        return [MissingVector(k, d.community_id, d.text) for k, d in self.docs.items() if k not in self.vectors][:size]
+
+    async def set_vectors(self, items: Sequence[tuple[MissingVector, Sequence[float]]]) -> int:
+        done = 0
+        for m, v in items:
+            if m.doc_id in self.docs:
+                self.vectors[m.doc_id] = list(v)
+                done += 1
+        return done
+
+    async def knn(self, vector: Sequence[float], **kw: Any) -> list[LensHit]:
+        if self.knn_fail:
+            raise RuntimeError("knn down")
+        hits = await self.search("", **kw)
+        # Reverse order with only vectored docs: fusion must merge two different rankings.
+        return [h for h in reversed(hits) if h.doc_id in self.vectors]
 
     async def delete_by(self, community_id: str, field: str, values: Sequence[str]) -> None:
         self.deleted.append((community_id, field, list(values)))
@@ -58,6 +84,7 @@ class FakeLensIndex:
                 d.title,
                 d.text,
                 1.0,
+                d.ordinal,
             )
             for d in self.docs.values()
             if d.channel_id == kw["channel_id"]
@@ -194,6 +221,7 @@ def env() -> Iterator[SimpleNamespace]:
         acl=acl,
         retriever=Retriever(FakeIndex(messages), acl, messages, redis, None),  # type: ignore[arg-type]
         lens_index=lens_index,
+        lens_retriever=LensRetriever(lens_index, None),  # type: ignore[arg-type]
         aclose=noop,
     )
 
@@ -246,3 +274,85 @@ def test_retrieve_lens_respects_channel_ai_off(env: SimpleNamespace) -> None:
     env.community.disabled.add(CH)  # set before the first lookup: the ACL view is cached briefly
     scope = {"channel_id": CH, "active_source_ids": [SRC], "max_sensitivity": "PRIVATE"}
     assert _retrieve(env, ALICE, scope)["lens_evidence"] == []
+
+
+class FlakyEmbedding(FakeEmbedding):
+    def __init__(self) -> None:
+        super().__init__(dimensions=8)
+        self.down = False
+
+    async def embed(self, texts: list[str], kind: Any) -> list[list[float]]:
+        if self.down:
+            raise ProviderUnavailable("down")
+        return await super().embed(texts, kind)
+
+
+async def test_ready_embeds_chunks_when_the_vector_field_exists() -> None:
+    idx, emb = FakeLensIndex("emb_fake_8"), FlakyEmbedding()
+    assert await LensIndexer(idx, FakeLens(), emb).handle([_ready("a1")]) == {"m1"}  # type: ignore[arg-type]
+    assert set(idx.vectors) == {"a1:0", "a1:1"}
+
+
+async def test_embedder_down_indexes_bm25_now_and_backfills_later() -> None:
+    idx, emb = FakeLensIndex("emb_fake_8"), FlakyEmbedding()
+    li = LensIndexer(idx, FakeLens(), emb)  # type: ignore[arg-type]
+    emb.down = True
+    assert await li.handle([_ready("a1")]) == {"m1"}  # never blocked by the embedder
+    assert set(idx.docs) == {"a1:0", "a1:1"} and idx.vectors == {}
+    assert await li.backfill() == 0
+    emb.down = False
+    assert await li.backfill() == 2
+    assert await li.backfill() == 0
+    assert set(idx.vectors) == {"a1:0", "a1:1"}
+
+
+async def test_no_vector_field_means_no_embedding() -> None:
+    idx, emb = FakeLensIndex(None), FlakyEmbedding()
+    li = LensIndexer(idx, FakeLens(), emb)  # type: ignore[arg-type]
+    await li.handle([_ready("a1")])
+    assert idx.vectors == {} and emb.calls == 0
+    assert await li.backfill() == 0
+
+
+def _hit(aid: str) -> LensHit:
+    return LensHit(aid, 1, SRC, "ATTACHMENT", CH, "PUBLIC", "", "", None, "", "", 1.0)
+
+
+def test_fuse_is_rrf_by_chunk_id() -> None:
+    a, b, c = _hit("a"), _hit("b"), _hit("c")
+    out = fuse([a, b], [c, b], 3)
+    assert [h.artifact_id for h in out] == ["b", "a", "c"]  # b is in both lists
+    assert out[0].score > out[1].score
+
+
+async def _retrieve_modes(idx: FakeLensIndex, embed: Any) -> tuple[list[str], str]:
+    hits, mode = await LensRetriever(idx, embed).retrieve(  # type: ignore[arg-type]
+        "retry",
+        community_id=C,
+        channel_id=CH,
+        source_ids=None,
+        sensitivities=["PUBLIC", "PRIVATE"],
+        excluded_source_ids=(),
+        k=1,
+    )
+    return [h.doc_id for h in hits], mode
+
+
+async def test_retriever_modes_hybrid_lexical_and_fallback() -> None:
+    idx, emb = FakeLensIndex("emb_fake_8"), FlakyEmbedding()
+    await LensIndexer(idx, FakeLens(), emb).handle([_ready("a1")])  # type: ignore[arg-type]
+
+    async def embed_query(q: str) -> list[float] | None:
+        return (await emb.embed([q], "query"))[0]
+
+    async def no_vector(q: str) -> list[float] | None:
+        return None
+
+    ids, mode = await _retrieve_modes(idx, embed_query)
+    assert mode == "hybrid" and len(ids) == 1  # k bounds the fused list
+    assert (await _retrieve_modes(idx, None))[1] == "lexical"
+    assert (await _retrieve_modes(idx, no_vector))[1] == "lexical_fallback"
+    idx.knn_fail = True
+    ids, mode = await _retrieve_modes(idx, embed_query)
+    assert mode == "lexical_fallback" and ids == ["a1:0"]  # a kNN error never fails the ask
+    assert (await _retrieve_modes(FakeLensIndex(None), embed_query))[1] == "lexical"  # no field: no vector leg

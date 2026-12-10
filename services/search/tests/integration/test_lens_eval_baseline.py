@@ -25,7 +25,8 @@ def _hit_rate(cases: list[dict], ranked: dict[str, list[str]], k: int, tag: str 
 
 async def test_lens_retrieval_baseline(es: AsyncElasticsearch) -> None:
     dataset = json.loads(DATASET.read_text(encoding="utf-8"))
-    ranked = await rank(es, dataset)
+    ranked, mode = await rank(es, dataset)
+    assert mode == "lexical"
     answerable = [c for c in dataset["cases"] if c.get("relevant")]
     assert set(ranked) == {c["id"] for c in answerable}
     hit5 = _hit_rate(dataset["cases"], ranked, 5)

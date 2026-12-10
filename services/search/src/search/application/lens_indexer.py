@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from glitch_ai.events.sqs import Received
+from glitch_ai.providers.errors import ProviderError
+from search import metrics
 from search.adapters.es.lens import LensChunkDoc, LensIndex
 
 log = logging.getLogger("search.lens")
@@ -31,10 +33,49 @@ class LensChunks(Protocol):
     async def chunks(self, artifact_id: str, version: int) -> dict[str, Any]: ...
 
 
+class Embedder(Protocol):
+    async def embed(self, texts: list[str], kind: Literal["query", "document"]) -> list[list[float]]: ...
+
+
+BACKFILL_BATCH = 64
+
+
 class LensIndexer:
-    def __init__(self, index: LensIndex, lens: LensChunks) -> None:
+    def __init__(self, index: LensIndex, lens: LensChunks, embedder: Embedder | None = None) -> None:
         self.index = index
         self.lens = lens
+        self.embedder = embedder if index.vector_field else None
+
+    async def _vectors(self, texts: list[str]) -> list[list[float]] | None:
+        """Document vectors, or None when the embedder is off or failing: the
+        chunks are indexed for BM25 now and `backfill` adds the vectors later,
+        so an embedder outage never blocks or loses an artifact."""
+        if self.embedder is None or not texts:
+            return None
+        try:
+            vecs = await self.embedder.embed(texts, "document")
+        except ProviderError:
+            metrics.lens_vectors.labels(outcome="deferred").inc(len(texts))
+            return None
+        metrics.lens_vectors.labels(outcome="embedded").inc(len(texts))
+        return vecs
+
+    async def backfill(self, batch: int = BACKFILL_BATCH) -> int:
+        """Embed one batch of chunks that lack the current model's vector.
+        Returns how many were updated (0: nothing to do, or the embedder is down)."""
+        if self.embedder is None:
+            return 0
+        todo = await self.index.missing_vectors(batch)
+        if not todo:
+            return 0
+        try:
+            vecs = await self.embedder.embed([m.text for m in todo], "document")
+        except ProviderError:
+            metrics.lens_vectors.labels(outcome="failed").inc(len(todo))
+            return 0
+        done = await self.index.set_vectors(list(zip(todo, vecs, strict=True)))
+        metrics.lens_vectors.labels(outcome="backfilled").inc(done)
+        return done
 
     async def handle(self, batch: Sequence[Received]) -> set[str]:
         done: set[str] = set()
@@ -81,7 +122,7 @@ class LensIndexer:
             )
             for c in body.get("chunks", [])
         ]
-        await self.index.upsert(docs)
+        await self.index.upsert(docs, await self._vectors([d.text for d in docs]))
         supersedes = [str(x) for x in p.get("supersedes") or []]
         await self.index.delete_by(community, "artifact_id", supersedes)
 
