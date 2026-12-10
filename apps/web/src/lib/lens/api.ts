@@ -7,6 +7,7 @@
  */
 
 import { BffError, bffFetch } from "@/lib/bff/client";
+import type { LensAuditView } from "@/lib/lens/audit";
 import { SseParser } from "@/lib/search/sse";
 
 const GW = "/api/gw/lens/v1";
@@ -100,13 +101,14 @@ export type LensAuditEvent = {
   details: { kind?: SourceKind; host?: string; sources_removed?: number; [key: string]: unknown };
 };
 
-export const LENS_AUDIT_PAGE = 30;
-
-/** The channel's Lens audit trail, newest first (managers only; Lens answers 403 otherwise). */
+/**
+ * The channel's Lens audit trail, newest first, with the actors' names
+ * (/api/bff/lens-audit; managers only, Lens answers 403 otherwise).
+ */
 export function listLensAudit(channelId: string, cursor: string | null, signal?: AbortSignal) {
-  const q = new URLSearchParams({ limit: String(LENS_AUDIT_PAGE) });
+  const q = new URLSearchParams({ channel_id: channelId });
   if (cursor) q.set("cursor", cursor);
-  return bffFetch<{ items: LensAuditEvent[]; next_cursor: string | null }>(`${ch(channelId)}/audit?${q}`, { signal });
+  return bffFetch<LensAuditView>(`/api/bff/lens-audit?${q}`, { signal });
 }
 
 export function startGithubConnect(channelId: string) {

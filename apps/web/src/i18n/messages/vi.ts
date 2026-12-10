@@ -3933,6 +3933,7 @@ export const vi: Messages = {
       you: "Bạn",
       system: "GLITCH",
       member: "Thành viên {id}",
+      named: "{name}",
       action: {
         LENS_ENABLED: "đã bật Lens",
         LENS_DISABLED: "đã tắt Lens",

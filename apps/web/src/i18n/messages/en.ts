@@ -3935,6 +3935,7 @@ export const en = {
       you: "You",
       system: "GLITCH",
       member: "Member {id}",
+      named: "{name}",
       action: {
         LENS_ENABLED: "turned on Lens",
         LENS_DISABLED: "turned off Lens",

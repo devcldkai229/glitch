@@ -33,6 +33,7 @@ export function LensActivity({ channelId }: { channelId: string }) {
     staleTime: 15_000,
   });
   const items = useMemo(() => (q.data?.pages ?? []).flatMap((p) => p.items), [q.data]);
+  const profiles = useMemo(() => Object.assign({}, ...(q.data?.pages ?? []).map((p) => p.profiles ?? {})), [q.data]);
 
   return (
     <div className="space-y-2">
@@ -65,13 +66,14 @@ export function LensActivity({ channelId }: { channelId: string }) {
           ) : (
             <ol className="space-y-1">
               {items.map((e) => {
-                const actor = auditActorLabel(e.actor_type, e.actor_id, me?.id ?? null);
+                const profile = e.actor_id ? profiles[e.actor_id] : null;
+                const actor = auditActorLabel(e.actor_type, e.actor_id, me?.id ?? null, profile);
                 const reason = auditReasonKey(e.action, e.reason);
                 const kind = e.details.kind;
                 return (
                   <li key={e.id} className="rounded-md px-2 py-1.5 text-[11px] leading-snug hover:bg-glitch-surface/30">
                     <p className="text-glitch-text">
-                      <span className="font-medium" title={e.actor_id ?? undefined}>
+                      <span className="font-medium" title={profile ? `@${profile.handle}` : (e.actor_id ?? undefined)}>
                         {t(actor.key, actor.params)}
                       </span>{" "}
                       {t(auditActionKey(e.action))}
