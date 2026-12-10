@@ -117,7 +117,15 @@ async def _worker(roles: tuple[str, ...]) -> None:
         oldest = await c.store.jobs_oldest_due()
         for kind in ("PARSE",):  # always exported, 0 when nothing waits (missing data must not look healthy)
             metrics.jobs_oldest.labels(kind).set(oldest.get(kind, 0.0))
+        # Stamped only after a full pass: the 7-day ask expiry and the 30-day
+        # audit retention both live here (alert LensRetentionStalled).
+        metrics.worker_last.labels("cleanup").set(time.time())
         return 0
+
+    if "janitor" in roles:
+        # Start of the grace period: a cleanup that fails from its first pass
+        # must still age into the alert instead of leaving no series at all.
+        metrics.worker_last.labels("cleanup").set(time.time())
 
     handler = LensEvents(store=c.store)
 

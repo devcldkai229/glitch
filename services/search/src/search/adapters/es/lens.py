@@ -27,6 +27,11 @@ LENS_ALIAS = "glitch-lens-chunks"
 LENS_INDEX = "glitch-lens-chunks-v1"
 
 
+# Purge retries when the vector backfill touched a doc between the
+# delete_by_query snapshot and the delete (version conflict).
+DELETE_ATTEMPTS = 5
+
+
 def lens_vector_field(model_id: str, dims: int) -> str:
     safe = "".join(c if c.isalnum() else "_" for c in model_id.lower()).strip("_")
     return f"emb_{safe}_{dims}"
@@ -221,21 +226,28 @@ class LensIndex:
         return done
 
     async def delete_by(self, community_id: str, field: str, values: Sequence[str]) -> None:
-        """Delete every chunk whose `field` is one of `values` (artifact_id, source_id, channel_id)."""
+        """Delete every chunk whose `field` is one of `values` (artifact_id, source_id, channel_id).
+
+        delete_by_query works from a snapshot: a doc the vector backfill
+        updated after the snapshot is a version conflict and would be skipped,
+        leaving purged content behind. So conflicts are retried until none is
+        left; if they persist, or a shard fails, this raises and the event is
+        redelivered instead of acked."""
         if not values:
             return
-        try:
-            await self.es.delete_by_query(
-                index=self.alias,
-                routing=community_id,
-                conflicts="proceed",
-                refresh=True,
-                query={
-                    "bool": {"filter": [{"term": {"community_id": community_id}}, {"terms": {field: list(values)}}]}
-                },
-            )
-        except NotFoundError:
-            return
+        query = {"bool": {"filter": [{"term": {"community_id": community_id}}, {"terms": {field: list(values)}}]}}
+        for _ in range(DELETE_ATTEMPTS):
+            try:
+                resp = await self.es.delete_by_query(
+                    index=self.alias, routing=community_id, conflicts="proceed", refresh=True, query=query
+                )
+            except NotFoundError:
+                return
+            if resp.get("failures"):
+                raise RuntimeError("lens delete_by_query had shard failures")
+            if not int(resp.get("version_conflicts", 0) or 0):
+                return
+        raise RuntimeError("lens delete_by_query still had version conflicts")
 
     @staticmethod
     def _scope(

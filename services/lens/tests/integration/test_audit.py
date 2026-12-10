@@ -71,6 +71,7 @@ async def test_user_and_system_actions_are_recorded_in_order(store: Store) -> No
     assert url_details == {"kind": "URL", "sensitivity": "PUBLIC", "host": "docs.example.com"}
     gh_details = json.loads(rows[2]["details"])
     assert gh_details["repo_id"] == 99 and gh_details["kind"] == "GITHUB"
+    assert set(gh_details) == {"kind", "sensitivity", "repo_id", "repo_private"}  # allow-list: no installation id
     every = json.dumps([dict(r) for r in rows], default=str)
     for private in ("secret-plans", "/private/", "token=s3", "acme/"):
         assert private not in every  # names, paths and queries never reach the audit
@@ -149,3 +150,31 @@ async def test_retention_deletes_only_rows_past_30_days(store: Store) -> None:
     assert await store.expire_audit(batch=1) >= 1  # batches until nothing expired is left
     left = [str(r["id"]) for r in await store.pool.fetch("SELECT id FROM lens.audit_events WHERE channel_id = $1", ch)]
     assert left == [young]
+
+
+async def test_sources_removed_after_lens_was_already_off_are_recorded(store: Store) -> None:
+    # A discovery scan claimed while Lens was on can add a source after the switch;
+    # removing it later must still leave a row (database review, 2026-12-10).
+    ch1, ch2, cid, manager = uid(), uid(), uid(), uid()
+    for ch in (ch1, ch2):
+        await store.put_settings(channel_id=ch, community_id=cid, lens_enabled=True, cloud_for_private=False,
+                                 consent_version="v1", actor=manager, if_match=None)  # fmt: skip
+        await store.disable_channel(ch, "LENS_DISABLED")
+        assert await store.add_attachment_source(channel_id=ch, community_id=cid, asset_id=uid(), title="late.pdf",
+                                                 sensitivity="PRIVATE")  # fmt: skip
+    assert await store.disable_channel(ch1, "AI_DISABLED") == 1
+    assert await store.disable_community(cid) == 1  # only ch2's straggler is left
+    for ch in (ch1, ch2):
+        last = (await _rows(store, ch))[-1]
+        assert (last["actor_type"], last["action"], last["target_type"], last["reason"]) == (
+            "SYSTEM",
+            "SOURCE_REMOVED",
+            "CHANNEL",
+            "AI_DISABLED",
+        )
+        assert json.loads(last["details"]) == {"sources_removed": 1}
+
+
+async def test_truncate_is_refused(store: Store) -> None:
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):
+        await store.pool.execute("TRUNCATE lens.audit_events")

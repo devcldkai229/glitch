@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from glitch_ai.events.sqs import EventEnvelope, Received
 from glitch_ai.providers.errors import ProviderUnavailable
 from glitch_ai.providers.fake import FakeEmbedding
-from search.adapters.es.lens import LensChunkDoc, LensHit, MissingVector
+from search.adapters.es.lens import DELETE_ATTEMPTS, LensChunkDoc, LensHit, LensIndex, MissingVector
 from search.adapters.http.app import create_app
 from search.application.acl import Acl
 from search.application.lens_indexer import LensIndexer, Stale
@@ -356,3 +356,35 @@ async def test_retriever_modes_hybrid_lexical_and_fallback() -> None:
     ids, mode = await _retrieve_modes(idx, embed_query)
     assert mode == "lexical_fallback" and ids == ["a1:0"]  # a kNN error never fails the ask
     assert (await _retrieve_modes(FakeLensIndex(None), embed_query))[1] == "lexical"  # no field: no vector leg
+
+
+class _DeleteByQueryEs:
+    """delete_by_query stub: answers the queued responses in order."""
+
+    def __init__(self, *responses: dict[str, Any]) -> None:
+        self.responses = list(responses)
+        self.calls = 0
+
+    async def delete_by_query(self, **_: Any) -> dict[str, Any]:
+        self.calls += 1
+        return self.responses.pop(0)
+
+
+async def test_purge_retries_docs_the_backfill_touched_after_the_snapshot() -> None:
+    es = _DeleteByQueryEs(
+        {"deleted": 3, "version_conflicts": 1, "failures": []},
+        {"deleted": 1, "version_conflicts": 0},
+    )
+    await LensIndex(es, alias="lens").delete_by("c1", "source_id", ["s1"])  # type: ignore[arg-type]
+    assert es.calls == 2
+
+
+async def test_purge_raises_instead_of_acking_when_conflicts_or_failures_persist() -> None:
+    stuck = _DeleteByQueryEs(*[{"deleted": 0, "version_conflicts": 1}] * DELETE_ATTEMPTS)
+    with pytest.raises(RuntimeError, match="version conflicts"):
+        await LensIndex(stuck, alias="lens").delete_by("c1", "source_id", ["s1"])  # type: ignore[arg-type]
+    assert stuck.calls == DELETE_ATTEMPTS
+
+    broken = _DeleteByQueryEs({"deleted": 0, "failures": [{"shard": 0}]})
+    with pytest.raises(RuntimeError, match="shard failures"):
+        await LensIndex(broken, alias="lens").delete_by("c1", "source_id", ["s1"])  # type: ignore[arg-type]

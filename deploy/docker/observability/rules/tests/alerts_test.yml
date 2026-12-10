@@ -1092,6 +1092,54 @@ tests:
         alertname: LensWorkerLoopStalled
         exp_alerts: []
 
+  # The cleanup carries the 7-day ask expiry and the 30-day audit retention.
+  - name: lens retention stalled
+    interval: 1m
+    input_series:
+      - series: 'lens_worker_last_run_timestamp_seconds{job="lens", unit="worker", role="cleanup"}'
+        values: '0x200'
+      - series: 'up{job="lens", unit="worker"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: LensRetentionStalled
+        exp_alerts: []
+      - eval_time: 2h20m
+        alertname: LensRetentionStalled
+        exp_alerts:
+          - exp_labels: { alertname: LensRetentionStalled, priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: janitor }
+            exp_annotations:
+              summary: "The Lens cleanup has not finished a pass for 2h 20m 0s."
+              impact: Asks older than 7 days and audit rows older than 30 days are not deleted, so Lens keeps data past its promised retention.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="worker"} |= "cleanup step failed"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-retention
+
+  - name: lens retention healthy
+    interval: 1m
+    input_series:
+      - series: 'lens_worker_last_run_timestamp_seconds{job="lens", unit="worker", role="cleanup"}'
+        values: '0+60x200'
+      - series: 'up{job="lens", unit="worker"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: LensRetentionStalled
+        exp_alerts: []
+
+  - name: lens worker down is not a stalled retention
+    interval: 1m
+    input_series:
+      - series: 'lens_worker_last_run_timestamp_seconds{job="lens", unit="worker", role="cleanup"}'
+        values: '0x200'
+      - series: 'up{job="lens", unit="worker"}'
+        values: '0x200'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: LensRetentionStalled
+        exp_alerts: []
+
   # S1: failed event batches fire; applied ones do not.
   - name: lens events failing
     interval: 1m

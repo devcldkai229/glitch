@@ -22,7 +22,7 @@ Vì vậy audit **không** đi qua `slog`/Loki. Một dòng log bị filter vì 
 | `payment.intent_transitions` | Payment | Mọi chuyển trạng thái thanh toán kèm nguồn (api, webhook, reconcile, refund, operator) và lý do |
 | `payment.provider_calls`, `payment.provider_events` | Payment | Lời gọi PSP đã làm sạch, inbox webhook |
 | `search.rag_query_audit` | Search | Câu hỏi AI (đã hash), nguồn được trích |
-| `lens.audit_events` | Lens | Bật, tắt và đổi cài đặt Lens trong kênh; thêm, gỡ, thu hồi, purge nguồn; yêu cầu đồng bộ. Ghi cả người làm (USER) lẫn hệ thống (SYSTEM). Trigger chặn mọi UPDATE và mọi DELETE với dòng chưa quá 30 ngày; janitor xoá dòng quá 30 ngày mỗi giờ (migration 00007). Không lưu tiêu đề, đường dẫn, URL đầy đủ hay câu hỏi. Quản lý kênh xem qua `GET /v1/channels/{id}/lens/audit` (2026-12-10) |
+| `lens.audit_events` | Lens | Bật, tắt và đổi cài đặt Lens trong kênh; thêm, gỡ, thu hồi, purge nguồn; yêu cầu đồng bộ. Ghi cả người làm (USER) lẫn hệ thống (SYSTEM). Trigger chặn mọi UPDATE, mọi DELETE với dòng chưa quá 30 ngày (migration 00007) và TRUNCATE (00008); janitor xoá dòng quá 30 ngày mỗi giờ. Service chạy bằng `lens_app` (chỉ SELECT/INSERT/UPDATE/DELETE, không sở hữu bảng); chỉ owner `lens_migrate` tắt được trigger. Không lưu tiêu đề, đường dẫn, URL đầy đủ hay câu hỏi. Quản lý kênh xem qua `GET /v1/channels/{id}/lens/audit` (2026-12-10) |
 
 Mỗi bảng nằm trong schema của owner (GL-ADR-007), ghi cùng transaction, append-only. Số đếm theo hành động nằm ở metric (ví dụ `lens_audit_events_total{action, actor_type}`); chi tiết chỉ nằm trong bảng.
 

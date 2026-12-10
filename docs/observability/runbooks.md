@@ -277,6 +277,17 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
   - backlog parse kéo dài vì máy yếu: chạy thêm một `lens-worker --role=parse` (job lease bằng `SKIP LOCKED`);
   - ngân sách: chỉ owner quyết định tăng hạn mức qua env `LENS_BUDGET_*`. On-call không tự nâng.
 
+### <a id="lens-retention"></a>Lens không xoá dữ liệu hết hạn (`LensRetentionStalled`, P3)
+- **Ý nghĩa:** vòng `cleanup` của `lens-worker --role=janitor` chạy mỗi giờ. Nó xoá câu hỏi Quick Ask quá 7 ngày (lịch sử chỉ người hỏi thấy), dòng audit quá 30 ngày (migration 00007), job và outbox cũ. Hơn 2 giờ không xong lượt nào khi worker vẫn sống nghĩa là Lens đang giữ dữ liệu quá hạn đã hứa.
+- **Kiểm:**
+  - log worker `|= "cleanup step failed"` (có stack trace);
+  - Postgres của Lens có sống không, role của Lens có quyền DELETE trên `lens.asks` và `lens.audit_events` không;
+  - `lens_audit_events_expired_total` trên dashboard *GLITCH services*, panel audit của Lens;
+  - đếm chỉ đọc: `SELECT count(*) FROM lens.asks WHERE expires_at < now()` và `SELECT count(*) FROM lens.audit_events WHERE at < now() - interval '30 days'`.
+- **Xử lý:**
+  - sửa lỗi rồi khởi động lại `lens-worker`; lượt đầu chạy ngay khi khởi động và xoá dần theo lô 5000 dòng audit;
+  - không xoá tay bằng SQL và không tắt trigger của `lens.audit_events`: trigger chỉ cho xoá dòng đã quá 30 ngày, và đó là chủ ý.
+
 ### <a id="lens-ask"></a>Lens Ask lỗi hoặc chậm (`LensAskModelUnavailable`, `LensAskErrorBudgetFastBurn` P2, `LensAskErrorBudgetSlowBurn`, `LensAskSlow`, P3)
 - **Ý nghĩa:** hơn 30% câu trả lời Lens trong 30 phút kết thúc bằng `model_unavailable` vì cả chuỗi profile lỗi. Kênh riêng tư chỉ dùng `lens.ask.local` (Ollama), nên Ollama chết là đủ làm alert này kêu.
 - **Kiểm:** `ai_requests_total{task=~"lens.ask.*", outcome}` theo provider; Ollama có sống không (`:11434`) và đã pull model trong `services/lens/config/ai-profiles.yaml` chưa; hạn mức key Meta (profile `lens.ask`).

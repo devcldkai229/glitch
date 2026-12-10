@@ -139,7 +139,7 @@ def _traceparent() -> str | None:
 AUDIT_RETENTION_DAYS = 30
 _EXPIRE_AUDIT = (
     "DELETE FROM lens.audit_events WHERE id IN (SELECT id FROM lens.audit_events "
-    "WHERE at < now() - make_interval(days => $2) ORDER BY at LIMIT $1)"
+    "WHERE at < now() - make_interval(days => $2) ORDER BY at LIMIT $1 FOR UPDATE SKIP LOCKED)"
 )
 
 _INSERT_AUDIT = (
@@ -188,23 +188,53 @@ async def _audit(
 ) -> None:
     """One audit row on the caller's connection, inside its transaction: the
     change and its record commit together or not at all. `actor` None = SYSTEM."""
-    await conn.execute(
+    await _audit_many(
+        conn,
+        [_AuditRow(action, community_id, channel_id, actor, target_type, target_id, reason, details)],
+    )
+
+
+@dataclass(frozen=True)
+class _AuditRow:
+    action: str
+    community_id: Any
+    channel_id: Any
+    actor: str | None = None
+    target_type: str = "SOURCE"
+    target_id: Any = None
+    reason: str | None = None
+    details: dict[str, Any] | None = None
+
+
+async def _audit_many(conn: Any, rows: Sequence[_AuditRow]) -> None:
+    """Several audit rows in one pipelined round trip (executemany), on the
+    caller's connection and transaction, like `_audit`."""
+    if not rows:
+        return
+    request_id = current_context().get("request_id") or None
+    await conn.executemany(
         _INSERT_AUDIT,
-        uuid7(),
-        community_id,
-        channel_id,
-        "USER" if actor else "SYSTEM",
-        actor,
-        action,
-        target_type,
-        target_id,
-        reason[:40] if reason else None,
-        (current_context().get("request_id") or None),
-        json.dumps(details or {}),
+        [
+            (
+                uuid7(),
+                r.community_id,
+                r.channel_id,
+                "USER" if r.actor else "SYSTEM",
+                r.actor,
+                r.action,
+                r.target_type,
+                r.target_id,
+                r.reason[:40] if r.reason else None,
+                request_id,
+                json.dumps(r.details or {}),
+            )
+            for r in rows
+        ],
     )
     # Counted when written: a later database error that rolls the transaction back
-    # over-counts by one; the table, not this counter, is the record.
-    metrics.audit_events.labels(action, "USER" if actor else "SYSTEM").inc()
+    # over-counts; the table, not this counter, is the record.
+    for r in rows:
+        metrics.audit_events.labels(r.action, "USER" if r.actor else "SYSTEM").inc()
 
 
 _INSERT_OUTBOX = (
@@ -333,10 +363,18 @@ class Store:
                 channel_id,
             )
             removed = await self._remove_channel(conn, channel_id, reason)
+            action = "LENS_DISABLED"
+            if community_id is None and removed:
+                # Lens was already off, yet sources were still serving (a scan
+                # claimed before the switch added one): their removal is recorded too.
+                action = "SOURCE_REMOVED"
+                community_id = await conn.fetchval(
+                    "SELECT community_id FROM lens.sources WHERE channel_id = $1 LIMIT 1", channel_id
+                )
             if community_id is not None:
                 await _audit(
                     conn,
-                    action="LENS_DISABLED",
+                    action=action,
                     community_id=community_id,
                     channel_id=channel_id,
                     actor=None,
@@ -355,29 +393,41 @@ class Store:
                 "WHERE community_id = $1 AND lens_enabled RETURNING channel_id",
                 community_id,
             )
-            for row in off:
-                await _audit(
-                    conn,
-                    action="LENS_DISABLED",
-                    community_id=community_id,
-                    channel_id=row["channel_id"],
-                    actor=None,
-                    target_type="CHANNEL",
-                    target_id=row["channel_id"],
-                    reason=reason,
-                )
             await conn.execute(
                 "DELETE FROM lens.asks WHERE channel_id IN "
                 "(SELECT channel_id FROM lens.channel_settings WHERE community_id = $1)",
                 community_id,
             )
-            status = await conn.execute(
-                "UPDATE lens.sources SET state = 'REMOVING', removed_at = now(), remove_reason = $2, "
-                "version = version + 1, updated_at = now() WHERE community_id = $1 AND state <> 'REMOVING'",
-                community_id,
-                reason,
+            per_channel = {
+                r["channel_id"]: int(r["n"])
+                for r in await conn.fetch(
+                    "WITH removed AS (UPDATE lens.sources SET state = 'REMOVING', removed_at = now(), "
+                    "remove_reason = $2, version = version + 1, updated_at = now() "
+                    "WHERE community_id = $1 AND state <> 'REMOVING' RETURNING channel_id) "
+                    "SELECT channel_id, count(*) AS n FROM removed GROUP BY channel_id",
+                    community_id,
+                    reason,
+                )
+            }
+            turned_off = {r["channel_id"] for r in off}
+            # LENS_DISABLED for every channel switched off; SOURCE_REMOVED for a
+            # channel that was already off but still had sources serving.
+            await _audit_many(
+                conn,
+                [
+                    _AuditRow(
+                        "LENS_DISABLED" if ch in turned_off else "SOURCE_REMOVED",
+                        community_id,
+                        ch,
+                        target_type="CHANNEL",
+                        target_id=ch,
+                        reason=reason,
+                        details={"sources_removed": per_channel.get(ch, 0)},
+                    )
+                    for ch in sorted(turned_off | set(per_channel), key=str)
+                ],
             )
-            return int(status.split()[-1])
+            return sum(per_channel.values())
 
     # -- sources -------------------------------------------------------------
     async def list_sources(self, channel_id: str, after: str | None, limit: int) -> list[Source]:
@@ -570,7 +620,8 @@ class Store:
                 details={
                     "kind": "GITHUB",
                     "sensitivity": sensitivity,
-                    "installation_id": installation_id,
+                    # No installation_id: every channel manager reads these
+                    # details, and the installation is the binder's business.
                     "repo_id": repo_id,
                     "repo_private": repo_private,
                 },
@@ -853,17 +904,20 @@ class Store:
                 "RETURNING id, community_id, channel_id",
                 list(message_ids),
             )
-            for r in rows:
-                await _audit(
-                    conn,
-                    action="SOURCE_REMOVED",
-                    community_id=r["community_id"],
-                    channel_id=r["channel_id"],
-                    actor=None,
-                    target_id=r["id"],
-                    reason="ASSET_DELETED",
-                    details={"kind": "ATTACHMENT"},
-                )
+            await _audit_many(
+                conn,
+                [
+                    _AuditRow(
+                        "SOURCE_REMOVED",
+                        r["community_id"],
+                        r["channel_id"],
+                        target_id=r["id"],
+                        reason="ASSET_DELETED",
+                        details={"kind": "ATTACHMENT"},
+                    )
+                    for r in rows
+                ],
+            )
             return len(rows)
 
     async def recheck_channel_attachments(self, channel_ids: Sequence[str]) -> int:
@@ -1094,15 +1148,23 @@ class Store:
 
     # -- audit -----------------------------------------------------------------
     async def list_audit(self, channel_id: str, before: str | None, limit: int) -> list[AuditEvent]:
-        """Newest first; keyset on the UUIDv7 id (idx_audit_events_channel_id)."""
-        rows = await self.pool.fetch(
-            "SELECT id, at, actor_type, actor_id, action, target_type, target_id, reason, details "
-            "FROM lens.audit_events WHERE channel_id = $1 AND ($2::uuid IS NULL OR id < $2::uuid) "
-            "ORDER BY id DESC LIMIT $3",
-            channel_id,
-            before,
-            limit,
-        )
+        """Newest first; keyset on the UUIDv7 id (idx_audit_events_channel_id).
+        Two statements, not `$2 IS NULL OR id < $2`: a generic prepared plan
+        could turn that into a filter and walk every newer row of the channel."""
+        cols = "SELECT id, at, actor_type, actor_id, action, target_type, target_id, reason, details "
+        if before is None:
+            rows = await self.pool.fetch(
+                cols + "FROM lens.audit_events WHERE channel_id = $1 ORDER BY id DESC LIMIT $2",
+                channel_id,
+                limit,
+            )
+        else:
+            rows = await self.pool.fetch(
+                cols + "FROM lens.audit_events WHERE channel_id = $1 AND id < $2::uuid ORDER BY id DESC LIMIT $3",
+                channel_id,
+                before,
+                limit,
+            )
         return [
             AuditEvent(
                 id=str(r["id"]),

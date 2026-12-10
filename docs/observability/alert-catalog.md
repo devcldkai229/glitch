@@ -125,7 +125,7 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P3 | `MetricsCardinalityHigh` | team-platform | `prometheus_tsdb_head_series > 150000` | 15m | Memory and query cost grow; a high-cardinality label probably slipped in. | [#cardinality](runbooks.md#cardinality) |
 | P3 | `RedisEvictions` | team-platform | `increase(redis_evicted_keys_total[10m]) > 0` | — | Caches are colder; correctness is unaffected because Redis is never the source of truth. | [#redis-memory](runbooks.md#redis-memory) |
 
-### #alerts-services (55)
+### #alerts-services (56)
 
 | Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
 |---|---|---|---|---|---|---|
@@ -164,6 +164,7 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P3 | `LensParserFailing` | team-ai | `sum(increase(lens_parse_total{job="lens", outcome=~"timeout\|parser_crashed\|parser_error"}[1h])) >= 5` | 5m | Those files show as ERROR and are not searchable by Ask; other files keep working. | [#lens-ingest](runbooks.md#lens-ingest) |
 | P3 | `LensSyncFailing` | team-ai | `sum by (kind) (increase(lens_sync_total{job="lens", outcome=~"error\|unavailable"}[1h])) >= 5` | 10m | Connected repos or web pages go stale; Ask answers from the last synced content. | [#lens-ingest](runbooks.md#lens-ingest) |
 | P3 | `LensWorkerLoopStalled` | team-ai | `(time() - max by (role) (lens_worker_last_run_timestamp_seconds{job="lens", role=~"discovery\|parse\|sync"})) …` | 5m | Lens stops picking up files, parsing or syncing repos; Ask answers from what was indexed before. | [#lens-backlog](runbooks.md#lens-backlog) |
+| P3 | `LensRetentionStalled` | team-ai | `(time() - max(lens_worker_last_run_timestamp_seconds{job="lens", role="cleanup"})) > 7200 and on () max(up{job="lens", unit="worker"}) == 1` | 15m | Asks older than 7 days and audit rows older than 30 days are not deleted, so Lens keeps data past its promised retention. | [#lens-retention](runbooks.md#lens-retention) |
 | P3 | `LoginSlow` | team-identity | `sli:login:latency_p95:5m > 1.5` | 10m | Sign-in feels slow; nobody is blocked. | [#login](runbooks.md#login) |
 | P3 | `OutboxPublishFailing` | team-platform | `label_replace(sum by (job) (increase(outbox_publish_failures_total[10m])), "service", "$1", "job", "(.*)") …` | — | None yet, because deliveries retry. Lag or dead letters follow if this continues. | [#outbox](runbooks.md#outbox) |
 | P3 | `QaAnswersFailing` | team-ai | `sum(rate(qa_answers_total{job="qa", outcome="failed"}[1h])) / clamp_min(sum(rate(qa_answers_total{job="qa"}[1h])), 1e-9) > 0.2 and …` | 5m | Askers get no suggestion where the community expects one; people answer as usual. | [#qa-answers](runbooks.md#qa-answers) |

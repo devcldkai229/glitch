@@ -134,6 +134,23 @@ groups:
           logs: '{service_name="lens", unit="worker"} | severity_text=~"WARN|ERROR"'
           traces: http://localhost:16686/search?service=lens
           runbook: docs/observability/runbooks.md#lens-backlog
+      - alert: LensRetentionStalled
+        # The hourly cleanup deletes asks past their 7 days (asker-only
+        # history) and audit rows past their 30 days (migration 00007). It
+        # stamps only after a full pass, and once at start, so a pass that
+        # fails every hour ages into this alert.
+        expr: |
+          (time() - max(lens_worker_last_run_timestamp_seconds{job="lens", role="cleanup"})) > 7200
+          and on () max(up{job="lens", unit="worker"}) == 1
+        for: 15m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: janitor }
+        annotations:
+          summary: "The Lens cleanup has not finished a pass for {{ $value | humanizeDuration }}."
+          impact: Asks older than 7 days and audit rows older than 30 days are not deleted, so Lens keeps data past its promised retention.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+          logs: '{service_name="lens", unit="worker"} |= "cleanup step failed"'
+          traces: http://localhost:16686/search?service=lens
+          runbook: docs/observability/runbooks.md#lens-retention
       - alert: LensEventsFailing
         # S1: event batches the consumer could not apply (SQS redelivers, then
         # the DLQ). The 15-minute reconciliation still finds new files.
