@@ -27,6 +27,7 @@ import {
 import { isGithubUrl, RETURN_KEY } from "@/lib/lens/flow";
 import { cn } from "@/lib/utils";
 
+import { LensActivity } from "./lens-activity";
 import { LensAsk } from "./lens-ask";
 import { LensConfirm } from "./lens-confirm";
 import { lensErrorKey, sourceErrorKey } from "./lens-errors";
@@ -60,6 +61,7 @@ export function LensPanel({ channelId }: { channelId: string }) {
     onSuccess: (next, body) => {
       queryClient.setQueryData(settingsKey, next);
       void queryClient.invalidateQueries({ queryKey: ["lens", channelId, "sources"] });
+      void queryClient.invalidateQueries({ queryKey: ["lens", channelId, "audit"] });
       if (body.lens_enabled !== settings.data?.lens_enabled) {
         toast.success(t(body.lens_enabled ? "lens.enabled" : "lens.disabled"));
       }
@@ -88,7 +90,11 @@ export function LensPanel({ channelId }: { channelId: string }) {
 
   if (!s.lens_enabled) {
     return canManage ? (
-      <EnableCard settings={s} pending={save.isPending} onEnable={() => save.mutate({ lens_enabled: true, cloud_for_private: false, consent_version: s.consent_version })} />
+      <div className="space-y-3">
+        <EnableCard settings={s} pending={save.isPending} onEnable={() => save.mutate({ lens_enabled: true, cloud_for_private: false, consent_version: s.consent_version })} />
+        {/* Who turned it off and what was purged stays visible while Lens is off. */}
+        <LensActivity channelId={channelId} />
+      </div>
     ) : (
       <p className="rounded-lg bg-glitch-surface/60 px-3 py-3 text-xs text-glitch-text">{t("lens.offMember")}</p>
     );
@@ -160,6 +166,7 @@ export function LensPanel({ channelId }: { channelId: string }) {
               save.mutate({ lens_enabled: false, cloud_for_private: false, consent_version: s.consent_version })
             }
           />
+          <LensActivity channelId={channelId} />
         </section>
       ) : null}
     </div>
@@ -217,6 +224,7 @@ function Sources({ channelId, canManage }: { channelId: string; canManage: boole
     onSuccess: () => {
       toast.success(t("lens.removed"));
       void queryClient.invalidateQueries({ queryKey: key });
+      void queryClient.invalidateQueries({ queryKey: ["lens", channelId, "audit"] });
     },
     onError: (e) => toast.error(t(errKey(e))),
   });
@@ -225,6 +233,7 @@ function Sources({ channelId, canManage }: { channelId: string; canManage: boole
     onSuccess: () => {
       toast.success(t("lens.syncQueued"));
       void queryClient.invalidateQueries({ queryKey: key });
+      void queryClient.invalidateQueries({ queryKey: ["lens", channelId, "audit"] });
     },
     onError: (e) => toast.error(t(errKey(e))),
   });

@@ -10,7 +10,7 @@ from typing import Any
 from glitch_ai.clients.community import ChannelDecision, ChannelDirectory
 from glitch_ai.clients.http import NotFound
 from lens.adapters.outbound.clients import Attachment, AttachmentPage, Download, ScanPending
-from lens.adapters.postgres.store import ChannelSettings, NotFoundError, Source, VersionConflict
+from lens.adapters.postgres.store import AuditEvent, ChannelSettings, NotFoundError, Source, VersionConflict
 from lens.domain.model import SERVING_STATES, Chunk
 
 
@@ -81,6 +81,8 @@ class FakeStore:
         self.community_nudged: list[str] = []
         self.rechecked: list[str] = []
         self.message_of: dict[str, str] = {}  # source id → message id
+        self.audit: list[tuple[str, AuditEvent]] = []  # (channel id, event)
+        self.audit_actors: list[tuple[str, str | None]] = []
 
     async def ping(self) -> bool:
         return True
@@ -180,13 +182,21 @@ class FakeStore:
         x = self.sources.get(source_id)
         return x.s if x else None
 
-    async def remove_source(self, source_id: str, reason: str) -> bool:
+    async def remove_source(self, source_id: str, reason: str, actor: str | None = None) -> bool:
         x = self.sources.get(source_id)
         if x is None or x.s.state == "REMOVING":
             return False
         x.s = replace(x.s, state="REMOVING")
         self.removed.append((source_id, reason))
+        self.audit_actors.append(("SOURCE_REMOVED", actor))
         return True
+
+    async def schedule_source(self, source_id: str, actor: str | None = None) -> None:
+        self.audit_actors.append(("SYNC_REQUESTED", actor))
+
+    async def list_audit(self, channel_id: str, before: str | None, limit: int) -> list[AuditEvent]:
+        rows = sorted((e for ch, e in self.audit if ch == channel_id), key=lambda e: e.id, reverse=True)
+        return [e for e in rows if before is None or e.id < before][:limit]
 
     async def set_source_state(self, source_id: str, state: str, error_code: str | None = None) -> None:
         self.states[source_id] = (state, error_code)

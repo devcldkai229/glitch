@@ -1,0 +1,130 @@
+"""Lens audit trail against real Postgres (migration 00006): one row per change,
+written in the change's transaction; append-only and kept; no private text."""
+
+from __future__ import annotations
+
+import json
+import uuid
+
+import asyncpg
+import pytest
+
+from glitch_ai.telemetry import bind_context, reset_context
+from lens.adapters.postgres.store import Store, VersionConflict
+
+
+def uid() -> str:
+    return str(uuid.uuid4())
+
+
+async def _rows(store: Store, channel_id: str) -> list[asyncpg.Record]:
+    return list(
+        await store.pool.fetch(
+            "SELECT actor_type, actor_id::text, action, target_type, target_id::text, reason, request_id, details "
+            "FROM lens.audit_events WHERE channel_id = $1 ORDER BY id",
+            channel_id,
+        )
+    )
+
+
+async def test_user_and_system_actions_are_recorded_in_order(store: Store) -> None:
+    ch, cid, manager = uid(), uid(), uid()
+    token = bind_context(request_id="req-audit-1")
+    try:
+        await store.put_settings(channel_id=ch, community_id=cid, lens_enabled=True, cloud_for_private=False,
+                                 consent_version="v1", actor=manager, if_match=None)  # fmt: skip
+    finally:
+        reset_context(token)
+    url = await store.add_url_source(channel_id=ch, community_id=cid, url="https://docs.example.com/private/x?token=s3",
+                                     title="docs.example.com/private/x", granted_by=manager)  # fmt: skip
+    gh = await store.add_github_source(channel_id=ch, community_id=cid, installation_id=7, account_login="acme",
+                                       repo_id=99, repo_full_name="acme/secret-plans", repo_private=True,
+                                       branch="main", path_globs=["**"], sensitivity="PRIVATE",
+                                       granted_by=manager)  # fmt: skip
+    assert url is not None and gh is not None
+    await store.schedule_source(url.id, actor=manager)
+    await store.schedule_source(url.id)  # the system's own schedule is not an audited request
+    assert await store.remove_source(url.id, "UNBOUND", actor=manager)
+    assert await store.remove_source(gh.id, "REVOKED")
+    assert not await store.remove_source(gh.id, "REVOKED")  # no change, no row
+    await store.purge_batch()
+    await store.put_settings(channel_id=ch, community_id=cid, lens_enabled=False, cloud_for_private=False,
+                             consent_version="v1", actor=manager, if_match=1)  # fmt: skip
+
+    rows = await _rows(store, ch)
+    got = [(r["actor_type"], r["actor_id"], r["action"], r["target_type"], r["reason"]) for r in rows]
+    assert got == [
+        ("USER", manager, "LENS_ENABLED", "CHANNEL", None),
+        ("USER", manager, "SOURCE_ADDED", "SOURCE", None),
+        ("USER", manager, "SOURCE_ADDED", "SOURCE", None),
+        ("USER", manager, "SYNC_REQUESTED", "SOURCE", None),
+        ("USER", manager, "SOURCE_REMOVED", "SOURCE", "UNBOUND"),
+        ("SYSTEM", None, "SOURCE_REVOKED", "SOURCE", "REVOKED"),
+        ("SYSTEM", None, "SOURCE_PURGED", "SOURCE", "UNBOUND"),
+        ("SYSTEM", None, "SOURCE_PURGED", "SOURCE", "REVOKED"),
+        ("USER", manager, "LENS_DISABLED", "CHANNEL", None),
+    ]
+    assert rows[0]["request_id"] == "req-audit-1"  # ties the row to the request's logs and trace
+    assert {r["target_id"] for r in rows[1:3]} == {url.id, gh.id}
+    url_details = json.loads(rows[1]["details"])
+    assert url_details == {"kind": "URL", "sensitivity": "PUBLIC", "host": "docs.example.com"}
+    gh_details = json.loads(rows[2]["details"])
+    assert gh_details["repo_id"] == 99 and gh_details["kind"] == "GITHUB"
+    every = json.dumps([dict(r) for r in rows], default=str)
+    for private in ("secret-plans", "/private/", "token=s3", "acme/"):
+        assert private not in every  # names, paths and queries never reach the audit
+
+
+async def test_failed_change_writes_no_audit_row(store: Store) -> None:
+    ch, cid, manager = uid(), uid(), uid()
+    await store.put_settings(channel_id=ch, community_id=cid, lens_enabled=True, cloud_for_private=False,
+                             consent_version="v1", actor=manager, if_match=None)  # fmt: skip
+    with pytest.raises(VersionConflict):
+        await store.put_settings(channel_id=ch, community_id=cid, lens_enabled=False, cloud_for_private=False,
+                                 consent_version="v1", actor=manager, if_match=9)  # fmt: skip
+    assert [r["action"] for r in await _rows(store, ch)] == ["LENS_ENABLED"]
+
+
+async def test_system_disable_and_message_deletion(store: Store) -> None:
+    ch1, ch2, cid, manager, msg = uid(), uid(), uid(), uid(), uid()
+    for ch in (ch1, ch2):
+        await store.put_settings(channel_id=ch, community_id=cid, lens_enabled=True, cloud_for_private=False,
+                                 consent_version="v1", actor=manager, if_match=None)  # fmt: skip
+    assert await store.add_attachment_source(channel_id=ch1, community_id=cid, asset_id=uid(), title="a.pdf",
+                                             sensitivity="PRIVATE", message_id=msg)  # fmt: skip
+    assert await store.remove_message_sources([msg]) == 1
+    await store.disable_channel(ch1, "CHANNEL_DELETED")
+    await store.disable_channel(ch1, "CHANNEL_DELETED")  # already off: no second row
+    await store.disable_community(cid)
+    a1 = [(r["actor_type"], r["action"], r["reason"]) for r in await _rows(store, ch1)]
+    assert a1 == [
+        ("USER", "LENS_ENABLED", None),
+        ("SYSTEM", "SOURCE_REMOVED", "ASSET_DELETED"),
+        ("SYSTEM", "LENS_DISABLED", "CHANNEL_DELETED"),
+    ]
+    a2 = [(r["actor_type"], r["action"], r["reason"]) for r in await _rows(store, ch2)]
+    assert a2 == [("USER", "LENS_ENABLED", None), ("SYSTEM", "LENS_DISABLED", "AI_DISABLED")]
+
+
+async def test_append_only_and_kept(store: Store) -> None:
+    ch, cid, manager = uid(), uid(), uid()
+    await store.put_settings(channel_id=ch, community_id=cid, lens_enabled=True, cloud_for_private=False,
+                             consent_version="v1", actor=manager, if_match=None)  # fmt: skip
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):
+        await store.pool.execute("UPDATE lens.audit_events SET action = 'LENS_DISABLED' WHERE channel_id = $1", ch)
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):
+        await store.pool.execute("DELETE FROM lens.audit_events WHERE channel_id = $1", ch)
+    with pytest.raises(asyncpg.CheckViolationError):  # a user action must name its user
+        await store.pool.execute(
+            "INSERT INTO lens.audit_events (id, community_id, channel_id, actor_type, action, target_type) "
+            "VALUES ($1, $2, $3, 'USER', 'LENS_ENABLED', 'CHANNEL')",
+            uid(),
+            cid,
+            ch,
+        )
+    await store.janitor()  # retention is not decided yet: the janitor never touches the audit
+    assert len(await _rows(store, ch)) == 1
+
+    page = await store.list_audit(ch, None, 10)
+    assert [(e.action, e.actor_id) for e in page] == [("LENS_ENABLED", manager)]
+    assert await store.list_audit(ch, page[0].id, 10) == []

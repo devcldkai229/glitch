@@ -8,6 +8,11 @@ from prometheus_client import Counter, Gauge, Histogram
 class _Metrics:
     def __init__(self) -> None:
         self.settings_changes = Counter("lens_settings_changes_total", "Channel Lens settings changes", ["action"])
+        self.audit_events = Counter(
+            "lens_audit_events_total",
+            "Audit rows written with their change (lens.audit_events), by action and actor type",
+            ["action", "actor_type"],
+        )
         self.parse = Counter("lens_parse_total", "Parse jobs by format and outcome", ["format", "outcome"])
         self.parse_seconds = Histogram(
             "lens_parse_duration_seconds",

@@ -316,6 +316,19 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
         after = _uuid(cursor, "cursor") if cursor else None
         return await c.service.sources(user_id, _uuid(channel_id, "channel_id"), after, limit)
 
+    # ---- #14 audit trail ---------------------------------------------------------
+    @app.get("/v1/channels/{channel_id}/lens/audit")
+    async def audit(
+        channel_id: str,
+        c: Annotated[Container, Depends(container)],
+        user_id: Annotated[str, Depends(principal)],
+        cursor: Annotated[str | None, Query()] = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    ) -> JSONResponse:
+        before = _uuid(cursor, "cursor") if cursor else None
+        body = await c.service.audit(user_id, _uuid(channel_id, "channel_id"), before, limit)
+        return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
     # ---- #4-#7 GitHub connect (C1) ---------------------------------------------
     @app.post("/v1/channels/{channel_id}/lens/github/start")
     async def github_start(

@@ -78,6 +78,37 @@ export function listLensSources(channelId: string, cursor: string | null, signal
   return bffFetch<{ items: LensSource[]; next_cursor: string | null }>(`${ch(channelId)}/sources?${q}`, { signal });
 }
 
+export type LensAuditAction =
+  | "LENS_ENABLED"
+  | "LENS_DISABLED"
+  | "SETTINGS_CHANGED"
+  | "SOURCE_ADDED"
+  | "SOURCE_REMOVED"
+  | "SOURCE_REVOKED"
+  | "SOURCE_PURGED"
+  | "SYNC_REQUESTED";
+
+export type LensAuditEvent = {
+  id: string;
+  at: string;
+  actor_type: "USER" | "SYSTEM";
+  actor_id: string | null;
+  action: LensAuditAction;
+  target_type: "CHANNEL" | "SOURCE";
+  target_id: string | null;
+  reason: string | null;
+  details: { kind?: SourceKind; host?: string; sources_removed?: number; [key: string]: unknown };
+};
+
+export const LENS_AUDIT_PAGE = 30;
+
+/** The channel's Lens audit trail, newest first (managers only; Lens answers 403 otherwise). */
+export function listLensAudit(channelId: string, cursor: string | null, signal?: AbortSignal) {
+  const q = new URLSearchParams({ limit: String(LENS_AUDIT_PAGE) });
+  if (cursor) q.set("cursor", cursor);
+  return bffFetch<{ items: LensAuditEvent[]; next_cursor: string | null }>(`${ch(channelId)}/audit?${q}`, { signal });
+}
+
 export function startGithubConnect(channelId: string) {
   return bffFetch<{ authorize_url: string }>(`${ch(channelId)}/github/start`, { method: "POST" });
 }

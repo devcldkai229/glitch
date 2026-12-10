@@ -375,11 +375,11 @@ async def test_sync_now_authorizes_before_the_rate_limit_and_skips_attachments()
     manager, reader, ch, store, urls, _ = world()
     await _add_url_source(store)
     src = await urls.add(manager, ch, url="https://docs.example.com/", consent=True)
-    scheduled: list[str] = []
+    scheduled: list[tuple[str, str | None]] = []
     gated: list[str] = []
 
-    async def schedule_source(source_id: str) -> None:
-        scheduled.append(source_id)
+    async def schedule_source(source_id: str, actor: str | None = None) -> None:
+        scheduled.append((source_id, actor))
 
     async def gate() -> None:
         gated.append("hit")
@@ -390,7 +390,7 @@ async def test_sync_now_authorizes_before_the_rate_limit_and_skips_attachments()
         await svc.sync_now(reader, src.id, gate)
     assert gated == [] and scheduled == []  # a reader never spends the binding's limit
     await svc.sync_now(manager, src.id, gate)
-    assert gated == ["hit"] and scheduled == [src.id]
+    assert gated == ["hit"] and scheduled == [(src.id, manager)]  # the audit names who asked
     att = store.add_source(ch, store.settings[ch].community_id)
     from lens.adapters.postgres.store import NotFoundError
 

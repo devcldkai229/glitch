@@ -190,6 +190,7 @@ test("lens: settings, sources, bindings, pick and feedback pass; ask stream, cal
   assert.equal(matchGatewayRoute("lens", "GET", ["v1", "channels", id, "lens"])?.servicePath, `/v1/channels/${id}/lens`);
   assert.notEqual(matchGatewayRoute("lens", "PUT", ["v1", "channels", id, "lens"]), null);
   assert.notEqual(matchGatewayRoute("lens", "GET", ["v1", "channels", id, "lens", "sources"]), null);
+  assert.notEqual(matchGatewayRoute("lens", "GET", ["v1", "channels", id, "lens", "audit"]), null);
   assert.notEqual(matchGatewayRoute("lens", "POST", ["v1", "channels", id, "lens", "github", "start"]), null);
   assert.notEqual(matchGatewayRoute("lens", "POST", ["v1", "channels", id, "lens", "bindings"]), null);
   assert.notEqual(matchGatewayRoute("lens", "POST", ["v1", "channels", id, "lens", "urls"]), null);

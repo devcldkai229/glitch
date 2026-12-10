@@ -11,12 +11,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 import asyncpg
 
 from glitch_ai.ids import uuid7
+from glitch_ai.telemetry import current_context
 from glitch_ai.tracing import inject
 from lens.domain.model import SERVING_STATES, Binding, Chunk
+from lens.metrics import metrics
 
 
 async def create_pool(dsn: str, *, max_size: int = 8) -> asyncpg.Pool:
@@ -131,6 +134,71 @@ def _traceparent() -> str | None:
     return inject({}).get("traceparent")
 
 
+_INSERT_AUDIT = (
+    "INSERT INTO lens.audit_events (id, community_id, channel_id, actor_type, actor_id, action, target_type, "
+    "target_id, reason, request_id, details) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)"
+)
+
+
+@dataclass(frozen=True)
+class AuditEvent:
+    id: str
+    at: datetime
+    actor_type: str
+    actor_id: str | None
+    action: str
+    target_type: str
+    target_id: str | None
+    reason: str | None
+    details: dict[str, Any]
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "at": self.at.isoformat(),
+            "actor_type": self.actor_type,
+            "actor_id": self.actor_id,
+            "action": self.action,
+            "target_type": self.target_type,
+            "target_id": self.target_id,
+            "reason": self.reason,
+            "details": self.details,
+        }
+
+
+async def _audit(
+    conn: Any,
+    *,
+    action: str,
+    community_id: Any,
+    channel_id: Any,
+    actor: str | None,
+    target_type: str = "SOURCE",
+    target_id: Any = None,
+    reason: str | None = None,
+    details: dict[str, Any] | None = None,
+) -> None:
+    """One audit row on the caller's connection, inside its transaction: the
+    change and its record commit together or not at all. `actor` None = SYSTEM."""
+    await conn.execute(
+        _INSERT_AUDIT,
+        uuid7(),
+        community_id,
+        channel_id,
+        "USER" if actor else "SYSTEM",
+        actor,
+        action,
+        target_type,
+        target_id,
+        reason[:40] if reason else None,
+        (current_context().get("request_id") or None),
+        json.dumps(details or {}),
+    )
+    # Counted when written: a later database error that rolls the transaction back
+    # over-counts by one; the table, not this counter, is the record.
+    metrics.audit_events.labels(action, "USER" if actor else "SYSTEM").inc()
+
+
 _INSERT_OUTBOX = (
     "INSERT INTO lens.outbox (id, event_type, community_id, channel_id, payload, traceparent) "
     "VALUES ($1, $2, $3, $4, $5::jsonb, $6)"
@@ -187,6 +255,16 @@ class Store:
                     consent_version,
                     actor,
                 )
+                await _audit(
+                    conn,
+                    action="LENS_ENABLED" if lens_enabled else "SETTINGS_CHANGED",
+                    community_id=community_id,
+                    channel_id=channel_id,
+                    actor=actor,
+                    target_type="CHANNEL",
+                    target_id=channel_id,
+                    details={"cloud_for_private": cloud_for_private, "consent_version": consent_version},
+                )
                 return _settings(r), False
             if if_match is None or int(prev["version"]) != if_match:
                 raise VersionConflict()
@@ -205,8 +283,26 @@ class Store:
                 consent_version,
                 actor,
             )
+            removed = 0
             if was and not lens_enabled:
-                await self._remove_channel(conn, channel_id, "LENS_DISABLED")
+                removed = await self._remove_channel(conn, channel_id, "LENS_DISABLED")
+            details: dict[str, Any] = {"cloud_for_private": cloud_for_private, "consent_version": consent_version}
+            if removed:
+                details["sources_removed"] = removed
+            await _audit(
+                conn,
+                action="LENS_ENABLED"
+                if lens_enabled and not was
+                else "LENS_DISABLED"
+                if was and not lens_enabled
+                else "SETTINGS_CHANGED",
+                community_id=prev["community_id"],
+                channel_id=channel_id,
+                actor=actor,
+                target_type="CHANNEL",
+                target_id=channel_id,
+                details=details,
+            )
             return _settings(r), was
 
     async def _remove_channel(self, conn: Any, channel_id: str, reason: str) -> int:
@@ -223,21 +319,45 @@ class Store:
     async def disable_channel(self, channel_id: str, reason: str = "AI_DISABLED") -> int:
         """Channel AI off (or channel gone): Lens off, serving stops, purge follows."""
         async with self.pool.acquire() as conn, conn.transaction():
-            await conn.execute(
+            community_id = await conn.fetchval(
                 "UPDATE lens.channel_settings SET lens_enabled = false, version = version + 1, updated_at = now() "
-                "WHERE channel_id = $1 AND lens_enabled",
+                "WHERE channel_id = $1 AND lens_enabled RETURNING community_id",
                 channel_id,
             )
-            return await self._remove_channel(conn, channel_id, reason)
+            removed = await self._remove_channel(conn, channel_id, reason)
+            if community_id is not None:
+                await _audit(
+                    conn,
+                    action="LENS_DISABLED",
+                    community_id=community_id,
+                    channel_id=channel_id,
+                    actor=None,
+                    target_type="CHANNEL",
+                    target_id=channel_id,
+                    reason=reason,
+                    details={"sources_removed": removed},
+                )
+            return removed
 
     async def disable_community(self, community_id: str, reason: str = "AI_DISABLED") -> int:
         """Community AI off: stop serving every channel of it and purge."""
         async with self.pool.acquire() as conn, conn.transaction():
-            await conn.execute(
+            off = await conn.fetch(
                 "UPDATE lens.channel_settings SET lens_enabled = false, version = version + 1, updated_at = now() "
-                "WHERE community_id = $1 AND lens_enabled",
+                "WHERE community_id = $1 AND lens_enabled RETURNING channel_id",
                 community_id,
             )
+            for row in off:
+                await _audit(
+                    conn,
+                    action="LENS_DISABLED",
+                    community_id=community_id,
+                    channel_id=row["channel_id"],
+                    actor=None,
+                    target_type="CHANNEL",
+                    target_id=row["channel_id"],
+                    reason=reason,
+                )
             await conn.execute(
                 "DELETE FROM lens.asks WHERE channel_id IN "
                 "(SELECT channel_id FROM lens.channel_settings WHERE community_id = $1)",
@@ -432,6 +552,21 @@ class Store:
             )
             if sid is None:
                 return None
+            await _audit(
+                conn,
+                action="SOURCE_ADDED",
+                community_id=community_id,
+                channel_id=channel_id,
+                actor=granted_by,
+                target_id=sid,
+                details={
+                    "kind": "GITHUB",
+                    "sensitivity": sensitivity,
+                    "installation_id": installation_id,
+                    "repo_id": repo_id,
+                    "repo_private": repo_private,
+                },
+            )
             r = await conn.fetchrow(
                 f"SELECT {_SOURCE_COLUMNS} FROM lens.sources s WHERE s.id = $1",  # noqa: S608 - constant column list
                 sid,
@@ -459,14 +594,30 @@ class Store:
             json.dumps(payload),
         )
 
-    async def remove_source(self, source_id: str, reason: str) -> bool:
-        status = await self.pool.execute(
-            "UPDATE lens.sources SET state = 'REMOVING', removed_at = now(), remove_reason = $2, "
-            "version = version + 1, updated_at = now() WHERE id = $1 AND state <> 'REMOVING'",
-            source_id,
-            reason,
-        )
-        return status.endswith(" 1")
+    async def remove_source(self, source_id: str, reason: str, actor: str | None = None) -> bool:
+        """Stop serving a source now (purge follows). `actor` is the user who
+        removed it; None for the system (REVOKED upstream, ASSET_DELETED)."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            r = await conn.fetchrow(
+                "UPDATE lens.sources SET state = 'REMOVING', removed_at = now(), remove_reason = $2, "
+                "version = version + 1, updated_at = now() WHERE id = $1 AND state <> 'REMOVING' "
+                "RETURNING community_id, channel_id, kind",
+                source_id,
+                reason,
+            )
+            if r is None:
+                return False
+            await _audit(
+                conn,
+                action="SOURCE_REVOKED" if reason == "REVOKED" else "SOURCE_REMOVED",
+                community_id=r["community_id"],
+                channel_id=r["channel_id"],
+                actor=actor,
+                target_id=source_id,
+                reason=reason,
+                details={"kind": r["kind"]},
+            )
+            return True
 
     async def set_source_state(self, source_id: str, state: str, error_code: str | None = None) -> None:
         await self.pool.execute(
@@ -530,30 +681,54 @@ class Store:
         )
         return int(status.split()[-1])
 
-    async def schedule_source(self, source_id: str) -> None:
-        await self.pool.execute(
-            "UPDATE lens.sources SET next_sync_at = now() WHERE id = $1 AND kind <> 'ATTACHMENT' "
-            "AND state <> 'REMOVING'",
-            source_id,
-        )
+    async def schedule_source(self, source_id: str, actor: str | None = None) -> None:
+        async with self.pool.acquire() as conn, conn.transaction():
+            r = await conn.fetchrow(
+                "UPDATE lens.sources SET next_sync_at = now() WHERE id = $1 AND kind <> 'ATTACHMENT' "
+                "AND state <> 'REMOVING' RETURNING community_id, channel_id, kind",
+                source_id,
+            )
+            if r is not None and actor:
+                await _audit(
+                    conn,
+                    action="SYNC_REQUESTED",
+                    community_id=r["community_id"],
+                    channel_id=r["channel_id"],
+                    actor=actor,
+                    target_id=source_id,
+                    details={"kind": r["kind"]},
+                )
 
     # -- public URLs (C3) ------------------------------------------------------
     async def add_url_source(
         self, *, channel_id: str, community_id: str, url: str, title: str, granted_by: str
     ) -> Source | None:
         """Public URL binding, due now. Public web content is PUBLIC (Q4). None: already bound."""
-        sid = await self.pool.fetchval(
-            "INSERT INTO lens.sources (id, channel_id, community_id, kind, ref, title, sensitivity, granted_by, "
-            "url, next_sync_at) VALUES ($1, $2, $3, 'URL', $4, $5, 'PUBLIC', $6, $4, now()) "
-            "ON CONFLICT (channel_id, kind, ref) DO NOTHING RETURNING id",
-            uuid7(),
-            channel_id,
-            community_id,
-            url,
-            title[:200],
-            granted_by,
-        )
-        return await self.get_source(str(sid)) if sid is not None else None
+        async with self.pool.acquire() as conn, conn.transaction():
+            sid = await conn.fetchval(
+                "INSERT INTO lens.sources (id, channel_id, community_id, kind, ref, title, sensitivity, granted_by, "
+                "url, next_sync_at) VALUES ($1, $2, $3, 'URL', $4, $5, 'PUBLIC', $6, $4, now()) "
+                "ON CONFLICT (channel_id, kind, ref) DO NOTHING RETURNING id",
+                uuid7(),
+                channel_id,
+                community_id,
+                url,
+                title[:200],
+                granted_by,
+            )
+            if sid is None:
+                return None
+            # The host only: a path or query can carry a token or a private name.
+            await _audit(
+                conn,
+                action="SOURCE_ADDED",
+                community_id=community_id,
+                channel_id=channel_id,
+                actor=granted_by,
+                target_id=sid,
+                details={"kind": "URL", "sensitivity": "PUBLIC", "host": (urlsplit(url).hostname or "")[:253]},
+            )
+        return await self.get_source(str(sid))
 
     async def due_url_sources(self, limit: int, every_s: int) -> list[tuple[str, str, str, str | None, str | None]]:
         """Claim URL bindings due for a fetch: (id, community_id, url, etag, last_modified)."""
@@ -662,13 +837,26 @@ class Store:
         """message.deleted: its attachments stop serving now (purge within 5 min)."""
         if not message_ids:
             return 0
-        status = await self.pool.execute(
-            "UPDATE lens.sources SET state = 'REMOVING', removed_at = now(), remove_reason = 'ASSET_DELETED', "
-            "version = version + 1, updated_at = now() "
-            "WHERE message_id = ANY($1::uuid[]) AND kind = 'ATTACHMENT' AND state <> 'REMOVING'",
-            list(message_ids),
-        )
-        return int(status.split()[-1])
+        async with self.pool.acquire() as conn, conn.transaction():
+            rows = await conn.fetch(
+                "UPDATE lens.sources SET state = 'REMOVING', removed_at = now(), remove_reason = 'ASSET_DELETED', "
+                "version = version + 1, updated_at = now() "
+                "WHERE message_id = ANY($1::uuid[]) AND kind = 'ATTACHMENT' AND state <> 'REMOVING' "
+                "RETURNING id, community_id, channel_id",
+                list(message_ids),
+            )
+            for r in rows:
+                await _audit(
+                    conn,
+                    action="SOURCE_REMOVED",
+                    community_id=r["community_id"],
+                    channel_id=r["channel_id"],
+                    actor=None,
+                    target_id=r["id"],
+                    reason="ASSET_DELETED",
+                    details={"kind": "ATTACHMENT"},
+                )
+            return len(rows)
 
     async def recheck_channel_attachments(self, channel_ids: Sequence[str]) -> int:
         """message.author_purged: re-check this channel's files at the next pass."""
@@ -896,6 +1084,32 @@ class Store:
         }
         return meta, [Chunk(int(r["ordinal"]), r["anchor"], r["text"]) for r in rows]
 
+    # -- audit -----------------------------------------------------------------
+    async def list_audit(self, channel_id: str, before: str | None, limit: int) -> list[AuditEvent]:
+        """Newest first; keyset on the UUIDv7 id (idx_audit_events_channel_id)."""
+        rows = await self.pool.fetch(
+            "SELECT id, at, actor_type, actor_id, action, target_type, target_id, reason, details "
+            "FROM lens.audit_events WHERE channel_id = $1 AND ($2::uuid IS NULL OR id < $2::uuid) "
+            "ORDER BY id DESC LIMIT $3",
+            channel_id,
+            before,
+            limit,
+        )
+        return [
+            AuditEvent(
+                id=str(r["id"]),
+                at=r["at"],
+                actor_type=r["actor_type"],
+                actor_id=str(r["actor_id"]) if r["actor_id"] else None,
+                action=r["action"],
+                target_type=r["target_type"],
+                target_id=str(r["target_id"]) if r["target_id"] else None,
+                reason=r["reason"],
+                details=json.loads(r["details"]) if isinstance(r["details"], str) else dict(r["details"]),
+            )
+            for r in rows
+        ]
+
     # -- purge (Q3) ----------------------------------------------------------
     async def purge_batch(self, limit: int = 20) -> list[float]:
         """Delete REMOVING sources (artifacts, chunks and jobs cascade) and tell
@@ -908,7 +1122,7 @@ class Store:
             async with self.pool.acquire() as conn, conn.transaction():
                 r = await conn.fetchrow(
                     "DELETE FROM lens.sources WHERE id = $1 AND state = 'REMOVING' "
-                    "RETURNING id, channel_id, community_id, remove_reason, "
+                    "RETURNING id, channel_id, community_id, kind, remove_reason, "
                     "extract(epoch FROM now() - removed_at) AS age",
                     row["id"],
                 )
@@ -928,6 +1142,17 @@ class Store:
                         }
                     ),
                     _traceparent(),
+                )
+                # Proof of deletion: the purge and its record commit together.
+                await _audit(
+                    conn,
+                    action="SOURCE_PURGED",
+                    community_id=r["community_id"],
+                    channel_id=r["channel_id"],
+                    actor=None,
+                    target_id=r["id"],
+                    reason=r["remove_reason"] or "UNBOUND",
+                    details={"kind": r["kind"]},
                 )
                 ages.append(float(r["age"] or 0))
         return ages

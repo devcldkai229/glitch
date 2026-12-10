@@ -151,7 +151,7 @@ class LensService:
                 raise Forbidden()
         if gate is not None:
             await gate()
-        await self.store.schedule_source(source_id)
+        await self.store.schedule_source(source_id, actor=user_id)
 
     # -- #1 ------------------------------------------------------------------
     async def get(self, user_id: str, channel_id: str) -> dict[str, Any]:
@@ -227,7 +227,20 @@ class LensService:
             d = await self.community.check(user_id, src.channel_id, MANAGE_NEED)
             if not d.allowed:
                 raise Forbidden()
-        await self.store.remove_source(source_id, "UNBOUND")
+        await self.store.remove_source(source_id, "UNBOUND", actor=user_id)
+
+    # -- #14 audit -------------------------------------------------------------
+    async def audit(self, user_id: str, channel_id: str, cursor: str | None, limit: int) -> dict[str, Any]:
+        """The channel's Lens audit trail, newest first. Managers only (the same
+        right that changes what the trail records); others get 403, and a
+        channel the caller cannot read stays 404."""
+        await self.manageable(user_id, channel_id)
+        if not 1 <= limit <= 100:
+            raise InvalidInput()
+        rows = await self.store.list_audit(channel_id, cursor, limit + 1)
+        more = len(rows) > limit
+        rows = rows[:limit]
+        return {"items": [r.to_json() for r in rows], "next_cursor": rows[-1].id if more and rows else None}
 
     # -- internal: Search reads chunks ----------------------------------------
     async def chunks(self, artifact_id: str, version: int) -> dict[str, Any]:

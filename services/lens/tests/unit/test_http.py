@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -15,6 +16,7 @@ from fastapi.testclient import TestClient
 from glitch_ai.auth.verifier import Claims, InvalidToken, MissingToken
 from glitch_ai.clients.identity import InactiveUser
 from lens.adapters.http.app import create_app
+from lens.adapters.postgres.store import AuditEvent
 from lens.application.service import LensService
 from lens.domain.model import CONSENT_VERSION, Chunk
 from tests.unit.fakes import FakeCommunity, FakeStore, FakeUsage, FakeVisibility, uid
@@ -216,6 +218,41 @@ def test_remove_binding_rules(env: SimpleNamespace) -> None:
     assert env.client.delete(f"/v1/lens/bindings/{theirs}", headers=h(env.manager)).status_code == 202
     assert env.client.delete(f"/v1/lens/bindings/{theirs}", headers=h(env.manager)).status_code == 404
     assert env.store.removed == [(mine, "UNBOUND"), (theirs, "UNBOUND")]
+    # The audit names the user who removed each one (the actor comes from the token).
+    assert env.store.audit_actors == [("SOURCE_REMOVED", env.reader), ("SOURCE_REMOVED", env.manager)]
+
+
+def _event(n: int, action: str = "SOURCE_ADDED") -> AuditEvent:
+    return AuditEvent(
+        id=f"00000000-0000-7000-8000-{n:012d}",
+        at=datetime(2026, 12, 10, tzinfo=UTC),
+        actor_type="SYSTEM",
+        actor_id=None,
+        action=action,
+        target_type="SOURCE",
+        target_id=None,
+        reason=None,
+        details={"kind": "URL"},
+    )
+
+
+def test_audit_is_for_managers_newest_first_and_paged(env: SimpleNamespace) -> None:
+    other = uid()
+    env.store.audit = [(env.ch, _event(n)) for n in range(1, 6)] + [(other, _event(9, "SOURCE_PURGED"))]
+    url = f"/v1/channels/{env.ch}/lens/audit"
+    assert env.client.get(url, headers=h(env.reader)).status_code == 403  # readers do not see who did what
+    assert env.client.get(url, headers=h(env.stranger)).status_code == 404  # nor learn the channel exists
+    assert env.client.get(url).status_code == 401
+    r = env.client.get(url, params={"limit": 2}, headers=h(env.manager))
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    body = r.json()
+    assert [e["id"][-1] for e in body["items"]] == ["5", "4"]  # newest first, never another channel's rows
+    nxt = env.client.get(url, params={"limit": 2, "cursor": body["next_cursor"]}, headers=h(env.manager)).json()
+    assert [e["id"][-1] for e in nxt["items"]] == ["3", "2"]
+    last = env.client.get(url, params={"limit": 2, "cursor": nxt["next_cursor"]}, headers=h(env.manager)).json()
+    assert [e["id"][-1] for e in last["items"]] == ["1"] and last["next_cursor"] is None
+    assert env.client.get(url, params={"cursor": "nope"}, headers=h(env.manager)).status_code == 400
+    assert env.client.get(url, params={"limit": 101}, headers=h(env.manager)).status_code in (400, 422)
 
 
 def test_internal_chunks_key_and_states(env: SimpleNamespace) -> None:
