@@ -1007,3 +1007,226 @@ tests:
               logs: '{service_name="lens", unit="worker"} |= "outbox"'
               traces: http://localhost:16686/search?service=lens
               runbook: docs/observability/runbooks.md#lens-ingest
+
+  # S1: a channel overdue for its scan fires after 10 minutes; a short lag does not.
+  - name: lens discovery lagging
+    interval: 1m
+    input_series:
+      - series: 'lens_discovery_lag_seconds{job="lens", unit="worker"}'
+        values: '30x5 700x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: LensDiscoveryLagging
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: LensDiscoveryLagging
+        exp_alerts:
+          - exp_labels: { alertname: LensDiscoveryLagging, priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+            exp_annotations:
+              summary: "A Lens channel has waited 11m 40s for its attachment scan."
+              impact: Files posted in Lens channels are not picked up yet, so Ask cannot cite them.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="worker"} |= "discovery"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-backlog
+
+  # The oldest runnable parse job past 30 minutes fires; other kinds do not.
+  - name: lens parse backlog
+    interval: 1m
+    input_series:
+      - series: 'lens_jobs_oldest_due_seconds{kind="PARSE", job="lens", unit="worker"}'
+        values: '2000x30'
+      - series: 'lens_jobs_oldest_due_seconds{kind="FETCH", job="lens", unit="worker"}'
+        values: '9000x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: LensParseBacklog
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: LensParseBacklog
+        exp_alerts:
+          - exp_labels: { alertname: LensParseBacklog, priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+            exp_annotations:
+              summary: "The oldest Lens parse job has waited 33m 20s."
+              impact: New files and web pages stay PENDING; Ask answers without them.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="worker"} |= "parse"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-backlog
+
+  # A hung parse loop fires per role while discovery keeps stamping; a stopped worker does not (ServiceUnitDown).
+  - name: lens worker loop stalled
+    interval: 1m
+    input_series:
+      - series: 'lens_worker_last_run_timestamp_seconds{job="lens", unit="worker", role="parse"}'
+        values: '0x30'
+      - series: 'lens_worker_last_run_timestamp_seconds{job="lens", unit="worker", role="discovery"}'
+        values: '0+60x30'
+      - series: 'up{job="lens", unit="worker"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: LensWorkerLoopStalled
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: LensWorkerLoopStalled
+        exp_alerts:
+          - exp_labels: { alertname: LensWorkerLoopStalled, role: parse, priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+            exp_annotations:
+              summary: "The Lens parse loop has not finished a pass for 22m 0s."
+              impact: Lens stops picking up files, parsing or syncing repos; Ask answers from what was indexed before.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="worker"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-backlog
+
+  - name: lens worker down is not a stalled loop
+    interval: 1m
+    input_series:
+      - series: 'lens_worker_last_run_timestamp_seconds{job="lens", unit="worker", role="parse"}'
+        values: '0x30'
+      - series: 'up{job="lens", unit="worker"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: LensWorkerLoopStalled
+        exp_alerts: []
+
+  # S1: failed event batches fire; applied ones do not.
+  - name: lens events failing
+    interval: 1m
+    input_series:
+      - series: 'lens_events_total{event_type="batch", outcome="failed", job="lens", unit="worker"}'
+        values: '0+1x30'
+      - series: 'lens_events_total{event_type="message.created", outcome="ok", job="lens", unit="worker"}'
+        values: '0+50x30'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: LensEventsFailing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: LensEventsFailing
+        exp_alerts:
+          - exp_labels: { alertname: LensEventsFailing, priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+            exp_annotations:
+              summary: "15 domain events failed in the Lens consumer in the last 15 minutes."
+              impact: New files wait for the 15-minute reconciliation, and files of deleted messages keep serving until the hourly recheck.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="worker"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-backlog
+
+  # Sustained refusals of one workload fire per workload.
+  - name: lens budget exhausted
+    interval: 1m
+    input_series:
+      - series: 'lens_budget_refusals_total{workload="lens.ask", job="lens", unit="api"}'
+        values: '0+1x40'
+      - series: 'lens_budget_refusals_total{workload="lens.ocr", job="lens", unit="worker"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: LensBudgetExhausted
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: LensBudgetExhausted
+        exp_alerts:
+          - exp_labels: { alertname: LensBudgetExhausted, workload: lens.ask, priority: P3, severity: info, channel: services, owner: team-ai, service: lens, component: budget }
+            exp_annotations:
+              summary: "The Lens lens.ask budget refused 40 requests in the last hour."
+              impact: Asks answer 429 budget_exceeded, or files and syncs wait for the next budget period (DEFERRED).
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens"} |= "budget"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-backlog
+
+  # Lens events the Search indexer cannot apply fire; acked ones do not.
+  - name: search lens indexer failing
+    interval: 1m
+    input_series:
+      - series: 'search_lens_events_total{outcome="failed", job="search", unit="lens-indexer"}'
+        values: '0+1x30'
+      - series: 'search_lens_events_total{outcome="ok", job="search", unit="lens-indexer"}'
+        values: '0+20x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SearchLensIndexerFailing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: SearchLensIndexerFailing
+        exp_alerts:
+          - exp_labels: { alertname: SearchLensIndexerFailing, priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: lens-indexer }
+            exp_annotations:
+              summary: "15 Lens events failed to index in the last 15 minutes."
+              impact: New Lens files and repos are not searchable by Ask, and removed ones stay in the index longer (Lens still filters them out of answers).
+              dashboard: http://localhost:3001/d/glitch-services?var-service=search
+              logs: '{service_name="search", unit="lens-indexer"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=search
+              runbook: docs/observability/runbooks.md#lens-ingest
+
+  # Lens Ask SLO: streams that end FAILED (sent with 200) burn the budget like 5xx.
+  - name: lens ask error budget fast burn
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_total{service="lens", route="POST /v1/channels/{channel_id}/lens/ask", method="POST", code="200", job="lens", unit="api"}'
+        values: '0+10x90'
+      - series: 'lens_asks_total{status="FAILED", model_scope="local", job="lens", unit="api"}'
+        values: '0+2x90'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: LensAskErrorBudgetFastBurn
+        exp_alerts:
+          - exp_labels: { alertname: LensAskErrorBudgetFastBurn, priority: P2, severity: warning, channel: services, owner: team-ai, service: lens, slo: lens-ask-availability }
+            exp_annotations:
+              summary: "Lens asks fail at 20% (1 h), fast enough to spend the monthly error budget in ~2 days."
+              impact: People asking Lens in a channel get an error instead of an answer; sources and settings still work.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="api"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=lens&tags=%7B%22error%22%3A%22true%22%7D
+              runbook: docs/observability/runbooks.md#lens-ask
+
+  # 0.5 % failed asks and many 4xx (budget, no access) stay inside the 1 % budget.
+  - name: lens ask healthy
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_total{service="lens", route="POST /v1/channels/{channel_id}/lens/ask", method="POST", code="200", job="lens", unit="api"}'
+        values: '0+200x420'
+      - series: 'http_server_requests_total{service="lens", route="POST /v1/channels/{channel_id}/lens/ask", method="POST", code="429", job="lens", unit="api"}'
+        values: '0+50x420'
+      - series: 'http_server_requests_total{service="lens", route="POST /v1/channels/{channel_id}/lens/ask", method="POST", code="503", job="lens", unit="api"}'
+        values: '0+1x420'
+    alert_rule_test:
+      - eval_time: 400m
+        alertname: LensAskErrorBudgetFastBurn
+        exp_alerts: []
+      - eval_time: 400m
+        alertname: LensAskErrorBudgetSlowBurn
+        exp_alerts: []
+
+  # Answers around 30 s: p95 over 20 s fires after 15 minutes.
+  - name: lens ask slow
+    interval: 1m
+    input_series:
+      - series: 'lens_ask_duration_seconds_bucket{le="10", job="lens", unit="api"}'
+        values: '0x40'
+      - series: 'lens_ask_duration_seconds_bucket{le="20", job="lens", unit="api"}'
+        values: '0x40'
+      - series: 'lens_ask_duration_seconds_bucket{le="45", job="lens", unit="api"}'
+        values: '0+1x40'
+      - series: 'lens_ask_duration_seconds_bucket{le="+Inf", job="lens", unit="api"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: LensAskSlow
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: LensAskSlow
+        exp_alerts:
+          - exp_labels: { alertname: LensAskSlow, priority: P3, severity: info, channel: services, owner: team-ai, service: lens, slo: lens-ask-latency }
+            exp_annotations:
+              summary: "Lens answer p95 is 43.75s, over 20 s for 15 minutes."
+              impact: Lens answers arrive slowly; nobody is blocked.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="api"} |= "ask"'
+              traces: http://localhost:16686/search?service=lens&minDuration=20s
+              runbook: docs/observability/runbooks.md#lens-ask

@@ -1,5 +1,6 @@
 # Search alerts (AI-2, GL-ADR-029/030), channel #alerts-services.
-# Sources: search-api (:9190), search-indexer (:9290), search-chunker (:9390).
+# Sources: search-api (:9190), search-indexer (:9290), search-chunker (:9390),
+# search-lens-indexer (:9490).
 # Labels are bounded (outcome): never a user, a community, a channel or text.
 # A process that is down is ServiceDown / ServiceUnitDown; Ask and keyword
 # search failing to answer is ServiceErrorRateHigh (5xx).
@@ -35,3 +36,16 @@ groups:
           logs: '{service_name="search", unit="chunker"} |= "chunk claim failed"'
           traces: http://localhost:16686/search?service=search
           runbook: docs/observability/runbooks.md#search-indexing
+      - alert: SearchLensIndexerFailing
+        # lens.* events the lens indexer could not apply (left on SQS for
+        # redelivery, then the DLQ). Stale events (purged, superseded) are ok.
+        expr: sum(increase(search_lens_events_total{job="search", outcome="failed"}[15m])) >= 3
+        for: 10m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: lens-indexer }
+        annotations:
+          summary: "{{ $value | humanize }} Lens events failed to index in the last 15 minutes."
+          impact: New Lens files and repos are not searchable by Ask, and removed ones stay in the index longer (Lens still filters them out of answers).
+          dashboard: http://localhost:3001/d/glitch-services?var-service=search
+          logs: '{service_name="search", unit="lens-indexer"} | severity_text=~"WARN|ERROR"'
+          traces: http://localhost:16686/search?service=search
+          runbook: docs/observability/runbooks.md#lens-ingest

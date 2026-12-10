@@ -1,6 +1,6 @@
 # Lens alerts (AI-9, GL-ADR-066), channel #alerts-services.
 # Sources: lens-api (:9195) and lens-worker (:9295, roles parse, sync, outbox,
-# janitor). Labels are bounded (format, outcome, kind, role, status,
+# janitor, events). Labels are bounded (format, outcome, kind, role, status,
 # model_scope, dependency): never a user, a channel, a repo, a URL or any
 # document text. A process that is down is ServiceDown / ServiceUnitDown.
 groups:
@@ -90,3 +90,74 @@ groups:
           logs: '{service_name="lens", unit="worker"} |= "outbox"'
           traces: http://localhost:16686/search?service=lens
           runbook: docs/observability/runbooks.md#lens-ingest
+      - alert: LensDiscoveryLagging
+        # S1: the most overdue Lens channel has waited this long for its
+        # attachment scan. With the event consumer a nudged channel is due at
+        # once, so a growing lag means discovery cannot keep up or is failing.
+        expr: max(lens_discovery_lag_seconds{job="lens"}) > 600
+        for: 10m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+        annotations:
+          summary: "A Lens channel has waited {{ $value | humanizeDuration }} for its attachment scan."
+          impact: Files posted in Lens channels are not picked up yet, so Ask cannot cite them.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+          logs: '{service_name="lens", unit="worker"} |= "discovery"'
+          traces: http://localhost:16686/search?service=lens
+          runbook: docs/observability/runbooks.md#lens-backlog
+      - alert: LensParseBacklog
+        # The oldest runnable parse job (exported as 0 when none waits, so
+        # missing work never looks healthy). Budget waits are DEFERRED into the
+        # future and do not count.
+        expr: max(lens_jobs_oldest_due_seconds{job="lens", kind="PARSE"}) > 1800
+        for: 10m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+        annotations:
+          summary: "The oldest Lens parse job has waited {{ $value | humanizeDuration }}."
+          impact: New files and web pages stay PENDING; Ask answers without them.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+          logs: '{service_name="lens", unit="worker"} |= "parse"'
+          traces: http://localhost:16686/search?service=lens
+          runbook: docs/observability/runbooks.md#lens-backlog
+      - alert: LensWorkerLoopStalled
+        # Discovery, parse and sync stamp every pass, also with LENS_ENABLED=false.
+        # Fifteen minutes without one while the worker is up: the loop hangs.
+        # The sync series exists only when the GitHub App is configured.
+        expr: |
+          (time() - max by (role) (lens_worker_last_run_timestamp_seconds{job="lens", role=~"discovery|parse|sync"})) > 900
+          and on () max(up{job="lens", unit="worker"}) == 1
+        for: 5m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+        annotations:
+          summary: "The Lens {{ $labels.role }} loop has not finished a pass for {{ $value | humanizeDuration }}."
+          impact: Lens stops picking up files, parsing or syncing repos; Ask answers from what was indexed before.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+          logs: '{service_name="lens", unit="worker"} | severity_text=~"WARN|ERROR"'
+          traces: http://localhost:16686/search?service=lens
+          runbook: docs/observability/runbooks.md#lens-backlog
+      - alert: LensEventsFailing
+        # S1: event batches the consumer could not apply (SQS redelivers, then
+        # the DLQ). The 15-minute reconciliation still finds new files.
+        expr: sum(increase(lens_events_total{job="lens", outcome="failed"}[15m])) >= 3
+        for: 5m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+        annotations:
+          summary: "{{ $value | humanize }} domain events failed in the Lens consumer in the last 15 minutes."
+          impact: New files wait for the 15-minute reconciliation, and files of deleted messages keep serving until the hourly recheck.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+          logs: '{service_name="lens", unit="worker"} | severity_text=~"WARN|ERROR"'
+          traces: http://localhost:16686/search?service=lens
+          runbook: docs/observability/runbooks.md#lens-backlog
+      - alert: LensBudgetExhausted
+        # A hard budget refused work (lens.ask tokens, OCR pages, parse files,
+        # GitHub requests). Expected now and then; sustained refusals mean a
+        # community outgrew its cap or something loops.
+        expr: sum by (workload) (increase(lens_budget_refusals_total{job="lens"}[1h])) >= 20
+        for: 15m
+        labels: { priority: P3, severity: info, channel: services, owner: team-ai, service: lens, component: budget }
+        annotations:
+          summary: "The Lens {{ $labels.workload }} budget refused {{ $value | humanize }} requests in the last hour."
+          impact: Asks answer 429 budget_exceeded, or files and syncs wait for the next budget period (DEFERRED).
+          dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+          logs: '{service_name="lens"} |= "budget"'
+          traces: http://localhost:16686/search?service=lens
+          runbook: docs/observability/runbooks.md#lens-backlog

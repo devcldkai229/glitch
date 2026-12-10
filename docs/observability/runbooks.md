@@ -245,11 +245,12 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
   - outbox có kẹt không (`LensOutboxStuck`): `lens.source.removed` không phát thì Search không xoá chunk khỏi Elasticsearch.
 - **Xử lý:** sửa nguyên nhân rồi khởi động lại `lens-worker`; purge tự chạy lại ở lượt sau và idempotent. Không xoá tay bằng SQL hoặc gọi thẳng Elasticsearch: purge ghi `lens.source.removed` vào outbox trong cùng transaction, và Search dựa vào sự kiện đó để xoá chunk. Kill switch `LENS_ENABLED=false` không dừng purge.
 
-### <a id="lens-ingest"></a>Lens không nạp được nguồn (`LensParserFailing`, `LensSyncFailing`, `LensOutboxStuck`, P3)
+### <a id="lens-ingest"></a>Lens không nạp được nguồn (`LensParserFailing`, `LensSyncFailing`, `LensOutboxStuck`, `SearchLensIndexerFailing`, P3)
 - **Ý nghĩa:**
   - Parser: tiến trình con parse file bị timeout (`LENS_PARSE_TIMEOUT_S`) hoặc crash. File bị từ chối vì chính nó (`too_large`, `encrypted`, `unsupported_*`) không được tính.
   - Sync: lượt đồng bộ GitHub hoặc URL lỗi (GitHub/trang đích không trả lời, lỗi bất ngờ). Chờ ngân sách (`budget`), bị thu hồi (`revoked`) và URL bị chặn (`rejected`) là kết quả bình thường.
   - Outbox: sự kiện `lens.*` nằm trong outbox hơn 30 phút. Search không index chunk mới và không xoá chunk đã gỡ; Ask vẫn lọc nguồn đã gỡ.
+  - Search lens indexer: sự kiện `lens.*` đã tới queue `glitch-local-lens` nhưng Search không áp dụng được (Lens API chunks không trả lời, Elasticsearch lỗi). Log `{service_name="search", unit="lens-indexer"}`.
 - **Kiểm:**
   - log worker `|= "parse"`, `|= "sync"` hoặc `|= "outbox"`; `lens_dependency_errors_total{dependency}` (github, messaging_or_community);
   - GitHub: `https://www.githubstatus.com`; GitHub App còn được cài không; `LENS_GITHUB_*` trong env của lens (không in giá trị);
@@ -257,9 +258,29 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
   - parser: `lens_parse_duration_seconds` theo `format`; RAM máy (OCR tốn bộ nhớ).
 - **Xử lý:** sửa dependency rồi khởi động lại `lens-worker`; job và outbox tự thử lại với backoff. Parser timeout lặp lại với một định dạng: tăng `LENS_PARSE_TIMEOUT_S` hoặc tắt OCR extra. Muốn tắt khẩn cấp phần nạp: `LENS_ENABLED=false` rồi khởi động lại worker; API và purge vẫn chạy.
 
-### <a id="lens-ask"></a>Lens Ask không có model trả lời (`LensAskModelUnavailable`, P3)
+### <a id="lens-backlog"></a>Lens chậm nạp hoặc vòng worker đứng (`LensDiscoveryLagging`, `LensParseBacklog`, `LensWorkerLoopStalled`, `LensEventsFailing`, `LensBudgetExhausted`, P3)
+- **Ý nghĩa:**
+  - Discovery: kênh Lens quá hạn quét file đính kèm hơn 10 phút. Có consumer sự kiện (S1) thì kênh có file mới được quét ngay, nên lag tăng nghĩa là discovery không theo kịp hoặc đang lỗi (Messaging hoặc Community không trả lời; kênh lỗi được thử lại sau 60 giây).
+  - Parse: job parse chạy được cũ nhất đã chờ hơn 30 phút. Job chờ ngân sách bị hoãn sang kỳ sau nên không tính.
+  - Vòng `discovery`, `parse` hoặc `sync` không xong lượt nào trong 15 phút khi worker vẫn sống, tức vòng bị treo.
+  - Sự kiện: consumer `events` không áp dụng được lô sự kiện. SQS giao lại, sau `maxReceiveCount` thì vào DLQ. Trong lúc đó file mới chờ lượt đối soát 15 phút, và file của tin nhắn đã xoá vẫn phục vụ tới lượt recheck hằng giờ.
+  - Ngân sách: một hạn mức cứng (`lens.ask`, `lens.ocr`, `lens.parse`, `lens.sync`) từ chối hơn 20 lần trong một giờ.
+- **Kiểm:**
+  - dashboard *GLITCH services*, hàng *Lens (AI-9)*: discovery lag, oldest job, tuổi vòng worker, sự kiện theo `event_type`/`outcome`;
+  - log worker `|= "discovery"`, `|= "parse"`; `lens_dependency_errors_total{dependency}`;
+  - queue `glitch-local-lens-ingest` (LocalStack `:4566`) và DLQ của nó: chỉ đọc số lượng, không move hay xoá message trong DLQ;
+  - `SQS_LENS_INGEST_QUEUE_URL` trong env của lens có được đặt không (không in giá trị khác); thiếu thì worker log cảnh báo và discovery quét mọi kênh mỗi phút;
+  - ngân sách: `lens_budget_refusals_total{workload}`; cộng đồng nào chạm hạn mức xem bằng truy vấn chỉ đọc `lens.jobs` có `state = 'DEFERRED'` và `error_code` ngân sách.
+- **Xử lý:**
+  - sửa dependency rồi khởi động lại `lens-worker`; việc nào cũng idempotent nên chạy lại an toàn;
+  - vòng treo: khởi động lại `lens-worker` và giữ log để tìm bước bị treo;
+  - backlog parse kéo dài vì máy yếu: chạy thêm một `lens-worker --role=parse` (job lease bằng `SKIP LOCKED`);
+  - ngân sách: chỉ owner quyết định tăng hạn mức qua env `LENS_BUDGET_*`. On-call không tự nâng.
+
+### <a id="lens-ask"></a>Lens Ask lỗi hoặc chậm (`LensAskModelUnavailable`, `LensAskErrorBudgetFastBurn` P2, `LensAskErrorBudgetSlowBurn`, `LensAskSlow`, P3)
 - **Ý nghĩa:** hơn 30% câu trả lời Lens trong 30 phút kết thúc bằng `model_unavailable` vì cả chuỗi profile lỗi. Kênh riêng tư chỉ dùng `lens.ask.local` (Ollama), nên Ollama chết là đủ làm alert này kêu.
 - **Kiểm:** `ai_requests_total{task=~"lens.ask.*", outcome}` theo provider; Ollama có sống không (`:11434`) và đã pull model trong `services/lens/config/ai-profiles.yaml` chưa; hạn mức key Meta (profile `lens.ask`).
+- **SLO (`lens-ask-availability`, 99 %):** câu hỏi lỗi là route trả 5xx (Search, Community hoặc model chết trước khi stream) hoặc stream kết thúc `FAILED`. 4xx (không có quyền, Lens tắt, rate limit, hết ngân sách) và từ chối trả lời vì thiếu bằng chứng không tính là lỗi. Fast burn: xem `lens_dependency_errors_total{dependency}` và trace có `error=true` để biết phụ thuộc nào hỏng. `LensAskSlow`: p95 thời gian trả lời (chỉ khi có model trả lời) quá 20 giây; thường do Ollama chạy CPU hoặc GPU bận việc khác.
 - **Xử lý:** sửa provider. Không bật `cloud_for_private` để "chữa cháy": đó là quyết định của người quản lý kênh (Q4), không phải của on-call.
 
 ### <a id="voice-memory-capture"></a>Mất lời nói trong cuộc họp (`VoiceMemorySpeechDropped`, P3)

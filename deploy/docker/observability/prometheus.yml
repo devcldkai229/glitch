@@ -95,6 +95,9 @@ scrape_configs:
         labels: { unit: indexer }
       - targets: ["host.docker.internal:9390"]
         labels: { unit: chunker }
+      # Lens indexer (AI-9 B3): glitch-lens-chunks from lens.* events.
+      - targets: ["host.docker.internal:9490"]
+        labels: { unit: lens-indexer }
   # AI-10 Interpreter (GL-ADR-062): Python, prometheus_client on loopback.
   - job_name: interpreter
     static_configs:
