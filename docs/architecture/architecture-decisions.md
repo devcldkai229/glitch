@@ -84,6 +84,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-065 | **Accepted** (2026-12-05) | AWS Cognito is retired: Identity (Go) is the token issuer. Accounts in `identity.auth_accounts` (argon2id, email codes, lockout), RS256 access tokens (15 min, `token_use=access`, `client_id`, `auth_time`) published at `/.well-known/jwks.json`, opaque rotated refresh tokens (SHA-256 stored, reuse revokes the family), Google sign-in in Go (code + PKCE + nonce, one-time login code bound to the browser by the BFF). Services verify with `AUTH_ISSUER`/`AUTH_CLIENT_ID`/`JWKS_URL`; accounts migrated from Cognito keep their sub as account id, so stable user ids do not change | Supersedes the provider parts of GL-ADR-019/021/023 (Cognito); the 49.5K demo accounts created on Cognito Lite were billed as MAU. Removing the pool is owner-run (two Terraform applies) |
 | GL-ADR-066 | **Accepted** (2026-12-07, by the owner) | AI-9 Lens as its own Python service (`services/lens`, api 8100 / metrics 9195, worker 9295, schema `lens`; port corrected 2026-12-07, 8095 is the live lane). Opt-in per channel (`MANAGE_CHANNELS`). Sources: attachments of that channel, GitHub repos connected **to that channel** by a user with a valid sharing right on GitHub, and public URLs. Search stays the only retrieval index (`glitch-lens-chunks`). Private data runs on local models only unless the channel grants cloud separately. Each AI workload has a hard budget | Built on the owner's answers to Q1–Q8 (2026-12-07); phases A–D. No new bucket; the parse role holds no GitHub credentials. Detail: §3.48 |
 | GL-ADR-067 | **Accepted** (2026-12-10, owner) | Lens retrieval becomes hybrid: Lens chunks carry a `bge-m3` dense vector (local Ollama, the model Search already uses for messages) in a model-named field added in place (`emb_bge_m3_1024`, addendum), embedded by the Search lens indexer with a backfill loop; an ask fuses BM25 and kNN with RRF (k=60) and falls back to BM25 when embeddings are down (`search_lens_retrieval_total{mode}`). A reranker is a separate later step, only if the eval shows a gain | IMPLEMENTED 2026-12-10. `lens-eval-v1` hit@5: 0.76 → 1.00 (cross-language 0.33 → 1.00). Kill switch `LENS_HYBRID=off`. No paid API, no AWS: cost is local GPU time and Elasticsearch disk. Detail: §3.49 |
+| GL-ADR-068 | **Proposed** (2026-12-10) | Platform Operations Center: staff identity is a separate realm inside Identity (own tables, issuer `…/ops`, signing key, internal-only JWKS; no Cognito, owner decision D1), mandatory MFA (TOTP, then WebAuthn), server-side ops sessions and 5-minute ops tokens (`token_use=ops_access`, `aud=glitch-ops`), introspection for every write; platform RBAC with 8 roles from `contracts/ops/permissions.yaml` (PLATFORM_ADMIN governs access, holds no domain rights); each service owns its `/ops/v1` routes and enforces them; operator audit in the owner's schema, same transaction, 365 days; four-eyes approvals for T3; case-scoped break-glass; no impersonation, SQL or infrastructure access; `apps/ops` as a separate Next.js deployable. Detail: [ops/ops-center-master-design.md](ops/ops-center-master-design.md) |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -1691,3 +1692,59 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
     - Bộ eval chỉ có 27 câu hỏi và 20 chunk, nên 1.00 không có nghĩa là hoàn hảo trên dữ liệu thật. Muốn kết luận về chất lượng thì phải mở rộng bộ eval.
   - **Chưa đo:** thông lượng embed khi backfill khối lượng lớn, dung lượng đĩa thật mỗi chunk.
 
+## 3.50 GL-ADR-068 — Platform Operations Center: staff, RBAC nền tảng, audit và phê duyệt (Proposed)
+
+- **Ngày:** 2026-12-10. **Trạng thái:** **Proposed**. Owner đã chốt trước hai điểm: danh tính staff nằm trong Identity (D1), và đợt đầu làm Phase 0–3. Thiết kế đầy đủ: [ops/ops-center-master-design.md](ops/ops-center-master-design.md).
+- **Bối cảnh (đối chiếu repo ngày 2026-12-10):**
+  - RBAC chỉ có trong từng community (Community: role, bit allow/deny, override theo kênh). Cấp nền tảng chưa có vai trò nào. Ngoại lệ duy nhất là `cosmetics.designers`.
+  - Operator của Payment và Commerce gọi route `/internal` bằng internal key dùng chung, còn `operator_id` do bên gọi tự khai (DRIFT-33).
+  - `SUSPENDED` có trong enum nhưng không thao tác nào đặt được và chưa được thực thi đầy đủ (DRIFT-35).
+  - Identity chưa có MFA. Cognito đã bị gỡ (GL-ADR-065).
+- **Quyết định đề xuất:**
+  - **Danh tính staff là một realm riêng trong Identity:**
+    - bảng `identity.staff_*`, `ops_sessions`, `ops_approvals`, `ops_audit`;
+    - issuer `https://auth.glitch.local/ops` và khoá ký riêng (`AUTH_OPS_SIGNING_KEY_FILE`, nằm ngoài repo);
+    - JWKS ops chỉ mở nội bộ;
+    - endpoint đăng nhập staff chỉ ops BFF gọi được (internal key riêng `OPS_BFF_KEY`).
+    - Không dùng Cognito hay IdP trả phí.
+  - **MFA bắt buộc cho staff:** TOTP và recovery code ngay từ Phase 1, WebAuthn ở Phase 4. Thao tác T2 và T3 cần step-up trong 5 phút.
+  - **Phiên và token:**
+    - phiên ops lưu phía server: rảnh 30 phút thì hết, tối đa 10 giờ;
+    - token ops sống 5 phút: `token_use=ops_access`, `aud=glitch-ops`, `client_id=glitch-ops`, `sid`, `roles`, `perm_ver`, `amr`, `auth_time`.
+    - Token người dùng và token ops không thay thế nhau được.
+    - Mọi thao tác ghi đều introspect phiên và quyền hiện tại tại Identity (cache tối đa 10 giây; Identity không trả lời thì từ chối).
+  - **RBAC nền tảng:**
+    - 8 vai trò: SUPPORT, TRUST_SAFETY, BILLING_OPS, COMMERCE_OPS, AI_OPS, PLATFORM_OPS, SECURITY_AUDITOR, PLATFORM_ADMIN;
+    - quyền dạng `domain.resource.action` có mức T0–T3;
+    - nguồn duy nhất là `contracts/ops/permissions.yaml` (có `policy_version`).
+    - PLATFORM_ADMIN quản trị quyền nhưng không có quyền nghiệp vụ. Không tự gán, không tự duyệt.
+    - `identity-cli staff bootstrap` chỉ tạo được admin khi đang có dưới 2 admin.
+  - **Mỗi service mở `/ops/v1/*` của riêng nó và tự kiểm quyền** qua `libs/go/platform/opsauth` (và `glitch_ai.opsauth`). Không có backend admin trung tâm. Edge công khai chặn `/*/ops`.
+  - **Audit hành động operator:**
+    - nằm trong schema của owner, ghi cùng transaction, append-only (trigger chặn UPDATE, DELETE và TRUNCATE);
+    - giữ 365 ngày;
+    - các trường: actor đã xác minh, phiên, mã lý do, đích, case, phê duyệt, `request_id`, `policy_version`, kết quả.
+    - Lần bị từ chối cũng được ghi.
+  - **Phê duyệt bốn mắt cho T3** do Identity giữ (dữ liệu quản trị, không phải dữ liệu nghiệp vụ). Phê duyệt gắn với action, đích và `params_hash`, dùng một lần, có hạn. Service chủ miền tự thực thi thao tác.
+  - **Break-glass:** gắn với một case, phạm vi hẹp, tối đa 4 giờ, cần người duyệt độc lập. Mỗi lần đọc đều được audit.
+  - **Không có trong console:** mạo danh người dùng, SQL tuỳ ý, shell, Terraform hay AWS, secret, log thô.
+  - **`apps/ops`** là một deployable Next.js mới: BFF riêng, origin riêng, cookie phiên opaque. Dùng chung token và primitive qua `libs/ts/ui`.
+- **Phương án đã cân nhắc:**
+  - User pool Cognito cho staff: tốn tiền theo MAU, đảo một phần GL-ADR-065, thêm Terraform `live/dev`, mà vẫn phải tự làm phiên ops và kho vai trò. Bị loại theo quyết định D1.
+  - Một vai trò admin toàn quyền: trái nguyên tắc quyền nhỏ nhất và tách nhiệm vụ.
+  - Backend admin trung tâm gọi thẳng DB các service: trái GL-ADR-007 (mỗi service sở hữu schema của mình).
+  - Mạo danh người dùng để hỗ trợ: rủi ro cao, khó audit. Thay bằng thao tác có tên và trang 360.
+- **Chi phí:** 0 ở local. Không có tài nguyên AWS hay dịch vụ trả phí nào. Lúc deploy, `apps/ops` là thêm một deployable; chi phí ước tính lúc đó và owner duyệt trước.
+- **Hệ quả:**
+  - Identity có thêm realm staff và một khoá ký thứ hai.
+  - Mỗi service có thao tác vận hành sẽ có thêm route `/ops/v1` và bảng `ops_audit`.
+  - Route `/internal` cho operator của Payment và Commerce trả `410 use_ops_api`.
+  - Thêm một app Next.js.
+- **Kiểm chứng:**
+  - test âm cho token ops (theo `.claude/rules/security-auth.md`);
+  - test tự gán quyền và tự duyệt;
+  - test phê duyệt sai tham số, đã dùng hoặc hết hạn;
+  - integration test cho audit cùng transaction và trigger append-only;
+  - E2E: đăng nhập staff có TOTP, retry refund, manual-settle có người duyệt, đình chỉ tài khoản làm socket đóng.
+- **Rollback:** tắt các route `/ops` bằng cấu hình (service không nạp `opsauth` thì route `/ops` trả 503). Route `/internal` của operator đã bị gỡ thì không mở lại; sửa lỗi bằng commit mới.
+- **Nguồn:** định hướng của owner (2026-12-10), GL-ADR-007, GL-ADR-056, GL-ADR-061, GL-ADR-065, `docs/observability/security-audit.md`.

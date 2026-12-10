@@ -297,7 +297,7 @@ Mỗi service ghi hành động của operator vào bảng audit của chính n�
 ### 7.3 Phê duyệt (Identity giữ dữ liệu quản trị, không giữ dữ liệu nghiệp vụ)
 
 ```
-ApprovalRequest: PENDING → {APPROVED | REJECTED | EXPIRED | CANCELLED};  APPROVED → {EXECUTED | EXECUTION_FAILED | EXPIRED}
+ApprovalRequest: PENDING → {APPROVED | REJECTED | EXPIRED | CANCELLED};  APPROVED → EXECUTING → {EXECUTED | EXECUTION_FAILED};  APPROVED → EXPIRED
 ```
 
 - **Yêu cầu** gồm: `domain`, `action`, `target_ref`, `params_hash` (SHA-256 của tham số đã chuẩn hoá), `requester_id`, `reason_code`, `case_id`, `expires_at` (mặc định 24 giờ).
