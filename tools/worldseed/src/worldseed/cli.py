@@ -165,7 +165,25 @@ def cmd_live(args: argparse.Namespace) -> None:
         burst=args.burst,
         pause=args.pause,
         max_cycles=args.max_cycles,
+        llm_every=args.llm_every,
     )
+
+
+def cmd_train(args: argparse.Namespace) -> None:
+    root = Path(args.out or DEFAULT_OUT)
+    if args.action == "write":
+        from . import train_write
+
+        quotas = {k: int(v * args.scale) for k, v in train_write.QUOTAS.items()}
+        _print(train_write.run(root, model=args.model, quotas=quotas, max_calls=args.max_calls))
+    if args.action == "export" or args.max_calls is None:  # a full writing run refreshes the sets it feeds
+        from . import train_export
+
+        fed = None if args.action == "export" else "moderation,teacher_labels,chat_qa,chat_summary,translation"
+        args.only = args.only or fed
+        log = lambda m: _print({"t": time.strftime("%H:%M:%S"), "msg": m})  # noqa: E731
+        only = args.only.split(",") if args.only else None
+        _print(train_export.export(root, _readonly_target(args), log, only))
 
 
 def cmd_sync_topics(args: argparse.Namespace) -> None:
@@ -307,6 +325,16 @@ def main() -> None:
     li.add_argument("--burst", type=int, default=6, help="composed conversations per model conversation")
     li.add_argument("--pause", type=float, default=2.0)
     li.add_argument("--max-cycles", type=int)
+    li.add_argument("--llm-every", type=int, default=1, help="model conversation every N cycles; 0 = composer only")
+    tr = sub.add_parser("train", help="training data: write (local model, resumable) | export (datasets with splits)")
+    tr.add_argument("action", choices=["write", "export"])
+    tr.add_argument("--model", default="qwen2.5:7b-instruct")
+    tr.add_argument("--scale", type=float, default=1.0, help="multiply the writing quotas")
+    tr.add_argument("--max-calls", type=int)
+    tr.add_argument("--only", help="export: comma list of datasets")
+    tr.add_argument("--container", default="glitch-postgres")
+    tr.add_argument("--db-user", default="glitch")
+    tr.add_argument("--db", default="glitch")
     for x in (ex, li):
         x.add_argument("--container", default="glitch-postgres")
         x.add_argument("--db-user", default="glitch")
@@ -370,6 +398,7 @@ def main() -> None:
         "scale": cmd_scale,
         "extras": cmd_extras,
         "live": cmd_live,
+        "train": cmd_train,
         "sync-topics": cmd_sync_topics,
         "sync-languages": cmd_sync_languages,
         "discovery-backfill": cmd_discovery_backfill,

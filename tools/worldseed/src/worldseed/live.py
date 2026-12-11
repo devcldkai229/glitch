@@ -74,7 +74,7 @@ def write_sql(channel_id: str, community_id: str, rows: list[tuple[str, str, str
 
 def _insert(
     t: Target, ch: dict[str, Any], cast: dict[str, Person], turns: list[tuple[str, str]], r: random.Random
-) -> int:
+) -> list[str]:
     now = datetime.now(UTC)
     last = t.query(
         f"select extract(epoch from created_at) from messaging.messages where channel_id='{ch['id']}' order by channel_seq desc limit 1"
@@ -91,7 +91,7 @@ def _insert(
         mid = new_id(at, r)
         rows.append((mid, cast[letter].id, new_id(at, r), text, iso(at)))
     t.script(iter([write_sql(ch["id"], ch["community_id"], rows).encode()]))
-    return len(rows)
+    return [x[0] for x in rows]
 
 
 def _llm(
@@ -134,7 +134,9 @@ def _channels(t: Target, root: Path) -> list[dict[str, Any]]:
     return [{"id": a, "community_id": b, "name": n, **comm[b]} for a, b, n in rows if b in comm]
 
 
-def run(t: Target, root: Path, *, model: str, burst: int, pause: float, max_cycles: int | None = None) -> None:
+def run(
+    t: Target, root: Path, *, model: str, burst: int, pause: float, max_cycles: int | None = None, llm_every: int = 1
+) -> None:
     generate.assert_free_local(generate.OLLAMA)
     home = root / "live"
     home.mkdir(parents=True, exist_ok=True)
@@ -157,13 +159,15 @@ def run(t: Target, root: Path, *, model: str, burst: int, pause: float, max_cycl
             log(f"stopped: less than {MIN_FREE_GB} GB free on the system disk")
             return
         try:
-            for k in range(1 + burst):
+            use_llm = llm_every > 0 and total["cycles"] % llm_every == 0
+            for k in range(0 if use_llm else 1, 1 + burst):
                 ch = r.choice(channels)
                 found = _speakers(t, ch["id"], ch["community_id"], who, r)
                 if len(found) < 2:
                     continue
                 cast = dict(zip("abcdef", found, strict=False))
                 intent = r.choice(intents)
+                labels: list[dict[str, Any]] = []
                 if k == 0:
                     turns = _llm(model, ch, cast, r.randint(4, 12), intent, r)
                     source = "llm"
@@ -175,14 +179,24 @@ def run(t: Target, root: Path, *, model: str, burst: int, pause: float, max_cycl
                         speakers=[p.speaker(x) for x, p in cast.items()],
                     )  # fmt: skip
                     turns = [(x["s"], x["t"]) for x in composed]
+                    labels = [{f: x[f] for f in ("arc", "intent", "sentiment", "spam", "lang")} for x in composed]
                     source = "composer"
                 if turns:
-                    n = _insert(t, ch, cast, turns, r)
-                    total[source] += n
+                    ids = _insert(t, ch, cast, turns, r)
+                    total[source] += len(ids)
                     with open(home / f"labels-{time.strftime('%Y%m%d')}.jsonl", "a", encoding="utf8") as f:
                         f.write(
                             json.dumps(
-                                {"channel_id": ch["id"], "at": time.time(), "n": n, "intent": intent, "source": source}
+                                {
+                                    "channel_id": ch["id"],
+                                    "at": time.time(),
+                                    "n": len(ids),
+                                    "intent": intent,
+                                    "source": source,
+                                    "topic": ch["topic"],
+                                    "ids": ids,
+                                    "labels": labels,
+                                }
                             )
                             + "\n"
                         )

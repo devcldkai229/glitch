@@ -46,3 +46,9 @@ seed must include notification, plan/subscription, invoices, simulated card paym
 - [x] `extras` (social graph, wallets/payments, broadcasts/gifts, cosmetics, voice, reports, DMs, TEXT Glints); state in `<out>/extras.json`, a step runs once. Ledger rows are append-only, so `unload` cannot remove them.
 - [x] `live`: detached generator (Ollama + composer); `<out>/live/{PID,live.log,STOP}`; create `STOP` to end it; stops by itself below 15 GB free on C.
 - Text quality: X/M-FILL/DM text is `composer.v1` (grammar), about half of the bodies are unique. Not for pre-training a language model; message-level labels exist for X*/M-FILL (`operational/labels`), not for DMs or live. human review: NOT_RUN.
+
+## Done 2026-12-11 (training data)
+- [x] `train write`: local-model rows (moderation with a second judging pass, teacher labels, chat Q&A, summaries, translations) → `<out>/train/raw`; resumable, `<out>/train/STOP` ends it, `write.log` shows progress. It needs about 30-40 h of GPU for the full quotas.
+- [x] `train export`: `<out>/train/datasets` with train/val/test, `manifest.json`, `DATASET_CARD.md` (limits written there). Re-run any time; a full writing run refreshes the model-written sets when it ends.
+- [x] `live --llm-every 0`: composer only, so the writer has the GPU; live labels now carry message ids.
+- Known limits: a 7B model writes weak Vietnamese insults/harassment/threats, so only rows its judge agrees with count, and `moderation_disputed` is the first thing to review by hand. Nothing uploaded; human review: NOT_RUN.
