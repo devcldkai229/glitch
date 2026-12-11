@@ -27,6 +27,8 @@ class Profile:
     seed: int
     as_of: datetime
     targets: dict[str, int]
+    # X profiles: dialogue comes from the composer, loaded next to M (vi/en only).
+    composed: bool = False
 
     @property
     def start(self) -> datetime:
@@ -40,7 +42,13 @@ def load_profile(name: str) -> Profile:
     path = PACK_ROOT / "configs" / f"{name.lower()}.json"
     raw = json.loads(path.read_text(encoding="utf8"))
     as_of = datetime.fromisoformat(raw["as_of"].replace("Z", "+00:00")).astimezone(UTC)
-    return Profile(name=raw["profile"], seed=int(raw["seed"]), as_of=as_of, targets=dict(raw["targets"]))
+    return Profile(
+        name=raw["profile"],
+        seed=int(raw["seed"]),
+        as_of=as_of,
+        targets=dict(raw["targets"]),
+        composed=bool(raw.get("composed", False)),
+    )
 
 
 def load_json(rel: str) -> Any:

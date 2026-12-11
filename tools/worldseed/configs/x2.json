@@ -1,0 +1,23 @@
+{
+  "profile": "X2",
+  "seed": 20261212,
+  "as_of": "2026-12-11T00:00:00Z",
+  "composed": true,
+  "targets": {
+    "users": 50000,
+    "communities": 2200,
+    "memberships": 380000,
+    "channels": 6600,
+    "messages": 2780000,
+    "conversation_sessions": 330000,
+    "threads": 60000,
+    "reactions": 1200000,
+    "attachments_metadata": 80000,
+    "notifications": 900000,
+    "golden_questions": 300,
+    "history_months": 18
+  },
+  "status": "EXTENSION_OF_M",
+  "requires_schema_audit": true,
+  "training_enabled": false
+}

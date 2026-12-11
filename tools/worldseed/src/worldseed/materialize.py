@@ -98,6 +98,14 @@ class Out:
 
 
 # --------------------------------------------------------------------- identity
+NATIVE_ISSUER = "https://auth.glitch.local"  # Identity's own issuer (GL-ADR-065); new users are never Cognito users
+
+
+def native_subject(p: Any, idx: int) -> str:
+    """The auth_accounts id a composed user gets (the owner's migrate-accounts run creates the login)."""
+    return uuid7_at(p.start, f"account:{p.name}:{idx}")
+
+
 def identity_rows(w: World, o: Out) -> None:
     p = w.p
     for u in w.users:
@@ -135,8 +143,8 @@ def identity_rows(w: World, o: Out) -> None:
             "user_profiles",
             {
                 "id": u.id,
-                "oidc_issuer": SEED_ISSUER,
-                "oidc_subject": f"seed-{p.name.lower()}-{u.idx}",
+                "oidc_issuer": NATIVE_ISSUER if p.composed else SEED_ISSUER,
+                "oidc_subject": native_subject(p, u.idx) if p.composed else f"seed-{p.name.lower()}-{u.idx}",
                 "handle": u.handle,
                 "handle_normalized": u.handle.lower(),
                 "display_name": u.display_name,
@@ -582,9 +590,13 @@ def messaging_rows(
     ch_stats: dict[str, dict[str, Any]],
     notif: list[dict[str, Any]],
     stickers: Any = None,
+    m_by_id: dict[str, Membership] | None = None,
+    react_rate: float = 0.32,
+    cursor_cap: int | None = None,
 ) -> None:
     p = w.p
-    m_by_id = {m.id: m for m in w.memberships}
+    if m_by_id is None:
+        m_by_id = {m.id: m for m in w.memberships}
     for ch in channels:
         c = w.communities[ch.community_idx]
         sess = sorted(
@@ -595,12 +607,14 @@ def messaging_rows(
         r = rng(p.seed, "msg", ch.id)
         hi = _ts(ch.archived_at or c.archived_at or c.deleted_at or _iso(p.as_of - timedelta(minutes=1)))
         msgs: list[dict[str, Any]] = []
+        g_source = ""
         first_of_session: dict[str, int] = {}
         for plan in sess:
             g = gen.get(plan["id"])
             if not g:
                 stats["sessions_missing_generation"] += 1
                 continue
+            g_source = g.get("model", "")
             sp = {s["letter"]: s for s in plan["speakers"]}
             turns = [t for t in g["turns"] if t["s"] in sp]
             # ~5% natural non-lexical replies (emoji, "ok", "=)))") from someone else in the chat.
@@ -638,6 +652,7 @@ def messaging_rows(
                         "letters": sp,
                         "nonlex": t.get("nonlex", False),
                         "sticker": t.get("sticker"),
+                        "label": t if "arc" in t else None,
                     }
                 )
             if len(msgs) > start_idx:
@@ -842,7 +857,12 @@ def messaging_rows(
         for mm in msgs:
             row = mm["row"]
             rr = rng(p.seed, "rx", mm["id"])
-            if row["status"] == "ACTIVE" and row["moderation_state"] == "VISIBLE" and react_pool and rr.random() < 0.32:
+            if (
+                row["status"] == "ACTIVE"
+                and row["moderation_state"] == "VISIBLE"
+                and react_pool
+                and rr.random() < react_rate
+            ):
                 k = min(len(react_pool), max(1, int(rr.expovariate(0.45))))
                 emojis = rr.sample(EMOJI_KEYS, min(len(EMOJI_KEYS), rr.choice([1, 1, 1, 2, 2, 3])))
                 counts: Counter[str] = Counter()
@@ -961,6 +981,24 @@ def messaging_rows(
                 pins += 1
         for mm in msgs:
             o.w("messaging", "messages", mm["row"])
+            lab = mm["label"]
+            if lab:  # training sidecar, never loaded into the database
+                o.w(
+                    "labels",
+                    "messages",
+                    {
+                        "message_id": mm["id"],
+                        "session_id": mm["plan"]["id"],
+                        "turn": mm["turn"],
+                        "topic": c.topic,
+                        "arc": lab["arc"],
+                        "intent": lab["intent"],
+                        "sentiment": lab["sentiment"],
+                        "spam": lab["spam"],
+                        "lang": lab["lang"],
+                        "source": g_source,
+                    },
+                )
         for th in threads.values():
             rr = rng(p.seed, "th", th["root_id"])
             state = "OPEN" if rr.random() < 0.85 else rr.choice(["LOCKED", "ARCHIVED"])
@@ -1006,12 +1044,17 @@ def messaging_rows(
             "last_ts": _iso(last["ts"]),
         }
         # Read cursors for current members who can read the channel.
-        for m in elig.by_comm.get(c.idx, []):
+        writers = {x["user_idx"] for x in msgs}
+        readers = elig.by_comm.get(c.idx, [])
+        keep = 1.0 if cursor_cap is None else min(1.0, cursor_cap / max(1, len(readers)))
+        for m in readers:
             if m.status != "ACTIVE":
                 continue
             u = w.users[m.user_idx]
             rr = rng(p.seed, "rc", ch.id, m.id)
             if u.activity <= 0 and rr.random() > 0.3:
+                continue
+            if keep < 1.0 and m.user_idx not in writers and rr.random() > keep:
                 continue
             if not perm.has(elig.bits(c, ch, m, p.as_of - timedelta(minutes=1)), perm.READ_HISTORY):
                 continue
@@ -1175,7 +1218,8 @@ def notification_static_rows(w: World, o: Out, stats: Counter[str]) -> None:
 # ----------------------------------------------------------------- subscription
 def subscription_rows(w: World, o: Out, stats: Counter[str]) -> None:
     p = w.p
-    order_code = 9_000_000_000
+    # A separate range per composed world, so order codes never meet those of M.
+    order_code = 9_000_000_000 + (int(p.name[1:]) * 100_000_000 if p.composed else 0)
     subs: list[tuple[str, str, str, datetime, str]] = []  # (type, id, plan, start, payer user id)
     holder_of = {u.id: u.display_name for u in w.users}
     for u in w.users:

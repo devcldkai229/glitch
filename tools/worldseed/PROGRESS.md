@@ -40,3 +40,9 @@ seed must include notification, plan/subscription, invoices, simulated card paym
 - Runner log: `E:\glitch-worldseed\runner.log`; per-profile `reports/generate.log`.
 - Measured: qwen2.5 7B Q4 on RTX 4060 ≈ 52 tok/s; M ≈ 9–10 days of generation.
 - Resume generation: `powershell -ExecutionPolicy Bypass -File tools\worldseed\run-overnight.ps1`
+
+## Done 2026-12-11 (scale)
+- [x] Composed worlds X1–X3 (`scale build`), M's silent vi/en channels filled (`scale fill` → `M-FILL`), all loaded next to M in local `glitch-postgres`: 200,001 users, 10,802 communities, 70.7K channels, 15.1M messages (4.3M DMs). `validate` ok.
+- [x] `extras` (social graph, wallets/payments, broadcasts/gifts, cosmetics, voice, reports, DMs, TEXT Glints); state in `<out>/extras.json`, a step runs once. Ledger rows are append-only, so `unload` cannot remove them.
+- [x] `live`: detached generator (Ollama + composer); `<out>/live/{PID,live.log,STOP}`; create `STOP` to end it; stops by itself below 15 GB free on C.
+- Text quality: X/M-FILL/DM text is `composer.v1` (grammar), about half of the bodies are unique. Not for pre-training a language model; message-level labels exist for X*/M-FILL (`operational/labels`), not for DMs or live. human review: NOT_RUN.

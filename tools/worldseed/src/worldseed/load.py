@@ -21,6 +21,7 @@ from .core import SEED_ISSUER
 from .shards import read_rows
 
 SCHEMAS = ["identity", "subscription", "community", "messaging", "notification"]
+ROWS_PER_TX = 250_000  # a crash loses at most one slice, and temp space stays small
 ALLOWED_CONTAINERS = {"glitch-postgres", "worldseed-verify-pg"}
 
 
@@ -217,7 +218,7 @@ def load(t: Target, out: Path, log: Callable[[str], None]) -> dict[str, int]:
                 raise RuntimeError(f"{schema}.{table} does not exist; run the service migrations first")
             keys: set[str] = set()
             for r in read_rows(op / schema, table):
-                keys.update(r)
+                keys.update(r)  # every row: some tables have optional keys (SYSTEM notices)
             unknown = keys - set(meta[table])
             if unknown:
                 raise RuntimeError(f"{schema}.{table}: columns not in the live schema: {sorted(unknown)}")
@@ -236,11 +237,17 @@ def load(t: Target, out: Path, log: Callable[[str], None]) -> dict[str, int]:
                 # natural key (an entitlement snapshot after a renewal) is not overwritten by the
                 # older seed row. Skips are counted and reported; the preflight still refuses
                 # clashes with real users and communities.
-                yield (
-                    "BEGIN;\n"
+                begin = (
+                    "SET synchronous_commit = off;\nBEGIN;\n"
                     f'CREATE TEMP TABLE ws_stage (LIKE "{schema}"."{table}" INCLUDING DEFAULTS) ON COMMIT DROP;\n'
                     f"COPY ws_stage ({collist}) FROM STDIN;\n"
                 ).encode()
+                end = (
+                    f'\\.\n\\pset tuples_only on\nWITH ins AS (INSERT INTO "{schema}"."{table}" ({collist}) '
+                    f"SELECT {collist} FROM ws_stage ON CONFLICT DO NOTHING RETURNING 1) "
+                    "SELECT 'inserted', count(*) FROM ins;\nCOMMIT;\n"
+                ).encode()
+                yield begin
                 buf: list[str] = []
                 for r in read_rows(op / schema, table):
                     buf.append("\t".join(_cell(r.get(c), u) for c, u in zip(cols, udts, strict=True)))
@@ -248,16 +255,15 @@ def load(t: Target, out: Path, log: Callable[[str], None]) -> dict[str, int]:
                     if len(buf) >= 5000:
                         yield ("\n".join(buf) + "\n").encode()
                         buf = []
+                        if n % ROWS_PER_TX == 0:
+                            yield end
+                            yield begin
                 if buf:
                     yield ("\n".join(buf) + "\n").encode()
-                yield (
-                    f'\\.\n\\pset tuples_only on\nWITH ins AS (INSERT INTO "{schema}"."{table}" ({collist}) '
-                    f"SELECT {collist} FROM ws_stage ON CONFLICT DO NOTHING RETURNING 1) "
-                    "SELECT 'inserted', count(*) FROM ins;\nCOMMIT;\n"
-                ).encode()
+                yield end
 
             res = t.script(body())
-            inserted = next((int(x.split("|")[-1]) for x in res.splitlines() if "inserted" in x), n)
+            inserted = sum(int(x.split("|")[-1]) for x in res.splitlines() if "inserted" in x)
             counts[f"{schema}.{table}"] = inserted
             skipped = n - inserted
             log(f"loaded {schema}.{table}: {inserted}" + (f" (skipped {skipped} already present)" if skipped else ""))

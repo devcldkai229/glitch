@@ -1,0 +1,93 @@
+@arc help topic 16 qa neutral
+O [hey|hi all|ok so], [anyone else|has anyone] [run into|dealt with] {prob}? [third time this week|it's driving me nuts|]
+O [quick question|dumb question maybe]: how do you [handle|deal with] {prob}?
+O [stuck on this since {day}|losing my mind a bit]: {prob}. [any ideas|help]?
+X [how long has it been going on|does it happen every time|when did it start]? >> [since {day}|on and off, always at the worst moment|maybe {n} days] >> [hm, probably not serious then|ok I'd {fix} first|sounds like mine did]
+X [did you try to {fix}|I'd {fix}|last time I had to {fix}]? >> [not yet, trying now|yeah, no luck|wait that actually works?] >> [let us know|if not, {fix2}|fixed it for me at least]
+X [same here|had the exact same thing last month] >> [how'd you sort it|please tell me you fixed it] >> [{fix}, and it [just went away|got way better|hasn't come back]]
+X [careful, {fix2} made it worse for me|people say {fix2} but it only helped for a day] >> [oh good to know|I was about to do that lol|huh, everyone recommends it]
+X [can you say more|got a picture] >> [it's fine at first and then {prob}|basically {prob}, out of nowhere] >> [ahh ok|right, seen that|weird]
+X [what would it cost to have someone do it] >> Y:[I paid {price}|around {price}, but the wait is long|{price}+, do it yourself honestly]
+E O:[ok sorted|it works!!|update: fixed], [just had to {fix}|{name} was right] [thanks all|🙏|you people are great]
+E O:[will try tomorrow|gonna sleep on it], [thanks|appreciate it]
+E [post how it goes|pin this, it comes up weekly]
+@arc reco topic 13 qa neutral
+O [any recs for|thinking about getting into] {item}, [budget around {price}|keeping it simple]
+O {item} or {item2}? [can't decide|talk me into one|what would you pick]
+X [{item}, easily|I'd go {item}], [it's {pro}|been at it for {n} years and no regrets] >> [any downsides|sold lol|someone told me it's {con}?] >> [it can be {con}|yeah {con}, you get used to it]
+X Y:[hard disagree, {item2}|{item2} for me], [{item} is {con}|it's just more {pro}] >> [now I'm even more confused|fair point|you two fight it out]
+X [what's it for|how often, realistically] >> [weekends mostly|every day|just for fun] >> [then {item} is plenty|don't overspend then|worth paying a bit more]
+X [{price} is tight|you could go used at {price}|{price} is more than enough] >> [could stretch a little|used makes me nervous|nice]
+X [watch out for {prob}|just know that {prob} happens] >> [is that common?|noted|good to know]
+E O:[going with {item}|ok {name} convinced me, {item} it is], [thanks|will report back]
+E O:[I'll think about it|waiting for payday] 😅
+@arc share topic 12 sharing positive
+O [small win|finally]: [finished my {item} thing|got {item} done] [after {n} weeks|] [🎉|so happy|]
+O tried {item} [for the first time|this weekend] and it's [surprisingly {pro}|actually {pro}]
+X [nice!|love this|congrats]! [what was the hard part|how long did it take] >> [{prob}, easily|I almost quit when I hit {prob}|not that long, just stubborn] >> [respect|been there|worth it though]
+X [ok now I want to try|is it too late to start] >> [do it, it's {pro}|never too late|happy to help] >> [this weekend then|{day}, let's go]
+X [was it expensive] >> [about {price}|{price}, worth it]
+X Y:[honestly I found it {con}] >> [yeah it can be|maybe give it another go|to each their own]
+X [what's next] >> [{item2} probably|a nap lol|maybe dragging you all into {item2}]
+E [saving this|inspiring 👏|more please]
+E O:[thanks everyone, made my day|will post updates]
+@arc debate topic 12 discussion mixed
+O [unpopular opinion|hot take]: {item} is [overrated|way too {con}|not for most people]
+O is it just me or [is everyone suddenly into {item}|did {item} get worse]?
+X [nah|disagree], it's {pro} >> [{pro}, sure, but also {con}|for you maybe, I always hit {prob}] >> [fair|depends how you use it]
+X [100%|finally someone said it], I dropped {item} [last year|after {prob}] >> [what'd you switch to|any regrets] >> [{item2}, it's {pro}|not really|miss it a little lol]
+X Y:[different things though|apples and oranges], {item2} [for beginners|when you're in a hurry], {item} [long term|once you know it] >> [ok that's fair|I'll take it]
+X [got numbers or just vibes] >> [vibes lol|{n} months of it]
+E [agree to disagree|nobody won this one lol]
+E O:[ok I take half of it back|standing by it]
+@arc plan topic 6 planning positive
+O [anyone free|who's around] {day}? [thinking a {item} session|meetup at {place}|]
+X [I'm in|count me in], [what time|where] >> [{time}, {place}|{place} around {time}] >> [works|bit early but ok|that's right by me]
+X Y:[can't do {day} :(] >> [come late|next time|we'll send pics]
+X [how much each] >> [{price}|{price}, leftover goes to snacks]
+X [how many are we] >> [{n} so far|{n}, booking a table]
+E O:[ok locked in: {time} {day}, {place}|booked, {time} on {day}]
+E O:[let's push to next week|not enough people, next time]
+@arc work life 9 casual_life negative
+O [my boss just messaged at {time}|third meeting today that could've been an email|thinking about quitting], [is this normal|I'm tired]
+X [do you have something lined up|savings ok?] >> [not yet|{n} months worth|one interview so far] >> [then wait a bit|you'll be fine|get the offer first]
+X [same at my place|literally my week] >> [how do you cope|ugh] >> [notifications off after {time}|badly lol|long walks]
+X Y:[are the people nice at least] >> [yeah that's the hard part|they're great] >> Y:[that's rare, think it through]
+E O:[ok back to it|thanks for letting me vent]
+E [hang in there|almost weekend|keep us posted]
+@arc food life 9 casual_life positive
+O [what's everyone having for dinner|need lunch ideas|just had the best {dish}]
+X [{dish2}?|{dish}, always] >> [had that yesterday|ooh yes|too much effort] >> [cereal then lol|picky]
+X [where|drop the place] >> [near {place}|{place}, go before {time}] >> [saved|that's so close to me]
+X [{price} for {dish} now, crazy] >> [everything's up|cook at home|my place raised it too]
+E O:[ok {dish} it is|toast again lol]
+E [enjoy|pics or it didn't happen]
+@arc life life 10 casual_life neutral
+O [rent's going up again|couldn't sleep, {n}th night|my cat knocked coffee onto my laptop|moving this weekend|raining sideways here|train's delayed again], [how's everyone else|send help|that's my day]
+X [oh no|ugh sorry], [how bad|you ok] >> [could be worse|annoying mostly|I'll live] >> [hang in there|treat yourself tonight]
+X [same here actually|been there] >> [misery loves company|what did you do] >> [just waited it out|complained loudly|got takeout]
+X Y:[my place went up {price}|mine's worse lol] >> [no way|how are people affording this]
+X [any plans for {day}] >> [laundry and sleep|maybe {place}|nothing, finally]
+E [take it easy|fingers crossed]
+E O:[anyway, thanks for listening|ok logging off]
+@arc hi short 7 casual_life positive
+O [morning|hey|hello] [everyone|all|☀️]
+O [anyone up|who's around]?
+X [morning!|hey|hi hi] >> [how's it going|sleep ok] >> [tired but good|not bad|surviving]
+X Y:[here|o/]
+E [have a good one|gnight|brb]
+@arc react short 6 short positive
+O [lol|omg], [just saw that|did you see what {name} posted|this channel today]
+X [haha|lmao|right??] >> [the ending though|I know]
+E [ok back to work|anyway]
+@arc notice announce 10 announcement neutral
+O 📌 {day} at {time}: {item} meetup at {place}. [React if you're coming so we can book seats.|{price} covers drinks; sign up before {day2}.]
+O [Reminder|Heads up]: [please keep questions in the help channel|self-promo goes in the showcase channel on {day}]. [Thanks!|Feedback welcome.]
+O [Results|This month's poll]: {item} wins with {n}0 votes. [Next month: {item2}.|Thanks for voting 🎉]
+X [noted|thanks!|got it] >> [see you there|ping me with questions]
+E [👍|in my calendar]
+@arc spamjob spam 2 spam negative
+O WORK FROM HOME, earn {price}/day, [no experience needed|only a phone], [DM me now|limited slots] 💰
+O You've been selected for a [gift card|free phone]! [Verify your account in 24h|Pay a {price} shipping fee] to claim
+X [spam, reported|scam, don't click] >> Y:[reported too|mods?]
+E [mods got it|thanks mod]

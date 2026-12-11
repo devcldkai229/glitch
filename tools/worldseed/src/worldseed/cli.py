@@ -20,6 +20,7 @@ def _out(args: argparse.Namespace) -> Path:
 
 def _print(obj: object) -> None:
     sys.stdout.buffer.write((json.dumps(obj, ensure_ascii=False, indent=2, default=str) + "\n").encode("utf8"))
+    sys.stdout.flush()
 
 
 def cmd_plan(args: argparse.Namespace) -> None:
@@ -119,13 +120,52 @@ def cmd_load(args: argparse.Namespace) -> None:
 
     t = _target(args)
     out = _out(args)
-    pf = preflight(t, out)
-    _print({"preflight": pf})
-    if any(pf.values()):
-        raise SystemExit("preflight failed: unload the previous seed first, or resolve the clashes")
+    if not out.name.endswith("-FILL"):  # a fill holds messages of a world that is already loaded
+        pf = preflight(t, out)
+        _print({"preflight": pf})
+        if load_profile(args.profile).composed:
+            pf.pop("seed_users_already_present")  # X worlds are meant to sit next to M
+        if any(pf.values()):
+            raise SystemExit("preflight failed: unload the previous seed first, or resolve the clashes")
     t0 = time.time()
     counts = load(t, out, _print)
     _print({"seconds": round(time.time() - t0, 1), "rows": sum(counts.values())})
+
+
+def cmd_scale(args: argparse.Namespace) -> None:
+    from . import scale
+
+    log = lambda m: _print({"t": time.strftime("%H:%M:%S"), "msg": m})  # noqa: E731
+    t0 = time.time()
+    root = Path(args.out or DEFAULT_OUT)
+    if args.action == "build":
+        _print(scale.build(load_profile(args.profile), root, log))
+    else:
+        _print(scale.fill(load_profile(args.profile), root, _readonly_target(args), log))
+    _print({"seconds": round(time.time() - t0)})
+
+
+def cmd_extras(args: argparse.Namespace) -> None:
+    from . import extras
+
+    log = lambda m: _print({"t": time.strftime("%H:%M:%S"), "msg": m})  # noqa: E731
+    steps = args.steps.split(",") if args.steps else extras.STEPS
+    if unknown := set(steps) - set(extras.STEPS):
+        raise SystemExit(f"unknown steps {sorted(unknown)}; choose from {extras.STEPS}")
+    _print(extras.run(_target(args), Path(args.out or DEFAULT_OUT), steps, log, again=args.again))
+
+
+def cmd_live(args: argparse.Namespace) -> None:
+    from . import live
+
+    live.run(
+        _target(args),
+        Path(args.out or DEFAULT_OUT),
+        model=args.model,
+        burst=args.burst,
+        pause=args.pause,
+        max_cycles=args.max_cycles,
+    )
 
 
 def cmd_sync_topics(args: argparse.Namespace) -> None:
@@ -251,6 +291,27 @@ def main() -> None:
     ma.add_argument(
         "--stickers", action="store_true", help="mix catalog stickers into conversations (new profiles only)"
     )
+    sc = sub.add_parser(
+        "scale", help="composed worlds: build (X1..X3: plan+sessions+rows) | fill (M's silent channels)"
+    )
+    sc.add_argument("action", choices=["build", "fill"])
+    sc.add_argument("--profile", required=True)
+    sc.add_argument("--container", default="glitch-postgres")
+    sc.add_argument("--db-user", default="glitch")
+    sc.add_argument("--db", default="glitch")
+    ex = sub.add_parser("extras", help="social graph, money, voice, DMs, Glints next to the loaded worlds")
+    ex.add_argument("--steps", help="comma list; default all")
+    ex.add_argument("--again", action="store_true", help="run steps that already ran")
+    li = sub.add_parser("live", help="keep adding new conversations until <out>/live/STOP exists")
+    li.add_argument("--model", default="qwen2.5:7b-instruct")
+    li.add_argument("--burst", type=int, default=6, help="composed conversations per model conversation")
+    li.add_argument("--pause", type=float, default=2.0)
+    li.add_argument("--max-cycles", type=int)
+    for x in (ex, li):
+        x.add_argument("--container", default="glitch-postgres")
+        x.add_argument("--db-user", default="glitch")
+        x.add_argument("--db", default="glitch")
+        x.add_argument("--confirm", action="store_true")
     for name, hlp in (
         ("load", "COPY the materialized rows into a local Postgres container"),
         ("unload", "delete exactly the rows of this profile's manifest"),
@@ -306,6 +367,9 @@ def main() -> None:
         "materialize": cmd_materialize,
         "load": cmd_load,
         "unload": cmd_unload,
+        "scale": cmd_scale,
+        "extras": cmd_extras,
+        "live": cmd_live,
         "sync-topics": cmd_sync_topics,
         "sync-languages": cmd_sync_languages,
         "discovery-backfill": cmd_discovery_backfill,

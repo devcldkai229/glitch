@@ -1,0 +1,74 @@
+# P = prefix put before a line (joined with a comma or space); T = a follow-on sentence; only on neutral, short lines.
+P ờ,
+P thiệt ra
+P nói chứ
+P theo {me} thấy thì
+P {name} ơi,
+P công nhận,
+P hmm
+P để coi,
+P à mà
+P nói thiệt
+P mà nè
+P uầy,
+P ừ thì
+P nghĩ lại thì
+P hồi nãy tính nói:
+P quên,
+P kể ra thì
+P ủa mà
+P trời,
+P chắc là
+P thấy chưa,
+P hình như
+P giờ mới đọc,
+P trả lời trễ xíu,
+P đang {time} mà còn bàn vụ này,
+P haha
+P nghe {name} nói mới nhớ,
+P {you} ơi
+P tóm lại
+P với lại
+T hôm {day} {me} ở {place} cũng nghe người ta nói vậy
+T {name} chắc rành vụ này hơn {me}
+T nói tới {item} là vậy đó
+T mà phải {time} {me} mới rảnh coi kỹ được
+T đợt trước {me} tốn {price} chứ ít gì
+T bữa nào kể kỹ cho nghe
+T {me} đang ngồi ở {place} nè, gõ hơi chậm
+T vừa gõ vừa ăn {dish} nên thông cảm
+T để {me} hỏi thêm {name} coi sao
+T tính ra cũng {n} tháng rồi chứ ít gì
+T {me} nói theo kinh nghiệm thôi nha
+T không biết {name} nghĩ sao
+T có gì {day} tính tiếp
+T hồi {me} ở {place} thì khác hẳn
+T năm ngoái cũng tầm này luôn
+T {me} đang bận tay chút, {time} rep tiếp
+T ai ở gần {place} chắc hiểu
+T hỏi {n} người thì {n} ý khác nhau
+T {day} tuần trước {me} với {name} mới bàn xong
+T nói nhỏ thôi không {name} nghe được
+T ba {me} cũng hay nói vậy
+T má {me} nghe chắc la
+T chị hàng xóm ở {place} chỉ {me} đó
+T thằng bạn {me} bên {place} cũng y chang
+T đọc lại tin của {name} mới thấy
+T {me} canh từ {time} tới giờ
+T đừng hỏi sao {me} biết =))
+T chắc tại {me} khó tính
+T ngoài {place} giờ đông lắm
+T cho {me} {n} phút
+T {me} nợ {name} ly {dish2} vì vụ này rồi
+T thử tới lần thứ {n} rồi đó
+T hên xui thôi
+T {me} ghi vô sổ rồi
+T tối {day} lên đây nói tiếp
+T đang chờ xe ở {place} nên nhắn vội
+T hồi xưa làm gì có mấy cái này
+T giờ nghĩ lại vẫn thấy mắc cười
+T cỡ {n} giờ nữa {me} quay lại
+T hỏi thiệt chứ không giỡn
+T nói vậy chứ {me} cũng chưa chắc
+T sáng giờ {me} mới uống được ly nước
+T {name} với {me} cá nhau {price} rồi đó

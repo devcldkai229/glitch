@@ -163,6 +163,9 @@ class World:
         self.memberships: list[Membership] = []
         self.facts: list[Fact] = []
         self.report: dict[str, Any] = {}
+        # Handles and slugs other loaded worlds already use (X profiles only; M stays byte-identical).
+        self.taken_handles: set[str] = set()
+        self.taken_slugs: set[str] = set()
 
     # ---------------------------------------------------------------- users
     def build_users(self) -> None:
@@ -174,7 +177,7 @@ class World:
         origin_counts = largest_remainder(n, {k: float(v) for k, v in dist["user_origin_pct"].items()})
         bands = {b["id"]: b["weight"] for b in styles["age_bands"]}
         dims = styles["voice_dimensions"]
-        handles: set[str] = set()
+        handles: set[str] = set(self.taken_handles)
         idx = 0
         r0 = rng(p.seed, "users", "order")
         order = [o for o, c in origin_counts.items() for _ in range(c)]
@@ -209,7 +212,11 @@ class World:
                 h = (h + "_user")[:28]
             k = 1
             while h in handles:
-                h = f"{base[:24]}{r.randint(1, 9999)}" if k < 5 else f"{base[:20]}_{idx}"
+                h = (
+                    f"{base[:24]}{r.randint(1, 9999)}"
+                    if k < 5
+                    else f"{base[:18]}_{p.name.lower() if p.composed else ''}{idx}"
+                )
                 k += 1
             handles.add(h)
             band = r.choices(list(bands), weights=list(bands.values()), k=1)[0]
@@ -298,13 +305,17 @@ class World:
         langs = [lg for lg, c in lang_counts.items() for _ in range(c)]
         r.shuffle(langs)
         other_langs = ["ja", "ko", "zh", "th", "es"]
-        slugs: set[str] = set()
+        slugs: set[str] = set(self.taken_slugs)
         span = (p.as_of - timedelta(days=10)) - (p.start - timedelta(days=120))
         for i in range(n):
             rc = rng(p.seed, "community", i)
             topic = topic_seq[i]
             size = sizes[i]
-            lang = langs[i] if langs[i] in ("vi", "en", "bilingual") else rc.choice(other_langs)
+            lang = (
+                langs[i]
+                if langs[i] in ("vi", "en", "bilingual")
+                else rc.choice(["vi", "en"] if p.composed else other_langs)
+            )
             same = [c for c in concepts if c["topic_key_proposed"] == topic]
             concept = rc.choice(same) if same else rc.choice(concepts)
             # Bigger communities tend to be older.
