@@ -21,6 +21,7 @@ from glitch_ai.clients.errors import AuthorityUnavailable, InvalidRequest
 from glitch_ai.clients.http import NotFound, Unavailable
 from glitch_ai.clients.identity import InactiveUser
 from glitch_ai.guard.ratelimit import Limit
+from glitch_ai.ops import mount_ops
 from qa.adapters.postgres.store import VersionConflict
 from qa.application.service import AiDisabled, Forbidden, InvalidInput, InvalidState, NotFoundError, NotPublicSafe
 from qa.container import Container
@@ -135,6 +136,7 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
         telemetry=FASTAPI_TELEMETRY_OFF,  # type: ignore[arg-type]
     )
     app.add_middleware(ObservabilityMiddleware, service="qa")
+    mount_ops(app, "qa")
 
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, e: ApiError) -> JSONResponse:

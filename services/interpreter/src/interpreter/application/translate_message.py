@@ -20,6 +20,7 @@ from typing import Any
 from redis.asyncio import Redis
 
 from glitch_ai.clients.community import CommunityAuthz
+from glitch_ai.opsflags import ops_flags
 from glitch_ai.speech.languages import LanguageUnsupported, normalize, require
 from interpreter.adapters.outbound.clients import MessagingOnBehalf, ProfileOnBehalf
 from interpreter.application.translator import PROMPT_VERSION, Translated, Translator
@@ -77,6 +78,8 @@ class TranslateMessage:
             return  # a DM: Messaging already decided who may read it
         if not d.allowed:
             raise PermissionError("channel not readable")
+        if not await ops_flags.allowed("interpreter", d.community_id, channel_id):
+            raise AiDisabled(channel_id)
         directory = await self._community.list_channels(d.community_id)
         if not directory.ai_enabled or channel_id in directory.ai_disabled_channel_ids:
             raise AiDisabled(channel_id)

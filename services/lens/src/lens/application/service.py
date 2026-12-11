@@ -11,6 +11,7 @@ import time
 from typing import Any, Protocol
 
 from glitch_ai.clients.community import READ_NEED, ChannelDecision, ChannelDirectory
+from glitch_ai.opsflags import ops_flags
 from lens.adapters.postgres.store import ChannelSettings, NotFoundError, Source, Store
 from lens.domain.model import CONSENT_VERSION
 
@@ -120,6 +121,8 @@ class LensService:
         return community_id
 
     async def ai_on(self, community_id: str, channel_id: str) -> bool:
+        if not await ops_flags.allowed("lens", community_id, channel_id):
+            return False
         directory = self._dirs.get(community_id) if self._dirs else None
         if directory is None:
             directory = await self.community.list_channels(community_id)

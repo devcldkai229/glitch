@@ -24,6 +24,7 @@ from glitch_ai.clients.http import NotFound, Unavailable
 from glitch_ai.clients.identity import InactiveUser
 from glitch_ai.guard.budget import WorkloadBudgetExceeded
 from glitch_ai.guard.ratelimit import Limit
+from glitch_ai.ops import mount_ops
 from lens.adapters.outbound.web import UrlRejected, content_length
 from lens.adapters.postgres.store import NotFoundError, VersionConflict
 from lens.application.github_connect import (
@@ -199,6 +200,7 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
         telemetry=FASTAPI_TELEMETRY_OFF,  # type: ignore[arg-type]
     )
     app.add_middleware(ObservabilityMiddleware, service="lens")
+    mount_ops(app, "lens", lens_audit=True)
 
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, e: ApiError) -> JSONResponse:

@@ -26,6 +26,7 @@ from typing import Any
 from glitch_ai.clients.community import READ_NEED, CommunityAuthz
 from glitch_ai.clients.http import NotFound
 from glitch_ai.clients.media import MediaInternal, Roster
+from glitch_ai.opsflags import ops_flags
 from voice_memory.adapters.postgres.store import OutboxEvent, SessionConflict, SessionRow, Store
 from voice_memory.domain.memory import Interval, covers, visible
 from voice_memory.domain.session import (
@@ -169,6 +170,8 @@ class Sessions:
         return d.allowed
 
     async def ai_allowed(self, community_id: str, channel_id: str) -> bool:
+        if not await ops_flags.allowed("voice_memory", community_id, channel_id):
+            return False
         directory = await self.community.list_channels(community_id)
         return directory.ai_enabled and channel_id not in directory.ai_disabled_channel_ids
 

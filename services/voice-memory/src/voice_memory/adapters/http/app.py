@@ -29,6 +29,7 @@ from glitch_ai.clients.errors import AuthorityUnavailable, InvalidRequest
 from glitch_ai.clients.http import NotFound, Unavailable
 from glitch_ai.clients.identity import InactiveUser
 from glitch_ai.guard.ratelimit import Limit
+from glitch_ai.ops import mount_ops
 from glitch_ai.speech.tts import TtsUnavailable
 from glitch_ai.tracing import inject
 from voice_memory.adapters.postgres.store import SessionConflict
@@ -185,6 +186,7 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
         telemetry=FASTAPI_TELEMETRY_OFF,  # type: ignore[arg-type]
     )
     app.add_middleware(ObservabilityMiddleware, service="voice-memory")
+    mount_ops(app, "voice-memory")
 
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, e: ApiError) -> JSONResponse:

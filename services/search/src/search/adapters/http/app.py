@@ -22,6 +22,7 @@ from glitch_ai.auth.verifier import AuthError, check_forward_headers
 from glitch_ai.clients.errors import AuthorityUnavailable, InvalidRequest
 from glitch_ai.clients.identity import InactiveUser
 from glitch_ai.guard.ratelimit import Limit
+from glitch_ai.ops import mount_ops
 from search.application.ask import AskInput, InvalidQuestion, uuid7
 from search.application.chunker import schedule_backfill
 from search.application.hydrate import parse_time
@@ -199,6 +200,7 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
 
     # Trace span, RED metrics and request/trace ids of every request (GL-ADR-061).
     app.add_middleware(ObservabilityMiddleware, service="search")
+    mount_ops(app, "search")
 
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, e: ApiError) -> JSONResponse:

@@ -600,7 +600,7 @@ func TestExplainM2Queries(t *testing.T) {
 		mustHave  string
 	}{
 		{"send_message", postgres.SendMessageSQL, []any{uuid.Must(uuid.NewV7()), community, channel, uuid.Must(uuid.NewV7()), author,
-			uuid.Must(uuid.NewV7()), "hi", "PLAIN", &target, nil, now, int16(0), nil, nil, nil}, "uq_channel_sequences_channel_id"},
+			uuid.Must(uuid.NewV7()), "hi", "PLAIN", &target, nil, now, int16(0), nil, nil, "USER"}, "uq_channel_sequences_channel_id"},
 		{"send_thread_reply", postgres.SendThreadReplySQL, []any{thread.ID, target, channel, now, uuid.Must(uuid.NewV7()), nil}, "threads_pkey"},
 		{"list_around", postgres.ListAroundSQL, []any{channel, int64(10000), 26, 26}, "uq_messages_channel_seq"},
 		{"list_revisions", postgres.ListRevisionsSQL, []any{target, int32(1 << 30), 21}, "uq_message_revisions_message_revision"},

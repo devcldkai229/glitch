@@ -23,6 +23,7 @@ from glitch_ai.auth.verifier import AuthError, check_forward_headers
 from glitch_ai.clients.errors import AuthorityUnavailable, InvalidRequest
 from glitch_ai.clients.identity import InactiveUser
 from glitch_ai.guard.ratelimit import Limit
+from glitch_ai.ops import mount_ops
 from glitch_ai.speech.languages import SUPPORTED, LanguageUnsupported
 from interpreter.adapters.outbound.clients import NotFound, Unavailable
 from interpreter.adapters.postgres.store import SessionConflict
@@ -138,6 +139,7 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
         telemetry=FASTAPI_TELEMETRY_OFF,  # type: ignore[arg-type]
     )
     app.add_middleware(ObservabilityMiddleware, service="interpreter")
+    mount_ops(app, "interpreter")
 
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, e: ApiError) -> JSONResponse:

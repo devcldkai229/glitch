@@ -15,6 +15,8 @@ from typing import Any, cast
 
 from redis.asyncio import Redis
 
+from glitch_ai.opsflags import ops_flags
+
 _RESERVE = """
 local cur = tonumber(redis.call('GET', KEYS[1]) or '0')
 local est = tonumber(ARGV[1])
@@ -59,7 +61,9 @@ class BudgetGuard:
     async def reserve(self, community_id: str, estimate_tokens: int) -> Reservation:
         key = self.key(community_id)
         est = max(1, int(estimate_tokens))
-        res = cast(int, await self._reserve(keys=[key], args=[est, self.cap, _TTL_S]))
+        await ops_flags.ensure()
+        cap = ops_flags.monthly_cap(community_id, self.cap)
+        res = cast(int, await self._reserve(keys=[key], args=[est, cap, _TTL_S]))
         if int(res) < 0:
             raise BudgetExceeded(community_id)
         return Reservation(key=key, estimate=est)
@@ -138,7 +142,12 @@ class WorkloadBudget:
         key = self.key(scope)
         est = max(1, int(units))
         _, ttl = _PERIODS[self.limit.period]
-        res = cast(int, await self._reserve(keys=[key], args=[est, self.limit.cap, ttl]))
+        cap = self.limit.cap
+        if self.limit.period == "month" and self.limit.workload.endswith(".ask"):
+            # Monthly question budgets count tokens: an operator may change them.
+            await ops_flags.ensure()
+            cap = ops_flags.monthly_cap(scope, cap)
+        res = cast(int, await self._reserve(keys=[key], args=[est, cap, ttl]))
         if int(res) < 0:
             raise WorkloadBudgetExceeded(self.limit.workload, self.seconds_to_reset())
         return Reservation(key=key, estimate=est)

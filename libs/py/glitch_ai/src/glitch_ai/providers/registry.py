@@ -27,6 +27,7 @@ from typing import Any
 
 import yaml
 
+from glitch_ai.opsflags import ops_flags
 from glitch_ai.providers.errors import (
     CircuitOpen,
     ProviderBusy,
@@ -34,6 +35,7 @@ from glitch_ai.providers.errors import (
     ProviderError,
     ProviderRateLimited,
     ProviderTimeout,
+    ProviderUnavailable,
 )
 from glitch_ai.providers.fake import FakeChat, FakeEmbedding
 from glitch_ai.providers.meta import DEFAULT_BASE_URL as META_BASE_URL
@@ -135,11 +137,26 @@ class ResilientChat:
 
     def _attempts(self) -> list[tuple[_Lane, bool]]:
         """(lane, is_retry) in order: every lane once, the last lane retried once on timeout."""
-        out = [(lane, False) for lane in self._lanes]
-        out.append((self._lanes[-1], True))
+        lanes = self._allowed()
+        out = [(lane, False) for lane in lanes]
+        out.append((lanes[-1], True))
         return out
 
+    def _allowed(self) -> list[_Lane]:
+        """The chain under the operators' switches and routing policy."""
+        if ops_flags.stopped(self.profile.name.split(".")[0]):
+            raise ProviderUnavailable("stopped by an operator")
+        lanes = [x for x in self._lanes if not ops_flags.provider_off(x.model.provider)]
+        if ops_flags.routing == "local_only":
+            lanes = [x for x in lanes if x.model.provider not in PAID_PROVIDERS]
+        elif ops_flags.routing == "local_first":
+            lanes.sort(key=lambda x: x.model.provider in PAID_PROVIDERS)
+        if not lanes:
+            raise ProviderUnavailable("no model is allowed by the operators")
+        return lanes
+
     async def generate(self, req: ChatRequest) -> ChatResult:
+        await ops_flags.ensure()
         last: ProviderError | None = None
         for lane, is_retry in self._attempts():
             if is_retry and not isinstance(last, _RETRY_SAME):
@@ -194,6 +211,7 @@ class ResilientChat:
 
     async def stream(self, req: ChatRequest) -> AsyncIterator[ChatDelta]:
         """Falls back only before the first delta; afterwards errors propagate."""
+        await ops_flags.ensure()
         last: ProviderError | None = None
         for lane, is_retry in self._attempts():
             if is_retry and not isinstance(last, _RETRY_SAME):
@@ -314,6 +332,9 @@ class ResilientEmbedding:
         self._batch = batch_size
 
     async def embed(self, texts: list[str], kind: EmbedKind) -> list[list[float]]:
+        await ops_flags.ensure()
+        if ops_flags.provider_off(self.provider):
+            raise ProviderUnavailable("turned off by an operator")
         out: list[list[float]] = []
         for i in range(0, len(texts), self._batch):
             part = texts[i : i + self._batch]
@@ -389,6 +410,8 @@ class ProviderRegistry:
         self, config: RegistryConfig, *, allow_paid: bool | None = None, overrides: Mapping[str, str] | None = None
     ) -> None:
         self.config = config
+        for name in config.profiles:  # this process's use case, for the operators' switches
+            ops_flags.feature = ops_flags.feature or name.split(".")[0]
         if allow_paid is None:
             allow_paid = os.environ.get("AI_ALLOW_PAID_PROVIDERS", "false").lower() == "true"
         self.allow_paid = allow_paid

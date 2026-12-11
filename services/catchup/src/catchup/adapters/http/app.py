@@ -27,6 +27,7 @@ from glitch_ai.clients.errors import AuthorityUnavailable, InvalidRequest
 from glitch_ai.clients.http import NotFound, Unavailable
 from glitch_ai.clients.identity import InactiveUser
 from glitch_ai.guard.ratelimit import Limit
+from glitch_ai.ops import mount_ops
 
 WRITE_LIMIT = Limit(capacity=30, per_second=0.5)
 # A catch-up may call the model: 10 at once, then one every 10 s.
@@ -132,6 +133,7 @@ def create_app(build: Callable[[], Awaitable[Container]]) -> FastAPI:
         telemetry=FASTAPI_TELEMETRY_OFF,  # type: ignore[arg-type]
     )
     app.add_middleware(ObservabilityMiddleware, service="catchup")
+    mount_ops(app, "catchup")
 
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, e: ApiError) -> JSONResponse:

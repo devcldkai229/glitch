@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from glitch_ai.clients.community import CommunityAuthz
+from glitch_ai.opsflags import ops_flags
 from interpreter.adapters.outbound.clients import MediaInternal, NotFound, Roster
 from interpreter.adapters.postgres.store import SessionRow, SessionStore
 from interpreter.domain.session import LIVE, Decision, Status, evaluate, reconcile
@@ -100,6 +101,8 @@ class Sessions:
         return d.community_id
 
     async def ai_allowed(self, community_id: str, channel_id: str) -> bool:
+        if not await ops_flags.allowed("interpreter", community_id, channel_id):
+            return False
         directory = await self.community.list_channels(community_id)
         return directory.ai_enabled and channel_id not in directory.ai_disabled_channel_ids
 
