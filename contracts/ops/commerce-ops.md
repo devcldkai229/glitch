@@ -1,6 +1,6 @@
 # Commerce ops API
 
-GL-ADR-068 (**Proposed**). Status: **PLANNED** (Phase 2). Service `services/commerce`. Closes DRIFT-33 for Commerce.
+GL-ADR-068 (**Proposed**). Status: **IMPLEMENTED** (2026-12-11). Service `services/commerce`. Closes DRIFT-33 for Commerce.
 
 Common rules: [ops-auth.md](ops-auth.md), [ops-approvals.md](ops-approvals.md), [ops-audit.md](ops-audit.md). The operator is always the verified `sub` of the ops token; it is the `operator` passed to the existing refund use case and the `actor_id` of the `commerce.ops_audit` row written in the same transaction.
 
@@ -13,8 +13,17 @@ Common rules: [ops-auth.md](ops-auth.md), [ops-approvals.md](ops-approvals.md), 
 | 3 | `GET /ops/v1/reconciliation` | `commerce.reconciliation.read` (T0) | — | `200 {accounts, mismatches: [{account_id, cached, entries}], imbalance}` |
 | 4 | `GET /ops/v1/dead-letters?limit=` | `commerce.deadletter.read` (T0) | `limit` 1–100 | `200 {items: [...]}` |
 | 5 | `POST /ops/v1/dead-letters/replay` | `commerce.deadletter.replay` (T2) | `{event_ids: [1..500 ids]}`; `Idempotency-Key` | `200 {replayed}` |
+| 6 | `GET /ops/v1/gift-sends/{id}` | `commerce.wallet.read` (T0) | — | One gift send |
 
 Errors as in [ops-auth.md](ops-auth.md).
+
+## Cosmetics (`services/cosmetics`)
+
+| Route | Permission (tier) |
+|---|---|
+| `GET /ops/v1/items?q=&status=`, `GET /ops/v1/designers` | `cosmetics.catalog.read` (T0) |
+| `POST /ops/v1/items/{id}/retire` (owners keep it) | `cosmetics.item.retire` (T2) |
+| `POST /ops/v1/designers/{user_id}/grant`, `/revoke` | `cosmetics.designer.grant` (T2) |
 
 ## Internal routes after Phase 2
 

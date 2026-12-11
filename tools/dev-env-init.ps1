@@ -300,6 +300,12 @@ $idVals["AUTH_OPS_ISSUER"] = $opsIssuer
 $idVals["AUTH_OPS_SIGNING_KEY_FILE"] = $opsSigningKey
 $idVals["AUTH_OPS_MFA_KEY_FILE"] = $opsMfaKey
 $idVals["OPS_BFF_KEY"] = Get-Or-NewKey "OPS_BFF_KEY" @($idEnv)
+# One key per service that checks operators with Identity (GL-ADR-068).
+$opsKeys = @{}
+foreach ($n in @("payment", "commerce", "subscription", "community", "messaging", "broadcast", "media", "publishing", "cosmetics", "search", "qa", "catchup", "interpreter", "voice-memory", "lens")) {
+  $opsKeys[$n] = Get-Or-NewKey "OPS_SERVICE_KEY" @($existing[$n])
+}
+$idVals["OPS_SERVICE_KEYS"] = (($opsKeys.Keys | Sort-Object) | ForEach-Object { "$($_):$($opsKeys[$_])" }) -join ","
 if (Test-Placeholder $idEnv["SMTP_ADDR"]) { $idVals["SMTP_ADDR"] = "localhost:1025"; $idVals["SMTP_FROM"] = "GLITCH <no-reply@glitch.local>" }
 if (Test-Placeholder $idEnv["WEB_BASE_URL"]) { $idVals["WEB_BASE_URL"] = "http://localhost:3000" }
 Set-DotEnv $identityEnvPath $idVals "identity"
@@ -529,8 +535,19 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP")) { $v.Remove($k) }
     }
   }
+  if ($opsKeys.ContainsKey($n)) {
+    $v["AUTH_OPS_ISSUER"] = $opsIssuer; $v["OPS_IDENTITY_URL"] = "http://127.0.0.1:8081"; $v["OPS_SERVICE_KEY"] = $opsKeys[$n]
+  }
   Set-DotEnv $envPath $v $n
 }
+
+# Operations Center (GL-ADR-068): only its BFF holds the key Identity asks for.
+$opsEnv = Join-Path $root "apps\ops\.env.local"
+if (-not (Test-Path -LiteralPath $opsEnv)) {
+  Copy-Item -LiteralPath (Join-Path $root "apps\ops\.env.example") -Destination $opsEnv
+  Write-Host "  ops : created .env.local from .env.example"
+}
+Set-DotEnv $opsEnv @{ OPS_ENV = "LOCAL"; OPS_BFF_KEY = $idVals["OPS_BFF_KEY"] } "ops"
 
 $webEnv = Join-Path $root "apps\web\.env.local"
 if (-not (Test-Path -LiteralPath $webEnv)) {

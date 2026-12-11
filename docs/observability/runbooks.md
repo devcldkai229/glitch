@@ -72,12 +72,12 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 - Reconciler hỏi tiếp tối đa 7 ngày. Nếu PSP đã sống lại mà vẫn không xác nhận, đối chiếu tay với sao kê.
 
 ### <a id="payment-refund-failed"></a>Refund FAILED (`PaymentRefundFailed`, P1)
-- Người dùng đang bị nợ tiền. Sửa nguyên nhân (PSP), rồi gọi `POST /internal/v1/refunds/{id}/retry` với body `{"operator_id":"<id>"}`.
+- Người dùng đang bị nợ tiền. Sửa nguyên nhân (PSP), rồi mở Ops Center (`apps/ops`) → Thanh toán → Hoàn tiền và bấm **Thử hoàn lại** (cần vai trò BILLING_OPS).
 - **`failure_code: MANUAL_REQUIRED`** (PayOS thật, `PAYOS_REFUND_MODE=manual`; PayOS không có API refund, DRIFT-26). Quy trình hoàn tiền thủ công:
   1. Lấy intent: `GET /internal/v1/intents/{intent_id}` để có số tiền (`amount_minor`, VND), `order_code` và người trả.
   2. Đối chiếu trên trang merchant của PayOS: đơn `order_code` đã PAID, đúng số tiền, lấy thông tin tài khoản người chuyển.
   3. Chuyển khoản **đúng số tiền** từ tài khoản merchant về tài khoản người trả. Ghi lại mã giao dịch ngân hàng. Người thứ hai duyệt lệnh nếu số tiền vượt ngưỡng nội bộ.
-  4. Ghi nhận: `POST /internal/v1/refunds/{refund_id}/manual-settle`, body `{"operator_id":"<id>","bank_reference":"<mã giao dịch>"}` (4–64 ký tự chữ, số, `-_.`). Refund → `SUCCEEDED` (`provider_ref = MANUAL:<mã>`), intent → `REFUNDED` (nguồn `operator`), owner nhận `payment.refunded` một lần. Gọi lại là no-op.
+  4. Ghi nhận: Ops Center → Thanh toán → Hoàn tiền → **Ghi nhận hoàn thủ công**, nhập mã giao dịch ngân hàng; một người khác phải duyệt (4–64 ký tự chữ, số, `-_.`). Refund → `SUCCEEDED` (`provider_ref = MANUAL:<mã>`), intent → `REFUNDED` (nguồn `operator`), owner nhận `payment.refunded` một lần. Gọi lại là no-op.
   5. `409`: đã có refund khác đang sống cho intent này. Xem nó trước, không chuyển tiền hai lần.
 
 ### <a id="payment-late-success"></a>Tiền về muộn (`PaymentLateSuccessUnrefunded` P1 / `PaymentLateSuccessRefunds` P3)
@@ -132,7 +132,7 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 - **Kiểm:**
   - `outbox_publish_failures_total` theo `event_type` cho biết loại sự kiện đang lỗi; nguyên nhân thường là Redis live hoặc SNS (LocalStack).
   - Relay còn sống không (`ServiceUnitDown`).
-- **Xử lý:** sửa nguyên nhân trước, rồi phát lại: `GET /internal/v1/outbox/dead-letters`, sau đó `POST /internal/v1/outbox/dead-letters/replay` với body `{"event_ids":[…]}`.
+- **Xử lý:** sửa nguyên nhân trước, rồi phát lại trong Ops Center: Thanh toán hoặc Ví và cửa hàng → **Sự kiện kẹt** → **Gửi lại**.
 
 ### <a id="realtime-admission"></a>Realtime từ chối kết nối mới (`RealtimeAdmissionRejecting`, P3)
 - **Ý nghĩa:** node Realtime nhận quá `WS_ADMISSION_RATE` (mặc định 500) kết nối mới mỗi giây. Handshake vượt mức được đóng với `4429 retry_after=N`. Ticket chưa bị tiêu nên client thử lại bằng chính ticket đó, sau ít nhất N giây cộng jitter. Người đang kết nối không bị ảnh hưởng.

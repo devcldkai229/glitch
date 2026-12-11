@@ -1,6 +1,6 @@
 # Identity ops API: staff governance and user account status
 
-GL-ADR-068 (**Proposed**). Status: **PARTIAL** (staff routes 1–8 IMPLEMENTED 2026-12-11; users PLANNED, Phase 3). Service `services/identity`. Closes DRIFT-35 (SUSPENDED cannot be set or enforced).
+GL-ADR-068 (**Proposed**). Status: **IMPLEMENTED** (2026-12-11). Service `services/identity`. Closes DRIFT-35 (SUSPENDED cannot be set or enforced).
 
 Common rules: [ops-auth.md](ops-auth.md), [ops-approvals.md](ops-approvals.md), [ops-audit.md](ops-audit.md). Login, token and introspection routes are in [ops-auth.md](ops-auth.md). Every write below writes an `identity.ops_audit` row in the same transaction.
 
@@ -11,7 +11,7 @@ Approval targets: `staff:new` for route 3, `staff:{id}` for routes 4–6. Roles 
 | # | Route | Permission (tier) | Body | Answer |
 |---|---|---|---|---|
 | 1 | `GET /ops/v1/staff?status=&role=&cursor=` | `identity.staff.read` (T0) | — | `200 {items: [{id, email_masked, display_name, status, roles: [{role, granted_at, expires_at}], mfa: ["TOTP"], last_login_at}], next_cursor}` |
-| 2 | `GET /ops/v1/staff/{id}` | `identity.staff.read` (T0) | — | One staff member, with role history |
+| 2 | `GET /ops/v1/staff/{id}` | `identity.staff.read` (T0) | — | One staff member; `roles` carry `granted_at`, `expires_at`, `revoked_at` |
 | 3 | `POST /ops/v1/staff/invite` | `identity.staff.manage` (T3) | `{email, display_name, roles: [..]}`; approval params `{"email": "<normalized>", "display_name", "roles": [sorted]}` | `201 {id, status: "INVITED", mail_sent, invite_expires_at}`. The ticket is mailed to the invitee and never shown to an operator: a requester holding it could enrol a second identity and approve their own requests. Roles become `ACTIVE` when the invitee finishes enrolment |
 | 4 | `POST /ops/v1/staff/{id}/roles` | `identity.role.assign` (T3) | `{grant: [..], revoke: [..], expires_at?}`; approval params `{"staff_id", "grant": [sorted], "revoke": [sorted], "expires_at"}` | `200` staff. `403 self_assignment` when `{id}` is the caller. Removing a role revokes every ops session of that staff member; an added one is in the next token (5 minutes at most), because roles are read live |
 | 5 | `POST /ops/v1/staff/{id}/status` | `identity.staff.manage` (T3) | `{status: "SUSPENDED"\|"ACTIVE"\|"DISABLED"}`; approval params `{"staff_id", "status"}` | `200`. Suspending or disabling revokes every session. `INVITED → DISABLED` withdraws an invitation. `DISABLED` is final. `403 self_action` on oneself |
@@ -37,9 +37,9 @@ Status values already in `identity.user_profiles` (`chk_user_profiles_status`): 
 | 10 | `GET /ops/v1/users/{id}` | `identity.user.read` (T0) | — | `200 {id, handle, display_name, email_masked, status, created_at, auth: {provider, email_verified, locked_until}, sessions: {active}, version}` |
 | 11 | `POST /ops/v1/users/{id}/pii/reveal` | `identity.user.pii_reveal` (T2) | `{fields: ["email"]}` | `200 {email}`. Audited as a read |
 | 12 | `POST /ops/v1/users/{id}/sessions/revoke` | `identity.user.sessions_revoke` (T2) | `{}` | `200 {revoked}`. Every refresh family of the account is revoked (`revoke_reason='OPERATOR'`) |
-| 13 | `POST /ops/v1/users/{id}/suspend` | `identity.user.suspend` (T2) | `{until?}`; `If-Match` | `200` user. `409 invalid_transition` unless `ACTIVE` |
-| 14 | `POST /ops/v1/users/{id}/unsuspend` | `identity.user.unsuspend` (T2) | `{}`; `If-Match` | `200` user. `409 invalid_transition` unless `SUSPENDED` |
-| 15 | `POST /ops/v1/users/{id}/disable` | `identity.user.disable` (T3) | `{}`; `If-Match`; approval params `{"user_id"}` | `200` user (`DEACTIVATED`; `auth_accounts.status='DISABLED'`) |
+| 13 | `POST /ops/v1/users/{id}/suspend` | `identity.user.suspend` (T2) | `{}`; `If-Match` (optional) | `200` user. `409 invalid_transition` unless `ACTIVE` |
+| 14 | `POST /ops/v1/users/{id}/unsuspend` | `identity.user.unsuspend` (T2) | `{}`; `If-Match` (optional) | `200` user. `409 invalid_transition` unless `SUSPENDED` |
+| 15 | `POST /ops/v1/users/{id}/disable` | `identity.user.disable` (T3) | `{}`; approval params `{"user_id"}` | `200` user (`DEACTIVATED`; `auth_accounts.status='DISABLED'`) |
 
 Rules for 12–15:
 

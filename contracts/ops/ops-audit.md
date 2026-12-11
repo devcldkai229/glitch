@@ -1,6 +1,6 @@
 # Ops audit: what every operator action records, and the request headers
 
-GL-ADR-068 (**Proposed**). Status: **PLANNED** (Phase 1 Identity, Phase 2 Payment and Commerce). Design: [ops-center-master-design.md](../../docs/architecture/ops/ops-center-master-design.md) §7.1.
+GL-ADR-068 (**Proposed**). Status: **IMPLEMENTED** in every service (2026-12-11). Design: [ops-center-master-design.md](../../docs/architecture/ops/ops-center-master-design.md) §7.1.
 
 Each service records the operator actions on its own data in its own schema (`<svc>.ops_audit`, or an existing audit table extended by a new migration). There is no central audit database. A later read-only projection may index `audit.ops.*` events; the domain tables stay the source of truth.
 

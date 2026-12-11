@@ -1,6 +1,6 @@
 # Ops approvals: four-eyes control for T3 actions
 
-GL-ADR-068 (**Proposed**). Status: **PARTIAL** (2026-12-11): Identity side IMPLEMENTED (routes 1–7, governance, expiry, reconciler for Identity's own actions). PLANNED: Payment and Commerce as executing services and the remote reconciler lookup (Phase 2). Design: [ops-center-master-design.md](../../docs/architecture/ops/ops-center-master-design.md) §7.3.
+GL-ADR-068 (**Proposed**). Status: **PARTIAL** (2026-12-11): Identity side IMPLEMENTED (routes 1–7, governance, expiry, reconciler for Identity's own actions). Every service that owns a T3 action executes it and answers the reconciler. Design: [ops-center-master-design.md](../../docs/architecture/ops/ops-center-master-design.md) §7.3.
 
 Identity holds the approval record (governance data). The owning service still executes the action and records it in its own audit. Identity never executes domain actions.
 
@@ -45,7 +45,7 @@ Internal (service → Identity, `X-Glitch-Internal-Key`):
 | # | Route | Body | Answer |
 |---|---|---|---|
 | 6 | `POST /internal/v1/ops/approvals/{id}/claim` | `{service, action, target_ref, params_hash, requester_id}` | `200 {id, reason_code, reason_note, case_id, approver_id}` and the state moves `APPROVED → EXECUTING` in one guarded update. Any mismatch, other state or expiry → `409 approval_invalid` with `detail: mismatch\|not_approved\|used\|expired`. Mismatch details are never more specific than this |
-| 7 | `POST /internal/v1/ops/approvals/{id}/complete` | `{service, outcome: "EXECUTED"\|"EXECUTION_FAILED", audit_id}` | `200`; `409 approval_invalid` unless `service` claimed it. Routes 6 and 7 refuse `service: "identity"` (in process only). One key per service is PLANNED (Phase 2): today any holder of the shared internal key can name any other service. Idempotent for the same `audit_id` |
+| 7 | `POST /internal/v1/ops/approvals/{id}/complete` | `{service, outcome: "EXECUTED"\|"EXECUTION_FAILED", audit_id}` | `200`; `409 approval_invalid` unless `service` claimed it. Routes 6 and 7 refuse `service: "identity"` (in process only). Each service calls with its own key (`OPS_SERVICE_KEYS`) and can name only itself. Idempotent for the same `audit_id` |
 
 ## Execution in the owning service
 

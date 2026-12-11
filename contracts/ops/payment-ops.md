@@ -1,6 +1,6 @@
 # Payment ops API
 
-GL-ADR-068 (**Proposed**). Status: **PLANNED** (Phase 2). Service `services/payment`. Closes DRIFT-33 for Payment.
+GL-ADR-068 (**Proposed**). Status: **IMPLEMENTED** (2026-12-11). Service `services/payment`. Closes DRIFT-33 for Payment.
 
 Common rules: [ops-auth.md](ops-auth.md) (token, introspection, step-up), [ops-approvals.md](ops-approvals.md) (T3), [ops-audit.md](ops-audit.md) (headers, audit row). Errors use `{"error": "<code>", "message": "..."}`.
 
@@ -12,6 +12,7 @@ The operator is always the verified `sub` of the ops token. Payment records it a
 |---|---|---|---|---|
 | 1 | `GET /ops/v1/intents?owner=&status=&provider=&from=&to=&cursor=&limit=` | `payment.intent.read` (T0) | Filters are optional; `limit` 1–100 | `200 {items: [intent], next_cursor}` (keyset on `(created_at, id)`) |
 | 2 | `GET /ops/v1/intents/{id}` | `payment.intent.read` (T0) | — | `200 {intent, transitions: [...], refunds: [...]}` |
+| 2b | `GET /ops/v1/refunds?status=&cursor=` | `payment.intent.read` (T0) | — | `200 {items: [refund], next_cursor}` |
 | 3 | `POST /ops/v1/intents/{id}/refunds` | `payment.refund.create` (T3) | `{reason: "OPERATOR"\|"DUPLICATE_PAYMENT"\|"LATE_PAYMENT"}`; `Idempotency-Key`; `X-Glitch-Approval-Id` | `200 intent`. Approval params: `{"intent_id": "<id>", "reason": "<reason>"}`. `409 conflict` when a refund of this payment is live |
 | 4 | `POST /ops/v1/refunds/{id}/retry` | `payment.refund.retry` (T2) | `{}`; `Idempotency-Key` | `200 refund`. `409 conflict` when the refund is not `FAILED` or another refund is live |
 | 5 | `POST /ops/v1/refunds/{id}/manual-settle` | `payment.refund.manual_settle` (T3) | `{bank_reference}` (4–64 of `A–Z a–z 0–9 - _ .`); `Idempotency-Key`; `X-Glitch-Approval-Id` | `200 intent` (refund `SUCCEEDED`, intent `REFUNDED`, one event). Approval params: `{"refund_id": "<id>", "bank_reference": "<ref>"}`. Audit `details` keeps only the last 4 characters of the reference |

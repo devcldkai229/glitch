@@ -103,8 +103,8 @@ A goal change writes `live.goal_changed` to the outbox; the relay publishes `{"t
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/internal/v1/gift-sends/{id}/refund` | `{operator_id}`. Compensating entries sink → sender, once (concurrent calls are serialized). The send becomes `REFUNDED` |
-| GET | `/internal/v1/reconciliation` | `{accounts, mismatches[], imbalance}`. The relay worker also logs this every 5 min |
+| POST | `/internal/v1/gift-sends/{id}/refund` | `410 use_ops_api`: operators use [commerce-ops](ops/commerce-ops.md) |
+| GET | `/internal/v1/reconciliation` | `410 use_ops_api`: see [commerce-ops](ops/commerce-ops.md). The relay worker still logs it every 5 min |
 
 ## Catalog and effects
 

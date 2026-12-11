@@ -1,6 +1,6 @@
 # Ops authentication: staff login, ops sessions, ops tokens, introspection
 
-GL-ADR-068 (**Proposed**). Status: **IMPLEMENTED** in Identity (2026-12-11); the ops BFF and UI are PLANNED (Phase 4). Design: [ops-center-master-design.md](../../docs/architecture/ops/ops-center-master-design.md) §6.
+GL-ADR-068 (**Proposed**). Status: **IMPLEMENTED** in Identity (2026-12-11); the ops BFF and UI are `apps/ops`. Design: [ops-center-master-design.md](../../docs/architecture/ops/ops-center-master-design.md) §6.
 
 Staff are a separate realm inside Identity. They are not user accounts: their own tables, their own issuer, their own signing key, their own tokens. A user access token never opens an `/ops` route, and an ops token never opens a user route.
 

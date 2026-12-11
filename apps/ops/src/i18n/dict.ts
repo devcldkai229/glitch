@@ -70,7 +70,7 @@ const general: Record<string, Pair> = {
   "evidence.hidden": ["Nội dung có thể gây khó chịu nên đang được ẩn. Việc mở trang này đã được ghi vào nhật ký.", "Hidden because it may be disturbing. Opening this page was recorded in the audit log."],
   "evidence.none": ["Không còn bản lưu nội dung.", "No stored copy of the content."],
   "voice.all": ["tất cả mọi người", "everyone"],
-  "users.q": ["@handle, tên, email hoặc mã", "@handle, name, email or id"],
+  "users.q": ["@handle, email hoặc mã (khớp chính xác)", "@handle, email or id (exact match)"],
   "communities.q": ["Tên, đường dẫn hoặc mã", "Name, slug or id"],
   "community.held": ["Đã gỡ", "Taken down"],
   "community.delisted": ["Đã ẩn khỏi Khám phá", "Hidden from Discovery"],
