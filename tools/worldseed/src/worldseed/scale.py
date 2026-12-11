@@ -92,7 +92,7 @@ def _write(
             notif,
             None,
             m_by_id,
-            react_rate=0.17,
+            react_rate=float(w.p.targets.get("react_rate", 0.17)),
             cursor_cap=40,
         )
         elig._cache.clear()

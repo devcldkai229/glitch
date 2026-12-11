@@ -152,7 +152,7 @@ def cmd_extras(args: argparse.Namespace) -> None:
     steps = args.steps.split(",") if args.steps else extras.STEPS
     if unknown := set(steps) - set(extras.STEPS):
         raise SystemExit(f"unknown steps {sorted(unknown)}; choose from {extras.STEPS}")
-    _print(extras.run(_target(args), Path(args.out or DEFAULT_OUT), steps, log, again=args.again))
+    _print(extras.run(_target(args), Path(args.out or DEFAULT_OUT), steps, log, again=args.again, turn=args.round))
 
 
 def cmd_live(args: argparse.Namespace) -> None:
@@ -319,6 +319,7 @@ def main() -> None:
     sc.add_argument("--db", default="glitch")
     ex = sub.add_parser("extras", help="social graph, money, voice, DMs, Glints next to the loaded worlds")
     ex.add_argument("--steps", help="comma list; default all")
+    ex.add_argument("--round", type=int, default=1, choices=[1, 2], help="2 = after X4..X9 joined")
     ex.add_argument("--again", action="store_true", help="run steps that already ran")
     li = sub.add_parser("live", help="keep adding new conversations until <out>/live/STOP exists")
     li.add_argument("--model", default="qwen2.5:7b-instruct")

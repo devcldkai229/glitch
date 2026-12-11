@@ -78,3 +78,30 @@ def test_moderation_keeps_disputed_rows_apart(tmp_path: Path) -> None:
     res = ex.moderation(tmp_path / "out", raw, lambda _: None)
     assert (res["total"], res["disputed"]) == (1, 1)
     assert res["by"]["label"] == {"insult": 1}
+
+
+def test_audience_prefers_the_topic_and_never_the_author() -> None:
+    from worldseed.core import rng
+    from worldseed.taste import Crowd, audience
+
+    weight = [1.0] * 1000
+    topical = Crowd(list(range(50)), weight)
+    rest = Crowd(list(range(1000)), weight)
+    got = audience(rng(1), 400, 7, topical, [900, 901], rest, 1000)
+    assert 7 not in got
+    assert len([x for x in got if x < 50]) >= 45  # 5% of the people, nearly all of them reached
+    assert {900, 901} <= got
+
+
+def test_worlds_skips_the_unloaded_pilot(tmp_path: Path) -> None:
+    for name in ("M", "S", "X4"):
+        (tmp_path / name / "operational" / "labels").mkdir(parents=True)
+        (tmp_path / name / "world").mkdir()
+    (tmp_path / "X5" / "world").mkdir(parents=True)  # planned, not built
+    assert ex.worlds(tmp_path) == ["M", "X4"]
+
+
+def test_round_two_has_every_rate() -> None:
+    from worldseed.extras import RATES
+
+    assert RATES[1].keys() == RATES[2].keys()

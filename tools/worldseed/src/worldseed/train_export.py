@@ -21,16 +21,16 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from . import golden, train_write
+from . import golden, train_rec, train_write
 from .load import Target
 from .shards import ShardWriter, read_rows
 from .train_write import key
 
 Log = Callable[[str], None]
-WORLDS = ["M-FILL", "X1", "X2", "X3"]
 SPLITS = ("train", "val", "test")
 SEED = 20261211
 FEED = 13  # impressions per simulated feed visit
+VISITS = 1_200_000
 
 ASK: dict[str, dict[str, list[str]]] = {
     "price": {
@@ -100,6 +100,14 @@ ASK: dict[str, dict[str, list[str]]] = {
 }
 
 
+def worlds(root: Path, *, people: bool = True) -> list[str]:
+    """Loaded worlds: the ones with people of their own, or every one with labelled messages. S was unloaded."""
+    part = "world" if people else "operational/labels"
+    return [
+        d.name for d in sorted(root.iterdir()) if d.name != "S" and (d / "operational").is_dir() and (d / part).is_dir()
+    ]
+
+
 def split_of(group: str) -> str:
     """80/10/10, stable across runs: the same community is always in the same split."""
     x = hashlib.blake2b(f"{SEED}:{group}".encode(), digest_size=4).digest()[0]
@@ -158,9 +166,7 @@ def text_labels(root: Path, home: Path, log: Log) -> dict[str, Any]:
     out = Sets(home, "text_labels")
     seen: set[int] = set()
     read = 0
-    for name in WORLDS:
-        if not (root / name / "operational" / "labels").is_dir():
-            continue
+    for name in worlds(root, people=False):
         for lab, m in joined(root / name):
             read += 1
             body = m.get("body_text")
@@ -219,7 +225,7 @@ def retrieval(root: Path, home: Path, log: Log) -> dict[str, Any]:
     """Questions over planted facts: the messages that answer, outdated answers, same-channel negatives."""
     out = Sets(home, "retrieval_qa")
     r = random.Random(SEED)
-    for name in ("M", "X1", "X2", "X3"):
+    for name in worlds(root):
         d = root / name
         facts = list(read_rows(d / "world", "facts"))
         if not facts:
@@ -307,7 +313,7 @@ EVENTS = {  # event → (what the item is, user, item, time, from)
 def seeded_users(root: Path) -> dict[str, dict[str, Any]]:
     """Only synthetic people: a real account in the local database never enters a dataset."""
     out: dict[str, dict[str, Any]] = {}
-    for name in ("M", "X1", "X2", "X3"):
+    for name in worlds(root):
         for u in read_rows(root / name / "world", "users"):
             row = {f: u[f] for f in ("id", "age_band", "interests", "created_at")}
             out[u["id"]] = {**row, "lang": u["write_lang"]}
@@ -361,10 +367,13 @@ def feed(home: Path, t: Target, users: dict[str, Any], log: Log) -> dict[str, An
         follows[a].add(b)
     liked: dict[str, set[int]] = defaultdict(set)
     acts: list[tuple[int, str, int]] = []
+    total = int(t.query("select count(*) from publishing.glint_reactions")[0][0])
+    picker, keep = random.Random(SEED), VISITS / max(1, total)  # a sample: one visit per reaction would be too many
     sql = "select user_id, glint_id, extract(epoch from created_at)::bigint from publishing.glint_reactions"
     for u, g, ts in stream(t, sql):
         if u in users and g in index:
-            acts.append((int(ts), u, index[g]))
+            if picker.random() < keep:
+                acts.append((int(ts), u, index[g]))
             liked[u].add(index[g])
     acts.sort()
     c1, c2 = acts[int(len(acts) * 0.8)][0], acts[int(len(acts) * 0.9)][0]
@@ -417,6 +426,10 @@ Built {at} by `worldseed train export`. **All synthetic. Human review: NOT_RUN.*
 - `retrieval_qa`: questions over planted facts (five phrasings each), the answering messages, outdated answers, same-channel negatives. `answerable=false` rows teach refusing.
 - `chat_qa`, `chat_summary`, `translation`: model-written, for distillation and evaluation of Ask, Catch-up and Interpreter.
 - `interactions`: joins, follows, friendships, reactions, bookmarks, comments, gifts; split by time.
+- `rec_community`: one row per join with four popular communities the person never joined (two-tower / BPR training); side tables hold community and people features.
+- `rec_friend`: pairs labelled friend or not, with features known before the time cut (people you may know).
+- `user_outcome`: per person, a month of history and what happened in the next 30 days (active, pays). The simulator has no real churn process: use it to test a pipeline.
+- `notification_open`: was a notification read within the hour.
 - `feed`: **simulated** visits around the seeded reactions (positions, clicks, dwell). For pipeline tests only.
 
 Splits never share a community, writing batch, channel or period. Accounts that WorldSeed did not create are left out.
@@ -446,6 +459,12 @@ def export(root: Path, t: Target, log: Log, only: list[str] | None = None) -> di
         "retrieval_qa": lambda: retrieval(root, home, log),
         "interactions": lambda: interactions(home, t, users(), log),
         "feed": lambda: feed(home, t, users(), log),
+        "rec_community": lambda: train_rec.rec_community(
+            home, t, users(), train_rec.community_table(root, worlds(root)), log
+        ),
+        "rec_friend": lambda: train_rec.rec_friend(home, t, users(), log),
+        "user_outcome": lambda: train_rec.user_outcome(home, t, users(), log),
+        "notification_open": lambda: train_rec.notification_open(home, t, users(), log),
     }
     if only and (bad := set(only) - set(steps)):
         raise SystemExit(f"unknown datasets {sorted(bad)}; choose from {list(steps)}")

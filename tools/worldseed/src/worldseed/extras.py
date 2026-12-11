@@ -23,7 +23,31 @@ from .shards import read_rows
 
 Log = Callable[[str], None]
 SQL_STEPS = {"social": "01_social.sql", "money": "02_money.sql", "world": "03_world.sql", "counters": "09_counters.sql"}
-STEPS = ["social", "money", "world", "dms", "glints", "counters"]
+STEPS = ["social", "money", "world", "dms", "glints", "abuse", "counters"]
+# psql variables per round. Round 2 ran after X4..X9 joined: more edges per person, because 2 follows each is too
+# sparse for a recommender, and fewer new wallets, because the people of round 1 are asked again.
+RATES: dict[int, dict[str, float]] = {
+    1: {
+        "seed": 0.2611,
+        "friend_p": 0.5,
+        "closure_p": 0.0,
+        "owner_p": 0.22,
+        "peer_p": 0.22,
+        "wallet_p": 0.30,
+        "host_p": 0.03,
+    },
+    2: {
+        "seed": 0.5177,
+        "friend_p": 0.25,
+        "closure_p": 0.035,
+        "owner_p": 0.30,
+        "peer_p": 0.42,
+        "wallet_p": 0.22,
+        "host_p": 0.015,
+    },
+}
+DM_SHARE = {1: 0.6, 2: 0.26}
+NEW_GLINTS = 187_000
 SEED = 20261215
 REACTIONS = ["like", "like", "like", "fire", "fire", "laugh", "wow", "clap", "sad"]
 
@@ -62,8 +86,8 @@ def people(root: Path) -> dict[str, Person]:
     out: dict[str, Person] = {}
     voices: dict[tuple[tuple[str, str], ...], dict[str, str]] = {}
     for d in sorted(root.iterdir()):
-        if not (d / "operational").is_dir() or not (d / "world").is_dir():
-            continue
+        if d.name == "S" or not (d / "operational").is_dir() or not (d / "world").is_dir():
+            continue  # S was unloaded: its people are not in the database
         for u in read_rows(d / "world", "users"):
             if u["status"] != "ACTIVE" or u["write_lang"] not in ("vi", "en"):
                 continue
@@ -110,7 +134,7 @@ class Copy:
             v.clear()
 
 
-def _dms(t: Target, root: Path, log: Log) -> dict[str, int]:
+def _dms(t: Target, root: Path, log: Log, rnd: int = 1) -> dict[str, int]:
     who = people(root)
     cols = "id channel_id direct_conversation_id channel_seq author_user_id client_message_id body_text created_at updated_at"
     c = Copy(
@@ -141,12 +165,13 @@ def _dms(t: Target, root: Path, log: Log) -> dict[str, int]:
         "and not exists (select 1 from messaging.direct_conversations d where d.user_low_id=f.user_low_id and d.user_high_id=f.user_high_id) "
         "order by f.id"
     )
-    r = rng(SEED, "dms")
+    r = rng(SEED, "dms") if rnd == 1 else rng(SEED, "dms", rnd)
+    share = DM_SHARE[rnd]
     now = datetime.now(UTC) - timedelta(minutes=5)
     n = chats = 0
     for lo, hi, acc in pairs:
         a, b = who.get(lo), who.get(hi)
-        if a is None or b is None or a.lang != b.lang or r.random() > 0.6:
+        if a is None or b is None or a.lang != b.lang or r.random() > share:
             continue
         start = max(datetime.fromtimestamp(float(acc), UTC), now - timedelta(days=365))
         if start >= now:
@@ -291,21 +316,32 @@ def _glints(t: Target, root: Path, log: Log) -> dict[str, int]:
     return done
 
 
-def run(t: Target, root: Path, steps: list[str], log: Log, *, again: bool = False) -> dict[str, Any]:
+def run(t: Target, root: Path, steps: list[str], log: Log, *, again: bool = False, turn: int = 1) -> dict[str, Any]:
     state_file = root / "extras.json"
     state: dict[str, Any] = json.loads(state_file.read_text(encoding="utf8")) if state_file.exists() else {}
-    prelude = (PACK_ROOT / "sql" / "00_prelude.sql").read_bytes()
+    sets = "".join(f"\\set {k} {v}\n" for k, v in RATES[turn].items()).encode()
+    prelude = sets + (PACK_ROOT / "sql" / "00_prelude.sql").read_bytes()
     for step in steps:
-        if step in state and step != "counters" and not again:
-            log(f"{step}: already done {state[step].get('at')}")
+        name = step if turn == 1 else f"{step}#{turn}"
+        if name in state and step not in ("counters", "abuse") and not again:
+            log(f"{name}: already done {state[name].get('at')}")
             continue
         log(f"{step}: started")
         res: dict[str, Any] = {}
         if step in SQL_STEPS:
             t.script(iter([prelude, (PACK_ROOT / "sql" / SQL_STEPS[step]).read_bytes()]))
+        elif step == "dms":
+            res = dict(_dms(t, root, log, turn))
+        elif step == "glints":
+            from . import taste
+
+            res = taste.glints(t, root, log, target=NEW_GLINTS, salt=name) if turn > 1 else _glints(t, root, log)
         else:
-            res = dict((_dms if step == "dms" else _glints)(t, root, log))
-        state[step] = {"at": datetime.now().isoformat(timespec="seconds"), **res}
+            from . import taste
+
+            before = int(state.get(name, {}).get("offset", 0))
+            res = taste.abuse(t, root, log, offset=before, false_reports=0 if before else 8_000, salt=name)
+        state[name] = {"at": datetime.now().isoformat(timespec="seconds"), **res}
         state_file.write_text(json.dumps(state, indent=2), encoding="utf8")
         log(f"{step}: done {json.dumps(res)}")
     return state

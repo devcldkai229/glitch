@@ -4,7 +4,7 @@
 BEGIN;
 CREATE TEMP TABLE buyer ON COMMIT DROP AS
   SELECT u.id AS user_id, u.created_at, random() AS x FROM identity.user_profiles u
-  WHERE u.status = 'ACTIVE' AND NOT EXISTS (SELECT 1 FROM commerce.wallet_accounts w WHERE w.owner_id = u.id) AND random() < 0.30;
+  WHERE u.status = 'ACTIVE' AND NOT EXISTS (SELECT 1 FROM commerce.wallet_accounts w WHERE w.owner_id = u.id) AND random() < :wallet_p;
 INSERT INTO commerce.wallet_accounts (id, owner_type, owner_id, unit_code, purpose, created_at, updated_at)
   SELECT pg_temp.u7(created_at), 'USER', user_id, 'FLARE_CREDIT', 'SPENDABLE', created_at, created_at FROM buyer;
 CREATE TEMP TABLE w ON COMMIT DROP AS
@@ -78,7 +78,7 @@ CREATE TEMP TABLE b ON COMMIT DROP AS
                   'Review đồ mới','Cover guitar','Late night chat','Build with me','Chill & code','Đọc sách chung','Phản ứng trailer mới',
                   'Leo rank tới sáng','Kể chuyện ma'])[1 + floor(random() * 15)::int] || ' #' || (1 + floor(random() * 60)::int) AS title,
            interval '20 minutes' + interval '160 minutes' * random() AS len, floor(5 + 800 * power(random(), 3))::int AS peak
-    FROM identity.user_profiles u, generate_series(1, 1 + abs(hashtext('b' || u.id::text)) % 3) WHERE u.status = 'ACTIVE' AND u.profile_visibility = 'PUBLIC' AND random() < 0.03) s;
+    FROM identity.user_profiles u, generate_series(1, 1 + abs(hashtext('b' || u.id::text)) % 3) WHERE u.status = 'ACTIVE' AND u.profile_visibility = 'PUBLIC' AND random() < :host_p) s;
 INSERT INTO broadcast.broadcasts (id, host_user_id, origin_type, title, audience, discoverable, state, generation, stream_key, started_at, live_at,
     ended_at, end_reason, peak_viewers, synthetic, created_at, updated_at)
   SELECT id, host, 'PERSONAL', title, 'PUBLIC', true, 'ENDED', 1, 'seed' || replace(id::text, '-', ''), at, at + interval '10 seconds',

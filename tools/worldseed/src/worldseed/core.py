@@ -26,7 +26,7 @@ class Profile:
     name: str
     seed: int
     as_of: datetime
-    targets: dict[str, int]
+    targets: dict[str, Any]
     # X profiles: dialogue comes from the composer, loaded next to M (vi/en only).
     composed: bool = False
 
