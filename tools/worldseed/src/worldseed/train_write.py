@@ -32,6 +32,7 @@ from .shards import read_rows
 VERSION = "train.v1"
 QUOTAS = {"moderation": 60_000, "teacher": 45_000, "qa": 12_000, "summary": 3_500, "translate": 16_000}
 MIN_FREE_GB = 15
+MIN_RAM_MB = 2_500
 WINDOW = 16
 
 # label → (share of the moderation quota, variants). `ok` variants are hard negatives.
@@ -308,6 +309,9 @@ class Writer:
             raise ValueError("not an object")
         return out
 
+    def unload(self) -> None:
+        self.client.post(f"{generate.OLLAMA}/api/generate", json={"model": self.model, "keep_alive": 0})
+
     def moderation(self) -> None:
         total = max(1, sum(self.labels.values()))
         label = min(LABELS, key=lambda x: self.labels[x] / total - MODERATION[x][0])
@@ -511,6 +515,22 @@ class Writer:
         return min(left, key=lambda k: left[k]) if left else None
 
 
+def free_ram_mb() -> int | None:
+    """Physical memory left, or None off Windows."""
+    if sys.platform != "win32":
+        return None
+
+    class Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+            (n, ctypes.c_ulonglong) for n in ("total", "avail", "tp", "ap", "tv", "av", "ax")
+        ]
+
+    st = Status()
+    st.length = ctypes.sizeof(Status)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))
+    return int(st.avail) >> 20
+
+
 def read_raw(raw: Path, kind: str) -> list[dict[str, Any]]:
     path = raw / f"{kind}.jsonl"
     out = []
@@ -569,6 +589,13 @@ def run(root: Path, *, model: str, quotas: dict[str, int], max_calls: int | None
                 log(f"stopped: less than {MIN_FREE_GB} GB free on {disk}")
                 return dict(w.done)
         calls += 1
+        ram = free_ram_mb()
+        if calls % 5 == 0 and ram is not None and ram < MIN_RAM_MB:
+            # Ollama's prompt cache grows by gigabytes; unloading the model gives it all back.
+            w.unload()
+            log(f"{ram} MB of memory left: model unloaded, waiting 60 s")
+            time.sleep(60)
+            continue
         try:
             getattr(w, kind)()
         except (ValueError, KeyError, TypeError) as e:  # the model answered something unusable

@@ -52,3 +52,8 @@ seed must include notification, plan/subscription, invoices, simulated card paym
 - [x] `train export`: `<out>/train/datasets` with train/val/test, `manifest.json`, `DATASET_CARD.md` (limits written there). Re-run any time; a full writing run refreshes the model-written sets when it ends.
 - [x] `live --llm-every 0`: composer only, so the writer has the GPU; live labels now carry message ids.
 - Known limits: a 7B model writes weak Vietnamese insults/harassment/threats, so only rows its judge agrees with count, and `moderation_disputed` is the first thing to review by hand. Nothing uploaded; human review: NOT_RUN.
+
+## Done 2026-12-12 (500K people)
+- [x] X4..X9 + `extras --round 2`, run by `<out>/pipeline-500k.sh` (log `pipeline-500k.log`, resumable). Database: 500,001 users, 25,022 communities, 32.0M messages, 4.0M memberships, 1.8M friendships, 2.6M follows, 250K Glints, 4.8M Glint reactions; 32 GB; `validate` ok.
+- [x] `train export` again: 14.3M interactions, 6.4M distinct labelled messages, 95K retrieval questions, and the recommendation sets (`train_rec.py`).
+- `train write` unloads the model when less than 2.5 GB of memory is free: Ollama's cache had grown to about 14 GB and nearly filled the machine. Do not run a world build next to it.

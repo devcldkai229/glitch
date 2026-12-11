@@ -170,9 +170,11 @@ def _recent_authors(t: Target, channel_ids: list[str]) -> dict[str, list[str]]:
     ids = ",".join(f"('{x}'::uuid)" for x in channel_ids)
     out: dict[str, list[str]] = {}
     for ch, user in t.query(
-        f"select c.id, a.u from (values {ids}) c(id), lateral (select distinct author_user_id as u from "
+        f"select c.id, a.u from (values {ids}) c(id) join community.channels h on h.id = c.id, lateral (select distinct author_user_id as u from "
         "(select author_user_id from messaging.messages m where m.channel_id = c.id and m.status='ACTIVE' "
-        "order by channel_seq desc limit 40) x) a"
+        "order by channel_seq desc limit 40) x) a "
+        "where exists (select 1 from community.community_memberships cm where cm.community_id = h.community_id "
+        "and cm.user_id = a.u and cm.status = 'ACTIVE' and cm.joined_at is not null and cm.left_at is null)"
     ):
         out.setdefault(ch, []).append(user)
     return out
@@ -239,8 +241,9 @@ def _false_reports(n: int) -> Iterator[bytes]:
         "SELECT gen_random_uuid(), q.community_id, q.channel_id, q.id, q.reporter, q.reason, q.st, CASE WHEN q.st <> 'OPEN' THEN q.owner END, "
         "CASE WHEN q.st <> 'OPEN' THEN q.at + interval '5 hours' * random() END, q.at, q.at FROM ("
         "SELECT m.id, m.community_id, m.channel_id, c.owner_user_id AS owner, m.created_at + interval '30 minutes' * random() AS at, "
-        "(ARRAY['OTHER','MISINFORMATION','HARASSMENT','SPAM','SPAM'])[1 + floor(random() * 5)::int] AS reason, "
-        "(ARRAY['DISMISSED','DISMISSED','DISMISSED','OPEN'])[1 + floor(random() * 4)::int] AS st, "
+        # From the id, not random(): the planner shares one random() with ORDER BY, and every row would get the same.
+        "(ARRAY['OTHER','MISINFORMATION','HARASSMENT','SPAM','SPAM'])[1 + abs(hashtext(m.id::text)) % 5] AS reason, "
+        "(ARRAY['DISMISSED','DISMISSED','DISMISSED','OPEN'])[1 + abs(hashtext('s' || m.id::text)) % 4] AS st, "
         "(SELECT x.author_user_id FROM messaging.messages x WHERE x.channel_id = m.channel_id AND x.channel_seq > m.channel_seq "
         "AND x.author_user_id <> m.author_user_id ORDER BY x.channel_seq LIMIT 1) AS reporter "
         "FROM messaging.messages m TABLESAMPLE SYSTEM (1) JOIN community.communities c ON c.id = m.community_id "
