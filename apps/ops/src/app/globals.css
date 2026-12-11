@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+/* The GLITCH tokens of apps/web (src/app/globals.css), at console density. */
+@theme inline {
+  --font-sans: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --color-bg: var(--glitch-bg);
+  --color-surface: var(--glitch-surface);
+  --color-surface-2: var(--glitch-surface-2);
+  --color-ink: var(--glitch-text);
+  --color-muted: var(--glitch-muted);
+  --color-accent: var(--glitch-accent);
+  --color-on-accent: var(--glitch-on-accent);
+  --color-line: var(--glitch-border);
+  --color-ok: var(--glitch-success);
+  --color-warn: var(--glitch-warning);
+  --color-bad: var(--glitch-danger);
+}
+
+:root {
+  --glitch-bg: #0b0d10;
+  --glitch-surface: #14181f;
+  --glitch-surface-2: #1a1f28;
+  --glitch-text: #f2f0eb;
+  --glitch-muted: #9aa2b5;
+  --glitch-accent: #7eb6ff;
+  --glitch-on-accent: #0b0d10;
+  --glitch-border: #2a303c;
+  --glitch-success: #4ade80;
+  --glitch-warning: #fbbf24;
+  --glitch-danger: #f87171;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --glitch-bg: #f6f7f9;
+  --glitch-surface: #ffffff;
+  --glitch-surface-2: #eef1f5;
+  --glitch-text: #151922;
+  --glitch-muted: #5b6474;
+  --glitch-accent: #2563eb;
+  --glitch-on-accent: #ffffff;
+  --glitch-border: #dfe3ea;
+  --glitch-success: #15803d;
+  --glitch-warning: #b45309;
+  --glitch-danger: #dc2626;
+  color-scheme: light;
+}
+
+@layer base {
+  * {
+    border-color: var(--glitch-border);
+  }
+  body {
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  :focus-visible {
+    outline: 2px solid var(--glitch-accent);
+    outline-offset: 2px;
+  }
+  button:not(:disabled),
+  [role="tab"] {
+    cursor: pointer;
+  }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.6);
+  }
+}
+
+@layer components {
+  .field {
+    @apply h-9 w-full rounded-md border border-line bg-bg px-2.5 text-[13px] text-ink placeholder:text-muted;
+  }
+  textarea.field {
+    @apply h-auto min-h-20 py-2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
