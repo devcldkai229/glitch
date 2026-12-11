@@ -73,6 +73,10 @@ type Config struct {
 	OpsPreviousKeyFiles []string // AUTH_OPS_PREVIOUS_KEY_FILES
 	OpsMFAKeyFile       string   // AUTH_OPS_MFA_KEY_FILE (32-byte AES key, outside the repo)
 	OpsBFFKey           string   // OPS_BFF_KEY: only the ops BFF calls /ops/auth/*
+	// OPS_SERVICE_KEYS ("payment:<key>,…"): the key of each service that owns
+	// /ops/v1 routes; OPS_SERVICE_URLS overrides where Identity calls back.
+	OpsServiceKeys map[string]string
+	OpsServiceURLs map[string]string
 }
 
 // OpsEnabled reports whether the staff realm is configured.
@@ -143,6 +147,12 @@ func Load(defaultPort string) (Config, error) {
 		OpsPreviousKeyFiles:      splitList(os.Getenv("AUTH_OPS_PREVIOUS_KEY_FILES")),
 		OpsMFAKeyFile:            strings.TrimSpace(os.Getenv("AUTH_OPS_MFA_KEY_FILE")),
 		OpsBFFKey:                strings.TrimSpace(os.Getenv("OPS_BFF_KEY")),
+		OpsServiceKeys:           pairs(os.Getenv("OPS_SERVICE_KEYS"), nil),
+		OpsServiceURLs: pairs(os.Getenv("OPS_SERVICE_URLS"), map[string]string{
+			"community": "http://127.0.0.1:8082", "messaging": "http://127.0.0.1:8083", "subscription": "http://127.0.0.1:8086",
+			"media": "http://127.0.0.1:8087", "cosmetics": "http://127.0.0.1:8091", "publishing": "http://127.0.0.1:8092",
+			"broadcast": "http://127.0.0.1:8093", "commerce": "http://127.0.0.1:8094", "payment": "http://127.0.0.1:8096",
+		}),
 	}
 	if cfg.PrivacyPolicyVersion == "" {
 		cfg.PrivacyPolicyVersion = "2026-01-01"
@@ -239,7 +249,28 @@ func validateOps(c Config) error {
 	if c.OpsBFFKey == c.InternalAPIKey {
 		return fmt.Errorf("OPS_BFF_KEY must differ from IDENTITY_INTERNAL_API_KEY")
 	}
+	seen := map[string]bool{c.OpsBFFKey: true, c.InternalAPIKey: true}
+	for service, key := range c.OpsServiceKeys {
+		if len(key) < 32 || seen[key] {
+			return fmt.Errorf("OPS_SERVICE_KEYS: the key of %s must be at least 32 characters and unique", service)
+		}
+		seen[key] = true
+	}
 	return nil
+}
+
+// pairs reads "name:value,name:value" over the defaults in def.
+func pairs(s string, def map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range def {
+		out[k] = v
+	}
+	for _, p := range splitList(s) {
+		if name, v, ok := strings.Cut(p, ":"); ok && name != "" && v != "" {
+			out[strings.TrimSpace(name)] = strings.TrimSpace(v)
+		}
+	}
+	return out
 }
 
 func durationEnv(key string, def, lo, hi time.Duration) (time.Duration, error) {

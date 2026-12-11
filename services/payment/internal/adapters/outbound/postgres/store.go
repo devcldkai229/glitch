@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/devcldkai229/glitch/libs/go/platform/events"
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/payos"
 	"github.com/devcldkai229/glitch/services/payment/internal/domain/payment"
 	"github.com/devcldkai229/glitch/services/payment/internal/ports"
@@ -242,7 +243,10 @@ func (s *Store) RequestRefund(ctx context.Context, r ports.Refund, now time.Time
 			SELECT $1, id, amount_minor, $3, $4, $5, $6, $6, $6 FROM payment.payment_intents WHERE id = $2 RETURNING `+refundCols,
 			r.ID, r.IntentID, r.Reason, r.RequestedBy, r.Key, now))
 		created = err == nil
-		return err
+		if err != nil {
+			return err
+		}
+		return opskit.AuditTx(ctx, tx, map[string]any{"refund_id": out.ID, "reason": out.Reason, "amount_minor": out.AmountMinor})
 	})
 	return out, created, err
 }
@@ -364,6 +368,11 @@ func (s *Store) SettleRefundManually(ctx context.Context, id uuid.UUID, operator
 		if err := history(ctx, tx, out.ID, payment.StateSucceeded, payment.StateRefunded, payment.SourceOperator, r.Reason, now); err != nil {
 			return err
 		}
+		// The operator's audit row: never the whole bank reference.
+		if err := opskit.AuditTx(ctx, tx, map[string]any{"intent_id": out.ID, "amount_minor": r.AmountMinor,
+			"bank_reference_last4": bankRef[max(0, len(bankRef)-4):]}); err != nil {
+			return err
+		}
 		return s.outbox(ctx, tx, payment.EventType(payment.StateRefunded), out, &r, now)
 	})
 	return out, err
@@ -372,15 +381,25 @@ func (s *Store) SettleRefundManually(ctx context.Context, id uuid.UUID, operator
 // RetryRefund puts a FAILED refund back to PENDING (operator); ErrConflict
 // when another live refund exists.
 func (s *Store) RetryRefund(ctx context.Context, id uuid.UUID, operator string, now time.Time) (ports.Refund, error) {
-	r, err := scanRefund(s.Pool.QueryRow(ctx, `UPDATE payment.refunds SET state = 'PENDING', attempts = 0, next_attempt_at = $2,
+	var r ports.Refund
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var err error
+		if r, err = scanRefund(tx.QueryRow(ctx, `UPDATE payment.refunds SET state = 'PENDING', attempts = 0, next_attempt_at = $2,
 		requested_by = requested_by || ' retried-by:' || $3, updated_at = $2, version = version + 1
-		WHERE id = $1 AND state = 'FAILED' RETURNING `+refundCols, id, now, operator))
+		WHERE id = $1 AND state = 'FAILED' RETURNING `+refundCols, id, now, operator)); err != nil {
+			return err
+		}
+		return opskit.AuditTx(ctx, tx, map[string]any{"intent_id": r.IntentID, "amount_minor": r.AmountMinor})
+	})
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
 		return r, ports.ErrConflict
 	}
 	if errors.Is(err, ports.ErrNotFound) {
-		return scanRefund(s.Pool.QueryRow(ctx, `SELECT `+refundCols+` FROM payment.refunds WHERE id = $1`, id))
+		if _, err := scanRefund(s.Pool.QueryRow(ctx, `SELECT `+refundCols+` FROM payment.refunds WHERE id = $1`, id)); err != nil {
+			return r, err
+		}
+		return r, ports.ErrConflict // not FAILED: nothing to retry
 	}
 	return r, err
 }

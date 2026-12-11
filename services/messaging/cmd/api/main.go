@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/feed"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/sticker"
@@ -235,9 +236,11 @@ func main() {
 		Retention:          &retention.Enqueue{Repo: internalRepo},
 	})
 
+	ops := opskit.New(opskit.FromEnv("messaging"), db.Pool, "messaging")
+	ops.QueueSQL = opskit.OutboxQueue("messaging")
 	srv := &http.Server{
 		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
-		Handler:           obs.HTTP("messaging", mux),
+		Handler:           obs.HTTP("messaging", ops.Wrap(mux, func(m *http.ServeMux, k *opskit.Kit) { httpapi.RegisterOps(m, k, repo) })),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

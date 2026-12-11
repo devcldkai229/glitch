@@ -151,7 +151,7 @@ func (r *StaffRepo) ClaimApproval(ctx context.Context, id uuid.UUID, c ports.Cla
 			return err
 		}
 		switch {
-		case a.Domain != c.Service || a.Action != c.Action || a.TargetRef != c.TargetRef ||
+		case staff.ServiceOf(a.Domain) != c.Service || a.Action != c.Action || a.TargetRef != c.TargetRef ||
 			a.ParamsHash != c.ParamsHash || a.RequesterID != c.RequesterID:
 			detail = ports.ClaimMismatch
 		case a.Status == staff.ApprovalExecuting || a.Status == staff.ApprovalExecuted || a.Status == staff.ApprovalExecutionFailed:

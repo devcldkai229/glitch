@@ -84,6 +84,7 @@ func main() {
 	} else {
 		log.Printf("erasure: ERASURE_SQS_QUEUE_URL unset; no account erasure jobs will be queued")
 	}
+	go purgeEvidence(ctx, pool)
 	log.Printf("messaging retention-worker starting (owner=%s)", w.Owner)
 	for {
 		ran, err := w.RunOnce(ctx)
@@ -98,6 +99,23 @@ func main() {
 			log.Printf("messaging retention-worker stopped")
 			return
 		case <-time.After(idlePoll):
+		}
+	}
+}
+
+// purgeEvidence removes report evidence that expired, or whose author was
+// erased while no report of it is open (hourly).
+func purgeEvidence(ctx context.Context, pool *pgxpool.Pool) {
+	for {
+		if _, err := pool.Exec(ctx, `DELETE FROM messaging.report_evidence e WHERE e.purge_after < now()
+			OR (EXISTS (SELECT 1 FROM messaging.user_content_purge_jobs j WHERE j.user_id = e.author_user_id AND j.state = 'DONE')
+			    AND NOT EXISTS (SELECT 1 FROM messaging.message_reports r WHERE r.message_id = e.message_id AND r.state = 'OPEN'))`); err != nil && ctx.Err() == nil {
+			obs.Logf(ctx, "report evidence purge: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Hour):
 		}
 	}
 }

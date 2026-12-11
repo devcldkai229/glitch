@@ -139,6 +139,9 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.CommunityHeader, 
 		if errors.Is(err, postgres.ErrVersionConflict) {
 			return ports.CommunityHeader{}, apperrors.ErrVersionConflict
 		}
+		if errors.Is(err, postgres.ErrInvalidState) {
+			return ports.CommunityHeader{}, apperrors.ErrInvalidState // the platform holds it
+		}
 		return ports.CommunityHeader{}, err
 	}
 	return out, nil

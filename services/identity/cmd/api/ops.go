@@ -7,6 +7,7 @@ import (
 
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"github.com/devcldkai229/glitch/libs/go/platform/opsauth"
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/localauth"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
@@ -19,6 +20,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/staff"
 	"github.com/devcldkai229/glitch/services/identity/internal/platform/secretbox"
 	"github.com/devcldkai229/glitch/services/identity/internal/ports"
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -92,7 +94,7 @@ func countOps(result string) {
 
 // wireOps builds the staff realm, or a disabled one when AUTH_OPS_ISSUER is
 // unset. userSigner is the user realm signer: the ops key must differ.
-func wireOps(ctx context.Context, cfg config.Config, db *postgres.DB, userSigner *localauth.Signer, mail ports.StaffMailer) httpapi.OpsDeps {
+func wireOps(ctx context.Context, cfg config.Config, db *postgres.DB, userSigner *localauth.Signer, mail ports.StaffMailer, evictUser func(context.Context, uuid.UUID)) httpapi.OpsDeps {
 	if !cfg.OpsEnabled() {
 		log.Printf("ops realm: disabled (AUTH_OPS_ISSUER unset); /ops routes answer 503")
 		return httpapi.OpsDeps{}
@@ -122,17 +124,27 @@ func wireOps(ctx context.Context, cfg config.Config, db *postgres.DB, userSigner
 	introspect := &opsintrospect.Handler{Store: store}
 	approvals := &opsapprovals.Service{Store: store}
 	go expireOpsAudit(ctx, store)
-	go reconcileApprovals(ctx, &opsapprovals.Reconciler{Service: approvals})
+	calls := &httpapi.ServiceCalls{Keys: cfg.OpsServiceKeys, URLs: cfg.OpsServiceURLs,
+		Client: obs.BreakerClient(10*time.Second, obs.NewBreaker("identity", "ops-services"))}
+	lookups := map[string]opsapprovals.ExecutionLookup{}
+	for service := range cfg.OpsServiceKeys {
+		lookups[service] = calls.Lookup(service)
+	}
+	go reconcileApprovals(ctx, &opsapprovals.Reconciler{Service: approvals, Lookups: lookups})
 	guard := httpapi.NewOpsGuard(cfg.OpsIssuer, signer.PublicKey, introspect, approvals, store.AppendAudit)
-	log.Printf("ops realm: enabled issuer=%s", cfg.OpsIssuer)
+	kit := httpapi.NewOpsKit(opskit.New(opskit.Config{Service: "identity"}, db.Pool, "identity"), guard)
+	log.Printf("ops realm: enabled issuer=%s services=%d", cfg.OpsIssuer, len(cfg.OpsServiceKeys))
 	return httpapi.OpsDeps{
 		BFFKey: cfg.OpsBFFKey,
 		Login: &stafflogin.Service{
 			Store: store, Hasher: hasher, Sealer: box, Tokens: signer.OpsTokens(), Metrics: countOps,
 		},
-		Enrol:      &staffenrol.Service{Store: store, Hasher: hasher, Sealer: box},
-		Introspect: introspect,
-		JWKS:       signer.JWKS,
+		Enrol:       &staffenrol.Service{Store: store, Hasher: hasher, Sealer: box},
+		Introspect:  introspect,
+		JWKS:        signer.JWKS,
+		ServiceKeys: cfg.OpsServiceKeys,
+		Center: &httpapi.OpsCenter{Kit: kit, UserIssuer: cfg.Issuer, EvictUser: evictUser,
+			RemoteAudit: calls.Audit, Flags: httpapi.NewOpsFlags(kit)},
 		V1: httpapi.OpsV1Deps{
 			Guard: guard, Approvals: approvals,
 			Staff: &staffadmin.Service{Store: store, Approvals: approvals, Mail: mail},

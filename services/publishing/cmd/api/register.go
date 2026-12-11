@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 
 	httpapi "github.com/devcldkai229/glitch/services/publishing/internal/adapters/inbound/http"
@@ -39,5 +40,12 @@ func register(_ context.Context, cfg config.Config, pool *pgxpool.Pool) func(mux
 	} else {
 		log.Printf("publishing: S3_ENDPOINT unset, media uploads are off")
 	}
-	return httpapi.RegisterGlints(svc)
+	routes := httpapi.RegisterGlints(svc)
+	return func(mux *http.ServeMux, authMW, internalMW func(http.Handler) http.Handler) {
+		routes(mux, authMW, internalMW)
+		ops := opskit.New(opskit.FromEnv("publishing"), pool, "publishing")
+		ops.QueueSQL = opskit.OutboxQueue("publishing")
+		ops.MountCommon(mux)
+		httpapi.RegisterOps(mux, ops, store)
+	}
 }

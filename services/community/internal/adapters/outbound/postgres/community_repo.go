@@ -635,7 +635,7 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			Where("id = ? AND version = ? AND deleted_at IS NULL", in.ID, in.ExpectedVersion).
 			Updates(updates)
 		if res.Error != nil {
-			return res.Error
+			return opsHeld(res.Error)
 		}
 		if res.RowsAffected == 0 {
 			return ErrVersionConflict
@@ -811,7 +811,7 @@ func (r *CommunityRepo) TransitionLifecycle(ctx context.Context, in ports.Lifecy
 			Where("id = ? AND version = ? AND deleted_at IS NULL", in.ID, in.ExpectedVersion).
 			Updates(updates)
 		if res.Error != nil {
-			return res.Error
+			return opsHeld(res.Error)
 		}
 		if res.RowsAffected == 0 {
 			return ErrVersionConflict

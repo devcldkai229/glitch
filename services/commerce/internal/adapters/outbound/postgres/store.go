@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/devcldkai229/glitch/libs/go/platform/events"
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	"time"
 
 	"github.com/google/uuid"
@@ -433,6 +434,9 @@ func (s *Store) Refund(ctx context.Context, sendID, operator uuid.UUID, now time
 			return err
 		}
 		r.State = "REFUNDED"
+		if err := opskit.AuditTx(ctx, tx, map[string]any{"sender_id": r.SenderID, "total_units": r.Total}); err != nil {
+			return err
+		}
 		return outbox(ctx, tx, "gift_send", sendID, "gift.refunded", now, map[string]any{
 			"gift_send_id": sendID, "broadcast_id": r.BroadcastID, "sender_id": r.SenderID, "total_units": r.Total, "refunded_at": now,
 			// The windows the refund changes are those of the original send.

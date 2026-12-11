@@ -487,7 +487,7 @@ func handleClaimApproval(ap *opsapprovals.Service) http.HandlerFunc {
 			RequesterID uuid.UUID `json:"requester_id"`
 		}
 		// Identity claims and completes its own approvals in process only.
-		if !ok || readJSON(r, &req) != nil || req.Service == "identity" {
+		if !ok || readJSON(r, &req) != nil || req.Service != callingService(r) || req.Service == "identity" {
 			writeJSONError(w, http.StatusConflict, map[string]any{"error": opsauth.DeniedApprovalInvalid, "detail": string(ports.ClaimMismatch)})
 			return
 		}
@@ -519,7 +519,7 @@ func handleCompleteApproval(ap *opsapprovals.Service) http.HandlerFunc {
 			AuditID uuid.UUID `json:"audit_id"`
 		}
 		if !ok || readJSON(r, &req) != nil || (req.Outcome != "EXECUTED" && req.Outcome != "EXECUTION_FAILED") ||
-			(req.Outcome == "EXECUTED" && req.AuditID == uuid.Nil) || req.Service == "" || req.Service == "identity" {
+			(req.Outcome == "EXECUTED" && req.AuditID == uuid.Nil) || req.Service == "" || req.Service == "identity" || req.Service != callingService(r) {
 			writeError(w, http.StatusBadRequest, "invalid_input", "service and outcome EXECUTED (with audit_id) or EXECUTION_FAILED are required")
 			return
 		}

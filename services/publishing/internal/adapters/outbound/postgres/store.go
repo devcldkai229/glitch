@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/devcldkai229/glitch/libs/go/platform/events"
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	"github.com/devcldkai229/glitch/services/publishing/internal/domain/glint"
 	"github.com/devcldkai229/glitch/services/publishing/internal/ports"
 	"github.com/google/uuid"
@@ -355,6 +356,9 @@ func (s *Store) SetGone(ctx context.Context, id uuid.UUID, state string, actor u
 			return err
 		}
 		if err := invalidatePlacements(ctx, tx, id, actor, now); err != nil {
+			return err
+		}
+		if err := opskit.AuditTx(ctx, tx, map[string]any{"author_user_id": g.AuthorID, "community_id": g.CommunityID}); err != nil {
 			return err
 		}
 		return outbox(ctx, tx, "glints", id, &g.Version, EventGlintRemoved, map[string]any{

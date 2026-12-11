@@ -26,12 +26,17 @@ type OpsDeps struct {
 	JWKS       func() []byte
 	// V1 is Identity's own /ops/v1 (approvals, staff administration).
 	V1 OpsV1Deps
+	// ServiceKeys are the keys of the services that own /ops/v1 routes.
+	ServiceKeys map[string]string
+	// Center is users, cases, flags and the audit view.
+	Center *OpsCenter
 }
 
 // headerClientUA carries the browser's user agent from the ops BFF; only its hash is stored.
 const headerClientUA = "X-Glitch-Client-UA"
 
-func registerOps(mux *http.ServeMux, d OpsDeps, internalMW func(http.Handler) http.Handler) {
+func registerOps(mux *http.ServeMux, d OpsDeps) {
+	internalMW := requireServiceKey(d.ServiceKeys)
 	bff := func(h http.HandlerFunc) http.Handler {
 		if d.Login == nil {
 			return opsDisabled()
@@ -48,6 +53,12 @@ func registerOps(mux *http.ServeMux, d OpsDeps, internalMW func(http.Handler) ht
 	mux.Handle("POST /ops/auth/mfa/totp/enrol", bff(handleOpsEnrol(d.Enrol)))
 
 	registerOpsV1(mux, d.V1, internalMW)
+	if d.Center != nil {
+		d.Center.Register(mux)
+		mux.Handle("GET /internal/v1/ops/flags", internalMW(d.Center.handleInternalFlags()))
+	} else {
+		mux.Handle("GET /internal/v1/ops/flags", opsDisabled())
+	}
 
 	if d.Introspect == nil || d.JWKS == nil {
 		mux.Handle("POST /internal/v1/ops/introspect", opsDisabled())

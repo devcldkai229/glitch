@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 	"log"
 	"net/http"
@@ -124,8 +125,10 @@ func main() {
 		MinRefresh: time.Minute, Client: &http.Client{Timeout: 10 * time.Second},
 	}
 	srv := &http.Server{
-		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port,
-		Handler:           obs.HTTP("cosmetics", httpapi.NewMux(httpapi.Deps{Verifier: verifier, Service: svc, Designer: studio, InternalKey: cfg.InternalKey})),
+		Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port,
+		Handler: obs.HTTP("cosmetics", opskit.New(opskit.FromEnv("cosmetics"), pool, "cosmetics").Wrap(
+			httpapi.NewMux(httpapi.Deps{Verifier: verifier, Service: svc, Designer: studio, InternalKey: cfg.InternalKey}),
+			func(mux *http.ServeMux, k *opskit.Kit) { httpapi.RegisterOps(mux, k, svc.ResetCatalogCache) })),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {

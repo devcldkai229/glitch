@@ -20,6 +20,7 @@ import (
 	"github.com/devcldkai229/glitch/services/broadcast/internal/config"
 
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 )
 
 // register wires GLITCH Live (GL-ADR-040/041) and starts the ready watcher.
@@ -72,5 +73,12 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 			obs.Logf(ctx, "broadcast: ffmpeg not found (LIVE_FFMPEG_PATH): live thumbnails are off")
 		}
 	}
-	return httpapi.RegisterLive(svc)
+	routes := httpapi.RegisterLive(svc)
+	return func(mux *http.ServeMux, authMW, internalMW func(http.Handler) http.Handler) {
+		routes(mux, authMW, internalMW)
+		ops := opskit.New(opskit.FromEnv("broadcast"), pool, "broadcast")
+		ops.QueueSQL = opskit.OutboxQueue("broadcast")
+		ops.MountCommon(mux)
+		httpapi.RegisterOps(mux, ops, svc)
+	}
 }

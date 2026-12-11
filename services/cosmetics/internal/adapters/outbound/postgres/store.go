@@ -199,7 +199,7 @@ func retireMissing(ctx context.Context, tx pgx.Tx, c catalog.Catalog) error {
 		  WHERE origin = 'CATALOG' AND status IN ('PUBLISHED', 'RETIRED')
 		    AND status IS DISTINCT FROM CASE WHEN slug = ANY($1) THEN 'PUBLISHED' ELSE 'RETIRED' END`, cols},
 		{`UPDATE cosmetics.items SET status = CASE WHEN slug = ANY($1) THEN 'PUBLISHED' ELSE 'RETIRED' END, updated_at = now(), version = version + 1
-		  WHERE origin = 'CATALOG' AND kind <> 'GIFT_EFFECT' AND status IN ('PUBLISHED', 'RETIRED')
+		  WHERE origin = 'CATALOG' AND kind <> 'GIFT_EFFECT' AND ops_retired_at IS NULL AND status IN ('PUBLISHED', 'RETIRED')
 		    AND status IS DISTINCT FROM CASE WHEN slug = ANY($1) THEN 'PUBLISHED' ELSE 'RETIRED' END`, items},
 		{`UPDATE cosmetics.decorated_sets SET status = CASE WHEN slug = ANY($1) THEN 'PUBLISHED' ELSE 'RETIRED' END, updated_at = now(), version = version + 1
 		  WHERE origin = 'CATALOG' AND status IN ('PUBLISHED', 'RETIRED')

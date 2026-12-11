@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	httpapi "github.com/devcldkai229/glitch/services/payment/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/payment/internal/config"
 	"github.com/devcldkai229/glitch/services/payment/internal/wiring"
@@ -52,10 +53,12 @@ func main() {
 	if pc != nil {
 		webhookKey = pc.ChecksumKey()
 	}
+	ops := opskit.New(opskit.FromEnv("payment"), pool, "payment")
+	ops.QueueSQL = opskit.OutboxQueue("payment")
 	srv := &http.Server{
 		Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port,
-		Handler: obs.HTTP("payment", httpapi.NewMux(httpapi.Deps{Service: svc, Store: store, DB: pool,
-			InternalKey: cfg.InternalKey, WebhookKey: webhookKey})),
+		Handler: obs.HTTP("payment", opskit.GateRoutes(opskit.FromEnv("payment"), httpapi.NewMux(httpapi.Deps{Service: svc, Store: store, DB: pool,
+			InternalKey: cfg.InternalKey, WebhookKey: webhookKey, Ops: ops}), map[string]string{"POST /internal/v1/intents": "platform.payments.enabled"})),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {

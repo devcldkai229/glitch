@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/payos"
 	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/postgres"
 	app "github.com/devcldkai229/glitch/services/payment/internal/application/intents"
@@ -35,6 +36,8 @@ type Deps struct {
 	// WebhookKey is the PayOS checksum key ("" when PayOS is off: the
 	// webhook answers 503).
 	WebhookKey string
+	// Ops is the operator surface (/ops/v1); nil leaves it unmounted.
+	Ops *opskit.Kit
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -228,6 +231,14 @@ func NewMux(d Deps) *http.ServeMux {
 			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON")
 			return
 		}
+		if strings.HasPrefix(b.RequestedBy, "operator:") {
+			opskit.Gone().ServeHTTP(w, r)
+			return
+		}
+		if !strings.HasPrefix(b.RequestedBy, "owner:") || b.Reason == "OPERATOR" {
+			writeError(w, http.StatusBadRequest, "invalid_input", "requested_by is owner:<service> and the reason is not OPERATOR")
+			return
+		}
 		it, err := d.Service.RequestRefund(r.Context(), app.RefundInput{Intent: v, Key: r.Header.Get("Idempotency-Key"),
 			Reason: b.Reason, RequestedBy: b.RequestedBy})
 		if err != nil {
@@ -236,70 +247,16 @@ func NewMux(d Deps) *http.ServeMux {
 		}
 		writeJSON(w, http.StatusOK, intentJSON(it))
 	}))
-	mux.Handle("POST /internal/v1/refunds/{id}/retry", requireKey(d.InternalKey, func(w http.ResponseWriter, r *http.Request) {
-		v, ok := id(w, r)
-		if !ok {
-			return
-		}
-		var b struct {
-			OperatorID string `json:"operator_id"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON")
-			return
-		}
-		rf, err := d.Service.RetryRefund(r.Context(), v, b.OperatorID)
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, refundJSON(&rf))
-	}))
-	// DRIFT-26: an operator made the bank transfer for a refund the provider
-	// cannot make; records it (refund SUCCEEDED, intent REFUNDED, one event).
-	mux.Handle("POST /internal/v1/refunds/{id}/manual-settle", requireKey(d.InternalKey, func(w http.ResponseWriter, r *http.Request) {
-		v, ok := id(w, r)
-		if !ok {
-			return
-		}
-		var b struct {
-			OperatorID    string `json:"operator_id"`
-			BankReference string `json:"bank_reference"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON")
-			return
-		}
-		it, err := d.Service.SettleRefundManually(r.Context(), v, b.OperatorID, b.BankReference)
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, intentJSON(it))
-	}))
-	mux.Handle("GET /internal/v1/outbox/dead-letters", requireKey(d.InternalKey, func(w http.ResponseWriter, r *http.Request) {
-		list, err := d.Store.DeadLetters(r.Context(), 100)
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"items": list})
-	}))
-	mux.Handle("POST /internal/v1/outbox/dead-letters/replay", requireKey(d.InternalKey, func(w http.ResponseWriter, r *http.Request) {
-		var b struct {
-			EventIDs []uuid.UUID `json:"event_ids"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&b); err != nil || len(b.EventIDs) == 0 || len(b.EventIDs) > 500 {
-			writeError(w, http.StatusBadRequest, "invalid_input", "event_ids: 1..500 ids")
-			return
-		}
-		n, err := d.Store.ReplayDeadLetters(r.Context(), b.EventIDs)
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]int64{"replayed": n})
-	}))
+	// Operator routes moved to /ops/v1 (GL-ADR-068): an internal key names a
+	// service, never a person.
+	gone := requireKey(d.InternalKey, opskit.Gone().ServeHTTP)
+	mux.Handle("POST /internal/v1/refunds/{id}/retry", gone)
+	mux.Handle("POST /internal/v1/refunds/{id}/manual-settle", gone)
+	mux.Handle("GET /internal/v1/outbox/dead-letters", gone)
+	mux.Handle("POST /internal/v1/outbox/dead-letters/replay", gone)
+	if d.Ops != nil {
+		registerOps(mux, d)
+	}
 	registerVault(mux, d)
 	// PayOS webhook (public, behind Traefik): verify the signature, store
 	// the notification once, answer 200 at once; the worker applies it.

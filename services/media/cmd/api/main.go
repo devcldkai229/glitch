@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	"log"
 	"net/http"
 	"os"
@@ -89,8 +90,10 @@ func main() {
 		MinRefresh: time.Minute, Client: &http.Client{Timeout: 10 * time.Second},
 	}
 	srv := &http.Server{
-		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port,
-		Handler:           obs.HTTP("media", httpapi.NewMux(httpapi.Deps{Verifier: verifier, Voice: svc, Webhooks: lk, InternalKey: cfg.InternalKey})),
+		Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port,
+		Handler: obs.HTTP("media", opskit.New(opskit.FromEnv("media"), pool, "media").Wrap(
+			httpapi.NewMux(httpapi.Deps{Verifier: verifier, Voice: svc, Webhooks: lk, InternalKey: cfg.InternalKey}),
+			func(mux *http.ServeMux, k *opskit.Kit) { httpapi.RegisterOps(mux, k, svc) })),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {

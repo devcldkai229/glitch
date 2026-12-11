@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	httpapi "github.com/devcldkai229/glitch/services/commerce/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/commerce/internal/auth"
 	"github.com/devcldkai229/glitch/services/commerce/internal/config"
@@ -54,10 +55,10 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port,
-		Handler: obs.HTTP("commerce", httpapi.NewMux(httpapi.Deps{
+		Handler: obs.HTTP("commerce", opskit.GateRoutes(opskit.FromEnv("commerce"), httpapi.NewMux(httpapi.Deps{
 			Verifier: verifier, DB: pool, InternalKey: cfg.InternalKey,
 			Register: register(ctx, cfg, pool),
-		})),
+		}), map[string]string{"POST /v1/broadcasts/{id}/gifts": "platform.gifts.enabled"})),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {

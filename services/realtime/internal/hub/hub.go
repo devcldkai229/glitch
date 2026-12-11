@@ -261,6 +261,12 @@ func (h *Hub) Dispatch(channel string, payload []byte) {
 	if !ok {
 		return
 	}
+	if kind == protocol.KindUser {
+		if status, ok := protocol.UserStatus(payload); ok {
+			h.userStatus(id, status)
+			return
+		}
+	}
 	frame, _, err := protocol.EventFrame(payload)
 	if err != nil {
 		log.Printf("realtime: drop malformed event on %s: %v", channel, err)
@@ -288,6 +294,24 @@ func (h *Hub) Dispatch(channel string, payload []byte) {
 		}
 	}
 	s.mu.RUnlock()
+}
+
+// userStatus closes every socket of a user who is no longer ACTIVE
+// (identity.user.status_changed); a reconnect is refused at the ticket.
+func (h *Hub) userStatus(id uuid.UUID, status string) {
+	if status == "ACTIVE" {
+		return
+	}
+	s := h.userShardFor(id)
+	s.mu.RLock()
+	clients := make([]*Client, 0, len(s.subs[id]))
+	for c := range s.subs[id] {
+		clients = append(clients, c)
+	}
+	s.mu.RUnlock()
+	for _, c := range clients {
+		c.Kill(4403, "account inactive")
+	}
 }
 
 // ResyncAll implements ports.Sink.

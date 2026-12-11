@@ -40,6 +40,14 @@ const CreateReportSQL = `
 	    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
 	    ON CONFLICT (message_id, reporter_id) DO NOTHING
 	    RETURNING ` + reportCols + `, true AS created
+	), evidence AS (
+	    -- What the message said when it was first reported (GL-ADR-068).
+	    INSERT INTO messaging.report_evidence (message_id, community_id, channel_id, author_user_id, body_text, attachments, message_at)
+	    SELECT m.id, $2, m.channel_id, m.author_user_id, m.body_text,
+	           coalesce((SELECT jsonb_agg(jsonb_build_object('asset_id', a.asset_id, 'filename', a.filename_snapshot, 'mime', a.mime_snapshot) ORDER BY a.position)
+	                     FROM messaging.message_attachments a WHERE a.message_id = m.id), '[]'::jsonb), m.created_at
+	      FROM messaging.messages m WHERE m.id = $4 AND EXISTS (SELECT 1 FROM ins)
+	    ON CONFLICT (message_id) DO NOTHING
 	)
 	SELECT * FROM ins
 	UNION ALL

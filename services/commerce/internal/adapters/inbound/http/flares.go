@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	app "github.com/devcldkai229/glitch/services/commerce/internal/application/flares"
 	"github.com/devcldkai229/glitch/services/commerce/internal/auth"
 	"github.com/devcldkai229/glitch/services/commerce/internal/domain/coins"
@@ -266,39 +267,9 @@ func RegisterFlares(svc *app.Service) func(mux *http.ServeMux, authMW, internalM
 			writeJSON(w, http.StatusOK, packOrderJSON(o))
 		})
 
-		// Support tooling (internal key): refund once, ledger health.
-		mux.Handle("POST /internal/v1/gift-sends/{id}/refund", internalMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			sid, err := uuid.Parse(r.PathValue("id"))
-			if err != nil {
-				writeError(w, http.StatusBadRequest, "invalid_input", "id must be a UUID")
-				return
-			}
-			var b struct {
-				OperatorID uuid.UUID `json:"operator_id"`
-			}
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b); err != nil || b.OperatorID == uuid.Nil {
-				writeError(w, http.StatusBadRequest, "invalid_input", "operator_id is required")
-				return
-			}
-			rc, err := svc.Refund(r.Context(), sid, b.OperatorID)
-			if err != nil {
-				writeFlaresError(w, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, receiptJSON(rc))
-		})))
-		mux.Handle("GET /internal/v1/reconciliation", internalMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			rep, err := svc.Reconcile(r.Context())
-			if err != nil {
-				writeFlaresError(w, err)
-				return
-			}
-			ms := make([]map[string]any, len(rep.Mismatches))
-			for i, m := range rep.Mismatches {
-				ms[i] = map[string]any{"account_id": m.AccountID, "cached": m.Cached, "entries": m.Entries}
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"accounts": rep.Accounts, "mismatches": ms, "imbalance": rep.Imbalance})
-		})))
+		// Support tooling moved to /ops/v1 (GL-ADR-068).
+		mux.Handle("POST /internal/v1/gift-sends/{id}/refund", internalMW(opskit.Gone()))
+		mux.Handle("GET /internal/v1/reconciliation", internalMW(opskit.Gone()))
 	}
 }
 

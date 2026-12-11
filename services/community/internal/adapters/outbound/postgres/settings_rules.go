@@ -11,6 +11,8 @@ type communitySettingsDoc struct {
 	Rules     []string        `json:"rules"`
 	AI        *aiSettingsJSON `json:"ai"`
 	TopicKeys []string        `json:"topic_keys"`
+	// OpsAIDisabled is the platform's AI switch for the community (GL-ADR-068).
+	OpsAIDisabled bool `json:"ops_ai_disabled"`
 }
 
 // aiSettingsJSON is the stored shape of settings.ai.
@@ -42,7 +44,8 @@ func aiFromSettings(raw []byte) ports.AISettings {
 	if err := json.Unmarshal(raw, &doc); err != nil || doc.AI == nil {
 		return ports.AISettings{}
 	}
-	out := ports.AISettings{Enabled: doc.AI.Enabled}
+	// The platform's switch wins over the owner's (GL-ADR-068).
+	out := ports.AISettings{Enabled: doc.AI.Enabled && !doc.OpsAIDisabled}
 	for _, s := range doc.AI.DisabledChannelIDs {
 		if id, err := uuid.Parse(s); err == nil {
 			out.DisabledChannelIDs = append(out.DisabledChannelIDs, id)

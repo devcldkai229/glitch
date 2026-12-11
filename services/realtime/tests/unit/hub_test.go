@@ -423,3 +423,37 @@ func userEnvelope(t *testing.T, eventType string, userID, channelID uuid.UUID) [
 	}
 	return b
 }
+
+// TestHubClosesSocketsOfAnInactiveUser: an operator suspended the account.
+func TestHubClosesSocketsOfAnInactiveUser(t *testing.T) {
+	t.Parallel()
+	h := hub.New(&fakePubSub{}, hub.Options{})
+	me, other := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	mine, stranger := register(t, h, me), register(t, h, other)
+	send := func(status string) {
+		ev, _ := json.Marshal(map[string]any{"event_id": uuid.NewString(), "event_type": "identity.user.status_changed",
+			"payload": map[string]any{"user_id": me.String(), "status": status}})
+		h.Dispatch(protocol.UserChannelName(me), ev)
+	}
+	dead := func(c *hub.Client) bool {
+		select {
+		case <-c.Dead():
+			return true
+		default:
+			return false
+		}
+	}
+	send("ACTIVE")
+	if dead(mine) {
+		t.Fatal("an ACTIVE user keeps the socket")
+	}
+	send("SUSPENDED")
+	if !dead(mine) || dead(stranger) {
+		t.Fatal("only the suspended user's sockets close")
+	}
+	select {
+	case f := <-mine.Send():
+		t.Fatalf("the event is not for clients: %s", f)
+	default:
+	}
+}

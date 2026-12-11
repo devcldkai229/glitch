@@ -21,9 +21,9 @@ func TestOpsV1OverHTTP(t *testing.T) {
 	ctx := context.Background()
 	const internalKey = "e2e-internal-key-0123456789abcdef"
 	srv := httptest.NewServer(httpapi.NewMux(httpapi.Deps{
-		InternalKey: internalKey,
 		Ops: httpapi.OpsDeps{
-			BFFKey: "ops-bff", Login: g.login, Enrol: g.enrol, Introspect: g.introspec, JWKS: g.signer.JWKS,
+			ServiceKeys: map[string]string{"payment": internalKey},
+			BFFKey:      "ops-bff", Login: g.login, Enrol: g.enrol, Introspect: g.introspec, JWKS: g.signer.JWKS,
 			V1: httpapi.OpsV1Deps{
 				Guard:     httpapi.NewOpsGuard(opsIssuer, g.signer.PublicKey, g.introspec, g.ap, g.repo.AppendAudit),
 				Approvals: g.ap, Staff: g.admin,
@@ -160,7 +160,7 @@ func TestOpsV1OverHTTP(t *testing.T) {
 	if s != 401 && s != 403 {
 		t.Fatalf("internal claim with an ops token: %d", s)
 	}
-	s, out = call("POST", "/internal/v1/ops/approvals/"+id+"/claim", "", hdr{"X-Glitch-Internal-Key": internalKey}, map[string]any{})
+	s, out = call("POST", "/internal/v1/ops/approvals/"+id+"/claim", "", hdr{"X-Glitch-Internal-Key": internalKey}, map[string]any{"service": "payment"})
 	want("internal claim of nothing", 409, opsauth.DeniedApprovalInvalid, s, out)
 
 	// B's session is ended: the unexpired token no longer writes.

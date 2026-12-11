@@ -378,6 +378,9 @@ func (s *Service) RequestRefund(ctx context.Context, in RefundInput) (ports.Inte
 	case err != nil:
 		return ports.Intent{}, err
 	}
+	if !created && r.Key != in.Key && strings.HasPrefix(in.RequestedBy, "operator:") {
+		return ports.Intent{}, fmt.Errorf("%w: another refund of this payment is live", ErrConflict)
+	}
 	if created && s.Metrics != nil {
 		s.Metrics.Refund(r.Reason, "requested")
 	}
@@ -489,7 +492,7 @@ func (s *Service) RetryRefund(ctx context.Context, id uuid.UUID, operator string
 	case errors.Is(err, ports.ErrNotFound):
 		return r, ErrNotFound
 	case errors.Is(err, ports.ErrConflict):
-		return r, fmt.Errorf("%w: another refund of this payment is live", ErrConflict)
+		return r, fmt.Errorf("%w: the refund is not FAILED, or another refund of this payment is live", ErrConflict)
 	}
 	return r, err
 }

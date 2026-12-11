@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs/obsgrpc"
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	"github.com/devcldkai229/glitch/services/community/internal/application/discovery"
 	"log"
 	"net/http"
@@ -287,9 +288,11 @@ func main() {
 		ListAuditLog:                &listauditlog.Handler{Users: users, Repo: repo},
 	})
 
+	ops := opskit.New(opskit.FromEnv("community"), db.Pool, "community")
+	ops.QueueSQL = opskit.OutboxQueue("community")
 	srv := &http.Server{
 		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
-		Handler:           obs.HTTP("community", mux),
+		Handler:           obs.HTTP("community", ops.Wrap(mux, httpapi.RegisterOps)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

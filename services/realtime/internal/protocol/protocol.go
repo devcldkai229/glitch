@@ -3,6 +3,7 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -177,6 +178,25 @@ type eventData struct {
 type EventMeta struct {
 	Type   string
 	UserID uuid.UUID // payload user_id, uuid.Nil when absent
+}
+
+// UserStatus reads an identity.user.status_changed envelope; ok is false for
+// any other event. It is never shown to clients. An unreadable status is
+// "", which closes the sockets (fail closed).
+func UserStatus(raw []byte) (status string, ok bool) {
+	if !bytes.Contains(raw, []byte("identity.user.status_changed")) {
+		return "", false
+	}
+	var env struct {
+		EventType string `json:"event_type"`
+		Payload   struct {
+			Status string `json:"status"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(raw, &env) != nil || env.EventType != "identity.user.status_changed" {
+		return "", false
+	}
+	return env.Payload.Status, true
 }
 
 // Meta extracts EventMeta from a relay envelope.

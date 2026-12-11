@@ -547,6 +547,20 @@ func (s *Service) End(ctx context.Context, p Principal, id uuid.UUID) (View, err
 	return s.view(ctx, me, b)
 }
 
+// Terminate ends a broadcast for the platform (operator, GL-ADR-068). One
+// that is already over answers its state.
+func (s *Service) Terminate(ctx context.Context, id uuid.UUID) (live.Broadcast, error) {
+	b, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return live.Broadcast{}, fail(err)
+	}
+	to := live.StateEnded
+	if b.State == live.StateDraft {
+		to = live.StateCancelled
+	}
+	return s.finish(ctx, b, to, "OPS_TERMINATED")
+}
+
 // finish stops the composite, closes the stage and tells the live lane.
 // Side effects after the commit; each is idempotent.
 func (s *Service) finish(ctx context.Context, b live.Broadcast, to, reason string) (live.Broadcast, error) {

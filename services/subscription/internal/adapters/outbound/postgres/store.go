@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	"github.com/devcldkai229/glitch/services/subscription/internal/domain/subscription"
 	"github.com/devcldkai229/glitch/services/subscription/internal/ports"
 	"github.com/google/uuid"
@@ -289,11 +290,11 @@ func (s *Store) Subscribe(ctx context.Context, in ports.SubscribeInput) (ports.S
 		sub, err := scanSub(tx.QueryRow(ctx, `
 			INSERT INTO subscription.subscriptions (id, subscriber_type, subscriber_id, plan_version_id, status,
 			    started_at, current_period_start, current_period_end, trial_end, billing_epoch,
-			    next_transition_at, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1, $10, $6, $6)
+			    next_transition_at, cancel_at_period_end, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1, $10, coalesce($11, false), $6, $6)
 			RETURNING `+subCols,
 			in.SubscriptionID, in.SubscriberType, in.SubscriberID, in.Plan.VersionID, string(ch.Status),
-			ch.Now, *ch.PeriodStart, *ch.PeriodEnd, ch.TrialEnd, ch.NextTransitionAt))
+			ch.Now, *ch.PeriodStart, *ch.PeriodEnd, ch.TrialEnd, ch.NextTransitionAt, ch.CancelAtPeriodEnd))
 		if err != nil {
 			return err
 		}
@@ -536,6 +537,10 @@ func sideEffects(ctx context.Context, tx pgx.Tx, before, after *ports.SubState, 
 			policyVersion, after.Sub.ID, ids, keys, allowed, limits); err != nil {
 			return err
 		}
+	}
+	// An operator's change leaves its audit row in this transaction.
+	if err := opskit.AuditTx(ctx, tx, map[string]any{"subscription_id": after.Sub.ID, "period_end": after.Sub.CurrentPeriodEnd}); err != nil {
+		return err
 	}
 	return writeOutbox(ctx, tx, after, ch, issued, policyVersion)
 }

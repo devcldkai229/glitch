@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs/obsgrpc"
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	"log"
 	"net/http"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/billing"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/entitlements"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/manage"
+	"github.com/devcldkai229/glitch/services/subscription/internal/application/override"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/payments"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/paymentsim"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/quota"
@@ -124,8 +126,12 @@ func main() {
 		QuotaKey:         cfg.QuotaKey,
 		PaymentEventsKey: cfg.PaymentEventsKey,
 	})
+	ops := opskit.New(opskit.FromEnv("subscription"), db.Pool, "subscription")
+	ops.QueueSQL = opskit.OutboxQueue("subscription")
 	// HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers).
-	srv := &http.Server{Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port, Handler: obs.HTTP("subscription", mux), ReadHeaderTimeout: 5 * time.Second,
+	srv := &http.Server{Addr: os.Getenv("HTTP_BIND") + ":" + cfg.Port, Handler: obs.HTTP("subscription", ops.Wrap(mux, func(m *http.ServeMux, k *opskit.Kit) {
+		httpapi.RegisterOps(m, k, &override.Handler{Store: store})
+	})), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
 
 	go func() {

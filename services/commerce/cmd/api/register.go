@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"io"
 	"log"
 	"net/http"
 	"time"
@@ -21,10 +19,10 @@ import (
 	"github.com/devcldkai229/glitch/services/commerce/internal/catalog"
 	"github.com/devcldkai229/glitch/services/commerce/internal/config"
 	"github.com/devcldkai229/glitch/services/commerce/internal/ports"
-	"github.com/devcldkai229/glitch/services/commerce/internal/relay"
 	"github.com/devcldkai229/glitch/services/commerce/internal/sagas"
 
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 )
 
 // register wires the Flares routes (GL-ADR-042) and starts the catalog sync
@@ -114,31 +112,11 @@ func register(ctx context.Context, cfg config.Config, pool *pgxpool.Pool) func(m
 			}
 			w.WriteHeader(http.StatusNoContent)
 		})))
-		// Dead letters of the outbox (GL-ADR-049): list and replay, internal only.
-		mux.Handle("GET /internal/v1/outbox/dead-letters", internalMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			items, err := relay.DeadLetters(r.Context(), pool, 100)
-			if err != nil {
-				http.Error(w, `{"error":"unavailable"}`, http.StatusServiceUnavailable)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
-		})))
-		mux.Handle("POST /internal/v1/outbox/dead-letters/replay", internalMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var body struct {
-				EventIDs []uuid.UUID `json:"event_ids"`
-			}
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-				http.Error(w, `{"error":"invalid_input"}`, http.StatusBadRequest)
-				return
-			}
-			n, err := relay.Replay(r.Context(), pool, body.EventIDs)
-			if err != nil {
-				http.Error(w, `{"error":"unavailable"}`, http.StatusServiceUnavailable)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"replayed": n})
-		})))
+		// Operator routes live under /ops/v1 (GL-ADR-068).
+		mux.Handle("GET /internal/v1/outbox/dead-letters", internalMW(opskit.Gone()))
+		mux.Handle("POST /internal/v1/outbox/dead-letters/replay", internalMW(opskit.Gone()))
+		ops := opskit.New(opskit.FromEnv("commerce"), pool, "commerce")
+		ops.QueueSQL = opskit.OutboxQueue("commerce")
+		httpapi.RegisterOps(mux, ops, svc)
 	}
 }

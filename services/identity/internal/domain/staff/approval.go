@@ -86,6 +86,17 @@ func (s ApprovalStatus) Final() bool {
 
 var targetRefRe = regexp.MustCompile(`^[a-z_]{1,32}:[A-Za-z0-9._@*-]{1,128}$`)
 
+// ServiceOf is the service that executes a domain's actions: Identity runs
+// the control plane (platform, AI and audit switches), every other domain
+// is its own service.
+func ServiceOf(domain string) string {
+	switch domain {
+	case "governance", "platform", "audit", "case", "ai":
+		return "identity"
+	}
+	return domain
+}
+
 // ValidTargetRef checks the <type>:<id> shape of a target reference.
 func ValidTargetRef(ref string) bool { return targetRefRe.MatchString(ref) }
 
@@ -112,6 +123,7 @@ const maxSummaryBytes = 1400
 var summaryKeys = []string{
 	"staff_id", "user_id", "roles", "grant", "revoke", "status", "expires_at", "email", "display_name",
 	"refund_id", "intent_id", "gift_send_id", "settlement_id", "amount_minor", "currency",
+	"reason", "bank_reference", "subscriber_id", "subscriber_type", "plan_code", "days", "key", "value", "service", "from", "to",
 }
 
 // Summary is what the approver sees of params: all of it, unchanged. ok is

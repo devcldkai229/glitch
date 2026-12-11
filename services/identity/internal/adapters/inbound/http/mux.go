@@ -37,6 +37,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/updateprofile"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/verifyemail"
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
+	"github.com/devcldkai229/glitch/services/identity/internal/domain/opsflag"
 	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 )
 
@@ -110,7 +111,11 @@ func NewMux(deps Deps) http.Handler {
 		_, _ = w.Write([]byte("ready"))
 	})
 
-	mux.Handle("POST /auth/register", authPost(deps.InternalKey, handleRegister(deps.Register)))
+	var flags *OpsFlags
+	if deps.Ops.Center != nil {
+		flags = deps.Ops.Center.Flags
+	}
+	mux.Handle("POST /auth/register", flags.gate(opsflag.Registration, authPost(deps.InternalKey, handleRegister(deps.Register))))
 	mux.Handle("POST /auth/verify-email", authPost(deps.InternalKey, handleVerifyEmail(deps.Verify)))
 	mux.Handle("POST /auth/resend-verification", authPost(deps.InternalKey, handleResendVerification(deps.Resend)))
 	mux.Handle("POST /auth/login", authPost(deps.InternalKey, handleLogin(deps.Login)))
@@ -119,13 +124,13 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("POST /auth/token/refresh", authPost(deps.InternalKey, handleRefresh(deps.Tokens)))
 	mux.Handle("POST /auth/logout", authPost(deps.InternalKey, handleLogout(deps.Tokens)))
 	mux.HandleFunc("GET /.well-known/jwks.json", handleJWKS(deps.JWKS))
-	mux.HandleFunc("GET /auth/oauth/google/start", handleGoogleStart(deps.Google))
+	mux.Handle("GET /auth/oauth/google/start", flags.gate(opsflag.GoogleSignIn, handleGoogleStart(deps.Google)))
 	mux.HandleFunc("GET /auth/oauth/google/callback", handleGoogleCallback(deps.Google))
 	mux.Handle("POST /auth/oauth/exchange", authPost(deps.InternalKey, handleOAuthExchange(deps.Google)))
 	mux.HandleFunc("GET /.well-known/openid-configuration", handleOpenIDConfig(deps.Issuer, deps.JWKSURI))
 
 	internalMW := RequireInternalKey(deps.InternalKey)
-	registerOps(mux, deps.Ops, internalMW)
+	registerOps(mux, deps.Ops)
 	mux.Handle("POST /internal/users/provision", internalMW(http.HandlerFunc(handleProvision(deps.Provision))))
 	mux.Handle("POST /internal/users/resolve-batch", internalMW(http.HandlerFunc(handleResolveBatch(deps.ResolveBatch))))
 	mux.Handle("POST /internal/users/blocks/check", internalMW(http.HandlerFunc(handleCheckBlocks(deps.CheckBlocks))))

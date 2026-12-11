@@ -402,6 +402,45 @@ func (s *Service) Moderate(ctx context.Context, issuer, subject string, channelI
 	return p, nil
 }
 
+// OpsDisconnect removes people from a voice channel for the platform
+// (operator, GL-ADR-068): users, or everyone when users is empty. Returns
+// who left.
+func (s *Service) OpsDisconnect(ctx context.Context, channelID uuid.UUID, users []uuid.UUID) ([]uuid.UUID, error) {
+	sess, err := s.Store.OpenSession(ctx, channelID)
+	if err != nil {
+		return nil, err
+	}
+	if sess == nil {
+		return nil, ErrNotConnected
+	}
+	if len(users) == 0 {
+		rosters, err := s.Store.Rosters(ctx, []uuid.UUID{channelID})
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range rosters[channelID] {
+			users = append(users, p.UserID)
+		}
+	}
+	var out []uuid.UUID
+	for _, u := range users {
+		p, err := s.endTarget(ctx, sess, u, "DISCONNECTED_BY_PLATFORM", s.now())
+		if errors.Is(err, ErrNotConnected) {
+			continue
+		}
+		if err != nil {
+			return out, err
+		}
+		if p != nil {
+			out = append(out, u)
+		}
+	}
+	if len(out) == 0 {
+		return nil, ErrNotConnected
+	}
+	return out, nil
+}
+
 func (s *Service) endTarget(ctx context.Context, sess *ports.Session, targetID uuid.UUID, reason string, now time.Time) (*ports.Participant, error) {
 	rosters, err := s.Store.Rosters(ctx, []uuid.UUID{sess.ChannelID})
 	if err != nil {
