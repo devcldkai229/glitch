@@ -286,6 +286,66 @@ func (r *StaffRepo) SetStaffStatus(ctx context.Context, id uuid.UUID, from, to s
 	})
 }
 
+// EmergencyStop suspends an ACTIVE staff member, or withdraws an INVITED one,
+// without an approval (identity-cli only; see staffsuspend.Store).
+func (r *StaffRepo) EmergencyStop(ctx context.Context, id uuid.UUID, allowLast bool, now time.Time, audit staff.AuditEntry) (ports.EmergencyStop, error) {
+	out := ports.EmergencyStop{StaffID: id}
+	err := r.inTx(ctx, func(tx pgx.Tx) error {
+		if err := adminLock(ctx, tx); err != nil {
+			return err
+		}
+		var st string
+		err := tx.QueryRow(ctx, `SELECT status FROM identity.staff_accounts WHERE id = $1 FOR UPDATE`, id).Scan(&st)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ports.ErrStaffNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("postgres: staff: emergency stop: %w", err)
+		}
+		reason := staff.RevokeStaffSuspended
+		switch staff.Status(st) {
+		case staff.StatusActive:
+			out.Status = staff.StatusSuspended
+		case staff.StatusInvited:
+			out.Status, reason = staff.StatusDisabled, staff.RevokeStaffDisabled
+		default:
+			return ports.ErrStaffConflict
+		}
+		if _, err := tx.Exec(ctx, `UPDATE identity.staff_accounts SET status = $2, updated_at = $3, version = version + 1
+			WHERE id = $1`, id, string(out.Status), now); err != nil {
+			return fmt.Errorf("postgres: staff: emergency stop: %w", err)
+		}
+		if !allowLast && staff.Status(st) == staff.StatusActive {
+			if err := requireActiveAdmin(ctx, tx, now); err != nil {
+				return err
+			}
+		}
+		if err := spendTickets(ctx, tx, id, now); err != nil {
+			return err
+		}
+		if out.SessionsRevoked, err = revokeAllSessions(ctx, tx, id, reason, now); err != nil {
+			return err
+		}
+		// Requests of a compromised account must not wait for another admin to
+		// approve them by mistake. Those it approved are already refused at
+		// claim (the approver is rechecked).
+		tag, err := tx.Exec(ctx, `UPDATE identity.ops_approvals SET status = 'CANCELLED', updated_at = $2, version = version + 1
+			WHERE requester_id = $1 AND status = 'PENDING'`, id, now)
+		if err != nil {
+			return fmt.Errorf("postgres: staff: cancel approvals: %w", err)
+		}
+		out.ApprovalsCancelled = int(tag.RowsAffected())
+		audit.Details = mergeDetails(audit.Details, map[string]any{
+			"from": st, "to": string(out.Status), "sessions_revoked": out.SessionsRevoked, "approvals_cancelled": out.ApprovalsCancelled,
+		})
+		return insertAudit(ctx, tx, audit)
+	})
+	if err != nil {
+		return ports.EmergencyStop{}, err
+	}
+	return out, nil
+}
+
 // ResetMFA removes the factors of a staff member and issues a ticket to
 // enrol again.
 func (r *StaffRepo) ResetMFA(ctx context.Context, id uuid.UUID, ticketHash []byte, expires time.Time, by ports.ExecutedBy, now time.Time, audit staff.AuditEntry) error {

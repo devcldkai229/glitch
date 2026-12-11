@@ -10,6 +10,10 @@
 //	    echoed), prints the otpauth:// URI once for an authenticator app, asks
 //	    for the first code and prints the recovery codes once.
 //	    Needs DATABASE_URL and AUTH_OPS_MFA_KEY_FILE.
+//	identity-cli staff suspend -email <e> -note <why> [-allow-last-admin]
+//	    Emergency stop (a compromised account): suspends the account, ends all
+//	    its sessions, voids its tickets and cancels its pending approval
+//	    requests, at once and without an approval. Needs DATABASE_URL.
 //
 // Nothing secret is logged or written to a file.
 package main
@@ -28,6 +32,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/staffbootstrap"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/staffenrol"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/staffsuspend"
 	"github.com/devcldkai229/glitch/services/identity/internal/platform/secretbox"
 	"github.com/google/uuid"
 	"golang.org/x/term"
@@ -44,13 +49,15 @@ func main() {
 		bootstrap(ctx, os.Args[3:])
 	case "enroll-totp":
 		enroll(ctx)
+	case "suspend":
+		suspend(ctx, os.Args[3:])
 	default:
 		usage()
 	}
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: identity-cli staff bootstrap -email <e> -display-name <n> [-linked-user <id>]\n       identity-cli staff enroll-totp")
+	fmt.Fprintln(os.Stderr, "usage: identity-cli staff bootstrap -email <e> -display-name <n> [-linked-user <id>]\n       identity-cli staff enroll-totp\n       identity-cli staff suspend -email <e> -note <why> [-allow-last-admin]")
 	os.Exit(2)
 }
 
@@ -93,6 +100,25 @@ func bootstrap(ctx context.Context, args []string) {
 	}
 	fmt.Printf("staff id: %s\ninvite expires: %s\ninvite token (shown once; hand it over out of band):\n%s\n",
 		out.StaffID, out.ExpiresAt.UTC().Format(time.RFC3339), out.InviteToken)
+}
+
+func suspend(ctx context.Context, args []string) {
+	fs := flag.NewFlagSet("suspend", flag.ExitOnError)
+	email := fs.String("email", "", "staff email")
+	note := fs.String("note", "", "why (10-500 characters, kept in the audit)")
+	last := fs.Bool("allow-last-admin", false, "proceed even when no active platform admin is left")
+	_ = fs.Parse(args)
+	db := openDB(ctx)
+	defer db.Close()
+	out, err := (&staffsuspend.Handler{Store: postgres.NewStaffRepo(db)}).Handle(ctx, staffsuspend.Input{Email: *email, Note: *note, AllowLastAdmin: *last})
+	if errors.Is(err, staffsuspend.ErrLastAdmin) {
+		fail("%v; add -allow-last-admin, then create a new admin with: identity-cli staff bootstrap", err)
+	}
+	if err != nil {
+		fail("%v", err)
+	}
+	fmt.Printf("staff id: %s\nstatus: %s\nsessions revoked: %d\npending approval requests cancelled: %d\n",
+		out.StaffID, out.Status, out.SessionsRevoked, out.ApprovalsCancelled)
 }
 
 func enroll(ctx context.Context) {

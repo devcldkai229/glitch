@@ -114,6 +114,14 @@ type ExecutedBy struct {
 	ApprovalID uuid.UUID
 }
 
+// EmergencyStop is the result of an owner-run staff suspension.
+type EmergencyStop struct {
+	StaffID            uuid.UUID
+	Status             staff.Status
+	SessionsRevoked    int
+	ApprovalsCancelled int
+}
+
 // RoleChange is a grant/revoke on one staff member.
 type RoleChange struct {
 	StaffID   uuid.UUID

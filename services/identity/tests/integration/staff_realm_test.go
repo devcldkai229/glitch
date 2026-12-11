@@ -25,6 +25,7 @@ import (
 	"github.com/devcldkai229/glitch/services/identity/internal/application/staffbootstrap"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/staffenrol"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/stafflogin"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/staffsuspend"
 	"github.com/devcldkai229/glitch/services/identity/internal/auth"
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/staff"
 	"github.com/devcldkai229/glitch/services/identity/internal/platform/secretbox"
@@ -329,6 +330,65 @@ func TestStaffRealmEndToEnd(t *testing.T) {
 	_ = e.db.Pool.QueryRow(ctx, `SELECT count(*) FROM identity.ops_audit WHERE details::text LIKE '%' || $1 || '%'`, pw).Scan(&n)
 	if n != 0 {
 		t.Fatal("a password reached the audit")
+	}
+}
+
+// The owner stops a compromised admin when only two admins exist.
+func TestStaffEmergencySuspend(t *testing.T) {
+	e := newStaffEnv(t)
+	ctx := context.Background()
+	const pw = "Correct-Horse-9x"
+	secret, _ := enrolStaff(t, e, "ana@ops.example")
+	enrolStaff(t, e, "bo@ops.example")
+	e.clk.add(time.Minute)
+	lr, err := e.login.Login(ctx, "ana@ops.example", pw, src1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := e.login.VerifyTOTP(ctx, lr.MFATicket, totp.Code(secret, totp.StepAt(e.clk.now())), src1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := &staffsuspend.Handler{Store: e.repo, Now: e.clk.now}
+	if _, err := stop.Handle(ctx, staffsuspend.Input{Email: "ana@ops.example", Note: "short"}); !errors.Is(err, staffsuspend.ErrInvalidInput) {
+		t.Fatalf("short note: %v", err)
+	}
+	if _, err := stop.Handle(ctx, staffsuspend.Input{Email: "no@ops.example", Note: "account taken over"}); !errors.Is(err, staffsuspend.ErrNotFound) {
+		t.Fatalf("unknown email: %v", err)
+	}
+	out, err := stop.Handle(ctx, staffsuspend.Input{Email: "Ana@Ops.example", Note: "account taken over"})
+	if err != nil || out.Status != staff.StatusSuspended || out.SessionsRevoked != 1 {
+		t.Fatalf("suspend: %+v %v", out, err)
+	}
+	s, err := e.repo.SessionByHandle(ctx, staff.HashOpaque("session", sess.Handle))
+	if err != nil || s.RevokedAt == nil {
+		t.Fatalf("session still live: %+v %v", s, err)
+	}
+	if _, err := e.login.Login(ctx, "ana@ops.example", pw, src1); !errors.Is(err, stafflogin.ErrInvalidCredentials) {
+		t.Fatalf("suspended admin signed in: %v", err)
+	}
+	if _, err := stop.Handle(ctx, staffsuspend.Input{Email: "ana@ops.example", Note: "account taken over"}); !errors.Is(err, staffsuspend.ErrState) {
+		t.Fatalf("second suspend: %v", err)
+	}
+	// The last admin needs the explicit flag; bootstrap then works again.
+	if _, err := stop.Handle(ctx, staffsuspend.Input{Email: "bo@ops.example", Note: "account taken over"}); !errors.Is(err, staffsuspend.ErrLastAdmin) {
+		t.Fatalf("last admin: %v", err)
+	}
+	if _, err := stop.Handle(ctx, staffsuspend.Input{Email: "bo@ops.example", Note: "account taken over", AllowLastAdmin: true}); err != nil {
+		t.Fatal(err)
+	}
+	// An invitation is withdrawn, not suspended.
+	if _, err := e.boot.Handle(ctx, staffbootstrap.Input{Email: "cy@ops.example", DisplayName: "Cy"}); err != nil {
+		t.Fatalf("bootstrap after: %v", err)
+	}
+	if out, err := stop.Handle(ctx, staffsuspend.Input{Email: "cy@ops.example", Note: "invited by mistake"}); err != nil || out.Status != staff.StatusDisabled {
+		t.Fatalf("withdraw: %+v %v", out, err)
+	}
+	var n int
+	_ = e.db.Pool.QueryRow(ctx, `SELECT count(*) FROM identity.ops_audit WHERE actor_type = 'SYSTEM'
+		AND action = 'identity.staff.status' AND reason_code = 'INCIDENT' AND details ? 'emergency'`).Scan(&n)
+	if n != 3 {
+		t.Fatalf("audit rows = %d, want 3", n)
 	}
 }
 
