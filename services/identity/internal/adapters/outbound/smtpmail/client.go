@@ -71,6 +71,12 @@ func (c *Client) SendCode(ctx context.Context, toEmail, purpose, code string) er
 	return c.send(ctx, toEmail, subject, body)
 }
 
+// SendStaffTicket emails a staff invitation or MFA reset ticket (never logged).
+func (c *Client) SendStaffTicket(ctx context.Context, toEmail, kind, ticket string) error {
+	subject, body := mailtext.StaffTicket(kind, ticket)
+	return c.send(ctx, toEmail, subject, body)
+}
+
 func (c *Client) send(ctx context.Context, toEmail, subject, body string) error {
 	to, err := mail.ParseAddress(strings.TrimSpace(toEmail))
 	if err != nil {

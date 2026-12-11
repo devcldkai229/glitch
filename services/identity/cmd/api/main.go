@@ -201,6 +201,7 @@ func main() {
 		Store: authStore, Hasher: hasher, Signer: signer,
 		Mail: mail, RefreshTTL: cfg.RefreshTTL,
 	}
+	staffMail, _ := mail.(ports.StaffMailer) // nil without a mail adapter
 	// Expired refresh tokens and email codes are deleted in batches; stopped on shutdown.
 	purgeCtx, stopPurge := context.WithCancel(context.Background())
 	defer stopPurge()
@@ -304,7 +305,7 @@ func main() {
 			Relation: &friendrelation.Handler{Profiles: repo, Friends: friendRepo},
 			DM:       &dmeligibility.Handler{Friends: friendRepo},
 		},
-		Ops: wireOps(purgeCtx, cfg, db, signer),
+		Ops: wireOps(purgeCtx, cfg, db, signer, staffMail),
 		Follows: httpapi.FollowDeps{
 			Follow:    &follows.FollowHandler{Deps: followDeps},
 			Accept:    &follows.AcceptHandler{Deps: followDeps},

@@ -128,3 +128,43 @@ groups:
           logs: '{service_name="identity"} |= "ops audit retention"'
           traces: http://localhost:16686/search?service=identity
           runbook: docs/observability/runbooks.md#ops-audit-retention
+      - alert: OpsApprovalsStale
+        # A four-eyes request expires 24 h after creation; at 12 h somebody
+        # still has time to decide it.
+        expr: max by (domain) (ops_approvals_oldest_pending_age_seconds{job="identity"}) > 43200
+        for: 5m
+        labels: { priority: P3, severity: info, channel: security, owner: team-security, service: identity }
+        annotations:
+          summary: "The oldest pending {{ $labels.domain }} approval has waited {{ $value | humanizeDuration }}."
+          impact: The request expires 24 hours after it was made and the operator has to ask again.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "ops approvals"'
+          traces: http://localhost:16686/search?service=identity
+          runbook: docs/observability/runbooks.md#ops-approvals
+      - alert: OpsApprovalExecutionStuck
+        # Claimed more than 10 min ago and the reconciler cannot tell whether
+        # the owning service executed it.
+        expr: max(ops_approvals_executing_stuck{job="identity"}) > 0
+        for: 10m
+        labels: { priority: P2, severity: warning, channel: security, owner: team-identity, service: identity }
+        annotations:
+          summary: "{{ $value | humanize }} approved operations have an unknown outcome."
+          impact: An approved action (refund, settlement, staff change) may or may not have run; asking again could run it twice.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "ops approvals"'
+          traces: http://localhost:16686/search?service=identity
+          runbook: docs/observability/runbooks.md#ops-approvals
+      - alert: OpsApprovalReconcilerStalled
+        # Stamped every minute once the realm is enabled (0 otherwise).
+        expr: |
+          (time() - max(ops_approvals_reconcile_last_run_timestamp_seconds{job="identity"})) > 600
+          and on () max(ops_approvals_reconcile_last_run_timestamp_seconds{job="identity"}) > 0
+        for: 5m
+        labels: { priority: P3, severity: info, channel: security, owner: team-identity, service: identity }
+        annotations:
+          summary: "The approval reconciler has not run for {{ $value | humanizeDuration }}."
+          impact: Approvals are not expired on time and the other approval alerts are blind; a claim still refuses an expired approval.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "ops approvals reconcile"'
+          traces: http://localhost:16686/search?service=identity
+          runbook: docs/observability/runbooks.md#ops-approvals

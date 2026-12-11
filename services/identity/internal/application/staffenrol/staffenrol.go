@@ -74,7 +74,9 @@ func (s *Service) AcceptInvite(ctx context.Context, inviteToken, password string
 	if err != nil {
 		return Accepted{}, fmt.Errorf("staffenrol: staff: %w", err)
 	}
-	if acc.Status != staff.StatusInvited {
+	// An ACTIVE account holds an open ticket only after an MFA reset; its
+	// password is always set, so the branch below always checks it.
+	if acc.Status != staff.StatusInvited && (acc.Status != staff.StatusActive || acc.PasswordHash == nil) {
 		return Accepted{}, ErrConflict
 	}
 	var newHash *string

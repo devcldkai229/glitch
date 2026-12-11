@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -46,6 +47,8 @@ type Principal struct {
 	// Approval is the approval claimed for this request by RequireApproved
 	// (nil on other routes). The handler completes it with Approvals.Complete.
 	Approval *Claimed
+
+	recordDenial func(reason string)
 }
 
 // LinkedUserID is the user account linked to the operator, when known.
@@ -67,6 +70,15 @@ func PrincipalFrom(ctx context.Context) (Principal, bool) {
 // WithPrincipal stores p in ctx (tests and in-process callers).
 func WithPrincipal(ctx context.Context, p Principal) context.Context {
 	return context.WithValue(ctx, ctxKey{}, p)
+}
+
+// RecordDenial audits (OnDeny) a refusal the handler decided itself after the
+// guard let the request through, such as a self approval. Outside a guarded
+// request it does nothing.
+func RecordDenial(ctx context.Context, reason string) {
+	if p, ok := PrincipalFrom(ctx); ok && p.recordDenial != nil {
+		p.recordDenial(reason)
+	}
 }
 
 // Denial describes a refused /ops request after the token verified. Services
@@ -106,6 +118,42 @@ type Guard struct {
 // it for the handler.
 type ClaimFunc func(r *http.Request, p Principal) (Claim, error)
 
+// Checks are the checks of contracts/ops/ops-auth.md after the role check.
+// ChecksFor derives them from the tier; RequireDynamic routes choose them.
+type Checks struct {
+	Introspect  bool // live session and roles from Identity (T1+)
+	StepUp      bool // MFA within StepUpWindow (T2+)
+	Reason      bool // X-Glitch-Ops-Reason from the catalogue (T1+)
+	Idempotency bool // Idempotency-Key (T2+)
+	Approval    bool // a claimed approval (T3 actions)
+}
+
+// ChecksFor is what the tier of p requires.
+func ChecksFor(p Permission) Checks {
+	return Checks{
+		Introspect: p.Tier >= T1, StepUp: p.Tier.NeedsStepUp(), Reason: p.Tier.NeedsReason(),
+		Idempotency: p.Tier.NeedsIdempotencyKey(), Approval: p.NeedsApproval(),
+	}
+}
+
+// RequestError is a refusal a Resolver decides itself (unknown target,
+// action that cannot be approved); the guard writes it and audits it.
+type RequestError struct {
+	Status int
+	Code   string
+	Msg    string
+}
+
+func (e *RequestError) Error() string { return "opsauth: " + e.Code }
+
+// Resolver picks the permission and checks of a request whose permission
+// depends on its target, for example the approved_by permission of the
+// approval being decided. It runs after the token verified and may read
+// r.Body if it restores it. A *RequestError is answered as is; any other
+// error is a 503. Checks.Approval is ignored: such routes are not executed
+// under an approval.
+type Resolver func(r *http.Request, claims Claims) (permID string, c Checks, err error)
+
 // Require wraps next with the checks of contracts/ops/ops-auth.md for perm.
 // It panics at registration when perm is not in the catalogue, is
 // grant_only, or needs an approval (use RequireApproved).
@@ -114,7 +162,10 @@ func (g *Guard) Require(permID string, next http.Handler) http.Handler {
 	if perm.NeedsApproval() {
 		panic("opsauth: " + permID + " needs an approval; use RequireApproved")
 	}
-	return g.wrap(perm, nil, next)
+	if perm.GrantOnly {
+		panic("opsauth: " + permID + " is grant_only; use the break-glass check")
+	}
+	return g.handler(func(*http.Request, Claims) (Permission, Checks, error) { return perm, ChecksFor(perm), nil }, nil, next)
 }
 
 // RequireApproved is Require for actions that need an approval: before next
@@ -126,16 +177,37 @@ func (g *Guard) RequireApproved(permID string, claim ClaimFunc, next http.Handle
 	if !perm.NeedsApproval() {
 		panic("opsauth: " + permID + " needs no approval; use Require")
 	}
+	if perm.GrantOnly {
+		panic("opsauth: " + permID + " is grant_only; use the break-glass check")
+	}
 	if claim == nil {
 		panic("opsauth: RequireApproved needs a ClaimFunc")
 	}
-	return g.wrap(perm, claim, next)
+	return g.handler(func(*http.Request, Claims) (Permission, Checks, error) { return perm, ChecksFor(perm), nil }, claim, next)
 }
 
-func (g *Guard) wrap(perm Permission, claim ClaimFunc, next http.Handler) http.Handler {
-	if perm.GrantOnly {
-		panic("opsauth: " + perm.ID + " is grant_only; use the break-glass check")
+// RequireDynamic wraps next with the checks resolve chooses per request.
+func (g *Guard) RequireDynamic(resolve Resolver, next http.Handler) http.Handler {
+	if resolve == nil {
+		panic("opsauth: RequireDynamic needs a Resolver")
 	}
+	return g.handler(func(r *http.Request, c Claims) (Permission, Checks, error) {
+		id, checks, err := resolve(r, c)
+		if err != nil {
+			return Permission{}, Checks{}, err
+		}
+		perm, ok := Lookup(id)
+		if !ok || perm.GrantOnly {
+			return Permission{}, Checks{}, fmt.Errorf("opsauth: resolver chose %q", id)
+		}
+		checks.Approval = false
+		return perm, checks, nil
+	}, nil, next)
+}
+
+type resolveFunc func(r *http.Request, c Claims) (Permission, Checks, error)
+
+func (g *Guard) handler(resolve resolveFunc, claim ClaimFunc, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if g == nil || g.Verifier == nil {
 			WriteError(w, http.StatusServiceUnavailable, "ops_disabled", "ops routes are not configured")
@@ -156,23 +228,39 @@ func (g *Guard) wrap(perm Permission, claim ClaimFunc, next http.Handler) http.H
 			return
 		}
 		p := Principal{
-			Claims: claims, Permission: perm, PolicyVersion: PolicyVersion,
+			Claims: claims, PolicyVersion: PolicyVersion,
 			RequestID: obs.RequestID(ctx), CorrelationID: obs.CorrelationID(ctx),
 		}
-		deny := func(status int, code, msg string, extra map[string]any) {
-			actions.WithLabelValues(g.Service, perm.ID, perm.Tier.String(), "denied").Inc()
+		headersOK := g.readHeaders(&p, r)
+		record := func(code string) {
 			if g.OnDeny != nil {
 				g.OnDeny(ctx, Denial{
-					Permission: perm, Claims: claims, Reason: code, ReasonCode: p.ReasonCode,
+					Permission: p.Permission, Claims: claims, Reason: code, ReasonCode: p.ReasonCode,
 					TargetPath: r.URL.Path, RequestID: p.RequestID, Correlation: p.CorrelationID,
 					PolicyVer: PolicyVersion, ApprovalID: p.ApprovalID, CaseID: p.CaseID,
 					OccurredAt: now(), IdempotencyK: p.IdempotencyKey,
 				})
 			}
+		}
+		deny := func(status int, code, msg string, extra map[string]any) {
+			actions.WithLabelValues(g.Service, labelOr(p.Permission.ID), p.Permission.Tier.String(), "denied").Inc()
+			record(code)
 			writeErrorExtra(w, status, code, msg, extra)
 		}
-		// Headers first, so every DENIED row carries the reason, case and approval.
-		if !g.readHeaders(&p, r) {
+		perm, checks, err := resolve(r, claims)
+		if err != nil {
+			var re *RequestError
+			if errors.As(err, &re) {
+				deny(re.Status, re.Code, re.Msg, nil)
+				return
+			}
+			WriteError(w, http.StatusServiceUnavailable, "authority_unavailable", "ops authority unavailable")
+			return
+		}
+		p.Permission = perm
+		// Headers are read before any refusal, so every DENIED row carries
+		// the reason, case and approval.
+		if !headersOK {
 			deny(http.StatusBadRequest, DeniedInvalidHeader, "malformed ops header", nil)
 			return
 		}
@@ -185,7 +273,7 @@ func (g *Guard) wrap(perm Permission, claim ClaimFunc, next http.Handler) http.H
 			return
 		}
 		mfaAt := claims.MFAAt
-		if perm.Tier >= T1 {
+		if checks.Introspect {
 			if g.Introspect == nil {
 				WriteError(w, http.StatusServiceUnavailable, "authority_unavailable", "ops authority unavailable")
 				return
@@ -215,25 +303,25 @@ func (g *Guard) wrap(perm Permission, claim ClaimFunc, next http.Handler) http.H
 			p.PolicyVersion = d.PolicyVersion
 			mfaAt = time.Unix(d.MFAAt, 0)
 		}
-		if perm.Tier.NeedsStepUp() && now().Sub(mfaAt) > StepUpWindow {
+		if checks.StepUp && now().Sub(mfaAt) > StepUpWindow {
 			deny(http.StatusForbidden, DeniedStepUp, "confirm with MFA again", nil)
 			return
 		}
-		if perm.Tier.NeedsReason() && !ValidReason(p.ReasonCode) {
+		if checks.Reason && !ValidReason(p.ReasonCode) {
 			deny(http.StatusBadRequest, DeniedReasonMissing, HeaderReason+" must be a reason code", map[string]any{"reason_codes": ReasonCodes()})
 			return
 		}
-		if perm.Tier.NeedsIdempotencyKey() && p.IdempotencyKey == "" {
+		if checks.Idempotency && p.IdempotencyKey == "" {
 			deny(http.StatusBadRequest, DeniedIdempotencyKey, HeaderIdempotency+" is required", nil)
 			return
 		}
-		if perm.NeedsApproval() && p.ApprovalID == nil {
+		if checks.Approval && p.ApprovalID == nil {
 			deny(http.StatusForbidden, DeniedApprovalRequired, "this action needs an approval",
 				map[string]any{"approval_template": map[string]any{"action": perm.ID, "approved_by": perm.ApprovedBy}})
 			return
 		}
-		if claim != nil {
-			if g.Approvals == nil {
+		if checks.Approval {
+			if claim == nil || g.Approvals == nil {
 				WriteError(w, http.StatusServiceUnavailable, "authority_unavailable", "ops authority unavailable")
 				return
 			}
@@ -254,14 +342,27 @@ func (g *Guard) wrap(perm Permission, claim ClaimFunc, next http.Handler) http.H
 			}
 			p.Approval = &claimed
 		}
+		refused := false
+		p.recordDenial = func(reason string) { refused = true; record(reason) }
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r.WithContext(WithPrincipal(ctx, p)))
 		outcome := "succeeded"
-		if rec.status >= 400 {
+		switch {
+		case refused:
+			outcome = "denied"
+		case rec.status >= 400:
 			outcome = "failed"
 		}
 		actions.WithLabelValues(g.Service, perm.ID, perm.Tier.String(), outcome).Inc()
 	})
+}
+
+// labelOr keeps the action label bounded before the permission is known.
+func labelOr(id string) string {
+	if id == "" {
+		return "unresolved"
+	}
+	return id
 }
 
 func (g *Guard) readHeaders(p *Principal, r *http.Request) bool {

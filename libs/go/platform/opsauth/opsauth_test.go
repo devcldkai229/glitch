@@ -580,3 +580,53 @@ func TestParamsHashIsCanonical(t *testing.T) {
 		t.Fatal("large integers must not lose precision")
 	}
 }
+
+func TestGuardDynamic(t *testing.T) {
+	t.Parallel()
+	run := func(g *opsauth.Guard, res opsauth.Resolver, hdr map[string]string) (*httptest.ResponseRecorder, bool) {
+		ran := false
+		h := g.RequireDynamic(res, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { ran = true }))
+		req := httptest.NewRequest(http.MethodPost, "/ops/v1/approvals", nil)
+		req.Header.Set("Authorization", "Bearer "+sign(t, baseClaims()))
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec, ran
+	}
+	choose := func(id string, c opsauth.Checks) opsauth.Resolver {
+		return func(*http.Request, opsauth.Claims) (string, opsauth.Checks, error) { return id, c, nil }
+	}
+	strict := opsauth.Checks{Introspect: true, StepUp: true, Reason: true}
+
+	for name, tc := range map[string]struct {
+		res     opsauth.Resolver
+		hdr     map[string]string
+		in      opsauth.Decision
+		status  int
+		code    string
+		denials int
+	}{
+		"allowed":            {choose("payment.refund.manual_settle", strict), writeHeaders, allowed(), 200, "", 0},
+		"permission missing": {choose("identity.staff.manage", strict), writeHeaders, allowed(), 403, opsauth.DeniedPermission, 1},
+		"reason missing":     {choose("payment.refund.manual_settle", strict), nil, allowed(), 400, opsauth.DeniedReasonMissing, 1},
+		"stale mfa": {choose("payment.refund.manual_settle", strict), writeHeaders,
+			func() opsauth.Decision { d := allowed(); d.MFAAt = now.Add(-time.Hour).Unix(); return d }(), 403, opsauth.DeniedStepUp, 1},
+		"session ended": {choose("payment.refund.manual_settle", strict), writeHeaders,
+			opsauth.Decision{StaffID: staff, PolicyVersion: 1, DeniedReason: opsauth.DeniedSessionInactive}, 401, opsauth.DeniedSessionInactive, 1},
+		"resolver refuses": {func(*http.Request, opsauth.Claims) (string, opsauth.Checks, error) {
+			return "", opsauth.Checks{}, &opsauth.RequestError{Status: 404, Code: "not_found"}
+		}, writeHeaders, allowed(), 404, "not_found", 1},
+		"resolver down": {func(*http.Request, opsauth.Claims) (string, opsauth.Checks, error) {
+			return "", opsauth.Checks{}, errors.New("db down")
+		}, writeHeaders, allowed(), 503, "authority_unavailable", 0},
+		"unknown permission": {choose("no.such.permission", strict), writeHeaders, allowed(), 503, "authority_unavailable", 0},
+	} {
+		g, denials := guard(t, &fakeIntrospector{d: tc.in})
+		rec, ran := run(g, tc.res, tc.hdr)
+		if rec.Code != tc.status || errCode(rec) != tc.code || len(*denials) != tc.denials || ran != (tc.status == 200) {
+			t.Errorf("%s: %d %q denials=%d ran=%v", name, rec.Code, errCode(rec), len(*denials), ran)
+		}
+	}
+}

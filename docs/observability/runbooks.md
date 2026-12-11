@@ -429,6 +429,12 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 - **Kiểm:** log `ops audit retention` của Identity; vòng này chạy trong tiến trình API mỗi giờ.
 - **Xử lý:** sửa lỗi DB rồi khởi động lại Identity. Không xoá tay và không tắt trigger.
 
+### <a id="ops-approvals"></a>Phê duyệt ops chờ lâu hoặc kẹt (`OpsApprovalsStale` P3, `OpsApprovalExecutionStuck` P2, `OpsApprovalReconcilerStalled` P3)
+- **`OpsApprovalsStale`:** có yêu cầu bốn mắt chờ quá 12 giờ và sẽ hết hạn ở giờ thứ 24. Nhắc một người có quyền `approved_by` của domain trong nhãn vào duyệt hoặc từ chối. Người xin và người bị tác động không tự duyệt được.
+- **`OpsApprovalExecutionStuck`:** một phê duyệt ở `EXECUTING` quá 10 phút và reconciler không biết thao tác đã chạy hay chưa. Xem cột `executing_service` và `id` trong `identity.ops_approvals` (chỉ đọc), rồi tìm dòng audit có `approval_id` đó ở service thực thi. **Không** xin duyệt lại trước khi biết kết quả, vì có thể chạy hai lần. Reconciler chưa hỏi được Payment và Commerce (Phase 2), nên hiện chỉ tự giải quyết được thao tác của Identity.
+- **`OpsApprovalReconcilerStalled`:** vòng mỗi phút trong tiến trình API của Identity không chạy. Xem log `ops approvals reconcile`; thường là lỗi DB. Phê duyệt hết hạn vẫn bị từ chối khi dùng, nên không hở quyền.
+- **Đóng khi:** không còn `EXECUTING` quá hạn và `ops_approvals_reconcile_last_run_timestamp_seconds` tăng mỗi phút. Không sửa trạng thái bằng tay.
+
 ### <a id="rate-limited"></a>Rate limit nhiều (`RateLimitedSpike`)
 - Một client bị throttle. Nếu là chính web app (vòng retry lỗi), sửa client; nếu là lạm dụng, chặn ở edge.
 

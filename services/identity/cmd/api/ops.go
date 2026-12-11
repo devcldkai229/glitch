@@ -6,15 +6,19 @@ import (
 	"time"
 
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/opsauth"
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/localauth"
 	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/postgres"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/opsapprovals"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/opsintrospect"
+	"github.com/devcldkai229/glitch/services/identity/internal/application/staffadmin"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/staffenrol"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/stafflogin"
 	"github.com/devcldkai229/glitch/services/identity/internal/config"
 	"github.com/devcldkai229/glitch/services/identity/internal/domain/staff"
 	"github.com/devcldkai229/glitch/services/identity/internal/platform/secretbox"
+	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -35,10 +39,38 @@ var (
 		Name: "ops_audit_retention_last_run_timestamp_seconds",
 		Help: "Unix time of the last completed ops audit retention pass.",
 	})
+	// domain is bounded by the permission catalogue (validated on create).
+	opsApprovalsPending = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "ops_approvals_pending",
+		Help: "PENDING four-eyes approvals by domain.",
+	}, []string{"domain"})
+	opsApprovalsOldest = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "ops_approvals_oldest_pending_age_seconds",
+		Help: "Age of the oldest PENDING approval by domain (0 when none).",
+	}, []string{"domain"})
+	opsApprovalsStuck = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "ops_approvals_executing_stuck",
+		Help: "Claims older than 10 minutes that the reconciler could not resolve.",
+	})
+	opsApprovalsExpired = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "ops_approvals_expired_total",
+		Help: "Approvals that expired undecided or unused.",
+	})
+	opsReconcileLast = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "ops_approvals_reconcile_last_run_timestamp_seconds",
+		Help: "Unix time of the last completed approval reconciler pass.",
+	})
 )
 
 func init() {
-	obs.Registry.MustRegister(opsLogins, opsStepUps, opsAuditExpired, opsRetentionLast)
+	obs.Registry.MustRegister(opsLogins, opsStepUps, opsAuditExpired, opsRetentionLast,
+		opsApprovalsPending, opsApprovalsOldest, opsApprovalsStuck, opsApprovalsExpired, opsReconcileLast)
+	for _, p := range opsauth.Permissions() {
+		if p.NeedsApproval() {
+			opsApprovalsPending.WithLabelValues(p.Domain())
+			opsApprovalsOldest.WithLabelValues(p.Domain())
+		}
+	}
 	for _, r := range []string{"password_ok", "ok", "invalid", "locked", "inactive", "mfa_missing"} {
 		opsLogins.WithLabelValues(r)
 	}
@@ -60,7 +92,7 @@ func countOps(result string) {
 
 // wireOps builds the staff realm, or a disabled one when AUTH_OPS_ISSUER is
 // unset. userSigner is the user realm signer: the ops key must differ.
-func wireOps(ctx context.Context, cfg config.Config, db *postgres.DB, userSigner *localauth.Signer) httpapi.OpsDeps {
+func wireOps(ctx context.Context, cfg config.Config, db *postgres.DB, userSigner *localauth.Signer, mail ports.StaffMailer) httpapi.OpsDeps {
 	if !cfg.OpsEnabled() {
 		log.Printf("ops realm: disabled (AUTH_OPS_ISSUER unset); /ops routes answer 503")
 		return httpapi.OpsDeps{}
@@ -87,7 +119,11 @@ func wireOps(ctx context.Context, cfg config.Config, db *postgres.DB, userSigner
 		log.Fatalf("ops realm: hasher: %v", err)
 	}
 	store := postgres.NewStaffRepo(db)
+	introspect := &opsintrospect.Handler{Store: store}
+	approvals := &opsapprovals.Service{Store: store}
 	go expireOpsAudit(ctx, store)
+	go reconcileApprovals(ctx, &opsapprovals.Reconciler{Service: approvals})
+	guard := httpapi.NewOpsGuard(cfg.OpsIssuer, signer.PublicKey, introspect, approvals, store.AppendAudit)
 	log.Printf("ops realm: enabled issuer=%s", cfg.OpsIssuer)
 	return httpapi.OpsDeps{
 		BFFKey: cfg.OpsBFFKey,
@@ -95,8 +131,46 @@ func wireOps(ctx context.Context, cfg config.Config, db *postgres.DB, userSigner
 			Store: store, Hasher: hasher, Sealer: box, Tokens: signer.OpsTokens(), Metrics: countOps,
 		},
 		Enrol:      &staffenrol.Service{Store: store, Hasher: hasher, Sealer: box},
-		Introspect: &opsintrospect.Handler{Store: store},
+		Introspect: introspect,
 		JWKS:       signer.JWKS,
+		V1: httpapi.OpsV1Deps{
+			Guard: guard, Approvals: approvals,
+			Staff: &staffadmin.Service{Store: store, Approvals: approvals, Mail: mail},
+		},
+	}
+}
+
+// reconcileApprovals expires approvals and resolves stale claims each minute.
+func reconcileApprovals(ctx context.Context, r *opsapprovals.Reconciler) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		st, err := r.RunOnce(ctx)
+		if err != nil {
+			obs.Logf(ctx, "ops approvals reconcile: %v", err)
+		} else {
+			opsApprovalsExpired.Add(float64(st.Expired))
+			opsApprovalsStuck.Set(float64(st.Stuck))
+			now := time.Now()
+			for _, p := range opsauth.Permissions() {
+				if !p.NeedsApproval() {
+					continue
+				}
+				d := p.Domain()
+				opsApprovalsPending.WithLabelValues(d).Set(float64(st.Pending[d]))
+				age := 0.0
+				if o, ok := st.Oldest[d]; ok {
+					age = now.Sub(o).Seconds()
+				}
+				opsApprovalsOldest.WithLabelValues(d).Set(age)
+			}
+			opsReconcileLast.SetToCurrentTime()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
 	}
 }
 

@@ -1,21 +1,23 @@
 # Identity ops API: staff governance and user account status
 
-GL-ADR-068 (**Proposed**). Status: **PLANNED** (staff: Phase 1; users: Phase 3). Service `services/identity`. Closes DRIFT-35 (SUSPENDED cannot be set or enforced).
+GL-ADR-068 (**Proposed**). Status: **PARTIAL** (staff routes 1–8 IMPLEMENTED 2026-12-11; users PLANNED, Phase 3). Service `services/identity`. Closes DRIFT-35 (SUSPENDED cannot be set or enforced).
 
 Common rules: [ops-auth.md](ops-auth.md), [ops-approvals.md](ops-approvals.md), [ops-audit.md](ops-audit.md). Login, token and introspection routes are in [ops-auth.md](ops-auth.md). Every write below writes an `identity.ops_audit` row in the same transaction.
 
 ## Staff (Phase 1)
 
+Approval targets: `staff:new` for route 3, `staff:{id}` for routes 4–6. Roles in approval params are sorted and unique; `expires_at` is RFC 3339 UTC or `null`. Further refusals: `409 staff_exists` (3), `409 invalid_transition` (5, 6), `503 mail_unavailable` (3, 6), `400` for an expiring `PLATFORM_ADMIN` (4), `409 last_admin` (4, 5: at least one `ACTIVE` `PLATFORM_ADMIN` remains), `403 self_action` (6). A claimed approval is spent even when the change is refused (`EXECUTION_FAILED`). `Idempotency-Key` is required and audited, not replayed: the single-use approval stops a second run.
+
 | # | Route | Permission (tier) | Body | Answer |
 |---|---|---|---|---|
 | 1 | `GET /ops/v1/staff?status=&role=&cursor=` | `identity.staff.read` (T0) | — | `200 {items: [{id, email_masked, display_name, status, roles: [{role, granted_at, expires_at}], mfa: ["TOTP"], last_login_at}], next_cursor}` |
 | 2 | `GET /ops/v1/staff/{id}` | `identity.staff.read` (T0) | — | One staff member, with role history |
-| 3 | `POST /ops/v1/staff/invite` | `identity.staff.manage` (T3) | `{email, display_name, roles: [..]}`; approval params `{"email": "<normalized>", "roles": [sorted]}` | `201 {id, status: "INVITED", invite_token, invite_expires_at}`. The invite token is shown once and handed over out of band. Roles become `ACTIVE` when the invitee finishes enrolment |
-| 4 | `POST /ops/v1/staff/{id}/roles` | `identity.role.assign` (T3) | `{grant: [..], revoke: [..], expires_at?}`; approval params `{"staff_id", "grant": [sorted], "revoke": [sorted], "expires_at"}` | `200` staff. `403 self_assignment` when `{id}` is the caller. Removing a role revokes every ops session of that staff member; adding one bumps `perm_version` so the next token carries it |
-| 5 | `POST /ops/v1/staff/{id}/status` | `identity.staff.manage` (T3) | `{status: "SUSPENDED"\|"ACTIVE"\|"DISABLED"}`; approval params `{"staff_id", "status"}` | `200`. Suspending or disabling revokes every session. `DISABLED` is final. `403 self_action` on oneself |
-| 6 | `POST /ops/v1/staff/{id}/mfa/reset` | `identity.staff.mfa_reset` (T3) | `{}`; approval params `{"staff_id"}` | `200 {enrolment_ticket, totp_uri}` shown once; old factors and recovery codes are removed; every session is revoked |
+| 3 | `POST /ops/v1/staff/invite` | `identity.staff.manage` (T3) | `{email, display_name, roles: [..]}`; approval params `{"email": "<normalized>", "display_name", "roles": [sorted]}` | `201 {id, status: "INVITED", mail_sent, invite_expires_at}`. The ticket is mailed to the invitee and never shown to an operator: a requester holding it could enrol a second identity and approve their own requests. Roles become `ACTIVE` when the invitee finishes enrolment |
+| 4 | `POST /ops/v1/staff/{id}/roles` | `identity.role.assign` (T3) | `{grant: [..], revoke: [..], expires_at?}`; approval params `{"staff_id", "grant": [sorted], "revoke": [sorted], "expires_at"}` | `200` staff. `403 self_assignment` when `{id}` is the caller. Removing a role revokes every ops session of that staff member; an added one is in the next token (5 minutes at most), because roles are read live |
+| 5 | `POST /ops/v1/staff/{id}/status` | `identity.staff.manage` (T3) | `{status: "SUSPENDED"\|"ACTIVE"\|"DISABLED"}`; approval params `{"staff_id", "status"}` | `200`. Suspending or disabling revokes every session. `INVITED → DISABLED` withdraws an invitation. `DISABLED` is final. `403 self_action` on oneself |
+| 6 | `POST /ops/v1/staff/{id}/mfa/reset` | `identity.staff.mfa_reset` (T3) | `{}`; approval params `{"staff_id"}` | `200 {mail_sent, ticket_expires_at}`. Factors, recovery codes and open tickets are removed, every session is revoked, and a 24-hour ticket is mailed to the staff member, who redeems it at `POST /ops/auth/invite/accept` with their current password. On an `INVITED` account it re-issues the invitation |
 | 7 | `GET /ops/v1/staff/{id}/sessions` | `identity.staff.read` (T0) | — | `200 {items: [{sid, created_at, last_seen_at, mfa_at, amr, revoked_at, revoke_reason}]}` (no IP or user agent, only their hashes are stored) |
-| 8 | `DELETE /ops/v1/staff/{id}/sessions[/{sid}]` | `identity.staff.sessions_revoke` (T2) | — | `204`. A staff member may always end their own sessions without this permission |
+| 8 | `DELETE /ops/v1/staff/{id}/sessions[/{sid}]` | `identity.staff.sessions_revoke` (T2) | — | `204`. A staff member without this permission ends their own session with `POST /ops/auth/logout` |
 
 Approvals: [ops-approvals.md](ops-approvals.md), served by Identity under `/ops/v1/approvals`.
 

@@ -38,3 +38,16 @@ func Code(purpose, code string) (subject, body string) {
 		"Welcome to GLITCH. Your verification code is:\n\n    " + code + "\n\n" +
 			"It expires in 15 minutes. If you did not create an account, ignore this email.\n"
 }
+
+// StaffTicket is the mail carrying a staff invitation or MFA reset ticket.
+func StaffTicket(kind, ticket string) (subject, body string) {
+	if kind == ports.StaffMailMFAReset {
+		return "Your GLITCH Operations sign-in was reset",
+			"Two GLITCH operators reset the second factor of your staff account, and every session was ended.\n\n" +
+				"Use this ticket together with your current password to set up a new authenticator:\n\n    " + ticket + "\n\n" +
+				"It expires in 24 hours. Never give it to anyone, operators included. If you did not ask for a reset, report it to security.\n"
+	}
+	return "You are invited to GLITCH Operations",
+		"You were invited to a GLITCH staff account. Use this ticket to choose a password and set up an authenticator:\n\n    " + ticket + "\n\n" +
+			"It expires in 72 hours. Never give it to anyone, the person who invited you included.\n"
+}

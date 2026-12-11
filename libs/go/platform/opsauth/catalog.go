@@ -6,7 +6,10 @@
 // generated file is older than the YAML.
 package opsauth
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // Tier is the risk tier of a permission.
 type Tier int
@@ -56,6 +59,36 @@ type Permission struct {
 
 // NeedsApproval reports whether running the action needs a four-eyes approval.
 func (p Permission) NeedsApproval() bool { return p.Tier == T3 && !p.Approve }
+
+// Permissions lists the catalogue, sorted by id.
+func Permissions() []Permission {
+	out := make([]Permission, 0, len(permissions))
+	for _, p := range permissions {
+		out = append(out, p)
+	}
+	slices.SortFunc(out, func(a, b Permission) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+// Domain is the first segment of a permission id ("payment" for
+// "payment.refund.retry").
+func (p Permission) Domain() string {
+	d, _, _ := strings.Cut(p.ID, ".")
+	return d
+}
+
+// ApprovableActions lists the T3 actions roles may approve: those whose
+// approved_by one of the roles grants.
+func ApprovableActions(roleNames []string) []string {
+	var out []string
+	for _, p := range permissions {
+		if p.NeedsApproval() && p.ApprovedBy != "" && Granted(roleNames, p.ApprovedBy) {
+			out = append(out, p.ID)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
 
 // Lookup returns the catalogue entry for id.
 func Lookup(id string) (Permission, bool) {

@@ -29,6 +29,7 @@ const (
 	TokenTTL         = 5 * time.Minute
 	MFATicketTTL     = 5 * time.Minute
 	InviteTTL        = 72 * time.Hour
+	MFAResetTTL      = 24 * time.Hour
 	EnrolTicketTTL   = 30 * time.Minute
 	MaxFailures      = 5
 	FailureWindow    = 15 * time.Minute

@@ -1414,3 +1414,69 @@ tests:
       - eval_time: 3h
         alertname: OpsAuditRetentionStalled
         exp_alerts: []
+
+  # Approvals: 11 h pending is silent, past 12 h fires per domain; an
+  # unresolved claim fires; a disabled reconciler (gauge 0) is silent.
+  - name: ops approvals
+    interval: 5m
+    input_series:
+      - series: 'ops_approvals_oldest_pending_age_seconds{job="identity", domain="payment"}'
+        values: '39600+300x40'
+      - series: 'ops_approvals_oldest_pending_age_seconds{job="identity", domain="identity"}'
+        values: '0x40'
+      - series: 'ops_approvals_executing_stuck{job="identity"}'
+        values: '0x10 2x30'
+      - series: 'ops_approvals_reconcile_last_run_timestamp_seconds{job="identity"}'
+        values: '300x40'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: OpsApprovalsStale
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: OpsApprovalsStale
+        exp_alerts:
+          - exp_labels: { alertname: OpsApprovalsStale, priority: P3, severity: info, channel: security, owner: team-security, service: identity, domain: payment }
+            exp_annotations:
+              summary: "The oldest pending payment approval has waited 12h 15m 0s."
+              impact: The request expires 24 hours after it was made and the operator has to ask again.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+              logs: '{service_name="identity"} |= "ops approvals"'
+              traces: http://localhost:16686/search?service=identity
+              runbook: docs/observability/runbooks.md#ops-approvals
+      - eval_time: 50m
+        alertname: OpsApprovalExecutionStuck
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: OpsApprovalExecutionStuck
+        exp_alerts:
+          - exp_labels: { alertname: OpsApprovalExecutionStuck, priority: P2, severity: warning, channel: security, owner: team-identity, service: identity }
+            exp_annotations:
+              summary: "2 approved operations have an unknown outcome."
+              impact: An approved action (refund, settlement, staff change) may or may not have run; asking again could run it twice.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+              logs: '{service_name="identity"} |= "ops approvals"'
+              traces: http://localhost:16686/search?service=identity
+              runbook: docs/observability/runbooks.md#ops-approvals
+      - eval_time: 10m
+        alertname: OpsApprovalReconcilerStalled
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: OpsApprovalReconcilerStalled
+        exp_alerts:
+          - exp_labels: { alertname: OpsApprovalReconcilerStalled, priority: P3, severity: info, channel: security, owner: team-identity, service: identity }
+            exp_annotations:
+              summary: "The approval reconciler has not run for 25m 0s."
+              impact: Approvals are not expired on time and the other approval alerts are blind; a claim still refuses an expired approval.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+              logs: '{service_name="identity"} |= "ops approvals reconcile"'
+              traces: http://localhost:16686/search?service=identity
+              runbook: docs/observability/runbooks.md#ops-approvals
+  - name: ops approval reconciler silent while the realm is disabled
+    interval: 5m
+    input_series:
+      - series: 'ops_approvals_reconcile_last_run_timestamp_seconds{job="identity"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: OpsApprovalReconcilerStalled
+        exp_alerts: []

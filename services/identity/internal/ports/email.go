@@ -21,3 +21,16 @@ type TransactionalEmail interface {
 	// SendNotice emails a fixed notice without a secret (EmailNotice*).
 	SendNotice(ctx context.Context, toEmail, notice string) error
 }
+
+// Staff mail kinds for StaffMailer.SendStaffTicket.
+const (
+	StaffMailInvite   = "invite"
+	StaffMailMFAReset = "mfa_reset"
+)
+
+// StaffMailer delivers a staff ticket to the staff member themselves. The
+// operator who asked for it never sees it (four eyes would be worth nothing
+// if the requester could enrol the account).
+type StaffMailer interface {
+	SendStaffTicket(ctx context.Context, toEmail, kind, ticket string) error
+}

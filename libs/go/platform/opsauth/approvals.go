@@ -70,6 +70,7 @@ type Approvals interface {
 
 // HTTPApprovals calls Identity's internal approval routes.
 type HTTPApprovals struct {
+	Service     string // the claiming service, e.g. "payment"
 	BaseURL     string // http://identity:8081
 	InternalKey string
 	Client      *http.Client // default: 3s timeout
@@ -98,7 +99,7 @@ func (h *HTTPApprovals) Complete(ctx context.Context, id uuid.UUID, executed boo
 		outcome = "EXECUTED"
 	}
 	status, err := h.post(ctx, "/internal/v1/ops/approvals/"+id.String()+"/complete",
-		map[string]any{"outcome": outcome, "audit_id": auditID}, nil)
+		map[string]any{"service": h.Service, "outcome": outcome, "audit_id": auditID}, nil)
 	if err != nil {
 		return err
 	}

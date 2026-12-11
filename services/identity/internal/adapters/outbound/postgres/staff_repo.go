@@ -31,7 +31,21 @@ type execer interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
+// inTx runs fn in a transaction, again when PostgreSQL chose it as a deadlock
+// victim: staff flows lock accounts, factors and sessions in different orders.
+// fn must be safe to run again.
 func (r *StaffRepo) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
+	for attempt := 1; ; attempt++ {
+		err := r.tryTx(ctx, fn)
+		var pe *pgconn.PgError
+		if attempt < 3 && errors.As(err, &pe) && pe.Code == "40P01" {
+			continue
+		}
+		return err
+	}
+}
+
+func (r *StaffRepo) tryTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	tx, err := r.db.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("postgres: staff: begin: %w", err)
@@ -426,7 +440,8 @@ func (r *StaffRepo) RevokeSession(ctx context.Context, id uuid.UUID, reason stri
 	})
 }
 
-// AcceptInvite sets the password of an invited account (kept when
+// AcceptInvite redeems an INVITE ticket: it sets the password of an invited
+// account, or starts again after an MFA reset (the password is kept when
 // e.PasswordHash is nil: a restart, whose password the caller checked) and
 // starts enrolment. The invitation stays open until ConfirmEnrolment.
 func (r *StaffRepo) AcceptInvite(ctx context.Context, inviteTicketID uuid.UUID, e ports.Enrolment, now time.Time, audit staff.AuditEntry) error {
@@ -445,7 +460,8 @@ func (r *StaffRepo) AcceptInvite(ctx context.Context, inviteTicketID uuid.UUID, 
 			SET password_hash = COALESCE($2, password_hash),
 			    password_changed_at = CASE WHEN $2::text IS NULL THEN password_changed_at ELSE $3 END,
 			    updated_at = $3, version = version + 1
-			WHERE id = $1 AND status = 'INVITED' AND ($2::text IS NOT NULL OR password_hash IS NOT NULL)`, e.StaffID, e.PasswordHash, now)
+			WHERE id = $1 AND (status = 'INVITED' OR (status = 'ACTIVE' AND $2::text IS NULL))
+			  AND ($2::text IS NOT NULL OR password_hash IS NOT NULL)`, e.StaffID, e.PasswordHash, now)
 		if err != nil {
 			return fmt.Errorf("postgres: staff: accept invite: %w", err)
 		}
@@ -532,7 +548,7 @@ func (r *StaffRepo) Bootstrap(ctx context.Context, in ports.Invite, max int, now
 		// the same advisory lock.
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM identity.staff_role_assignments ra
 			JOIN identity.staff_accounts sa ON sa.id = ra.staff_id
-			WHERE ra.role = 'PLATFORM_ADMIN' AND ra.revoked_at IS NULL
+			WHERE ra.role = 'PLATFORM_ADMIN' AND ra.revoked_at IS NULL AND (ra.expires_at IS NULL OR ra.expires_at > $1)
 			  AND (sa.status = 'ACTIVE' OR (sa.status = 'INVITED' AND EXISTS (
 			      SELECT 1 FROM identity.staff_tickets t
 			      WHERE t.staff_id = sa.id AND t.purpose = 'INVITE' AND t.consumed_at IS NULL AND t.expires_at > $1)))`, now).Scan(&n); err != nil {

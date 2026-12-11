@@ -1,6 +1,6 @@
 # Ops authentication: staff login, ops sessions, ops tokens, introspection
 
-GL-ADR-068 (**Proposed**). Status: **PLANNED** (Phase 1). Design: [ops-center-master-design.md](../../docs/architecture/ops/ops-center-master-design.md) §6.
+GL-ADR-068 (**Proposed**). Status: **IMPLEMENTED** in Identity (2026-12-11); the ops BFF and UI are PLANNED (Phase 4). Design: [ops-center-master-design.md](../../docs/architecture/ops/ops-center-master-design.md) §6.
 
 Staff are a separate realm inside Identity. They are not user accounts: their own tables, their own issuer, their own signing key, their own tokens. A user access token never opens an `/ops` route, and an ops token never opens a user route.
 
@@ -33,7 +33,7 @@ Invitation and enrolment (a new staff member, created by `POST /ops/v1/staff/inv
 
 | # | Route | Body | Answer |
 |---|---|---|---|
-| 6 | `POST /ops/auth/invite/accept` | `{invite_token, password}` | `200 {enrolment_ticket, totp_uri}`. The invite token is valid 72 hours, stored as SHA-256 only, and spent when enrolment is confirmed (step 7). Until then an invitee whose enrolment ticket lapsed may accept again, but only with the password set the first time (a leaked invitation alone cannot take the account); each accept counts against 5 guesses of the invitation and is audited as `identity.staff.invite_accept`. The password policy is the user policy |
+| 6 | `POST /ops/auth/invite/accept` | `{invite_token, password}` | `200 {enrolment_ticket, totp_uri}`. The invite token is valid 72 hours, stored as SHA-256 only, and spent when enrolment is confirmed (step 7). Until then an invitee whose enrolment ticket lapsed may accept again, but only with the password set the first time (a leaked invitation alone cannot take the account); each accept counts against 5 guesses of the invitation and is audited as `identity.staff.invite_accept`. The password policy is the user policy. The same route redeems the ticket mailed by an MFA reset, always with the current password |
 | 7 | `POST /ops/auth/mfa/totp/enrol` | `{enrolment_ticket, code}` | `200 {recovery_codes: [10 codes]}`, shown once. The ticket lives 30 minutes and takes at most 5 code guesses. The staff becomes `ACTIVE` only after this step |
 
 Rules:
@@ -41,7 +41,7 @@ Rules:
 - The session handle, the MFA ticket, invite and enrolment tickets are 32 random bytes, base64url; Identity stores only their SHA-256.
 - TOTP: RFC 6238, HMAC-SHA1, 30-second step, 6 digits, ±1 step of drift. A step that was already accepted for this factor is refused (no replay). The secret is stored encrypted (AES-256-GCM, key `AUTH_OPS_MFA_KEY_FILE`, outside the repo) and is never logged or returned after enrolment.
 - Recovery codes: 10, single use, stored as HMAC-SHA256 under a key derived from `AUTH_OPS_MFA_KEY_FILE` and bound to the staff member (a table dump cannot be brute-forced without the key, and one guess never tests everyone's codes). A code is spent in the same transaction as the session or step-up it opens: a refused login does not burn it.
-- Session lifetime: idle 30 minutes, absolute 10 hours. Token and introspection refuse a staff member who is not `ACTIVE`, and a session is only created for an `ACTIVE` one (checked in the same transaction). Revoking every session on password change, MFA reset, a removed role or `SUSPENDED`/`DISABLED` comes with the staff admin routes (PLANNED, approvals migration).
+- Session lifetime: idle 30 minutes, absolute 10 hours. Token and introspection refuse a staff member who is not `ACTIVE`, and a session is only created for an `ACTIVE` one (checked in the same transaction). An MFA reset, a removed role and `SUSPENDED`/`DISABLED` revoke every session of the staff member. Password change has no route yet (PLANNED).
 - Never logged: passwords, codes, tickets, session handles, tokens, emails (log `staff_id` and the outcome only).
 
 ## Ops token

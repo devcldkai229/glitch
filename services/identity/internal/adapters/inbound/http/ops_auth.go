@@ -24,6 +24,8 @@ type OpsDeps struct {
 	Enrol      *staffenrol.Service
 	Introspect *opsintrospect.Handler
 	JWKS       func() []byte
+	// V1 is Identity's own /ops/v1 (approvals, staff administration).
+	V1 OpsV1Deps
 }
 
 // headerClientUA carries the browser's user agent from the ops BFF; only its hash is stored.
@@ -44,6 +46,8 @@ func registerOps(mux *http.ServeMux, d OpsDeps, internalMW func(http.Handler) ht
 	mux.Handle("POST /ops/auth/logout", bff(handleOpsLogout(d.Login)))
 	mux.Handle("POST /ops/auth/invite/accept", bff(handleOpsAcceptInvite(d.Enrol)))
 	mux.Handle("POST /ops/auth/mfa/totp/enrol", bff(handleOpsEnrol(d.Enrol)))
+
+	registerOpsV1(mux, d.V1, internalMW)
 
 	if d.Introspect == nil || d.JWKS == nil {
 		mux.Handle("POST /internal/v1/ops/introspect", opsDisabled())
