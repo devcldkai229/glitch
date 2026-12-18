@@ -9,6 +9,7 @@ import type { MessageWire, ProfileWire } from "@glitch/client/messaging/wire";
 import { emojiFromKey } from "@glitch/client/messaging/live-mappers";
 import { shortTime, t } from "@/i18n";
 import { colors, fonts, radius, space } from "@/theme";
+import { Attachments } from "./attachments";
 import { Avatar } from "./avatar";
 
 const MENTION = /<@([0-9a-f-]{36})>/gi;
@@ -26,9 +27,11 @@ type Props = {
   profileOf: (id: string) => ProfileWire | undefined;
   onLongPress: (m: MessageWire) => void;
   onReact: (m: MessageWire, emoji: string, add: boolean) => void;
+  /** Opens the message's thread (absent inside a thread). */
+  onOpenThread?: (m: MessageWire) => void;
 };
 
-export const MessageRow = memo(function MessageRow({ msg: m, head, author, profileOf, onLongPress, onReact }: Props) {
+export const MessageRow = memo(function MessageRow({ msg: m, head, author, profileOf, onLongPress, onReact, onOpenThread }: Props) {
   const pending = m.id.startsWith("pending:");
   const name = author?.displayName ?? (m.kind === "SYSTEM" ? "GLITCH" : "…");
   return (
@@ -46,6 +49,7 @@ export const MessageRow = memo(function MessageRow({ msg: m, head, author, profi
               {name}
             </Text>
             <Text style={styles.time}>{shortTime(m.created_at)}</Text>
+            {m.pinned ? <Text style={styles.time}>📌</Text> : null}
           </View>
         ) : null}
         {m.reply_to ? (
@@ -62,10 +66,12 @@ export const MessageRow = memo(function MessageRow({ msg: m, head, author, profi
           </Text>
         )}
         {m.sticker ? <Text style={styles.meta}>{t("chat.sticker", { name: m.sticker.name })}</Text> : null}
-        {m.attachments.length > 0 ? (
-          <Text style={styles.meta}>📎 {t("chat.attachments", { count: m.attachments.length })}</Text>
+        {m.attachments.length > 0 && !m.deleted ? <Attachments items={m.attachments} /> : null}
+        {m.thread && onOpenThread ? (
+          <Pressable onPress={() => onOpenThread(m)} hitSlop={6} accessibilityRole="button">
+            <Text style={styles.thread}>💬 {t("thread.replies", { count: m.thread.reply_count })}</Text>
+          </Pressable>
         ) : null}
-        {m.thread && m.thread.reply_count > 0 ? <Text style={styles.thread}>💬 {m.thread.reply_count}</Text> : null}
         {m.reactions.length > 0 ? (
           <View style={styles.reactions}>
             {m.reactions.map((r) => (

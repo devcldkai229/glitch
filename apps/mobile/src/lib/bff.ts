@@ -3,7 +3,7 @@
  * Wire types come from @glitch/client; shapes the web keeps in apps/web are
  * restated here as the narrow subset the phone reads.
  */
-import type { HistoryWire, MessageWire, ProfilesWire } from "@glitch/client/messaging/wire";
+import type { HistoryWire, MessageWire, PinsWire, ProfilesWire, ThreadRepliesWire, ThreadWire } from "@glitch/client/messaging/wire";
 import type { CategoryNode, ChannelNode } from "@glitch/client/community/types";
 import { api } from "./api";
 
@@ -46,7 +46,17 @@ export const getWorkspace = (id: string) => api<Workspace>("GET", `/api/communit
 
 // --- Messaging (/api/messaging/*) ---------------------------------------
 export type ReadStateWire = { channel_id: string; last_seq: number; last_read_seq: number; unread: number };
-export type SendBody = { client_message_id: string; body: string; format?: "PLAIN" | "MARKDOWN"; reply_to_id?: string | null };
+export type SendBody = {
+  client_message_id: string;
+  body: string;
+  format?: "PLAIN" | "MARKDOWN";
+  reply_to_id?: string | null;
+  /** Completed uploads to attach (at most 10). */
+  attachment_ids?: string[];
+};
+export type UploadIntentWire = { asset_id: string; upload_url: string; method: "PUT"; headers: Record<string, string | number>; expires_at: string };
+export const REPORT_REASONS = ["SPAM", "HARASSMENT", "HATE", "SEXUAL", "VIOLENCE", "SELF_HARM", "MISINFORMATION", "OTHER"] as const;
+export type ReportReason = (typeof REPORT_REASONS)[number];
 type WithProfiles<T> = T & { profiles?: ProfilesWire };
 
 const m = (path: string) => `/api/messaging/${path}`;
@@ -68,6 +78,25 @@ export const messaging = {
   readStates: (channelIds: string[]) =>
     api<{ items: ReadStateWire[] }>("POST", m("read-states/query"), { body: { channel_ids: channelIds.slice(0, 100) } }),
   typing: (channelId: string) => api<void>("POST", m(`channels/${enc(channelId)}/typing`)),
+  createThread: (channelId: string, rootMessageId: string) =>
+    api<WithProfiles<ThreadWire>>("POST", m(`channels/${enc(channelId)}/messages/${enc(rootMessageId)}/thread`), { body: {} }),
+  threadReplies: (threadId: string, afterSeq = 0) =>
+    api<ThreadRepliesWire>("GET", m(`threads/${enc(threadId)}/messages`), { query: { after_seq: afterSeq, limit: 100 } }),
+  replyInThread: (threadId: string, body: SendBody) =>
+    api<WithProfiles<MessageWire>>("POST", m(`threads/${enc(threadId)}/messages`), { body }),
+  pin: (channelId: string, messageId: string, pinned: boolean) =>
+    api<void>(pinned ? "PUT" : "DELETE", m(`channels/${enc(channelId)}/pins/${enc(messageId)}`)),
+  pins: (channelId: string) => api<PinsWire>("GET", m(`channels/${enc(channelId)}/pins`)),
+  report: (channelId: string, messageId: string, reason: ReportReason) =>
+    api<{ id: string; already_reported?: boolean }>("POST", m(`channels/${enc(channelId)}/messages/${enc(messageId)}/reports`), {
+      body: { reason },
+    }),
+  uploadIntent: (channelId: string, file: { name: string; type: string; size: number }) =>
+    api<UploadIntentWire>("POST", m(`channels/${enc(channelId)}/uploads`), {
+      body: { filename: file.name, content_type: file.type, size: file.size },
+    }),
+  completeUpload: (assetId: string) => api<void>("POST", m(`uploads/${enc(assetId)}/complete`)),
+  attachmentUrl: (assetId: string) => api<{ url: string; expires_at: string }>("GET", m(`attachments/${enc(assetId)}/url`)),
 };
 
 // --- Direct messages (GL-ADR-031; the DM id is its channel id) -----------

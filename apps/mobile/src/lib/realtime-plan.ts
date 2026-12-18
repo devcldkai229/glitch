@@ -24,6 +24,10 @@ function rootOf(i: Invalidation): string | null {
       return `history:${i.channelId}`;
     case "workspace":
       return `workspace:${i.communityId}`;
+    case "thread":
+      return `thread:${i.threadId}`;
+    case "pins":
+      return `pins:${i.channelId}`;
     case "shell":
     case "notifications":
     case "readStates":

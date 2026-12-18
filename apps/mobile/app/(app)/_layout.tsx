@@ -5,6 +5,7 @@
 import * as Notifications from "expo-notifications";
 import { Stack, useRouter } from "expo-router";
 import { useEffect, useRef } from "react";
+import { ActionSheetHost } from "@/components/action-sheet";
 import { registerForPush, routeForPush } from "@/lib/push";
 import { usePushStatus } from "@/lib/push-status";
 import { colors, fonts } from "@/theme";
@@ -29,6 +30,7 @@ export default function AppLayout() {
   }, [response, router]);
 
   return (
+    <>
     <Stack
       screenOptions={{
         headerStyle: { backgroundColor: colors.bg },
@@ -45,6 +47,10 @@ export default function AppLayout() {
       <Stack.Screen name="live/[broadcastId]" options={{ title: "" }} />
       <Stack.Screen name="catchup/[communityId]" options={{ title: "" }} />
       <Stack.Screen name="ask/[communityId]" options={{ title: "" }} />
+      <Stack.Screen name="thread/[id]" options={{ title: "" }} />
+      <Stack.Screen name="pins/[channelId]" options={{ title: "" }} />
     </Stack>
+    <ActionSheetHost />
+    </>
   );
 }

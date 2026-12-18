@@ -44,3 +44,15 @@ test("revoked drops subscriptions and refreshes the shell", () => {
   const w = planFrame({ op: "revoked", d: { channel_ids: ["c1"] } });
   assert.equal(w[0]?.kind, "revoked");
 });
+
+test("a thread reply refreshes the thread and the root's counter", () => {
+  const w = planFrame(ev("message.created", { thread_id: "t1", community_id: "k" }, { seq: 3 }));
+  assert.ok(w.some((x) => x.kind === "invalidate" && x.key === "thread:t1"));
+  assert.ok(w.some((x) => x.kind === "invalidate" && x.key === "history:c1"));
+  assert.ok(!w.some((x) => x.kind === "catchUp"));
+});
+
+test("pin changes refresh the pins list", () => {
+  const w = planFrame(ev("message.pinned", { community_id: "k" }, { seq: 5 }));
+  assert.ok(w.some((x) => x.kind === "invalidate" && x.key === "pins:c1"));
+});

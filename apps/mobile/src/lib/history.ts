@@ -4,7 +4,9 @@
  * the same channel: a burst of realtime events costs one catch-up.
  */
 import * as Crypto from "expo-crypto";
+import type { MessageWire, ProfilesWire } from "@glitch/client/messaging/wire";
 import { messaging } from "./bff";
+import { uploadAttachment, type ReadyFile } from "./upload";
 import { queryClient, qk } from "./query";
 import {
   dropPending,
@@ -88,20 +90,39 @@ export async function refreshWindow(channelId: string, seq: number): Promise<voi
   set(channelId, (cur) => mergeHistory(cur, page.items, page.profiles));
 }
 
-/** Sends with an optimistic row; the real message replaces it. */
-export async function sendMessage(channelId: string, authorId: string, body: string, replyToId?: string | null): Promise<void> {
+/** Sends with an optimistic row; the real message replaces it. Files upload first, together. */
+export async function sendMessage(
+  channelId: string,
+  authorId: string,
+  body: string,
+  replyToId?: string | null,
+  files: ReadyFile[] = [],
+): Promise<void> {
   const clientId = Crypto.randomUUID();
   set(channelId, (h) => mergeHistory(h, [pendingMessage(channelId, clientId, authorId, body, lastSeq(h))], undefined));
   try {
+    const attachmentIds = files.length ? await Promise.all(files.map((f) => uploadAttachment(channelId, f))) : undefined;
     const sent = await messaging.send(channelId, {
       client_message_id: clientId,
       body,
       format: "MARKDOWN",
       reply_to_id: replyToId ?? null,
+      attachment_ids: attachmentIds,
     });
     set(channelId, (h) => mergeHistory(dropPending(h, clientId), [sent], sent.profiles));
   } catch (err) {
     set(channelId, (h) => dropPending(h, clientId));
     throw err;
   }
+}
+
+/** Edits a message (If-Match on its version) and puts the result in the list. */
+export async function editMessage(channelId: string, m: MessageWire, body: string): Promise<void> {
+  const updated = await messaging.edit(channelId, m.id, body, m.version);
+  applyMessage(channelId, updated, updated.profiles);
+}
+
+/** Puts one server message into the channel list (edit, delete, pin results). */
+export function applyMessage(channelId: string, m: MessageWire, profiles?: ProfilesWire): void {
+  if (get(channelId)) set(channelId, (h) => mergeHistory(h, [m], profiles));
 }

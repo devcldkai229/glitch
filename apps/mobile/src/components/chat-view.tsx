@@ -15,6 +15,7 @@ import * as Haptics from "expo-haptics";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, StyleSheet, Text, View } from "react-native";
+import { useRouter } from "expo-router";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { MessageWire, ProfileWire } from "@glitch/client/messaging/wire";
@@ -22,15 +23,18 @@ import { t } from "@/i18n";
 import { ApiError } from "@/lib/api";
 import { messaging } from "@/lib/bff";
 import { EMPTY_HISTORY, lastSeq, mergeHistory } from "@/lib/history-merge";
-import { loadLatest, loadOlder, sendMessage } from "@/lib/history";
+import { editMessage, loadLatest, loadOlder, sendMessage } from "@/lib/history";
 import { qk, queryClient } from "@/lib/query";
 import { useFollowChannel, useRealtime } from "@/lib/realtime-provider";
 import { isRunHead } from "@/lib/rows";
 import { useAuth } from "@/lib/session";
 import { useTyping } from "@/lib/typing";
 import { colors, fonts, space } from "@/theme";
+import type { ReadyFile } from "@/lib/upload";
+import { showActionSheet } from "./action-sheet";
 import { Composer } from "./composer";
-import { MessageRow } from "./message-row";
+import { messageActions } from "./message-actions";
+import { MessageRow, renderBody } from "./message-row";
 import { ConnectionBanner, ErrorRetry, Loading, Muted } from "./ui";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉"];
@@ -61,7 +65,9 @@ export function ChatView({ channelId, title, kind }: { channelId: string; title:
   const insets = useSafeAreaInsets();
   const conn = useRealtime();
   useFollowChannel(kind === "channel" ? channelId : undefined); // DM events arrive on the user stream
+  const router = useRouter();
   const [replyTo, setReplyTo] = useState<{ id: string; label: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; body: string; msg: MessageWire } | null>(null);
 
   const q = useQuery({
     queryKey: qk.history(channelId),
@@ -106,42 +112,71 @@ export function ChatView({ channelId, title, kind }: { channelId: string; title:
     [channelId],
   );
 
+  const openThread = useCallback(
+    async (m: MessageWire) => {
+      try {
+        const threadId = m.thread?.id ?? (await messaging.createThread(channelId, m.id)).id;
+        router.push({ pathname: "/thread/[id]", params: { id: threadId, channelId, title } });
+      } catch (err) {
+        Alert.alert(err instanceof ApiError && err.status === 403 ? t("chat.errors.forbidden") : t("common.error"));
+      }
+    },
+    [channelId, router, title],
+  );
+
   const onLongPress = useCallback(
     (m: MessageWire) => {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      const mine = m.author_id === me;
-      const author = m.author_id ? profileOf(m.author_id) : undefined;
-      const buttons: { text: string; style?: "cancel" | "destructive"; onPress?: () => void }[] = QUICK_REACTIONS.map((e) => ({
-        text: e,
-        onPress: () => onReact(m, e, !m.reactions.some((r) => r.emoji === e && r.me)),
-      }));
-      buttons.push({ text: "↪", onPress: () => setReplyTo({ id: m.id, label: `@${author?.handle ?? "…"}: ${(m.body ?? "").slice(0, 60)}` }) });
-      if (mine) {
-        buttons.push({
-          text: "🗑",
-          style: "destructive",
-          onPress: () => void messaging.remove(channelId, m.id).catch(() => Alert.alert(t("common.error"))),
-        });
-      }
-      buttons.push({ text: t("common.cancel"), style: "cancel" });
-      Alert.alert("", (m.body ?? "").slice(0, 120), buttons, { cancelable: true });
+      showActionSheet({
+        title: m.body ? renderBody(m.body, profileOf).slice(0, 120) : undefined,
+        reactions: QUICK_REACTIONS.map((e) => {
+          const mine = m.reactions.some((r) => r.emoji === e && r.me);
+          return { emoji: e, mine, onPress: () => onReact(m, e, !mine) };
+        }),
+        actions: messageActions(m, {
+          me,
+          kind,
+          profileOf,
+          reply: () => {
+            const author = m.author_id ? profileOf(m.author_id) : undefined;
+            setEditing(null);
+            setReplyTo({ id: m.id, label: `@${author?.handle ?? "…"}: ${(m.body ?? "").slice(0, 60)}` });
+          },
+          edit: () => {
+            setReplyTo(null);
+            setEditing({ id: m.id, body: m.body ?? "", msg: m });
+          },
+          thread: kind === "channel" ? () => void openThread(m) : undefined,
+        }),
+      });
     },
-    [channelId, me, onReact, profileOf],
+    [kind, me, onReact, openThread, profileOf],
   );
 
   const onSend = useCallback(
-    async (text: string) => {
+    async (text: string, files: ReadyFile[]) => {
       if (!me) return;
+      if (editing) {
+        const target = editing.msg;
+        setEditing(null);
+        if (text === (target.body ?? "")) return;
+        try {
+          await editMessage(channelId, target, text);
+        } catch (err) {
+          Alert.alert(err instanceof ApiError && err.status === 412 ? t("chat.errors.stale") : t("common.error"));
+        }
+        return;
+      }
       const reply = replyTo?.id ?? null;
       setReplyTo(null);
       try {
-        await sendMessage(channelId, me, text, reply);
+        await sendMessage(channelId, me, text, reply, files);
       } catch (err) {
         Alert.alert(sendError(err));
         throw err;
       }
     },
-    [channelId, me, replyTo],
+    [channelId, editing, me, replyTo],
   );
 
   const onTyping = useCallback(() => {
@@ -160,10 +195,11 @@ export function ChatView({ channelId, title, kind }: { channelId: string; title:
           profileOf={profileOf}
           onLongPress={onLongPress}
           onReact={onReact}
+          onOpenThread={kind === "channel" ? openThread : undefined}
         />
       );
     },
-    [items, onLongPress, onReact, profileOf],
+    [items, kind, onLongPress, onReact, openThread, profileOf],
   );
 
   const header = useMemo(
@@ -204,6 +240,9 @@ export function ChatView({ channelId, title, kind }: { channelId: string; title:
       <TypingLine channelId={channelId} profileOf={profileOf} me={me} />
       <View style={{ paddingBottom: insets.bottom }}>
         <Composer
+          key={editing?.id ?? "new"}
+          editing={editing}
+          onCancelEdit={() => setEditing(null)}
           placeholder={kind === "dm" ? t("chat.placeholderDm", { name: title }) : t("chat.placeholder", { name: title })}
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}
