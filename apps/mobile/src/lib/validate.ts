@@ -26,3 +26,11 @@ export function handleOk(handle: string): boolean {
 export function cleanCode(code: string): string {
   return code.replace(/\s+/g, "");
 }
+
+/** An invite code from a pasted link (`…/invite/<code>`) or the bare code. */
+export function inviteCode(input: string): string | null {
+  const s = input.trim();
+  const m = /\/(?:invite|i)\/([A-Za-z0-9_-]{4,64})\/?$/.exec(s);
+  const code = m ? m[1]! : s;
+  return /^[A-Za-z0-9_-]{4,64}$/.test(code) ? code : null;
+}

@@ -32,6 +32,8 @@ type Opts = {
   /** No session header (sign-in routes). */
   anonymous?: boolean;
   signal?: AbortSignal;
+  /** Extra request headers (e.g. Idempotency-Key). */
+  headers?: Record<string, string>;
 };
 
 function url(path: string, query?: Opts["query"]): string {
@@ -60,7 +62,7 @@ function timeoutSignal(outer?: AbortSignal): { signal: AbortSignal; done: () => 
 }
 
 async function rawFetch(method: string, path: string, opts: Opts = {}): Promise<Response> {
-  const headers: Record<string, string> = { Accept: "application/json", "User-Agent": USER_AGENT };
+  const headers: Record<string, string> = { ...opts.headers, Accept: "application/json", "User-Agent": USER_AGENT };
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
   if (opts.ifMatch !== undefined) headers["If-Match"] = `"${opts.ifMatch}"`;
   const s = currentSession();

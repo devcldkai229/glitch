@@ -29,9 +29,11 @@ type Props = {
   onReact: (m: MessageWire, emoji: string, add: boolean) => void;
   /** Opens the message's thread (absent inside a thread). */
   onOpenThread?: (m: MessageWire) => void;
+  /** Opens the author's profile. */
+  onPressAuthor?: (authorId: string) => void;
 };
 
-export const MessageRow = memo(function MessageRow({ msg: m, head, author, profileOf, onLongPress, onReact, onOpenThread }: Props) {
+export const MessageRow = memo(function MessageRow({ msg: m, head, author, profileOf, onLongPress, onReact, onOpenThread, onPressAuthor }: Props) {
   const pending = m.id.startsWith("pending:");
   const name = author?.displayName ?? (m.kind === "SYSTEM" ? "GLITCH" : "…");
   return (
@@ -41,7 +43,17 @@ export const MessageRow = memo(function MessageRow({ msg: m, head, author, profi
       style={[styles.row, head && styles.rowHead]}
       accessibilityHint={pending ? t("chat.sending") : undefined}
     >
-      <View style={styles.gutter}>{head ? <Avatar name={name} seed={author?.avatarSeed} size={36} /> : null}</View>
+      <View style={styles.gutter}>
+        {head ? (
+          <Pressable
+            onPress={m.author_id && onPressAuthor ? () => onPressAuthor(m.author_id!) : undefined}
+            accessibilityRole={onPressAuthor ? "button" : undefined}
+            accessibilityLabel={name}
+          >
+            <Avatar name={name} seed={author?.avatarSeed} size={36} />
+          </Pressable>
+        ) : null}
+      </View>
       <View style={styles.content}>
         {head ? (
           <View style={styles.header}>

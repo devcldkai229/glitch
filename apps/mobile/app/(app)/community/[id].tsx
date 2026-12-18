@@ -14,7 +14,10 @@ import type { ChannelNode } from "@glitch/client/community/types";
 import { Badge, ConnectionBanner, Empty, ErrorRetry, Loading } from "@/components/ui";
 import { t } from "@/i18n";
 import { getShell, getWorkspace, liveBroadcasts, messaging } from "@/lib/bff";
-import { qk } from "@/lib/query";
+import { ApiError } from "@/lib/api";
+import { discover } from "@/lib/discover";
+import { qk, queryClient } from "@/lib/query";
+import { showActionSheet } from "@/components/action-sheet";
 import { useRealtime } from "@/lib/realtime-provider";
 import { colors, fonts, space } from "@/theme";
 
@@ -119,6 +122,41 @@ export default function Community() {
     },
     [router, id],
   );
+  const more = useCallback(
+    () =>
+      showActionSheet({
+        title: ws.data?.nav.name,
+        actions: [
+          {
+            label: t("search.title"),
+            icon: "search-outline",
+            onPress: () => router.push({ pathname: "/search/[communityId]", params: { communityId: id } }),
+          },
+          {
+            label: t("community.leave"),
+            icon: "exit-outline",
+            destructive: true,
+            onPress: () =>
+              Alert.alert(t("community.leaveConfirm", { name: ws.data?.nav.name ?? "" }), "", [
+                { text: t("common.cancel"), style: "cancel" },
+                {
+                  text: t("community.leave"),
+                  style: "destructive",
+                  onPress: () =>
+                    void discover
+                      .leave(id)
+                      .then(() => queryClient.invalidateQueries({ queryKey: qk.shell }))
+                      .then(() => router.back())
+                      .catch((err) =>
+                        Alert.alert(err instanceof ApiError && err.status === 409 ? t("community.ownerCannotLeave") : t("common.error")),
+                      ),
+                },
+              ]),
+          },
+        ],
+      }),
+    [id, router, ws.data?.nav.name],
+  );
   const unread = reads.data;
   const ment = mentions.data;
   const renderItem = useCallback(
@@ -153,6 +191,9 @@ export default function Community() {
                 accessibilityLabel={t("ask.title")}
               >
                 <Ionicons name="help-circle-outline" size={24} color={colors.text} />
+              </Pressable>
+              <Pressable onPress={more} hitSlop={8} accessibilityRole="button" accessibilityLabel={t("community.more")}>
+                <Ionicons name="ellipsis-vertical" size={20} color={colors.text} />
               </Pressable>
             </View>
           ),

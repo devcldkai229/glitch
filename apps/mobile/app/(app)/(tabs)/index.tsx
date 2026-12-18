@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { memo, useCallback } from "react";
 import { Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
-import { Avatar } from "@/components/avatar";
+import { CommunityIcon, iconVersion } from "@/components/community-icon";
 import { Badge, ConnectionBanner, Empty, ErrorRetry, Loading, Muted } from "@/components/ui";
 import { t } from "@/i18n";
 import { getShell, type ShellCommunity } from "@/lib/bff";
@@ -19,7 +19,7 @@ const CommunityRow = memo(function CommunityRow({ c, onOpen }: { c: ShellCommuni
       accessibilityRole="button"
       accessibilityLabel={c.name}
     >
-      <Avatar name={c.name} seed={c.id} size={44} />
+      <CommunityIcon id={c.id} name={c.name} version={iconVersion(c.iconObjectKey)} />
       <View style={styles.text}>
         <Text style={styles.name} numberOfLines={1}>
           {c.name}

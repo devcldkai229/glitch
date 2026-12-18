@@ -1,13 +1,24 @@
 /** Bottom tabs with unread badges from the app shell and the DM inbox. */
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
-import { Tabs } from "expo-router";
+import { router, Tabs } from "expo-router";
+import { Pressable } from "react-native";
 import { t } from "@/i18n";
 import { dms, getShell } from "@/lib/bff";
 import { qk } from "@/lib/query";
 import { colors, fonts } from "@/theme";
 
 type IconName = keyof typeof Ionicons.glyphMap;
+function headerButton(name: IconName, label: string, go: () => void) {
+  return function HeaderButton() {
+    return (
+      <Pressable onPress={go} hitSlop={8} style={{ marginRight: 16 }} accessibilityRole="button" accessibilityLabel={label}>
+        <Ionicons name={name} size={22} color={colors.text} />
+      </Pressable>
+    );
+  };
+}
+
 function icon(name: IconName) {
   return function TabIcon({ color, size }: { color: unknown; size: number }) {
     return <Ionicons name={name} size={size} color={color as string} />;
@@ -34,10 +45,22 @@ export default function TabsLayout() {
         sceneStyle: { backgroundColor: colors.bg },
       }}
     >
-      <Tabs.Screen name="index" options={{ title: t("tabs.communities"), tabBarIcon: icon("planet-outline") }} />
+      <Tabs.Screen
+        name="index"
+        options={{
+          title: t("tabs.communities"),
+          tabBarIcon: icon("planet-outline"),
+          headerRight: headerButton("compass-outline", t("explore.title"), () => router.push("/explore")),
+        }}
+      />
       <Tabs.Screen
         name="messages"
-        options={{ title: t("tabs.messages"), tabBarIcon: icon("chatbubbles-outline"), tabBarBadge: badge(dmUnread.data) }}
+        options={{
+          title: t("tabs.messages"),
+          tabBarIcon: icon("chatbubbles-outline"),
+          tabBarBadge: badge(dmUnread.data),
+          headerRight: headerButton("people-outline", t("people.friends"), () => router.push("/friends")),
+        }}
       />
       <Tabs.Screen
         name="notifications"

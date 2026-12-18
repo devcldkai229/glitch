@@ -124,6 +124,14 @@ export function ChatView({ channelId, title, kind }: { channelId: string; title:
     [channelId, router, title],
   );
 
+  const openAuthor = useCallback(
+    (authorId: string) => {
+      const handle = profileOf(authorId)?.handle;
+      if (handle) router.push({ pathname: "/user/[handle]", params: { handle } });
+    },
+    [profileOf, router],
+  );
+
   const onLongPress = useCallback(
     (m: MessageWire) => {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -196,10 +204,11 @@ export function ChatView({ channelId, title, kind }: { channelId: string; title:
           onLongPress={onLongPress}
           onReact={onReact}
           onOpenThread={kind === "channel" ? openThread : undefined}
+          onPressAuthor={openAuthor}
         />
       );
     },
-    [items, kind, onLongPress, onReact, openThread, profileOf],
+    [items, kind, onLongPress, onReact, openAuthor, openThread, profileOf],
   );
 
   const header = useMemo(

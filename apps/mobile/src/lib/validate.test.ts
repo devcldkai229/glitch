@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { cleanCode, emailOk, handleOk, passwordProblem } from "./validate.ts";
+import { cleanCode, emailOk, handleOk, inviteCode, passwordProblem } from "./validate.ts";
 
 test("passwordProblem follows the web policy", () => {
   assert.equal(passwordProblem("short1A"), "account.errors.passwordLength");
@@ -22,4 +22,12 @@ test("emailOk and handleOk", () => {
 
 test("cleanCode drops spaces", () => {
   assert.equal(cleanCode(" 123 456 "), "123456");
+});
+
+test("inviteCode reads a bare code or a link", () => {
+  assert.equal(inviteCode("Ab12cd"), "Ab12cd");
+  assert.equal(inviteCode("https://glitch.app/invite/Ab12cd"), "Ab12cd");
+  assert.equal(inviteCode(" http://localhost:3000/i/xy_9-Z/ "), "xy_9-Z");
+  assert.equal(inviteCode("not a code"), null);
+  assert.equal(inviteCode("abc"), null);
 });
