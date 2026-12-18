@@ -57,6 +57,9 @@ export default function AppLayout() {
       <Stack.Screen name="user/[handle]" options={{ title: "" }} />
       <Stack.Screen name="friends" options={{ title: "" }} />
       <Stack.Screen name="search/[communityId]" options={{ title: "" }} />
+      <Stack.Screen name="shop/index" options={{ title: "" }} />
+      <Stack.Screen name="shop/[slug]" options={{ title: "" }} />
+      <Stack.Screen name="studio" options={{ title: "" }} />
     </Stack>
     <ActionSheetHost />
     <FxHost />

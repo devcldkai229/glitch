@@ -24,7 +24,8 @@ import { ApiError } from "@/lib/api";
 import { messaging } from "@/lib/bff";
 import { EMPTY_HISTORY, lastSeq, mergeHistory } from "@/lib/history-merge";
 import { onMessageSent } from "@/lib/fx";
-import { editMessage, loadLatest, loadOlder, sendMessage } from "@/lib/history";
+import { editMessage, loadLatest, loadOlder, sendMessage, sendSticker } from "@/lib/history";
+import { toWire, type StickerItem } from "@/lib/stickers";
 import { qk, queryClient } from "@/lib/query";
 import { useFollowChannel, useRealtime } from "@/lib/realtime-provider";
 import { isRunHead } from "@/lib/rows";
@@ -34,6 +35,7 @@ import { colors, fonts, space } from "@/theme";
 import type { ReadyFile } from "@/lib/upload";
 import { showActionSheet } from "./action-sheet";
 import { Composer } from "./composer";
+import { StickerPicker } from "./sticker";
 import { messageActions } from "./message-actions";
 import { MessageRow, renderBody } from "./message-row";
 import { ConnectionBanner, ErrorRetry, Loading, Muted } from "./ui";
@@ -189,6 +191,22 @@ export function ChatView({ channelId, title, kind }: { channelId: string; title:
     [channelId, editing, kind, me, replyTo],
   );
 
+  const [stickers, setStickers] = useState(false);
+  const onSticker = useCallback(
+    (s: StickerItem, packName?: string) => {
+      if (!me) return;
+      const reply = replyTo?.id ?? null;
+      setReplyTo(null);
+      sendSticker(channelId, me, toWire(s, packName), reply).then(
+        (id) => {
+          if (kind === "channel") onMessageSent(channelId, id);
+        },
+        (err: unknown) => Alert.alert(sendError(err)),
+      );
+    },
+    [channelId, kind, me, replyTo],
+  );
+
   const onTyping = useCallback(() => {
     if (kind === "channel") conn?.typing(channelId);
     else void messaging.typing(channelId).catch(() => undefined);
@@ -259,7 +277,9 @@ export function ChatView({ channelId, title, kind }: { channelId: string; title:
           onCancelReply={() => setReplyTo(null)}
           onSend={onSend}
           onTyping={onTyping}
+          onSticker={() => setStickers(true)}
         />
+        <StickerPicker open={stickers} onClose={() => setStickers(false)} onPick={onSticker} />
       </View>
     </KeyboardAvoidingView>
   );

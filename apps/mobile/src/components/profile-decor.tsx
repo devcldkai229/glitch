@@ -6,7 +6,7 @@
  * items' scene layers sit behind or over the card. The nameplate is a themed
  * gradient band behind the name with its own scene.
  */
-import type { Equipped } from "@glitch/client/cosmetics/types";
+import type { Equipped, Loadout } from "@glitch/client/cosmetics/types";
 import { placement, type Anchor } from "@glitch/client/cosmetics/sprite-math";
 import { memo, useState, type ReactNode } from "react";
 import { StyleSheet, View, type LayoutChangeEvent } from "react-native";
@@ -96,15 +96,19 @@ function Effect({ effect }: { effect: Equipped }) {
 
 export const ProfileDecor = memo(function ProfileDecor({
   userId,
+  loadout,
   play = true,
   children,
 }: {
   userId: string | null | undefined;
+  /** A look to preview instead of the saved one (shop, Studio). */
+  loadout?: Loadout | null;
   /** False while the screen is not in front (no effect, still scenes). */
   play?: boolean;
   children: ReactNode;
 }) {
-  const l = useLoadout(userId);
+  const fetched = useLoadout(loadout === undefined ? userId : null);
+  const l = loadout === undefined ? fetched : loadout;
   const [box, onLayout] = useBox();
   const frame = l?.slots["profile.frame"];
   const effect = l?.slots["profile.effect"];
@@ -138,16 +142,19 @@ export const ProfileDecor = memo(function ProfileDecor({
 /** A themed band behind a name (profile headers), with the nameplate scene. */
 export const Nameplate = memo(function Nameplate({
   userId,
+  loadout,
   play = true,
   align = "center",
   children,
 }: {
   userId: string | null | undefined;
+  loadout?: Loadout | null;
   play?: boolean;
   align?: "center" | "flex-start";
   children: ReactNode;
 }) {
-  const l = useLoadout(userId);
+  const fetched = useLoadout(loadout === undefined ? userId : null);
+  const l = loadout === undefined ? fetched : loadout;
   const [box, onLayout] = useBox();
   const plate = l?.slots["nameplate.base"];
   if (!plate) return <>{children}</>;

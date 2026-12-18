@@ -6,7 +6,7 @@
  * no scene; `animate` (profiles, voice tiles, effect banners) plays the
  * sprites and draws the scene layers behind and in front.
  */
-import type { RenderSpec } from "@glitch/client/cosmetics/types";
+import type { Loadout, RenderSpec } from "@glitch/client/cosmetics/types";
 import { pixelScale, placement, type Anchor } from "@glitch/client/cosmetics/sprite-math";
 import { Image } from "expo-image";
 import { memo, type ReactNode } from "react";
@@ -91,17 +91,21 @@ const PlayingSprite = memo(function PlayingSprite({ spec, box, target, lift = 0 
 
 export const DecoratedAvatar = memo(function DecoratedAvatar({
   userId,
+  loadout,
   size,
   animate = false,
   children,
 }: {
   userId: string | null | undefined;
+  /** A look to preview instead of the saved one (shop, Studio). */
+  loadout?: Loadout | null;
   size: number;
   /** Play the sprites and draw scene layers (not in long lists). */
   animate?: boolean;
   children: ReactNode;
 }) {
-  const l = useLoadout(userId);
+  const fetched = useLoadout(loadout === undefined ? userId : null);
+  const l = loadout === undefined ? fetched : loadout;
   const frame = l?.slots["avatar.frame"];
   const aura = l?.slots["avatar.aura"];
   if (!frame && !aura) return <>{children}</>;

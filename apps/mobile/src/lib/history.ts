@@ -4,7 +4,7 @@
  * the same channel: a burst of realtime events costs one catch-up.
  */
 import * as Crypto from "expo-crypto";
-import type { MessageWire, ProfilesWire } from "@glitch/client/messaging/wire";
+import type { MessageWire, ProfilesWire, StickerWire } from "@glitch/client/messaging/wire";
 import { messaging } from "./bff";
 import { uploadAttachment, type ReadyFile } from "./upload";
 import { queryClient, qk } from "./query";
@@ -109,6 +109,20 @@ export async function sendMessage(
       reply_to_id: replyToId ?? null,
       attachment_ids: attachmentIds,
     });
+    set(channelId, (h) => mergeHistory(dropPending(h, clientId), [sent], sent.profiles));
+    return sent.id;
+  } catch (err) {
+    set(channelId, (h) => dropPending(h, clientId));
+    throw err;
+  }
+}
+
+/** Sends a catalog sticker (empty body), shown at once and replaced by the server's row. */
+export async function sendSticker(channelId: string, authorId: string, sticker: StickerWire, replyToId?: string | null): Promise<string> {
+  const clientId = Crypto.randomUUID();
+  set(channelId, (h) => mergeHistory(h, [{ ...pendingMessage(channelId, clientId, authorId, "", lastSeq(h)), sticker }], undefined));
+  try {
+    const sent = await messaging.send(channelId, { client_message_id: clientId, body: "", reply_to_id: replyToId ?? null, sticker_id: sticker.id });
     set(channelId, (h) => mergeHistory(dropPending(h, clientId), [sent], sent.profiles));
     return sent.id;
   } catch (err) {

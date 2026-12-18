@@ -13,6 +13,7 @@ import { Attachments } from "./attachments";
 import { Avatar } from "./avatar";
 import { DecoratedAvatar, NameTag } from "./decorated-avatar";
 import { FirstMessageBurst } from "./fx-host";
+import { MessageSticker } from "./sticker";
 
 const MENTION = /<@([0-9a-f-]{36})>/gi;
 
@@ -84,7 +85,7 @@ export const MessageRow = memo(function MessageRow({ msg: m, head, author, profi
             {m.edited_at ? <Text style={styles.edited}> {t("chat.edited")}</Text> : null}
           </Text>
         )}
-        {m.sticker ? <Text style={styles.meta}>{t("chat.sticker", { name: m.sticker.name })}</Text> : null}
+        {m.sticker && !m.deleted ? <MessageSticker sticker={m.sticker} /> : null}
         {m.attachments.length > 0 && !m.deleted ? <Attachments items={m.attachments} /> : null}
         {m.thread && onOpenThread ? (
           <Pressable onPress={() => onOpenThread(m)} hitSlop={6} accessibilityRole="button">

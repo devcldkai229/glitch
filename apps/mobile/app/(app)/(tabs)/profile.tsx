@@ -62,6 +62,8 @@ export default function Profile() {
       </ProfileDecor>
 
       <Button label={t("profile.edit")} variant="secondary" onPress={() => router.push("/settings/profile")} />
+      <Button label={t("shop.title")} variant="secondary" onPress={() => router.push("/shop")} />
+      <Button label={t("studio.title")} variant="secondary" onPress={() => router.push("/studio")} />
       <Button label={t("settings.title")} variant="secondary" onPress={() => router.push("/settings/privacy")} />
       <View style={styles.item}>
         <Body>{t("profile.push")}</Body>

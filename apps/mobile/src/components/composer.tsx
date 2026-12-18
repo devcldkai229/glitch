@@ -29,6 +29,8 @@ type Props = {
   allowFiles?: boolean;
   editing?: { id: string; body: string } | null;
   onCancelEdit?: () => void;
+  /** Opens the sticker picker (hidden while editing). */
+  onSticker?: () => void;
 };
 
 export const Composer = memo(function Composer({
@@ -41,6 +43,7 @@ export const Composer = memo(function Composer({
   allowFiles = true,
   editing,
   onCancelEdit,
+  onSticker,
 }: Props) {
   const [text, setText] = useState(editing?.body ?? "");
   const [files, setFiles] = useState<ReadyFile[]>([]);
@@ -173,6 +176,11 @@ export const Composer = memo(function Composer({
           autoFocus={!!editing}
           accessibilityLabel={placeholder}
         />
+        {onSticker && !editing && !text ? (
+          <Pressable onPress={onSticker} disabled={busy || disabled} style={styles.plus} accessibilityRole="button" accessibilityLabel={t("stickers.open")} hitSlop={6}>
+            <Ionicons name="happy-outline" size={26} color={colors.muted} />
+          </Pressable>
+        ) : null}
         <Pressable
           onPress={() => void send()}
           disabled={!canSend}

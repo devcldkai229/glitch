@@ -26,7 +26,9 @@ Trạng thái: **PARTIAL / UNVERIFIED**. Typecheck, lint, unit test và bundle J
 | Hỏi AI | `app/(app)/ask/[communityId].tsx` | Stream `POST /api/bff/ask`; nguồn `[E#]` bấm được để mở kênh; nút Dừng huỷ stream |
 | Xem live | `app/(app)/live/[broadcastId].tsx`, `src/lib/live.ts`, `src/components/live/*` | HLS qua `expo-video`; grant phát gửi làm mật khẩu Basic, gia hạn trước khi hết hạn 1 phút. Chat live qua live lane (vé Broadcast mỗi lần kết nối, đóng khi app xuống nền), thả tim, số người xem. Quà tặng: hiệu ứng sprite/SVGA đặt đúng chỗ designer chọn (quà video chỉ hiện poster), banner "ai tặng gì", nút ẩn hiệu ứng. Bảng quà: số dư Coin, nhận Coin miễn phí mỗi ngày, chọn quà, số lượng, gửi với Idempotency-Key dùng lại khi mất phản hồi. **Chỉ tiêu Coin, không nạp tiền trong app** (nạp trên web) |
 | SVGA | `src/components/svga-movie.tsx`, `src/third-party/svga-lib.ts` | Trình phát `svga` (bản trình duyệt, vendored bằng `node scripts/vendor-svga.mjs`, giấy phép ở `src/third-party/svga-LICENSE.txt`) chạy trong `react-native-webview` với trang cục bộ; byte của movie tải native kèm header phiên rồi đưa vào dưới dạng data URL, phiên không vào WebView. Chưa có âm thanh |
-| Chưa làm | | Cửa hàng và Studio; sticker; tạo/quản trị cộng đồng; phát live; âm thanh của quà SVGA; iOS |
+| Cửa hàng và Studio | `app/(app)/shop/*`, `app/(app)/studio.tsx`, `src/lib/shop.ts`, `src/components/shop-ui.tsx` | Gói (miễn phí hoặc giá Coin) và món lẻ; trang gói thử cả gói hoặc từng món trên chính hồ sơ của bạn; nhận và đeo, mua bằng Coin (xác nhận, Idempotency-Key dùng lại khi mất phản hồi, chờ saga tối đa 10 s) rồi đeo. Studio chỉ trang bị: chọn món đã có cho từng ô hoặc "Không", xem trước, lưu theo version của loadout. **Không nạp Coin trong app**; Designer Studio ở web |
+| Sticker | `src/components/sticker.tsx`, `src/lib/stickers.ts` | Bảng chọn (gần đây, các gói, tìm kiếm), gửi `sticker_id` (hiện ngay, thay bằng tin từ server), hiển thị sticker trong tin nhắn (ảnh động, khung tĩnh khi giảm chuyển động) ở kênh và DM |
+| Chưa làm | | Tạo/quản trị cộng đồng; phát live; âm thanh của quà SVGA; yêu thích sticker; iOS |
 
 ## Mượt thế nào
 

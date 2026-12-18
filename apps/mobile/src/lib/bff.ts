@@ -53,6 +53,8 @@ export type SendBody = {
   reply_to_id?: string | null;
   /** Completed uploads to attach (at most 10). */
   attachment_ids?: string[];
+  /** A catalog sticker (never with attachments). */
+  sticker_id?: string;
 };
 export type UploadIntentWire = { asset_id: string; upload_url: string; method: "PUT"; headers: Record<string, string | number>; expires_at: string };
 export const REPORT_REASONS = ["SPAM", "HARASSMENT", "HATE", "SEXUAL", "VIOLENCE", "SELF_HARM", "MISINFORMATION", "OTHER"] as const;
