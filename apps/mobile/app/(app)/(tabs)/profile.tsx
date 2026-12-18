@@ -4,6 +4,7 @@ import * as Application from "expo-application";
 import { router } from "expo-router";
 import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Avatar } from "@/components/avatar";
+import { DecoratedAvatar } from "@/components/decorated-avatar";
 import { Body, Button, Muted, Title } from "@/components/ui";
 import { t } from "@/i18n";
 import { signOut } from "@/lib/api";
@@ -45,7 +46,9 @@ export default function Profile() {
   return (
     <ScrollView style={styles.flex} contentContainerStyle={styles.container}>
       <View style={styles.card}>
-        <Avatar name={me?.displayName ?? "?"} seed={me?.avatarSeed} size={64} />
+        <DecoratedAvatar userId={me?.id} size={64}>
+          <Avatar name={me?.displayName ?? "?"} seed={me?.avatarSeed} size={64} />
+        </DecoratedAvatar>
         <View style={styles.who}>
           <Title numberOfLines={1}>{me?.displayName ?? "…"}</Title>
           <Muted>@{me?.handle ?? "…"}</Muted>

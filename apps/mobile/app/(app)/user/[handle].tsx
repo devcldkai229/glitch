@@ -8,6 +8,7 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Avatar } from "@/components/avatar";
+import { DecoratedAvatar } from "@/components/decorated-avatar";
 import { Body, Button, ErrorRetry, Loading, Muted, Title } from "@/components/ui";
 import { t } from "@/i18n";
 import { ApiError } from "@/lib/api";
@@ -59,7 +60,11 @@ export default function UserProfile() {
     <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
       <Stack.Screen options={{ title: u.displayName }} />
       <View style={styles.head}>
-        <Avatar name={u.displayName} seed={u.avatarSeed} size={88} />
+        <View style={styles.avatarPad}>
+          <DecoratedAvatar userId={u.id} size={88}>
+            <Avatar name={u.displayName} seed={u.avatarSeed} size={88} />
+          </DecoratedAvatar>
+        </View>
         <Title>{u.displayName}</Title>
         <Muted>@{u.handle}</Muted>
       </View>
@@ -106,6 +111,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.bg },
   content: { padding: space.lg, gap: space.lg, paddingBottom: space.xl * 2 },
   head: { alignItems: "center", gap: space.xs },
+  avatarPad: { padding: 32 },
   center: { textAlign: "center" },
   actions: { gap: space.sm },
   box: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: space.lg, gap: space.sm },

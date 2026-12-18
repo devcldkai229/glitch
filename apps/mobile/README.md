@@ -10,14 +10,22 @@ Trạng thái: **PARTIAL / UNVERIFIED**. Typecheck, lint, unit test và bundle J
 |---|---|---|
 | Đăng nhập email/mật khẩu, Google (PKCE + trang xác nhận) | `app/login.tsx`, `src/lib/api.ts`, `src/lib/pkce.ts` | [contracts/mobile-session.md](../../contracts/mobile-session.md). Phiên JWE nằm trong SecureStore |
 | Cộng đồng, kênh (theo category, unread, mention) | `app/(app)/(tabs)/index.tsx`, `app/(app)/community/[id].tsx` | BFF `/api/bff/shell`, `/api/community/workspaces/{id}`, read states |
-| Chat kênh và DM | `src/components/chat-view.tsx` | Gửi (optimistic), trả lời, reaction, xoá tin của mình, typing, tải tin cũ |
+| Chat kênh và DM | `src/components/chat-view.tsx`, `src/components/message-actions.tsx` | Gửi (optimistic), trả lời, reaction, sửa, xoá (có xác nhận), sao chép, ghim, báo cáo, typing, tải tin cũ. Menu thao tác là bottom sheet (Alert của Android chỉ hiện 3 nút) |
+| Tệp đính kèm | `src/components/composer.tsx`, `src/components/attachments.tsx`, `src/lib/upload.ts` | Chọn ảnh/video (photo picker, không xin quyền bộ nhớ) hoặc tệp; upload thẳng lên S3 bằng URL ký sẵn; ảnh hiện trong tin, bấm để xem lớn; tệp khác mở bằng app của máy; tệp đang quét/bị chặn không tải |
+| Thread, tin ghim | `app/(app)/thread/[id].tsx`, `app/(app)/pins/[channelId].tsx` | Mở hoặc tạo thread từ tin; trả lời trong thread; thread khoá/lưu trữ chỉ đọc. Danh sách ghim mở từ header kênh |
+| Đăng ký, quên mật khẩu | `app/register.tsx`, `app/forgot.tsx` | Route công khai của Identity qua gateway BFF; mã xác nhận qua email; xong thì đăng nhập luôn |
+| Onboarding, hồ sơ, cài đặt | `app/onboarding.tsx`, `app/(app)/settings/*` | Tên hiển thị, handle, avatar (critter DiceBear hoặc ảnh), sở thích; sửa hồ sơ; quyền riêng tư, AI, thông báo |
+| Khám phá, tham gia | `app/(app)/explore/*` | Cộng đồng đang nổi và tìm kiếm (Community discovery), xem trước nội quy và kênh, tham gia theo chính sách hoặc bằng mã/link mời; rời cộng đồng từ menu |
+| Bạn bè, hồ sơ người khác | `app/(app)/friends.tsx`, `app/(app)/user/[handle].tsx` | Lời mời, kết bạn bằng handle, nhắn tin, chặn; bấm avatar trong chat để mở hồ sơ |
+| Tìm tin nhắn | `app/(app)/search/[communityId].tsx` | Search (lexical) trong một cộng đồng, có tô sáng |
+| Cosmetics tĩnh | `src/components/decorated-avatar.tsx`, `src/lib/cosmetics.ts` | Khung avatar và hào quang (một khung hình tĩnh của sprite, giống web khi tắt chuyển động), màu nameplate; loadout gom theo lô như web |
 | Realtime | `src/lib/realtime*.ts` | Cùng giao thức với web; đóng socket khi app vào nền |
 | Thông báo + push | `app/(app)/(tabs)/notifications.tsx`, `src/lib/push.ts` | [contracts/notification-push.md](../../contracts/notification-push.md); nội dung push là câu chung |
 | Voice | `app/(app)/voice/[channelId].tsx` | LiveKit (`@livekit/react-native`), chỉ âm thanh: tham gia qua BFF `/api/bff/voice/join/{id}`, tắt mic (gửi cả `/voice/state`), loa ngoài/loa trong, rời, trạng thái "đã rời" có nút vào lại, chỉ nghe khi không có quyền nói |
 | Catch-up | `app/(app)/catchup/[communityId].tsx` | Stream `GET /api/bff/catchup-events` (SSE qua `expo/fetch`): số tin chưa đọc, từng kênh, rồi bản tóm tắt; mỗi ý mở kênh; đánh giá 👍/👎 |
 | Hỏi AI | `app/(app)/ask/[communityId].tsx` | Stream `POST /api/bff/ask`; nguồn `[E#]` bấm được để mở kênh; nút Dừng huỷ stream |
 | Xem live | `app/(app)/live/[broadcastId].tsx` | HLS qua `expo-video`; grant phát gửi làm mật khẩu Basic, gia hạn trước khi hết hạn 1 phút. Không phát live từ điện thoại |
-| Chưa làm | | Cosmetics (khung avatar, huy hiệu), SVGA động, upload tệp, sửa tin, thread, iOS, đăng ký/quên mật khẩu (đang mở web) |
+| Chưa làm | | Sprite động, scene layer và SVGA của cosmetics; cửa hàng và Studio; sticker; tạo/quản trị cộng đồng; phát live; iOS |
 
 ## Mượt thế nào
 

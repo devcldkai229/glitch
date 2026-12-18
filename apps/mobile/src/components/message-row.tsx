@@ -11,6 +11,7 @@ import { shortTime, t } from "@/i18n";
 import { colors, fonts, radius, space } from "@/theme";
 import { Attachments } from "./attachments";
 import { Avatar } from "./avatar";
+import { DecoratedAvatar, NameTag } from "./decorated-avatar";
 
 const MENTION = /<@([0-9a-f-]{36})>/gi;
 
@@ -50,16 +51,20 @@ export const MessageRow = memo(function MessageRow({ msg: m, head, author, profi
             accessibilityRole={onPressAuthor ? "button" : undefined}
             accessibilityLabel={name}
           >
-            <Avatar name={name} seed={author?.avatarSeed} size={36} />
+            <DecoratedAvatar userId={m.author_id} size={36}>
+              <Avatar name={name} seed={author?.avatarSeed} size={36} />
+            </DecoratedAvatar>
           </Pressable>
         ) : null}
       </View>
       <View style={styles.content}>
         {head ? (
           <View style={styles.header}>
-            <Text style={styles.name} numberOfLines={1}>
-              {name}
-            </Text>
+            <NameTag userId={m.author_id}>
+              <Text style={styles.name} numberOfLines={1}>
+                {name}
+              </Text>
+            </NameTag>
             <Text style={styles.time}>{shortTime(m.created_at)}</Text>
             {m.pinned ? <Text style={styles.time}>📌</Text> : null}
           </View>
