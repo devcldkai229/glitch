@@ -24,8 +24,9 @@ Trạng thái: **PARTIAL / UNVERIFIED**. Typecheck, lint, unit test và bundle J
 | Voice | `app/(app)/voice/[channelId].tsx` | LiveKit (`@livekit/react-native`), chỉ âm thanh: tham gia qua BFF `/api/bff/voice/join/{id}`, tắt mic (gửi cả `/voice/state`), loa ngoài/loa trong, rời, trạng thái "đã rời" có nút vào lại, chỉ nghe khi không có quyền nói |
 | Catch-up | `app/(app)/catchup/[communityId].tsx` | Stream `GET /api/bff/catchup-events` (SSE qua `expo/fetch`): số tin chưa đọc, từng kênh, rồi bản tóm tắt; mỗi ý mở kênh; đánh giá 👍/👎 |
 | Hỏi AI | `app/(app)/ask/[communityId].tsx` | Stream `POST /api/bff/ask`; nguồn `[E#]` bấm được để mở kênh; nút Dừng huỷ stream |
-| Xem live | `app/(app)/live/[broadcastId].tsx` | HLS qua `expo-video`; grant phát gửi làm mật khẩu Basic, gia hạn trước khi hết hạn 1 phút. Không phát live từ điện thoại |
-| Chưa làm | | SVGA và quà tặng live; cửa hàng và Studio; sticker; tạo/quản trị cộng đồng; phát live; iOS |
+| Xem live | `app/(app)/live/[broadcastId].tsx`, `src/lib/live.ts`, `src/components/live/*` | HLS qua `expo-video`; grant phát gửi làm mật khẩu Basic, gia hạn trước khi hết hạn 1 phút. Chat live qua live lane (vé Broadcast mỗi lần kết nối, đóng khi app xuống nền), thả tim, số người xem. Quà tặng: hiệu ứng sprite/SVGA đặt đúng chỗ designer chọn (quà video chỉ hiện poster), banner "ai tặng gì", nút ẩn hiệu ứng. Bảng quà: số dư Coin, nhận Coin miễn phí mỗi ngày, chọn quà, số lượng, gửi với Idempotency-Key dùng lại khi mất phản hồi. **Chỉ tiêu Coin, không nạp tiền trong app** (nạp trên web) |
+| SVGA | `src/components/svga-movie.tsx`, `src/vendor/svga-lib.ts` | Trình phát `svga` (bản trình duyệt, vendored bằng `node scripts/vendor-svga.mjs`, giấy phép ở `src/vendor/svga-LICENSE.txt`) chạy trong `react-native-webview` với trang cục bộ; byte của movie tải native kèm header phiên rồi đưa vào dưới dạng data URL, phiên không vào WebView. Chưa có âm thanh |
+| Chưa làm | | Cửa hàng và Studio; sticker; tạo/quản trị cộng đồng; phát live; âm thanh của quà SVGA; iOS |
 
 ## Mượt thế nào
 
@@ -48,7 +49,7 @@ Trạng thái: **PARTIAL / UNVERIFIED**. Typecheck, lint, unit test và bundle J
    adb reverse tcp:8082 tcp:8082   # Metro (8081 là Identity)
    ```
    Realtime WebSocket đi tới `wsUrl` mà ticket trả về. Nếu đó là `localhost:<port>` thì thêm `adb reverse` cho port đó.
-   Xem live cũng vậy: URL HLS mà Broadcast trả về là `localhost:<port>` thì thêm `adb reverse` cho port đó.
+   Xem live cũng vậy: URL HLS mà Broadcast trả về là `localhost:<port>` thì thêm `adb reverse` cho port đó. Chat live dùng `LIVE_WS_URL` của Broadcast: điện thoại phải mở được địa chỉ đó (ví dụ `ws://<IP LAN>/live/ws` qua Traefik, hoặc `adb reverse` nếu là localhost).
    Voice cần WebRTC qua UDP nên `adb reverse` không đủ: điện thoại và PC phải cùng mạng Wi-Fi, LiveKit phải quảng bá IP LAN của PC (không phải `127.0.0.1`), và Windows Firewall phải mở port UDP của LiveKit. Wi-Fi có "client isolation" sẽ chặn voice.
 3. Lần đầu build bản dev (cần Android SDK và JDK 17; lần đầu mất 10–20 phút, Gradle dùng nhiều RAM):
    ```powershell
