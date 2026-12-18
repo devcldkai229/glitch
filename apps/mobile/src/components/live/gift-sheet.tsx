@@ -24,7 +24,7 @@ import { pickName } from "./gift-overlay";
 const fmt = (n: number) => n.toLocaleString();
 
 /** A gift's still picture (no WebView per tile: SVGA gifts show the gift icon). */
-const Thumb = memo(function Thumb({ effect }: { effect?: GiftEffect }) {
+export const GiftThumb = memo(function GiftThumb({ effect }: { effect?: GiftEffect }) {
   const asset = effect?.render.asset;
   if (!asset || isSvgaKey(asset)) return <Ionicons name="gift" size={28} color={colors.accent} />;
   if (isVideoKey(asset)) {
@@ -148,7 +148,7 @@ export function GiftSheet({ broadcast, open, onClose }: { broadcast: Broadcast; 
                     accessibilityLabel={`${pickName(item.name)}, ${freeLeft > 0 ? t("live.free") : t("live.price", { n: fmt(item.price) })}`}
                   >
                     <View style={styles.thumb}>
-                      <Thumb effect={effects.data?.[refKey(item.effect)]} />
+                      <GiftThumb effect={effects.data?.[refKey(item.effect)]} />
                     </View>
                     <Text style={styles.tileName} numberOfLines={1}>
                       {pickName(item.name)}

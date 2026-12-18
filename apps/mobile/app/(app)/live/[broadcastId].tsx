@@ -10,13 +10,18 @@ import type { ChatLine } from "@glitch/client/live/chat";
 import { useEvent } from "expo";
 import { Stack, useLocalSearchParams } from "expo-router";
 import { useVideoPlayer, VideoView, type VideoSource } from "expo-video";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { FlatList, KeyboardAvoidingView, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { GiftOverlay, pickName } from "@/components/live/gift-overlay";
 import { GiftSheet } from "@/components/live/gift-sheet";
+import { GoalBar } from "@/components/live/goal-bar";
+import { openLineActions } from "@/components/live/line-actions";
 import { Body, Button, Loading, Muted } from "@/components/ui";
 import { t } from "@/i18n";
 import { api, ApiError, BFF_URL } from "@/lib/api";
+import { modKeys, useLiveBoard } from "@/lib/live-mod";
+import { queryClient } from "@/lib/query";
+import { useAuth } from "@/lib/session";
 import { LIVE_REACTIONS, useBroadcast, useGifts, useLiveLane, useLiveNames, type ProfileRef } from "@/lib/live";
 import { colors, fonts, radius, space } from "@/theme";
 
@@ -32,7 +37,7 @@ const NOTICE: Record<string, string> = {
   chat_not_allowed: "live.notAllowed",
 };
 
-const Line = memo(function Line({ line, who, giftName }: { line: ChatLine; who?: ProfileRef; giftName?: string }) {
+const Line = memo(function Line({ line, who, giftName, onLong }: { line: ChatLine; who?: ProfileRef; giftName?: string; onLong?: (line: ChatLine, name: string) => void }) {
   const name = who?.displayName ?? t("fx.someone");
   if (line.gift) {
     return (
@@ -42,7 +47,7 @@ const Line = memo(function Line({ line, who, giftName }: { line: ChatLine; who?:
     );
   }
   return (
-    <Text style={styles.line}>
+    <Text style={styles.line} onLongPress={onLong ? () => onLong(line, name) : undefined} suppressHighlighting>
       <Text style={[styles.author, line.role === "HOST" && styles.host]}>{name}</Text> {line.text}
     </Text>
   );
@@ -56,9 +61,20 @@ export default function Live() {
   const lane = useLiveLane(broadcastId);
   const authorIds = useMemo(() => [...lane.lines.map((l) => l.user_id), ...lane.gifts.map((g) => g.sender_id)], [lane.lines, lane.gifts]);
   const names = useLiveNames(authorIds);
-  const catalog = useGifts(lane.lines.some((l) => l.gift));
+  const catalog = useGifts(lane.lines.some((l) => l.gift) || Boolean(b?.gifts_enabled));
   const giftNames = useMemo(() => Object.fromEntries((catalog.data?.items ?? []).map((g) => [g.sku, pickName(g.name)])), [catalog.data]);
   const [text, setText] = useState("");
+  const me = useAuth((s) => s.user?.id);
+  const board = useLiveBoard(broadcastId, Boolean(b?.gifts_enabled));
+  const giftCount = lane.gifts.length;
+  useEffect(() => {
+    if (giftCount) void queryClient.invalidateQueries({ queryKey: modKeys.board(broadcastId) });
+  }, [giftCount, broadcastId]);
+  const canModerate = lane.role === "HOST" || lane.role === "COHOST" || lane.role === "MODERATOR";
+  const onLong = useCallback(
+    (line: ChatLine, name: string) => openLineActions({ broadcastId, line, name, role: lane.role, remove: lane.remove, me }),
+    [broadcastId, lane.role, lane.remove, me],
+  );
   const [sheet, setSheet] = useState(false);
 
   const player = useVideoPlayer(null, (p) => {
@@ -112,6 +128,11 @@ export default function Live() {
           <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls={false} />
         ) : null}
         {state === "loading" || (state === "playing" && status === "loading") ? <Loading /> : null}
+        {board.data?.goal ? (
+          <View style={styles.goal} pointerEvents="none">
+            <GoalBar goal={board.data.goal} giftName={(sku) => giftNames[sku] ?? sku} />
+          </View>
+        ) : null}
         <GiftOverlay gifts={lane.gifts} bursts={lane.bursts} names={names.data} box={box} onGiftDone={lane.dropGift} />
         {lane.viewers > 0 ? (
           <View style={styles.viewers}>
@@ -145,7 +166,9 @@ export default function Live() {
         data={lines}
         inverted
         keyExtractor={(l) => l.id}
-        renderItem={({ item }) => <Line line={item} who={names.data?.[item.user_id]} giftName={item.gift ? giftNames[item.gift.sku] : undefined} />}
+        renderItem={({ item }) => (
+          <Line line={item} who={names.data?.[item.user_id]} giftName={item.gift ? giftNames[item.gift.sku] : undefined} onLong={canModerate ? onLong : undefined} />
+        )}
         ListEmptyComponent={!lane.online ? <Muted style={styles.connecting}>{t("live.connecting")}</Muted> : undefined}
       />
       {lane.notice && NOTICE[lane.notice] ? (
@@ -199,6 +222,7 @@ const styles = StyleSheet.create({
   },
   viewersText: { color: "#fff", fontFamily: fonts.bodyMedium, fontSize: 11 },
   info: { padding: space.lg, gap: space.md },
+  goal: { position: "absolute", top: 34, left: 8 },
   chat: { flex: 1 },
   chatContent: { padding: space.md, gap: 6 },
   connecting: { textAlign: "center", padding: space.lg },

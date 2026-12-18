@@ -130,9 +130,11 @@ export type LaneState = {
   notice: string | null;
   ended: boolean;
   removed: boolean;
+  /** The caller's lane role from hello: HOST, COHOST, MODERATOR or "". */
+  role: string;
 };
 
-const INITIAL: LaneState = { online: false, canChat: false, viewers: 0, lines: [], gifts: [], bursts: [], notice: null, ended: false, removed: false };
+const INITIAL: LaneState = { online: false, canChat: false, viewers: 0, lines: [], gifts: [], bursts: [], notice: null, ended: false, removed: false, role: "" };
 
 /**
  * The live lane while the screen is open and the app is in front: a fresh
@@ -154,7 +156,7 @@ export function useLiveLane(broadcastId: string) {
       switch (f.type) {
         case "hello": {
           const hist = Array.isArray(f.history) ? (f.history as ChatLine[]) : [];
-          setState((s) => ({ ...s, canChat: Boolean(f.can_chat), viewers: Number(f.viewers) || 0, lines: mergeLines(s.lines, hist) }));
+          setState((s) => ({ ...s, canChat: Boolean(f.can_chat), viewers: Number(f.viewers) || 0, role: typeof f.role === "string" ? f.role : "", lines: mergeLines(s.lines, hist) }));
           break;
         }
         case "viewers":
@@ -280,10 +282,12 @@ export function useLiveLane(broadcastId: string) {
   }, []);
   const sendChat = useCallback((text: string) => sendFrame({ type: "chat", text, nonce: Crypto.randomUUID() }), [sendFrame]);
   const react = useCallback((key: ReactionKey) => sendFrame({ type: "react", key }), [sendFrame]);
+  /** Stage and moderators delete a chat line (the lane checks the role). */
+  const remove = useCallback((id: string) => sendFrame({ type: "delete", id }), [sendFrame]);
   const dropGift = useCallback((id: string) => setState((s) => ({ ...s, gifts: s.gifts.filter((g) => g.gift_send_id !== id) })), []);
   const clearNotice = useCallback(() => setState((s) => ({ ...s, notice: null })), []);
 
-  return { ...state, sendChat, react, dropGift, clearNotice };
+  return { ...state, sendChat, react, remove, dropGift, clearNotice };
 }
 
 /** Display names of lane authors, resolved 50 at a time and cached. */

@@ -16,11 +16,15 @@ import { Alert, BackHandler, FlatList, PermissionsAndroid, Pressable, StyleSheet
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Choice } from "@/components/choice";
 import { Field, FormError, FormScreen } from "@/components/form";
-import { GiftOverlay } from "@/components/live/gift-overlay";
+import { GiftOverlay, pickName } from "@/components/live/gift-overlay";
+import { GoalBar } from "@/components/live/goal-bar";
+import { HostPanel } from "@/components/live/host-panel";
+import { openLineActions } from "@/components/live/line-actions";
 import { Button, Loading, Muted } from "@/components/ui";
 import { t } from "@/i18n";
 import { ApiError } from "@/lib/api";
-import { liveKeys, useLiveLane, useLiveNames, type ProfileRef } from "@/lib/live";
+import { liveKeys, useGifts, useLiveLane, useLiveNames, type ProfileRef } from "@/lib/live";
+import { modKeys, useLiveBoard, useModeration } from "@/lib/live-mod";
 import { audiencesFor, liveHost, onAir, TERMINAL, useHostBroadcast, type LiveAudience, type LiveOrigin } from "@/lib/live-host";
 import { queryClient } from "@/lib/query";
 import { useAuth } from "@/lib/session";
@@ -124,6 +128,7 @@ function Studio({ id }: { id: string }) {
   const [camOn, setCamOn] = useState(true);
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [panel, setPanel] = useState(false);
 
   // Take the stage seat and publish camera + mic.
   useEffect(() => {
@@ -273,7 +278,8 @@ function Studio({ id }: { id: string }) {
         </Pressable>
       </View>
 
-      {live ? <HostLane id={id} box={box} bottom={insets.bottom} /> : null}
+      {live ? <HostLane id={id} box={box} bottom={insets.bottom} top={insets.top + 56} me={me?.id} giftsOn={b.gifts_enabled} /> : null}
+      <HostPanel broadcastId={id} open={panel} onClose={() => setPanel(false)} giftsOn={b.gifts_enabled} />
 
       {/* Status and main actions. */}
       <View style={[styles.bottom, { paddingBottom: insets.bottom + space.lg }]}>
@@ -292,6 +298,7 @@ function Studio({ id }: { id: string }) {
             <Control icon={micOn ? "mic" : "mic-off"} label={t("golive.mic")} onPress={() => void toggleMic()} off={!micOn} />
             <Control icon={camOn ? "videocam" : "videocam-off"} label={t("golive.camera")} onPress={() => void toggleCam()} off={!camOn} />
             <Control icon="camera-reverse" label={t("golive.flip")} onPress={() => void flip()} />
+            {live ? <Control icon="shield-checkmark" label={t("golive.panel")} onPress={() => setPanel(true)} /> : null}
           </View>
         ) : null}
         {b.state === "DRAFT" ? (
@@ -311,18 +318,32 @@ function Control({ icon, label, onPress, off }: { icon: keyof typeof Ionicons.gl
   );
 }
 
-const HostLine = memo(function HostLine({ line, who }: { line: ChatLine; who?: ProfileRef }) {
+const HostLine = memo(function HostLine({ line, who, onLong }: { line: ChatLine; who?: ProfileRef; onLong: (line: ChatLine, name: string) => void }) {
   const name = who?.displayName ?? t("fx.someone");
   return (
-    <Text style={styles.line}>
-      <Text style={styles.author}>{name}</Text> {line.gift ? `🎁 ×${line.gift.quantity}` : line.text}
+    <Text style={styles.line} onLongPress={() => onLong(line, name)} suppressHighlighting>
+      <Text style={[styles.author, line.role === "MODERATOR" && styles.modAuthor]}>{name}</Text> {line.gift ? `🎁 ×${line.gift.quantity}` : line.text}
     </Text>
   );
 });
 
 /** Chat, reactions and gifts over the camera while on air; the host can reply. */
-function HostLane({ id, box, bottom }: { id: string; box: { width: number; height: number }; bottom: number }) {
+function HostLane({ id, box, bottom, top, me, giftsOn }: { id: string; box: { width: number; height: number }; bottom: number; top: number; me?: string; giftsOn: boolean }) {
   const lane = useLiveLane(id);
+  const board = useLiveBoard(id, giftsOn);
+  const gifts = useGifts(giftsOn);
+  const mods = useModeration(id);
+  const giftName = useCallback((sku: string) => pickName(gifts.data?.items.find((g) => g.sku === sku)?.name) || sku, [gifts.data]);
+  // A gift moves the goal: refresh it now instead of at the next poll.
+  const giftCount = lane.gifts.length;
+  useEffect(() => {
+    if (giftCount) void queryClient.invalidateQueries({ queryKey: modKeys.board(id) });
+  }, [giftCount, id]);
+  const onLong = useCallback(
+    (line: ChatLine, name: string) =>
+      openLineActions({ broadcastId: id, line, name, role: lane.role || "HOST", isMod: mods.data?.moderators.includes(line.user_id), remove: lane.remove, me }),
+    [id, lane.role, lane.remove, mods.data, me],
+  );
   const ids = useMemo(() => [...lane.lines.map((l) => l.user_id), ...lane.gifts.map((g) => g.sender_id)], [lane.lines, lane.gifts]);
   const names = useLiveNames(ids);
   const lines = useMemo(() => lane.lines.slice(-30).reverse(), [lane.lines]);
@@ -333,6 +354,11 @@ function HostLane({ id, box, bottom }: { id: string; box: { width: number; heigh
   }, [text, lane]);
   return (
     <>
+      {board.data?.goal ? (
+        <View style={[styles.goal, { top }]} pointerEvents="none">
+          <GoalBar goal={board.data.goal} giftName={giftName} />
+        </View>
+      ) : null}
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
         <GiftOverlay gifts={lane.gifts} bursts={lane.bursts} names={names.data} box={box} onGiftDone={lane.dropGift} />
       </View>
@@ -341,7 +367,7 @@ function HostLane({ id, box, bottom }: { id: string; box: { width: number; heigh
           data={lines}
           inverted
           keyExtractor={(l) => l.id}
-          renderItem={({ item }) => <HostLine line={item} who={names.data?.[item.user_id]} />}
+          renderItem={({ item }) => <HostLine line={item} who={names.data?.[item.user_id]} onLong={onLong} />}
           contentContainerStyle={styles.chatContent}
         />
         <TextInput
@@ -384,5 +410,7 @@ const styles = StyleSheet.create({
   chatContent: { gap: 4 },
   line: { color: "#fff", fontFamily: fonts.body, fontSize: 14, lineHeight: 19, ...shadow },
   author: { fontFamily: fonts.bodyBold, color: "#a5d8ff" },
+  modAuthor: { color: "#6ee7b7" },
+  goal: { position: "absolute", left: space.lg },
   input: { color: "#fff", fontFamily: fonts.body, backgroundColor: "rgba(0,0,0,0.45)", borderRadius: radius.pill, paddingHorizontal: space.md, paddingVertical: 8 },
 });
