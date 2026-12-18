@@ -1,4 +1,4 @@
-// Run: cd apps/web && node --test --experimental-strip-types src/lib/search/sse.test.ts
+// Run: cd libs/ts/client && node --test --experimental-strip-types src/search/sse.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

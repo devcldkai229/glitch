@@ -41,6 +41,10 @@ export default function AppLayout() {
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="community/[id]" options={{ title: "" }} />
       <Stack.Screen name="chat/[id]" options={{ title: "" }} />
+      <Stack.Screen name="voice/[channelId]" options={{ title: "" }} />
+      <Stack.Screen name="live/[broadcastId]" options={{ title: "" }} />
+      <Stack.Screen name="catchup/[communityId]" options={{ title: "" }} />
+      <Stack.Screen name="ask/[communityId]" options={{ title: "" }} />
     </Stack>
   );
 }

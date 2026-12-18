@@ -126,3 +126,8 @@ export const pushDevices = {
 
 // --- Realtime (POST /api/realtime/ticket) ---------------------------------
 export const realtimeTicket = () => api<{ ticket: string; wsUrl: string | null }>("POST", "/api/realtime/ticket");
+
+// --- Live (GET /api/bff/live/communities/{id}/broadcasts/live) -------------
+export type LiveBroadcast = { id: string; host_user_id: string; community_id: string; channel_id: string; title: string; state: string };
+export const liveBroadcasts = (communityId: string) =>
+  api<{ items: LiveBroadcast[] }>("GET", `/api/bff/live/communities/${enc(communityId)}/broadcasts/live`);

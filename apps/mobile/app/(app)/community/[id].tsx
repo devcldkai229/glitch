@@ -1,18 +1,19 @@
 /**
  * A community's channels grouped by category, with unread markers from
  * Messaging read states and mention badges from the shell. Text and
- * announcement channels open the chat; voice and live are step 4.
+ * announcement channels open the chat, voice channels the voice screen, live
+ * channels the broadcast running in them. The header opens Catch-up and Ask AI.
  */
 import { Ionicons } from "@expo/vector-icons";
 import { FlashList } from "@shopify/flash-list";
 import { useQuery } from "@tanstack/react-query";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useMemo } from "react";
-import { Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import type { ChannelNode } from "@glitch/client/community/types";
 import { Badge, ConnectionBanner, Empty, ErrorRetry, Loading } from "@/components/ui";
 import { t } from "@/i18n";
-import { getShell, getWorkspace, messaging } from "@/lib/bff";
+import { getShell, getWorkspace, liveBroadcasts, messaging } from "@/lib/bff";
 import { qk } from "@/lib/query";
 import { useRealtime } from "@/lib/realtime-provider";
 import { colors, fonts, space } from "@/theme";
@@ -37,7 +38,7 @@ const ChannelRow = memo(function ChannelRow({
   mentions: number;
   onOpen: (ch: ChannelNode) => void;
 }) {
-  const openable = ch.channelType === "TEXT" || ch.channelType === "ANNOUNCEMENT";
+  const openable = ch.channelType in ICON;
   return (
     <Pressable
       onPress={openable ? () => onOpen(ch) : undefined}
@@ -99,8 +100,24 @@ export default function Community() {
   }, [ws.data]);
 
   const open = useCallback(
-    (ch: ChannelNode) => router.push({ pathname: "/chat/[id]", params: { id: ch.id, kind: "channel", title: ch.name } }),
-    [router],
+    (ch: ChannelNode) => {
+      if (ch.channelType === "VOICE") {
+        router.push({ pathname: "/voice/[channelId]", params: { channelId: ch.id, title: ch.name } });
+        return;
+      }
+      if (ch.channelType === "LIVE") {
+        void liveBroadcasts(id)
+          .then((r) => {
+            const b = r.items.find((x) => x.channel_id === ch.id && x.state === "LIVE") ?? r.items.find((x) => x.channel_id === ch.id);
+            if (b) router.push({ pathname: "/live/[broadcastId]", params: { broadcastId: b.id, title: b.title || ch.name } });
+            else Alert.alert(ch.name, t("live.notLive"));
+          })
+          .catch(() => Alert.alert(ch.name, t("live.failed")));
+        return;
+      }
+      router.push({ pathname: "/chat/[id]", params: { id: ch.id, kind: "channel", title: ch.name } });
+    },
+    [router, id],
   );
   const unread = reads.data;
   const ment = mentions.data;
@@ -116,7 +133,31 @@ export default function Community() {
 
   return (
     <View style={styles.flex}>
-      <Stack.Screen options={{ title: ws.data?.nav.name ?? name ?? "" }} />
+      <Stack.Screen
+        options={{
+          title: ws.data?.nav.name ?? name ?? "",
+          headerRight: () => (
+            <View style={styles.actions}>
+              <Pressable
+                onPress={() => router.push({ pathname: "/catchup/[communityId]", params: { communityId: id } })}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={t("catchup.title")}
+              >
+                <Ionicons name="sparkles-outline" size={22} color={colors.text} />
+              </Pressable>
+              <Pressable
+                onPress={() => router.push({ pathname: "/ask/[communityId]", params: { communityId: id } })}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={t("ask.title")}
+              >
+                <Ionicons name="help-circle-outline" size={24} color={colors.text} />
+              </Pressable>
+            </View>
+          ),
+        }}
+      />
       <ConnectionBanner />
       {ws.isPending && !ws.data ? (
         <Loading />
@@ -161,5 +202,6 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.45 },
   name: { flex: 1, color: colors.muted, fontFamily: fonts.bodyMedium, fontSize: 15 },
   unread: { color: colors.text, fontFamily: fonts.bodyBold },
+  actions: { flexDirection: "row", gap: space.lg, alignItems: "center" },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.text },
 });

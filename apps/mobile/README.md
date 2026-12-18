@@ -13,7 +13,11 @@ Trạng thái: **PARTIAL / UNVERIFIED**. Typecheck, lint, unit test và bundle J
 | Chat kênh và DM | `src/components/chat-view.tsx` | Gửi (optimistic), trả lời, reaction, xoá tin của mình, typing, tải tin cũ |
 | Realtime | `src/lib/realtime*.ts` | Cùng giao thức với web; đóng socket khi app vào nền |
 | Thông báo + push | `app/(app)/(tabs)/notifications.tsx`, `src/lib/push.ts` | [contracts/notification-push.md](../../contracts/notification-push.md); nội dung push là câu chung |
-| Chưa làm (bước 4) | | Voice, Catch-up, Hỏi AI, xem live, cosmetics tĩnh. Upload tệp, sửa tin, thread, đăng ký/quên mật khẩu (đang mở web) |
+| Voice | `app/(app)/voice/[channelId].tsx` | LiveKit (`@livekit/react-native`), chỉ âm thanh: tham gia qua BFF `/api/bff/voice/join/{id}`, tắt mic (gửi cả `/voice/state`), loa ngoài/loa trong, rời, trạng thái "đã rời" có nút vào lại, chỉ nghe khi không có quyền nói |
+| Catch-up | `app/(app)/catchup/[communityId].tsx` | Stream `GET /api/bff/catchup-events` (SSE qua `expo/fetch`): số tin chưa đọc, từng kênh, rồi bản tóm tắt; mỗi ý mở kênh; đánh giá 👍/👎 |
+| Hỏi AI | `app/(app)/ask/[communityId].tsx` | Stream `POST /api/bff/ask`; nguồn `[E#]` bấm được để mở kênh; nút Dừng huỷ stream |
+| Xem live | `app/(app)/live/[broadcastId].tsx` | HLS qua `expo-video`; grant phát gửi làm mật khẩu Basic, gia hạn trước khi hết hạn 1 phút. Không phát live từ điện thoại |
+| Chưa làm | | Cosmetics (khung avatar, huy hiệu), SVGA động, upload tệp, sửa tin, thread, iOS, đăng ký/quên mật khẩu (đang mở web) |
 
 ## Mượt thế nào
 
@@ -36,6 +40,8 @@ Trạng thái: **PARTIAL / UNVERIFIED**. Typecheck, lint, unit test và bundle J
    adb reverse tcp:8082 tcp:8082   # Metro (8081 là Identity)
    ```
    Realtime WebSocket đi tới `wsUrl` mà ticket trả về. Nếu đó là `localhost:<port>` thì thêm `adb reverse` cho port đó.
+   Xem live cũng vậy: URL HLS mà Broadcast trả về là `localhost:<port>` thì thêm `adb reverse` cho port đó.
+   Voice cần WebRTC qua UDP nên `adb reverse` không đủ: điện thoại và PC phải cùng mạng Wi-Fi, LiveKit phải quảng bá IP LAN của PC (không phải `127.0.0.1`), và Windows Firewall phải mở port UDP của LiveKit. Wi-Fi có "client isolation" sẽ chặn voice.
 3. Lần đầu build bản dev (cần Android SDK và JDK 17; lần đầu mất 10–20 phút, Gradle dùng nhiều RAM):
    ```powershell
    cd apps/mobile
