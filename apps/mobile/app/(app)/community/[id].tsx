@@ -1,0 +1,165 @@
+/**
+ * A community's channels grouped by category, with unread markers from
+ * Messaging read states and mention badges from the shell. Text and
+ * announcement channels open the chat; voice and live are step 4.
+ */
+import { Ionicons } from "@expo/vector-icons";
+import { FlashList } from "@shopify/flash-list";
+import { useQuery } from "@tanstack/react-query";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { memo, useCallback, useEffect, useMemo } from "react";
+import { Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import type { ChannelNode } from "@glitch/client/community/types";
+import { Badge, ConnectionBanner, Empty, ErrorRetry, Loading } from "@/components/ui";
+import { t } from "@/i18n";
+import { getShell, getWorkspace, messaging } from "@/lib/bff";
+import { qk } from "@/lib/query";
+import { useRealtime } from "@/lib/realtime-provider";
+import { colors, fonts, space } from "@/theme";
+
+type Item = { kind: "category"; id: string; name: string } | { kind: "channel"; channel: ChannelNode };
+
+const ICON: Record<string, keyof typeof Ionicons.glyphMap> = {
+  TEXT: "chatbubble-outline",
+  ANNOUNCEMENT: "megaphone-outline",
+  VOICE: "volume-medium-outline",
+  LIVE: "radio-outline",
+};
+
+const ChannelRow = memo(function ChannelRow({
+  ch,
+  unread,
+  mentions,
+  onOpen,
+}: {
+  ch: ChannelNode;
+  unread: boolean;
+  mentions: number;
+  onOpen: (ch: ChannelNode) => void;
+}) {
+  const openable = ch.channelType === "TEXT" || ch.channelType === "ANNOUNCEMENT";
+  return (
+    <Pressable
+      onPress={openable ? () => onOpen(ch) : undefined}
+      style={({ pressed }) => [styles.row, pressed && openable && styles.pressed, !openable && styles.disabled]}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !openable }}
+      accessibilityLabel={ch.name}
+    >
+      <Ionicons name={ICON[ch.channelType] ?? "chatbubble-outline"} size={18} color={unread ? colors.text : colors.muted} />
+      <Text style={[styles.name, unread && styles.unread]} numberOfLines={1}>
+        {ch.name}
+      </Text>
+      <Badge count={mentions} tone="mention" />
+      {unread && mentions === 0 ? <View style={styles.dot} /> : null}
+    </Pressable>
+  );
+});
+
+export default function Community() {
+  const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
+  const router = useRouter();
+  const conn = useRealtime();
+  useEffect(() => (conn && id ? conn.followCommunity(id) : undefined), [conn, id]);
+
+  const ws = useQuery({ queryKey: qk.workspace(id), queryFn: () => getWorkspace(id) });
+  const channelIds = useMemo(
+    () => (ws.data?.channels ?? []).filter((c) => c.state === "ACTIVE" && c.channelType !== "VOICE").map((c) => c.id),
+    [ws.data],
+  );
+  const reads = useQuery({
+    queryKey: [...qk.readStates(id), channelIds.length],
+    queryFn: () => messaging.readStates(channelIds),
+    enabled: channelIds.length > 0,
+    select: (r) => new Set(r.items.filter((i) => i.unread > 0).map((i) => i.channel_id)),
+  });
+  const mentions = useQuery({
+    queryKey: qk.shell,
+    queryFn: getShell,
+    select: (s) => s.communities?.find((c) => c.id === id)?.channelMentions ?? {},
+  });
+
+  const items = useMemo<Item[]>(() => {
+    const data = ws.data;
+    if (!data) return [];
+    const active = data.channels.filter((c) => c.state === "ACTIVE").sort((a, b) => a.position - b.position);
+    const out: Item[] = [];
+    const loose = active.filter((c) => !c.categoryId);
+    if (loose.length) {
+      out.push({ kind: "category", id: "_", name: t("communities.uncategorized") });
+      loose.forEach((c) => out.push({ kind: "channel", channel: c }));
+    }
+    for (const cat of [...data.categories].filter((c) => !c.archived).sort((a, b) => a.position - b.position)) {
+      const inCat = active.filter((c) => c.categoryId === cat.id);
+      if (!inCat.length) continue;
+      out.push({ kind: "category", id: cat.id, name: cat.name });
+      inCat.forEach((c) => out.push({ kind: "channel", channel: c }));
+    }
+    return out;
+  }, [ws.data]);
+
+  const open = useCallback(
+    (ch: ChannelNode) => router.push({ pathname: "/chat/[id]", params: { id: ch.id, kind: "channel", title: ch.name } }),
+    [router],
+  );
+  const unread = reads.data;
+  const ment = mentions.data;
+  const renderItem = useCallback(
+    ({ item }: { item: Item }) =>
+      item.kind === "category" ? (
+        <Text style={styles.category}>{item.name.toUpperCase()}</Text>
+      ) : (
+        <ChannelRow ch={item.channel} unread={unread?.has(item.channel.id) ?? false} mentions={ment?.[item.channel.id] ?? 0} onOpen={open} />
+      ),
+    [unread, ment, open],
+  );
+
+  return (
+    <View style={styles.flex}>
+      <Stack.Screen options={{ title: ws.data?.nav.name ?? name ?? "" }} />
+      <ConnectionBanner />
+      {ws.isPending && !ws.data ? (
+        <Loading />
+      ) : ws.isError && !ws.data ? (
+        <ErrorRetry onRetry={() => void ws.refetch()} />
+      ) : (
+        <FlashList
+          data={items}
+          renderItem={renderItem}
+          keyExtractor={(i) => (i.kind === "category" ? `cat:${i.id}` : i.channel.id)}
+          getItemType={(i) => i.kind}
+          refreshControl={
+            <RefreshControl
+              refreshing={ws.isRefetching}
+              onRefresh={() => {
+                void ws.refetch();
+                void reads.refetch();
+              }}
+              tintColor={colors.accent}
+            />
+          }
+          ListEmptyComponent={<Empty title={t("communities.noChannels")} />}
+        />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, backgroundColor: colors.bg },
+  category: {
+    color: colors.muted,
+    fontFamily: fonts.bodyBold,
+    fontSize: 11,
+    letterSpacing: 1,
+    paddingHorizontal: space.lg,
+    paddingTop: space.lg,
+    paddingBottom: space.xs,
+  },
+  row: { flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, minHeight: 48 },
+  pressed: { backgroundColor: colors.surface },
+  disabled: { opacity: 0.45 },
+  name: { flex: 1, color: colors.muted, fontFamily: fonts.bodyMedium, fontSize: 15 },
+  unread: { color: colors.text, fontFamily: fonts.bodyBold },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.text },
+});

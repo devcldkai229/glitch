@@ -1,0 +1,27 @@
+{
+  "name": "mobile",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "root": "apps/mobile",
+  "sourceRoot": "apps/mobile/src",
+  "tags": ["type:app", "lang:ts", "scope:mobile"],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": { "cwd": "apps/mobile", "command": "pnpm lint" }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": { "cwd": "apps/mobile", "command": "pnpm exec tsc --noEmit" }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "options": { "cwd": "apps/mobile", "command": "pnpm test" }
+    },
+    "export": {
+      "executor": "nx:run-commands",
+      "outputs": ["{projectRoot}/dist"],
+      "options": { "cwd": "apps/mobile", "command": "pnpm export:android" }
+    }
+  }
+}

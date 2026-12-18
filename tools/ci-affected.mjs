@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Compute Nx affected projects for GitHub Actions outputs.
- * Writes: web=true|false, ops=true|false, go=["identity",...], py=["glitch-ai","search"] (JSON arrays).
+ * Writes: web=true|false, ops=true|false, mobile=true|false, go=["identity",...], py=["glitch-ai","search"] (JSON arrays).
  */
 import { execSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
@@ -84,9 +84,10 @@ const go = projects.filter((p) => GO_PROJECTS.has(p));
 const py = projects.filter((p) => PY_PROJECTS.has(p));
 const web = projects.includes("web");
 const ops = projects.includes("ops");
+const mobile = projects.includes("mobile");
 
 const outFile = process.env.GITHUB_OUTPUT;
-const lines = [`web=${web}`, `ops=${ops}`, `go=${JSON.stringify(go)}`, `py=${JSON.stringify(py)}`];
+const lines = [`web=${web}`, `ops=${ops}`, `mobile=${mobile}`, `go=${JSON.stringify(go)}`, `py=${JSON.stringify(py)}`];
 
 if (outFile) {
   appendFileSync(outFile, `${lines.join("\n")}\n`);
@@ -95,5 +96,6 @@ if (outFile) {
 console.log(`affected projects: ${JSON.stringify(projects)}`);
 console.log(`web=${web}`);
 console.log(`ops=${ops}`);
+console.log(`mobile=${mobile}`);
 console.log(`go=${JSON.stringify(go)}`);
 console.log(`py=${JSON.stringify(py)}`);

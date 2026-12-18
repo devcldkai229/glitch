@@ -1,0 +1,62 @@
+# GLITCH Mobile (`apps/mobile`)
+
+> GL-ADR-069 (Proposed). React Native + Expo SDK 58 (RN 0.88, New Architecture, Hermes), Android trước. App là một client nữa của BFF `apps/web`: không gọi thẳng service Go, không giữ access/refresh token.
+
+Trạng thái: **PARTIAL / UNVERIFIED**. Typecheck, lint, unit test và bundle JS (Metro → Hermes) đều chạy. App chưa chạy trên máy thật.
+
+## Có gì
+
+| Phần | Ở đâu | Ghi chú |
+|---|---|---|
+| Đăng nhập email/mật khẩu, Google (PKCE + trang xác nhận) | `app/login.tsx`, `src/lib/api.ts`, `src/lib/pkce.ts` | [contracts/mobile-session.md](../../contracts/mobile-session.md). Phiên JWE nằm trong SecureStore |
+| Cộng đồng, kênh (theo category, unread, mention) | `app/(app)/(tabs)/index.tsx`, `app/(app)/community/[id].tsx` | BFF `/api/bff/shell`, `/api/community/workspaces/{id}`, read states |
+| Chat kênh và DM | `src/components/chat-view.tsx` | Gửi (optimistic), trả lời, reaction, xoá tin của mình, typing, tải tin cũ |
+| Realtime | `src/lib/realtime*.ts` | Cùng giao thức với web; đóng socket khi app vào nền |
+| Thông báo + push | `app/(app)/(tabs)/notifications.tsx`, `src/lib/push.ts` | [contracts/notification-push.md](../../contracts/notification-push.md); nội dung push là câu chung |
+| Chưa làm (bước 4) | | Voice, Catch-up, Hỏi AI, xem live, cosmetics tĩnh. Upload tệp, sửa tin, thread, đăng ký/quên mật khẩu (đang mở web) |
+
+## Mượt thế nào
+
+- **Danh sách:** FlashList v2, key ổn định, `getItemType`, hàng tin nhắn `memo`. `maintainVisibleContentPosition` giữ vị trí khi tải tin cũ, và chỉ tự cuộn xuống khi người đọc đang ở gần cuối.
+- **Lịch sử kênh:** mỗi kênh là một danh sách đã merge (`history-merge.ts`, tối đa 600 tin trong bộ nhớ).
+  - Tin mới chỉ lấy phần `after_seq`.
+  - Tin bị sửa, xoá hay có reaction chỉ lấy lại đúng tin đó.
+  - Không bao giờ refetch cả kênh.
+- **Realtime:** frame được gom lại (yên 120 ms, rồi áp một lần trong `requestAnimationFrame`). 20 tin tới cùng lúc chỉ tốn một lần catch-up.
+- **Render:** zustand selector theo kênh cho typing; ô soạn tin giữ state riêng nên gõ phím không render lại danh sách; object `profiles` giữ nguyên khi không có gì đổi.
+- **Mở app:** cache TanStack Query lưu vào MMKV nên nội dung lần trước hiện ngay, rồi làm mới phía sau. Splash giữ tới khi font và phiên đã đọc xong.
+- **Cần đo trên máy thật** bằng bản release (perf monitor của RN DevTools). Mục tiêu: 60 fps khi cuộn `#chung`.
+
+## Chạy trên điện thoại Android (owner)
+
+1. Chạy stack local và web như thường lệ (`deploy/docker`, `pnpm services:run`, web ở `:3000`).
+2. Bật USB debugging, cắm máy, rồi:
+   ```powershell
+   adb reverse tcp:3000 tcp:3000   # BFF
+   adb reverse tcp:8082 tcp:8082   # Metro (8081 là Identity)
+   ```
+   Realtime WebSocket đi tới `wsUrl` mà ticket trả về. Nếu đó là `localhost:<port>` thì thêm `adb reverse` cho port đó.
+3. Lần đầu build bản dev (cần Android SDK và JDK 17; lần đầu mất 10–20 phút, Gradle dùng nhiều RAM):
+   ```powershell
+   cd apps/mobile
+   pnpm android          # expo run:android --port 8082
+   ```
+   Các lần sau chỉ cần `pnpm start` rồi mở app GLITCH trên máy.
+4. Dùng Wi-Fi thay cho USB: tạo `apps/mobile/.env` từ `.env.example`, đặt `EXPO_PUBLIC_BFF_URL=http://<IP LAN của PC>:3000`.
+
+### Push (miễn phí)
+
+- Cần một tài khoản Expo (miễn phí) và một project Firebase (miễn phí) cho FCM.
+- `pnpm dlx eas-cli init` sẽ ghi `extra.eas.projectId` vào `app.json`. Thiếu id này thì app vẫn chạy, chỉ báo "Bản build này chưa hỗ trợ" ở mục push.
+- Tải `google-services.json` từ Firebase vào `apps/mobile/` (đã gitignore), rồi thêm `"googleServicesFile": "./google-services.json"` vào `android` trong `app.json`.
+- Upload khoá FCM v1 lên Expo (`eas credentials`).
+- Bật worker: `NOTIFICATION_PUSH_ENABLED=true`, chạy migration Notification 00015–00016, rồi chạy `notification-worker --role=push` (hoặc `all`).
+
+## Kiểm tra
+
+```bash
+pnpm exec nx run mobile:lint
+pnpm exec nx run mobile:typecheck
+pnpm exec nx run mobile:test-unit
+pnpm exec nx run mobile:export   # bundle JS Android (không cần Android SDK)
+```
