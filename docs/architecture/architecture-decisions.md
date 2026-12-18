@@ -85,6 +85,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-066 | **Accepted** (2026-12-07, by the owner) | AI-9 Lens as its own Python service (`services/lens`, api 8100 / metrics 9195, worker 9295, schema `lens`; port corrected 2026-12-07, 8095 is the live lane). Opt-in per channel (`MANAGE_CHANNELS`). Sources: attachments of that channel, GitHub repos connected **to that channel** by a user with a valid sharing right on GitHub, and public URLs. Search stays the only retrieval index (`glitch-lens-chunks`). Private data runs on local models only unless the channel grants cloud separately. Each AI workload has a hard budget | Built on the owner's answers to Q1–Q8 (2026-12-07); phases A–D. No new bucket; the parse role holds no GitHub credentials. Detail: §3.48 |
 | GL-ADR-067 | **Accepted** (2026-12-10, owner) | Lens retrieval becomes hybrid: Lens chunks carry a `bge-m3` dense vector (local Ollama, the model Search already uses for messages) in a model-named field added in place (`emb_bge_m3_1024`, addendum), embedded by the Search lens indexer with a backfill loop; an ask fuses BM25 and kNN with RRF (k=60) and falls back to BM25 when embeddings are down (`search_lens_retrieval_total{mode}`). A reranker is a separate later step, only if the eval shows a gain | IMPLEMENTED 2026-12-10. `lens-eval-v1` hit@5: 0.76 → 1.00 (cross-language 0.33 → 1.00). Kill switch `LENS_HYBRID=off`. No paid API, no AWS: cost is local GPU time and Elasticsearch disk. Detail: §3.49 |
 | GL-ADR-068 | **Proposed** (2026-12-10) | Platform Operations Center: staff identity is a separate realm inside Identity (own tables, issuer `…/ops`, signing key, internal-only JWKS; no Cognito, owner decision D1), mandatory MFA (TOTP, then WebAuthn), server-side ops sessions and 5-minute ops tokens (`token_use=ops_access`, `aud=glitch-ops`), introspection for every write; platform RBAC with 8 roles from `contracts/ops/permissions.yaml` (PLATFORM_ADMIN governs access, holds no domain rights); each service owns its `/ops/v1` routes and enforces them; operator audit in the owner's schema, same transaction, 365 days; four-eyes approvals for T3; case-scoped break-glass; no impersonation, SQL or infrastructure access; `apps/ops` as a separate Next.js deployable. Detail: [ops/ops-center-master-design.md](ops/ops-center-master-design.md) |
+| GL-ADR-069 | **Proposed** (2026-12-18) | GLITCH Mobile (`apps/mobile`, React Native + Expo, Android first) is another client of the `apps/web` BFF: it carries the same encrypted NextAuth session (JWE) in Keychain/Keystore and sends it as `X-Glitch-Mobile-Session`; Next middleware turns it into the session cookie, so every BFF route works unchanged and the app never reads a refresh token. `/api/mobile/session*` routes sign in, refresh, exchange a one-time Google code and sign out. Push: Notification keeps devices and a push queue written in the inbox transaction; a worker sends through Expo Push with generic text, never message content. Shared TypeScript in `libs/ts/client`. Animated SVGA effects deferred. Detail: [mobile/mobile-client.md](mobile/mobile-client.md) |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -1748,3 +1749,57 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
   - E2E: đăng nhập staff có TOTP, retry refund, manual-settle có người duyệt, đình chỉ tài khoản làm socket đóng.
 - **Rollback:** tắt các route `/ops` bằng cấu hình (service không nạp `opsauth` thì route `/ops` trả 503). Route `/internal` của operator đã bị gỡ thì không mở lại; sửa lỗi bằng commit mới.
 - **Nguồn:** định hướng của owner (2026-12-10), GL-ADR-007, GL-ADR-056, GL-ADR-061, GL-ADR-065, `docs/observability/security-audit.md`.
+
+## 3.51 GL-ADR-069 — GLITCH Mobile: client của BFF, phiên mã hoá và push không nội dung (Proposed)
+
+- **Ngày:** 2026-12-18. **Trạng thái:** **Proposed**. Owner đã chốt:
+  - React Native và Expo, Android trước;
+  - app mobile dùng phiên BFF;
+  - push qua Expo, không chứa nội dung tin;
+  - làm cả 4 bước.
+  - Thiết kế: [mobile/mobile-client.md](mobile/mobile-client.md).
+- **Bối cảnh:**
+  - Từ đợt review 2026-12-06, các route login, refresh, logout và OAuth exchange của Identity chỉ BFF gọi được (internal key, bị chặn ở edge).
+  - Web giữ token trong cookie NextAuth đã mã hoá. Mọi route `/api/gw`, `/api/messaging`, `/api/bff/*` đọc phiên qua `getServerSession`.
+  - Notification có inbox và outbox `notification.created` nhưng chưa có push.
+- **Quyết định đề xuất:**
+  - **`apps/mobile`** là deployable mới: Expo SDK, Expo Router, New Architecture, Hermes, TypeScript strict.
+  - **App mobile là một client nữa của BFF `apps/web`** (mở rộng GL-ADR-026). Không có BFF mobile riêng.
+  - **Phiên mobile:**
+    - là chính JWE phiên NextAuth (mã hoá bằng `NEXTAUTH_SECRET`), lưu trong `expo-secure-store` (Keychain/Keystore);
+    - app coi nó là chuỗi opaque: không đọc được access token hay refresh token bên trong.
+    - App gửi phiên qua header `X-Glitch-Mobile-Session`. `middleware.ts` chuyển header thành cookie phiên cho request đó, nên route BFF không cần sửa.
+    - Request vừa có header vừa có cookie phiên thì bị từ chối.
+  - **Route `/api/mobile/session*`:**
+    - đăng nhập bằng mật khẩu; đăng ký thiết bị là một app session ở Identity, nên thiết bị hiện trong danh sách và đăng xuất từ xa được;
+    - làm mới token (cùng logic xoay vòng với callback `jwt`);
+    - đổi mã Google dùng một lần (Redis, 60 giây) lấy phiên;
+    - đăng xuất (thu hồi ở Identity).
+    - Giới hạn tốc độ giống đăng nhập web.
+  - **Push:**
+    - Notification lưu `push_devices` (Expo token) và `push_queue`; queue được ghi cùng transaction với dòng inbox.
+    - `cmd/worker` gửi qua Expo Push API, đọc receipt và tắt token chết.
+    - Nội dung push chỉ là văn bản chung theo loại và ngôn ngữ (ví dụ "Tin nhắn mới trong #kênh"). **Không bao giờ có nội dung tin nhắn**, vì push đi qua máy chủ Expo và Google.
+  - **Thư viện chung `libs/ts/client`** (`@glitch/client`): kiểu dữ liệu, mapper, routing realtime, i18n. Web giữ shim re-export ở đường dẫn cũ.
+  - **Ngoài phạm vi:** hiệu ứng SVGA động, phát livestream từ điện thoại, iOS.
+- **Phương án đã cân nhắc:**
+  - App giữ access token và refresh token của Identity, gọi thẳng Traefik: phải mở lại login và refresh ở edge (ngược với review 2026-12-06), làm lộ refresh token cho JS của app, và mất phần BFF làm giàu dữ liệu.
+  - BFF mobile riêng: thêm một deployable lặp lại logic của `apps/web`.
+  - Flutter: không chia sẻ được TypeScript với web.
+  - Push có trích nội dung: nội dung riêng tư đi qua bên thứ ba. Owner chọn không gửi nội dung.
+- **Chi phí:**
+  - Expo Push và Firebase Cloud Messaging miễn phí.
+  - Tài khoản Expo và project Firebase miễn phí, do owner tạo.
+  - Không có tài nguyên AWS mới. iOS (Apple Developer, 99 USD/năm) chưa làm.
+- **Hệ quả:**
+  - `apps/web` có thêm route `/api/mobile/*`, và middleware chạy cho `/api/*`.
+  - Notification có thêm migration `00015`, API `/v1/push-devices`, dispatcher, metric, alert và runbook.
+  - Monorepo có thêm `libs/ts/client`.
+- **Kiểm chứng:**
+  - test âm: JWE giả, hỏng hoặc hết hạn; gửi cả header lẫn cookie; mã Google đã dùng; refresh bị thu hồi; đăng ký hoặc xoá thiết bị của người khác;
+  - integration test cho queue cùng transaction và SKIP LOCKED;
+  - E2E trên điện thoại Android thật do owner chạy.
+- **Rollback:**
+  - gỡ route `/api/mobile/*` và nhánh header trong middleware, khi đó web không đổi;
+  - tắt push bằng `NOTIFICATION_PUSH_ENABLED=false`.
+  - Migration chỉ tiến (forward-only), bảng không dùng thì để nguyên.
