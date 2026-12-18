@@ -5,9 +5,11 @@
  * second at most, never once per message.
  */
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { Trigger } from "@glitch/client/cosmetics/types";
 import type { ServerFrame } from "@glitch/client/realtime/routing";
 import { catchUp, refreshWindow } from "./history";
 import { queryClient } from "./query";
+import { useFx } from "./fx";
 import { coalesce, planFrame, type Work } from "./realtime-plan";
 import { RealtimeConnection, type ConnectionState } from "./realtime";
 import { useAuth } from "./session";
@@ -64,8 +66,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       for (const w of work) {
         if (w.kind === "typing") useTyping.getState().add(w.channelId, w.userId);
         if (w.kind === "revoked") conn.forget(w.channelIds, w.communityIds);
+        if (w.kind === "fx") useFx.getState().push(w.trigger as unknown as Trigger);
       }
-      schedule(work.filter((w) => w.kind !== "typing" && w.kind !== "revoked"));
+      schedule(work.filter((w) => w.kind !== "typing" && w.kind !== "revoked" && w.kind !== "fx"));
     });
     return conn;
   }, [signedIn]);

@@ -1,8 +1,7 @@
 /**
- * Profile cosmetics (GL-ADR-034) as static art on the phone: people's public
- * loadouts, batched like the web (one request per 40 ms for up to 100
- * people), and sprite sheets loaded once per asset. Animated sprites, scene
- * layers and SVGA are not drawn here (GL-ADR-069 defers them).
+ * Profile cosmetics (GL-ADR-034) on the phone: people's public loadouts,
+ * batched like the web (one request per 40 ms for up to 100 people), and
+ * sprite sheets loaded once per asset (drawn by components/sprite.tsx).
  */
 import { useQuery } from "@tanstack/react-query";
 import { assetBase, staticFrame, type Sheet } from "@glitch/client/cosmetics/sprite-math";

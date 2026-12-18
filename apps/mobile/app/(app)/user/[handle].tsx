@@ -4,11 +4,12 @@
  * remove, block). A private profile shows only the basics.
  */
 import { useQuery } from "@tanstack/react-query";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Avatar } from "@/components/avatar";
 import { DecoratedAvatar } from "@/components/decorated-avatar";
+import { Nameplate, ProfileDecor } from "@/components/profile-decor";
 import { Body, Button, ErrorRetry, Loading, Muted, Title } from "@/components/ui";
 import { t } from "@/i18n";
 import { ApiError } from "@/lib/api";
@@ -24,6 +25,7 @@ export default function UserProfile() {
   const uid = p.data?.id;
   const rel = useQuery({ queryKey: socialKeys.relation(uid ?? ""), queryFn: () => social.relation(uid!), enabled: !!uid && uid !== me });
   const [busy, setBusy] = useState(false);
+  const focused = useIsFocused();
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -59,15 +61,19 @@ export default function UserProfile() {
   return (
     <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
       <Stack.Screen options={{ title: u.displayName }} />
-      <View style={styles.head}>
-        <View style={styles.avatarPad}>
-          <DecoratedAvatar userId={u.id} size={88}>
-            <Avatar name={u.displayName} seed={u.avatarSeed} size={88} />
-          </DecoratedAvatar>
+      <ProfileDecor userId={u.id} play={focused}>
+        <View style={styles.head}>
+          <View style={styles.avatarPad}>
+            <DecoratedAvatar userId={u.id} size={88} animate={focused}>
+              <Avatar name={u.displayName} seed={u.avatarSeed} size={88} />
+            </DecoratedAvatar>
+          </View>
+          <Nameplate userId={u.id} play={focused}>
+            <Title>{u.displayName}</Title>
+          </Nameplate>
+          <Muted>@{u.handle}</Muted>
         </View>
-        <Title>{u.displayName}</Title>
-        <Muted>@{u.handle}</Muted>
-      </View>
+      </ProfileDecor>
       {u.bio && !u.restricted ? <Body style={styles.center}>{u.bio}</Body> : null}
       {u.restricted ? <Muted style={styles.center}>{t("people.private")}</Muted> : null}
 

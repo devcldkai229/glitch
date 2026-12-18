@@ -12,6 +12,7 @@ import { colors, fonts, radius, space } from "@/theme";
 import { Attachments } from "./attachments";
 import { Avatar } from "./avatar";
 import { DecoratedAvatar, NameTag } from "./decorated-avatar";
+import { FirstMessageBurst } from "./fx-host";
 
 const MENTION = /<@([0-9a-f-]{36})>/gi;
 
@@ -54,6 +55,7 @@ export const MessageRow = memo(function MessageRow({ msg: m, head, author, profi
             <DecoratedAvatar userId={m.author_id} size={36}>
               <Avatar name={name} seed={author?.avatarSeed} size={36} />
             </DecoratedAvatar>
+            <FirstMessageBurst messageId={m.id} size={36} />
           </Pressable>
         ) : null}
       </View>

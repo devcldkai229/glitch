@@ -339,6 +339,11 @@ const en = {
     viewers_one: "{count} watching",
     viewers_other: "{count} watching",
   },
+  fx: {
+    someone: "Someone",
+    arrived: "has arrived",
+    joinedVoice: "joined voice",
+  },
   profile: {
     edit: "Edit profile",
     displayName: "Display name",

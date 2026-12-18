@@ -56,3 +56,9 @@ test("pin changes refresh the pins list", () => {
   const w = planFrame(ev("message.pinned", { community_id: "k" }, { seq: 5 }));
   assert.ok(w.some((x) => x.kind === "invalidate" && x.key === "pins:c1"));
 });
+
+test("cosmetic triggers go to the effect host, not the cache", () => {
+  const p = { trigger_id: "t1", kind: "entrance", user_id: "u1", community_id: "k", render: { asset: "a" } };
+  assert.deepEqual(planFrame({ op: "ev", d: { type: "cosmetic.trigger", payload: p } }), [{ kind: "fx", trigger: p }]);
+  assert.deepEqual(planFrame({ op: "ev", d: { type: "cosmetic.trigger", payload: {} } }), []);
+});

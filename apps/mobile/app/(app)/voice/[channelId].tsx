@@ -8,15 +8,18 @@
 import { registerGlobals, AudioSession } from "@livekit/react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Crypto from "expo-crypto";
-import { Stack, useLocalSearchParams } from "expo-router";
+import { Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { Room, RoomEvent, type Participant } from "livekit-client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FlatList, PermissionsAndroid, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import type { ProfilesWire } from "@glitch/client/messaging/wire";
 import { Avatar } from "@/components/avatar";
+import { DecoratedAvatar } from "@/components/decorated-avatar";
+import { VoiceJoinBurst } from "@/components/fx-host";
 import { Body, Button, Muted } from "@/components/ui";
 import { t } from "@/i18n";
 import { api, ApiError } from "@/lib/api";
+import { onVoiceJoined } from "@/lib/fx";
 import { useAuth } from "@/lib/session";
 import { colors, fonts, radius, space } from "@/theme";
 
@@ -52,6 +55,7 @@ async function micAllowed(): Promise<boolean> {
 export default function Voice() {
   const { channelId, title } = useLocalSearchParams<{ channelId: string; title?: string }>();
   const me = useAuth((s) => s.user);
+  const focused = useIsFocused();
   const [status, setStatus] = useState<Status>("connecting");
   const [canSpeak, setCanSpeak] = useState(false);
   const [noMic, setNoMic] = useState(false);
@@ -115,6 +119,7 @@ export default function Voice() {
         }
         setStatus("connected");
         refresh(r);
+        onVoiceJoined(channelId);
       } catch (err) {
         if (cancelled) return;
         if (err instanceof ApiError) {
@@ -195,7 +200,10 @@ export default function Voice() {
           return (
             <View style={styles.tile}>
               <View style={[styles.ring, item.speaking && styles.speaking]}>
-                <Avatar name={name} seed={p?.avatarSeed} size={64} />
+                <DecoratedAvatar userId={item.id} size={64} animate={focused}>
+                  <Avatar name={name} seed={p?.avatarSeed} size={64} />
+                </DecoratedAvatar>
+                <VoiceJoinBurst userId={item.id} channelId={channelId} size={64} />
               </View>
               <Text style={styles.tileName} numberOfLines={1}>
                 {item.muted ? "🔇 " : ""}

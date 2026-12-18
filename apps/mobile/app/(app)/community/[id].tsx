@@ -16,6 +16,7 @@ import { t } from "@/i18n";
 import { getShell, getWorkspace, liveBroadcasts, messaging } from "@/lib/bff";
 import { ApiError } from "@/lib/api";
 import { discover } from "@/lib/discover";
+import { onCommunityOpened } from "@/lib/fx";
 import { qk, queryClient } from "@/lib/query";
 import { showActionSheet } from "@/components/action-sheet";
 import { useRealtime } from "@/lib/realtime-provider";
@@ -65,6 +66,9 @@ export default function Community() {
   const router = useRouter();
   const conn = useRealtime();
   useEffect(() => (conn && id ? conn.followCommunity(id) : undefined), [conn, id]);
+  useEffect(() => {
+    if (id) onCommunityOpened(id);
+  }, [id]);
 
   const ws = useQuery({ queryKey: qk.workspace(id), queryFn: () => getWorkspace(id) });
   const channelIds = useMemo(

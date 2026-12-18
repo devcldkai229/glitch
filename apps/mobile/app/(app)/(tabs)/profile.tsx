@@ -1,10 +1,11 @@
 /** Me: who is signed in, edit profile, settings, push state on this phone, sign out. */
 import { useQuery } from "@tanstack/react-query";
 import * as Application from "expo-application";
-import { router } from "expo-router";
+import { router, useIsFocused } from "expo-router";
 import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Avatar } from "@/components/avatar";
 import { DecoratedAvatar } from "@/components/decorated-avatar";
+import { Nameplate, ProfileDecor } from "@/components/profile-decor";
 import { Body, Button, Muted, Title } from "@/components/ui";
 import { t } from "@/i18n";
 import { signOut } from "@/lib/api";
@@ -27,6 +28,7 @@ export default function Profile() {
   const shell = useQuery({ queryKey: qk.shell, queryFn: getShell });
   const push = usePushStatus((s) => s.status);
   const me = shell.data?.me;
+  const focused = useIsFocused();
 
   const confirmSignOut = () =>
     Alert.alert(t("profile.signOut"), t("profile.signOutConfirm"), [
@@ -45,15 +47,19 @@ export default function Profile() {
 
   return (
     <ScrollView style={styles.flex} contentContainerStyle={styles.container}>
-      <View style={styles.card}>
-        <DecoratedAvatar userId={me?.id} size={64}>
-          <Avatar name={me?.displayName ?? "?"} seed={me?.avatarSeed} size={64} />
-        </DecoratedAvatar>
-        <View style={styles.who}>
-          <Title numberOfLines={1}>{me?.displayName ?? "…"}</Title>
-          <Muted>@{me?.handle ?? "…"}</Muted>
+      <ProfileDecor userId={me?.id} play={focused}>
+        <View style={styles.card}>
+          <DecoratedAvatar userId={me?.id} size={64} animate={focused}>
+            <Avatar name={me?.displayName ?? "?"} seed={me?.avatarSeed} size={64} />
+          </DecoratedAvatar>
+          <View style={styles.who}>
+            <Nameplate userId={me?.id} play={focused} align="flex-start">
+              <Title numberOfLines={1}>{me?.displayName ?? "…"}</Title>
+            </Nameplate>
+            <Muted>@{me?.handle ?? "…"}</Muted>
+          </View>
         </View>
-      </View>
+      </ProfileDecor>
 
       <Button label={t("profile.edit")} variant="secondary" onPress={() => router.push("/settings/profile")} />
       <Button label={t("settings.title")} variant="secondary" onPress={() => router.push("/settings/privacy")} />

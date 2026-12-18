@@ -341,6 +341,11 @@ const vi: Messages = {
     viewers_one: "{count} người xem",
     viewers_other: "{count} người xem",
   },
+  fx: {
+    someone: "Ai đó",
+    arrived: "đã đến",
+    joinedVoice: "đã vào kênh thoại",
+  },
   profile: {
     edit: "Sửa hồ sơ",
     displayName: "Tên hiển thị",

@@ -1,9 +1,10 @@
 /**
  * An avatar with its owner's avatar frame and aura drawn in front (the art is
- * transparent in the middle), as one still frame of the sprite: the same
- * frame the web shows when motion is off. Sizes and placement follow the web
+ * transparent in the middle). Sizes and placement follow the web
  * (components/cosmetics/decorations.tsx): frame about 1.7x the avatar, aura
- * about 1.35x and lifted a little.
+ * about 1.35x and lifted a little. Lists (chat rows) show one still frame and
+ * no scene; `animate` (profiles, voice tiles, effect banners) plays the
+ * sprites and draws the scene layers behind and in front.
  */
 import type { RenderSpec } from "@glitch/client/cosmetics/types";
 import { pixelScale, placement, type Anchor } from "@glitch/client/cosmetics/sprite-math";
@@ -12,6 +13,8 @@ import { memo, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { useLoadout, useSheet } from "@/lib/cosmetics";
 import { frameOrigin, sheetSize, tint } from "@/lib/sprite-frame";
+import { SceneLayers } from "./scene-layers";
+import { Sprite, useSpriteBox } from "./sprite";
 
 function anchorShift(anchor: Anchor | undefined, w: number, h: number): { dx: number; dy: number } {
   switch (anchor) {
@@ -64,24 +67,53 @@ const StillSprite = memo(function StillSprite({ spec, box, target, lift = 0 }: {
   );
 });
 
+/** The same placement as StillSprite, with the sprite playing. */
+const PlayingSprite = memo(function PlayingSprite({ spec, box, target, lift = 0 }: { spec: RenderSpec; box: number; target: number; lift?: number }) {
+  const t = target * (spec.scale ?? 1);
+  const dims = useSpriteBox(spec.asset || undefined, t);
+  if (!dims || !spec.asset) return null;
+  const at = placement(spec.anchor, spec.offset);
+  const shift = anchorShift(spec.anchor, dims.w, dims.h);
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        position: "absolute",
+        left: (at.left / 100) * box + shift.dx,
+        top: (at.top / 100) * box + shift.dy - lift,
+        transform: spec.rotate ? [{ rotate: `${spec.rotate}deg` }] : undefined,
+      }}
+    >
+      <Sprite asset={spec.asset} target={t} mode="loop" opacity={spec.opacity ?? 1} />
+    </View>
+  );
+});
+
 export const DecoratedAvatar = memo(function DecoratedAvatar({
   userId,
   size,
+  animate = false,
   children,
 }: {
   userId: string | null | undefined;
   size: number;
+  /** Play the sprites and draw scene layers (not in long lists). */
+  animate?: boolean;
   children: ReactNode;
 }) {
   const l = useLoadout(userId);
   const frame = l?.slots["avatar.frame"];
   const aura = l?.slots["avatar.aura"];
   if (!frame && !aura) return <>{children}</>;
+  const Art = animate ? PlayingSprite : StillSprite;
+  const scene = animate ? [...(frame?.render.scene ?? []), ...(aura?.render.scene ?? [])] : [];
   return (
     <View style={[styles.box, { width: size, height: size }]}>
+      {scene.length ? <SceneLayers layers={scene} z="back" width={size} height={size} /> : null}
       {children}
-      {frame ? <StillSprite spec={frame.render} box={size} target={size * 1.7} /> : null}
-      {aura ? <StillSprite spec={aura.render} box={size} target={size * 1.35} lift={size * 0.12} /> : null}
+      {frame ? <Art spec={frame.render} box={size} target={size * 1.7} /> : null}
+      {aura ? <Art spec={aura.render} box={size} target={size * 1.35} lift={size * 0.12} /> : null}
+      {scene.length ? <SceneLayers layers={scene} z="front" width={size} height={size} /> : null}
     </View>
   );
 });

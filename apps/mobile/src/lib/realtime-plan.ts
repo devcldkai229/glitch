@@ -15,7 +15,8 @@ export type Work =
   | { kind: "invalidate"; key: string }
   | { kind: "typing"; channelId: string; userId: string }
   | { kind: "typingDone"; channelId: string; userId: string }
-  | { kind: "revoked"; channelIds: string[]; communityIds: string[] };
+  | { kind: "revoked"; channelIds: string[]; communityIds: string[] }
+  | { kind: "fx"; trigger: Record<string, unknown> };
 
 /** Query roots the phone has; other invalidations are ignored. */
 function rootOf(i: Invalidation): string | null {
@@ -45,6 +46,10 @@ export function planFrame(f: ServerFrame): Work[] {
     const ev = f.d as EventData;
     const p = (ev.payload ?? {}) as Record<string, unknown>;
     const channelId = str(ev.channel_id) ?? str(p.channel_id);
+    if (ev.type === "cosmetic.trigger") {
+      // An effect to play now (GL-ADR-034); no cache work.
+      return str(p.trigger_id) ? [{ kind: "fx", trigger: p }] : [];
+    }
     if (ev.type === "typing") {
       const user = str(p.user_id);
       return channelId && user ? [{ kind: "typing", channelId, userId: user }] : [];

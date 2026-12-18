@@ -18,14 +18,14 @@ Trạng thái: **PARTIAL / UNVERIFIED**. Typecheck, lint, unit test và bundle J
 | Khám phá, tham gia | `app/(app)/explore/*` | Cộng đồng đang nổi và tìm kiếm (Community discovery), xem trước nội quy và kênh, tham gia theo chính sách hoặc bằng mã/link mời; rời cộng đồng từ menu |
 | Bạn bè, hồ sơ người khác | `app/(app)/friends.tsx`, `app/(app)/user/[handle].tsx` | Lời mời, kết bạn bằng handle, nhắn tin, chặn; bấm avatar trong chat để mở hồ sơ |
 | Tìm tin nhắn | `app/(app)/search/[communityId].tsx` | Search (lexical) trong một cộng đồng, có tô sáng |
-| Cosmetics tĩnh | `src/components/decorated-avatar.tsx`, `src/lib/cosmetics.ts` | Khung avatar và hào quang (một khung hình tĩnh của sprite, giống web khi tắt chuyển động), màu nameplate; loadout gom theo lô như web |
+| Cosmetics | `src/components/{decorated-avatar,sprite,scene-layers,profile-decor,fx-host}.tsx`, `src/lib/{cosmetics,fx}.ts` | Khung avatar, hào quang, nameplate, khung và hiệu ứng hồ sơ. Sprite chạy trên UI thread (Reanimated frame callback, không render lại React); scene layer (glow, ring, rays, beam, sparkles, gradient, vignette, sprite) vẽ bằng react-native-svg, hoạt ảnh CSS của Reanimated (pulse, spin, float, flicker, sweep, twinkle, chuyển động A→B). Chạy ở hồ sơ, thẻ người dùng, ô thoại; dòng chat chỉ hiện một khung tĩnh. Tôn trọng "giảm chuyển động" của hệ thống. Hiệu ứng kích hoạt: vào cộng đồng, tin nhắn đầu, vào thoại (banner ở đầu màn hình, burst trên avatar tin nhắn/ô thoại); cinematic và rung màn hình của web thành banner trên điện thoại |
 | Realtime | `src/lib/realtime*.ts` | Cùng giao thức với web; đóng socket khi app vào nền |
 | Thông báo + push | `app/(app)/(tabs)/notifications.tsx`, `src/lib/push.ts` | [contracts/notification-push.md](../../contracts/notification-push.md); nội dung push là câu chung |
 | Voice | `app/(app)/voice/[channelId].tsx` | LiveKit (`@livekit/react-native`), chỉ âm thanh: tham gia qua BFF `/api/bff/voice/join/{id}`, tắt mic (gửi cả `/voice/state`), loa ngoài/loa trong, rời, trạng thái "đã rời" có nút vào lại, chỉ nghe khi không có quyền nói |
 | Catch-up | `app/(app)/catchup/[communityId].tsx` | Stream `GET /api/bff/catchup-events` (SSE qua `expo/fetch`): số tin chưa đọc, từng kênh, rồi bản tóm tắt; mỗi ý mở kênh; đánh giá 👍/👎 |
 | Hỏi AI | `app/(app)/ask/[communityId].tsx` | Stream `POST /api/bff/ask`; nguồn `[E#]` bấm được để mở kênh; nút Dừng huỷ stream |
 | Xem live | `app/(app)/live/[broadcastId].tsx` | HLS qua `expo-video`; grant phát gửi làm mật khẩu Basic, gia hạn trước khi hết hạn 1 phút. Không phát live từ điện thoại |
-| Chưa làm | | Sprite động, scene layer và SVGA của cosmetics; cửa hàng và Studio; sticker; tạo/quản trị cộng đồng; phát live; iOS |
+| Chưa làm | | SVGA và quà tặng live; cửa hàng và Studio; sticker; tạo/quản trị cộng đồng; phát live; iOS |
 
 ## Mượt thế nào
 

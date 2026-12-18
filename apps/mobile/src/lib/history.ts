@@ -97,7 +97,7 @@ export async function sendMessage(
   body: string,
   replyToId?: string | null,
   files: ReadyFile[] = [],
-): Promise<void> {
+): Promise<string> {
   const clientId = Crypto.randomUUID();
   set(channelId, (h) => mergeHistory(h, [pendingMessage(channelId, clientId, authorId, body, lastSeq(h))], undefined));
   try {
@@ -110,6 +110,7 @@ export async function sendMessage(
       attachment_ids: attachmentIds,
     });
     set(channelId, (h) => mergeHistory(dropPending(h, clientId), [sent], sent.profiles));
+    return sent.id;
   } catch (err) {
     set(channelId, (h) => dropPending(h, clientId));
     throw err;

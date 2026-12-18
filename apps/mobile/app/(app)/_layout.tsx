@@ -6,6 +6,7 @@ import * as Notifications from "expo-notifications";
 import { Stack, useRouter } from "expo-router";
 import { useEffect, useRef } from "react";
 import { ActionSheetHost } from "@/components/action-sheet";
+import { FxHost } from "@/components/fx-host";
 import { registerForPush, routeForPush } from "@/lib/push";
 import { usePushStatus } from "@/lib/push-status";
 import { colors, fonts } from "@/theme";
@@ -58,6 +59,7 @@ export default function AppLayout() {
       <Stack.Screen name="search/[communityId]" options={{ title: "" }} />
     </Stack>
     <ActionSheetHost />
+    <FxHost />
     </>
   );
 }

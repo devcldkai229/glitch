@@ -29,3 +29,28 @@ export function tint(hex: string | undefined, alpha: number): string | null {
   const n = parseInt(m[1]!, 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
+
+/** Per-frame durations in ms (a missing or tiny duration plays at 60 fps). */
+export function frameDurations(sheet: Sheet): number[] {
+  return sheet.frames.map((f) => Math.max(16, f[2] || 100));
+}
+
+/**
+ * Which frame shows `t` ms after the start. A loop wraps; a one-shot holds
+ * the last frame and reports `done`. Runs on the UI thread (worklet).
+ */
+export function frameAt(durations: number[], t: number, loop: boolean): { index: number; done: boolean } {
+  "worklet";
+  const n = durations.length;
+  if (n === 0) return { index: 0, done: true };
+  let total = 0;
+  for (let i = 0; i < n; i++) total += durations[i]!;
+  let at = t < 0 ? 0 : t;
+  if (loop) at = at % total;
+  else if (at >= total) return { index: n - 1, done: true };
+  for (let i = 0; i < n; i++) {
+    at -= durations[i]!;
+    if (at < 0) return { index: i, done: false };
+  }
+  return { index: n - 1, done: !loop };
+}

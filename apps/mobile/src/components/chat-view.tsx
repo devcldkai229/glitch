@@ -23,6 +23,7 @@ import { t } from "@/i18n";
 import { ApiError } from "@/lib/api";
 import { messaging } from "@/lib/bff";
 import { EMPTY_HISTORY, lastSeq, mergeHistory } from "@/lib/history-merge";
+import { onMessageSent } from "@/lib/fx";
 import { editMessage, loadLatest, loadOlder, sendMessage } from "@/lib/history";
 import { qk, queryClient } from "@/lib/query";
 import { useFollowChannel, useRealtime } from "@/lib/realtime-provider";
@@ -178,13 +179,14 @@ export function ChatView({ channelId, title, kind }: { channelId: string; title:
       const reply = replyTo?.id ?? null;
       setReplyTo(null);
       try {
-        await sendMessage(channelId, me, text, reply, files);
+        const id = await sendMessage(channelId, me, text, reply, files);
+        if (kind === "channel") onMessageSent(channelId, id);
       } catch (err) {
         Alert.alert(sendError(err));
         throw err;
       }
     },
-    [channelId, editing, me, replyTo],
+    [channelId, editing, kind, me, replyTo],
   );
 
   const onTyping = useCallback(() => {
