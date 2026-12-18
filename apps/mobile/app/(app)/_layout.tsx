@@ -49,6 +49,7 @@ export default function AppLayout() {
       <Stack.Screen name="chat/[id]" options={{ title: "" }} />
       <Stack.Screen name="voice/[channelId]" options={{ title: "" }} />
       <Stack.Screen name="live/[broadcastId]" options={{ title: "" }} />
+      <Stack.Screen name="live/studio" options={{ title: "" }} />
       <Stack.Screen name="catchup/[communityId]" options={{ title: "" }} />
       <Stack.Screen name="ask/[communityId]" options={{ title: "" }} />
       <Stack.Screen name="thread/[id]" options={{ title: "" }} />

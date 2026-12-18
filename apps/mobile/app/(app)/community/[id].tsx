@@ -120,7 +120,11 @@ export default function Community() {
           .then((r) => {
             const b = r.items.find((x) => x.channel_id === ch.id && x.state === "LIVE") ?? r.items.find((x) => x.channel_id === ch.id);
             if (b) router.push({ pathname: "/live/[broadcastId]", params: { broadcastId: b.id, title: b.title || ch.name } });
-            else Alert.alert(ch.name, t("live.notLive"));
+            else
+              Alert.alert(ch.name, t("live.notLive"), [
+                { text: t("common.close"), style: "cancel" },
+                { text: t("golive.title"), onPress: () => router.push({ pathname: "/live/studio", params: { channel: ch.id } }) },
+              ]);
           })
           .catch(() => Alert.alert(ch.name, t("live.failed")));
         return;
@@ -143,6 +147,11 @@ export default function Community() {
                 },
               ]
             : []),
+          {
+            label: t("golive.inCommunity"),
+            icon: "radio-outline",
+            onPress: () => router.push({ pathname: "/live/studio", params: { community: id } }),
+          },
           {
             label: t("search.title"),
             icon: "search-outline",

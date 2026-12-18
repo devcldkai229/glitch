@@ -1781,7 +1781,8 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
     - `cmd/worker` gửi qua Expo Push API, đọc receipt và tắt token chết.
     - Nội dung push chỉ là văn bản chung theo loại và ngôn ngữ (ví dụ "Tin nhắn mới trong #kênh"). **Không bao giờ có nội dung tin nhắn**, vì push đi qua máy chủ Expo và Google.
   - **Thư viện chung `libs/ts/client`** (`@glitch/client`): kiểu dữ liệu, mapper, routing realtime, i18n. Web giữ shim re-export ở đường dẫn cũ.
-  - **Ngoài phạm vi:** hiệu ứng SVGA động, phát livestream từ điện thoại, iOS.
+  - **Ngoài phạm vi (bản đầu):** hiệu ứng SVGA động, phát livestream từ điện thoại, iOS.
+  - **Mở rộng 2026-12-18 (owner yêu cầu):** quà SVGA, cửa hàng chỉ tiêu Coin và Studio trang bị, quản trị community, phát live dọc từ điện thoại (quyền CAMERA được bật trong `app.json`). Vẫn ngoài phạm vi: iOS, nạp Coin trong app, Designer Studio, phát live khi app ở nền.
 - **Phương án đã cân nhắc:**
   - App giữ access token và refresh token của Identity, gọi thẳng Traefik: phải mở lại login và refresh ở edge (ngược với review 2026-12-06), làm lộ refresh token cho JS của app, và mất phần BFF làm giàu dữ liệu.
   - BFF mobile riêng: thêm một deployable lặp lại logic của `apps/web`.

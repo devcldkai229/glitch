@@ -13,12 +13,18 @@
 | 3 | Đăng nhập, community, kênh, chat realtime, DM, thông báo, push | PARTIAL |
 | 4 | Voice, Catch-up, Hỏi AI, xem livestream, hiển thị vật phẩm tĩnh | PARTIAL |
 
+Mở rộng theo yêu cầu owner (2026-12-18), đều PARTIAL / UNVERIFIED (chưa chạy trên máy thật):
+- cosmetics động (sprite, scene layer) và quà SVGA (trình phát `svga` trong WebView);
+- cửa hàng (chỉ tiêu Coin, không nạp trong app) và Studio trang bị; sticker;
+- tạo và quản trị community (tab theo bit quyền);
+- phát livestream dọc từ camera điện thoại (ghế sân khấu LiveKit, `start` với If-Match, `end`).
+
 Ngoài phạm vi:
 - iOS;
-- phát livestream từ điện thoại;
-- hiệu ứng SVGA động;
+- nạp Coin hoặc mua bằng tiền thật trong app (chỉ ở web);
 - Designer Studio;
-- cài đặt quản trị community.
+- sửa quyền vai trò, override kênh, chuyển chủ sở hữu (làm ở web);
+- phát live khi app ở nền (Android tắt camera, chưa có foreground service).
 
 ## 2. Luồng gọi
 
