@@ -467,6 +467,7 @@ const en = {
     tabs: {
       general: "General",
       channels: "Channels",
+      roles: "Roles",
       members: "Members",
       requests: "Requests",
       invites: "Invites",
@@ -542,6 +543,10 @@ const en = {
       alreadyBanned: "This member is already banned.",
       invalid: "Check what you entered.",
       rateLimited: "Too many changes. Wait a moment.",
+      roleNameTaken: "A role with this name already exists.",
+      reauth: "Sign in again to do this.",
+      transferPending: "A transfer is already waiting.",
+      transferInvalid: "This transfer is no longer valid.",
     },
   },
   golive: {
@@ -560,6 +565,8 @@ const en = {
     discoverable: "Show in Live discovery",
     gifts: "Accept gifts",
     hint: "Vertical video from your phone camera. Keep the app open while you're live: Android stops the camera when you leave it.",
+    hintBackground: "Vertical video from your phone camera. While you're live you can switch apps: GLITCH keeps the camera and mic on and shows a notification. Swiping GLITCH away ends the stream.",
+    notifTitle: "You're live on GLITCH",
     next: "Open camera",
     goLive: "Go live",
     end: "End live",
@@ -637,6 +644,203 @@ const en = {
     timedOut: "{name} is muted.",
     banned: "{name} can't chat any more.",
     removed: "{name} was removed from the live.",
+  },
+  permissions: {
+    groups: {
+      GENERAL: "General",
+      MESSAGING: "Messaging",
+      MODERATION: "Moderation",
+      COMMUNITY: "Community management",
+      VOICE: "Voice",
+      OTHER: "Other",
+    },
+    bits: {
+      VIEW_CHANNEL: {
+        label: "View channel",
+        description: "See the channel in the tree and open its contents.",
+      },
+      READ_HISTORY: {
+        label: "Read history",
+        description: "Read messages already posted in the channel.",
+      },
+      SEND_MESSAGES: {
+        label: "Send messages",
+        description: "Post in text channels.",
+      },
+      SEND_IN_THREADS: {
+        label: "Send in threads",
+        description: "Reply inside threads.",
+      },
+      CREATE_THREADS: {
+        label: "Create threads",
+        description: "Start new threads from messages.",
+      },
+      ADD_REACTIONS: {
+        label: "Add reactions",
+        description: "React to messages with emoji.",
+      },
+      ATTACH_FILES: {
+        label: "Attach files",
+        description: "Upload attachments with messages.",
+      },
+      EMBED_LINKS: {
+        label: "Embed links",
+        description: "Show rich link previews.",
+      },
+      MENTION_EVERYONE: {
+        label: "Mention everyone",
+        description: "Use @everyone / @here mentions.",
+      },
+      MANAGE_MESSAGES: {
+        label: "Manage messages",
+        description: "Delete or pin others’ messages; announce.",
+      },
+      MANAGE_THREADS: {
+        label: "Manage threads",
+        description: "Archive or delete threads you do not own.",
+      },
+      MODERATE_MEMBERS: {
+        label: "Timeout members",
+        description: "Temporarily mute members (hierarchy applies).",
+      },
+      KICK_MEMBERS: {
+        label: "Kick members",
+        description: "Remove a member; they may rejoin if policy allows.",
+      },
+      BAN_MEMBERS: {
+        label: "Ban members",
+        description: "Ban a user from the community.",
+      },
+      MANAGE_MEMBERS: {
+        label: "Manage members",
+        description: "Approve join requests and membership workflows.",
+      },
+      CREATE_INVITE: {
+        label: "Create invite",
+        description: "Create invite links.",
+      },
+      MANAGE_INVITES: {
+        label: "Manage invites",
+        description: "Revoke or audit invites.",
+      },
+      CHANGE_NICKNAME: {
+        label: "Change nickname",
+        description: "Set your own community nickname.",
+      },
+      MANAGE_NICKNAMES: {
+        label: "Manage nicknames",
+        description: "Change other members’ nicknames.",
+      },
+      MANAGE_CHANNELS: {
+        label: "Manage channels",
+        description: "Create, edit, reorder, and archive channels.",
+      },
+      MANAGE_ROLES: {
+        label: "Manage roles",
+        description: "Create and edit roles below your top priority.",
+      },
+      MANAGE_COMMUNITY: {
+        label: "Manage community",
+        description: "Edit community settings and ownership-adjacent actions.",
+      },
+      VIEW_AUDIT_LOG: {
+        label: "View audit log",
+        description: "Read the community audit trail.",
+      },
+      CONNECT_VOICE: {
+        label: "Connect",
+        description: "Join voice channels.",
+      },
+      SPEAK: {
+        label: "Speak",
+        description: "Talk in voice channels.",
+      },
+      MUTE_MEMBERS: {
+        label: "Mute members",
+        description: "Server-mute other people in voice channels.",
+      },
+      DEAFEN_MEMBERS: {
+        label: "Deafen members",
+        description: "Server-deafen other people in voice channels.",
+      },
+      MOVE_MEMBERS: {
+        label: "Disconnect members",
+        description: "Disconnect people from voice channels.",
+      },
+      STREAM: {
+        label: "Camera",
+        description: "Turn on the camera (live video) in voice channels.",
+      },
+      SHARE_SCREEN: {
+        label: "Share screen",
+        description: "Share a screen, window or tab (with its audio) in voice channels.",
+      },
+      PUBLISH_GLINTS: {
+        label: "Publish Glints",
+        description: "Publish Glints (posts, photos, short videos) in this community and its channels.",
+      },
+      MANAGE_GLINTS: {
+        label: "Manage Glints",
+        description: "Pin, feature or remove other people's Glints here.",
+      },
+      START_LIVE: {
+        label: "Start live",
+        description: "Start a live session in LIVE channels.",
+      },
+      ADMINISTRATOR: {
+        label: "Administrator",
+        description: "Bypasses channel permission checks (still respect owner rules).",
+      },
+    },
+  },
+  roles: {
+    new: "New role",
+    name: "Role name",
+    color: "Colour",
+    edit: "Edit",
+    moveUp: "Move up",
+    moveDown: "Move down",
+    delete: "Delete role",
+    deleteConfirm: "Delete the role {name}? Members keep their other roles.",
+    defaultHint: "Everyone in the community (edit on the web)",
+    managedHint: "Managed by GLITCH",
+    grantHint: "You can only turn on permissions you have yourself.",
+    gone: "This role no longer exists.",
+  },
+  overrides: {
+    title: "Channel permissions",
+    titleOf: "Permissions in #{name}",
+    hint: "Pick a role or a member, then set each permission: ✕ deny, / follow the role, ✓ allow. ● marks who already has settings here.",
+    roles: "Roles",
+    members: "Members",
+    pick: "Pick a role or a member.",
+    states: {
+      ALLOW: "Allow",
+      INHERIT: "Follow the role",
+      DENY: "Deny",
+    },
+  },
+  ownership: {
+    title: "Ownership",
+    currentOwner: "Current owner",
+    pendingTo: "Waiting for {name} to accept",
+    expires: "Expires {date}",
+    accept: "Accept ownership",
+    cancel: "Cancel transfer",
+    nothing: "There is no ownership transfer for you here.",
+    pickHint: "Pick the member who will own this community. They have to accept, and you'll become a regular member.",
+    search: "Search members",
+    noMembers: "No other members yet.",
+    propose: "Send request",
+    proposeConfirm: "Hand this community to {name}?",
+    proposeHint: "They own it once they accept. You can cancel until then.",
+    proposed: "Request sent.",
+    accepted: "You now own this community.",
+    cancelled: "Transfer cancelled.",
+    stepUpTitle: "Sign in again",
+    stepUp: "For safety, accepting ownership needs a recent sign-in. Sign in again, then come back here.",
+    signInAgain: "Sign in again",
+    offerBanner: "You've been asked to own this community. Tap to review.",
   },
   fx: {
     someone: "Someone",

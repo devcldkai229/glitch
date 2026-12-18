@@ -12,7 +12,6 @@
     ],
     "android": {
       "package": "app.glitch.mobile",
-      "edgeToEdgeEnabled": true,
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "android.permission.POST_NOTIFICATIONS",
@@ -54,13 +53,7 @@
       "expo-video",
       "@livekit/react-native-expo-plugin",
       "@config-plugins/react-native-webrtc",
-      [
-        "expo-image-picker",
-        {
-          "cameraPermission": false,
-          "microphonePermission": false
-        }
-      ],
+      "expo-image-picker",
       "expo-document-picker"
     ],
     "extra": {

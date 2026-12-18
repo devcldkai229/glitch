@@ -2,8 +2,9 @@
  * Go live from the phone: set up (title, audience, gifts), then the studio
  * (camera preview, flip, mic, go live, end, chat and gifts over the preview).
  * Vertical only: the app is portrait, and gifts are for vertical lives.
- * Android stops the camera when the app leaves the screen (no foreground
- * service), so the screen stays awake while the studio is open.
+ * While on air a foreground service (modules/live-foreground) keeps the
+ * camera and mic running when the app leaves the screen; it is started while
+ * the studio is visible, as Android requires for camera services.
  */
 import { Ionicons } from "@expo/vector-icons";
 import type { ChatLine } from "@glitch/client/live/chat";
@@ -23,6 +24,7 @@ import { openLineActions } from "@/components/live/line-actions";
 import { Button, Loading, Muted } from "@/components/ui";
 import { t } from "@/i18n";
 import { ApiError } from "@/lib/api";
+import { liveForegroundAvailable, startLiveForeground, stopLiveForeground } from "@/lib/live-foreground";
 import { liveKeys, useGifts, useLiveLane, useLiveNames, type ProfileRef } from "@/lib/live";
 import { modKeys, useLiveBoard, useModeration } from "@/lib/live-mod";
 import { audiencesFor, liveHost, onAir, TERMINAL, useHostBroadcast, type LiveAudience, type LiveOrigin } from "@/lib/live-host";
@@ -88,7 +90,7 @@ function Setup({ community, channel, onCreated }: { community?: string; channel?
       <Choice value={audience} onChange={setAudience} options={audiences.map((a) => ({ value: a, label: t(`golive.audiences.${a}`) }))} />
       {audience === "PUBLIC" ? <Toggle label={t("golive.discoverable")} value={discoverable} onChange={setDiscoverable} /> : null}
       <Toggle label={t("golive.gifts")} value={gifts} onChange={setGifts} />
-      <Muted style={styles.hint}>{t("golive.hint")}</Muted>
+      <Muted style={styles.hint}>{t(liveForegroundAvailable ? "golive.hintBackground" : "golive.hint")}</Muted>
       <FormError text={error} />
       <Button label={busy ? t("common.loading") : t("golive.next")} onPress={() => void create()} disabled={!title.trim() || busy} />
     </FormScreen>
@@ -175,6 +177,15 @@ function Studio({ id }: { id: string }) {
   useEffect(() => {
     if (state && TERMINAL.has(state)) void room.current?.disconnect();
   }, [state]);
+
+  // On air: keep capturing when the app goes to the background.
+  const airing = onAir(state);
+  const liveTitle = q.data?.broadcast.title ?? "";
+  useEffect(() => {
+    if (!airing) return;
+    startLiveForeground(t("golive.notifTitle"), liveTitle);
+    return () => stopLiveForeground();
+  }, [airing, liveTitle]);
 
   const flip = async () => {
     const track = room.current?.localParticipant.getTrackPublication(Track.Source.Camera)?.track;

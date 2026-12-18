@@ -469,6 +469,7 @@ const vi: Messages = {
     tabs: {
       general: "Chung",
       channels: "Kênh",
+      roles: "Vai trò",
       members: "Thành viên",
       requests: "Yêu cầu",
       invites: "Lời mời",
@@ -544,6 +545,10 @@ const vi: Messages = {
       alreadyBanned: "Thành viên này đã bị cấm rồi.",
       invalid: "Hãy kiểm tra lại nội dung đã nhập.",
       rateLimited: "Bạn thao tác quá nhanh. Đợi một chút nhé.",
+      roleNameTaken: "Đã có vai trò trùng tên.",
+      reauth: "Hãy đăng nhập lại để làm việc này.",
+      transferPending: "Đang có một yêu cầu chuyển quyền chờ xử lý.",
+      transferInvalid: "Yêu cầu chuyển quyền này không còn hiệu lực.",
     },
   },
   golive: {
@@ -562,6 +567,8 @@ const vi: Messages = {
     discoverable: "Hiện trong mục Khám phá live",
     gifts: "Nhận quà",
     hint: "Video dọc từ camera điện thoại. Giữ app mở khi đang live: Android sẽ tắt camera khi bạn rời app.",
+    hintBackground: "Video dọc từ camera điện thoại. Khi đang live bạn có thể chuyển sang app khác: GLITCH vẫn giữ camera và micro, kèm một thông báo. Vuốt tắt GLITCH sẽ dừng buổi phát.",
+    notifTitle: "Bạn đang live trên GLITCH",
     next: "Mở camera",
     goLive: "Lên sóng",
     end: "Kết thúc live",
@@ -639,6 +646,203 @@ const vi: Messages = {
     timedOut: "Đã tắt chat của {name}.",
     banned: "{name} không chat được nữa.",
     removed: "Đã mời {name} khỏi live.",
+  },
+  permissions: {
+    groups: {
+      GENERAL: "Chung",
+      MESSAGING: "Nhắn tin",
+      MODERATION: "Kiểm duyệt",
+      COMMUNITY: "Quản lý cộng đồng",
+      VOICE: "Đàm thoại",
+      OTHER: "Khác",
+    },
+    bits: {
+      VIEW_CHANNEL: {
+        label: "Xem kênh",
+        description: "Thấy kênh trong danh sách và mở nội dung kênh.",
+      },
+      READ_HISTORY: {
+        label: "Đọc lịch sử",
+        description: "Đọc các tin nhắn đã đăng trong kênh.",
+      },
+      SEND_MESSAGES: {
+        label: "Gửi tin nhắn",
+        description: "Đăng tin trong các kênh văn bản.",
+      },
+      SEND_IN_THREADS: {
+        label: "Gửi trong chuỗi",
+        description: "Trả lời trong các chuỗi.",
+      },
+      CREATE_THREADS: {
+        label: "Tạo chuỗi",
+        description: "Mở chuỗi mới từ một tin nhắn.",
+      },
+      ADD_REACTIONS: {
+        label: "Thả biểu cảm",
+        description: "Thả emoji vào tin nhắn.",
+      },
+      ATTACH_FILES: {
+        label: "Đính kèm tệp",
+        description: "Tải tệp đính kèm theo tin nhắn.",
+      },
+      EMBED_LINKS: {
+        label: "Nhúng liên kết",
+        description: "Hiện bản xem trước cho liên kết.",
+      },
+      MENTION_EVERYONE: {
+        label: "Nhắc mọi người",
+        description: "Dùng @everyone / @here.",
+      },
+      MANAGE_MESSAGES: {
+        label: "Quản lý tin nhắn",
+        description: "Xoá hoặc ghim tin nhắn của người khác; đăng thông báo.",
+      },
+      MANAGE_THREADS: {
+        label: "Quản lý chuỗi",
+        description: "Lưu trữ hoặc xoá chuỗi không phải của bạn.",
+      },
+      MODERATE_MEMBERS: {
+        label: "Tạm khoá thành viên",
+        description: "Tạm thời cấm chat một thành viên (theo thứ bậc vai trò).",
+      },
+      KICK_MEMBERS: {
+        label: "Mời thành viên ra",
+        description: "Đưa một thành viên ra khỏi cộng đồng; họ có thể vào lại nếu chính sách cho phép.",
+      },
+      BAN_MEMBERS: {
+        label: "Cấm thành viên",
+        description: "Cấm một người khỏi cộng đồng.",
+      },
+      MANAGE_MEMBERS: {
+        label: "Quản lý thành viên",
+        description: "Duyệt yêu cầu tham gia và các quy trình thành viên.",
+      },
+      CREATE_INVITE: {
+        label: "Tạo lời mời",
+        description: "Tạo liên kết mời.",
+      },
+      MANAGE_INVITES: {
+        label: "Quản lý lời mời",
+        description: "Thu hồi hoặc xem lại lời mời.",
+      },
+      CHANGE_NICKNAME: {
+        label: "Đổi biệt danh",
+        description: "Đặt biệt danh của chính bạn trong cộng đồng.",
+      },
+      MANAGE_NICKNAMES: {
+        label: "Quản lý biệt danh",
+        description: "Đổi biệt danh của thành viên khác.",
+      },
+      MANAGE_CHANNELS: {
+        label: "Quản lý kênh",
+        description: "Tạo, sửa, sắp xếp và lưu trữ kênh.",
+      },
+      MANAGE_ROLES: {
+        label: "Quản lý vai trò",
+        description: "Tạo và sửa các vai trò thấp hơn vai trò cao nhất của bạn.",
+      },
+      MANAGE_COMMUNITY: {
+        label: "Quản lý cộng đồng",
+        description: "Sửa cài đặt cộng đồng và các thao tác liên quan quyền sở hữu.",
+      },
+      VIEW_AUDIT_LOG: {
+        label: "Xem nhật ký hoạt động",
+        description: "Đọc nhật ký kiểm tra của cộng đồng.",
+      },
+      CONNECT_VOICE: {
+        label: "Kết nối",
+        description: "Tham gia kênh đàm thoại.",
+      },
+      SPEAK: {
+        label: "Nói",
+        description: "Nói trong kênh đàm thoại.",
+      },
+      MUTE_MEMBERS: {
+        label: "Tắt mic thành viên",
+        description: "Tắt mic người khác trong kênh đàm thoại.",
+      },
+      DEAFEN_MEMBERS: {
+        label: "Tắt nghe thành viên",
+        description: "Tắt âm thanh của người khác trong kênh đàm thoại.",
+      },
+      MOVE_MEMBERS: {
+        label: "Ngắt kết nối thành viên",
+        description: "Đưa người khác ra khỏi kênh đàm thoại.",
+      },
+      STREAM: {
+        label: "Camera",
+        description: "Bật camera (phát video trực tiếp) trong kênh đàm thoại.",
+      },
+      SHARE_SCREEN: {
+        label: "Chia sẻ màn hình",
+        description: "Chia sẻ màn hình, cửa sổ hoặc tab (kèm âm thanh) trong kênh đàm thoại.",
+      },
+      PUBLISH_GLINTS: {
+        label: "Đăng Glint",
+        description: "Đăng Glint (bài viết, ảnh, video ngắn) trong community và các kênh của nó.",
+      },
+      MANAGE_GLINTS: {
+        label: "Quản lý Glint",
+        description: "Ghim, đưa lên nổi bật hoặc gỡ Glint của người khác tại đây.",
+      },
+      START_LIVE: {
+        label: "Bắt đầu phát trực tiếp",
+        description: "Bắt đầu phiên trực tiếp trong kênh LIVE.",
+      },
+      ADMINISTRATOR: {
+        label: "Quản trị viên",
+        description: "Bỏ qua kiểm tra quyền của kênh (vẫn tuân theo quy tắc của chủ sở hữu).",
+      },
+    },
+  },
+  roles: {
+    new: "Vai trò mới",
+    name: "Tên vai trò",
+    color: "Màu",
+    edit: "Sửa",
+    moveUp: "Lên trên",
+    moveDown: "Xuống dưới",
+    delete: "Xoá vai trò",
+    deleteConfirm: "Xoá vai trò {name}? Thành viên vẫn giữ các vai trò khác.",
+    defaultHint: "Mọi người trong cộng đồng (sửa ở web)",
+    managedHint: "Do GLITCH quản lý",
+    grantHint: "Bạn chỉ bật được những quyền mà chính bạn đang có.",
+    gone: "Vai trò này không còn nữa.",
+  },
+  overrides: {
+    title: "Quyền riêng của kênh",
+    titleOf: "Quyền trong #{name}",
+    hint: "Chọn một vai trò hoặc thành viên, rồi đặt từng quyền: ✕ chặn, / theo vai trò, ✓ cho phép. Dấu ● là đã có thiết lập ở kênh này.",
+    roles: "Vai trò",
+    members: "Thành viên",
+    pick: "Chọn một vai trò hoặc thành viên.",
+    states: {
+      ALLOW: "Cho phép",
+      INHERIT: "Theo vai trò",
+      DENY: "Chặn",
+    },
+  },
+  ownership: {
+    title: "Chủ sở hữu",
+    currentOwner: "Chủ sở hữu hiện tại",
+    pendingTo: "Đang chờ {name} chấp nhận",
+    expires: "Hết hạn {date}",
+    accept: "Nhận quyền sở hữu",
+    cancel: "Huỷ chuyển quyền",
+    nothing: "Không có yêu cầu chuyển quyền sở hữu nào cho bạn ở đây.",
+    pickHint: "Chọn thành viên sẽ làm chủ cộng đồng này. Họ cần chấp nhận, sau đó bạn trở thành thành viên thường.",
+    search: "Tìm thành viên",
+    noMembers: "Chưa có thành viên nào khác.",
+    propose: "Gửi yêu cầu",
+    proposeConfirm: "Giao cộng đồng này cho {name}?",
+    proposeHint: "Họ thành chủ sở hữu khi chấp nhận. Bạn có thể huỷ trước lúc đó.",
+    proposed: "Đã gửi yêu cầu.",
+    accepted: "Giờ bạn là chủ sở hữu cộng đồng này.",
+    cancelled: "Đã huỷ chuyển quyền.",
+    stepUpTitle: "Đăng nhập lại",
+    stepUp: "Vì an toàn, nhận quyền sở hữu cần một lần đăng nhập gần đây. Hãy đăng nhập lại rồi quay lại đây.",
+    signInAgain: "Đăng nhập lại",
+    offerBanner: "Bạn được mời làm chủ sở hữu cộng đồng này. Bấm để xem.",
   },
   fx: {
     someone: "Ai đó",
