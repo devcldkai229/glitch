@@ -4025,6 +4025,16 @@ export const en = {
       back: "Back to the channel",
     },
   },
+  mobileConfirm: {
+    pageTitle: "Sign in to the GLITCH app",
+    heading: "Sign in to the GLITCH app on this device?",
+    as: "You will be signed in as @{handle}.",
+    asUnknown: "You will be signed in with the Google account you just chose.",
+    warning: "Continue only if you started this sign-in in the GLITCH app on this phone. If someone sent you this link, cancel.",
+    confirm: "Sign in to the app",
+    cancel: "Cancel",
+    expired: "This sign-in expired. Start again from the GLITCH app.",
+  },
   nav: {
     live: "Live",
     glints: "Glints",

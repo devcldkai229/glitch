@@ -4023,6 +4023,16 @@ export const vi: Messages = {
       back: "Quay lại kênh",
     },
   },
+  mobileConfirm: {
+    pageTitle: "Đăng nhập app GLITCH",
+    heading: "Đăng nhập app GLITCH trên thiết bị này?",
+    as: "Bạn sẽ đăng nhập với tài khoản @{handle}.",
+    asUnknown: "Bạn sẽ đăng nhập bằng tài khoản Google vừa chọn.",
+    warning: "Chỉ tiếp tục nếu chính bạn vừa bắt đầu đăng nhập trong app GLITCH trên điện thoại này. Nếu ai đó gửi link này cho bạn, hãy huỷ.",
+    confirm: "Đăng nhập vào app",
+    cancel: "Huỷ",
+    expired: "Lượt đăng nhập này đã hết hạn. Hãy bắt đầu lại từ app GLITCH.",
+  },
   nav: {
     live: "Live",
     glints: "Glints",

@@ -72,6 +72,15 @@ function getClient(): Client | null {
   return client;
 }
 
+/**
+ * The shared BFF cache Redis (null when CACHE_REDIS_ADDRS is unset). Used by
+ * short-lived one-time values such as mobile sign-in codes, which fail closed
+ * when Redis is down (unlike the limiter, which fails open).
+ */
+export function bffRedis(): Client | null {
+  return getClient();
+}
+
 /** Pure bucket math (shared with tests): returns [allowed, retryAfterMs, tokensLeft]. */
 export function takeToken(state: { tokens: number; ts: number } | null, b: Bucket, now: number): [boolean, number, number] {
   let tokens = state ? Math.min(b.capacity, state.tokens + ((now - state.ts) / 1000) * b.refillPerSec) : b.capacity;

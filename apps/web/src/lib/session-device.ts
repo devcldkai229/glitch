@@ -16,7 +16,10 @@ export function sessionHash(sid: string): string {
 
 export function deviceLabel(ua: string | null | undefined): string {
   const u = ua ?? "";
-  const browser = /Edg\//.test(u)
+  // The GLITCH mobile app sends "GLITCH-Mobile/<version> (Android …)".
+  const browser = /^GLITCH-Mobile\//.test(u)
+    ? "GLITCH app"
+    : /Edg\//.test(u)
     ? "Edge"
     : /OPR\/|Opera/.test(u)
       ? "Opera"

@@ -1,9 +1,7 @@
 import { getToken } from "next-auth/jwt";
 import { type NextRequest, NextResponse } from "next/server";
 
-import { revokeRefreshToken } from "@/lib/auth-token";
-import { identityUrl } from "@/lib/identity-url";
-import { sessionHash } from "@/lib/session-device";
+import { endIdentitySession } from "@/lib/bff/end-session";
 
 /**
  * Clears the GLITCH NextAuth session, marks this device signed out in
@@ -14,29 +12,8 @@ export async function POST(req: NextRequest) {
   const secret = process.env.NEXTAUTH_SECRET;
   const token = await getToken({ req, secret });
 
-  const refresh =
-    typeof token?.refreshToken === "string" ? token.refreshToken : "";
-
-  // Mark this device signed out in the account's session list.
-  if (typeof token?.accessToken === "string" && typeof token?.sid === "string") {
-    try {
-      await fetch(identityUrl("/me/sessions/current"), {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token.accessToken}`, "X-Glitch-Session-Hash": sessionHash(token.sid) },
-        signal: AbortSignal.timeout(3_000),
-      });
-    } catch {
-      // Best-effort; still clear app session.
-    }
-  }
-
-  if (refresh) {
-    try {
-      await revokeRefreshToken(refresh);
-    } catch {
-      // Best-effort; still clear app session.
-    }
-  }
+  // Mark this device signed out and revoke the refresh family (best effort).
+  await endIdentitySession(token);
 
   const res = NextResponse.json({ ok: true });
 

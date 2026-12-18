@@ -1,7 +1,9 @@
 import { type NextRequest, NextResponse } from "next/server";
 
 import { prepareSession, secureCookies, writeSessionCookies } from "@/lib/bff/issue-session";
-import { OAUTH_BINDING_COOKIE, isLoginCode } from "@/lib/bff/oauth-binding";
+import { mobileScheme } from "@/lib/bff/mobile-session";
+import { OAUTH_PENDING_COOKIE, parkPendingSignIn, PENDING_TTL_SEC } from "@/lib/bff/mobile-session-server";
+import { OAUTH_BINDING_COOKIE, OAUTH_CLIENT_COOKIE, isLoginCode, mobileChallengeOf } from "@/lib/bff/oauth-binding";
 import { identityUrl } from "@/lib/identity-url";
 
 /**
@@ -9,15 +11,26 @@ import { identityUrl } from "@/lib/identity-url";
  * with this browser's binding cookie, writes the NextAuth session and lands
  * on /app (or onboarding). Any failure goes back to /login?error=oauth_failed;
  * the binding cookie is cleared either way.
+ *
+ * Mobile flow (GL-ADR-069): when /api/mobile/oauth/google/start set the
+ * client cookie, no web cookie is written. The session is parked (5 min) and
+ * the browser shows /api/mobile/oauth/confirm; after the user confirms, it
+ * returns to `glitch://auth?code=…` (one-time, 60 s, bound to the app's PKCE
+ * challenge) and the app redeems it with its verifier at
+ * /api/mobile/session/exchange.
  */
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code");
   const proof = req.cookies.get(OAUTH_BINDING_COOKIE)?.value ?? "";
+  const challenge = mobileChallengeOf(req.cookies.get(OAUTH_CLIENT_COOKIE)?.value);
+  const mobile = challenge !== null;
   const secret = process.env.NEXTAUTH_SECRET;
 
   const fail = (reason: "oauth_failed" | "unavailable") => {
-    const res = NextResponse.redirect(new URL(`/login?error=${reason}`, req.url), 303);
+    const target = mobile ? new URL(`${mobileScheme()}://auth?error=${reason}`) : new URL(`/login?error=${reason}`, req.url);
+    const res = NextResponse.redirect(target, 303);
     clearBinding(res);
+    res.headers.set("Cache-Control", "no-store");
     return res;
   };
 
@@ -44,6 +57,24 @@ export async function GET(req: NextRequest) {
     req.headers.get("user-agent"),
     secret,
   );
+
+  if (challenge) {
+    // The user confirms on /api/mobile/oauth/confirm before any code is issued.
+    const pending = await parkPendingSignIn(jwt, challenge, me?.handle ?? null);
+    if (!pending) return fail("unavailable");
+    const res = NextResponse.redirect(new URL("/api/mobile/oauth/confirm", req.url), 303);
+    clearBinding(res);
+    res.cookies.set(OAUTH_PENDING_COOKIE, pending, {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/api/mobile/oauth",
+      secure: secureCookies(),
+      maxAge: PENDING_TTL_SEC,
+    });
+    res.headers.set("Cache-Control", "no-store");
+    return res;
+  }
+
   const dest = me?.onboardingCompleted ? "/app" : "/onboarding";
   const res = NextResponse.redirect(new URL(dest, req.url), 303);
   writeSessionCookies(res, jwt, me);
@@ -53,11 +84,13 @@ export async function GET(req: NextRequest) {
 }
 
 function clearBinding(res: NextResponse) {
-  res.cookies.set(OAUTH_BINDING_COOKIE, "", {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/api/auth/oauth",
-    secure: secureCookies(),
-    maxAge: 0,
-  });
+  for (const name of [OAUTH_BINDING_COOKIE, OAUTH_CLIENT_COOKIE]) {
+    res.cookies.set(name, "", {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/api/auth/oauth",
+      secure: secureCookies(),
+      maxAge: 0,
+    });
+  }
 }

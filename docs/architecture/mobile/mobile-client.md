@@ -39,7 +39,7 @@ Service Go/Python (tự xác thực token và kiểm quyền như với web)
 - **Làm mới phiên:**
   - app gọi `POST /api/mobile/session/refresh` khi còn khoảng 6 phút trước `expires_at`, hoặc khi nhận 401;
   - mỗi lúc chỉ chạy một lần làm mới (single-flight);
-  - BFF giữ kết quả 60 giây theo băm của JWE cũ, để một lần gọi lại sau khi mất mạng không xoay vòng refresh token lần nữa. Nếu xoay vòng lần nữa, Identity sẽ coi đó là dùng lại token và thu hồi cả họ token.
+  - Identity chấp nhận dùng lại một refresh token trong 30 giây, nên một lần gọi lại sau khi rớt mạng không làm mất phiên.
 - **Realtime:**
   - app lấy ticket qua `/api/realtime/ticket` rồi mở WebSocket theo `ws_url`;
   - khi dev, đổi host của URL đó bằng cấu hình `EXPO_PUBLIC_WS_URL`;
