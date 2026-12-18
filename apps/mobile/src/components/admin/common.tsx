@@ -53,6 +53,7 @@ export function Row({
   icon,
   avatar,
   onPress,
+  onLongPress,
   right,
 }: {
   title: string;
@@ -60,12 +61,14 @@ export function Row({
   icon?: keyof typeof Ionicons.glyphMap;
   avatar?: { name: string; seed?: string | null };
   onPress?: () => void;
+  onLongPress?: () => void;
   right?: ReactNode;
 }) {
   return (
     <Pressable
       onPress={onPress}
-      disabled={!onPress}
+      onLongPress={onLongPress}
+      disabled={!onPress && !onLongPress}
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
       accessibilityRole={onPress ? "button" : undefined}
       accessibilityLabel={title}

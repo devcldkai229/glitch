@@ -6,6 +6,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import type { ChannelNode, ChannelType } from "@glitch/client/community/types";
 import { useQuery } from "@tanstack/react-query";
+import { router } from "expo-router";
 import { useMemo } from "react";
 import { FlatList } from "react-native";
 import { showActionSheet } from "@/components/action-sheet";
@@ -101,6 +102,11 @@ export function ChannelsTab({ communityId }: { communityId: string }) {
                   return admin.patchChannel(ch.id, cur.version, { topic: topic || null });
                 }, keys),
             }),
+        },
+        {
+          label: t("overrides.title"),
+          icon: "lock-closed-outline",
+          onPress: () => router.push({ pathname: "/community/admin/overrides", params: { communityId, channelId: ch.id, name: ch.name } }),
         },
         {
           label: t("admin.channels.archive"),

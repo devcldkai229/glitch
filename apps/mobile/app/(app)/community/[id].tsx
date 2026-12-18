@@ -14,7 +14,8 @@ import type { ChannelNode } from "@glitch/client/community/types";
 import { Badge, ConnectionBanner, Empty, ErrorRetry, Loading } from "@/components/ui";
 import { t } from "@/i18n";
 import { getShell, getWorkspace, liveBroadcasts, messaging } from "@/lib/bff";
-import { ADMIN_BITS, usePermissions } from "@/lib/admin";
+import { admin, ADMIN_BITS, adminKeys, usePermissions } from "@/lib/admin";
+import { useAuth } from "@/lib/session";
 import { ApiError } from "@/lib/api";
 import { discover } from "@/lib/discover";
 import { onCommunityOpened } from "@/lib/fx";
@@ -74,6 +75,12 @@ export default function Community() {
   const ws = useQuery({ queryKey: qk.workspace(id), queryFn: () => getWorkspace(id) });
   const perms = usePermissions(id);
   const isAdmin = ADMIN_BITS.some((b) => perms.can(b));
+  const me = useAuth((s) => s.user?.id);
+  const header = useQuery({ queryKey: adminKeys.header(id), queryFn: () => admin.header(id), staleTime: 60_000 });
+  // A transfer to me shows a banner; the owner sees the item in the menu.
+  const transfer = useQuery({ queryKey: adminKeys.transfer(id), queryFn: () => admin.pendingTransfer(id), staleTime: 60_000, retry: false });
+  const isOwner = Boolean(header.data?.is_owner);
+  const offeredToMe = Boolean(me && transfer.data?.to_user_id === me);
   const channelIds = useMemo(
     () => (ws.data?.channels ?? []).filter((c) => c.state === "ACTIVE" && c.channelType !== "VOICE").map((c) => c.id),
     [ws.data],
@@ -147,6 +154,15 @@ export default function Community() {
                 },
               ]
             : []),
+          ...(isOwner || offeredToMe
+            ? [
+                {
+                  label: t("ownership.title"),
+                  icon: "key-outline" as const,
+                  onPress: () => router.push({ pathname: "/community/ownership/[id]", params: { id } }),
+                },
+              ]
+            : []),
           {
             label: t("golive.inCommunity"),
             icon: "radio-outline",
@@ -180,7 +196,7 @@ export default function Community() {
           },
         ],
       }),
-    [id, router, ws.data?.nav.name, isAdmin],
+    [id, router, ws.data?.nav.name, isAdmin, isOwner, offeredToMe],
   );
   const unread = reads.data;
   const ment = mentions.data;
@@ -225,6 +241,16 @@ export default function Community() {
         }}
       />
       <ConnectionBanner />
+      {offeredToMe ? (
+        <Pressable
+          onPress={() => router.push({ pathname: "/community/ownership/[id]", params: { id } })}
+          style={styles.offer}
+          accessibilityRole="button"
+        >
+          <Ionicons name="key" size={16} color="#fbbf24" />
+          <Text style={styles.offerText}>{t("ownership.offerBanner")}</Text>
+        </Pressable>
+      ) : null}
       {ws.isPending && !ws.data ? (
         <Loading />
       ) : ws.isError && !ws.data ? (
@@ -254,6 +280,8 @@ export default function Community() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.bg },
+  offer: { flexDirection: "row", alignItems: "center", gap: space.sm, margin: space.md, padding: space.md, borderRadius: 10, backgroundColor: "rgba(245,158,11,0.12)", borderWidth: 1, borderColor: "rgba(245,158,11,0.5)" },
+  offerText: { flex: 1, color: colors.text, fontFamily: fonts.bodyMedium, fontSize: 14 },
   category: {
     color: colors.muted,
     fontFamily: fonts.bodyBold,

@@ -10,15 +10,17 @@ import { ChannelsTab } from "@/components/admin/channels";
 import { GeneralTab } from "@/components/admin/general";
 import { InvitesTab } from "@/components/admin/invites";
 import { BansTab, MembersTab, RequestsTab } from "@/components/admin/people";
+import { RolesTab } from "@/components/admin/roles";
 import { Empty, ErrorRetry, Loading } from "@/components/ui";
 import { t } from "@/i18n";
 import { usePermissions } from "@/lib/admin";
 import { colors, fonts, radius, space } from "@/theme";
 
-type TabKey = "general" | "channels" | "members" | "requests" | "invites" | "bans";
+type TabKey = "general" | "channels" | "roles" | "members" | "requests" | "invites" | "bans";
 const TABS: { key: TabKey; bits: PermissionBit[] }[] = [
   { key: "general", bits: ["MANAGE_COMMUNITY"] },
   { key: "channels", bits: ["MANAGE_CHANNELS"] },
+  { key: "roles", bits: ["MANAGE_ROLES"] },
   { key: "members", bits: ["MANAGE_ROLES", "MANAGE_MEMBERS", "KICK_MEMBERS", "BAN_MEMBERS"] },
   { key: "requests", bits: ["MANAGE_MEMBERS"] },
   { key: "invites", bits: ["CREATE_INVITE", "MANAGE_INVITES"] },
@@ -61,6 +63,7 @@ export default function CommunityAdmin() {
       <View style={styles.flex}>
         {tab === "general" ? <GeneralTab communityId={id} /> : null}
         {tab === "channels" ? <ChannelsTab communityId={id} /> : null}
+        {tab === "roles" ? <RolesTab communityId={id} /> : null}
         {tab === "members" ? <MembersTab communityId={id} can={perms.can} /> : null}
         {tab === "requests" ? <RequestsTab communityId={id} /> : null}
         {tab === "invites" ? <InvitesTab communityId={id} can={perms.can} /> : null}

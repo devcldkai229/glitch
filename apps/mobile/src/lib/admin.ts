@@ -7,6 +7,10 @@
 import type {
   BanRecordDto,
   CategoryDto,
+  ChannelOverrideDto,
+  CreateRoleBodyDto,
+  OwnershipTransferDto,
+  PatchRoleBodyDto,
   ChannelDetailDto,
   CommunityHeaderDto,
   CreateChannelBodyDto,
@@ -22,11 +26,11 @@ import type {
   PatchCommunityBodyDto,
   RoleDto,
 } from "@glitch/client/api/community-types";
-import { permissionBitSetFromBitString } from "@glitch/client/community/bitstring";
+import { bitStringFromPermissionBits, permissionBitsFromBitString, permissionBitSetFromBitString } from "@glitch/client/community/bitstring";
 import type { PermissionBit } from "@glitch/client/community/types";
 import { useQuery } from "@tanstack/react-query";
 import * as Crypto from "expo-crypto";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 
 const enc = encodeURIComponent;
 const C = "/api/gw/community/v1";
@@ -40,6 +44,8 @@ export const adminKeys = {
   bans: (id: string) => ["community", "bans", id] as const,
   requests: (id: string) => ["community", "requests", id] as const,
   invites: (id: string) => ["community", "invites", id] as const,
+  overrides: (channelId: string) => ["community", "overrides", channelId] as const,
+  transfer: (id: string) => ["community", "transfer", id] as const,
 };
 
 export const admin = {
@@ -71,6 +77,28 @@ export const admin = {
   approve: (id: string, userId: string) => api<unknown>("POST", `${base(id)}/join-requests/${enc(userId)}/approve`, { body: {} }),
   reject: (id: string, userId: string) => api<unknown>("POST", `${base(id)}/join-requests/${enc(userId)}/reject`, { body: {} }),
 
+  createRole: (id: string, body: CreateRoleBodyDto) => api<RoleDto>("POST", `${base(id)}/roles`, { body }),
+  patchRole: (id: string, roleId: string, body: PatchRoleBodyDto) => api<RoleDto>("PATCH", `${base(id)}/roles/${enc(roleId)}`, { body, ifMatch: body.version }),
+  deleteRole: (id: string, role: RoleDto) => api<void>("DELETE", `${base(id)}/roles/${enc(role.id)}`, { ifMatch: role.version }),
+  reorderRoles: (id: string, roles: { role_id: string; priority: number; version: number }[]) => api<void>("PATCH", `${base(id)}/roles/order`, { body: { roles } }),
+
+  overrides: (channelId: string) => api<{ items: ChannelOverrideDto[] }>("GET", `${C}/channels/${enc(channelId)}/permission-overrides`),
+  putOverride: (channelId: string, type: "ROLE" | "MEMBER", principalId: string, body: { allow_bits: string; deny_bits: string }) =>
+    api<ChannelOverrideDto>("PUT", `${C}/channels/${enc(channelId)}/permission-overrides/${type}/${enc(principalId)}`, { body }),
+  deleteOverride: (channelId: string, type: "ROLE" | "MEMBER", principalId: string) =>
+    api<void>("DELETE", `${C}/channels/${enc(channelId)}/permission-overrides/${type}/${enc(principalId)}`),
+
+  /** The pending transfer, or null (404: none, 403: not the owner or the recipient). */
+  pendingTransfer: (id: string) =>
+    api<OwnershipTransferDto>("GET", `${base(id)}/ownership-transfers/pending`).catch((err: unknown) => {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 403)) return null;
+      throw err;
+    }),
+  proposeTransfer: (id: string, toUserId: string) =>
+    api<OwnershipTransferDto>("POST", `${base(id)}/ownership-transfers`, { body: { to_user_id: toUserId }, headers: { "Idempotency-Key": Crypto.randomUUID() } }),
+  acceptTransfer: (transferId: string) => api<OwnershipTransferDto>("POST", `${C}/ownership-transfers/${enc(transferId)}/accept`, { body: {} }),
+  cancelTransfer: (transferId: string) => api<OwnershipTransferDto>("POST", `${C}/ownership-transfers/${enc(transferId)}/cancel`, { body: {} }),
+
   invites: (id: string) => api<{ items: InviteDto[] }>("GET", `${base(id)}/invites`),
   createInvite: (id: string, body: CreateInviteBodyDto) => api<InviteDto>("POST", `${base(id)}/invites`, { body }),
   revokeInvite: (id: string, invite: InviteDto) => api<InviteDto>("DELETE", `${base(id)}/invites/${enc(invite.id)}`, { ifMatch: invite.version }),
@@ -84,7 +112,7 @@ export function usePermissions(communityId: string) {
     queryFn: () => admin.myPermissions(communityId),
   });
   const bits = q.data ? safeBits(q.data.permissions) : new Set<PermissionBit>();
-  return { ...q, can: (b: PermissionBit) => bits.has("ADMINISTRATOR") || bits.has(b) };
+  return { ...q, bits, can: (b: PermissionBit) => bits.has("ADMINISTRATOR") || bits.has(b) };
 }
 
 function safeBits(raw: string): Set<PermissionBit> {
@@ -116,6 +144,10 @@ const ERROR_KEYS: Record<string, string> = {
   ALREADY_BANNED: "admin.errors.alreadyBanned",
   invalid_input: "admin.errors.invalid",
   rate_limited: "admin.errors.rateLimited",
+  ROLE_NAME_TAKEN: "admin.errors.roleNameTaken",
+  REAUTH_REQUIRED: "admin.errors.reauth",
+  TRANSFER_PENDING: "admin.errors.transferPending",
+  TRANSFER_INVALID: "admin.errors.transferInvalid",
 };
 
 /** i18n key for a Community error code (generic fallback). */
@@ -135,3 +167,26 @@ export function useProfiles(ids: string[]) {
     queryFn: () => api<{ profiles: Record<string, AdminProfile> }>("GET", "/api/bff/live/profiles", { query: { ids: key } }).then((r) => r.profiles),
   });
 }
+
+export type OverrideState = "INHERIT" | "ALLOW" | "DENY";
+
+/** A channel override row as one state per bit (bits not listed inherit). */
+export function overrideStates(row: Pick<ChannelOverrideDto, "allow_bits" | "deny_bits"> | undefined): Partial<Record<PermissionBit, OverrideState>> {
+  const out: Partial<Record<PermissionBit, OverrideState>> = {};
+  if (!row) return out;
+  for (const b of permissionBitsFromBitString(row.allow_bits)) out[b] = "ALLOW";
+  for (const b of permissionBitsFromBitString(row.deny_bits)) out[b] = "DENY";
+  return out;
+}
+
+/** The PUT body for a set of states; null when every bit inherits (delete the row). */
+export function overrideBody(states: Partial<Record<PermissionBit, OverrideState>>): { allow_bits: string; deny_bits: string } | null {
+  const allow = (Object.keys(states) as PermissionBit[]).filter((b) => states[b] === "ALLOW");
+  const deny = (Object.keys(states) as PermissionBit[]).filter((b) => states[b] === "DENY");
+  if (!allow.length && !deny.length) return null;
+  return { allow_bits: bitStringFromPermissionBits(allow), deny_bits: bitStringFromPermissionBits(deny) };
+}
+
+/** Role bits as a set, and back. */
+export const roleBits = (raw: string) => new Set(safeBits(raw));
+export const bitString = (bits: Iterable<PermissionBit>) => bitStringFromPermissionBits([...bits]);

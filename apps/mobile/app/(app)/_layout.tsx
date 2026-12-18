@@ -46,6 +46,9 @@ export default function AppLayout() {
       <Stack.Screen name="community/[id]" options={{ title: "" }} />
       <Stack.Screen name="community/new" options={{ title: "" }} />
       <Stack.Screen name="community/admin/[id]" options={{ title: "" }} />
+      <Stack.Screen name="community/admin/role" options={{ title: "" }} />
+      <Stack.Screen name="community/admin/overrides" options={{ title: "" }} />
+      <Stack.Screen name="community/ownership/[id]" options={{ title: "" }} />
       <Stack.Screen name="chat/[id]" options={{ title: "" }} />
       <Stack.Screen name="voice/[channelId]" options={{ title: "" }} />
       <Stack.Screen name="live/[broadcastId]" options={{ title: "" }} />
