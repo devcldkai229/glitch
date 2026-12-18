@@ -371,7 +371,7 @@ function HostLane({ id, box, bottom, top, me, giftsOn }: { id: string; box: { wi
         </View>
       ) : null}
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <GiftOverlay gifts={lane.gifts} bursts={lane.bursts} names={names.data} box={box} onGiftDone={lane.dropGift} />
+        <GiftOverlay gifts={lane.gifts} bursts={lane.bursts} names={names.data} box={box} onGiftDone={lane.dropGift} allowSound={false} controls={false} />
       </View>
       <View style={[styles.chat, { bottom: bottom + 150 }]} pointerEvents="box-none">
         <FlatList

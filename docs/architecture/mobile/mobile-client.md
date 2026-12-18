@@ -23,8 +23,9 @@ Ngoài phạm vi:
 - iOS;
 - nạp Coin hoặc mua bằng tiền thật trong app (chỉ ở web);
 - Designer Studio;
-- sửa quyền vai trò, override kênh, chuyển chủ sở hữu (làm ở web);
-- phát live khi app ở nền (Android tắt camera, chưa có foreground service).
+- sửa vai trò mặc định @everyone, đổi icon/banner cộng đồng (làm ở web).
+
+Bổ sung cùng ngày: phát live khi app ở nền (foreground service camera + micro trong `apps/mobile/modules/live-foreground`), bảng kiểm duyệt và mục tiêu quà, sửa quyền vai trò, override kênh, chuyển chủ sở hữu, âm thanh quà SVGA và quà video trong suốt. Tất cả PARTIAL / UNVERIFIED.
 
 ## 2. Luồng gọi
 

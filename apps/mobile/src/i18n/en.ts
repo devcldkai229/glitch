@@ -346,6 +346,8 @@ const en = {
     rateLimited: "Slow down a little.",
     notAllowed: "You can't chat here.",
     sentBy: "{name} sent {qty}× {gift}",
+    muteGifts: "Mute gift sounds",
+    unmuteGifts: "Play gift sounds",
     hideEffects: "Hide gift effects",
     showEffects: "Show gift effects",
     gifts: "Gifts",

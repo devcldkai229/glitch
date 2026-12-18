@@ -348,6 +348,8 @@ const vi: Messages = {
     rateLimited: "Chậm lại một chút nhé.",
     notAllowed: "Bạn không thể chat ở đây.",
     sentBy: "{name} đã tặng {qty}× {gift}",
+    muteGifts: "Tắt tiếng quà",
+    unmuteGifts: "Bật tiếng quà",
     hideEffects: "Ẩn hiệu ứng quà",
     showEffects: "Hiện hiệu ứng quà",
     gifts: "Quà tặng",
