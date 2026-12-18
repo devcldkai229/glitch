@@ -1,6 +1,7 @@
-/** Me: who is signed in, push state on this phone, sign out. */
+/** Me: who is signed in, edit profile, settings, push state on this phone, sign out. */
 import { useQuery } from "@tanstack/react-query";
 import * as Application from "expo-application";
+import { router } from "expo-router";
 import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Avatar } from "@/components/avatar";
 import { Body, Button, Muted, Title } from "@/components/ui";
@@ -51,6 +52,8 @@ export default function Profile() {
         </View>
       </View>
 
+      <Button label={t("profile.edit")} variant="secondary" onPress={() => router.push("/settings/profile")} />
+      <Button label={t("settings.title")} variant="secondary" onPress={() => router.push("/settings/privacy")} />
       <View style={styles.item}>
         <Body>{t("profile.push")}</Body>
         <Muted>{push ? t(PUSH_LABEL[push] ?? "profile.pushError") : "…"}</Muted>

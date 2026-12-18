@@ -24,6 +24,7 @@ void SplashScreen.preventAutoHideAsync();
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({ Syne_700Bold, Manrope_400Regular, Manrope_500Medium, Manrope_700Bold });
   const status = useAuth((s) => s.status);
+  const onboarded = useAuth((s) => s.user?.onboarding_completed ?? false);
   const [restored, setRestored] = useState(false);
 
   useEffect(() => {
@@ -62,11 +63,16 @@ export default function RootLayout() {
                     animation: "slide_from_right",
                   }}
                 >
-                  <Stack.Protected guard={status === "signed-in"}>
+                  <Stack.Protected guard={status === "signed-in" && onboarded}>
                     <Stack.Screen name="(app)" options={{ headerShown: false }} />
+                  </Stack.Protected>
+                  <Stack.Protected guard={status === "signed-in" && !onboarded}>
+                    <Stack.Screen name="onboarding" options={{ headerShown: false }} />
                   </Stack.Protected>
                   <Stack.Protected guard={status !== "signed-in"}>
                     <Stack.Screen name="login" options={{ headerShown: false }} />
+                    <Stack.Screen name="register" options={{ title: "" }} />
+                    <Stack.Screen name="forgot" options={{ title: "" }} />
                   </Stack.Protected>
                 </Stack>
               ) : null}

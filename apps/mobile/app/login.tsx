@@ -1,13 +1,14 @@
 /**
  * Sign-in: email + password through POST /api/mobile/session, or Google
  * through the PKCE + confirm-page flow (contracts/mobile-session.md).
- * Registration and password reset stay on the web for now.
+ * Registration and password reset have their own screens.
  */
 import { Ionicons } from "@expo/vector-icons";
 import * as Crypto from "expo-crypto";
 import * as WebBrowser from "expo-web-browser";
 import { useState } from "react";
-import { ActivityIndicator, Linking, StyleSheet, Text, TextInput, View } from "react-native";
+import { router } from "expo-router";
+import { ActivityIndicator, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Body, Button, Muted, Title } from "@/components/ui";
@@ -130,10 +131,10 @@ export default function Login() {
         />
       </View>
 
-      <Text style={styles.link} onPress={() => void Linking.openURL(`${BFF_URL}/forgot-password`)} accessibilityRole="link">
+      <Text style={styles.link} onPress={() => router.push("/forgot")} accessibilityRole="link">
         {t("login.forgot")}
       </Text>
-      <Text style={styles.link} onPress={() => void Linking.openURL(`${BFF_URL}/register`)} accessibilityRole="link">
+      <Text style={styles.link} onPress={() => router.push("/register")} accessibilityRole="link">
         {t("login.register")}
       </Text>
     </KeyboardAwareScrollView>

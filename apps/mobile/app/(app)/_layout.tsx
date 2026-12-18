@@ -49,6 +49,8 @@ export default function AppLayout() {
       <Stack.Screen name="ask/[communityId]" options={{ title: "" }} />
       <Stack.Screen name="thread/[id]" options={{ title: "" }} />
       <Stack.Screen name="pins/[channelId]" options={{ title: "" }} />
+      <Stack.Screen name="settings/profile" options={{ title: "" }} />
+      <Stack.Screen name="settings/privacy" options={{ title: "" }} />
     </Stack>
     <ActionSheetHost />
     </>

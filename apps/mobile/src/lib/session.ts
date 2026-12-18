@@ -57,12 +57,24 @@ export async function loadSession(): Promise<StoredSession | null> {
 }
 
 export async function saveSession(s: StoredSession): Promise<void> {
-  const wasSignedIn = current !== null;
+  const prev = current;
+  // The session token's onboarding flag can lag behind Identity (it is set at
+  // sign-in); once this phone knows onboarding is done, it stays done.
+  if (prev && prev.user.id === s.user.id && prev.user.onboarding_completed && !s.user.onboarding_completed) {
+    s = { ...s, user: { ...s.user, onboarding_completed: true } };
+  }
   current = s;
   await SecureStore.setItemAsync(KEY, JSON.stringify(s));
-  if (!wasSignedIn || useAuth.getState().user?.id !== s.user.id) {
+  const shown = useAuth.getState().user;
+  if (!prev || shown?.id !== s.user.id || shown.onboarding_completed !== s.user.onboarding_completed || shown.handle !== s.user.handle) {
     useAuth.setState({ status: "signed-in", user: s.user });
   }
+}
+
+/** Onboarding finished (here or on the web): keep the handle Identity now has. */
+export async function markOnboarded(handle?: string): Promise<void> {
+  if (!current) return;
+  await saveSession({ ...current, user: { ...current.user, onboarding_completed: true, handle: handle ?? current.user.handle } });
 }
 
 export async function clearSession(): Promise<void> {

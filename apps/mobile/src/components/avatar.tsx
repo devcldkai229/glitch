@@ -1,12 +1,14 @@
 /**
  * Avatar: the uploaded image through the BFF (with the session header,
- * cached by expo-image), otherwise initials on a color picked from the seed.
- * DiceBear art is not drawn on the phone yet (no SVG renderer shipped).
+ * cached by expo-image), the DiceBear drawing for a seed (lib/dicebear.ts,
+ * same art as the web), or initials when there is neither.
  */
 import { Image } from "expo-image";
 import { memo } from "react";
 import { StyleSheet, Text, View } from "react-native";
+import { SvgXml } from "react-native-svg";
 import { BFF_URL, sessionHeaders } from "@/lib/api";
+import { dicebearSvg } from "@/lib/dicebear";
 import { colors, fonts } from "@/theme";
 
 const PALETTE = ["#7eb6ff", "#f5b14c", "#4ade80", "#f87171", "#c084fc", "#38bdf8", "#fb923c", "#a3e635"];
@@ -41,6 +43,13 @@ export const Avatar = memo(function Avatar({
       />
     );
   }
+  if (seed) {
+    return (
+      <View style={[styles.clip, style]}>
+        <SvgXml xml={dicebearSvg(seed)} width={size} height={size} />
+      </View>
+    );
+  }
   const letter = (name.trim()[0] ?? "?").toUpperCase();
   return (
     <View style={[styles.fallback, style, { backgroundColor: PALETTE[hash(seed || name) % PALETTE.length] }]}>
@@ -51,5 +60,6 @@ export const Avatar = memo(function Avatar({
 
 const styles = StyleSheet.create({
   fallback: { alignItems: "center", justifyContent: "center" },
+  clip: { overflow: "hidden", backgroundColor: colors.surface2 },
   letter: { color: colors.bg, fontFamily: fonts.bodyBold },
 });
