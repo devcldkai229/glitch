@@ -73,7 +73,7 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
           src={user.avatar}
           alt=""
           className={cn(
-            "rounded-full ring-1 ring-glitch-border",
+            "rounded-full object-cover ring-1 ring-glitch-border",
             compact ? "size-8" : "size-7",
           )}
         />

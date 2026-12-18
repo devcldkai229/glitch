@@ -1,6 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 
@@ -16,6 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { bffKeys } from "@/lib/bff/query-keys";
 import { PROFILE_LOCALES, PROFILE_TIMEZONES } from "@/lib/profile/options";
 import { useLocale, useSetDisplayPrefs, useT, useTimeZone } from "@/i18n/provider";
 import { isLocale, isTimeZone } from "@/i18n/config";
@@ -36,6 +38,7 @@ export function ProfileEditor() {
   const commitIdentity = useProfileStore((s) => s.commitIdentity);
   const saving = useProfileStore((s) => s.saving);
   const t = useT();
+  const qc = useQueryClient();
   const isDirty = useProfileStore((s) => s.isDirty);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -90,6 +93,8 @@ export function ProfileEditor() {
     });
     try {
       await commitIdentity();
+      // The rail and menus show the name and avatar from the shell aggregate.
+      void qc.invalidateQueries({ queryKey: bffKeys.shell });
       // The account language and time zone drive the whole UI: apply them now
       // (already saved on the account, so the route only sets the cookies).
       const nextLocale = isLocale(values.locale) && values.locale !== uiLocale ? values.locale : undefined;

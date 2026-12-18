@@ -37,6 +37,9 @@ type friendUserJSON struct {
 	AvatarKind  string  `json:"avatar_kind"`
 	AvatarStyle *string `json:"avatar_style,omitempty"`
 	AvatarSeed  *string `json:"avatar_seed,omitempty"`
+	// AvatarObjectKey only tells the web which upload is current; the bytes
+	// come from GET /avatars/{id}.
+	AvatarObjectKey *string `json:"avatar_object_key,omitempty"`
 }
 
 type friendItemJSON struct {
@@ -72,6 +75,7 @@ func friendItem(f friendship.Friendship, rel friendship.Relation, other uuid.UUI
 		out.User = &friendUserJSON{
 			ID: p.ID.String(), Handle: p.Handle, DisplayName: p.DisplayName,
 			AvatarKind: string(p.AvatarKind), AvatarStyle: p.AvatarStyle, AvatarSeed: p.AvatarSeed,
+			AvatarObjectKey: p.AvatarObjectKey,
 		}
 	}
 	return out

@@ -42,6 +42,7 @@ import type { ChannelNode, CommunityWorld } from "@/data/community/types";
 import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { useT } from "@/i18n/provider";
 import {
+  justLeft,
   leaveVoice,
   moderate,
   toggleCamera,
@@ -374,7 +375,8 @@ export function VoiceStage({
   const full = members.length >= limit && !inThisRoom;
   const canConnect = can("CONNECT_VOICE") && channel.state !== "ARCHIVED";
 
-  const onJoin = () =>
+  const onJoin = () => {
+    if (justLeft()) return;
     void join({
       channelId: channel.id,
       channelName: channel.name,
@@ -382,6 +384,7 @@ export function VoiceStage({
       communitySlug: community.slug,
       communityName: community.name,
     });
+  };
 
   // Tiles: screen shares first (they are what people come to watch), then people.
   type Tile = { key: TileKey; m: VoiceMember; kind: "camera" | "screen" };

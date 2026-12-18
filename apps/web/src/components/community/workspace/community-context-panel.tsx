@@ -182,9 +182,7 @@ export function CommunityContextPanel({
                           className="size-12 shrink-0 rounded-md object-cover ring-1 ring-glitch-border/50"
                         />
                       ) : (
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-glitch-surface text-[11px] font-semibold">
-                          {author?.lettermark ?? "?"}
-                        </span>
+                        <UserAvatar name={author?.displayName ?? "?"} dicebearSeed={author?.avatarSeed} size="md" />
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-glitch-muted">

@@ -18,6 +18,7 @@ import { BffError, bffFetch } from "@/lib/bff/client";
 import { onVoiceJoined } from "@/lib/cosmetics/triggers";
 import type { ProfileRef } from "@/lib/community/mappers";
 import { attachLevel, detachAllLevels, detachLevel, isMeasured, onSpeakingChange, resumeLevels } from "@/lib/voice/audio-levels";
+import { clearLeft, markLeft } from "@/lib/voice/left-marker";
 import { classifyMediaError, isMissingSavedDevice } from "@/lib/voice/media-errors";
 import { loadPrefs, savePrefs, type VoicePrefs } from "@/lib/voice/prefs";
 import { userIdFromIdentity, type VoiceParticipantWire } from "@/lib/voice/roster";
@@ -79,6 +80,10 @@ let prefsLoaded = false;
 let muteBeforeDeaf = false;
 /** The page is unloading (reload / close): the SDK's own disconnect is expected. */
 let unloading = false;
+/** Leaving on purpose: a reload during the disconnect must not bring the call back. */
+let leaving = false;
+/** When this tab last left on purpose (ms). */
+let leftAt = 0;
 
 /** userId → source → track. Module scope: Track objects never go into React state. */
 const videos = new Map<string, Partial<Record<VideoSource, VideoEntry>>>();
@@ -654,6 +659,7 @@ export async function joinVoice(target: VoiceTarget, self: SelfInfo): Promise<bo
     r.once(mod.RoomEvent.Disconnected, startQualityReporting(r, "voice"));
     if (my !== attempt || room !== r) return false;
     autoRejoined = false;
+    clearLeft();
     saveResume(target);
     store().set({ status: "connected", needsAudioUnlock: !r.canPlaybackAudio });
     cue("join");
@@ -684,12 +690,24 @@ export function retryJoin(): void {
   if (lastTarget && lastSelf) void joinVoice(lastTarget, lastSelf);
 }
 
+/** The Join button takes the place of the hang-up button: a double click must not join again. */
+export function justLeft(): boolean {
+  return Date.now() - leftAt < 800;
+}
+
 export async function leaveVoice(): Promise<void> {
   attempt++;
+  leaving = true;
+  leftAt = Date.now();
   clearResume();
   const channelId = store().target?.channelId;
+  if (channelId) markLeft(channelId);
   const wasIn = Boolean(room);
-  await teardown();
+  try {
+    await teardown();
+  } finally {
+    leaving = false;
+  }
   removeSelfFromRoster(channelId);
   resetCallState();
   store().set({ lastFailure: null });
@@ -708,7 +726,7 @@ export function markUnloading(): void {
   unloading = true;
   const s = store();
   // A reload within RESUME_WINDOW_MS joins again.
-  if (s.target && (s.status === "connected" || s.status === "reconnecting" || s.status === "connecting")) saveResume(s.target);
+  if (!leaving && s.target && (s.status === "connected" || s.status === "reconnecting" || s.status === "connecting")) saveResume(s.target);
 }
 
 export function leaveOnUnload(): void {

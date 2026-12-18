@@ -37,6 +37,10 @@ type Item struct {
 	Block       userprofile.Block
 	Handle      string
 	DisplayName string
+	// Avatar as the profile has it (kind empty: no profile row).
+	AvatarKind      userprofile.AvatarKind
+	AvatarSeed      *string
+	AvatarObjectKey *string
 }
 
 // Result is a page of blocks.
@@ -117,6 +121,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		if p, ok := byID[b.BlockedUserID]; ok {
 			it.Handle = p.Handle
 			it.DisplayName = p.DisplayName
+			it.AvatarKind, it.AvatarSeed, it.AvatarObjectKey = p.AvatarKind, p.AvatarSeed, p.AvatarObjectKey
 		}
 		items = append(items, it)
 	}

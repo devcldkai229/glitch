@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { Hash, Megaphone, Newspaper, Sparkles, Users } from "lucide-react";
 
+import { UserAvatar } from "@/components/common/user-avatar";
 import { LifecycleBadges } from "@/components/community/admin/lifecycle-badges";
 import { StatusBadge } from "@/components/community/status-badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -155,9 +156,7 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
               key={m.id}
               className="flex items-center gap-2 rounded-full border border-glitch-border/70 px-2.5 py-1 text-xs text-glitch-text"
             >
-              <span className="flex size-6 items-center justify-center rounded-full bg-glitch-surface font-display text-[10px]">
-                {m.lettermark}
-              </span>
+              <UserAvatar name={m.displayName} dicebearSeed={m.avatarSeed} size="xs" />
               {m.nickname || m.displayName}
             </li>
           ))}

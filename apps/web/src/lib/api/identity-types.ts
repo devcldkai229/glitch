@@ -77,6 +77,9 @@ export type BlockListItemDto = {
   blocked_user_id: string;
   handle?: string;
   display_name?: string;
+  avatar_kind?: string;
+  avatar_seed?: string | null;
+  avatar_object_key?: string | null;
   reason_code?: string | null;
   expires_at?: string | null;
   created_at: string;

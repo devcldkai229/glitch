@@ -176,6 +176,38 @@ func handleGetByID(h *getprofile.Handler) http.HandlerFunc {
 	}
 }
 
+// handleUserAvatar signs the uploaded avatar of any user the viewer may see.
+// A locked (private) profile still shows its avatar; a blocked viewer gets 404.
+func handleUserAvatar(profiles *getprofile.Handler, h *avatar.AccessHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if profiles == nil || h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "object storage not configured")
+			return
+		}
+		p, ok := auth.PrincipalFrom(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing principal")
+			return
+		}
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid user id")
+			return
+		}
+		v, err := profiles.ByID(r.Context(), getprofile.Viewer{Issuer: p.Issuer, Subject: p.Subject}, id)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		out, err := h.Sign(r.Context(), v.Profile)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"url": out.URL, "expires_in": out.ExpiresIn})
+	}
+}
+
 func handleGetByHandle(h *getprofile.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if h == nil {

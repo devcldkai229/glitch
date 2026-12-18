@@ -5,6 +5,7 @@
 
 import { IdentityApiError } from "@/lib/api/errors";
 import type { ProfileRef } from "@/lib/community/mappers";
+import { avatarRef } from "@/lib/profile/avatar-ref";
 import { identityUrl, resolveIdentityApi } from "@/lib/identity-url";
 
 export type ResolveBatchItemDto = {
@@ -74,7 +75,7 @@ export async function resolveBatchProfiles(
         displayName,
         handle,
         lettermark: displayName.slice(0, 1).toUpperCase(),
-        avatarSeed: it.avatar_kind === "DICEBEAR" ? (it.avatar_seed ?? null) : null,
+        avatarSeed: avatarRef(it),
       };
     }
     return out;

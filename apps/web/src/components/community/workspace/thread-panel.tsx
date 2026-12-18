@@ -1,5 +1,6 @@
 "use client";
 
+import { UserAvatar } from "@/components/common/user-avatar";
 import { MessageSticker } from "@/components/community/workspace/message-sticker";
 import { MessageAttachments } from "@/components/community/workspace/message-attachments";
 import { Lock, X } from "lucide-react";
@@ -239,9 +240,7 @@ function ThreadBody({
           const a = memberById(liveBundle, r.authorId);
           return (
             <div key={r.id} className="flex gap-2.5">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-glitch-surface text-[10px] font-semibold text-glitch-text">
-                {a?.lettermark ?? "?"}
-              </span>
+              <UserAvatar name={a?.displayName ?? "?"} dicebearSeed={a?.avatarSeed} size="sm" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline gap-2">
                   <span className="text-sm font-medium text-glitch-text">

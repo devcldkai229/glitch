@@ -137,7 +137,7 @@ export type ProfileRef = {
   displayName: string;
   handle: string;
   lettermark?: string;
-  /** DiceBear seed (avatar_kind DICEBEAR); uploaded avatars fall back to the lettermark. */
+  /** DiceBear seed or uploaded image URL (avatar-ref.ts). */
   avatarSeed?: string | null;
 };
 

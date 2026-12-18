@@ -45,6 +45,7 @@ export type WorkspaceMembersResponse = {
     displayName: string;
     handle: string;
     lettermark: string;
+    avatarSeed: string | null;
     nickname: string | null;
     joinedAt: string;
     roleIds: string[];

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Inbox } from "lucide-react";
 
+import { UserAvatar } from "@/components/common/user-avatar";
 import { Button } from "@/components/ui/button";
 import type { CommunityWorld } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
@@ -109,9 +110,7 @@ function LiveJoinRequests({
               key={j.id}
               className="flex flex-wrap items-center gap-3 rounded-xl border border-glitch-border/70 px-4 py-3"
             >
-              <span className="flex size-9 items-center justify-center rounded-full bg-glitch-surface font-display text-xs">
-                {j.lettermark}
-              </span>
+              <UserAvatar name={j.displayName} dicebearSeed={j.avatarSeed} size="md" />
               <div className="min-w-0 flex-1">
                 <p className="font-medium text-glitch-text">{j.displayName}</p>
                 <p className="text-xs text-glitch-muted">

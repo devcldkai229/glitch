@@ -235,6 +235,11 @@ func (h *AccessHandler) Handle(ctx context.Context, issuer, subject string) (Acc
 	if err != nil {
 		return AccessResult{}, err
 	}
+	return h.Sign(ctx, p)
+}
+
+// Sign returns the URL for a profile the caller has already been allowed to see.
+func (h *AccessHandler) Sign(ctx context.Context, p userprofile.Profile) (AccessResult, error) {
 	if p.AvatarKind != userprofile.AvatarKindObject || p.AvatarObjectKey == nil || *p.AvatarObjectKey == "" {
 		return AccessResult{}, ErrNotFound
 	}

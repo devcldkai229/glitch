@@ -4,6 +4,8 @@
  * rules: a failed part becomes null plus an entry in `errors`, never a 500.
  */
 
+import { avatarRef } from "../profile/avatar-ref.ts";
+
 export type PartLike<T> = { ok: true; data: T } | { ok: false; status: number; code: string };
 
 export type ShellCommunity = {
@@ -56,7 +58,8 @@ export function shapeMe(raw: unknown): ShellMe {
   const r = rec(raw);
   return {
     id: s(r.id), handle: s(r.handle), displayName: s(r.display_name) || s(r.handle), status: s(r.status),
-    avatarKind: s(r.avatar_kind), avatarStyle: sn(r.avatar_style), avatarSeed: sn(r.avatar_seed),
+    avatarKind: s(r.avatar_kind), avatarStyle: sn(r.avatar_style), // A seed or the uploaded image (avatar-ref.ts): rail, voice and shop all show it.
+    avatarSeed: avatarRef({ id: s(r.id), avatar_kind: s(r.avatar_kind), avatar_seed: sn(r.avatar_seed), avatar_object_key: sn(r.avatar_object_key) }),
     avatarObjectKey: sn(r.avatar_object_key), onboardingCompleted: Boolean(r.onboarding_completed_at),
   };
 }

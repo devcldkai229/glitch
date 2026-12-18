@@ -19,6 +19,7 @@ import type {
   SessionItemDto,
 } from "@/lib/api/identity-types";
 import { DICEBEAR_STYLE, dicebearPreviewUrl } from "@/lib/dicebear";
+import { avatarRef } from "@/lib/profile/avatar-ref";
 
 export function avatarPreviewFromMe(
   me: MeProfile,
@@ -27,6 +28,7 @@ export function avatarPreviewFromMe(
   if (me.avatar_kind === "OBJECT" && me.avatar_object_key) {
     const preview =
       signedObjectUrl ||
+      avatarRef(me) ||
       dicebearPreviewUrl(me.avatar_seed ?? "nexus");
     return {
       kind: "OBJECT",
@@ -118,14 +120,12 @@ export function prefsViewToPatch(p: ProfilePreferences) {
 
 export function blockListItemToView(
   item: BlockListItemDto,
-  avatarSeedFallback?: string,
 ): BlockedUser {
-  const seed = avatarSeedFallback ?? item.handle ?? "nexus";
   return {
     id: item.blocked_user_id,
     displayName: item.display_name || item.handle || "Unknown",
     handle: item.handle || "unknown",
-    avatarUrl: dicebearPreviewUrl(seed),
+    avatarSeed: avatarRef({ ...item, id: item.blocked_user_id }),
     blockedAt: item.created_at,
     expiresAt: item.expires_at ?? null,
     reason_code: (item.reason_code as BlockReason) || "USER_CHOICE",

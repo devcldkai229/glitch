@@ -4,6 +4,7 @@
  * sections and is listed in `degraded`; empty sections are omitted.
  */
 
+import { avatarRef } from "../profile/avatar-ref.ts";
 import { excludeJoined, section, toCard, toDiscussions, toLiveRooms, uniqueCards, type CardWire, type DiscussionWire, type OccupancyWire } from "./shape.ts";
 import type {
   AnnouncementItem, CommunityCard, ContinueItem, HomePayload, MediaItem, PersonItem, ProfileLite, ThreadItem, YourCommunity,
@@ -19,7 +20,7 @@ export type FeedWire = {
   media?: { asset_id: string; message_id: string; channel_id: string; author_id: string; width: number; height: number; created_at: string }[];
   threads?: { id: string; channel_id: string; created_by: string; name: string; reply_count: number; updated_at: string }[];
 };
-export type FriendWire = { items: { user: { id: string; handle: string; display_name?: string; avatar_seed?: string | null } }[] };
+export type FriendWire = { items: { user: { id: string; handle: string; display_name?: string; avatar_kind?: string; avatar_seed?: string | null; avatar_object_key?: string | null } }[] };
 export type RosterWire = { items: { channel_id: string; participants: { user_id: string }[] }[] };
 export type PresenceWire = { items: { user_id: string; online: boolean | null }[] };
 
@@ -141,7 +142,7 @@ export function buildHome(p: HomeParts): HomePayload {
         .filter((f) => !blocked.has(f.user.id))
         .map((f) => ({
           userId: f.user.id, displayName: f.user.display_name || f.user.handle, handle: f.user.handle,
-          avatarSeed: f.user.avatar_seed ?? null, online: online.get(f.user.id) ?? null, inRoom: roomOf.get(f.user.id),
+          avatarSeed: avatarRef(f.user), online: online.get(f.user.id) ?? null, inRoom: roomOf.get(f.user.id),
         }))
         .sort((a, b) => Number(Boolean(b.inRoom)) - Number(Boolean(a.inRoom)) || Number(b.online === true) - Number(a.online === true))
         .slice(0, 16)

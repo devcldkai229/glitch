@@ -3,6 +3,8 @@
  * them (GL-ADR-031). Type-only leaf module plus pure helpers (node --test).
  */
 
+import { avatarRef } from "../profile/avatar-ref.ts";
+
 export type FriendRelation = "NONE" | "FRIENDS" | "INCOMING" | "OUTGOING" | "SELF";
 
 /** OK | BLOCKING (you blocked them) | DM_CLOSED (friends only) | UNAVAILABLE. */
@@ -15,6 +17,7 @@ export type FriendUserWire = {
   avatar_kind: string;
   avatar_style?: string | null;
   avatar_seed?: string | null;
+  avatar_object_key?: string | null;
 };
 
 export type FriendItemWire = {
@@ -85,7 +88,7 @@ export function toFriend(w: FriendItemWire): Friend {
     relation: w.relation,
     displayName: name,
     handle: w.user?.handle ?? w.user_id.slice(0, 8),
-    avatarSeed: w.user?.avatar_kind === "DICEBEAR" ? (w.user.avatar_seed ?? null) : null,
+    avatarSeed: w.user ? avatarRef(w.user) : null,
     since: w.accepted_at ?? w.requested_at,
   };
 }

@@ -8,7 +8,7 @@ export type ProfileWire = {
   displayName: string;
   handle: string;
   lettermark?: string;
-  /** DiceBear seed when the user picked a generated avatar. */
+  /** DiceBear seed or uploaded image URL (avatar-ref.ts). */
   avatarSeed?: string | null;
 };
 

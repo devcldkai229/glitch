@@ -148,6 +148,7 @@ export type JoinRequest = {
   displayName: string;
   handle: string;
   lettermark: string;
+  avatarSeed?: string | null;
   submittedAt: string;
   status: "PENDING" | "APPROVED" | "REJECTED";
 };

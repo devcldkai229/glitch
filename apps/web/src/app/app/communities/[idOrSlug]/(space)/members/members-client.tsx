@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Search, Users } from "lucide-react";
 
+import { UserAvatar } from "@/components/common/user-avatar";
 import { ErrorState, ListSkeleton } from "@/components/common/states";
 import { MemberDetailSheet } from "@/components/community/people/member-detail-sheet";
 import { useCommunityFromSlug } from "@/components/community/people/use-community-from-slug";
@@ -31,6 +32,7 @@ export function MembersClient({ idOrSlug }: { idOrSlug: string }) {
       handle: m.handle,
       nickname: m.nickname,
       lettermark: m.lettermark,
+      avatarSeed: m.avatarSeed,
       joinedAt: m.joinedAt,
       status: m.status,
       roleIds: m.roleIds,
@@ -107,11 +109,8 @@ export function MembersClient({ idOrSlug }: { idOrSlug: string }) {
               className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm hover:bg-glitch-surface/40"
               onClick={() => setSelected(m)}
             >
-              <span
-                className="relative flex size-8 shrink-0 items-center justify-center rounded-full bg-glitch-surface text-xs font-semibold text-glitch-text"
-                aria-hidden
-              >
-                {m.lettermark}
+              <span className="relative flex shrink-0" aria-hidden>
+                <UserAvatar name={m.displayName} dicebearSeed={m.avatarSeed} size="sm" />
                 {online[m.id] !== undefined ? (
                   <span
                     className={cn(

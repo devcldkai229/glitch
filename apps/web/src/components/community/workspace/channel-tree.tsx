@@ -17,6 +17,7 @@ import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useT } from "@/i18n/provider";
 import { useJoinVoice } from "@/components/voice/use-join-voice";
+import { leftOnPurpose } from "@/lib/voice/left-marker";
 import { VoiceRoomMembers } from "@/components/voice/voice-room-members";
 import { VoiceTimer } from "@/components/voice/voice-timer";
 import { useRoomSpeaking } from "@/components/voice/speaking-ripple";
@@ -109,6 +110,8 @@ export function ChannelTree({ community }: { community: CommunityWorld }) {
                 const voiceCount = isVoice ? Object.keys(voiceCounts[channel.id] ?? {}).length : 0;
                 const onVoiceClick = () => {
                   if (!isVoice || inRoom || !canConnect || channel.state === "ARCHIVED") return;
+                  // After hanging up, the link only opens the room; Join is on its page.
+                  if (leftOnPurpose(channel.id)) return;
                   void join({
                     channelId: channel.id,
                     channelName: channel.name,

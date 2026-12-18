@@ -83,14 +83,15 @@ func (r *InterestRepo) ListExplicitByUser(ctx context.Context, userID uuid.UUID)
 // Locks the profile row FOR UPDATE so concurrent first writes serialize.
 func (r *InterestRepo) ReplaceExplicit(ctx context.Context, userID uuid.UUID, interests []userprofile.TopicInterest) error {
 	return r.db.Gorm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var lockID uuid.UUID
+		// A string: GORM treats a bare uuid.UUID as an array of rows, not one value.
+		var lockID string
 		if err := tx.Raw(
 			`SELECT id FROM identity.user_profiles WHERE id = ? FOR UPDATE`,
 			userID,
 		).Scan(&lockID).Error; err != nil {
 			return fmt.Errorf("postgres: lock profile: %w", err)
 		}
-		if lockID == uuid.Nil {
+		if lockID == "" {
 			return fmt.Errorf("postgres: lock profile: %w", ErrNotFound)
 		}
 		if err := tx.Where("user_id = ? AND source = ?", userID, string(userprofile.InterestSourceExplicit)).

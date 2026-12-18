@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { fetchMemberCard, fetchMyCommunities } from "@/lib/api/community-server";
 import type { MeProfile } from "@/lib/api/identity-types";
 import { bffAuthOptions } from "@/lib/auth";
+import { avatarRef } from "@/lib/profile/avatar-ref";
 import { identityUrl } from "@/lib/identity-url";
 
 type RouteCtx = { params: Promise<{ handle: string }> };
@@ -75,7 +76,7 @@ export async function GET(_req: Request, ctx: RouteCtx) {
     handle: p.handle,
     displayName: p.display_name,
     bio: restricted ? null : (p.bio ?? null),
-    avatarSeed: p.avatar_kind === "DICEBEAR" ? (p.avatar_seed ?? null) : null,
+    avatarSeed: avatarRef(p),
     memberSince: p.created_at,
     mutual,
     mutualChecked: checked,

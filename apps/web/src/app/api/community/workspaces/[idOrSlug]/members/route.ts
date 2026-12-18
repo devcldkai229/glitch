@@ -82,6 +82,7 @@ export async function GET(req: Request, ctx: RouteCtx) {
       displayName: view.displayName,
       handle: view.handle,
       lettermark: view.lettermark,
+      avatarSeed: view.avatarSeed ?? null,
       nickname: view.nickname,
       joinedAt: view.joinedAt,
       roleIds: view.roleIds,

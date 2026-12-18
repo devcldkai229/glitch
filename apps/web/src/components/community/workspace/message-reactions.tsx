@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { Plus } from "lucide-react";
 
+import { UserAvatar } from "@/components/common/user-avatar";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -143,9 +144,7 @@ function ReactionChip({
             key={m.id}
             className="flex items-center gap-2 rounded-md px-2 py-1.5"
           >
-            <span className="flex size-6 items-center justify-center rounded-full bg-glitch-surface text-[10px] font-semibold">
-              {m.lettermark}
-            </span>
+            <UserAvatar name={m.displayName || "?"} dicebearSeed={m.avatarSeed} size="xs" />
             <span className="truncate text-xs text-glitch-text">
               {m.displayName || t("workspace.unknownMember")}
               {m.id === actorId ? (
