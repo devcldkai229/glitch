@@ -2,7 +2,7 @@
  * Plays an uploaded SVGA 2.x movie ("svga/<uuid>", Live gift effects) like
  * the web SvgaMovie (apps/web/src/components/cosmetics/svga-movie.tsx), with
  * the same `svga` player running in a WebView. The page is local (the player
- * is vendored in src/vendor, no network or file access); the movie bytes are
+ * is vendored in src/third-party, no network or file access); the movie bytes are
  * fetched natively with the session header and handed over as a data URL, so
  * the session never enters the WebView. No sound on the phone yet. Reduced
  * motion shows the first frame and finishes after 1.5 s.
@@ -13,7 +13,7 @@ import { useReducedMotion } from "react-native-reanimated";
 import { WebView as RNWebView, type WebViewMessageEvent } from "react-native-webview";
 import type { AndroidWebViewProps } from "react-native-webview/lib/WebViewTypes";
 import { BFF_URL, sessionHeaders } from "@/lib/api";
-import { SVGA_LIB } from "@/vendor/svga-lib";
+import { SVGA_LIB } from "@/third-party/svga-lib";
 
 // The package's props type intersects iOS, Android and Windows props, which
 // collapses to `never` under this TypeScript; the app is Android-only.
