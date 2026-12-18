@@ -216,6 +216,18 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 - **Kiểm:** log worker `|= "scan failed"`; Messaging `channels/last-seq` và `messages/range` có trả lời không; Postgres có sống không (`PostgresDown`).
 - **Xử lý:** sửa Messaging hoặc Postgres rồi khởi động lại `qa-worker`. Cursor chỉ tiến lên và câu hỏi idempotent theo `message_id`, nên poll lại không tạo trùng. Khi channel bật lại sau thời gian tắt, detector bắt đầu từ tin mới nhất, không quét lại lịch sử.
 
+### <a id="notification-push"></a>Push mobile lỗi hoặc treo (`NotificationPushFailing`, `NotificationPushStalled`, P3)
+- **Ý nghĩa:**
+  - Failing: hơn 20% lần gửi trong 15 phút bị Expo từ chối hoặc lỗi mạng (`result` là `retry` hoặc `failed`). `skipped` (người dùng đã đọc trước khi push đi) và `device_gone` (app đã gỡ, thiết bị bị tắt) là bình thường.
+  - Stalled: dispatcher không xong vòng nào trong 5 phút dù worker vẫn sống, thường do Postgres.
+  - Inbox trong app vẫn đủ; chỉ thông báo trên điện thoại bị trễ hoặc mất. Nội dung push luôn là câu chung, không có nội dung tin nhắn.
+- **Kiểm:**
+  - log worker `|= "notification push"`: mã lỗi Expo đã được giới hạn (`MessageRateExceeded`, `InvalidCredentials`, HTTP status), không có token hay nội dung;
+  - `InvalidCredentials` nghĩa là FCM key trên tài khoản Expo sai hoặc hết hạn, hoặc `EXPO_PUSH_ACCESS_TOKEN` sai;
+  - `notification_push_queue_pending` tăng dần: hàng đợi đang dồn;
+  - Postgres có sống không (`PostgresDown`).
+- **Xử lý:** sửa key hoặc mạng rồi để dispatcher tự thử lại (backoff 30 giây, 2 phút, 10 phút, 1 giờ; tối đa 5 lần rồi `FAILED`). Không sửa tay `notification.notification_deliveries` hay `notification.push_devices`. Tắt khẩn cấp: `NOTIFICATION_PUSH_ENABLED=false` rồi khởi động lại worker; delivery vẫn được xếp hàng và gửi khi bật lại (bản đã đọc thì bị bỏ qua).
+
 ### <a id="catchup-digests"></a>Catch-up không dùng được model (`CatchupDigestsDegraded`, P3)
 - **Ý nghĩa:** hơn một nửa số digest trong một giờ được dựng bằng bản dự phòng: xếp hạng bằng code, không có đoạn tóm tắt do model viết, vì chuỗi model lỗi. Digest yên lặng (dưới 15 tin chưa đọc) và digest lấy từ cache không được tính. Người dùng vẫn thấy các điểm chính, kèm link tới tin gốc.
 - **Kiểm:**

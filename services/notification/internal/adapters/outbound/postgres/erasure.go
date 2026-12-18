@@ -14,7 +14,8 @@ import (
 //  1. the user's own inbox (deliveries cascade), by idx_notifications_inbox;
 //  2. previews of others' notifications whose actor is the user, and the
 //     matching message_states previews, by idx_notifications_actor_message;
-//  3. preferences, then the saga answer notification.user_erasure_completed.
+//  3. preferences and push devices (tickets cascade), then the saga answer
+//     notification.user_erasure_completed.
 const erasureBatch = 1000
 
 const (
@@ -47,6 +48,8 @@ const (
 	finishErasureSQL = `
 		WITH p AS (
 		    DELETE FROM notification.notification_preferences WHERE user_id = $1 RETURNING 1
+		), pd AS (
+		    DELETE FROM notification.push_devices WHERE user_id = $1 RETURNING 1
 		), ob AS (
 		    INSERT INTO notification.outbox_events (event_id, aggregate_type, aggregate_id, event_type,
 		        schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
@@ -56,7 +59,7 @@ const (
 		), n AS (
 		    SELECT pg_notify('notification_outbox', '') FROM ob LIMIT 1
 		)
-		SELECT (SELECT count(*) FROM p), (SELECT count(*) FROM n)`
+		SELECT (SELECT count(*) FROM p) + (SELECT count(*) FROM pd), (SELECT count(*) FROM n)`
 )
 
 // EraseUserStep implements ports.Store: one batch per call; done=true once

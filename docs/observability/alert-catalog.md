@@ -131,7 +131,7 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P3 | `MetricsCardinalityHigh` | team-platform | `prometheus_tsdb_head_series > 150000` | 15m | Memory and query cost grow; a high-cardinality label probably slipped in. | [#cardinality](runbooks.md#cardinality) |
 | P3 | `RedisEvictions` | team-platform | `increase(redis_evicted_keys_total[10m]) > 0` | — | Caches are colder; correctness is unaffected because Redis is never the source of truth. | [#redis-memory](runbooks.md#redis-memory) |
 
-### #alerts-services (56)
+### #alerts-services (58)
 
 | Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
 |---|---|---|---|---|---|---|
@@ -172,6 +172,8 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P3 | `LensWorkerLoopStalled` | team-ai | `(time() - max by (role) (lens_worker_last_run_timestamp_seconds{job="lens", role=~"discovery\|parse\|sync"})) …` | 5m | Lens stops picking up files, parsing or syncing repos; Ask answers from what was indexed before. | [#lens-backlog](runbooks.md#lens-backlog) |
 | P3 | `LensRetentionStalled` | team-ai | `(time() - max(lens_worker_last_run_timestamp_seconds{job="lens", role="cleanup"})) > 7200 and on () max(up{job="lens", unit="worker"}) == 1` | 15m | Asks older than 7 days and audit rows older than 30 days are not deleted, so Lens keeps data past its promised retention. | [#lens-retention](runbooks.md#lens-retention) |
 | P3 | `LoginSlow` | team-identity | `sli:login:latency_p95:5m > 1.5` | 10m | Sign-in feels slow; nobody is blocked. | [#login](runbooks.md#login) |
+| P3 | `NotificationPushFailing` | team-messaging | `sum(rate(notification_push_sent_total{job="notification", result=~"retry\|failed"}[15m])) / clamp_min(sum(rate(notification_push_sent_total{job="notification"}[15m])), 1e-9) > 0.2 and …` | 10m | Phones get notifications late or not at all; the in-app inbox still shows every notification. | [#notification-push](runbooks.md#notification-push) |
+| P3 | `NotificationPushStalled` | team-messaging | `(time() - max(notification_push_last_run_timestamp_seconds{job="notification"})) > 300 and on () max(up{job="notification", unit="worker"}) == 1` | 5m | Phones stop getting notifications; the in-app inbox still shows every notification. | [#notification-push](runbooks.md#notification-push) |
 | P3 | `OutboxPublishFailing` | team-platform | `label_replace(sum by (job) (increase(outbox_publish_failures_total[10m])), "service", "$1", "job", "(.*)") …` | — | None yet, because deliveries retry. Lag or dead letters follow if this continues. | [#outbox](runbooks.md#outbox) |
 | P3 | `QaAnswersFailing` | team-ai | `sum(rate(qa_answers_total{job="qa", outcome="failed"}[1h])) / clamp_min(sum(rate(qa_answers_total{job="qa"}[1h])), 1e-9) > 0.2 and …` | 5m | Askers get no suggestion where the community expects one; people answer as usual. | [#qa-answers](runbooks.md#qa-answers) |
 | P3 | `QaBotMessagesFailing` | team-ai | `sum(increase(qa_bot_messages_total{job="qa", outcome=~"rejected\|unavailable"}[30m])) > 3` | 5m | Channels in PUBLIC_REPLY get no public answer; askers still see a private suggestion when Messaging was down. | [#qa-answers](runbooks.md#qa-answers) |

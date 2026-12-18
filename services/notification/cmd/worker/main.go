@@ -2,7 +2,8 @@
 //
 //	worker --role=consumer   SQS glitch-local-notification → inbox rows (#11)
 //	worker --role=janitor    retention and auto-read (#13)
-//	worker --role=all        both (default; local development)
+//	worker --role=push       mobile push through Expo (GL-ADR-069; needs NOTIFICATION_PUSH_ENABLED=true)
+//	worker --role=all        all of them (default; local development)
 //
 // Several consumers are safe: inserts are idempotent on
 // (recipient, source event, type) and pushes follow the insert.
@@ -24,14 +25,17 @@ import (
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/inbound/sqsconsumer"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/cachedstore"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/communityclient"
+	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/expopush"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/grpcx"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/notification/internal/application/fanout"
 	"github.com/devcldkai229/glitch/services/notification/internal/application/janitor"
+	"github.com/devcldkai229/glitch/services/notification/internal/application/pushdispatch"
 	"github.com/devcldkai229/glitch/services/notification/internal/config"
 	communityv1 "github.com/devcldkai229/glitch/services/notification/internal/gen/community/v1"
 	identityv1 "github.com/devcldkai229/glitch/services/notification/internal/gen/identity/v1"
+	"github.com/devcldkai229/glitch/services/notification/internal/metrics"
 	"github.com/devcldkai229/glitch/services/notification/internal/platform/cachex"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -48,11 +52,12 @@ func main() {
 		defer cancel()
 		_ = flushObs(c)
 	}()
-	role := flag.String("role", "all", "consumer | janitor | all")
+	role := flag.String("role", "all", "consumer | janitor | push | all")
 	flag.Parse()
-	if *role != "consumer" && *role != "janitor" && *role != "all" {
+	if *role != "consumer" && *role != "janitor" && *role != "push" && *role != "all" {
 		log.Fatalf("unknown --role=%q", *role)
 	}
+	obs.ServeMetrics(obsCtx, "127.0.0.1:9285")
 	cfg, err := config.Load(config.DefaultPort, false)
 	if err != nil {
 		log.Fatalf("config: %v", err)
@@ -74,7 +79,7 @@ func main() {
 	store := &cachedstore.Store{Store: pg, Cache: cache}
 
 	var wg sync.WaitGroup
-	if *role != "janitor" {
+	if *role == "consumer" || *role == "all" {
 		if cfg.IdentityInternalKey == "" || cfg.CommunityInternalKey == "" {
 			// Every event would fail its filters and drain into the DLQ.
 			log.Fatal("consumer needs IDENTITY_INTERNAL_API_KEY and COMMUNITY_INTERNAL_API_KEY")
@@ -127,7 +132,20 @@ func main() {
 			}
 		}()
 	}
-	if *role != "consumer" {
+	if *role == "push" || *role == "all" {
+		if cfg.PushEnabled {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				runPush(ctx, pg, cfg)
+			}()
+		} else if *role == "push" {
+			log.Fatal("--role=push needs NOTIFICATION_PUSH_ENABLED=true")
+		} else {
+			log.Printf("notification push: disabled (NOTIFICATION_PUSH_ENABLED is not true); deliveries queue")
+		}
+	}
+	if *role == "janitor" || *role == "all" {
 		j := &janitor.Janitor{Store: store}
 		wg.Add(1)
 		go func() {
@@ -150,4 +168,51 @@ func main() {
 	log.Printf("notification worker started (role=%s)", *role)
 	wg.Wait()
 	log.Printf("notification worker stopped")
+}
+
+// Push loop timing: deliveries are polled often (a push should feel instant),
+// receipts every minute, the queue gauge every 30 s.
+const (
+	pushPollEvery    = 2 * time.Second
+	receiptPollEvery = time.Minute
+	gaugeEvery       = 30 * time.Second
+)
+
+func runPush(ctx context.Context, store *postgres.Store, cfg config.Config) {
+	sender := &expopush.Client{BaseURL: cfg.ExpoPushURL, AccessToken: cfg.ExpoAccessToken,
+		HTTP: obs.BreakerClient(10*time.Second, obs.NewBreaker("notification", "expo"))}
+	d := &pushdispatch.Dispatcher{Store: store, Sender: sender,
+		Count: func(result string, n int) { metrics.PushSent.WithLabelValues(result).Add(float64(n)) }}
+	log.Printf("notification push: dispatcher started")
+	var lastReceipts, lastGauge time.Time
+	for {
+		// Drain while there is work, then wait.
+		n, err := d.RunOnce(ctx)
+		if err != nil && ctx.Err() == nil {
+			log.Printf("notification push: %v", err)
+		}
+		if time.Since(lastReceipts) >= receiptPollEvery {
+			if _, err := d.CheckReceipts(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("notification push receipts: %v", err)
+			}
+			lastReceipts = time.Now()
+		}
+		if time.Since(lastGauge) >= gaugeEvery {
+			if pending, err := store.PendingPushes(ctx); err == nil {
+				metrics.PushPending.Set(float64(pending))
+			}
+			lastGauge = time.Now()
+		}
+		metrics.PushLastRun.SetToCurrentTime()
+		wait := pushPollEvery
+		if n == pushdispatch.ClaimLimit && err == nil {
+			wait = 0
+		}
+		select {
+		case <-ctx.Done():
+			log.Printf("notification push: dispatcher stopped")
+			return
+		case <-time.After(wait):
+		}
+	}
 }

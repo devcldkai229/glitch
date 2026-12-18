@@ -20,6 +20,7 @@ import (
 	"github.com/devcldkai229/glitch/services/notification/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/notification/internal/application/inbox"
 	"github.com/devcldkai229/glitch/services/notification/internal/application/prefs"
+	"github.com/devcldkai229/glitch/services/notification/internal/application/pushdevices"
 	"github.com/devcldkai229/glitch/services/notification/internal/auth"
 	"github.com/devcldkai229/glitch/services/notification/internal/config"
 	communityv1 "github.com/devcldkai229/glitch/services/notification/internal/gen/community/v1"
@@ -88,6 +89,7 @@ func main() {
 			Verifier: verifier,
 			Inbox:    &inbox.Handler{Users: users, Store: store, Community: community},
 			Prefs:    &prefs.Handler{Users: users, Store: pg},
+			Push:     &pushdevices.Handler{Users: users, Store: pg},
 		})),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second,

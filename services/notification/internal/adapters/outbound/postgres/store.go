@@ -70,13 +70,15 @@ func strText(s *string) string {
 // InsertSQL fans one event out in one statement: rows arrive as parallel
 // text arrays ("" = NULL), the natural unique key drops redeliveries (N1),
 // and only inserted rows get a notification.created outbox event (keyed by
-// the notification id, so a replay cannot push twice).
+// the notification id, so a replay cannot push twice) and, when the recipient
+// has a phone registered, a MOBILE_PUSH delivery.
 const InsertSQL = `
 	WITH input AS (
 	    SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[], $7::text[],
-	                         $8::text[], $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[])
+	                         $8::text[], $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[],
+	                         $17::uuid[])
 	        AS t(id, recipient, source_event_id, notification_type, community_id, channel_id, actor_user_id,
-	             object_type, object_id, object_seq, thread_id, title, body_preview, expires_at)
+	             object_type, object_id, object_seq, thread_id, title, body_preview, expires_at, push_delivery_id)
 	), ins AS (
 	    INSERT INTO notification.notifications (id, recipient_user_id, source_event_id, notification_type,
 	        community_id, channel_id, actor_user_id, object_type, object_id, object_seq, thread_id,
@@ -106,6 +108,18 @@ const InsertSQL = `
 	               'created_at', ins.created_at)), $15, $16
 	      FROM ins
 	    RETURNING 1
+	), push AS (
+	    -- Mobile push (GL-ADR-069): one MOBILE_PUSH delivery per inserted row
+	    -- whose recipient has a registered device (idx_push_devices_user).
+	    -- The dispatcher sends generic text only, never body_preview.
+	    INSERT INTO notification.notification_deliveries (id, notification_id, transport, state,
+	        next_attempt_at, created_at, updated_at)
+	    SELECT i.push_delivery_id, ins.id, 'MOBILE_PUSH', 'PENDING', $15, $15, $15
+	      FROM ins JOIN input i ON i.id = ins.id
+	     WHERE EXISTS (SELECT 1 FROM notification.push_devices d
+	                    WHERE d.user_id = ins.recipient_user_id)
+	    ON CONFLICT ON CONSTRAINT uq_notification_deliveries_transport DO NOTHING
+	    RETURNING 1
 	), wake AS (
 	    SELECT pg_notify('notification_outbox', '') WHERE EXISTS (SELECT 1 FROM ob)
 	)
@@ -117,13 +131,15 @@ func (s *Store) Insert(ctx context.Context, rows []ports.NewNotification, now ti
 		return nil, nil
 	}
 	n := len(rows)
-	ids, recips, srcs := make([]uuid.UUID, n), make([]uuid.UUID, n), make([]uuid.UUID, n)
+	ids, recips, srcs, pushIDs := make([]uuid.UUID, n), make([]uuid.UUID, n), make([]uuid.UUID, n), make([]uuid.UUID, n)
 	cols := make([][]string, 11)
 	for i := range cols {
 		cols[i] = make([]string, n)
 	}
 	for i, r := range rows {
 		ids[i], recips[i], srcs[i] = r.ID, r.RecipientID, r.SourceEventID
+		// UUIDv7 made in Go; used only when the recipient has a device.
+		pushIDs[i] = uuid.Must(uuid.NewV7())
 		cols[0][i] = string(r.Type)
 		cols[1][i] = uuidText(r.CommunityID)
 		cols[2][i] = uuidText(r.ChannelID)
@@ -141,7 +157,7 @@ func (s *Store) Insert(ctx context.Context, rows []ports.NewNotification, now ti
 		}
 	}
 	res, err := s.pool.Query(ctx, InsertSQL, ids, recips, srcs, cols[0], cols[1], cols[2], cols[3], cols[4],
-		cols[5], cols[6], cols[7], cols[8], cols[9], cols[10], now, traceOf(ctx))
+		cols[5], cols[6], cols[7], cols[8], cols[9], cols[10], now, traceOf(ctx), pushIDs)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: insert notifications: %w", err)
 	}

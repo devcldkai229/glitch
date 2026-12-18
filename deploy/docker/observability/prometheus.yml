@@ -62,6 +62,8 @@ scrape_configs:
     static_configs:
       - targets: ["host.docker.internal:9085"]
         labels: { unit: api }
+      - targets: ["host.docker.internal:9285"]
+        labels: { unit: worker }
   - job_name: subscription
     static_configs:
       - targets: ["host.docker.internal:9086"]

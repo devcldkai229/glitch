@@ -17,6 +17,7 @@ rule_files:
   - ../catchup.yml
   - ../lens.yml
   - ../search.yml
+  - ../notification.yml
 
 evaluation_interval: 30s
 
@@ -1479,4 +1480,76 @@ tests:
     alert_rule_test:
       - eval_time: 3h
         alertname: OpsApprovalReconcilerStalled
+        exp_alerts: []
+
+  # Notification push: 30% of attempts fail (3 retry/failed per minute of 10).
+  - name: notification push failing
+    interval: 1m
+    input_series:
+      - series: 'notification_push_sent_total{result="ok", job="notification", unit="worker"}'
+        values: '0+7x40'
+      - series: 'notification_push_sent_total{result="retry", job="notification", unit="worker"}'
+        values: '0+3x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: NotificationPushFailing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: NotificationPushFailing
+        exp_alerts:
+          - exp_labels: { alertname: NotificationPushFailing, priority: P3, severity: info, channel: services, owner: team-messaging, service: notification, component: worker }
+            exp_annotations:
+              summary: "30% of mobile push attempts failed in the last 15 minutes."
+              impact: Phones get notifications late or not at all; the in-app inbox still shows every notification.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=notification
+              logs: '{service_name="notification", unit="worker"} |= "notification push"'
+              traces: http://localhost:16686/search?service=notification
+              runbook: docs/observability/runbooks.md#notification-push
+
+  # Skipped (already read) and device_gone never count as failures.
+  - name: notification push skipped is not failing
+    interval: 1m
+    input_series:
+      - series: 'notification_push_sent_total{result="skipped", job="notification", unit="worker"}'
+        values: '0+5x40'
+      - series: 'notification_push_sent_total{result="device_gone", job="notification", unit="worker"}'
+        values: '0+5x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: NotificationPushFailing
+        exp_alerts: []
+
+  # The dispatcher stamp stops moving while the worker is up: stalled after 5 + 5 minutes.
+  - name: notification push stalled
+    interval: 1m
+    input_series:
+      - series: 'notification_push_last_run_timestamp_seconds{job="notification", unit="worker"}'
+        values: '0x20'
+      - series: 'up{job="notification", unit="worker"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: NotificationPushStalled
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: NotificationPushStalled
+        exp_alerts:
+          - exp_labels: { alertname: NotificationPushStalled, priority: P3, severity: info, channel: services, owner: team-messaging, service: notification, component: worker }
+            exp_annotations:
+              summary: "The push dispatcher has not finished a loop for 12m 0s."
+              impact: Phones stop getting notifications; the in-app inbox still shows every notification.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=notification
+              logs: '{service_name="notification", unit="worker"} |= "notification push"'
+              traces: http://localhost:16686/search?service=notification
+              runbook: docs/observability/runbooks.md#notification-push
+
+  # Push switched off: no series, no alert.
+  - name: notification push disabled is silent
+    interval: 1m
+    input_series:
+      - series: 'up{job="notification", unit="worker"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: NotificationPushStalled
         exp_alerts: []

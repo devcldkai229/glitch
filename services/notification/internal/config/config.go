@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -31,6 +32,12 @@ type Config struct {
 	SQSQueueURL        string
 	SQSAccessKeyID     string
 	SQSSecretAccessKey string
+
+	// Mobile push (GL-ADR-069). PushEnabled=false keeps the dispatcher off;
+	// deliveries still queue.
+	PushEnabled     bool
+	ExpoPushURL     string
+	ExpoAccessToken string
 }
 
 // MinInternalKeyLen is the shortest accepted internal key.
@@ -72,6 +79,21 @@ func Load(defaultPort string, requireAuth bool) (Config, error) {
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
 	}
+	switch strings.ToLower(env("NOTIFICATION_PUSH_ENABLED")) {
+	case "", "0", "false", "no":
+	case "1", "true", "yes":
+		cfg.PushEnabled = true
+	default:
+		return Config{}, fmt.Errorf("NOTIFICATION_PUSH_ENABLED must be true or false")
+	}
+	cfg.ExpoPushURL = env("EXPO_PUSH_URL")
+	if err := checkExpoURL(cfg.ExpoPushURL); err != nil {
+		return Config{}, err
+	}
+	cfg.ExpoAccessToken = env("EXPO_PUSH_ACCESS_TOKEN")
+	if strings.HasPrefix(cfg.ExpoAccessToken, "<") {
+		cfg.ExpoAccessToken = "" // placeholder from .env.example
+	}
 	if requireAuth && (cfg.Issuer == "" || cfg.ClientID == "" || cfg.JWKSURL == "") {
 		return Config{}, fmt.Errorf("AUTH_ISSUER, AUTH_CLIENT_ID, and JWKS_URL are required")
 	}
@@ -97,3 +119,16 @@ func Load(defaultPort string, requireAuth bool) (Config, error) {
 
 // DefaultPort is the local development listen port for this service.
 const DefaultPort = "8085"
+
+// checkExpoURL keeps device tokens and the Expo access token on Expo's host:
+// https and exp.host only (empty = the client default).
+func checkExpoURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() != "exp.host" || u.User != nil {
+		return fmt.Errorf("EXPO_PUSH_URL must be https://exp.host/...")
+	}
+	return nil
+}
