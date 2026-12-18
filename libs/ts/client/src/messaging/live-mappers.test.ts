@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { SampleMessage } from "../../data/community/types.ts";
+import type { SampleMessage } from "../community/types.ts";
 import {
   emojiFromKey,
   mergeChannelMessages,

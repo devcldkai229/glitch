@@ -152,7 +152,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Lint / typecheck / unit tests / build
-        run: npx nx run-many -t="lint,typecheck,test-unit,build" -p web --parallel=1
+        run: npx nx run-many -t="lint,typecheck,test-unit,build" -p web,ts-client --parallel=1
 
       # Signed-out smoke (apps/web/e2e/smoke) on the production build with no
       # services behind it: landing, auth pages, the sign-in gate, 404, headers.

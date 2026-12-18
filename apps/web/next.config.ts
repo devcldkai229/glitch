@@ -3,6 +3,8 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
+  // Shared TypeScript sources (libs/ts/client, GL-ADR-069) are compiled by Next.
+  transpilePackages: ["@glitch/client"],
   // Baseline security headers (Traefik is not in front of Next locally).
   async headers() {
     return [
