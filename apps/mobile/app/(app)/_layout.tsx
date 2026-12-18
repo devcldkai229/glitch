@@ -7,6 +7,7 @@ import { Stack, useRouter } from "expo-router";
 import { useEffect, useRef } from "react";
 import { ActionSheetHost } from "@/components/action-sheet";
 import { FxHost } from "@/components/fx-host";
+import { PromptHost } from "@/components/prompt";
 import { registerForPush, routeForPush } from "@/lib/push";
 import { usePushStatus } from "@/lib/push-status";
 import { colors, fonts } from "@/theme";
@@ -43,6 +44,8 @@ export default function AppLayout() {
     >
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="community/[id]" options={{ title: "" }} />
+      <Stack.Screen name="community/new" options={{ title: "" }} />
+      <Stack.Screen name="community/admin/[id]" options={{ title: "" }} />
       <Stack.Screen name="chat/[id]" options={{ title: "" }} />
       <Stack.Screen name="voice/[channelId]" options={{ title: "" }} />
       <Stack.Screen name="live/[broadcastId]" options={{ title: "" }} />
@@ -62,6 +65,7 @@ export default function AppLayout() {
       <Stack.Screen name="studio" options={{ title: "" }} />
     </Stack>
     <ActionSheetHost />
+    <PromptHost />
     <FxHost />
     </>
   );

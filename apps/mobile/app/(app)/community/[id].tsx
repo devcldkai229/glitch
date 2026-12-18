@@ -14,6 +14,7 @@ import type { ChannelNode } from "@glitch/client/community/types";
 import { Badge, ConnectionBanner, Empty, ErrorRetry, Loading } from "@/components/ui";
 import { t } from "@/i18n";
 import { getShell, getWorkspace, liveBroadcasts, messaging } from "@/lib/bff";
+import { ADMIN_BITS, usePermissions } from "@/lib/admin";
 import { ApiError } from "@/lib/api";
 import { discover } from "@/lib/discover";
 import { onCommunityOpened } from "@/lib/fx";
@@ -71,6 +72,8 @@ export default function Community() {
   }, [id]);
 
   const ws = useQuery({ queryKey: qk.workspace(id), queryFn: () => getWorkspace(id) });
+  const perms = usePermissions(id);
+  const isAdmin = ADMIN_BITS.some((b) => perms.can(b));
   const channelIds = useMemo(
     () => (ws.data?.channels ?? []).filter((c) => c.state === "ACTIVE" && c.channelType !== "VOICE").map((c) => c.id),
     [ws.data],
@@ -131,6 +134,15 @@ export default function Community() {
       showActionSheet({
         title: ws.data?.nav.name,
         actions: [
+          ...(isAdmin
+            ? [
+                {
+                  label: t("admin.title"),
+                  icon: "settings-outline" as const,
+                  onPress: () => router.push({ pathname: "/community/admin/[id]", params: { id, name: ws.data?.nav.name ?? "" } }),
+                },
+              ]
+            : []),
           {
             label: t("search.title"),
             icon: "search-outline",
@@ -159,7 +171,7 @@ export default function Community() {
           },
         ],
       }),
-    [id, router, ws.data?.nav.name],
+    [id, router, ws.data?.nav.name, isAdmin],
   );
   const unread = reads.data;
   const ment = mentions.data;

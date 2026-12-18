@@ -2,7 +2,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import { router, Tabs } from "expo-router";
-import { Pressable } from "react-native";
+import { Pressable, View } from "react-native";
 import { t } from "@/i18n";
 import { dms, getShell } from "@/lib/bff";
 import { qk } from "@/lib/query";
@@ -17,6 +17,20 @@ function headerButton(name: IconName, label: string, go: () => void) {
       </Pressable>
     );
   };
+}
+
+/** Create (+) and Explore on the communities tab. */
+function CommunitiesHeader() {
+  return (
+    <View style={{ flexDirection: "row", gap: 18, marginRight: 16 }}>
+      <Pressable onPress={() => router.push("/community/new")} hitSlop={8} accessibilityRole="button" accessibilityLabel={t("create.title")}>
+        <Ionicons name="add-circle-outline" size={24} color={colors.text} />
+      </Pressable>
+      <Pressable onPress={() => router.push("/explore")} hitSlop={8} accessibilityRole="button" accessibilityLabel={t("explore.title")}>
+        <Ionicons name="compass-outline" size={22} color={colors.text} />
+      </Pressable>
+    </View>
+  );
 }
 
 function icon(name: IconName) {
@@ -50,7 +64,7 @@ export default function TabsLayout() {
         options={{
           title: t("tabs.communities"),
           tabBarIcon: icon("planet-outline"),
-          headerRight: headerButton("compass-outline", t("explore.title"), () => router.push("/explore")),
+          headerRight: CommunitiesHeader,
         }}
       />
       <Tabs.Screen
