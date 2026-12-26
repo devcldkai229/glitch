@@ -20,7 +20,7 @@ groups:
           summary: "{{ $value | humanizePercentage }} of message events fail to index."
           impact: New, edited and deleted messages do not show up (or still show up) in search and Ask until indexing recovers.
           dashboard: http://localhost:3001/d/glitch-services?var-service=search
-          logs: '{service_name="search", unit="indexer"} |= "event failed"'
+          logs: '{service_name="search", service_instance_unit="indexer"} |= "event failed"'
           traces: http://localhost:16686/search?service=search
           runbook: docs/observability/runbooks.md#search-indexing
       - alert: SearchChunkBacklogStale
@@ -33,7 +33,7 @@ groups:
           summary: 'The oldest channel in the chunk queue has waited {{ $value | humanizeDuration }}.'
           impact: Ask and semantic search answer from older conversations; recent messages are only found by keyword.
           dashboard: http://localhost:3001/d/glitch-services?var-service=search
-          logs: '{service_name="search", unit="chunker"} |= "chunk claim failed"'
+          logs: '{service_name="search", service_instance_unit="chunker"} |= "chunk claim failed"'
           traces: http://localhost:16686/search?service=search
           runbook: docs/observability/runbooks.md#search-indexing
       - alert: SearchLensIndexerFailing
@@ -46,7 +46,7 @@ groups:
           summary: "{{ $value | humanize }} Lens events failed to index in the last 15 minutes."
           impact: New Lens files and repos are not searchable by Ask, and removed ones stay in the index longer (Lens still filters them out of answers).
           dashboard: http://localhost:3001/d/glitch-services?var-service=search
-          logs: '{service_name="search", unit="lens-indexer"} | severity_text=~"WARN|ERROR"'
+          logs: '{service_name="search", service_instance_unit="lens-indexer"} | severity_text=~"WARN|ERROR"'
           traces: http://localhost:16686/search?service=search
           runbook: docs/observability/runbooks.md#lens-ingest
       - alert: SearchLensHybridDegraded
@@ -76,6 +76,6 @@ groups:
           summary: "{{ $value | humanize }} Lens chunks have no vector yet."
           impact: Those chunks are only found by keyword search; Vietnamese questions over English sources miss them.
           dashboard: http://localhost:3001/d/glitch-services?var-service=search
-          logs: '{service_name="search", unit="lens-indexer"} |= "backfill"'
+          logs: '{service_name="search", service_instance_unit="lens-indexer"} |= "backfill"'
           traces: http://localhost:16686/search?service=search
           runbook: docs/observability/runbooks.md#lens-hybrid

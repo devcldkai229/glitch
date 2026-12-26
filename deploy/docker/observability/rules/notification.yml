@@ -20,7 +20,7 @@ groups:
           summary: "{{ $value | humanizePercentage }} of mobile push attempts failed in the last 15 minutes."
           impact: Phones get notifications late or not at all; the in-app inbox still shows every notification.
           dashboard: http://localhost:3001/d/glitch-services?var-service=notification
-          logs: '{service_name="notification", unit="worker"} |= "notification push"'
+          logs: '{service_name="notification", service_instance_unit="worker"} |= "notification push"'
           traces: http://localhost:16686/search?service=notification
           runbook: docs/observability/runbooks.md#notification-push
       - alert: NotificationPushStalled
@@ -35,6 +35,6 @@ groups:
           summary: "The push dispatcher has not finished a loop for {{ $value | humanizeDuration }}."
           impact: Phones stop getting notifications; the in-app inbox still shows every notification.
           dashboard: http://localhost:3001/d/glitch-services?var-service=notification
-          logs: '{service_name="notification", unit="worker"} |= "notification push"'
+          logs: '{service_name="notification", service_instance_unit="worker"} |= "notification push"'
           traces: http://localhost:16686/search?service=notification
           runbook: docs/observability/runbooks.md#notification-push

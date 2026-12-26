@@ -1,6 +1,6 @@
 # Logging contract (GL-ADR-061)
 
-Mọi process của GLITCH ghi log một dòng JSON cho mỗi sự kiện, ra stderr (Go) hoặc stdout (Python). Collector đọc các dòng này (`filelog/services`) và đẩy vào Loki.
+Mọi process của GLITCH ghi log một dòng JSON cho mỗi sự kiện, ra stderr. Collector đọc các dòng này (`filelog/services`) và đẩy vào Loki. Xem ở Grafana, dashboard **GLITCH — Logs**.
 
 ## 1. Trường bắt buộc
 
@@ -35,9 +35,13 @@ Chỉ dùng key snake_case. Giá trị là id ổn định, số đếm, mã l�
 1. **Trong process** (`libs/go/platform/obs/redact.go`, mọi log Go đều đi qua):
    - **Theo key.** Tên khớp chính xác, `_suffix` hoặc `prefix_` của danh sách trên thì giá trị bị thay bằng `[REDACTED]`. Vẫn cho phép `token_use`, `tokens`, `token_count`, `body_bytes`.
    - **Theo giá trị.** JWT, `Bearer …`, `hooks.slack.com/services/…`, khoá AWS `AKIA…`/`ASIA…`, header `x-glitch-internal-key` và `x-api-key`, và dãy 13–19 chữ số hợp lệ Luhn (số thẻ) đều bị thay bằng `[REDACTED]`, kể cả khi nằm trong chuỗi lỗi.
-2. **Trong Collector** (`filter/secrets`): bản ghi vẫn khớp JWT, Slack hook hoặc bearer bị **bỏ cả dòng**, không ship đi.
+2. **Trong Collector** (`filter/secrets`): bản ghi có thông điệp hoặc trường nào vẫn khớp JWT, Slack hook, bearer hoặc URL có mật khẩu bị **bỏ cả dòng**, không ship đi. Mỗi lần bỏ là một lần redaction ở lớp 1 có lỗi, nên có alert `SecretInLogs`.
 
-Test: `TestLogRedaction` (`libs/go/platform/obs/telemetry_test.go`). Bản live: `tools/obs-verify.py --live` quét `tools/run-logs`.
+Test: `TestLogRedaction` (`libs/go/platform/obs/telemetry_test.go`). Bản live: `tools/obs-verify.py --live` quét `tools/run-logs`. Cả đường ống (Collector → Loki → alert, che dữ liệu, truy vấn của dashboard): `tools/obs-verify.py --logs`, khoảng 90 giây trong container tạm.
+
+### Khi tiến trình sập
+
+Go panic, `fatal error` và Python traceback không đi qua logger JSON. Collector gom các dòng đó thành **một bản ghi**, đặt `crash="true"`, `severity_text="FATAL"`, lấy tên từ tên file (`moderation-worker.err.log` → `service_name="moderation-worker"`) và che dòng `DETAIL:` của Postgres vì nó chứa giá trị của hàng dữ liệu. Alert `ServiceCrashLogged` đọc nhãn này.
 
 ## 5. Mức log
 
@@ -46,7 +50,8 @@ Test: `TestLogRedaction` (`libs/go/platform/obs/telemetry_test.go`). Bản live:
 | `DEBUG` | Mỗi request thành công (`msg=http`) | Tắt mặc định để giảm chi phí; bật bằng `LOG_LEVEL=debug` |
 | `INFO` | Vòng đời process, chuyển trạng thái nghiệp vụ quan trọng | `saga: ended`, `listening on` |
 | `WARN` | Request 5xx (`msg=http`), lỗi tạm thời có retry, bị từ chối vì bảo mật | `webhook signature rejected`, breaker đổi trạng thái |
-| `ERROR` | Lỗi cần người xem | Bù trừ thất bại, dead letter |
+| `ERROR` | Lỗi cần người xem (trên 30 dòng trong 10 phút thì có alert `ErrorLogBurst`) | Bù trừ thất bại, dead letter |
+| `FATAL` | Do Collector đặt cho panic và traceback; code không tự ghi mức này | `panic: …` |
 
 ## 6. Theo ngôn ngữ
 
@@ -54,7 +59,9 @@ Test: `TestLogRedaction` (`libs/go/platform/obs/telemetry_test.go`). Bản live:
 |---|---|---|
 | Go (13 deployable) | **IMPLEMENTED** | 161 `log.Printf` có ctx đã thành `obs.Logf`; 175 lời gọi lúc khởi động (không có ctx) giữ nguyên |
 | Worker Go (relay, worker, scanner) | **IMPLEMENTED** | Cùng handler; consumer có `causation_id` |
-| Python `services/search` (`glitch_ai.telemetry`) | **IMPLEMENTED** | Contract trên stderr; `bind_context` từ `traceparent`/`X-Request-Id` (middleware HTTP); trong span, `trace_id`/`span_id` là của span đang chạy, unit `api`/`indexer`/`chunker`; redaction key và giá trị; không log prompt/answer. Consumer SQS chưa gắn trace từng message (PLANNED) |
+| Python (7 service AI, `glitch_ai.telemetry`) | **IMPLEMENTED** | Contract trên stderr; `bind_context` từ `traceparent`/`X-Request-Id` (middleware HTTP); trong span, `trace_id`/`span_id` là của span đang chạy, unit `api`/`indexer`/`chunker`; redaction key và giá trị; không log prompt/answer. Consumer SQS chưa gắn trace từng message (PLANNED) |
+| BFF trang vận hành (`apps/ops`) | **IMPLEMENTED** | `src/server/log.ts` (`service=ops-bff`): upstream 5xx, không gọi được, hoặc từ chối token của console. Route đã bỏ id. Gửi OTLP khi có `OTEL_EXPORTER_OTLP_ENDPOINT`. Chưa có `trace_id` (BFF này chưa mở span) |
+| Service chạy trong container (compose profile `apps`) | **PLANNED** | Collector mới đọc `tools/run-logs`; log container cần receiver `docker` hoặc `filelog` trên thư mục log của Docker |
 | Next.js BFF | **IMPLEMENTED** | `src/lib/log.ts` (`service=web-bff`, `unit=bff`): stderr + OTLP/HTTP tới Collector (hàng đợi 1000, 2 s, drop khi đầy); redaction cookie/session/email/token |
 
 ## 7. Truy vấn mẫu (Loki)
@@ -64,6 +71,7 @@ Test: `TestLogRedaction` (`libs/go/platform/obs/telemetry_test.go`). Bản live:
 {service_name="payment"} |= "signature"
 {service_name=~".+"} | trace_id="4bf92f3577b34da6a3ce929d0e0e4736"
 {service_name="commerce", service_instance_unit="outbox-relay"} |= "credit_coins"
+{service_name=~".+"} | crash="true"
 ```
 
 Nhãn index chỉ có `service_name`, `service_instance_unit` và `deployment_environment`. `trace_id`, `request_id` và mọi trường khác là **structured metadata**, không phải nhãn, nên số stream giữ ở mức thấp.

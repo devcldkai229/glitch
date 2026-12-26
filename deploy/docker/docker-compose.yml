@@ -512,6 +512,7 @@ services:
     command: ["-config.file=/etc/loki/config.yaml"]
     volumes:
       - ./observability/loki.yaml:/etc/loki/config.yaml:ro
+      - ./observability/loki-rules:/etc/loki/rules:ro
       - loki_data:/loki
     ports:
       - "127.0.0.1:3100:3100"

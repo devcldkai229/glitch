@@ -199,7 +199,7 @@ groups:
           summary: "Lens asks fail at {{ $value | humanizePercentage }} (1 h), fast enough to spend the monthly error budget in ~2 days."
           impact: People asking Lens in a channel get an error instead of an answer; sources and settings still work.
           dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-          logs: '{service_name="lens", unit="api"} | severity_text=~"WARN|ERROR"'
+          logs: '{service_name="lens", service_instance_unit="api"} | severity_text=~"WARN|ERROR"'
           traces: http://localhost:16686/search?service=lens&tags=%7B%22error%22%3A%22true%22%7D
           runbook: docs/observability/runbooks.md#lens-ask
       - alert: LensAskErrorBudgetSlowBurn
@@ -210,7 +210,7 @@ groups:
           summary: "Lens asks fail at {{ $value | humanizePercentage }} (6 h), burning the error budget steadily."
           impact: Some Lens asks fail; the budget runs out within the month at this rate.
           dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-          logs: '{service_name="lens", unit="api"} | severity_text=~"WARN|ERROR"'
+          logs: '{service_name="lens", service_instance_unit="api"} | severity_text=~"WARN|ERROR"'
           traces: http://localhost:16686/search?service=lens&tags=%7B%22error%22%3A%22true%22%7D
           runbook: docs/observability/runbooks.md#lens-ask
       - alert: LensAskSlow
@@ -223,7 +223,7 @@ groups:
           summary: "Lens answer p95 is {{ $value | humanizeDuration }}, over 20 s for 15 minutes."
           impact: Lens answers arrive slowly; nobody is blocked.
           dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-          logs: '{service_name="lens", unit="api"} |= "ask"'
+          logs: '{service_name="lens", service_instance_unit="api"} |= "ask"'
           traces: http://localhost:16686/search?service=lens&minDuration=20s
           runbook: docs/observability/runbooks.md#lens-ask
       - alert: KeyRouteSlow

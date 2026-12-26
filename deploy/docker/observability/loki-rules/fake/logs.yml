@@ -1,0 +1,34 @@
+# Alerts on logs (GL-ADR-061), evaluated by Loki's ruler. `fake` is the tenant
+# directory Loki uses when auth is off. Metrics stay the first choice: a rule
+# belongs here only when no metric can see the problem.
+groups:
+  - name: logs
+    interval: 1m
+    rules:
+      - alert: ServiceCrashLogged
+        # A Go panic, a runtime fatal error or a Python traceback outside the
+        # JSON logger: the process died, or a start failed (bad configuration).
+        expr: |
+          sum by (service_name) (count_over_time({service_name=~".+"} | crash="true" [5m])) > 0
+        labels: { priority: P2, severity: warning, channel: services, owner: team-platform, component: logs, service: "{{ $labels.service_name }}" }
+        annotations:
+          summary: "{{ $labels.service_name }} crashed {{ $value }} time(s) in 5 min (panic or traceback in its log)."
+          impact: The process stopped or never started; whatever it does is not being done.
+          dashboard: http://localhost:3001/d/glitch-logs
+          logs: '{service_name="{{ $labels.service_name }}"} | crash="true"'
+          traces: n/a
+          runbook: docs/observability/runbooks.md#service-crash-logged
+      - alert: ErrorLogBurst
+        # ERROR means "a person should look" (logging contract §5): a steady
+        # stream of them is a problem even when every request still answers.
+        expr: |
+          sum by (service_name) (count_over_time({service_name=~".+"} | severity_text="ERROR" [10m])) > 30
+        for: 5m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-platform, component: logs, service: "{{ $labels.service_name }}" }
+        annotations:
+          summary: "{{ $labels.service_name }} logged {{ $value }} errors in 10 min."
+          impact: Something fails repeatedly; the messages say what.
+          dashboard: http://localhost:3001/d/glitch-logs
+          logs: '{service_name="{{ $labels.service_name }}"} | severity_text="ERROR"'
+          traces: http://localhost:16686/search?service={{ $labels.service_name }}
+          runbook: docs/observability/runbooks.md#error-log-burst
