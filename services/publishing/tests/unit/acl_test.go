@@ -33,14 +33,8 @@ func (f *fakeStore) GetGlint(_ context.Context, id uuid.UUID) (glint.Glint, erro
 	}
 	return glint.Glint{}, ports.ErrNotFound
 }
-func (f *fakeStore) MyReactions(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID][]string, error) {
-	return map[uuid.UUID][]string{}, nil
-}
-func (f *fakeStore) MyBookmarks(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID]bool, error) {
-	return map[uuid.UUID]bool{}, nil
-}
-func (f *fakeStore) MyVotes(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID]int, error) {
-	return map[uuid.UUID]int{}, nil
+func (f *fakeStore) Mine(context.Context, uuid.UUID, []uuid.UUID) (ports.Mine, error) {
+	return ports.Mine{}, nil
 }
 func (f *fakeStore) SetReaction(context.Context, uuid.UUID, uuid.UUID, string, bool) (int64, error) {
 	return 1, nil

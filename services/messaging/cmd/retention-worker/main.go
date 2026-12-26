@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/pgwatch"
 	"log"
 	"os"
 	"os/signal"
@@ -40,7 +41,7 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	pool, err := pgxpool.New(ctx, databaseURL)
+	pool, err := pgwatch.New(ctx, databaseURL)
 	if err != nil {
 		log.Fatalf("db: %v", err)
 	}

@@ -7,9 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/coalesce"
 	domain "github.com/devcldkai229/glitch/services/cosmetics/internal/domain/cosmetics"
 	"github.com/devcldkai229/glitch/services/cosmetics/internal/ports"
 	"github.com/google/uuid"
@@ -67,9 +67,7 @@ type Service struct {
 	Voice     ports.Voice // nil: voice-join entrances are off
 	Now       func() time.Time
 
-	mu       sync.Mutex
-	catalog  *ports.CatalogView
-	cachedAt time.Time
+	catalog coalesce.Memo[ports.CatalogView]
 }
 
 func (s *Service) now() time.Time {
@@ -92,31 +90,15 @@ func (s *Service) actor(ctx context.Context, issuer, subject string) (uuid.UUID,
 
 // Catalog returns the catalog, cached in process for CatalogTTL (it changes
 // at sync and on a Designer Studio publish or retire).
+//
+// It is refreshed in the background at half of CatalogTTL, one load at a
+// time, so an expiry in front of a crowd never reaches PostgreSQL as a crowd.
 func (s *Service) Catalog(ctx context.Context) (ports.CatalogView, error) {
-	s.mu.Lock()
-	c := s.catalog
-	fresh := c != nil && s.now().Sub(s.cachedAt) < CatalogTTL
-	s.mu.Unlock()
-	if fresh {
-		return *c, nil
-	}
-	v, err := s.Store.Catalog(ctx)
-	if err != nil {
-		return v, err
-	}
-	s.mu.Lock()
-	s.catalog = &v
-	s.cachedAt = s.now()
-	s.mu.Unlock()
-	return v, nil
+	return s.catalog.Get(ctx, "", CatalogTTL/2, s.Store.Catalog)
 }
 
 // ResetCatalogCache drops the cached catalog (after a sync).
-func (s *Service) ResetCatalogCache() {
-	s.mu.Lock()
-	s.catalog = nil
-	s.mu.Unlock()
-}
+func (s *Service) ResetCatalogCache() { s.catalog.Reset() }
 
 // Inventory lists the caller's items.
 func (s *Service) Inventory(ctx context.Context, issuer, subject string) ([]ports.Owned, error) {

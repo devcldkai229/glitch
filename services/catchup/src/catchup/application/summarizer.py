@@ -96,7 +96,7 @@ class Summarizer:
         self, community_id: str, channel_id: str, no: int, last_seq: int, *, source: str
     ) -> SegmentView | None:
         first, last = segment_bounds(no)
-        page = await self.messages.range(channel_id, first - 1, before_seq=last + 1, limit=200)
+        page = await self.messages.range(channel_id, first - 1, before_seq=last + 1, limit=200, reactions=True)
         rows = [r for r in page.items if first <= r.seq <= last]
         if not rows:
             return None

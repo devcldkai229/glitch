@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/pgwatch"
 	"github.com/devcldkai229/glitch/services/media/internal/domain/voice"
 	"github.com/devcldkai229/glitch/services/media/internal/ports"
 	"github.com/google/uuid"
@@ -31,7 +32,7 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		cfg.MaxConns = 20
 	}
 	cfg.MaxConnLifetime = 30 * time.Minute
-	return pgxpool.NewWithConfig(ctx, cfg)
+	return pgwatch.OpenAPI(ctx, cfg)
 }
 
 const participantCols = `p.id, p.session_id, s.context_id, s.provider_room_name, p.user_id, p.lease_fence,

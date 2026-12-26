@@ -76,7 +76,14 @@ func (in ListInput) query() (ports.ListQuery, error) {
 // The cursor is built from the last *stored* row, so rows the viewer cannot
 // see never stall paging and the page size never reveals them.
 func (s *Service) page(ctx context.Context, me uuid.UUID, ids []uuid.UUID, limit int) (Page, error) {
-	gs, err := s.load(ctx, me, ids)
+	if len(ids) == 0 {
+		return Page{Items: []View{}}, nil
+	}
+	stored, err := s.glints(ctx, ids)
+	if err != nil {
+		return Page{}, fail(err)
+	}
+	gs, err := s.seen(ctx, me, ids, stored)
 	if err != nil {
 		return Page{}, err
 	}
@@ -86,15 +93,13 @@ func (s *Service) page(ctx context.Context, me uuid.UUID, ids []uuid.UUID, limit
 		return Page{}, err
 	}
 	p := Page{Items: vs}
-	if len(ids) == limit {
-		last, err := s.Store.GetGlint(ctx, ids[len(ids)-1])
-		if err == nil {
-			at := last.CreatedAt
-			if last.PublishedAt != nil {
-				at = *last.PublishedAt
-			}
-			p.NextCursor = EncodeCursor(ports.Cursor{At: at, ID: last.ID})
+	if n := len(stored); len(ids) == limit && n > 0 && stored[n-1].ID == ids[len(ids)-1] {
+		last := stored[n-1] // stored keeps the order of ids
+		at := last.CreatedAt
+		if last.PublishedAt != nil {
+			at = *last.PublishedAt
 		}
+		p.NextCursor = EncodeCursor(ports.Cursor{At: at, ID: last.ID})
 	}
 	return p, nil
 }
@@ -296,6 +301,13 @@ func (s *Service) ListCategory(ctx context.Context, in ListInput, community, cat
 	return s.page(ctx, me, ids, q.Limit)
 }
 
+func flowKey(q ports.ListQuery) string {
+	if q.Before == nil {
+		return fmt.Sprint(q.Limit)
+	}
+	return fmt.Sprintf("%d|%d|%s", q.Limit, q.Before.At.UnixNano(), q.Before.ID)
+}
+
 // Flow is the Glint Flow (M2: discoverable PUBLIC Glints, newest first;
 // ranking arrives with Discovery in M3). Pages the viewer cannot see are
 // refilled at most three times so the loop is bounded.
@@ -311,7 +323,7 @@ func (s *Service) Flow(ctx context.Context, in ListInput) (Page, error) {
 	var all []View
 	var next string
 	for round := 0; round < 3; round++ {
-		ids, err := s.Store.ListDiscoverable(ctx, q)
+		ids, err := s.pages.Do(ctx, flowKey(q), func(ctx context.Context) ([]uuid.UUID, error) { return s.Store.ListDiscoverable(ctx, q) })
 		if err != nil {
 			return Page{}, fail(err)
 		}

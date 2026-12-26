@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/pgwatch"
 	"log"
 	"os"
 	"os/signal"
@@ -45,7 +46,7 @@ func main() {
 		log.Fatalf("db: %v", err)
 	}
 	pcfg.MaxConns = 4
-	pool, err := pgxpool.NewWithConfig(ctx, pcfg)
+	pool, err := pgwatch.Open(ctx, pcfg)
 	if err != nil {
 		log.Fatalf("db: %v", err)
 	}

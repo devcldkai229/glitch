@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/pgwatch"
 	"github.com/devcldkai229/glitch/services/payment/internal/adapters/outbound/snspub"
 	"github.com/devcldkai229/glitch/services/payment/internal/config"
 	"github.com/devcldkai229/glitch/services/payment/internal/metrics"
@@ -40,7 +41,7 @@ func main() {
 		log.Fatalf("db: %v", err)
 	}
 	pcfg.MaxConns = 4
-	pool, err := pgxpool.NewWithConfig(ctx, pcfg)
+	pool, err := pgwatch.Open(ctx, pcfg)
 	if err != nil {
 		log.Fatalf("db: %v", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"context"
 	"flag"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/pgwatch"
 	"log"
 	"os"
 	"os/signal"
@@ -26,7 +27,6 @@ import (
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/lifecycle"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/payments"
 	"github.com/devcldkai229/glitch/services/subscription/internal/sagas"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const idlePoll = 15 * time.Second
@@ -54,7 +54,7 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, databaseURL)
+	pool, err := pgwatch.New(ctx, databaseURL)
 	if err != nil {
 		log.Fatalf("db: %v", err)
 	}

@@ -51,6 +51,39 @@ func TestCachedRepoEpochInvalidationAndBloom(t *testing.T) {
 		t.Fatalf("after invalidation: %q", h.Name)
 	}
 
+	// 2b. Channel trees: the cached tree equals the source, a missing community
+	// stays missing, and an old structure is not reachable after the bump.
+	source, err := repo.LoadChannelTree(ctx, s.communityID, member)
+	if err != nil || len(source.Channels) == 0 || len(source.Roles) == 0 {
+		t.Fatalf("source tree: %+v %v", source, err)
+	}
+	for range 2 { // from the source, then from the cache
+		trees, err := cr.LoadChannelTrees(ctx, []uuid.UUID{s.communityID, uuid.Must(uuid.NewV7())}, member)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := trees[0]
+		if !got.Found || trees[1].Found || got.MembershipID != source.MembershipID || got.MemberStatus != "ACTIVE" ||
+			len(got.Channels) != len(source.Channels) || len(got.Roles) != len(source.Roles) || len(got.Overrides) != len(source.Overrides) {
+			t.Fatalf("tree %+v, want %+v", got, source)
+		}
+	}
+	if stranger, err := cr.LoadChannelTree(ctx, s.communityID, uuid.Must(uuid.NewV7())); err != nil || stranger.MemberStatus != "" {
+		t.Fatalf("stranger must not inherit a member's slice: %+v %v", stranger, err)
+	}
+	if _, err := db.Exec(`UPDATE community.channels SET state = 'DELETED' WHERE id = $1`, s.generalID); err != nil {
+		t.Fatal(err)
+	}
+	if err := cachedrepo.Invalidate(ctx, cache, "channel.deleted", s.communityID, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := cr.LoadChannelTree(ctx, s.communityID, member); err != nil || len(got.Channels) != len(source.Channels)-1 {
+		t.Fatalf("after deleting a channel: %d channels, want %d (%v)", len(got.Channels), len(source.Channels)-1, err)
+	}
+	if _, err := db.Exec(`UPDATE community.channels SET state = 'ACTIVE' WHERE id = $1`, s.generalID); err != nil {
+		t.Fatal(err)
+	}
+
 	// 3. Authz batch: cached per epoch; a kick (member.kicked) is seen at once.
 	first, err := cr.LoadAuthzBatch(ctx, member, []uuid.UUID{s.generalID})
 	if err != nil || first.Communities[s.communityID] == nil {

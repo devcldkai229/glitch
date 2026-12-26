@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/pgwatch"
 	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 	"log"
@@ -56,7 +57,7 @@ func main() {
 		log.Fatalf("db: %v", err)
 	}
 	pcfg.MaxConnLifetime = 30 * time.Minute
-	pool, err := pgxpool.NewWithConfig(ctx, pcfg)
+	pool, err := pgwatch.OpenAPI(ctx, pcfg)
 	if err != nil {
 		log.Fatalf("db: %v", err)
 	}

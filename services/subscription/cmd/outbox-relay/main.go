@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/pgwatch"
 	"log"
 	"os"
 	"os/signal"
@@ -17,7 +18,6 @@ import (
 	"github.com/devcldkai229/glitch/services/subscription/internal/platform/cachex"
 	"github.com/devcldkai229/glitch/services/subscription/internal/relay"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
@@ -39,7 +39,7 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	pool, err := pgxpool.New(ctx, databaseURL)
+	pool, err := pgwatch.New(ctx, databaseURL)
 	if err != nil {
 		log.Fatalf("db: %v", err)
 	}

@@ -90,6 +90,10 @@ func (m *memInternal) BatchGet(_ context.Context, ids []uuid.UUID) ([]message.Me
 	return out, nil
 }
 
+func (m *memInternal) ReactionTotals(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]int64, error) {
+	return map[uuid.UUID]int64{ids[0]: 3}, nil
+}
+
 func (m *memInternal) Range(_ context.Context, channelID uuid.UUID, after int64, before *int64, limit int) ([]message.Message, error) {
 	var out []message.Message
 	for _, r := range m.rows {
@@ -210,6 +214,22 @@ func TestLastSeqsValidationAndShape(t *testing.T) {
 	} {
 		if code, _ := e.internalCall(internalKey, http.MethodPost, "/internal/v1/channels/last-seq", body); code != http.StatusBadRequest {
 			t.Fatalf("%s: want 400, got %d", name, code)
+		}
+	}
+}
+
+func TestRangeReactionsOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
+	e := newM3Env(t, internalKey)
+	e.internal.rows = []message.Message{{ID: uuid.New(), ChannelID: e.channel, ChannelSeq: 1, Status: message.StatusActive}}
+	for ask, want := range map[string]any{"": nil, `,"with_reactions":true`: float64(3)} {
+		code, out := e.internalCall(internalKey, http.MethodPost, "/internal/v1/messages/range",
+			`{"channel_id":"`+e.channel.String()+`","after_seq":0`+ask+`}`)
+		if code != http.StatusOK {
+			t.Fatalf("code %d", code)
+		}
+		if got := out["items"].([]any)[0].(map[string]any)["reactions"]; got != want {
+			t.Errorf("asked %q: reactions = %v, want %v", ask, got, want)
 		}
 	}
 }

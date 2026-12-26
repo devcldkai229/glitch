@@ -113,6 +113,6 @@ Rate limits are per user (Redis), on catch-up, settings and feedback. Going over
 |---|---|
 | Identity | JWKS (token), gRPC user resolve |
 | Community | gRPC `ReadableChannels`, `ListChannels`, `Check` (channel type for announcements) |
-| Messaging | internal read key: `messages/range` (with `pinned`), `messages/batch-get`, `channels/last-seq`, `users/{uid}/read-states` (#32) |
+| Messaging | internal read key: `messages/range` (with `pinned`; `with_reactions: true` adds a `reactions` total per row), `messages/batch-get`, `channels/last-seq`, `users/{uid}/read-states` (#32) |
 | Models | `config/ai-profiles.yaml`: `catchup.segment`, `catchup.compose` (Meta first, local Ollama fallback; GL-ADR-063) |
 | SNS | outbox relay, LocalStack only |

@@ -5,6 +5,7 @@
  */
 import { QueryClient } from "@tanstack/react-query";
 import { createSyncStoragePersister } from "@tanstack/query-sync-storage-persister";
+import { backoffMs } from "@glitch/client/realtime/routing";
 import { storage } from "./storage";
 import { ApiError } from "./api";
 
@@ -14,6 +15,8 @@ export const queryClient = new QueryClient({
       staleTime: 60_000,
       gcTime: 24 * 60 * 60_000,
       retry: (count, err) => !(err instanceof ApiError && err.status >= 400 && err.status < 500) && count < 2,
+      // Random delay: a crowd that failed together must not retry together.
+      retryDelay: (attempt) => 250 + backoffMs(attempt),
       refetchOnWindowFocus: false,
     },
   },

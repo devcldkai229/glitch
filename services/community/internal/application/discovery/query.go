@@ -5,9 +5,9 @@ import (
 	"errors"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/coalesce"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/application/apperrors"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listchannels"
@@ -15,24 +15,25 @@ import (
 	"github.com/google/uuid"
 )
 
+// HomeReader is what the home index reads per user (cachedrepo.Repo).
+type HomeReader interface {
+	ListSidebar(ctx context.Context, userID uuid.UUID) ([]ports.SidebarRow, error)
+	// LoadChannelTrees returns the user's tree per community, in order.
+	LoadChannelTrees(ctx context.Context, communityIDs []uuid.UUID, userID uuid.UUID) ([]ports.ChannelTreeData, error)
+}
+
 // Query serves /v1/discovery/* and the home index. Public reads are cached
 // in-process for CacheTTL (they only change when the scorer runs every 10
 // minutes or a community is edited; a minute of staleness is fine).
 type Query struct {
 	Repo      *postgres.DiscoveryRepo
-	Community ports.CommunityRepository
+	Community HomeReader
 	Users     ports.UserResolver
 	Guest     *GuestCatalog
 	CacheTTL  time.Duration
 	Now       func() time.Time
 
-	mu    sync.Mutex
-	cache map[string]cached
-}
-
-type cached struct {
-	v  any
-	at time.Time
+	cache coalesce.Memo[any]
 }
 
 func (q *Query) now() time.Time {
@@ -42,31 +43,15 @@ func (q *Query) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (q *Query) memo(key string, load func() (any, error)) (any, error) {
+// memo serves old values for up to twice its TTL while one goroutine
+// refreshes them, so it runs at half of CacheTTL: a value is never older than
+// CacheTTL, and an expiry never sends a crowd to PostgreSQL.
+func (q *Query) memo(ctx context.Context, key string, load func(context.Context) (any, error)) (any, error) {
 	ttl := q.CacheTTL
 	if ttl <= 0 {
 		ttl = 60 * time.Second
 	}
-	q.mu.Lock()
-	if q.cache == nil {
-		q.cache = map[string]cached{}
-	}
-	if c, ok := q.cache[key]; ok && time.Since(c.at) < ttl {
-		q.mu.Unlock()
-		return c.v, nil
-	}
-	q.mu.Unlock()
-	v, err := load()
-	if err != nil {
-		return nil, err
-	}
-	q.mu.Lock()
-	if len(q.cache) > 2000 {
-		q.cache = map[string]cached{}
-	}
-	q.cache[key] = cached{v: v, at: time.Now()}
-	q.mu.Unlock()
-	return v, nil
+	return q.cache.Get(ctx, key, ttl/2, load)
 }
 
 // Communities lists public communities (sort, topic, language, query).
@@ -82,7 +67,7 @@ func (q *Query) Communities(ctx context.Context, f postgres.ListFilter) ([]postg
 	}
 	key := "list|" + f.Sort + "|" + strings.Join(f.Topics, ",") + "|" + f.Language + "|" + strings.ToLower(f.Query) + "|" +
 		idsKey(f.IDs) + "|" + itoa(f.Limit) + "|" + itoa(f.Offset)
-	v, err := q.memo(key, func() (any, error) { return q.Repo.ListCards(ctx, f) })
+	v, err := q.memo(ctx, key, func(ctx context.Context) (any, error) { return q.Repo.ListCards(ctx, f) })
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +76,7 @@ func (q *Query) Communities(ctx context.Context, f postgres.ListFilter) ([]postg
 
 // Pulse is activity per topic.
 func (q *Query) Pulse(ctx context.Context) ([]postgres.TopicPulse, error) {
-	v, err := q.memo("pulse", func() (any, error) {
+	v, err := q.memo(ctx, "pulse", func(ctx context.Context) (any, error) {
 		p, err := q.Repo.Pulse(ctx, q.now())
 		if err != nil {
 			return nil, err
@@ -111,7 +96,9 @@ func (q *Query) Discussions(ctx context.Context, topics []string, communityIDs [
 		return nil, apperrors.ErrInvalidInput
 	}
 	key := "disc|" + strings.Join(topics, ",") + "|" + idsKey(communityIDs) + "|" + itoa(limit)
-	v, err := q.memo(key, func() (any, error) { return q.Repo.Discussions(ctx, topics, communityIDs, limit, q.now()) })
+	v, err := q.memo(ctx, key, func(ctx context.Context) (any, error) {
+		return q.Repo.Discussions(ctx, topics, communityIDs, limit, q.now())
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +107,7 @@ func (q *Query) Discussions(ctx context.Context, topics []string, communityIDs [
 
 // Languages counts public communities per language.
 func (q *Query) Languages(ctx context.Context) ([]postgres.LanguageCount, error) {
-	v, err := q.memo("langs", func() (any, error) { return q.Repo.Languages(ctx) })
+	v, err := q.memo(ctx, "langs", func(ctx context.Context) (any, error) { return q.Repo.Languages(ctx) })
 	if err != nil {
 		return nil, err
 	}
@@ -202,19 +189,22 @@ func (q *Query) HomeIndex(ctx context.Context, issuer, subject string) ([]HomeCo
 	for _, c := range cards {
 		byID[c.ID] = c
 	}
+	trees, err := q.Community.LoadChannelTrees(ctx, ids, userID)
+	if err != nil {
+		return nil, err
+	}
 	now := q.now()
 	out := make([]HomeCommunity, 0, len(side))
-	for _, s := range side {
+	for i, s := range side {
 		card, ok := byID[s.ID]
 		if !ok {
 			continue
 		}
-		tree, err := q.Community.LoadChannelTree(ctx, s.ID, userID)
-		if err != nil || !tree.Found {
-			out = append(out, HomeCommunity{Card: card})
-			continue
+		hc := HomeCommunity{Card: card}
+		if trees[i].Found {
+			hc.Channels = listchannels.VisibleChannels(trees[i], s.ID, userID, now)
 		}
-		out = append(out, HomeCommunity{Card: card, Channels: listchannels.VisibleChannels(tree, s.ID, userID, now)})
+		out = append(out, hc)
 	}
 	return out, nil
 }

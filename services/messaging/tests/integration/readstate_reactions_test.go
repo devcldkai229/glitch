@@ -177,6 +177,22 @@ func TestReactionsAtomicConcurrentAndCapped(t *testing.T) {
 		if len(rs) != 20 || rs[0].Emoji != "u:😀" || rs[0].Count != 2 || !rs[0].Me || rs[19].Emoji != fmt.Sprintf("u:%c", rune(0x1F600+19)) {
 			t.Fatalf("enriched reactions=%+v", rs)
 		}
+		// The shared page (no viewer) marks nothing as mine; the viewer's own
+		// reactions come separately, and only theirs.
+		shared, err := msgs.Enrich(ctx, uuid.Nil, []message.Message{m2})
+		if err != nil || len(shared[0].Reactions) != 20 || shared[0].Reactions[0].Count != 2 || shared[0].Reactions[0].Me {
+			t.Fatalf("shared page: %+v %v", shared, err)
+		}
+		if mine, err := msgs.MyReactions(ctx, u, []uuid.UUID{m2.ID}); err != nil || len(mine[m2.ID]) != 20 {
+			t.Fatalf("my reactions: %v %v", mine, err)
+		}
+		if none, err := msgs.MyReactions(ctx, uuid.Must(uuid.NewV7()), []uuid.UUID{m2.ID}); err != nil || len(none) != 0 {
+			t.Fatalf("a stranger's reactions: %v %v", none, err)
+		}
+		totals, err := postgres.NewInternalRepo(pool).ReactionTotals(ctx, []uuid.UUID{m2.ID})
+		if err != nil || totals[m2.ID] != 21 {
+			t.Fatalf("totals: %v %v", totals, err)
+		}
 		// Message addressed through another channel: not found, nothing written.
 		out, err = reacts.AddReaction(ctx, reactionInput(uuid.Must(uuid.NewV7()), m2.ID, u, "u:😀"))
 		if err != nil || out.MessageFound || out.Changed {

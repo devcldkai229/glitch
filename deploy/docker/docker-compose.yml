@@ -37,6 +37,47 @@ services:
     image: postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
     container_name: glitch-postgres
     restart: unless-stopped
+    command:
+      - postgres
+      # Tuning for the local dataset (500K users, 32M messages, 32 GB) on NVMe.
+      # The API pools alone can ask for more than 200 connections (20 each); the
+      # default of 100 failed requests with "too many clients" under load. In
+      # production put PgBouncer / RDS Proxy in front instead of raising this.
+      - -c
+      - max_connections=400
+      - -c
+      - shared_buffers=1GB
+      - -c
+      - effective_cache_size=4GB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=256MB
+      # SSD: an index probe costs about the same as a sequential page.
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      # Short OLTP queries: compiling a plan costs more than running it.
+      - -c
+      - jit=off
+      - -c
+      - max_wal_size=4GB
+      - -c
+      - checkpoint_timeout=15min
+      # Stopwatch: totals per statement, I/O time, waits longer than 1 s. Bind
+      # values are never logged (they can hold message bodies).
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - track_io_timing=on
+      - -c
+      - log_lock_waits=on
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
+    shm_size: 512mb
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-glitch}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-glitch_local_dev}

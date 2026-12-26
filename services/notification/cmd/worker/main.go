@@ -15,6 +15,7 @@ import (
 	"flag"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs/obsgrpc"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/pgwatch"
 	"log"
 	"os"
 	"os/signal"
@@ -37,7 +38,6 @@ import (
 	identityv1 "github.com/devcldkai229/glitch/services/notification/internal/gen/identity/v1"
 	"github.com/devcldkai229/glitch/services/notification/internal/metrics"
 	"github.com/devcldkai229/glitch/services/notification/internal/platform/cachex"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const sweepEvery = time.Hour
@@ -64,7 +64,7 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	pool, err := pgwatch.New(ctx, cfg.DatabaseURL)
 	if err != nil {
 		log.Fatalf("db: %v", err)
 	}

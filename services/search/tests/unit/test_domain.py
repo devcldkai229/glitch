@@ -78,6 +78,9 @@ def test_time_phrases_vi_en() -> None:
     assert y is not None and y.start.date().isoformat() == "2026-11-19"
     n = parse_time_range("3 ngày qua có gì mới", now, tz)
     assert n is not None and n.start.date().isoformat() == "2026-11-17"
+    w = parse_time_range("tóm tắt tuần qua giúp mình", now, tz)
+    assert w is not None and w.start.date().isoformat() == "2026-11-13" and w.end == now
+    assert parse_time_range("hai tuần qua có gì mới", now, tz) is None
     lm = parse_time_range("tháng trước", now, tz)
     assert lm is not None and lm.start.date().isoformat() == "2026-10-01"
     assert parse_time_range("deadline đồ án", now, tz) is None

@@ -1553,3 +1553,109 @@ tests:
       - eval_time: 15m
         alertname: NotificationPushStalled
         exp_alerts: []
+
+  # obs/pgwatch and load shedding: a slow read, a starved pool, real database
+  # errors and refused requests each raise their own alert.
+  - name: database and overload alerts
+    interval: 1m
+    input_series:
+      - series: 'db_slow_queries_total{service="messaging", op="MessageRepo.ListBefore"}'
+        values: '0+12x20'
+      - series: 'db_pool_empty_acquire_wait_seconds_total{service="messaging"}'
+        values: '0+30x20'
+      - series: 'db_pool_empty_acquire_total{service="messaging"}'
+        values: '0+60x20'
+      - series: 'db_errors_total{service="messaging", op="MessageRepo.Send", code="53300"}'
+        values: '0+12x20'
+      - series: 'http_server_shed_total{service="messaging", kind="public"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DatabaseSlowQueries
+        exp_alerts:
+          - exp_labels:
+              priority: P3
+              severity: info
+              channel: services
+              owner: team-platform
+              service: messaging
+              op: MessageRepo.ListBefore
+            exp_annotations:
+              summary: "messaging MessageRepo.ListBefore runs over the slow-query limit 12 times per minute."
+              impact: "Screens that use this read feel slow, and it holds database connections others wait for."
+              dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+              logs: '{service_name="messaging"} |= "slow query"'
+              traces: http://localhost:16686/search?service=messaging&minDuration=250ms
+              runbook: docs/observability/runbooks.md#database-slow
+      - eval_time: 15m
+        alertname: DatabasePoolWaiting
+        exp_alerts:
+          - exp_labels:
+              priority: P2
+              severity: warning
+              channel: services
+              owner: team-platform
+              service: messaging
+            exp_annotations:
+              summary: "messaging requests wait 500ms for a database connection."
+              impact: "Everything in messaging that reads or writes is slow; requests are refused next if this grows."
+              dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+              logs: '{service_name="messaging"} |= "slow query"'
+              traces: http://localhost:16686/search?service=messaging&minDuration=250ms
+              runbook: docs/observability/runbooks.md#database-pool
+      - eval_time: 15m
+        alertname: DatabaseErrors
+        exp_alerts:
+          - exp_labels:
+              priority: P2
+              severity: warning
+              channel: services
+              owner: team-platform
+              service: messaging
+              code: "53300"
+            exp_annotations:
+              summary: "messaging gets database error 53300 12 times per minute."
+              impact: "Requests in messaging fail or time out."
+              dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+              logs: '{service_name="messaging"} |= "database error"'
+              traces: http://localhost:16686/search?service=messaging&minDuration=250ms
+              runbook: docs/observability/runbooks.md#database-errors
+      - eval_time: 15m
+        alertname: RequestsShed
+        exp_alerts:
+          - exp_labels:
+              priority: P2
+              severity: warning
+              channel: services
+              owner: team-platform
+              service: messaging
+            exp_annotations:
+              summary: "messaging is full and refuses 60 requests per minute."
+              impact: "Some people see a busy message and retry; the requests that are accepted stay fast."
+              dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+              logs: '{service_name="messaging"} |= "http"'
+              traces: http://localhost:16686/search?service=messaging&minDuration=250ms
+              runbook: docs/observability/runbooks.md#overload
+
+  # A healthy service waits a little for connections and is not alerted.
+  - name: database and overload alerts stay silent when healthy
+    interval: 1m
+    input_series:
+      - series: 'db_slow_queries_total{service="messaging", op="MessageRepo.ListBefore"}'
+        values: '0+1x20'
+      - series: 'db_pool_empty_acquire_wait_seconds_total{service="messaging"}'
+        values: '0+0.06x20'
+      - series: 'db_pool_empty_acquire_total{service="messaging"}'
+        values: '0+60x20'
+      - series: 'http_server_shed_total{service="messaging", kind="public"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DatabaseSlowQueries
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: DatabasePoolWaiting
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: RequestsShed
+        exp_alerts: []

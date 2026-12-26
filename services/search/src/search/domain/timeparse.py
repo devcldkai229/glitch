@@ -32,6 +32,8 @@ def _month_start(d: date) -> date:
     return d.replace(day=1)
 
 
+# "2 tuần qua" / "mấy tháng qua" mean longer than one: do not narrow to one.
+_NOT_COUNTED = r"(?<!\d )(?<!hai )(?<!ba )(?<!bon )(?<!may )(?<!vai )(?<!nhieu )(?<!nhung )(?<!cac )"
 _LAST_N_DAYS = re.compile(r"\b(?:(\d{1,3}) ngay (?:qua|gan day|truoc)|(?:last|past) (\d{1,3}) days?)\b")
 
 
@@ -56,6 +58,8 @@ def parse_time_range(question: str, now: datetime, tz_name: str) -> TimeRange | 
             r"\b(tuan truoc|tuan roi|last week)\b",
             TimeRange(_day(week_start - timedelta(days=7), tz), _day(week_start, tz)),
         ),
+        (rf"{_NOT_COUNTED}\b(tuan qua|past week)\b", TimeRange(_day(today - timedelta(days=7), tz), local)),
+        (rf"{_NOT_COUNTED}\b(thang qua|past month)\b", TimeRange(_day(today - timedelta(days=30), tz), local)),
         (r"\b(tuan nay|this week)\b", TimeRange(_day(week_start, tz), local)),
         (
             r"\b(thang truoc|thang roi|last month)\b",

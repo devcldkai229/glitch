@@ -141,36 +141,25 @@ func (s *Store) GetGlint(ctx context.Context, id uuid.UUID) (glint.Glint, error)
 	return gs[0], nil
 }
 
-// GetGlints loads many Glints in four round trips (rows, media+renditions,
-// topics, poll), never one per Glint.
+// GetGlints loads many Glints in one round trip (rows, media+renditions,
+// topics and poll in one batch), never one per Glint.
 func (s *Store) GetGlints(ctx context.Context, ids []uuid.UUID) ([]glint.Glint, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT `+glintCols+` FROM publishing.glints g WHERE g.id = ANY($1)`, ids)
-	if err != nil {
-		return nil, err
-	}
-	byID := map[uuid.UUID]*glint.Glint{}
-	var order []uuid.UUID
-	for rows.Next() {
-		g, err := scanGlint(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
+	byID := make(map[uuid.UUID]*glint.Glint, len(ids))
+	b := &pgx.Batch{}
+	b.Queue(`SELECT `+glintCols+` FROM publishing.glints g WHERE g.id = ANY($1)`, ids).Query(func(rows pgx.Rows) error {
+		for rows.Next() {
+			g, err := scanGlint(rows)
+			if err != nil {
+				return err
+			}
+			byID[g.ID] = &g
 		}
-		gg := g
-		byID[g.ID] = &gg
-		order = append(order, g.ID)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(order) == 0 {
-		return nil, nil
-	}
-	mrows, err := s.Pool.Query(ctx, `
+		return rows.Err()
+	})
+	b.Queue(`
 		SELECT m.glint_id, m.position, m.asset_id, a.kind, a.state, m.alt_text, a.width, a.height, a.duration_ms, a.poster_key,
 		       COALESCE(json_agg(json_build_object('p', r.profile_key, 'k', r.object_key, 'c', r.content_type, 'w', r.width, 'h', r.height))
 		                FILTER (WHERE r.id IS NOT NULL), '[]')
@@ -179,66 +168,63 @@ func (s *Store) GetGlints(ctx context.Context, ids []uuid.UUID) ([]glint.Glint, 
 		  LEFT JOIN publishing.media_renditions r ON r.asset_id = a.id AND r.source_revision = m.asset_revision AND r.state = 'READY'
 		 WHERE m.glint_id = ANY($1)
 		 GROUP BY m.glint_id, m.position, m.asset_id, a.kind, a.state, m.alt_text, a.width, a.height, a.duration_ms, a.poster_key
-		 ORDER BY m.glint_id, m.position`, order)
-	if err != nil {
+		 ORDER BY m.glint_id, m.position`, ids).Query(func(rows pgx.Rows) error {
+		for rows.Next() {
+			var gid uuid.UUID
+			var m glint.Media
+			var rraw []byte
+			if err := rows.Scan(&gid, &m.Position, &m.AssetID, &m.Kind, &m.State, &m.AltText, &m.Width, &m.Height, &m.DurationMS, &m.PosterKey, &rraw); err != nil {
+				return err
+			}
+			var rs []struct {
+				P string `json:"p"`
+				K string `json:"k"`
+				C string `json:"c"`
+				W *int   `json:"w"`
+				H *int   `json:"h"`
+			}
+			if err := json.Unmarshal(rraw, &rs); err != nil {
+				return err
+			}
+			for _, r := range rs {
+				m.Renditions = append(m.Renditions, glint.Rendition{Profile: r.P, ObjectKey: r.K, ContentType: r.C, Width: r.W, Height: r.H})
+			}
+			if g := byID[gid]; g != nil {
+				g.Media = append(g.Media, m)
+			}
+		}
+		return rows.Err()
+	})
+	b.Queue(`SELECT glint_id, topic_key FROM publishing.glint_topics WHERE glint_id = ANY($1) ORDER BY glint_id, topic_key`, ids).Query(func(rows pgx.Rows) error {
+		for rows.Next() {
+			var gid uuid.UUID
+			var t string
+			if err := rows.Scan(&gid, &t); err != nil {
+				return err
+			}
+			if g := byID[gid]; g != nil {
+				g.Topics = append(g.Topics, t)
+			}
+		}
+		return rows.Err()
+	})
+	b.Queue(`SELECT glint_id, position, label, vote_count FROM publishing.glint_poll_options WHERE glint_id = ANY($1) ORDER BY glint_id, position`, ids).Query(func(rows pgx.Rows) error {
+		for rows.Next() {
+			var gid uuid.UUID
+			var o glint.PollOption
+			if err := rows.Scan(&gid, &o.Position, &o.Label, &o.Votes); err != nil {
+				return err
+			}
+			if g := byID[gid]; g != nil {
+				g.Poll = append(g.Poll, o)
+			}
+		}
+		return rows.Err()
+	})
+	if err := s.Pool.SendBatch(ctx, b).Close(); err != nil {
 		return nil, err
 	}
-	for mrows.Next() {
-		var gid uuid.UUID
-		var m glint.Media
-		var rraw []byte
-		if err := mrows.Scan(&gid, &m.Position, &m.AssetID, &m.Kind, &m.State, &m.AltText, &m.Width, &m.Height, &m.DurationMS, &m.PosterKey, &rraw); err != nil {
-			mrows.Close()
-			return nil, err
-		}
-		var rs []struct {
-			P string `json:"p"`
-			K string `json:"k"`
-			C string `json:"c"`
-			W *int   `json:"w"`
-			H *int   `json:"h"`
-		}
-		_ = json.Unmarshal(rraw, &rs)
-		for _, r := range rs {
-			m.Renditions = append(m.Renditions, glint.Rendition{Profile: r.P, ObjectKey: r.K, ContentType: r.C, Width: r.W, Height: r.H})
-		}
-		if g := byID[gid]; g != nil {
-			g.Media = append(g.Media, m)
-		}
-	}
-	mrows.Close()
-	if err := mrows.Err(); err != nil {
-		return nil, err
-	}
-	trows, err := s.Pool.Query(ctx, `SELECT glint_id, topic_key FROM publishing.glint_topics WHERE glint_id = ANY($1) ORDER BY glint_id, topic_key`, order)
-	if err != nil {
-		return nil, err
-	}
-	for trows.Next() {
-		var gid uuid.UUID
-		var t string
-		if err := trows.Scan(&gid, &t); err != nil {
-			trows.Close()
-			return nil, err
-		}
-		byID[gid].Topics = append(byID[gid].Topics, t)
-	}
-	trows.Close()
-	prows, err := s.Pool.Query(ctx, `SELECT glint_id, position, label, vote_count FROM publishing.glint_poll_options WHERE glint_id = ANY($1) ORDER BY glint_id, position`, order)
-	if err != nil {
-		return nil, err
-	}
-	for prows.Next() {
-		var gid uuid.UUID
-		var o glint.PollOption
-		if err := prows.Scan(&gid, &o.Position, &o.Label, &o.Votes); err != nil {
-			prows.Close()
-			return nil, err
-		}
-		byID[gid].Poll = append(byID[gid].Poll, o)
-	}
-	prows.Close()
-	out := make([]glint.Glint, 0, len(order))
+	out := make([]glint.Glint, 0, len(byID))
 	for _, id := range ids {
 		if g := byID[id]; g != nil {
 			if g.Topics == nil {
@@ -741,12 +727,21 @@ func (s *Store) SetReaction(ctx context.Context, glintID, user uuid.UUID, key st
 		if err != nil {
 			return err
 		}
-		delta := int64(0)
-		if tag.RowsAffected() == 1 {
-			delta = 1
-			if !on {
-				delta = -1
-			}
+		if tag.RowsAffected() == 0 {
+			// A repeated click changes nothing: read the count, do not queue
+			// on the Glint's row lock (every reader of a viral Glint would).
+			return tx.QueryRow(ctx, `SELECT reaction_count FROM publishing.glints WHERE id = $1`, glintID).Scan(&n)
+		}
+		delta := int64(1)
+		if !on {
+			delta = -1
+		}
+		// Everybody reacting to one Glint queues on its row. Not waiting for the
+		// disk while holding the lock raises that ceiling about five times
+		// (docs/observability/performance.md). A PostgreSQL crash may lose the
+		// last fraction of a second of reactions, whole: row and count together.
+		if _, err := tx.Exec(ctx, `SET LOCAL synchronous_commit = off`); err != nil {
+			return err
 		}
 		return tx.QueryRow(ctx, `UPDATE publishing.glints SET reaction_count = GREATEST(reaction_count + $2, 0) WHERE id = $1
 			RETURNING reaction_count`, glintID, delta).Scan(&n)
@@ -754,24 +749,45 @@ func (s *Store) SetReaction(ctx context.Context, glintID, user uuid.UUID, key st
 	return n, err
 }
 
-// MyReactions reads the viewer's reactions on a page (PK prefix probes).
-func (s *Store) MyReactions(ctx context.Context, user uuid.UUID, ids []uuid.UUID) (map[uuid.UUID][]string, error) {
-	out := map[uuid.UUID][]string{}
-	rows, err := s.Pool.Query(ctx, `SELECT glint_id, reaction_key FROM publishing.glint_reactions
-		WHERE glint_id = ANY($1) AND user_id = $2`, ids, user)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id uuid.UUID
-		var k string
-		if err := rows.Scan(&id, &k); err != nil {
-			return nil, err
+// Mine reads the viewer's reactions, bookmarks and votes on a page in one
+// round trip (primary-key prefix probes).
+func (s *Store) Mine(ctx context.Context, user uuid.UUID, ids []uuid.UUID) (ports.Mine, error) {
+	out := ports.Mine{Reactions: map[uuid.UUID][]string{}, Bookmarks: map[uuid.UUID]bool{}, Votes: map[uuid.UUID]int{}}
+	b := &pgx.Batch{}
+	b.Queue(`SELECT glint_id, reaction_key FROM publishing.glint_reactions
+		WHERE glint_id = ANY($1) AND user_id = $2`, ids, user).Query(func(rows pgx.Rows) error {
+		for rows.Next() {
+			var id uuid.UUID
+			var k string
+			if err := rows.Scan(&id, &k); err != nil {
+				return err
+			}
+			out.Reactions[id] = append(out.Reactions[id], k)
 		}
-		out[id] = append(out[id], k)
-	}
-	return out, rows.Err()
+		return rows.Err()
+	})
+	b.Queue(`SELECT glint_id FROM publishing.glint_bookmarks WHERE user_id = $1 AND glint_id = ANY($2)`, user, ids).Query(func(rows pgx.Rows) error {
+		for rows.Next() {
+			var id uuid.UUID
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			out.Bookmarks[id] = true
+		}
+		return rows.Err()
+	})
+	b.Queue(`SELECT glint_id, position FROM publishing.glint_poll_votes WHERE user_id = $1 AND glint_id = ANY($2)`, user, ids).Query(func(rows pgx.Rows) error {
+		for rows.Next() {
+			var id uuid.UUID
+			var p int
+			if err := rows.Scan(&id, &p); err != nil {
+				return err
+			}
+			out.Votes[id] = p
+		}
+		return rows.Err()
+	})
+	return out, s.Pool.SendBatch(ctx, b).Close()
 }
 
 // SetBookmark adds or removes a private bookmark.
@@ -783,16 +799,6 @@ func (s *Store) SetBookmark(ctx context.Context, glintID, user uuid.UUID, on boo
 		_, err = s.Pool.Exec(ctx, `DELETE FROM publishing.glint_bookmarks WHERE user_id = $1 AND glint_id = $2`, user, glintID)
 	}
 	return err
-}
-
-// MyBookmarks reads which of ids the viewer bookmarked.
-func (s *Store) MyBookmarks(ctx context.Context, user uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
-	out := map[uuid.UUID]bool{}
-	got, err := s.ids(ctx, `SELECT glint_id FROM publishing.glint_bookmarks WHERE user_id = $1 AND glint_id = ANY($2)`, user, ids)
-	for _, id := range got {
-		out[id] = true
-	}
-	return out, err
 }
 
 // ListBookmarks: idx_glint_bookmarks_user.
@@ -820,25 +826,6 @@ func (s *Store) Vote(ctx context.Context, glintID, user uuid.UUID, position int)
 		}
 		return err
 	})
-}
-
-// MyVotes reads the viewer's votes on a page.
-func (s *Store) MyVotes(ctx context.Context, user uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]int, error) {
-	out := map[uuid.UUID]int{}
-	rows, err := s.Pool.Query(ctx, `SELECT glint_id, position FROM publishing.glint_poll_votes WHERE user_id = $1 AND glint_id = ANY($2)`, user, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id uuid.UUID
-		var p int
-		if err := rows.Scan(&id, &p); err != nil {
-			return nil, err
-		}
-		out[id] = p
-	}
-	return out, rows.Err()
 }
 
 // ---------------------------------------------------------------------------

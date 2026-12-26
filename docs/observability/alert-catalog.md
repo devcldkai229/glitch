@@ -131,7 +131,7 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P3 | `MetricsCardinalityHigh` | team-platform | `prometheus_tsdb_head_series > 150000` | 15m | Memory and query cost grow; a high-cardinality label probably slipped in. | [#cardinality](runbooks.md#cardinality) |
 | P3 | `RedisEvictions` | team-platform | `increase(redis_evicted_keys_total[10m]) > 0` | — | Caches are colder; correctness is unaffected because Redis is never the source of truth. | [#redis-memory](runbooks.md#redis-memory) |
 
-### #alerts-services (58)
+### #alerts-services (62)
 
 | Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
 |---|---|---|---|---|---|---|
@@ -139,6 +139,10 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P1 | `MessageSendErrorBudgetFastBurn` | team-messaging | `sli:message_send:error_ratio:rate1h > (14.4 * 0.001) and sli:message_send:error_ratio:rate5m > (14.4 * 0.001)` | 2m | Members cannot post in channels and threads; the composer shows a send error. | [#message-send](runbooks.md#message-send) |
 | P1 | `OutboxStalled` | team-platform | `outbox_oldest_pending_seconds > 300` | 5m | Events stop flowing; for payment and commerce this delays crediting, refunds and notifications. | [#outbox](runbooks.md#outbox) |
 | P1 (tier 1) / P2 | `ServiceDown` | registry (`glitch:service_owner`) | `label_replace(max by (job) (up{job=~"gateway-auth\|identity\|community\|messaging\|payment\|commerce\|realtime\|su…` | 2m | Every feature served by … fails; callers degrade or fail through their breakers. | [#service-down](runbooks.md#service-down) |
+| P3 | `DatabaseSlowQueries` | team-platform | `sum by (service, op) (rate(db_slow_queries_total[5m])) * 60 > 6` | 10m | Screens that use this read feel slow, and it holds database connections others wait for. | [#database-slow](runbooks.md#database-slow) |
+| P2 | `DatabasePoolWaiting` | team-platform | `sum by (service) (rate(db_pool_empty_acquire_wait_seconds_total[5m])) / sum by (service) (rate(db_pool_empty_acquire_total[5m])) > 0.1` | 5m | Everything in … that reads or writes is slow; requests are refused next if this grows. | [#database-pool](runbooks.md#database-pool) |
+| P2 | `DatabaseErrors` | team-platform | `sum by (service, code) (rate(db_errors_total{code!="canceled"}[5m])) * 60 > 6` | 5m | Requests in … fail or time out. | [#database-errors](runbooks.md#database-errors) |
+| P2 | `RequestsShed` | team-platform | `sum by (service) (rate(http_server_shed_total[5m])) * 60 > 30` | 2m | Some people see a busy message and retry; the requests that are accepted stay fast. | [#overload](runbooks.md#overload) |
 | P2 | `CircuitOpen` | team-platform | `circuit_breaker_state == 2` | 1m | Features that need … degrade or fail fast in …. | [#degradation](runbooks.md#degradation) |
 | P2 | `GrpcErrorRateHigh` | team-platform | `service:grpc_errors:ratio5m > 0.05 and on (service) sum by (service) (rate(grpc_server_handled_total[5m])) …` | 5m | Callers that need … (authorization, profiles) fail closed, so users are denied access or see errors. | [#error-rate](runbooks.md#error-rate) |
 | P2 | `LensAskErrorBudgetFastBurn` | team-ai | `sli:lens_ask:error_ratio:rate1h > (14.4 * 0.01) and sli:lens_ask:error_ratio:rate5m > (14.4 * 0.01)` | 2m | People asking Lens in a channel get an error instead of an answer; sources and settings still work. | [#lens-ask](runbooks.md#lens-ask) |

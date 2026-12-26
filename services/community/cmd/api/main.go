@@ -108,7 +108,7 @@ func main() {
 	}
 
 	ctx := context.Background()
-	db, err := postgres.Open(ctx, postgres.OpenConfig{DatabaseURL: cfg.DatabaseURL, MaxConns: 10})
+	db, err := postgres.Open(ctx, postgres.OpenConfig{DatabaseURL: cfg.DatabaseURL, MaxConns: 20, API: true})
 	if err != nil {
 		log.Fatalf("db: %v", err)
 	}
@@ -239,7 +239,7 @@ func main() {
 		Delete:                      &deletecommunity.Handler{Users: users, Repo: repo},
 		Join:                        &joincommunity.Handler{Users: users, Repo: repo},
 		Leave:                       &leavecommunity.Handler{Users: users, Repo: repo},
-		ListMembers:                 &listmembers.Handler{Users: users, Repo: repo},
+		ListMembers:                 &listmembers.Handler{Users: users, Repo: readRepo},
 		GetMember:                   &getmember.Handler{Users: users, Repo: repo},
 		PatchOwnNickname:            &patchownnickname.Handler{Users: users, Repo: repo},
 		PatchMember:                 &patchmember.Handler{Users: users, Repo: repo},

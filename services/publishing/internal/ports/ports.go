@@ -67,6 +67,13 @@ type GlintPatch struct {
 	ClearTitle    bool
 }
 
+// Mine is what one viewer did on a page of Glints.
+type Mine struct {
+	Reactions map[uuid.UUID][]string
+	Bookmarks map[uuid.UUID]bool
+	Votes     map[uuid.UUID]int
+}
+
 // ListQuery is one surface list, keyset on (published_at DESC, id DESC).
 type ListQuery struct {
 	Limit  int
@@ -180,12 +187,11 @@ type Store interface {
 	JobFailed(ctx context.Context, j Job, code string, retry bool, now time.Time) error
 
 	SetReaction(ctx context.Context, glintID, user uuid.UUID, key string, on bool) (int64, error)
-	MyReactions(ctx context.Context, user uuid.UUID, glintIDs []uuid.UUID) (map[uuid.UUID][]string, error)
+	// Mine is the viewer's own reactions, bookmarks and poll votes on ids.
+	Mine(ctx context.Context, user uuid.UUID, ids []uuid.UUID) (Mine, error)
 	SetBookmark(ctx context.Context, glintID, user uuid.UUID, on bool) error
-	MyBookmarks(ctx context.Context, user uuid.UUID, glintIDs []uuid.UUID) (map[uuid.UUID]bool, error)
 	ListBookmarks(ctx context.Context, user uuid.UUID, q ListQuery) ([]uuid.UUID, error)
 	Vote(ctx context.Context, glintID, user uuid.UUID, position int) error
-	MyVotes(ctx context.Context, user uuid.UUID, glintIDs []uuid.UUID) (map[uuid.UUID]int, error)
 
 	AddComment(ctx context.Context, c glint.Comment) (glint.Comment, error)
 	GetComment(ctx context.Context, id uuid.UUID) (glint.Comment, error)

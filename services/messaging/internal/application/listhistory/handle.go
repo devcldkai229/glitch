@@ -2,7 +2,10 @@ package listhistory
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/coalesce"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/access"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/apperrors"
 	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
@@ -43,6 +46,53 @@ type Handler struct {
 	Repo  ports.MessageRepository
 	// Around serves around_seq; nil makes it unavailable.
 	Around ports.AroundReader
+
+	pages coalesce.Group[[]ports.MessageDTO]
+}
+
+// before pages the timeline. Everyone who opens a channel at the same moment
+// (an announcement, a raid) asks for the same page, so the page is read once
+// for all of them and only the viewer's own reactions are read per caller.
+// The caller has already been authorized; redaction happens afterwards on
+// this caller's copy.
+func (h *Handler) before(ctx context.Context, viewer, channel uuid.UUID, cursor int64, limit int) ([]ports.MessageDTO, error) {
+	key := fmt.Sprintf("%s|%d|%d", channel, cursor, limit)
+	shared, err := h.pages.Do(ctx, key, func(ctx context.Context) ([]ports.MessageDTO, error) {
+		raw, err := h.Repo.ListBefore(ctx, channel, cursor, limit)
+		if err != nil {
+			return nil, err
+		}
+		return h.Repo.Enrich(ctx, uuid.Nil, raw)
+	})
+	if err != nil {
+		return nil, err
+	}
+	msgs := slices.Clone(shared)
+	var reacted []uuid.UUID
+	for _, m := range msgs {
+		if len(m.Reactions) > 0 {
+			reacted = append(reacted, m.ID)
+		}
+	}
+	if len(reacted) == 0 {
+		return msgs, nil
+	}
+	mine, err := h.Repo.MyReactions(ctx, viewer, reacted)
+	if err != nil {
+		return nil, err
+	}
+	for i := range msgs {
+		own := mine[msgs[i].ID]
+		if len(own) == 0 {
+			continue
+		}
+		rs := slices.Clone(msgs[i].Reactions)
+		for j := range rs {
+			rs[j].Me = slices.Contains(own, rs[j].Emoji)
+		}
+		msgs[i].Reactions = rs
+	}
+	return msgs, nil
 }
 
 // Handle authorizes VIEW+READ then pages on uq_messages_channel_seq.
@@ -70,12 +120,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.HistoryPage, erro
 		if limit <= 0 || limit > maxBeforeLimit {
 			limit = maxBeforeLimit
 		}
-		raw, err := h.Repo.ListBefore(ctx, in.ChannelID, in.Cursor, limit)
-		if err != nil {
-			return ports.HistoryPage{}, err
-		}
-		msgs, err = h.Repo.Enrich(ctx, userID, raw)
-		if err != nil {
+		if msgs, err = h.before(ctx, userID, in.ChannelID, in.Cursor, limit); err != nil {
 			return ports.HistoryPage{}, err
 		}
 	case After:

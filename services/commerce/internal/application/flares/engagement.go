@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/coalesce"
 	"github.com/devcldkai229/glitch/services/commerce/internal/ports"
 )
 
@@ -83,13 +83,7 @@ type Engagement struct {
 	// from Postgres, without the caller's own rank).
 	Boards ports.Board
 
-	mu    sync.Mutex
-	cache map[string]cachedBoard
-}
-
-type cachedBoard struct {
-	at    time.Time
-	items []ports.Supporter
+	cache coalesce.Memo[[]ports.Supporter]
 }
 
 // host answers whether me is the broadcast's host (Broadcast Control decides).
@@ -343,7 +337,7 @@ func (e *Engagement) Leaderboard(ctx context.Context, p Principal, period, side 
 		}
 	}
 	// Degraded: Postgres directly, cached in-process for LeaderboardTTL.
-	items, err := e.fallback(ctx, col, from, to, limit, now)
+	items, err := e.fallback(ctx, col, from, to, limit)
 	if err != nil {
 		return v, fail(err)
 	}
@@ -379,25 +373,12 @@ func (e *Engagement) myRank(ctx context.Context, k string, me uuid.UUID, top []R
 	return m
 }
 
-func (e *Engagement) fallback(ctx context.Context, col string, from, to time.Time, limit int, now time.Time) ([]ports.Supporter, error) {
+func (e *Engagement) fallback(ctx context.Context, col string, from, to time.Time, limit int) ([]ports.Supporter, error) {
 	key := fmt.Sprintf("%s|%s|%d", col, from.Format(time.RFC3339), limit)
-	e.mu.Lock()
-	if c, ok := e.cache[key]; ok && now.Sub(c.at) < LeaderboardTTL {
-		e.mu.Unlock()
-		return c.items, nil
-	}
-	e.mu.Unlock()
-	items, err := e.Store.Leaderboard(ctx, col, from, to, limit)
-	if err != nil {
-		return nil, err
-	}
-	e.mu.Lock()
-	if e.cache == nil || len(e.cache) > 64 {
-		e.cache = map[string]cachedBoard{}
-	}
-	e.cache[key] = cachedBoard{at: now, items: items}
-	e.mu.Unlock()
-	return items, nil
+	// At most LeaderboardTTL old, one aggregate per board at a time.
+	return e.cache.Get(ctx, key, LeaderboardTTL/2, func(ctx context.Context) ([]ports.Supporter, error) {
+		return e.Store.Leaderboard(ctx, col, from, to, limit)
+	})
 }
 
 // MaxHallWindows bounds the Hall of Fame history per request.

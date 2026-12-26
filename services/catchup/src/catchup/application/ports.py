@@ -16,7 +16,13 @@ class Messages(Protocol):
     async def batch_get(self, ids: Sequence[str]) -> dict[str, MessageRow]: ...
 
     async def range(
-        self, channel_id: str, after_seq: int, *, before_seq: int | None = None, limit: int = 200
+        self,
+        channel_id: str,
+        after_seq: int,
+        *,
+        before_seq: int | None = None,
+        limit: int = 200,
+        reactions: bool = False,
     ) -> RangePage: ...
 
     async def last_seqs(self, channel_ids: Sequence[str]) -> dict[str, int]: ...

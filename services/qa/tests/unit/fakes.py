@@ -25,7 +25,7 @@ from qa.adapters.postgres.store import (
 from qa.application.llm import LlmError
 from qa.application.ports import LlmResult
 
-NOW = datetime(2026, 12, 6, 9, 0, tzinfo=UTC)
+NOW = datetime.now(UTC).replace(microsecond=0)  # services compare with the real clock
 
 
 def uid() -> str:
@@ -74,7 +74,13 @@ class FakeMessages:
         return {i: self.rows[i] for i in ids if i in self.rows}
 
     async def range(
-        self, channel_id: str, after_seq: int, *, before_seq: int | None = None, limit: int = 200
+        self,
+        channel_id: str,
+        after_seq: int,
+        *,
+        before_seq: int | None = None,
+        limit: int = 200,
+        reactions: bool = False,
     ) -> RangePage:
         if self.fail:
             raise Unavailable("messaging")

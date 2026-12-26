@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"github.com/devcldkai229/glitch/libs/go/platform/obs/obsgrpc"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/pgwatch"
 	"log"
 	"net/http"
 	"os"
@@ -45,7 +46,14 @@ func main() {
 		log.Fatalf("config: %v", err)
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	poolCfg, err := pgxpool.ParseConfig(cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("postgres: %v", err)
+	}
+	if poolCfg.MaxConns < 20 {
+		poolCfg.MaxConns = 20
+	}
+	pool, err := pgwatch.OpenAPI(ctx, poolCfg)
 	if err != nil {
 		log.Fatalf("db: %v", err)
 	}

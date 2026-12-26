@@ -64,7 +64,13 @@ class FakeMessages:
         return out
 
     async def range(
-        self, channel_id: str, after_seq: int, *, before_seq: int | None = None, limit: int = 200
+        self,
+        channel_id: str,
+        after_seq: int,
+        *,
+        before_seq: int | None = None,
+        limit: int = 200,
+        reactions: bool = False,
     ) -> RangePage:
         self.range_calls += 1
         items = [

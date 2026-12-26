@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/coalesce"
 	"github.com/devcldkai229/glitch/services/publishing/internal/domain/glint"
 	"github.com/devcldkai229/glitch/services/publishing/internal/ports"
 	"github.com/google/uuid"
@@ -60,6 +61,23 @@ type Service struct {
 	Discovery ports.Discovery
 	Objects   ports.Objects
 	Now       func() time.Time
+
+	// Viewer-independent reads: everyone who opens the same Glint or the same
+	// Flow page at the same moment shares one read. The results are shared, so
+	// they are never modified; the ACL and the viewer's own state are applied
+	// per caller afterwards.
+	rows  coalesce.Group[[]glint.Glint]
+	pages coalesce.Group[[]uuid.UUID]
+}
+
+// glints loads Glints for reading (shared: do not modify). Writes read
+// through Store instead.
+func (s *Service) glints(ctx context.Context, ids []uuid.UUID) ([]glint.Glint, error) {
+	key := make([]byte, 0, 16*len(ids))
+	for _, id := range ids {
+		key = append(key, id[:]...)
+	}
+	return s.rows.Do(ctx, string(key), func(ctx context.Context) ([]glint.Glint, error) { return s.Store.GetGlints(ctx, ids) })
 }
 
 func (s *Service) now() time.Time {
@@ -234,7 +252,7 @@ func (s *Service) remixGate(ctx context.Context, viewer uuid.UUID, gs []glint.Gl
 	if len(parents) == 0 {
 		return out, nil
 	}
-	pgs, err := s.Store.GetGlints(ctx, parents)
+	pgs, err := s.glints(ctx, parents)
 	if err != nil {
 		return nil, fail(err)
 	}
@@ -261,10 +279,15 @@ func (s *Service) load(ctx context.Context, viewer uuid.UUID, ids []uuid.UUID) (
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	gs, err := s.Store.GetGlints(ctx, ids)
+	gs, err := s.glints(ctx, ids)
 	if err != nil {
 		return nil, fail(err)
 	}
+	return s.seen(ctx, viewer, ids, gs)
+}
+
+// seen keeps the Glints of gs the viewer may see, in the order of ids.
+func (s *Service) seen(ctx context.Context, viewer uuid.UUID, ids []uuid.UUID, gs []glint.Glint) ([]glint.Glint, error) {
 	vis, err := s.visible(ctx, viewer, gs)
 	if err != nil {
 		return nil, err
@@ -369,22 +392,14 @@ func (s *Service) viewsOf(ctx context.Context, viewer uuid.UUID, gs []glint.Glin
 	for i, g := range gs {
 		ids[i] = g.ID
 	}
-	reacts, err := s.Store.MyReactions(ctx, viewer, ids)
-	if err != nil {
-		return nil, fail(err)
-	}
-	marks, err := s.Store.MyBookmarks(ctx, viewer, ids)
-	if err != nil {
-		return nil, fail(err)
-	}
-	votes, err := s.Store.MyVotes(ctx, viewer, ids)
+	mine, err := s.Store.Mine(ctx, viewer, ids)
 	if err != nil {
 		return nil, fail(err)
 	}
 	out := make([]View, len(gs))
 	for i, g := range gs {
-		v := View{Glint: g, MyReacts: reacts[g.ID], Bookmarked: marks[g.ID]}
-		if n, ok := votes[g.ID]; ok {
+		v := View{Glint: g, MyReacts: mine.Reactions[g.ID], Bookmarked: mine.Bookmarks[g.ID]}
+		if n, ok := mine.Votes[g.ID]; ok {
 			v.MyVote = &n
 		}
 		if v.MyReacts == nil {

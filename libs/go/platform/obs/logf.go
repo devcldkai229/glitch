@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strings"
 )
 
@@ -38,4 +39,28 @@ func levelOf(format string) slog.Level {
 		}
 	}
 	return slog.LevelInfo
+}
+
+// stdlog receives the standard library's log.Print* and log.Fatal*. The
+// default slog bridge writes all of them at INFO, so with LOG_LEVEL=warn a
+// service that refused to start exited without a word. Fatal lines are
+// ERROR; the others get the same level Logf would give them.
+type stdlog struct{}
+
+func (stdlog) Write(p []byte) (int, error) {
+	msg := strings.TrimSuffix(string(p), "\n")
+	lvl := levelOf(msg)
+	var pcs [8]uintptr
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs[:])])
+	for {
+		f, more := frames.Next()
+		if strings.HasPrefix(f.Function, "log.Fatal") || strings.HasPrefix(f.Function, "log.(*Logger).Fatal") {
+			lvl = slog.LevelError
+		}
+		if !more {
+			break
+		}
+	}
+	slog.Log(context.Background(), lvl, msg)
+	return len(p), nil
 }

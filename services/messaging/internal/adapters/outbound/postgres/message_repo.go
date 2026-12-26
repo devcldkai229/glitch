@@ -153,6 +153,29 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
+const myReactionsSQL = `
+		SELECT message_id, emoji_key FROM messaging.message_reactions
+		WHERE message_id = ANY($1) AND user_id = $2 AND active`
+
+// MyReactions reads the viewer's own reactions on a page.
+func (r *MessageRepo) MyReactions(ctx context.Context, viewerID uuid.UUID, messageIDs []uuid.UUID) (map[uuid.UUID][]string, error) {
+	rows, err := r.pool.Query(ctx, myReactionsSQL, messageIDs, viewerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[uuid.UUID][]string{}
+	for rows.Next() {
+		var mid uuid.UUID
+		var emoji string
+		if err := rows.Scan(&mid, &emoji); err != nil {
+			return nil, err
+		}
+		out[mid] = append(out[mid], emoji)
+	}
+	return out, rows.Err()
+}
+
 // Enrich builds MessageDTOs with optional RTT2 batch (reactions / reply preview / threads).
 func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []message.Message) ([]ports.MessageDTO, error) {
 	if len(msgs) == 0 {
@@ -178,9 +201,9 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 	batch.Queue(`
 		SELECT message_id, emoji_key, count, created_at FROM messaging.message_reaction_counts
 		WHERE message_id = ANY($1) AND count > 0`, ids)
-	batch.Queue(`
-		SELECT message_id, emoji_key FROM messaging.message_reactions
-		WHERE message_id = ANY($1) AND user_id = $2 AND active`, ids, viewerID)
+	if viewerID != uuid.Nil {
+		batch.Queue(myReactionsSQL, ids, viewerID)
+	}
 	if len(replyIDs) > 0 {
 		batch.Queue(`
 			SELECT m.id, m.channel_id, m.channel_seq, m.author_user_id,
@@ -240,22 +263,24 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 	}
 
 	mine := map[reactKey]bool{}
-	rows, err = br.Query()
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var mid uuid.UUID
-		var emoji string
-		if err := rows.Scan(&mid, &emoji); err != nil {
-			rows.Close()
+	if viewerID != uuid.Nil {
+		rows, err = br.Query()
+		if err != nil {
 			return nil, err
 		}
-		mine[reactKey{mid, emoji}] = true
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+		for rows.Next() {
+			var mid uuid.UUID
+			var emoji string
+			if err := rows.Scan(&mid, &emoji); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			mine[reactKey{mid, emoji}] = true
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
 	}
 
 	type preview struct {

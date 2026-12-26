@@ -21,6 +21,8 @@ const (
 // Reader loads rows with afterSeq < seq (< beforeSeq when set), ascending.
 type Reader interface {
 	Range(ctx context.Context, channelID uuid.UUID, afterSeq int64, beforeSeq *int64, limit int) ([]message.Message, error)
+	// ReactionTotals sums reactions per message; messages without any are absent.
+	ReactionTotals(ctx context.Context, messageIDs []uuid.UUID) (map[uuid.UUID]int64, error)
 }
 
 // Input is one page request.
@@ -29,12 +31,16 @@ type Input struct {
 	AfterSeq  int64
 	BeforeSeq *int64
 	Limit     int
+	// WithReactions fills Page.Reactions (Catch-up ranks by it; Search does
+	// not need it and does not pay for it).
+	WithReactions bool
 }
 
 // Page is the rows plus the cursor for the next call (nil = no more rows).
 type Page struct {
 	Items        []message.Message
 	NextAfterSeq *int64
+	Reactions    map[uuid.UUID]int64
 }
 
 // Handler answers the range route.
@@ -63,6 +69,15 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Page, error) {
 		out.Items = rows[:limit]
 		next := out.Items[limit-1].ChannelSeq
 		out.NextAfterSeq = &next
+	}
+	if in.WithReactions && len(out.Items) > 0 {
+		ids := make([]uuid.UUID, len(out.Items))
+		for i, m := range out.Items {
+			ids[i] = m.ID
+		}
+		if out.Reactions, err = h.Repo.ReactionTotals(ctx, ids); err != nil {
+			return Page{}, err
+		}
 	}
 	return out, nil
 }

@@ -13,6 +13,7 @@ Tài liệu này là điểm vào. Các tài liệu chi tiết:
 | [business-observability.md](business-observability.md) | Thành công kỹ thuật khác thành công nghiệp vụ, theo từng domain |
 | [security-audit.md](security-audit.md) | Audit trail bảo mật tách khỏi telemetry ứng dụng |
 | [pipeline.md](pipeline.md) | Collector, sampling, retention, backpressure, persistent buffer, chi phí, self-monitoring, external watchdog |
+| [performance.md](performance.md) | Đồng hồ bấm giờ SQL, kết quả đo, gộp lượt đọc, từ chối khi quá tải, giới hạn khi rất nhiều người cùng bấm |
 | [slo-catalog.md](slo-catalog.md) | SLI/SLO theo hành trình người dùng, error budget, multi-window multi-burn-rate |
 | [alert-catalog.md](alert-catalog.md) | Mọi alert theo 6 kênh Slack, P0–P3, routing, inhibition |
 | [dashboards.md](dashboards.md) | Dashboard Registry |

@@ -69,8 +69,10 @@ func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 // named by the route pattern), RED metrics by route, and one log line per
 // request at debug (errors ≥ 500 at warn). Bodies, tokens and query strings
 // are never logged; the route pattern keeps metric cardinality bounded.
+//
+// Beyond HTTP_MAX_INFLIGHT requests at once it answers 503 (see shed).
 func HTTP(service string, mux http.Handler) http.Handler {
-	traced := otelhttp.NewHandler(serve(service, mux), service, otelhttp.WithFilter(func(r *http.Request) bool {
+	traced := otelhttp.NewHandler(serve(service, shed(service, mux)), service, otelhttp.WithFilter(func(r *http.Request) bool {
 		return r.URL.Path != "/health/live" && r.URL.Path != "/health/ready"
 	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

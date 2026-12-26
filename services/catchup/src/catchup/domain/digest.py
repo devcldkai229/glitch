@@ -90,6 +90,7 @@ def build_meta(rows: Sequence[MessageRow], reply_authors: Mapping[str, str | Non
     reply_to: dict[str, str] = {}
     threads: dict[str, int] = {}
     pinned: list[str] = []
+    reactions: dict[str, int] = {}
     for r in rows:
         seq[r.id] = r.seq
         if r.author_id:
@@ -106,6 +107,8 @@ def build_meta(rows: Sequence[MessageRow], reply_authors: Mapping[str, str | Non
             reply_to[r.id] = target
         if r.pinned:
             pinned.append(r.id)
+        if r.reactions:
+            reactions[r.id] = r.reactions
     return {
         "seq": seq,
         "authors": authors,
@@ -113,6 +116,7 @@ def build_meta(rows: Sequence[MessageRow], reply_authors: Mapping[str, str | Non
         "reply_to": reply_to,
         "threads": threads,
         "pinned": pinned,
+        "reactions": reactions,
     }
 
 
@@ -130,8 +134,9 @@ class Item:
 
 
 def score_item(item: Item, meta: Mapping[str, Any], user_id: str, *, announcement: bool) -> tuple[float, bool]:
-    """Deterministic personal score (AI-5 §3.1). Reactions and author role are
-    not available from Messaging yet and count as zero."""
+    """Deterministic personal score (AI-5 §3.1). Author role is not
+    available from Messaging and counts as zero; reactions are the counts when
+    the segment was summarised."""
     ids = item.message_ids
     mentions = meta.get("mentions", {})
     reply_to = meta.get("reply_to", {})
@@ -140,12 +145,14 @@ def score_item(item: Item, meta: Mapping[str, Any], user_id: str, *, announcemen
     pinned = set(meta.get("pinned", []))
     mentions_me = any(user_id in mentions.get(m, ()) for m in ids)
     reply_to_me = any(reply_to.get(m) == user_id for m in ids)
+    reactions = sum(meta.get("reactions", {}).get(m, 0) for m in ids)
     thread_activity = sum(threads.get(m, 0) for m in ids)
     mine = bool(ids) and all(authors.get(m) == user_id for m in ids)
     score = (
         3.0 * announcement
         + 2.5 * mentions_me
         + 1.5 * reply_to_me
+        + 1.0 * math.log1p(reactions)
         + 1.0 * math.log1p(thread_activity)
         + 0.5 * any(m in pinned for m in ids)
         - 1.0 * mine

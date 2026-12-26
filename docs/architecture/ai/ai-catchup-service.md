@@ -11,7 +11,7 @@
 >   - observability (`rules/catchup.yml`).
 > - Không làm: **GLITCH Radio** (§3.4, API #3–#4), theo quyết định của owner ngày 2026-12-06.
 > - PARTIAL:
->   - Messaging `range` chưa trả số reaction và vai trò tác giả, nên hai tín hiệu xếp hạng này đang bằng 0 (`pinned` đã có);
+>   - Messaging `range` chưa trả vai trò tác giả, nên tín hiệu xếp hạng này đang bằng 0 (`pinned` và số reaction đã có);
 >   - chưa có ngân sách hay quota token (D-AI3 chưa quyết);
 >   - warmer chỉ làm nóng các cộng đồng có người mở Catch-up trong 7 ngày qua, vì Community chưa có RPC "danh sách cộng đồng của tôi" (danh sách được ghi lại từ overview và catch-up);
 >   - segment dùng chung một ngôn ngữ (`CATCHUP_SEGMENT_LANGUAGE`).

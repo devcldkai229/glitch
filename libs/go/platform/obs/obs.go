@@ -44,6 +44,14 @@ import (
 var Registry = prometheus.NewRegistry()
 
 func init() {
+	// Go keeps 2 idle connections per host by default. Services call a few
+	// hosts very often, so under load nearly every call would open (and leave
+	// in TIME_WAIT) a new TCP connection. Every client here builds on
+	// DefaultTransport.
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		t.MaxIdleConns = 1024
+		t.MaxIdleConnsPerHost = 128
+	}
 	Registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 }
 
@@ -77,9 +85,9 @@ func Setup(ctx context.Context, service, unit string) func(context.Context) erro
 	if strings.EqualFold(os.Getenv("LOG_FORMAT"), "text") {
 		h = slog.NewTextHandler(os.Stderr, opts)
 	}
-	// SetDefault also routes the stdlib log.Printf calls through this handler.
 	// Redaction under everything: no secret reaches stderr (logging contract §5).
 	slog.SetDefault(slog.New(traceHandler{redactHandler{h}}).With("service", service, "unit", unit))
+	log.SetOutput(stdlog{}) // log.Printf and log.Fatal go through this handler too
 	processService.Store(service)
 
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))

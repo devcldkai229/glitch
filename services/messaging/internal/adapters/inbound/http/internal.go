@@ -131,7 +131,7 @@ func handleBatchGet(h *batchget.Handler) http.HandlerFunc {
 	}
 }
 
-// POST /internal/v1/messages/range {channel_id, after_seq, before_seq?, limit?<=500}
+// POST /internal/v1/messages/range {channel_id, after_seq, before_seq?, limit?<=500, with_reactions?}
 // Raw projection rows for Search: deleted rows carry no body; moderation_state
 // is returned so the caller can skip non-VISIBLE content.
 func handleRange(h *messagerange.Handler) http.HandlerFunc {
@@ -145,6 +145,7 @@ func handleRange(h *messagerange.Handler) http.HandlerFunc {
 			AfterSeq  int64  `json:"after_seq"`
 			BeforeSeq *int64 `json:"before_seq"`
 			Limit     int    `json:"limit"`
+			Reactions bool   `json:"with_reactions"`
 		}
 		if !decodeJSON(w, r, &body) {
 			return
@@ -154,14 +155,18 @@ func handleRange(h *messagerange.Handler) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid_input", "channel_id must be a UUID")
 			return
 		}
-		page, err := h.Handle(r.Context(), messagerange.Input{ChannelID: cid, AfterSeq: body.AfterSeq, BeforeSeq: body.BeforeSeq, Limit: body.Limit})
+		page, err := h.Handle(r.Context(), messagerange.Input{ChannelID: cid, AfterSeq: body.AfterSeq, BeforeSeq: body.BeforeSeq, Limit: body.Limit, WithReactions: body.Reactions})
 		if err != nil {
 			writeAppError(w, err)
 			return
 		}
 		items := make([]map[string]any, 0, len(page.Items))
 		for _, m := range page.Items {
-			items = append(items, rangeJSON(m))
+			row := rangeJSON(m)
+			if body.Reactions {
+				row["reactions"] = page.Reactions[m.ID]
+			}
+			items = append(items, row)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_after_seq": page.NextAfterSeq})
 	}

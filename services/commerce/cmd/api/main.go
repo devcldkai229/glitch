@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/pgwatch"
 	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	httpapi "github.com/devcldkai229/glitch/services/commerce/internal/adapters/inbound/http"
 	"github.com/devcldkai229/glitch/services/commerce/internal/auth"
@@ -43,7 +44,7 @@ func main() {
 	}
 	pcfg.MaxConns = cfg.DBMaxConns
 	pcfg.MaxConnLifetime = 30 * time.Minute
-	pool, err := pgxpool.NewWithConfig(ctx, pcfg)
+	pool, err := pgwatch.OpenAPI(ctx, pcfg)
 	if err != nil {
 		log.Fatalf("db: %v", err)
 	}

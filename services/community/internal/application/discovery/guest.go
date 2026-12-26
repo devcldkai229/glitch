@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/coalesce"
 	"github.com/devcldkai229/glitch/services/community/internal/domain/role"
 	"github.com/devcldkai229/glitch/services/community/internal/ports"
 	"github.com/google/uuid"
@@ -38,6 +39,8 @@ type GuestCatalog struct {
 	TTL  time.Duration
 	mu   sync.Mutex
 	m    map[uuid.UUID]guestEntry
+
+	loads coalesce.Group[guestEntry]
 }
 
 func (g *GuestCatalog) ttl() time.Duration {
@@ -60,8 +63,13 @@ func (g *GuestCatalog) Channels(ctx context.Context, communityID uuid.UUID) (map
 		return e.channels, e.public, nil
 	}
 	g.mu.Unlock()
+	// One read per community at a time, however many callers missed.
+	e, err := g.loads.Do(ctx, communityID.String(), func(ctx context.Context) (guestEntry, error) { return g.load(ctx, communityID) })
+	return e.channels, e.public, err
+}
 
-	e := guestEntry{at: now, channels: map[uuid.UUID]ChannelMeta{}}
+func (g *GuestCatalog) load(ctx context.Context, communityID uuid.UUID) (guestEntry, error) {
+	e := guestEntry{at: time.Now(), channels: map[uuid.UUID]ChannelMeta{}}
 	data, err := g.Repo.GetPreviewBatch(ctx, communityID.String(), true)
 	if err == nil && data.Header.Visibility == "PUBLIC" && data.Header.State == "ACTIVE" {
 		e.public = true
@@ -82,7 +90,7 @@ func (g *GuestCatalog) Channels(ctx context.Context, communityID uuid.UUID) (map
 				Topic: ch.Topic, NSFW: ch.NSFW, UserLimit: ch.UserLimit}
 		}
 	} else if err != nil && !isNotFound(err) {
-		return nil, false, err
+		return guestEntry{}, err
 	}
 	g.mu.Lock()
 	if len(g.m) > 5000 {
@@ -90,7 +98,7 @@ func (g *GuestCatalog) Channels(ctx context.Context, communityID uuid.UUID) (map
 	}
 	g.m[communityID] = e
 	g.mu.Unlock()
-	return e.channels, e.public, nil
+	return e, nil
 }
 
 // PublicChannel reports whether a channel counts for public discovery:

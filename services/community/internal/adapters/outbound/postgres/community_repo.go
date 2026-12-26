@@ -957,26 +957,6 @@ func (r *CommunityRepo) JoinCommunity(ctx context.Context, in ports.JoinInput) (
 		}
 	}
 
-	memberCount := 0
-	if status == "ACTIVE" && created {
-		err = tx.QueryRow(ctx, `
-			UPDATE community.communities
-			   SET member_count = member_count + 1, updated_at = $2
-			 WHERE id = $1 AND state = 'ACTIVE'
-			   AND (member_limit IS NULL OR member_count < member_limit)
-			RETURNING member_count`,
-			in.CommunityID, now,
-		).Scan(&memberCount)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ports.JoinResult{}, ErrCommunityFull
-			}
-			return ports.JoinResult{}, fmt.Errorf("postgres: join count: %w", err)
-		}
-	} else {
-		_ = tx.QueryRow(ctx, `SELECT member_count FROM community.communities WHERE id = $1`, in.CommunityID).Scan(&memberCount)
-	}
-
 	if created {
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.access_policy_audit (
@@ -1016,6 +996,29 @@ func (r *CommunityRepo) JoinCommunity(ctx context.Context, in ports.JoinInput) (
 		if err != nil {
 			return ports.JoinResult{}, fmt.Errorf("postgres: join outbox: %w", err)
 		}
+	}
+
+	// Last, because it locks the community's row: everyone joining at the same
+	// moment waits here, so the lock covers this statement and the commit only.
+	// A full community rolls everything above back.
+	memberCount := 0
+	if status == "ACTIVE" && created {
+		err = tx.QueryRow(ctx, `
+			UPDATE community.communities
+			   SET member_count = member_count + 1, updated_at = $2
+			 WHERE id = $1 AND state = 'ACTIVE'
+			   AND (member_limit IS NULL OR member_count < member_limit)
+			RETURNING member_count`,
+			in.CommunityID, now,
+		).Scan(&memberCount)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ports.JoinResult{}, ErrCommunityFull
+			}
+			return ports.JoinResult{}, fmt.Errorf("postgres: join count: %w", err)
+		}
+	} else {
+		_ = tx.QueryRow(ctx, `SELECT member_count FROM community.communities WHERE id = $1`, in.CommunityID).Scan(&memberCount)
 	}
 
 	if err := tx.Commit(ctx); err != nil {

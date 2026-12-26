@@ -198,6 +198,61 @@ type ChannelTreeData struct {
 	Found          bool // false when community missing
 }
 
+// ChannelStructure is the part of a channel tree every member shares.
+type ChannelStructure struct {
+	OwnerUserID    uuid.UUID
+	CommunityState string
+	PolicyVersion  int64
+	Roles          []role.EvalRole // every role of the community
+	Categories     []CategoryRow
+	Channels       []ChannelRow
+	Overrides      []TreeOverrideRow // every override of the community
+	Found          bool
+}
+
+// MemberSlice is the part of a channel tree that belongs to one member.
+type MemberSlice struct {
+	MembershipID uuid.UUID
+	Status       string
+	BannedUntil  *time.Time
+	MutedUntil   *time.Time
+	RolesVersion int64
+	RoleIDs      []uuid.UUID // granted and not expired; empty unless ACTIVE
+}
+
+// Tree is the member's channel tree: the shared structure narrowed to the
+// roles and overrides that apply to them. The structure is only read.
+func (c ChannelStructure) Tree(m MemberSlice) ChannelTreeData {
+	if !c.Found {
+		return ChannelTreeData{}
+	}
+	out := ChannelTreeData{
+		OwnerUserID: c.OwnerUserID, CommunityState: c.CommunityState, PolicyVersion: c.PolicyVersion,
+		RolesVersion: m.RolesVersion, MembershipID: m.MembershipID, MemberStatus: m.Status,
+		BannedUntil: m.BannedUntil, MutedUntil: m.MutedUntil,
+		Categories: c.Categories, Channels: c.Channels, Found: true,
+	}
+	held := make(map[uuid.UUID]bool, len(m.RoleIDs)+1)
+	for _, id := range m.RoleIDs {
+		held[id] = true
+	}
+	for _, r := range c.Roles {
+		if r.IsDefault {
+			held[r.ID] = true
+		}
+		if held[r.ID] {
+			out.Roles = append(out.Roles, r)
+		}
+	}
+	for _, o := range c.Overrides {
+		if (o.PrincipalType == "ROLE" && held[o.PrincipalID]) ||
+			(o.PrincipalType == "MEMBER" && m.MembershipID != uuid.Nil && o.PrincipalID == m.MembershipID) {
+			out.Overrides = append(out.Overrides, o)
+		}
+	}
+	return out
+}
+
 // CreateCategoryInput inserts an ACTIVE category at end of list.
 type CreateCategoryInput struct {
 	CommunityID uuid.UUID

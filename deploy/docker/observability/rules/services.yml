@@ -166,3 +166,54 @@ groups:
           logs: '{service_name="realtime"} | severity_text=~"ERROR|WARN"'
           traces: http://localhost:16686/search?service=realtime
           runbook: docs/observability/runbooks.md#realtime-admission
+      - alert: DatabaseSlowQueries
+        # obs/pgwatch: a statement over SLOW_QUERY_MS (250 ms); normal reads take 1-5 ms.
+        expr: sum by (service, op) (rate(db_slow_queries_total[5m])) * 60 > 6
+        for: 10m
+        labels: { priority: P3, severity: info, channel: services, owner: team-platform }
+        annotations:
+          summary: "{{ $labels.service }} {{ $labels.op }} runs over the slow-query limit {{ $value | humanize }} times per minute."
+          impact: "Screens that use this read feel slow, and it holds database connections others wait for."
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} |= "slow query"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&minDuration=250ms
+          runbook: docs/observability/runbooks.md#database-slow
+      - alert: DatabasePoolWaiting
+        # Average wait for a free connection, over the acquires that waited.
+        expr: |
+          sum by (service) (rate(db_pool_empty_acquire_wait_seconds_total[5m]))
+          / sum by (service) (rate(db_pool_empty_acquire_total[5m])) > 0.1
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: services, owner: team-platform }
+        annotations:
+          summary: "{{ $labels.service }} requests wait {{ $value | humanizeDuration }} for a database connection."
+          impact: "Everything in {{ $labels.service }} that reads or writes is slow; requests are refused next if this grows."
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} |= "slow query"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&minDuration=250ms
+          runbook: docs/observability/runbooks.md#database-pool
+      - alert: DatabaseErrors
+        # Expected answers (no rows, unique or check violations) are not counted;
+        # "canceled" is a caller that left.
+        expr: sum by (service, code) (rate(db_errors_total{code!="canceled"}[5m])) * 60 > 6
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: services, owner: team-platform }
+        annotations:
+          summary: "{{ $labels.service }} gets database error {{ $labels.code }} {{ $value | humanize }} times per minute."
+          impact: "Requests in {{ $labels.service }} fail or time out."
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} |= "database error"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&minDuration=250ms
+          runbook: docs/observability/runbooks.md#database-errors
+      - alert: RequestsShed
+        # obs.HTTP refuses requests over HTTP_MAX_INFLIGHT with 503 + Retry-After.
+        expr: sum by (service) (rate(http_server_shed_total[5m])) * 60 > 30
+        for: 2m
+        labels: { priority: P2, severity: warning, channel: services, owner: team-platform }
+        annotations:
+          summary: "{{ $labels.service }} is full and refuses {{ $value | humanize }} requests per minute."
+          impact: "Some people see a busy message and retry; the requests that are accepted stay fast."
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} |= "http"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&minDuration=250ms
+          runbook: docs/observability/runbooks.md#overload

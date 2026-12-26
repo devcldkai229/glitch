@@ -142,6 +142,25 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
   - Một client lỗi vòng lặp reconnect: tìm IP lặp lại trong access log của Traefik.
 - **Xử lý:** nếu tải thật sự tăng thì thêm node, hoặc nâng `WS_ADMISSION_RATE` sau khi đo CPU và Community authz. Không tắt giới hạn.
 
+### <a id="database-slow"></a>Truy vấn chậm (`DatabaseSlowQueries`)
+- **Ý nghĩa:** một hàm repository (nhãn `op`) vượt `SLOW_QUERY_MS` (250 ms) hơn 6 lần mỗi phút. Bình thường mỗi lần đọc mất 1–5 ms.
+- **Kiểm:** log `slow query` có `op`, `duration_ms`, `rows`, `request_id`. Xem `db_query_duration_seconds` theo `op`, rồi `pg_stat_statements` để lấy câu SQL (đã bỏ tham số). Chạy `EXPLAIN (ANALYZE, BUFFERS)` theo mẫu [tools/load/explain.sql](../../tools/load/explain.sql).
+- **Xử lý:** nhiều `op` cùng chậm nghĩa là máy DB quá tải hoặc đang chờ khoá, không phải do một câu SQL. Một `op` chậm: xem plan, thống kê (`last_analyze`) và index đang có trước khi thêm index mới.
+
+### <a id="database-pool"></a>Chờ kết nối DB (`DatabasePoolWaiting`)
+- **Ý nghĩa:** request phải chờ trung bình hơn 100 ms mới có kết nối trong pool.
+- **Kiểm:** `db_pool_acquired_conns` có bằng `db_pool_max_conns` không, và `op` nào chiếm nhiều thời gian nhất (`rate(db_query_duration_seconds_sum)`).
+- **Xử lý:** sửa `op` chậm trước. Chỉ tăng `DB_MAX_CONNS` khi tổng pool của mọi tiến trình còn dưới `max_connections` (local 400); vượt mức đó thì **mọi** service lỗi `53300`.
+
+### <a id="database-errors"></a>Lỗi DB (`DatabaseErrors`)
+- **Kiểm nhãn `code`:** `53300` là hết kết nối (xem mục trên); `57014` là quá `DB_STATEMENT_TIMEOUT_MS`; `40001`/`40P01` là xung đột hoặc deadlock; `conn` là mất kết nối tới Postgres. `canceled` (người gọi bỏ đi) không báo động.
+- Vi phạm UNIQUE/CHECK và "không có dòng" là kết quả bình thường nên không được đếm.
+
+### <a id="overload"></a>Service từ chối request (`RequestsShed`)
+- **Ý nghĩa:** tiến trình đang phục vụ quá `HTTP_MAX_INFLIGHT` request (mặc định 1000) nên trả `503` kèm `Retry-After` cho phần dư. Đây là cơ chế bảo vệ: request được nhận vẫn nhanh. Lời gọi `/internal/` được gấp đôi chỗ, health check luôn qua.
+- **Kiểm:** `http_server_inflight_requests`, `DatabasePoolWaiting`, và lưu lượng theo route. Lưu lượng bình thường mà vẫn đầy nghĩa là phía sau đang chậm.
+- **Xử lý:** lưu lượng thật thì thêm replica của service (API không giữ trạng thái). Không tăng `HTTP_MAX_INFLIGHT` khi pool đang phải chờ: làm vậy chỉ kéo dài hàng đợi. Xem [performance.md](performance.md).
+
 ### <a id="degradation"></a>Breaker mở (`CircuitOpen`)
 - Ma trận hạ cấp: `docs/architecture/slo.md` §4. Breaker thử đóng lại sau 10 s. Sửa `target`, không sửa caller.
 

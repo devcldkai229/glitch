@@ -361,6 +361,28 @@ func (r *InternalRepo) Range(ctx context.Context, channelID uuid.UUID, afterSeq 
 	return collectMessages(rows)
 }
 
+// ReactionTotals implements messagerange.Reader (message_reaction_counts by
+// its message_id prefix).
+func (r *InternalRepo) ReactionTotals(ctx context.Context, messageIDs []uuid.UUID) (map[uuid.UUID]int64, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT message_id, sum(count)::bigint FROM messaging.message_reaction_counts
+		WHERE message_id = ANY($1) AND count > 0 GROUP BY message_id`, messageIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]int64{}
+	for rows.Next() {
+		var id uuid.UUID
+		var n int64
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
+}
+
 func isRetryable(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && (pgErr.Code == "40P01" || pgErr.Code == "40001")

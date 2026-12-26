@@ -32,6 +32,8 @@
 | Mô hình | Áp dụng cho | Metric |
 |---|---|---|
 | **RED** (Rate, Errors, Duration) | Mọi service request/response | `http_server_requests_total`, `http_server_request_duration_seconds`, `grpc_server_handled_total`, `grpc_server_handling_seconds`. Recording rule `service:http_requests:rate5m`, `service:http_errors:ratio5m`, `service:http_latency:p99_5m`, `service:grpc_errors:ratio5m` |
+| **SQL** (`obs/pgwatch`) | Mọi câu SQL của mọi service Go, theo hàm repository | `db_query_duration_seconds{service,op}`, `db_slow_queries_total`, `db_errors_total{code}`, `db_pool_*`. Xem [performance.md](performance.md) |
+| **Quá tải** (`obs.HTTP`) | Số request đang phục vụ và số bị từ chối | `http_server_inflight_requests`, `http_server_shed_total{kind}` |
 | **USE** (Utilization, Saturation, Errors) | Tài nguyên | Postgres: `pg_stat_activity_count / pg_settings_max_connections`, deadlocks. Redis: `redis_memory_used_bytes / max`, evictions. Go: `go_goroutines`, heap, `process_cpu_seconds_total`. Collector: `otelcol_exporter_queue_size / capacity` |
 | **Golden Signals** (latency, traffic, errors, saturation) | Dashboard [Service golden signals](dashboards.md) | RED cộng saturation của runtime |
 | **Business** | Domain | [business-observability.md](business-observability.md) |

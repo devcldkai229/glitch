@@ -418,7 +418,11 @@ type MessageRepository interface {
 	ListBefore(ctx context.Context, channelID uuid.UUID, beforeSeq int64, limit int) ([]message.Message, error)
 	ListAfter(ctx context.Context, channelID uuid.UUID, afterSeq int64, limit int) ([]message.Message, error)
 	LastSeq(ctx context.Context, channelID uuid.UUID) (int64, error)
+	// Enrich builds DTOs. With uuid.Nil as viewer nothing in them depends on
+	// who asked (Me is false), so they can be shared between readers.
 	Enrich(ctx context.Context, viewerID uuid.UUID, msgs []message.Message) ([]MessageDTO, error)
+	// MyReactions returns the emoji the viewer reacted with, per message.
+	MyReactions(ctx context.Context, viewerID uuid.UUID, messageIDs []uuid.UUID) (map[uuid.UUID][]string, error)
 	Edit(ctx context.Context, channelID, messageID, authorID uuid.UUID, newBody string, expectedVersion int64, revisionID, outboxID uuid.UUID, now time.Time) (message.Message, error)
 	Delete(ctx context.Context, channelID, messageID uuid.UUID, actorID uuid.UUID, asModerator bool, outboxID uuid.UUID, now time.Time) (message.Message, error)
 }

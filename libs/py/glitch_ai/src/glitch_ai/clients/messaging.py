@@ -32,6 +32,7 @@ class MessageRow:
     has_attachment: bool = False
     reply_to_id: str | None = None
     pinned: bool = False
+    reactions: int = 0
 
     @property
     def visible(self) -> bool:
@@ -47,6 +48,13 @@ def _reply_to(d: dict[str, Any]) -> str | None:
     if isinstance(ref, dict) and ref.get("id"):
         return str(ref["id"])
     return None
+
+
+def _reactions(v: Any) -> int:
+    """range rows carry a total (when asked); batch-get DTOs carry a list of {emoji, count}."""
+    if isinstance(v, list):
+        return sum(int(r.get("count") or 0) for r in v if isinstance(r, dict))
+    return int(v or 0)
 
 
 def _row(d: dict[str, Any]) -> MessageRow:
@@ -66,6 +74,7 @@ def _row(d: dict[str, Any]) -> MessageRow:
         has_attachment=bool(d.get("has_attachment") or d.get("attachments")),
         reply_to_id=_reply_to(d),
         pinned=bool(d.get("pinned") or d.get("pinned_at")),
+        reactions=_reactions(d.get("reactions")),
     )
 
 
@@ -79,7 +88,13 @@ class MessageReader(Protocol):
     async def batch_get(self, ids: Sequence[str]) -> dict[str, MessageRow]: ...
 
     async def range(
-        self, channel_id: str, after_seq: int, *, before_seq: int | None = None, limit: int = 200
+        self,
+        channel_id: str,
+        after_seq: int,
+        *,
+        before_seq: int | None = None,
+        limit: int = 200,
+        reactions: bool = False,
     ) -> RangePage: ...
 
 
@@ -117,11 +132,19 @@ class HttpMessageReader:
         return out
 
     async def range(
-        self, channel_id: str, after_seq: int, *, before_seq: int | None = None, limit: int = 200
+        self,
+        channel_id: str,
+        after_seq: int,
+        *,
+        before_seq: int | None = None,
+        limit: int = 200,
+        reactions: bool = False,
     ) -> RangePage:
         body: dict[str, Any] = {"channel_id": channel_id, "after_seq": after_seq, "limit": limit}
         if before_seq is not None:
             body["before_seq"] = before_seq
+        if reactions:
+            body["with_reactions"] = True
         data = await self._post("/internal/v1/messages/range", body)
         nxt = data.get("next_after_seq")
         return RangePage(items=[_row(d) for d in data.get("items", [])], next_after_seq=int(nxt) if nxt else None)

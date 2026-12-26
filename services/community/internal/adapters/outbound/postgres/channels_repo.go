@@ -15,53 +15,31 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// LoadChannelTree loads membership + §5.9 batch for member channel tree (#33).
+// LoadChannelTree is one member's channel tree (#33).
 func (r *CommunityRepo) LoadChannelTree(ctx context.Context, communityID, userID uuid.UUID) (ports.ChannelTreeData, error) {
-	var out ports.ChannelTreeData
-	var memID *uuid.UUID
-	var memStatus *string
-	var rolesVer *int64
-	err := r.pool.QueryRow(ctx, `
-		SELECT c.owner_user_id, c.state, c.policy_version,
-		       m.id, m.status, m.banned_until, m.muted_until, m.roles_version
-		FROM community.communities c
-		LEFT JOIN community.community_memberships m
-		  ON m.community_id = c.id AND m.user_id = $2
-		WHERE c.id = $1 AND c.deleted_at IS NULL`,
-		communityID, userID,
-	).Scan(
-		&out.OwnerUserID, &out.CommunityState, &out.PolicyVersion,
-		&memID, &memStatus, &out.BannedUntil, &out.MutedUntil, &rolesVer,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ports.ChannelTreeData{}, nil
+	st, err := r.LoadChannelStructure(ctx, communityID)
+	if err != nil || !st.Found {
+		return ports.ChannelTreeData{}, err
 	}
+	ms, err := r.LoadMemberSlices(ctx, userID, []uuid.UUID{communityID})
 	if err != nil {
 		return ports.ChannelTreeData{}, err
 	}
-	out.Found = true
-	if memID != nil {
-		out.MembershipID = *memID
-	}
-	if memStatus != nil {
-		out.MemberStatus = *memStatus
-	}
-	if rolesVer != nil {
-		out.RolesVersion = *rolesVer
-	}
+	return st.Tree(ms[communityID]), nil
+}
 
+// LoadChannelStructure loads what every member of a community shares, in one
+// round trip: header, roles, categories, channels, overrides.
+func (r *CommunityRepo) LoadChannelStructure(ctx context.Context, communityID uuid.UUID) (ports.ChannelStructure, error) {
 	batch := &pgx.Batch{}
 	batch.Queue(`
-		SELECT r.id, r.allow_bits, r.deny_bits, r.is_default, r.priority
-		FROM community.community_roles r
-		WHERE r.community_id = $1 AND (
-			r.is_default OR EXISTS (
-				SELECT 1 FROM community.membership_role_grants g
-				JOIN community.community_memberships m ON m.id = g.membership_id
-				WHERE g.role_id = r.id AND m.community_id = $1 AND m.user_id = $2 AND m.status = 'ACTIVE'
-			)
-		)
-		ORDER BY r.priority DESC, r.id`, communityID, userID)
+		SELECT owner_user_id, state, policy_version
+		FROM community.communities WHERE id = $1 AND deleted_at IS NULL`, communityID)
+	batch.Queue(`
+		SELECT id, allow_bits, deny_bits, is_default, priority
+		FROM community.community_roles
+		WHERE community_id = $1
+		ORDER BY priority DESC, id`, communityID)
 	batch.Queue(`
 		SELECT id, name, position, version
 		FROM community.channel_categories
@@ -74,49 +52,62 @@ func (r *CommunityRepo) LoadChannelTree(ctx context.Context, communityID, userID
 		WHERE community_id = $1 AND state <> 'DELETED'
 		ORDER BY category_id, position, id`, communityID)
 	batch.Queue(`
-		SELECT o.channel_id, o.principal_type, o.principal_id, o.allow_bits, o.deny_bits
-		FROM community.channel_permission_overrides o
-		WHERE o.community_id = $1 AND (
-			(o.principal_type = 'ROLE' AND o.principal_id IN (
-				SELECT r.id FROM community.community_roles r
-				WHERE r.community_id = $1 AND (
-					r.is_default OR EXISTS (
-						SELECT 1 FROM community.membership_role_grants g
-						JOIN community.community_memberships m ON m.id = g.membership_id
-						WHERE g.role_id = r.id AND m.community_id = $1 AND m.user_id = $2 AND m.status = 'ACTIVE'
-					)
-				)
-			))
-			OR (o.principal_type = 'MEMBER' AND o.principal_id = $3)
-		)`, communityID, userID, out.MembershipID)
+		SELECT channel_id, principal_type, principal_id, allow_bits, deny_bits
+		FROM community.channel_permission_overrides
+		WHERE community_id = $1`, communityID)
 
 	br := r.pool.SendBatch(ctx, batch)
 	defer br.Close()
-
-	roles, err := scanEvalRoles(br)
-	if err != nil {
-		return ports.ChannelTreeData{}, err
+	var out ports.ChannelStructure
+	err := br.QueryRow().Scan(&out.OwnerUserID, &out.CommunityState, &out.PolicyVersion)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ports.ChannelStructure{}, nil
 	}
-	out.Roles = roles
-
-	cats, err := scanCategoryRows(br)
 	if err != nil {
-		return ports.ChannelTreeData{}, err
+		return ports.ChannelStructure{}, err
 	}
-	out.Categories = cats
-
-	chs, err := scanTreeChannels(br)
-	if err != nil {
-		return ports.ChannelTreeData{}, err
+	if out.Roles, err = scanEvalRoles(br); err != nil {
+		return ports.ChannelStructure{}, err
 	}
-	out.Channels = chs
-
-	ovs, err := scanTreeOverrides(br)
-	if err != nil {
-		return ports.ChannelTreeData{}, err
+	if out.Categories, err = scanCategoryRows(br); err != nil {
+		return ports.ChannelStructure{}, err
 	}
-	out.Overrides = ovs
+	if out.Channels, err = scanTreeChannels(br); err != nil {
+		return ports.ChannelStructure{}, err
+	}
+	if out.Overrides, err = scanTreeOverrides(br); err != nil {
+		return ports.ChannelStructure{}, err
+	}
+	out.Found = true
 	return out, nil
+}
+
+// LoadMemberSlices loads one user's membership and granted roles in many
+// communities (uq_community_memberships per community, then grants by
+// membership). Communities the user never joined are absent.
+func (r *CommunityRepo) LoadMemberSlices(ctx context.Context, userID uuid.UUID, communityIDs []uuid.UUID) (map[uuid.UUID]ports.MemberSlice, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT m.community_id, m.id, m.status, m.banned_until, m.muted_until, m.roles_version,
+		       CASE WHEN m.status = 'ACTIVE' THEN ARRAY(
+		           SELECT g.role_id FROM community.membership_role_grants g
+		           WHERE g.membership_id = m.id AND (g.expires_at IS NULL OR g.expires_at > now())
+		       ) ELSE '{}'::uuid[] END
+		FROM community.community_memberships m
+		WHERE m.user_id = $1 AND m.community_id = ANY($2)`, userID, communityIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[uuid.UUID]ports.MemberSlice, len(communityIDs))
+	for rows.Next() {
+		var cid uuid.UUID
+		var m ports.MemberSlice
+		if err := rows.Scan(&cid, &m.MembershipID, &m.Status, &m.BannedUntil, &m.MutedUntil, &m.RolesVersion, &m.RoleIDs); err != nil {
+			return nil, err
+		}
+		out[cid] = m
+	}
+	return out, rows.Err()
 }
 
 func scanEvalRoles(br pgx.BatchResults) ([]role.EvalRole, error) {

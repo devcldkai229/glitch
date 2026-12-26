@@ -7,6 +7,7 @@ import { useState } from "react";
 
 import { CosmeticsFx } from "@/components/cosmetics/fx-layer";
 import { Toaster } from "@/components/ui/sonner";
+import { backoffMs } from "@/lib/realtime/routing";
 import { RealtimeProvider } from "@/providers/realtime-provider";
 import { SessionGuard } from "@/providers/session-guard";
 import { VoiceProvider } from "@/providers/voice-provider";
@@ -22,6 +23,8 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
             refetchOnWindowFocus: false,
             // Fresh data arrives through realtime invalidations, not retries/polls.
             retry: 1,
+            // Random delay: a crowd that failed together must not retry together.
+            retryDelay: (attempt) => 250 + backoffMs(attempt),
           },
         },
       }),

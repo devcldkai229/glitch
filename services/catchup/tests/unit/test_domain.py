@@ -56,6 +56,16 @@ def test_meta_comes_from_code_not_the_model() -> None:
     assert s1 > s2 and s3 == s2 + 3.0
 
 
+def test_reactions_lift_an_item() -> None:
+    ch, me = uid(), uid()
+    plain, loved = msg(ch, 1, "a", author=uid()), msg(ch, 2, "b", author=uid(), reactions=9)
+    meta = build_meta([plain, loved], {})
+    assert meta["reactions"] == {loved.id: 9}
+    low, _ = score_item(Item(ch, "discussion", "a", [plain.id]), meta, me, announcement=False)
+    high, _ = score_item(Item(ch, "discussion", "b", [loved.id]), meta, me, announcement=False)
+    assert high > low
+
+
 def test_compose_keeps_only_known_refs_and_channels_from_items() -> None:
     items = rank([Item("c1", "decision", "Deadline Friday", ["m1"], score=2), Item("c2", "event", "Meetup", ["m2"])])
     assert [i.ref for i in items] == ["S1", "S2"]
