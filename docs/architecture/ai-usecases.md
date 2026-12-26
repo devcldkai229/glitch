@@ -48,6 +48,8 @@
 
 ### AI-1 · Safety Cascade (text + ảnh)
 
+> **Trạng thái 2026-12-26:** phần text đã viết (`services/moderation`, GL-ADR-070 Proposed, [thiết kế](ai/ai-moderation-service.md)), chưa chạy cùng cả hệ thống. Khác bản dưới ở một điểm: mọi bước chạy **sau** khi tin được gửi. Phần ảnh, OCR, alt-text: PLANNED.
+
 - **Luồng text:** rule tất định trước khi commit (keyword, link policy, rate limit: FR-055/056) → sau commit, event `message.created` → classifier → `moderation_case` → hành động theo policy (FR-058…060).
 - **Luồng ảnh** (lấp gap D-M3: asset `PENDING` hiện không ai tải được):
   1. Classifier nhẹ (NSFW, máu me) chạy CPU, khoảng vài chục ms.

@@ -86,6 +86,7 @@ Mỗi ADR mới phải ghi: `ID`, `Status`, `Context`, `Decision`, `Alternatives
 | GL-ADR-067 | **Accepted** (2026-12-10, owner) | Lens retrieval becomes hybrid: Lens chunks carry a `bge-m3` dense vector (local Ollama, the model Search already uses for messages) in a model-named field added in place (`emb_bge_m3_1024`, addendum), embedded by the Search lens indexer with a backfill loop; an ask fuses BM25 and kNN with RRF (k=60) and falls back to BM25 when embeddings are down (`search_lens_retrieval_total{mode}`). A reranker is a separate later step, only if the eval shows a gain | IMPLEMENTED 2026-12-10. `lens-eval-v1` hit@5: 0.76 → 1.00 (cross-language 0.33 → 1.00). Kill switch `LENS_HYBRID=off`. No paid API, no AWS: cost is local GPU time and Elasticsearch disk. Detail: §3.49 |
 | GL-ADR-068 | **Proposed** (2026-12-10) | Platform Operations Center: staff identity is a separate realm inside Identity (own tables, issuer `…/ops`, signing key, internal-only JWKS; no Cognito, owner decision D1), mandatory MFA (TOTP, then WebAuthn), server-side ops sessions and 5-minute ops tokens (`token_use=ops_access`, `aud=glitch-ops`), introspection for every write; platform RBAC with 8 roles from `contracts/ops/permissions.yaml` (PLATFORM_ADMIN governs access, holds no domain rights); each service owns its `/ops/v1` routes and enforces them; operator audit in the owner's schema, same transaction, 365 days; four-eyes approvals for T3; case-scoped break-glass; no impersonation, SQL or infrastructure access; `apps/ops` as a separate Next.js deployable. Detail: [ops/ops-center-master-design.md](ops/ops-center-master-design.md) |
 | GL-ADR-069 | **Proposed** (2026-12-18) | GLITCH Mobile (`apps/mobile`, React Native + Expo, Android first) is another client of the `apps/web` BFF: it carries the same encrypted NextAuth session (JWE) in Keychain/Keystore and sends it as `X-Glitch-Mobile-Session`; Next middleware turns it into the session cookie, so every BFF route works unchanged and the app never reads a refresh token. `/api/mobile/session*` routes sign in, refresh, exchange a one-time Google code and sign out. Push: Notification keeps devices and a push queue written in the inbox transaction; a worker sends through Expo Push with generic text, never message content. Shared TypeScript in `libs/ts/client`. Animated SVGA effects deferred. Detail: [mobile/mobile-client.md](mobile/mobile-client.md) |
+| GL-ADR-070 | **Proposed** (2026-12-26) | AI Moderation (AI-1, text): new deployable `services/moderation` (Python, :8101, schema `moderation`) judges channel messages **after** they are sent, in three steps: the community's own lists and flood limits, a bge-m3 classifier, a local model for doubtful cases. Off by default per community; `FLAG` or `AUTO_HIDE`; hiding needs the community's own list or two models agreeing. Messaging stays the owner of the report queue, the hidden state and appeals. Never direct messages, never a ban, never a paid or remote model. Detail: [ai/ai-moderation-service.md](ai/ai-moderation-service.md) |
 | GL-ADR-026 | **Accepted** | Next.js `apps/web` is the BFF: aggregate + parallel upstream calls + shaping + timeouts; Suspense streaming; TanStack Query client cache | No separate `bff` service; UI cache never authority for permissions |
 
 ### Clarification — Status `Accepted`
@@ -136,7 +137,7 @@ Trước một thay đổi AWS, agent phải có **approval artifact** với:
 |---|---|---|---|
 | GL-ADR-P01 | **Open** | Người mới join private channel xem history từ lúc join hay từ khi tạo? | Historical ACL, RAG, indexing |
 | GL-ADR-P02 | **Open** | Subscription/entitlement theo user, owner hay shared community pool? | Quota ledger, billing invariants |
-| GL-ADR-P03 | **Open** | AI moderation bắt buộc mức safety nào, opt-in nào? RAG consent theo user/channel/server? | Legal/privacy model |
+| GL-ADR-P03 | **Open** (đề xuất cho kiểm duyệt: GL-ADR-070) | AI moderation bắt buộc mức safety nào, opt-in nào? RAG consent theo user/channel/server? | Legal/privacy model |
 | GL-ADR-P04 | **Open** | OME một publisher có đáp ứng UX cần có? Có cần interactive multi-party SFU? | Media topology/cost |
 | GL-ADR-P05 | **Open** | Max tenants/members, hot-channel writes/s, location/payload/traffic mix? | Capacity, sharding decisions |
 | GL-ADR-P06 | **Open** | Single-region availability/DR hay cross-region? RTO/RPO nào chấp nhận? | Chi phí RDS/backup/network |
@@ -1804,3 +1805,22 @@ Mỗi thay đổi quan trọng, tạo PR chứa:
   - gỡ route `/api/mobile/*` và nhánh header trong middleware, khi đó web không đổi;
   - tắt push bằng `NOTIFICATION_PUSH_ENABLED=false`.
   - Migration chỉ tiến (forward-only), bảng không dùng thì để nguyên.
+
+## 3.52 GL-ADR-070 — AI Moderation cho tin nhắn văn bản (Proposed)
+
+- **Ngày:** 2026-12-26. **Trạng thái:** **Proposed**, chờ owner duyệt. Code đã có, mặc định tắt ở mọi cộng đồng. Thiết kế: [ai/ai-moderation-service.md](ai/ai-moderation-service.md). Hợp đồng: [contracts/moderation-api.md](../../contracts/moderation-api.md).
+- **Bối cảnh:** GL-ADR-056 đã có báo cáo và hàng chờ kiểm duyệt trong Messaging, nhưng chỉ người dùng tự báo cáo. FR-055…068 đòi hỏi phát hiện tự động, có kháng cáo, và rule vẫn chạy khi AI chết.
+- **Quyết định đề xuất:**
+  - Deployable mới `services/moderation` sở hữu cài đặt của cộng đồng và nhật ký phát hiện. Messaging vẫn sở hữu tin nhắn, trạng thái ẩn, hàng chờ và khiếu nại; Moderation chỉ gọi một route nội bộ có key riêng.
+  - Chấm **sau khi gửi**, qua event. Không bao giờ chặn hay làm chậm việc gửi tin.
+  - Trả lời GL-ADR-P03 theo hướng thận trọng: mặc định `OFF`; chủ cộng đồng tự bật; phần AI cần thêm sự đồng ý AI của cộng đồng và tôn trọng kênh đã tắt AI; tin nhắn riêng không bao giờ được chấm.
+  - Tự ẩn cần danh sách của chính cộng đồng, **hoặc** classifier ≥ 0,95 **và** mô hình thứ hai đồng ý. Chỉ một mô hình thì chỉ đánh dấu.
+  - Không tự cấm, không tự xoá. Người có quyền kiểm duyệt không bị chấm. Tác giả của tin bị ẩn khiếu nại được.
+  - Chỉ dùng mô hình chạy trên máy (Ollama).
+- **Phương án đã cân nhắc:**
+  - Đặt trong Messaging: Go service phải mang mô hình và SQS consumer Python; lỗi mô hình nằm chung tiến trình với đường gửi tin.
+  - Chấm trước khi gửi: mỗi tin chậm thêm một lần gọi mô hình, và mô hình chết thì không ai gửi được (bị cấm bởi GLITCH_02 §8).
+  - Một mô hình tự quyết việc ẩn: trên 44 câu bình thường nhưng dễ nhầm, classifier một mình vẫn ẩn nhầm 2 câu; thêm mô hình thứ hai thì 0 câu.
+- **Chi phí:** 0 đồng dịch vụ. Dùng chung GPU với Search và Q&A.
+- **Hệ quả:** thêm schema, role, queue filter, key nội bộ `MESSAGING_MODERATION_KEY`, metric, alert, runbook. Messaging có thêm migration `00022` và hai event `message.moderated`, `message.report_resolved`; Search xoá tin bị ẩn khỏi kết quả ngay.
+- **Rollback:** `MODERATION_ENABLED=false` (worker nhận event rồi bỏ qua) hoặc dừng service. Tin đã ẩn được hiện lại từ hàng chờ báo cáo.
