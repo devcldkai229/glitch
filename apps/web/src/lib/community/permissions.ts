@@ -102,12 +102,15 @@ export function channelTypeLabel(type: ChannelType): string {
   }
 }
 
-/** Actor may only edit roles with priority strictly below their top priority. */
+/**
+ * Actor may only edit roles with priority strictly below their top priority.
+ * @everyone is editable (permissions only; Community keeps its name and priority).
+ */
 export function canEditRole(
   actorTopPriority: number,
   target: CommunityRole,
 ): { ok: true } | { ok: false; reason: string } {
-  if (target.isManaged || target.isDefault) {
+  if (target.isManaged) {
     return { ok: false, reason: "roles.managedReason" };
   }
   if (target.priority >= actorTopPriority) {

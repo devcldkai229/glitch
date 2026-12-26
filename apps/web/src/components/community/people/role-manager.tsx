@@ -11,6 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { CommunityRole, CommunityWorld, PermissionBit } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
 import { bitStringFromPermissionBits } from "@/lib/community/bitstring";
+import { moveRole, POWERFUL_BITS, sortRoles } from "@glitch/client/community/role-order";
 import { getCommunityClient } from "@/lib/community/community-client";
 import { roleDtoToView, roleViewToPatchBody } from "@/lib/community/mappers";
 import { PERMISSION_CATALOG, PERMISSION_GROUPS } from "@/lib/community/permission-catalog";
@@ -63,7 +64,7 @@ function LiveRoleManager({
     const items = (rolesQ.data?.items ?? []).map((r) =>
       roleDtoToView(r, community.id),
     );
-    return [...items].sort((a, b) => b.priority - a.priority);
+    return sortRoles(items);
   }, [rolesQ.data?.items, community.id]);
 
   const selected =
@@ -149,30 +150,16 @@ function LiveRoleManager({
   }
 
   async function onReorder(role: CommunityRole, dir: "up" | "down") {
-    if (!accessToken || roles.length < 2) return;
-    const ordered = [...roles];
-    const idx = ordered.findIndex((r) => r.id === role.id);
-    if (idx < 0) return;
-    const j = dir === "up" ? idx - 1 : idx + 1;
-    if (j < 0 || j >= ordered.length) return;
-    const tmp = ordered[idx]!;
-    ordered[idx] = ordered[j]!;
-    ordered[j] = tmp;
-    // priorities: higher first in list → assign descending
-    const body = {
-      roles: ordered.map((r, i) => ({
-        role_id: r.id,
-        priority: ordered.length - i,
-        version: r.version,
-      })),
-    };
+    if (!accessToken) return;
+    const body = moveRole(roles, role.id, dir);
+    if (!body?.length) return;
     setBusy(true);
     setNotice(null);
     try {
       await getCommunityClient().reorderRoles(
         accessToken,
         community.id,
-        body,
+        { roles: body },
       );
       setNotice(t("roles.reordered"));
       await refresh();
@@ -294,7 +281,7 @@ function LiveRoleManager({
                   size="icon-sm"
                   className="border-glitch-border"
                   aria-label={t("roles.raise")}
-                  disabled={busy}
+                  disabled={busy || selected.isDefault}
                   onClick={() => void onReorder(selected, "up")}
                 >
                   <ArrowUp className="size-3.5" />
@@ -305,7 +292,7 @@ function LiveRoleManager({
                   size="icon-sm"
                   className="border-glitch-border"
                   aria-label={t("roles.lower")}
-                  disabled={busy}
+                  disabled={busy || selected.isDefault}
                   onClick={() => void onReorder(selected, "down")}
                 >
                   <ArrowDown className="size-3.5" />
@@ -315,7 +302,7 @@ function LiveRoleManager({
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t("roles.deleteRole")}
-                  disabled={busy || !editGate.ok}
+                  disabled={busy || !editGate.ok || selected.isDefault}
                   onClick={() => void onDelete(selected)}
                 >
                   <Trash2 className="size-3.5" />
@@ -327,6 +314,8 @@ function LiveRoleManager({
               <p className="mb-4 rounded-lg border border-glitch-border/70 bg-glitch-surface/30 px-3 py-2 text-sm text-glitch-muted">
                 {t("roles.readOnly", { reason: t(editGate.reason) })}
               </p>
+            ) : selected.isDefault ? (
+              <p className="mb-4 text-sm text-glitch-muted">{t("roles.everyoneHint")}</p>
             ) : (
               <div className="mb-4 flex gap-2">
                 <Input
@@ -392,6 +381,14 @@ function LiveRoleManager({
                                         (b) => b !== p.bit,
                                       )
                                     : [...selected.allowBits, p.bit];
+                                  if (
+                                    !checked &&
+                                    selected.isDefault &&
+                                    POWERFUL_BITS.has(p.bit) &&
+                                    !window.confirm(t("roles.everyoneConfirm", { permission: t(`permissions.bits.${p.bit}.label`) }))
+                                  ) {
+                                    return;
+                                  }
                                   void patchSelected({
                                     ...selected,
                                     allowBits: nextBits,

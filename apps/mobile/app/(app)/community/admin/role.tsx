@@ -2,15 +2,17 @@
  * Edit one role: name, colour and its allowed permissions, grouped as on the
  * web. A switch is off-limits when the caller does not hold that bit
  * (ADMINISTRATOR holds all). Each change is saved at once with the role's
- * version; Community checks the hierarchy and the bits again.
+ * version; Community checks the hierarchy and the bits again. For @everyone
+ * only the permissions change, and a management permission asks first.
  */
 import type { PermissionBit } from "@glitch/client/community/types";
+import { POWERFUL_BITS } from "@glitch/client/community/role-order";
 import { useQuery } from "@tanstack/react-query";
 import { Stack, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { ROLE_COLORS } from "@/components/admin/roles";
-import { run } from "@/components/admin/common";
+import { confirm, run } from "@/components/admin/common";
 import { ErrorRetry, Loading, Muted } from "@/components/ui";
 import { t } from "@/i18n";
 import { admin, adminKeys, bitString, roleBits, usePermissions } from "@/lib/admin";
@@ -40,7 +42,10 @@ export default function RoleEditor() {
     const next = new Set(allow);
     if (on) next.add(bit);
     else next.delete(bit);
-    void patch({ allow_bits: bitString(next) });
+    const apply = () => void patch({ allow_bits: bitString(next) });
+    if (on && role.is_default && POWERFUL_BITS.has(bit)) {
+      confirm(t("roles.everyoneConfirm", { permission: t(`permissions.bits.${bit}.label`) }), t("overrides.states.ALLOW"), apply, t("roles.everyoneWarning"));
+    } else apply();
   };
   const saveName = () => {
     const n = (name ?? role.name).trim();
@@ -51,6 +56,7 @@ export default function RoleEditor() {
   return (
     <ScrollView contentContainerStyle={styles.pad} keyboardShouldPersistTaps="handled">
       <Stack.Screen options={{ title: role.name }} />
+      {role.is_default ? <Muted>{t("roles.everyoneHint")}</Muted> : (<>
       <Text style={styles.label}>{t("roles.name")}</Text>
       <TextInput
         style={styles.input}
@@ -79,6 +85,7 @@ export default function RoleEditor() {
           );
         })}
       </View>
+      </>)}
       <Muted style={styles.hint}>{t("roles.grantHint")}</Muted>
       {PERMISSION_GROUPS.map((g) => (
         <View key={g.id} style={styles.group}>

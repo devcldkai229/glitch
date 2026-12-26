@@ -1,4 +1,4 @@
-/** Admin → General: name, description, visibility and join policy (MANAGE_COMMUNITY). */
+/** Admin → General: icon, banner, topics, name, description, visibility and join policy (MANAGE_COMMUNITY). */
 import type { CommunityVisibility, JoinPolicy } from "@glitch/client/community/types";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -10,6 +10,7 @@ import { t } from "@/i18n";
 import { admin, adminKeys } from "@/lib/admin";
 import { qk } from "@/lib/query";
 import { colors, fonts, space } from "@/theme";
+import { AppearanceSection } from "./appearance";
 import { run } from "./common";
 
 export function GeneralTab({ communityId }: { communityId: string }) {
@@ -54,6 +55,7 @@ export function GeneralTab({ communityId }: { communityId: string }) {
 
   return (
     <FormScreen top={false}>
+      <AppearanceSection header={h} />
       <Field label={t("create.name")} value={n} onChangeText={setName} maxLength={100} />
       <Field label={t("create.description")} value={d} onChangeText={setDescription} multiline maxLength={1000} />
       <Text style={styles.label}>{t("create.visibility")}</Text>

@@ -1,10 +1,11 @@
 /**
  * Admin → Roles (MANAGE_ROLES): roles by priority, new role, open the
- * editor; long press to move up or down or delete. The default (@everyone)
- * and managed roles cannot be edited here, as on the web. Community checks
- * the hierarchy again.
+ * editor; long press to move up or down or delete. @everyone opens the
+ * editor for its permissions only (it cannot move or be deleted); managed
+ * roles are read-only. Community checks the hierarchy again.
  */
 import type { RoleDto } from "@glitch/client/api/community-types";
+import { moveRole, sortRoles } from "@glitch/client/community/role-order";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { FlatList, StyleSheet, View } from "react-native";
@@ -17,12 +18,12 @@ import { confirm, Row, run } from "./common";
 
 export const ROLE_COLORS = ["#38bdf8", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf", "#94a3b8"];
 
-const editable = (r: RoleDto) => !r.is_default && !r.is_managed;
+const custom = (r: RoleDto) => !r.is_default && !r.is_managed;
 
 export function RolesTab({ communityId }: { communityId: string }) {
   const q = useQuery({ queryKey: adminKeys.roles(communityId), queryFn: () => admin.roles(communityId) });
   const keys = [adminKeys.roles(communityId)];
-  const roles = [...(q.data?.items ?? [])].sort((a, b) => b.priority - a.priority);
+  const roles = sortRoles((q.data?.items ?? []).map((r) => ({ ...r, isDefault: r.is_default })));
 
   const openEditor = (roleId: string) => router.push({ pathname: "/community/admin/role", params: { communityId, roleId } });
 
@@ -39,25 +40,15 @@ export function RolesTab({ communityId }: { communityId: string }) {
         }, keys),
     });
 
-  // Swap priorities with the neighbour (both versions sent, Community rejects a stale one).
-  const move = (i: number, dir: -1 | 1) => {
-    const a = roles[i];
-    const b = roles[i + dir];
-    if (!a || !b || !editable(b)) return;
-    void run(
-      () =>
-        admin.reorderRoles(communityId, [
-          { role_id: a.id, priority: b.priority, version: a.version },
-          { role_id: b.id, priority: a.priority, version: b.version },
-        ]),
-      keys,
-    );
+  const move = (r: RoleDto, dir: "up" | "down") => {
+    const body = moveRole(roles, r.id, dir);
+    if (body?.length) void run(() => admin.reorderRoles(communityId, body), keys);
   };
 
   const more = (r: RoleDto, i: number) => {
     const actions: SheetAction[] = [{ label: t("roles.edit"), icon: "create-outline", onPress: () => openEditor(r.id) }];
-    if (i > 0 && editable(roles[i - 1]!)) actions.push({ label: t("roles.moveUp"), icon: "arrow-up", onPress: () => move(i, -1) });
-    if (i < roles.length - 1 && editable(roles[i + 1]!)) actions.push({ label: t("roles.moveDown"), icon: "arrow-down", onPress: () => move(i, 1) });
+    if (i > 0) actions.push({ label: t("roles.moveUp"), icon: "arrow-up", onPress: () => move(r, "up") });
+    if (roles[i + 1] && !roles[i + 1]!.is_default) actions.push({ label: t("roles.moveDown"), icon: "arrow-down", onPress: () => move(r, "down") });
     actions.push({
       label: t("roles.delete"),
       icon: "trash-outline",
@@ -79,8 +70,8 @@ export function RolesTab({ communityId }: { communityId: string }) {
           title={item.name}
           subtitle={item.is_default ? t("roles.defaultHint") : item.is_managed ? t("roles.managedHint") : undefined}
           right={<View style={[styles.dot, { backgroundColor: item.color_hex || "#94a3b8" }]} />}
-          onPress={editable(item) ? () => openEditor(item.id) : undefined}
-          onLongPress={editable(item) ? () => more(item, index) : undefined}
+          onPress={!item.is_managed ? () => openEditor(item.id) : undefined}
+          onLongPress={custom(item) ? () => more(item, index) : undefined}
         />
       )}
     />

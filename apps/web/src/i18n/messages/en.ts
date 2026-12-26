@@ -1121,7 +1121,9 @@ export const en = {
     deleteFailed: "Could not delete the role.",
     reordered: "Roles reordered.",
     reorderFailed: "Could not reorder the roles.",
-    managedReason: "Managed and default roles can't be deleted or freely changed.",
+    managedReason: "Managed roles can't be deleted or changed.",
+    everyoneHint: "Every member has these permissions. Other roles add to them.",
+    everyoneConfirm: "Give “{permission}” to every member, including new ones?",
     priorityReason: "You can't edit a role at or above your highest role.",
   },
   memberSheet: {

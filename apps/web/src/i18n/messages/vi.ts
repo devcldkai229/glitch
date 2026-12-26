@@ -1119,7 +1119,9 @@ export const vi: Messages = {
     deleteFailed: "Không xoá được vai trò.",
     reordered: "Đã sắp xếp lại vai trò.",
     reorderFailed: "Không sắp xếp lại được vai trò.",
-    managedReason: "Không thể xoá hoặc tuỳ ý thay đổi vai trò mặc định và vai trò được quản lý.",
+    managedReason: "Không thể xoá hoặc thay đổi vai trò được quản lý.",
+    everyoneHint: "Mọi thành viên đều có các quyền này. Vai trò khác cộng thêm vào.",
+    everyoneConfirm: "Cấp “{permission}” cho mọi thành viên, kể cả người mới vào?",
     priorityReason: "Bạn không thể sửa vai trò bằng hoặc cao hơn vai trò cao nhất của mình.",
   },
   memberSheet: {

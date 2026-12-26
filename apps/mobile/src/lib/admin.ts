@@ -25,6 +25,7 @@ import type {
   PatchChannelBodyDto,
   PatchCommunityBodyDto,
   RoleDto,
+  UploadUrlResponseDto,
 } from "@glitch/client/api/community-types";
 import { bitStringFromPermissionBits, permissionBitsFromBitString, permissionBitSetFromBitString } from "@glitch/client/community/bitstring";
 import type { PermissionBit } from "@glitch/client/community/types";
@@ -54,6 +55,8 @@ export const admin = {
     api<CreateCommunityResponseDto>("POST", `${C}/communities`, { body, headers: { "Idempotency-Key": Crypto.randomUUID() } }),
   header: (id: string) => api<CommunityHeaderDto>("GET", base(id)),
   patch: (id: string, body: PatchCommunityBodyDto) => api<CommunityHeaderDto>("PATCH", base(id), { body, ifMatch: body.version }),
+  uploadUrl: (id: string, kind: "icon" | "banner", contentType: string, size: number) =>
+    api<UploadUrlResponseDto>("POST", `${base(id)}/assets/upload-url`, { body: { asset_kind: kind, content_type: contentType, size } }),
   myPermissions: (id: string) => api<MyPermissionsDto>("GET", `${base(id)}/me/permissions`),
 
   createCategory: (id: string, name: string) => api<CategoryDto>("POST", `${base(id)}/categories`, { body: { name } }),
@@ -103,6 +106,15 @@ export const admin = {
   createInvite: (id: string, body: CreateInviteBodyDto) => api<InviteDto>("POST", `${base(id)}/invites`, { body }),
   revokeInvite: (id: string, invite: InviteDto) => api<InviteDto>("DELETE", `${base(id)}/invites/${enc(invite.id)}`, { ifMatch: invite.version }),
 };
+
+/** Uploads a picked image and returns its object key (the caller PATCHes it in). */
+export async function uploadCommunityAsset(id: string, kind: "icon" | "banner", file: { uri: string; type: string; size: number }): Promise<string> {
+  const intent = await admin.uploadUrl(id, kind, file.type, file.size);
+  const blob = await (await fetch(file.uri)).blob();
+  const res = await fetch(intent.upload_url, { method: intent.method || "PUT", headers: { "Content-Type": intent.content_type }, body: blob });
+  if (!res.ok) throw new Error("upload_failed");
+  return intent.object_key;
+}
 
 /** The caller's community-wide permission bits (UI hints only). */
 export function usePermissions(communityId: string) {
