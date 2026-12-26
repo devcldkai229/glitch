@@ -28,7 +28,7 @@ TOPIC_ARN=$(aws sns create-topic --name "$TOPIC" --query TopicArn --output text)
 echo "[glitch-localstack] topic $TOPIC_ARN"
 
 # Per-queue filter on the event_type attribute: each consumer receives only
-# what it handles. Queues without an entry (realtime, search, moderation)
+# what it handles. Queues without an entry (realtime, search)
 # receive every durable event.
 declare -A FILTERS=(
   [glitch-local-notification]='{"event_type":["message.created","message.edited","message.deleted","message.author_purged","member.kicked","member.banned","member.joined","member.left","community.ownership_transferred","identity.user.deletion_started","identity.friend.requested","identity.friend.accepted","broadcast.started","payment.succeeded","payment.failed","payment.refunded","payment.refund_failed","voice_memory.report.ready","voice_memory.action_item.confirmed","catchup.digest_ready"]}'
@@ -43,6 +43,8 @@ declare -A FILTERS=(
   [glitch-local-lens]='{"event_type":[{"prefix":"lens."}]}'
   # Lens itself (scale review S1): attachments arrive by event, revocation follows deletes.
   [glitch-local-lens-ingest]='{"event_type":["message.created","message.deleted","message.author_purged","channel.deleted","community.deleting","community.ai_settings_changed"]}'
+  # AI Moderation (AI-1): messages to judge, people's verdicts, erasure and consent.
+  [glitch-local-moderation]='{"event_type":["message.created","message.edited","message.deleted","message.author_purged","message.report_resolved","community.deleting","community.ai_settings_changed"]}'
   [glitch-local-community-discovery]='{"event_type":["message.created","message.deleted","message.author_purged","thread.created","thread.updated","member.joined","member.left","glint.published","glint.updated","glint.removed","glint.engagement"]}'
 )
 

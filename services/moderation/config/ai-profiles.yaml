@@ -1,0 +1,35 @@
+# Model routing for services/moderation (AI-1, GL-ADR-070).
+# Local models only: a community's messages are never sent to an outside
+# provider to be judged. Adding one here needs the owner's decision.
+providers:
+  ollama:
+    base_url: http://127.0.0.1:11434   # OLLAMA_BASE_URL overrides
+    max_concurrency: 1
+    queue_wait_s: 20
+    embed_concurrency: 2
+    embed_queue_wait_s: 10
+    num_ctx: 4096
+    keep_alive: 30m
+
+profiles:
+  # Only messages the classifier is unsure about (0.5 to 0.95).
+  moderation.judge:
+    chain: [ollama:qwen2.5:latest]
+    max_out: 60
+    timeout_s: 20
+    temperature: 0.0
+
+  # Loads the judging model once at worker start. A cold load can take longer
+  # than the judge's own timeout, and a request that times out cancels the load.
+  moderation.warm:
+    chain: [ollama:qwen2.5:latest]
+    max_out: 1
+    timeout_s: 180
+    temperature: 0.0
+
+embeddings:
+  # The classifier's weights belong to this model: changing it needs a new
+  # classifier (eval/train_classifier.py), and the worker refuses a mismatch.
+  messages:
+    model: ollama:bge-m3
+    dimensions: 1024

@@ -161,7 +161,7 @@ if (-not $dbPw) { throw "Identity DATABASE_URL must carry the local Postgres rol
 $dbPwEnc = [System.Uri]::EscapeDataString($dbPw)
 
 $existing = @{}
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory", "qa", "catchup", "lens")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory", "qa", "catchup", "lens", "moderation")) {
   $existing[$n] = Read-DotEnv (Join-Path (& $svcDir $n) ".env")
 }
 $all = @($idEnv) + @($existing.Values)
@@ -175,6 +175,8 @@ $keys = @{
   MESSAGING_BOT_KEY               = Get-Or-NewKey "MESSAGING_BOT_KEY" @($existing["messaging"], $existing["qa"])
   # Lens channel files (AI-9): attachment list + CLEAN presign, Lens only.
   MESSAGING_LENS_KEY              = Get-Or-NewKey "MESSAGING_LENS_KEY" @($existing["messaging"], $existing["lens"])
+  # AI Moderation (AI-1): files AI reports and hides messages; Moderation only.
+  MESSAGING_MODERATION_KEY        = Get-Or-NewKey "MESSAGING_MODERATION_KEY" @($existing["messaging"], $existing["moderation"])
   SUBSCRIPTION_INTERNAL_API_KEY   = Get-Or-NewKey "SUBSCRIPTION_INTERNAL_API_KEY" @($existing["subscription"])
   SUBSCRIPTION_QUOTA_KEY          = Get-Or-NewKey "SUBSCRIPTION_QUOTA_KEY" @($existing["subscription"])
   # Payment Service → Subscription callback (GL-ADR-059), its own caller class.
@@ -302,7 +304,7 @@ $idVals["AUTH_OPS_MFA_KEY_FILE"] = $opsMfaKey
 $idVals["OPS_BFF_KEY"] = Get-Or-NewKey "OPS_BFF_KEY" @($idEnv)
 # One key per service that checks operators with Identity (GL-ADR-068).
 $opsKeys = @{}
-foreach ($n in @("payment", "commerce", "subscription", "community", "messaging", "broadcast", "media", "publishing", "cosmetics", "search", "qa", "catchup", "interpreter", "voice-memory", "lens")) {
+foreach ($n in @("payment", "commerce", "subscription", "community", "messaging", "broadcast", "media", "publishing", "cosmetics", "search", "qa", "catchup", "interpreter", "voice-memory", "lens", "moderation")) {
   $opsKeys[$n] = Get-Or-NewKey "OPS_SERVICE_KEY" @($existing[$n])
 }
 $idVals["OPS_SERVICE_KEYS"] = (($opsKeys.Keys | Sort-Object) | ForEach-Object { "$($_):$($opsKeys[$_])" }) -join ","
@@ -319,7 +321,7 @@ Set-DotEnv $dockerEnvPath @{
   TRAEFIK_DASHBOARD_PORT = "8079"
 } "deploy/docker"
 
-foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory", "qa", "catchup", "lens")) {
+foreach ($n in @("community", "messaging", "notification", "realtime", "subscription", "search", "media", "cosmetics", "publishing", "broadcast", "commerce", "payment", "interpreter", "voice-memory", "qa", "catchup", "lens", "moderation")) {
   $dir = & $svcDir $n
   $envPath = Join-Path $dir ".env"
   if (-not (Test-Path -LiteralPath $envPath)) {
@@ -350,7 +352,7 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
         if ($PublicCdnUrl -notmatch '^https://[a-z0-9.-]+/?$') { throw "-PublicCdnUrl must look like https://dxxxx.cloudfront.net" }
         $v["STICKER_PUBLIC_BASE_URL"] = $PublicCdnUrl.TrimEnd("/")
       }
-      foreach ($k in @("MESSAGING_INTERNAL_API_KEY", "MESSAGING_CONTENT_DELETION_KEY", "MESSAGING_RETENTION_KEY", "MESSAGING_BOT_KEY", "MESSAGING_LENS_KEY")) { $v[$k] = $keys[$k] }
+      foreach ($k in @("MESSAGING_INTERNAL_API_KEY", "MESSAGING_CONTENT_DELETION_KEY", "MESSAGING_RETENTION_KEY", "MESSAGING_BOT_KEY", "MESSAGING_LENS_KEY", "MESSAGING_MODERATION_KEY")) { $v[$k] = $keys[$k] }
       $q = Get-SqsEnv "messaging" "ERASURE_SQS_QUEUE_URL"; foreach ($k in $q.Keys) { $v[$k] = $q[$k] }
       # Upload plan limits (#13) and monthly storage quota (#14–#16).
       $v["SUBSCRIPTION_INTERNAL_URL"] = "http://127.0.0.1:8086"; $v["SUBSCRIPTION_INTERNAL_API_KEY"] = $keys.SUBSCRIPTION_INTERNAL_API_KEY
@@ -431,6 +433,14 @@ foreach ($n in @("community", "messaging", "notification", "realtime", "subscrip
       $v["PORT"] = "8097"; $v["HTTP_BIND"] = "127.0.0.1"; $v["METRICS_PORT"] = "9197"; $v["WORKER_METRICS_PORT"] = "9297"
       $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"
       $v["MEDIA_INTERNAL_URL"] = "http://127.0.0.1:8087"; $v["MEDIA_INTERNAL_API_KEY"] = $keys.MEDIA_INTERNAL_API_KEY
+      $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
+    }
+    "moderation" {
+      # AI Moderation (AI-1, GL-ADR-070): local models only; files findings with Messaging.
+      foreach ($k in @("CACHE_REDIS_ADDRS", "CACHE_REDIS_HOST_REMAP", "COMMUNITY_INTERNAL_URL")) { $v.Remove($k) }
+      $v["PORT"] = "8101"; $v["HTTP_BIND"] = "127.0.0.1"; $v["METRICS_PORT"] = "9201"; $v["WORKER_METRICS_PORT"] = "9301"
+      $v["MESSAGING_INTERNAL_URL"] = "http://127.0.0.1:8083"; $v["MESSAGING_MODERATION_KEY"] = $keys.MESSAGING_MODERATION_KEY
+      $sqs = Get-SqsEnv "moderation"; foreach ($k in $sqs.Keys) { $v[$k] = $sqs[$k] }
       $v["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
     }
     "voice-memory" {
@@ -561,7 +571,7 @@ Set-DotEnv $webEnv @{
   SEARCH_INTERNAL_URL = "http://127.0.0.1:8090"; MEDIA_INTERNAL_URL = "http://127.0.0.1:8087"
   COSMETICS_INTERNAL_URL = "http://127.0.0.1:8091"
   PUBLISHING_INTERNAL_URL = "http://127.0.0.1:8092"; BROADCAST_INTERNAL_URL = "http://127.0.0.1:8093"
-  COMMERCE_INTERNAL_URL = "http://127.0.0.1:8094"; INTERPRETER_INTERNAL_URL = "http://127.0.0.1:8097"; VOICE_MEMORY_INTERNAL_URL = "http://127.0.0.1:8098"; QA_INTERNAL_URL = "http://127.0.0.1:8088"; CATCHUP_INTERNAL_URL = "http://127.0.0.1:8089"; LENS_INTERNAL_URL = "http://127.0.0.1:8100"
+  COMMERCE_INTERNAL_URL = "http://127.0.0.1:8094"; INTERPRETER_INTERNAL_URL = "http://127.0.0.1:8097"; VOICE_MEMORY_INTERNAL_URL = "http://127.0.0.1:8098"; QA_INTERNAL_URL = "http://127.0.0.1:8088"; CATCHUP_INTERNAL_URL = "http://127.0.0.1:8089"; LENS_INTERNAL_URL = "http://127.0.0.1:8100"; MODERATION_INTERNAL_URL = "http://127.0.0.1:8101"
   NEXT_PUBLIC_REALTIME_WS_URL = "ws://127.0.0.1:8084/ws"; NEXT_PUBLIC_LIVE_BOARD_WS_URL = "ws://127.0.0.1:8095/live/board"
   IDENTITY_INTERNAL_KEY = $keys.IDENTITY_INTERNAL_API_KEY
   NEXT_PUBLIC_COMMUNITY_DATA_SOURCE = "live"; NEXT_PUBLIC_MESSAGING_DATA_SOURCE = "live"

@@ -23,6 +23,7 @@ CREATE SCHEMA IF NOT EXISTS voice_memory;
 CREATE SCHEMA IF NOT EXISTS qa;
 CREATE SCHEMA IF NOT EXISTS catchup;
 CREATE SCHEMA IF NOT EXISTS lens;
+CREATE SCHEMA IF NOT EXISTS moderation;
 
 -- Migration owners (DDL) and runtime app roles (DML) per context
 DO $$
@@ -167,11 +168,17 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lens_app') THEN
     EXECUTE format('CREATE ROLE lens_app LOGIN PASSWORD %L', local_pw);
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'moderation_migrate') THEN
+    EXECUTE format('CREATE ROLE moderation_migrate LOGIN PASSWORD %L', local_pw);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'moderation_app') THEN
+    EXECUTE format('CREATE ROLE moderation_app LOGIN PASSWORD %L', local_pw);
+  END IF;
 END
 $$;
 
 -- migrate CLIs may run CREATE SCHEMA IF NOT EXISTS (needs DB CREATE)
-GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate, media_migrate, cosmetics_migrate, publishing_migrate, broadcast_migrate, commerce_migrate, payment_migrate, interpreter_migrate, voice_memory_migrate, qa_migrate, catchup_migrate, lens_migrate;
+GRANT CREATE ON DATABASE glitch TO identity_migrate, community_migrate, messaging_migrate, subscription_migrate, notification_migrate, realtime_migrate, search_migrate, media_migrate, cosmetics_migrate, publishing_migrate, broadcast_migrate, commerce_migrate, payment_migrate, interpreter_migrate, voice_memory_migrate, qa_migrate, catchup_migrate, lens_migrate, moderation_migrate;
 
 -- Ownership + grants: migrate owns schema; app has DML only after migrations
 GRANT USAGE, CREATE ON SCHEMA identity TO identity_migrate;
@@ -234,6 +241,9 @@ ALTER SCHEMA catchup OWNER TO catchup_migrate;
 GRANT USAGE, CREATE ON SCHEMA lens TO lens_migrate;
 GRANT USAGE ON SCHEMA lens TO lens_app;
 ALTER SCHEMA lens OWNER TO lens_migrate;
+GRANT USAGE, CREATE ON SCHEMA moderation TO moderation_migrate;
+GRANT USAGE ON SCHEMA moderation TO moderation_app;
+ALTER SCHEMA moderation OWNER TO moderation_migrate;
 
 -- Default privileges so future tables created by migrate are usable by app
 ALTER DEFAULT PRIVILEGES FOR ROLE identity_migrate IN SCHEMA identity
@@ -314,3 +324,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE lens_migrate IN SCHEMA lens
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO lens_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE lens_migrate IN SCHEMA lens
   GRANT USAGE, SELECT ON SEQUENCES TO lens_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE moderation_migrate IN SCHEMA moderation
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO moderation_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE moderation_migrate IN SCHEMA moderation
+  GRANT USAGE, SELECT ON SEQUENCES TO moderation_app;

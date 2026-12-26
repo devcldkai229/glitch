@@ -18,12 +18,15 @@
 .EXAMPLE
   .\tools\run-all.ps1
   .\tools\run-all.ps1 -Visible
+  .\tools\run-all.ps1 -Only community,messaging,search-chunker -SkipStop
   pnpm services:run
   pnpm services:run:visible
 #>
 [CmdletBinding()]
 param(
   [switch]$SkipStop,
+  # Start only these processes (names as in tools/run-logs, e.g. messaging, search-chunker).
+  [string[]]$Only = @(),
   [switch]$Visible
 )
 
@@ -56,6 +59,16 @@ Write-Host "=== GLITCH run-all (host, $modeLabel) ===" -ForegroundColor Cyan
 # Hidden mode runs prebuilt binaries (services/<svc>/bin/<cmd>.exe): no
 # PowerShell or `go run` wrapper per process, which saves about 100 MB per unit.
 $units = @(Get-GlitchProcessUnits -Repo $repo)
+# `powershell -File` passes "a,b" as one string.
+$Only = @($Only | ForEach-Object { $_ -split "," } | Where-Object { $_ })
+if ($Only.Count -gt 0) {
+  $unknown = @($Only | Where-Object { $_ -notin $units.Name })
+  if ($unknown.Count -gt 0) {
+    Write-Host "ERROR: unknown process: $($unknown -join ', ')" -ForegroundColor Red
+    exit 1
+  }
+  $units = @($units | Where-Object { $_.Name -in $Only })
+}
 if (-not $Visible) {
   foreach ($d in ($units | Where-Object { $_.Run -like "go run*" } | Select-Object -ExpandProperty Dir -Unique)) {
     Write-Host "[build] $(Split-Path $d -Leaf)" -ForegroundColor DarkGray
@@ -203,7 +216,10 @@ exit `$LASTEXITCODE
   Start-Sleep -Milliseconds 250
 }
 if ($workerPids.Count -gt 0) {
-  $workerPids | Set-Content -LiteralPath (Join-Path $logDir "workers.pids") -Encoding ascii
+  # With -SkipStop, workers of an earlier launch may still run: keep them listed.
+  $pidFile = Join-Path $logDir "workers.pids"
+  if ($SkipStop) { $workerPids | Add-Content -LiteralPath $pidFile -Encoding ascii }
+  else { $workerPids | Set-Content -LiteralPath $pidFile -Encoding ascii }
 }
 
 Start-Sleep -Seconds 2
