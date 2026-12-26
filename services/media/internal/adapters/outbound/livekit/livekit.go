@@ -197,7 +197,7 @@ func (c *Client) Verify(token string) (string, string, error) {
 	if v.APIKey() != c.key {
 		return "", "", errors.New("livekit: unknown api key")
 	}
-	grants, err := v.Verify(c.secret)
+	_, grants, err := v.Verify(c.secret)
 	if err != nil {
 		return "", "", err
 	}

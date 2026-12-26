@@ -118,7 +118,11 @@ jobs:
         run: |
           pipx install "uv==${UV_VERSION}"
           uv export --frozen --all-packages --no-dev --no-emit-workspace --format requirements-txt -o "$RUNNER_TEMP/py-requirements.txt"
-          uvx pip-audit@2.10.0 -r "$RUNNER_TEMP/py-requirements.txt" --disable-pip --require-hashes
+          # CVE-2026-137940 (Pillow <= 13.0.0) has no fixed release. Only ImageMath divide/modulo is
+          # affected, and the guard below fails the build if anything here starts to use ImageMath.
+          # Remove both when Pillow ships a fix.
+          if git grep -n ImageMath -- '*.py'; then echo '::error::ImageMath is affected by CVE-2026-137940'; exit 1; fi
+          uvx pip-audit@2.10.0 -r "$RUNNER_TEMP/py-requirements.txt" --disable-pip --require-hashes --ignore-vuln CVE-2026-137940
 
       - name: SBOM (CycloneDX)
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4

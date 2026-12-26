@@ -225,7 +225,7 @@ Identity's application packages import `adapters/outbound/postgres` for `ErrNotF
 | Host APIs | `pnpm services:run` / `services:stop` / `services:logs` / `services:migrate` (PowerShell, Windows). `services:run` also starts Messaging workers `outbox-relay` and `asset-scanner` (logs `run-logs/messaging-<worker>.log`; the scanner exits when S3 is unset) |
 | Terraform static | `terraform fmt -check -recursive` (in `infra/terraform`), `terraform init -backend=false && terraform validate` per root |
 
-Toolchains pinned: Go `1.26` per `go.mod` (toolchain 1.26.11), Next 16.4.2, React 19.3, Nx 22.7.12, Terraform 1.9.8 in CI, Postgres 17 (digest-pinned) in Compose and tests.
+Toolchains pinned: Go `1.26` per `go.mod` (toolchain 1.26.12), Next 16.4.2, React 19.3, Nx 22.7.12, Terraform 1.9.8 in CI, Postgres 17 (digest-pinned) in Compose and tests.
 
 ## 8. CI ([ci.yml](../../.github/workflows/ci.yml))
 

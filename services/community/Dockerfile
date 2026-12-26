@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.26.11-alpine AS build
+FROM golang:1.26.12-alpine AS build
 # Built from the repository root (GL-ADR-050): the shared module is a local replace.
 WORKDIR /src/services/community
 COPY libs/go/platform /src/libs/go/platform
