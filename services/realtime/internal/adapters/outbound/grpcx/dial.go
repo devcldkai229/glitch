@@ -12,6 +12,9 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/obsgrpc"
 )
 
 // MetadataKey carries the internal key.
@@ -30,8 +33,9 @@ const MinKeyLen = 16
 
 // Dial returns a lazily connecting client connection, or nil when addr is
 // empty (callers then use REST). A configured address without a usable key
-// is a startup error, not a silent stream of Unauthenticated calls.
-func Dial(addr, internalKey string) (*grpc.ClientConn, error) {
+// is a startup error, not a silent stream of Unauthenticated calls. Extra
+// interceptors (the dependency's circuit breaker) run inside the trace span.
+func Dial(addr, internalKey string, extra ...grpc.UnaryClientInterceptor) (*grpc.ClientConn, error) {
 	if addr == "" {
 		return nil, nil
 	}
@@ -40,6 +44,8 @@ func Dial(addr, internalKey string) (*grpc.ClientConn, error) {
 	}
 	return grpc.NewClient(addr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		// Trace context, baggage and RED metrics on every call (GL-ADR-061).
+		grpc.WithChainUnaryInterceptor(append([]grpc.UnaryClientInterceptor{obsgrpc.UnaryClient(obs.ServiceName(), addr)}, extra...)...),
 		grpc.WithPerRPCCredentials(keyCreds{key: internalKey}),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 30 * time.Second, Timeout: 10 * time.Second, PermitWithoutStream: true}),
 	)

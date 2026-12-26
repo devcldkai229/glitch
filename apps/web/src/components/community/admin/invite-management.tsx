@@ -22,6 +22,12 @@ import { communityQueryKeys } from "@/lib/community/query-keys";
 import { ListSkeleton } from "@/components/common/states";
 import { useFormat, useT } from "@/i18n/provider";
 
+/** Full link the invitee opens (or pastes on Discover); the page previews and redeems the code. */
+function inviteLink(code: string): string {
+  const origin = typeof window === "undefined" ? "" : window.location.origin;
+  return `${origin}/invite/${encodeURIComponent(code)}`;
+}
+
 export function InviteManagement({ community }: { community: CommunityWorld }) {
   const { accessToken, can } = useLiveCommunityGate();
   return (
@@ -350,13 +356,13 @@ function LiveInvites({
             </DialogDescription>
           </DialogHeader>
           <code className="block break-all rounded-lg border border-glitch-border bg-glitch-surface/50 px-3 py-2 font-mono text-sm">
-            {rawCode}
+            {rawCode ? inviteLink(rawCode) : null}
           </code>
           <DialogFooter>
             <Button
               type="button"
               onClick={() => {
-                if (rawCode) void navigator.clipboard?.writeText(rawCode);
+                if (rawCode) void navigator.clipboard?.writeText(inviteLink(rawCode));
                 setRawCode(null);
               }}
             >

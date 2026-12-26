@@ -17,6 +17,10 @@ describe("matchMessagingRoute", () => {
     });
     assert.equal(matchMessagingRoute("post", ["threads", C, "messages"])?.shape, "message");
     assert.equal(matchMessagingRoute("PUT", ["channels", C, "pins", M])?.shape, "none");
+    assert.equal(matchMessagingRoute("POST", ["channels", C, "messages", M, "reports"])?.shape, "none");
+    assert.equal(matchMessagingRoute("GET", ["communities", C, "reports"])?.shape, "reports");
+    assert.equal(matchMessagingRoute("POST", ["reports", M, "resolve"])?.shape, "none");
+    assert.equal(matchMessagingRoute("GET", ["reports", M]), null);
     assert.equal(matchMessagingRoute("PATCH", ["threads", C])?.shape, "thread");
     assert.equal(matchMessagingRoute("GET", ["channels", C, "messages", M, "revisions"])?.shape, "revisions");
   });
@@ -73,10 +77,31 @@ describe("collectProfileIds", () => {
       ["a", "b"],
     );
     assert.deepEqual(collectProfileIds("pins", { items: [{ message: { author_id: "a" }, pinned_by: "m" }] }).sort(), ["a", "m"]);
+    assert.deepEqual(collectProfileIds("reports", { items: [{ message: { author_id: "a" }, resolved_by: "m", reporter_id: "x" }] }).sort(), ["a", "m"]);
     assert.deepEqual(collectProfileIds("reactors", { user_ids: ["x", "y", "x"] }), ["x", "y"]);
     assert.deepEqual(collectProfileIds("revisions", { items: [{ editor_id: "e" }, { editor_id: null }] }), ["e"]);
     assert.deepEqual(collectProfileIds("replies", { thread: { created_by: "c" }, items: [{ author_id: "a" }] }).sort(), ["a", "c"]);
     assert.deepEqual(collectProfileIds("none", { items: [{ author_id: "a" }] }), []);
     assert.deepEqual(collectProfileIds("items", null), []);
+  });
+});
+
+describe("direct messages (GL-ADR-031)", () => {
+  const id = "01a30000-0000-7000-8000-0000000000d1";
+  it("allows the inbox routes only", () => {
+    assert.equal(matchMessagingRoute("POST", ["dms"])?.shape, "dm");
+    assert.equal(matchMessagingRoute("GET", ["dms"])?.shape, "dms");
+    assert.equal(matchMessagingRoute("GET", ["dms", "unread"])?.shape, "none");
+    assert.equal(matchMessagingRoute("GET", ["dms", id])?.servicePath, `/v1/dms/${id}`);
+    assert.equal(matchMessagingRoute("DELETE", ["dms", id])?.shape, "none");
+    assert.equal(matchMessagingRoute("PATCH", ["dms", id]), null);
+    assert.equal(matchMessagingRoute("GET", ["dms", "not-a-uuid"]), null);
+  });
+  it("collects peers and last authors", () => {
+    assert.deepEqual(
+      collectProfileIds("dms", { items: [{ peer_user_id: "p", last_message: { author_id: "me" } }, { peer_user_id: "q" }] }).sort(),
+      ["me", "p", "q"],
+    );
+    assert.deepEqual(collectProfileIds("dm", { peer_user_id: "p" }), ["p"]);
   });
 });

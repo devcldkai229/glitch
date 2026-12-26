@@ -1,17 +1,19 @@
 import { z } from "zod";
 
 // Messages are i18n keys (src/i18n), translated where they are shown.
-// Messages are i18n keys (src/i18n), translated where they are shown.
-// Messages are i18n keys (src/i18n), translated where they are shown.
+
+/** The GLITCH password policy (Identity register.ValidatePassword). */
+const newPassword = z
+  .string()
+  .min(12, "auth.validation.passwordLength")
+  .regex(/[a-z]/, "auth.validation.passwordLower")
+  .regex(/[A-Z]/, "auth.validation.passwordUpper")
+  .regex(/[0-9]/, "auth.validation.passwordNumber");
+
 export const registerFormSchema = z
   .object({
     email: z.email("auth.validation.email"),
-    password: z
-      .string()
-      .min(12, "auth.validation.passwordLength")
-      .regex(/[a-z]/, "auth.validation.passwordLower")
-      .regex(/[A-Z]/, "auth.validation.passwordUpper")
-      .regex(/[0-9]/, "auth.validation.passwordNumber"),
+    password: newPassword,
     confirmPassword: z.string().min(1, "auth.validation.confirmRequired"),
   })
   .refine((data) => data.password === data.confirmPassword, {
@@ -52,9 +54,16 @@ export const otpSchema = z.object({
 
 export type OtpFormValues = z.infer<typeof otpSchema>;
 
-export const forgotPasswordFormSchema = z.object({
-  email: z.email("auth.validation.email"),
-  code: z.string().regex(/^\d{6}$/, "auth.validation.code"),
-});
+export const forgotPasswordFormSchema = z
+  .object({
+    email: z.email("auth.validation.email"),
+    code: z.string().regex(/^\d{6}$/, "auth.validation.code"),
+    password: newPassword,
+    confirmPassword: z.string().min(1, "auth.validation.confirmRequired"),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: "auth.validation.mismatch",
+    path: ["confirmPassword"],
+  });
 
 export type ForgotPasswordFormValues = z.infer<typeof forgotPasswordFormSchema>;

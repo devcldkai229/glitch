@@ -78,6 +78,9 @@ def test_time_phrases_vi_en() -> None:
     assert y is not None and y.start.date().isoformat() == "2026-11-19"
     n = parse_time_range("3 ngày qua có gì mới", now, tz)
     assert n is not None and n.start.date().isoformat() == "2026-11-17"
+    w = parse_time_range("tóm tắt tuần qua giúp mình", now, tz)
+    assert w is not None and w.start.date().isoformat() == "2026-11-13" and w.end == now
+    assert parse_time_range("hai tuần qua có gì mới", now, tz) is None
     lm = parse_time_range("tháng trước", now, tz)
     assert lm is not None and lm.start.date().isoformat() == "2026-10-01"
     assert parse_time_range("deadline đồ án", now, tz) is None
@@ -91,3 +94,15 @@ def test_highlight_segments_are_plain_text() -> None:
         {"text": " <b>x</b>", "hl": False},
     ]
     assert plain_snippet("a " * 200, 20).endswith("…")
+
+
+def test_highlight_drops_unpaired_markers() -> None:
+    # Seen on seed data: the fragment began inside a highlight, so only the
+    # closing marker of the first term came back.
+    segs = segments(f"sếp{HL_POST} {HL_PRE}mới{HL_POST} của em{HL_PRE}")
+    assert segs == [
+        {"text": "sếp ", "hl": False},
+        {"text": "mới", "hl": True},
+        {"text": " của em", "hl": False},
+    ]
+    assert all(HL_PRE not in str(s["text"]) and HL_POST not in str(s["text"]) for s in segs)

@@ -1,5 +1,7 @@
 # GLITCH — Design review và điều kiện trước implementation
 
+> **Lịch sử (2026-10-19).** Các phần Cognito-only (§4, DR-07) đã bị GL-ADR-065 thay thế: Identity tự cấp token, Cognito bị xoá 2026-12-05. Token contract hiện hành: [auth-login.md](../architecture/auth-login.md). Các quy tắc kiểm token (access only, `client_id`, issuer, RS256, hạn) vẫn giữ nguyên.
+
 Ngày cập nhật: **2026-10-19**. Discovery baseline: `d2c1a53`. Phạm vi ban đầu: hòa giải tài liệu và Cognito-only. **Bổ sung:** physical schema PR đầu cho Identity / Community / Messaging / Subscription / Notification theo GL-ADR-020 (goose + GORM + pgx).
 
 ## 1. Nguồn và trạng thái

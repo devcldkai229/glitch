@@ -13,18 +13,17 @@ func TestDefaultPort(t *testing.T) {
 	}
 }
 
-func setMinimalCognitoEnv(t *testing.T) {
+func setMinimalAuthEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", "postgres://identity_app:x@127.0.0.1:5433/glitch?sslmode=disable")
-	t.Setenv("COGNITO_REGION", "ap-southeast-1")
-	t.Setenv("COGNITO_USER_POOL_ID", "ap-southeast-1_Example")
-	t.Setenv("COGNITO_CLIENT_ID", "client123")
-	t.Setenv("COGNITO_ISSUER", "")
-	t.Setenv("JWKS_URL", "")
+	t.Setenv("AUTH_ISSUER", "https://auth.glitch.local")
+	t.Setenv("AUTH_CLIENT_ID", "glitch-web")
+	t.Setenv("AUTH_SIGNING_KEY_FILE", "testdata/signer")
+	t.Setenv("AUTH_PUBLIC_JWKS_URL", "")
 }
 
 func TestLoadUsesDefaultWhenPortUnset(t *testing.T) {
-	setMinimalCognitoEnv(t)
+	setMinimalAuthEnv(t)
 	t.Setenv("PORT", "")
 	cfg, err := config.Load(config.DefaultPort)
 	if err != nil {
@@ -33,14 +32,13 @@ func TestLoadUsesDefaultWhenPortUnset(t *testing.T) {
 	if cfg.Port != config.DefaultPort {
 		t.Fatalf("Port = %q, want %q", cfg.Port, config.DefaultPort)
 	}
-	wantIssuer := "https://cognito-idp.ap-southeast-1.amazonaws.com/ap-southeast-1_Example"
-	if cfg.Issuer != wantIssuer {
-		t.Fatalf("Issuer = %q", cfg.Issuer)
+	if cfg.Issuer != "https://auth.glitch.local" || cfg.PublicJWKSURL != "http://localhost:8081/.well-known/jwks.json" {
+		t.Fatalf("Issuer = %q JWKS = %q", cfg.Issuer, cfg.PublicJWKSURL)
 	}
 }
 
 func TestLoadUsesEnvPort(t *testing.T) {
-	setMinimalCognitoEnv(t)
+	setMinimalAuthEnv(t)
 	t.Setenv("PORT", "19099")
 	cfg, err := config.Load(config.DefaultPort)
 	if err != nil {
@@ -52,10 +50,8 @@ func TestLoadUsesEnvPort(t *testing.T) {
 }
 
 func TestLoadRequiresDatabaseURL(t *testing.T) {
+	setMinimalAuthEnv(t)
 	t.Setenv("DATABASE_URL", "")
-	t.Setenv("COGNITO_CLIENT_ID", "client123")
-	t.Setenv("COGNITO_REGION", "ap-southeast-1")
-	t.Setenv("COGNITO_USER_POOL_ID", "ap-southeast-1_Example")
 	if _, err := config.Load(config.DefaultPort); err == nil {
 		t.Fatal("expected error for missing DATABASE_URL")
 	}

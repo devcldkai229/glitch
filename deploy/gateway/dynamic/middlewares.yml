@@ -17,6 +17,27 @@ http:
         average: 100
         burst: 50
 
+    # Signed-in routes are limited per user (the bearer token), not per IP:
+    # many viewers of one live share a carrier-NAT address. The edge limit
+    # still caps one address flooding with made-up tokens.
+    glitch-rate-limit-user:
+      rateLimit:
+        average: 100
+        burst: 200
+        sourceCriterion:
+          requestHeaderName: Authorization
+    glitch-rate-limit-edge:
+      rateLimit:
+        average: 2000
+        burst: 1000
+
+    # A replica that just died: retry once on another (network errors only,
+    # before any response). Broadcast writes are version- or grant-guarded.
+    glitch-retry-replica:
+      retry:
+        attempts: 2
+        initialInterval: 50ms
+
     # Browser (Next.js :3000) → api.localhost CORS for Identity auth + onboarding.
     glitch-cors:
       headers:
@@ -44,7 +65,9 @@ http:
           - X-Glitch-Subject
           - X-Glitch-Issuer
           - X-Glitch-Token-Use
-        trustForwardHeader: true
+        # gateway-auth reads only the Authorization header; never trust
+        # client-supplied X-Forwarded-* on the auth hop.
+        trustForwardHeader: false
 
     # Service-to-service /internal/* routes are never served at the edge
     # (security-auth rule, DRIFT-15). Traefik has no "deny" middleware, so an
@@ -66,6 +89,121 @@ http:
       stripPrefix:
         prefixes:
           - /search
+    strip-media:
+      stripPrefix:
+        prefixes:
+          - /media
+    # RTC edge (GL-ADR-032): Media Control decides every LiveKit handshake from
+    # the participant token in the original URI (X-Forwarded-Uri). No compress
+    # (would break the WebSocket upgrade).
+    media-rtc-admit:
+      forwardAuth:
+        address: http://host.docker.internal:8087/internal/rtc/admit
+        trustForwardHeader: false
+    media-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-media
+    media-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
+          - glitch-auth
+          - strip-media
+    strip-cosmetics:
+      stripPrefix:
+        prefixes:
+          - /cosmetics
+    cosmetics-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-cosmetics
+    cosmetics-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
+          - glitch-auth
+          - strip-cosmetics
+    strip-publishing:
+      stripPrefix:
+        prefixes:
+          - /publishing
+    publishing-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-publishing
+    publishing-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
+          - glitch-auth
+          - strip-publishing
+    strip-broadcast:
+      stripPrefix:
+        prefixes:
+          - /broadcast
+    broadcast-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-broadcast
+    broadcast-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
+          - glitch-auth
+          - glitch-retry-replica
+          - strip-broadcast
+    strip-commerce:
+      stripPrefix:
+        prefixes:
+          - /commerce
+    strip-payment:
+      stripPrefix:
+        prefixes:
+          - /payment
+    # PayOS webhook (GL-ADR-058): headers, per-IP limit, prefix strip; no
+    # ForwardAuth and no CORS (server-to-server).
+    payment-webhook:
+      chain:
+        middlewares:
+          - glitch-secure-headers
+          - glitch-rate-limit
+          - strip-payment
+    commerce-public:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-commerce
+    commerce-protected:
+      chain:
+        middlewares:
+          - glitch-compress
+          - glitch-secure-headers
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
+          - glitch-auth
+          - strip-commerce
     strip-messaging:
       stripPrefix:
         prefixes:
@@ -88,6 +226,23 @@ http:
       chain:
         middlewares:
           - glitch-cors
+          - glitch-compress
+          - glitch-secure-headers
+          - strip-identity
+    # Password, code and token endpoints (GL-ADR-065): per client address,
+    # 30 requests a minute. Slows credential stuffing, code guessing and the
+    # account-lockout griefing of /auth/login; Identity still locks an account
+    # after 10 failures and the BFF has its own per-IP bucket.
+    identity-auth-rate-limit:
+      rateLimit:
+        average: 30
+        period: 1m
+        burst: 10
+    identity-auth-public:
+      chain:
+        middlewares:
+          - glitch-cors
+          - identity-auth-rate-limit
           - glitch-compress
           - glitch-secure-headers
           - strip-identity
@@ -145,7 +300,8 @@ http:
           - glitch-cors
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-identity
     community-protected:
@@ -153,7 +309,8 @@ http:
         middlewares:
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-community
     # No glitch-compress: /v1/ask is an SSE stream and must not be buffered.
@@ -161,7 +318,8 @@ http:
       chain:
         middlewares:
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-search
     messaging-protected:
@@ -169,7 +327,8 @@ http:
         middlewares:
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-messaging
     # WS upgrade (event-backbone §4, D-B4): no glitch-auth (browsers cannot send a
@@ -186,7 +345,8 @@ http:
         middlewares:
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-realtime
     notification-protected:
@@ -194,7 +354,8 @@ http:
         middlewares:
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-notification
     subscription-protected:
@@ -202,6 +363,7 @@ http:
         middlewares:
           - glitch-compress
           - glitch-secure-headers
-          - glitch-rate-limit
+          - glitch-rate-limit-edge
+          - glitch-rate-limit-user
           - glitch-auth
           - strip-subscription

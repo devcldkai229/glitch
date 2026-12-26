@@ -8,8 +8,11 @@ import (
 )
 
 type communitySettingsDoc struct {
-	Rules []string        `json:"rules"`
-	AI    *aiSettingsJSON `json:"ai"`
+	Rules     []string        `json:"rules"`
+	AI        *aiSettingsJSON `json:"ai"`
+	TopicKeys []string        `json:"topic_keys"`
+	// OpsAIDisabled is the platform's AI switch for the community (GL-ADR-068).
+	OpsAIDisabled bool `json:"ops_ai_disabled"`
 }
 
 // aiSettingsJSON is the stored shape of settings.ai.
@@ -41,7 +44,8 @@ func aiFromSettings(raw []byte) ports.AISettings {
 	if err := json.Unmarshal(raw, &doc); err != nil || doc.AI == nil {
 		return ports.AISettings{}
 	}
-	out := ports.AISettings{Enabled: doc.AI.Enabled}
+	// The platform's switch wins over the owner's (GL-ADR-068).
+	out := ports.AISettings{Enabled: doc.AI.Enabled && !doc.OpsAIDisabled}
 	for _, s := range doc.AI.DisabledChannelIDs {
 		if id, err := uuid.Parse(s); err == nil {
 			out.DisabledChannelIDs = append(out.DisabledChannelIDs, id)
@@ -58,7 +62,29 @@ func headerSettings(h *ports.CommunityHeader, raw []byte) error {
 	}
 	h.Rules = rules
 	h.AI = aiFromSettings(raw)
+	h.TopicKeys = topicsFromSettings(raw)
 	return nil
+}
+
+// topicsFromSettings reads settings.topic_keys. Missing or malformed → none.
+func topicsFromSettings(raw []byte) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var doc communitySettingsDoc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil
+	}
+	return doc.TopicKeys
+}
+
+func mergeSettingsTopics(existing []byte, keys []string) ([]byte, error) {
+	doc := settingsDoc(existing)
+	if keys == nil {
+		keys = []string{}
+	}
+	doc["topic_keys"] = keys
+	return json.Marshal(doc)
 }
 
 func settingsDoc(existing []byte) map[string]any {
@@ -92,4 +118,13 @@ func mergeSettingsAI(existing []byte, ai ports.AISettings) ([]byte, error) {
 	}
 	doc["ai"] = aiSettingsJSON{Enabled: ai.Enabled, DisabledChannelIDs: ids}
 	return json.Marshal(doc)
+}
+
+// createSettings is the initial settings document; NULL when there is nothing to store.
+func createSettings(topicKeys []string) []byte {
+	if len(topicKeys) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(map[string]any{"topic_keys": topicKeys})
+	return b
 }

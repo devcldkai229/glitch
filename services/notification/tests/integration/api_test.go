@@ -27,12 +27,13 @@ import (
 	"github.com/devcldkai229/glitch/services/notification/internal/application/inbox"
 	"github.com/devcldkai229/glitch/services/notification/internal/application/janitor"
 	"github.com/devcldkai229/glitch/services/notification/internal/application/prefs"
+	"github.com/devcldkai229/glitch/services/notification/internal/application/pushdevices"
 	"github.com/devcldkai229/glitch/services/notification/internal/auth"
 	"github.com/devcldkai229/glitch/services/notification/migrations"
 )
 
 const (
-	iss      = "https://cognito.test/pool"
+	iss      = "https://auth.glitch.test"
 	clientID = "notification-test-client"
 )
 
@@ -95,6 +96,7 @@ func newEnv(t *testing.T) *env {
 		Verifier: &auth.StaticVerifier{Issuer: iss, ClientID: clientID, PublicKey: &e.priv.PublicKey},
 		Inbox:    &inbox.Handler{Users: users, Store: e.store, Community: e.community},
 		Prefs:    &prefs.Handler{Users: users, Store: e.store},
+		Push:     &pushdevices.Handler{Users: users, Store: e.store},
 	}))
 	t.Cleanup(e.srv.Close)
 	return e

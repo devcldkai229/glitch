@@ -144,6 +144,7 @@ func handleInternalGetChannel(h *internalchannel.Handler) http.HandlerFunc {
 			"slowmode_seconds":   out.SlowmodeSeconds,
 			"retention_days":     out.RetentionDays,
 			"permission_version": out.PermissionVersion,
+			"user_limit":         out.UserLimit,
 		})
 	}
 }

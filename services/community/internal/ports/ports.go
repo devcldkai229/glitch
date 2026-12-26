@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// UserResolver maps Cognito (issuer, subject) → Identity user_id + status.
+// UserResolver maps the token (issuer, subject) → Identity user_id + status.
 // Must fail-closed when Identity is unavailable or status ≠ ACTIVE.
 type UserResolver interface {
 	Resolve(ctx context.Context, issuer, subject string) (userID uuid.UUID, status string, err error)
@@ -21,15 +21,17 @@ type ObjectStore interface {
 
 // CreateCommunityInput is the write set for the create transaction (§5.1).
 type CreateCommunityInput struct {
-	ID              uuid.UUID
-	OwnerUserID     uuid.UUID
-	Slug            string
-	SlugNormalized  string
-	Name            string
-	Description     *string
-	Visibility      string
-	JoinPolicy      string
-	MemberLimit     *int
+	ID             uuid.UUID
+	OwnerUserID    uuid.UUID
+	Slug           string
+	SlugNormalized string
+	Name           string
+	Description    *string
+	Visibility     string
+	JoinPolicy     string
+	MemberLimit    *int
+	// TopicKeys seeds settings.topic_keys (validated, at most 3; nil = none).
+	TopicKeys       []string
 	EveryoneAllow   role.PermissionSet
 	RoleID          uuid.UUID
 	MembershipID    uuid.UUID
@@ -86,10 +88,14 @@ type CommunityHeader struct {
 	Rules           []string
 	RulesVersion    int
 	// AI is settings.ai (consent for AI features; zero value = disabled).
-	AI        AISettings
-	Version   int64
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	AI AISettings
+	// TopicKeys is settings.topic_keys: the community's topic identity, primary first.
+	TopicKeys []string
+	// PrimaryLanguage is the community's main language (ISO 639-1 / "mul"); nil = not set.
+	PrimaryLanguage *string
+	Version         int64
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // AISettings is communities.settings.ai: community-level consent for AI
@@ -108,12 +114,15 @@ type MembershipProbe struct {
 
 // DiscoverRow is one public discover entry.
 type DiscoverRow struct {
-	ID            uuid.UUID
-	Slug          string
-	Name          string
-	IconObjectKey *string
-	MemberCount   int
-	CreatedAt     time.Time
+	ID              uuid.UUID
+	Slug            string
+	Name            string
+	Description     *string
+	IconObjectKey   *string
+	BannerObjectKey *string
+	TopicKeys       []string
+	MemberCount     int
+	CreatedAt       time.Time
 }
 
 // DiscoverCursor is keyset position (created_at, id).
@@ -153,6 +162,7 @@ type ChannelRow struct {
 	Version           int64
 	SlowmodeSeconds   *int
 	RetentionDays     *int
+	UserLimit         *int
 }
 
 // ChannelOverrideRow is a ROLE principal override (guest: @everyone only).
@@ -186,6 +196,61 @@ type ChannelTreeData struct {
 	Channels       []ChannelRow
 	Overrides      []TreeOverrideRow
 	Found          bool // false when community missing
+}
+
+// ChannelStructure is the part of a channel tree every member shares.
+type ChannelStructure struct {
+	OwnerUserID    uuid.UUID
+	CommunityState string
+	PolicyVersion  int64
+	Roles          []role.EvalRole // every role of the community
+	Categories     []CategoryRow
+	Channels       []ChannelRow
+	Overrides      []TreeOverrideRow // every override of the community
+	Found          bool
+}
+
+// MemberSlice is the part of a channel tree that belongs to one member.
+type MemberSlice struct {
+	MembershipID uuid.UUID
+	Status       string
+	BannedUntil  *time.Time
+	MutedUntil   *time.Time
+	RolesVersion int64
+	RoleIDs      []uuid.UUID // granted and not expired; empty unless ACTIVE
+}
+
+// Tree is the member's channel tree: the shared structure narrowed to the
+// roles and overrides that apply to them. The structure is only read.
+func (c ChannelStructure) Tree(m MemberSlice) ChannelTreeData {
+	if !c.Found {
+		return ChannelTreeData{}
+	}
+	out := ChannelTreeData{
+		OwnerUserID: c.OwnerUserID, CommunityState: c.CommunityState, PolicyVersion: c.PolicyVersion,
+		RolesVersion: m.RolesVersion, MembershipID: m.MembershipID, MemberStatus: m.Status,
+		BannedUntil: m.BannedUntil, MutedUntil: m.MutedUntil,
+		Categories: c.Categories, Channels: c.Channels, Found: true,
+	}
+	held := make(map[uuid.UUID]bool, len(m.RoleIDs)+1)
+	for _, id := range m.RoleIDs {
+		held[id] = true
+	}
+	for _, r := range c.Roles {
+		if r.IsDefault {
+			held[r.ID] = true
+		}
+		if held[r.ID] {
+			out.Roles = append(out.Roles, r)
+		}
+	}
+	for _, o := range c.Overrides {
+		if (o.PrincipalType == "ROLE" && held[o.PrincipalID]) ||
+			(o.PrincipalType == "MEMBER" && m.MembershipID != uuid.Nil && o.PrincipalID == m.MembershipID) {
+			out.Overrides = append(out.Overrides, o)
+		}
+	}
+	return out
 }
 
 // CreateCategoryInput inserts an ACTIVE category at end of list.
@@ -237,6 +302,7 @@ type CreateChannelInput struct {
 	Topic           *string
 	NSFW            bool
 	SlowmodeSeconds *int
+	UserLimit       *int
 	ActorUserID     uuid.UUID
 	AuditID         uuid.UUID
 	OutboxID        uuid.UUID
@@ -256,6 +322,8 @@ type PatchChannelInput struct {
 	Visibility      *string
 	RetentionDays   *int
 	ClearRetention  bool
+	UserLimit       *int
+	ClearUserLimit  bool
 	ActorUserID     uuid.UUID
 	AuditID         uuid.UUID
 	OutboxID        uuid.UUID
@@ -296,6 +364,7 @@ type ChannelDetail struct {
 	State             string
 	Version           int64
 	UpdatedAt         time.Time
+	UserLimit         *int
 }
 
 // ChannelLifecycleInput drives archive / restore / soft-delete (#41–#42).
@@ -369,7 +438,11 @@ type PatchCommunityInput struct {
 	// Rules when non-nil replaces settings.rules and bumps rules_version.
 	Rules *[]string
 	// AI when non-nil replaces settings.ai and emits community.ai_settings_changed.
-	AI          *AISettings
+	AI *AISettings
+	// PrimaryLanguage when non-nil sets the main language ("" clears it).
+	PrimaryLanguage *string
+	// TopicKeys when non-nil replaces settings.topic_keys.
+	TopicKeys   *[]string
 	ActorUserID uuid.UUID
 	AuditID     uuid.UUID
 	OutboxID    uuid.UUID
@@ -636,9 +709,13 @@ type ReorderRolesInput struct {
 	CommunityID uuid.UUID
 	Items       []RoleOrderItem
 	ActorUserID uuid.UUID
-	AuditID     uuid.UUID
-	OutboxID    uuid.UUID
-	Now         time.Time
+	// Non-owners may only move roles strictly below ActorTop, checked on the
+	// locked row (current priority) as well as the new one.
+	ActorIsOwner bool
+	ActorTop     int
+	AuditID      uuid.UUID
+	OutboxID     uuid.UUID
+	Now          time.Time
 }
 
 // GrantRoleInput drives #30.
@@ -907,6 +984,9 @@ type CommunityRepository interface {
 	KickMember(ctx context.Context, in KickMemberInput) error
 	// LoadMemberPriorities returns max role priority for an ACTIVE member (found=false if no ACTIVE membership).
 	LoadMemberPriorities(ctx context.Context, communityID, userID uuid.UUID) (top int, found bool, err error)
+	// MembershipUser maps an ACTIVE membership of the community to its user
+	// (postgres.ErrNotFound otherwise); MEMBER overrides check hierarchy with it.
+	MembershipUser(ctx context.Context, communityID, membershipID uuid.UUID) (uuid.UUID, error)
 	BanMember(ctx context.Context, in BanMemberInput) (BanRecordRow, error)
 	UnbanMember(ctx context.Context, in UnbanMemberInput) error
 	ListActiveBans(ctx context.Context, communityID uuid.UUID, cursorUserID *uuid.UUID, limit int) ([]BanRecordRow, error)
@@ -982,6 +1062,8 @@ type Entitlements interface {
 type ChannelRef struct {
 	ID    uuid.UUID
 	State string
+	// CategoryID is nil for a channel outside any category.
+	CategoryID *uuid.UUID
 }
 
 // CommunityChannels is a community's live channels plus its AI settings

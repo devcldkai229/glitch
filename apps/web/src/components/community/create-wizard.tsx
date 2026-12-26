@@ -1,5 +1,6 @@
 "use client";
 
+import { TopicPicker } from "@/components/community/topic-picker";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -36,6 +37,7 @@ export function CreateWizard() {
   const [description, setDescription] = useState("");
   const [visibility, setVisibility] = useState<CommunityVisibility>("PUBLIC");
   const [joinPolicy, setJoinPolicy] = useState<JoinPolicy>("OPEN");
+  const [topicKeys, setTopicKeys] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [quotaHit, setQuotaHit] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -44,8 +46,8 @@ export function CreateWizard() {
   const effectiveSlug = slugTouched ? normalizeCommunitySlug(slug) : slugFromName(name);
 
   const draft: CreateCommunityDraft = useMemo(
-    () => ({ name, slug: effectiveSlug, description, visibility, joinPolicy, coverPreview: null, iconPreview: null }),
-    [name, effectiveSlug, description, visibility, joinPolicy],
+    () => ({ name, slug: effectiveSlug, description, visibility, joinPolicy, topicKeys, coverPreview: null, iconPreview: null }),
+    [name, effectiveSlug, description, visibility, joinPolicy, topicKeys],
   );
 
   function onNameChange(value: string) {
@@ -232,6 +234,9 @@ export function CreateWizard() {
                   />
                 ))}
               </div>
+            </Field>
+            <Field label={t("topicPicker.label")}>
+              <TopicPicker value={topicKeys} onChange={setTopicKeys} />
             </Field>
             <p className="text-xs text-glitch-muted">{t("createCommunity.separateNote")}</p>
           </>

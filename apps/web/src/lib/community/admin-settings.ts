@@ -36,6 +36,7 @@ export function draftFromMeta(meta: CommunityAdminMeta): CommunitySettingsDraft 
     rules: [...meta.rules],
     coverImage: meta.coverImage,
     iconImage: meta.iconImage,
+    primaryLanguage: meta.primaryLanguage,
     baseVersion: meta.version,
   };
 }
@@ -52,6 +53,7 @@ export function isSettingsDirty(
     draft.joinPolicy !== meta.joinPolicy ||
     draft.coverImage !== meta.coverImage ||
     (draft.iconImage ?? "") !== (meta.iconImage ?? "") ||
+    draft.primaryLanguage !== meta.primaryLanguage ||
     draft.rules.length !== meta.rules.length ||
     draft.rules.some((r, i) => r !== meta.rules[i])
   );

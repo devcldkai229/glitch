@@ -241,6 +241,9 @@ func (c *Client) CommunityCount() int {
 // SubscribedChannels lists the channel subscriptions.
 func (c *Client) SubscribedChannels() []uuid.UUID { return c.subscribedIDs() }
 
+// SubscribedCommunities lists the community-stream subscriptions.
+func (c *Client) SubscribedCommunities() []uuid.UUID { return c.communityIDs() }
+
 func (c *Client) communityIDs() []uuid.UUID {
 	c.mu.Lock()
 	defer c.mu.Unlock()

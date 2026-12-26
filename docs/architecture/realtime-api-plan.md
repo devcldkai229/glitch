@@ -205,4 +205,9 @@ Khi nhận SIGTERM: ngừng nhận connection mới, gửi `{op:"reconnect", d:{
   - At most 64 re-checks run concurrently per node.
 - **Resync:** an event dropped from a community stream produces `{"op":"resync","d":{"scope":"community","community_id":…}}`.
 - **Limitation:** a connection hears a kick only while it is subscribed to that community's stream. The web client subscribes to the community on screen together with its channels. Delivering `member.*` on `rt:user` from Community's relay would remove this dependency (not done).
-- **Not done:** `reauth`, `typing`, presence, admission, stats.
+- `reauth`, `typing` and presence were done later (see the repository map).
+
+### Admission and stats (IMPLEMENTED 2026-12-06)
+
+- **Admission (FR-042):** a token bucket per node, `WS_ADMISSION_RATE` new connections per second (default 500, burst = rate). It runs **before** the ticket is redeemed, so a rejected client keeps its ticket and a reconnect storm never reaches Redis. Over the rate, the handshake is accepted and closed with `4429` and reason `retry_after=<s>` (bucket wait + up to 2 s jitter): the browser cannot read a handshake status. The web client waits at least that long, plus its own backoff. Metric `realtime_ws_admission_rejected_total`, alert `RealtimeAdmissionRejecting` (P3).
+- **Stats:** `GET /internal/v1/stats` with `X-Glitch-Internal-Key` (`REALTIME_INTERNAL_API_KEY`, empty = 503): `connections`, `users`, `channels`, `queued_frames`, `max_queue_depth`, `dropped_events`, `admission_rejected`, `draining`. Counts only, no IDs. Traefik denies `/realtime/internal` (DRIFT-15).

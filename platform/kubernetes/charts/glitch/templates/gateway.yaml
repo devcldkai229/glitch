@@ -1,0 +1,146 @@
+{{- /* Edge routing (GL-ADR-004): one Gateway on the Traefik controller and an
+HTTPRoute per routed service, mirroring deploy/gateway/dynamic/routes.yml:
+- /<svc>/internal is denied at the edge (DRIFT-15);
+- routes.public go without ForwardAuth;
+- the rest of /<svc> goes through ForwardAuth (gateway-auth) when protected.
+Gateway API picks the longest matching path, so no priorities are needed.
+Traefik-specific filters are Middleware CRDs referenced with ExtensionRef. */}}
+{{- if .Values.gateway.enabled }}
+{{- $root := . }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: glitch
+  labels:
+    app.kubernetes.io/part-of: glitch
+spec:
+  gatewayClassName: {{ .Values.gateway.className }}
+  listeners:
+    - name: web
+      protocol: HTTP
+      port: {{ .Values.gateway.listenerPort }}
+      hostname: {{ .Values.global.host | quote }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: glitch-forward-auth
+spec:
+  forwardAuth:
+    address: http://gateway-auth:{{ (index .Values.services "gateway-auth").port }}/forward-auth
+    trustForwardHeader: false
+    authResponseHeaders:
+      {{- toYaml .Values.gateway.forwardAuth.responseHeaders | nindent 6 }}
+---
+# Traefik has no "deny" middleware: an allow-list no client can match.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: glitch-deny-edge
+spec:
+  ipAllowList:
+    sourceRange:
+      - 192.0.2.1/32 # TEST-NET-1 (RFC 5737): never a real client
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: glitch-rate-limit-user
+spec:
+  rateLimit:
+    average: 100
+    burst: 200
+    sourceCriterion:
+      requestHeaderName: Authorization
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: glitch-rate-limit-auth
+spec:
+  rateLimit:
+    average: 30
+    period: 1m
+    burst: 10
+{{- range $svc, $cfg := .Values.services }}
+{{- if ne (toString $cfg.edge) "false" }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $svc }}-strip
+spec:
+  stripPrefix:
+    prefixes:
+      - /{{ $svc }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $svc }}
+  labels:
+    app.kubernetes.io/name: {{ $svc }}
+    app.kubernetes.io/part-of: glitch
+spec:
+  parentRefs:
+    - name: glitch
+  hostnames:
+    - {{ $root.Values.global.host | quote }}
+  rules:
+    # Service-to-service only: never served at the edge.
+    - matches:
+        - path: { type: PathPrefix, value: /{{ $svc }}/internal }
+      filters:
+        - type: ExtensionRef
+          extensionRef: { group: traefik.io, kind: Middleware, name: glitch-deny-edge }
+      backendRefs:
+        - name: {{ $svc }}
+          port: {{ $cfg.port }}
+    {{- range $r := (default (list) $cfg.routes.public) }}
+    - matches:
+        - path: { type: {{ $r.type }}, value: {{ $r.path | quote }} }
+          {{- if $r.method }}
+          method: {{ $r.method }}
+          {{- end }}
+      filters:
+        {{- if eq (default "" $r.rateLimit) "auth" }}
+        - type: ExtensionRef
+          extensionRef: { group: traefik.io, kind: Middleware, name: glitch-rate-limit-auth }
+        {{- end }}
+        - type: ExtensionRef
+          extensionRef: { group: traefik.io, kind: Middleware, name: {{ $svc }}-strip }
+      backendRefs:
+        - name: {{ $svc }}
+          port: {{ $cfg.port }}
+    {{- end }}
+    {{- if $cfg.routes.protected }}
+    - matches:
+        - path: { type: PathPrefix, value: /{{ $svc }} }
+      filters:
+        - type: ExtensionRef
+          extensionRef: { group: traefik.io, kind: Middleware, name: glitch-forward-auth }
+        - type: ExtensionRef
+          extensionRef: { group: traefik.io, kind: Middleware, name: glitch-rate-limit-user }
+        - type: ExtensionRef
+          extensionRef: { group: traefik.io, kind: Middleware, name: {{ $svc }}-strip }
+      backendRefs:
+        - name: {{ $svc }}
+          port: {{ $cfg.port }}
+    {{- else }}
+    # Not protected: anything else under /{{ $svc }} is denied at the edge.
+    - matches:
+        - path: { type: PathPrefix, value: /{{ $svc }} }
+      filters:
+        - type: ExtensionRef
+          extensionRef: { group: traefik.io, kind: Middleware, name: glitch-deny-edge }
+      backendRefs:
+        - name: {{ $svc }}
+          port: {{ $cfg.port }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

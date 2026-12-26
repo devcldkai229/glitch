@@ -2,10 +2,14 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/authcfg"
+	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 )
 
 // Config holds process configuration for the Messaging API.
@@ -30,6 +34,8 @@ type Config struct {
 	InternalAPIKey     string // read: #26 last-seq, #27 batch-get (BFF, Notification)
 	ContentDeletionKey string // #28 (Identity account-deletion workflow only)
 	RetentionKey       string // retention jobs (Community only)
+	BotKey             string // assistant bot messages (QA service only, AI-3)
+	LensKey            string // channel attachments and CLEAN presign (Lens only, AI-9)
 
 	// RedisURL is optional; empty disables Redis-backed limits and relay pub (fail-open).
 	RedisURL string
@@ -43,6 +49,8 @@ type Config struct {
 
 // Storage is LocalStack S3 for attachments (optional: unset → upload routes answer 503).
 type Storage struct {
+	Mode            string // S3_MODE: localstack (default) or aws
+	Profile         string // S3_AWS_PROFILE (aws mode)
 	Endpoint        string
 	PresignEndpoint string
 	Bucket          string
@@ -51,22 +59,45 @@ type Storage struct {
 	SecretAccessKey string
 	PresignTTL      time.Duration
 	MaxBytes        int64
+	// StickerPublicBaseURL (STICKER_PUBLIC_BASE_URL) is the CDN origin of the
+	// public bucket holding stickers/...; empty streams stickers through the API.
+	StickerPublicBaseURL string
+}
+
+// ValidateStickerBase checks STICKER_PUBLIC_BASE_URL: empty, or an absolute
+// https URL without path, query or fragment (http only for localhost).
+func (s Storage) ValidateStickerBase() error {
+	if s.StickerPublicBaseURL == "" {
+		return nil
+	}
+	u, err := url.Parse(s.StickerPublicBaseURL)
+	if err != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return fmt.Errorf("STICKER_PUBLIC_BASE_URL must be an origin like https://dxxxx.cloudfront.net")
+	}
+	local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
+	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
+		return fmt.Errorf("STICKER_PUBLIC_BASE_URL must use https")
+	}
+	return nil
 }
 
 // Configured reports whether S3 env is present.
-func (s Storage) Configured() bool { return s.Endpoint != "" && s.Bucket != "" }
+func (s Storage) Configured() bool { return s3conn.Enabled(s.Mode, s.Endpoint, s.Bucket) }
 
 // LoadStorage reads S3_* and ATTACHMENT_MAX_BYTES (shared by the API and cmd/asset-scanner).
 func LoadStorage() Storage {
 	s := Storage{
-		Endpoint:        strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
-		PresignEndpoint: strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
-		Bucket:          strings.TrimSpace(os.Getenv("S3_BUCKET")),
-		Region:          strings.TrimSpace(os.Getenv("S3_REGION")),
-		AccessKeyID:     strings.TrimSpace(os.Getenv("S3_ACCESS_KEY_ID")),
-		SecretAccessKey: strings.TrimSpace(os.Getenv("S3_SECRET_ACCESS_KEY")),
-		PresignTTL:      5 * time.Minute,
-		MaxBytes:        25 << 20,
+		Mode:                 strings.TrimSpace(os.Getenv("S3_MODE")),
+		Profile:              strings.TrimSpace(os.Getenv("S3_AWS_PROFILE")),
+		Endpoint:             strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
+		PresignEndpoint:      strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
+		Bucket:               strings.TrimSpace(os.Getenv("S3_BUCKET")),
+		Region:               strings.TrimSpace(os.Getenv("S3_REGION")),
+		AccessKeyID:          strings.TrimSpace(os.Getenv("S3_ACCESS_KEY_ID")),
+		SecretAccessKey:      strings.TrimSpace(os.Getenv("S3_SECRET_ACCESS_KEY")),
+		PresignTTL:           5 * time.Minute,
+		MaxBytes:             25 << 20,
+		StickerPublicBaseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("STICKER_PUBLIC_BASE_URL")), "/"),
 	}
 	if s.PresignEndpoint == "" {
 		s.PresignEndpoint = s.Endpoint
@@ -99,8 +130,8 @@ func Load(defaultPort string) (Config, error) {
 	cfg := Config{
 		Port:                 port,
 		DatabaseURL:          strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		Issuer:               strings.TrimSpace(os.Getenv("COGNITO_ISSUER")),
-		ClientID:             strings.TrimSpace(os.Getenv("COGNITO_CLIENT_ID")),
+		Issuer:               strings.TrimSpace(os.Getenv("AUTH_ISSUER")),
+		ClientID:             strings.TrimSpace(os.Getenv("AUTH_CLIENT_ID")),
 		JWKSURL:              strings.TrimSpace(os.Getenv("JWKS_URL")),
 		JWKSCacheTTL:         ttl,
 		IdentityBaseURL:      strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_URL")),
@@ -110,6 +141,8 @@ func Load(defaultPort string) (Config, error) {
 		InternalAPIKey:       strings.TrimSpace(os.Getenv("MESSAGING_INTERNAL_API_KEY")),
 		ContentDeletionKey:   strings.TrimSpace(os.Getenv("MESSAGING_CONTENT_DELETION_KEY")),
 		RetentionKey:         strings.TrimSpace(os.Getenv("MESSAGING_RETENTION_KEY")),
+		BotKey:               strings.TrimSpace(os.Getenv("MESSAGING_BOT_KEY")),
+		LensKey:              strings.TrimSpace(os.Getenv("MESSAGING_LENS_KEY")),
 		RedisURL:             strings.TrimSpace(os.Getenv("REDIS_URL")),
 		Storage:              LoadStorage(),
 	}
@@ -124,19 +157,27 @@ func Load(defaultPort string) (Config, error) {
 		return Config{}, err
 	}
 	if cfg.Issuer == "" || cfg.ClientID == "" || cfg.JWKSURL == "" {
-		return Config{}, fmt.Errorf("COGNITO_ISSUER, COGNITO_CLIENT_ID, and JWKS_URL are required")
+		return Config{}, fmt.Errorf("AUTH_ISSUER, AUTH_CLIENT_ID, and JWKS_URL are required")
+	}
+	if err := (authcfg.Settings{Issuer: cfg.Issuer, ClientID: cfg.ClientID, JWKSURL: cfg.JWKSURL}).Validate(); err != nil {
+		return Config{}, err
 	}
 	for name, key := range map[string]string{
 		"MESSAGING_INTERNAL_API_KEY":     cfg.InternalAPIKey,
 		"MESSAGING_CONTENT_DELETION_KEY": cfg.ContentDeletionKey,
 		"MESSAGING_RETENTION_KEY":        cfg.RetentionKey,
+		"MESSAGING_BOT_KEY":              cfg.BotKey,
+		"MESSAGING_LENS_KEY":             cfg.LensKey,
 	} {
 		if err := validateInternalKey(name, key); err != nil {
 			return Config{}, err
 		}
 	}
-	if cfg.InternalAPIKey != "" && (cfg.InternalAPIKey == cfg.ContentDeletionKey || cfg.InternalAPIKey == cfg.RetentionKey) {
-		return Config{}, fmt.Errorf("MESSAGING_INTERNAL_API_KEY must differ from the deletion and retention keys")
+	if cfg.InternalAPIKey != "" && (cfg.InternalAPIKey == cfg.ContentDeletionKey || cfg.InternalAPIKey == cfg.RetentionKey || cfg.InternalAPIKey == cfg.BotKey) {
+		return Config{}, fmt.Errorf("MESSAGING_INTERNAL_API_KEY must differ from the deletion, retention and bot keys")
+	}
+	if cfg.LensKey != "" && (cfg.LensKey == cfg.InternalAPIKey || cfg.LensKey == cfg.ContentDeletionKey || cfg.LensKey == cfg.RetentionKey || cfg.LensKey == cfg.BotKey) {
+		return Config{}, fmt.Errorf("MESSAGING_LENS_KEY must differ from every other internal key")
 	}
 	if cfg.IdentityBaseURL == "" {
 		cfg.IdentityBaseURL = "http://127.0.0.1:8081"

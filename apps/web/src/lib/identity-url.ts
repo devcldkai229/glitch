@@ -4,6 +4,10 @@
  * Browser uses NEXT_PUBLIC_API_URL=http://api.localhost (Traefik + /identity prefix).
  * Node on Windows often cannot resolve `api.localhost` → ENOTFOUND → "unavailable".
  * Prefer IDENTITY_INTERNAL_URL=http://127.0.0.1:8081 (direct Go service, no /identity strip).
+ *
+ * Direct mode is required for the BFF-only auth routes (/auth/login,
+ * /auth/token/refresh, /auth/logout, /auth/oauth/exchange): Traefik denies
+ * them at the edge so per-IP login limits see the real client IP.
  */
 
 export type IdentityUrlMode = "traefik" | "direct";

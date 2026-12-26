@@ -7,8 +7,8 @@ import (
 )
 
 func setRequiredEnv(t *testing.T) {
-	t.Setenv("COGNITO_ISSUER", "https://issuer.test")
-	t.Setenv("COGNITO_CLIENT_ID", "client")
+	t.Setenv("AUTH_ISSUER", "https://issuer.test")
+	t.Setenv("AUTH_CLIENT_ID", "client")
 	t.Setenv("JWKS_URL", "https://issuer.test/.well-known/jwks.json")
 	t.Setenv("REDIS_URL", "redis://127.0.0.1:6379")
 }
@@ -44,7 +44,7 @@ func TestLoadUsesEnvPort(t *testing.T) {
 	}
 }
 
-func TestLoadFailsFastWithoutRedisOrCognito(t *testing.T) {
+func TestLoadFailsFastWithoutRedisOrAuth(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("REDIS_URL", "")
 	if _, err := config.Load(config.DefaultPort); err == nil {

@@ -47,4 +47,4 @@ Conventions are in `.claude/rules/go-services.md`, `.claude/rules/database.md` a
 
 ## 5. Report
 
-List: route(s) and status codes, files changed, migration added (yes/no + number), tests added, commands run with result, anything skipped or unverified (Cognito E2E, LocalStack, Traefik smoke), and whether `current-repository-map.md` was updated.
+List: route(s) and status codes, files changed, migration added (yes/no + number), tests added, commands run with result, anything skipped or unverified (Google sign-in E2E, real mail delivery, Traefik smoke), and whether `current-repository-map.md` was updated.

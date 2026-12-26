@@ -83,6 +83,10 @@ class Indexer:
         mid = _str(p, "id")
         channel = _str(p, "channel_id") or env.channel_id
         community = _str(p, "community_id") or env.community_id
+        if _str(p, "direct_conversation_id") or (mid and channel and not community):
+            # 1:1 DMs (GL-ADR-031) are never indexed or given to AI: they have
+            # no community, so no ACL and no index to hold them. Acked, not retried.
+            return None
         if not mid or not channel or not community:
             # A pre-change message.edited without community_id cannot be routed.
             log.warning("message event missing routing ids", extra={"event_id": env.event_id})

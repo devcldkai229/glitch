@@ -1,0 +1,40 @@
+[project]
+name = "glitch-lens"
+version = "0.1.0"
+description = "GLITCH Lens (AI-9): per-channel knowledge from attachments, GitHub repos and public URLs, with Quick Ask."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "glitch-ai",
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "asyncpg>=0.30",
+  "httpx>=0.28",
+  "aioboto3>=13.2",
+  "pypdf>=5.1",
+  "python-docx>=1.1",
+  "openpyxl>=3.1",
+  "pillow>=10.4",
+]
+
+[project.optional-dependencies]
+# OCR (GL-ADR-066 Q5): RapidOCR on ONNX Runtime, CPU, offline. Optional because
+# it pulls onnxruntime and OpenCV (~150 MB); without it scanned pages and images
+# end as `ocr_unavailable` instead of failing the worker.
+ocr = [
+  "rapidocr-onnxruntime>=1.4",
+  "pypdfium2>=4.30",
+]
+
+[project.scripts]
+lens-api = "lens.main:run_api"
+lens-worker = "lens.main:run_worker"
+
+[tool.uv.sources]
+glitch-ai = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lens"]

@@ -1,5 +1,7 @@
 package message
 
+import "github.com/google/uuid"
+
 // BodyFormat is how message body text is interpreted.
 type BodyFormat string
 
@@ -26,6 +28,12 @@ const (
 	KindSystem Kind = "SYSTEM"
 	KindBot    Kind = "BOT"
 )
+
+// AssistantUserID authors every BOT message ("GLITCH Assistant", AI-3 Q&A).
+// It is not an Identity user: clients render kind=BOT with this author as the
+// assistant, and the shared author column keeps dedup (uq_messages_client_dedup),
+// outbox and enrichment working unchanged.
+var AssistantUserID = uuid.MustParse("01930000-0000-7000-8000-00000000a551")
 
 // Valid reports whether k is an allowed Kind.
 func (k Kind) Valid() bool {

@@ -189,12 +189,19 @@ Tất cả nằm sau `X-Glitch-Internal-Key` (`MESSAGING_INTERNAL_API_KEY`; chư
 | 27 | `POST /internal/v1/messages/batch-get` `{ids:[≤100]}` | Notification (click-through), Search | DTO message theo thứ tự request, kèm `moderation_state` chưa che; Messaging không tự kiểm ACL, caller phải recheck. IMPLEMENTED |
 | 28 | `POST /internal/v1/users/{uid}/content-deletion` `{cursor?, limit≤500}` | Identity deletion workflow | Tombstone message của user theo batch keyset trên `idx_messages_author_created`, trả `{tombstoned, done, next_cursor}`. IMPLEMENTED |
 | 29 | `POST /internal/v1/channels/{cid}/retention-jobs` `{community_id, cutoff_at}` | Community (chính sách retention), công cụ vận hành | Tạo hoặc siết job retention của channel; `cmd/retention-worker` xử lý. IMPLEMENTED (bổ sung ở M3) |
+| 30 | `POST /internal/v1/bot-messages` `{channel_id, reply_to_id, client_message_id, body≤4000}` | QA (AI-3, chế độ PUBLIC_REPLY) | GLITCH Assistant trả lời công khai: `kind=BOT`, `body_format=MARKDOWN`, author `message.AssistantUserID` (`01930000-0000-7000-8000-00000000a551`, không phải user Identity). Community lấy từ message được reply (phải ACTIVE, VISIBLE, thuộc community channel; DM không bao giờ nhận). Idempotent theo `client_message_id`: 201 tạo mới, 200 replay, 409 nếu body khác. Chỉ nhận `X-Glitch-Internal-Key` = `MESSAGING_BOT_KEY` (khác key đọc). IMPLEMENTED |
+| 31 | `DELETE /internal/v1/channels/{cid}/bot-messages/{mid}` | QA (rút câu trả lời khi bị report hoặc nguồn bị xoá) | Tombstone message của assistant; message của người khác trả 404. `MESSAGING_BOT_KEY`. IMPLEMENTED |
+| 32 | `POST /internal/v1/users/{uid}/read-states` `{channel_ids:[≤500]}` | Catch-up (unread ranges, cả bản tin sáng không có token của user) | Mỗi channel một dòng `{channel_id, last_seq, last_read_seq, last_activity_at}` (0 khi chưa có). Caller đã lọc channel qua Community `ReadableChannels`. Read key. IMPLEMENTED |
+| 33 | `POST /internal/v1/channels/{cid}/attachments` `{after_seq, limit≤200}` | Lens (AI-9, GL-ADR-066) | File đính kèm của các message ACTIVE và VISIBLE trong channel, theo seq: `{items: [{asset_id, message_id, seq, filename, content_type, size, scan_state, created_at}], next_after_seq}`. `limit` đếm số message có file. Chỉ nhận `MESSAGING_LENS_KEY`. IMPLEMENTED |
+| 34 | `POST /internal/v1/channels/{cid}/assets/{aid}/download-url` | Lens | Presigned GET 5 phút (`attachment`, không inline) với `{url, expires_at, content_type, filename, size}`. Điều kiện: asset gắn vào message của đúng channel `cid`; message ACTIVE và VISIBLE; upload chưa bị purge; scan `CLEAN`. Scan còn `PENDING` thì trả `409 SCAN_PENDING`; mọi trường hợp khác trả `404`, để không dò được asset của channel khác. `MESSAGING_LENS_KEY`. IMPLEMENTED |
+
+Các dòng trả về của internal `messages/range` có thêm `pinned: bool` (2026-12-07), để Catch-up ưu tiên tin được pin.
 
 ---
 
 ## 4. Domain events (outbox)
 
-`message.created` (payload: DTO đầy đủ + `mentions:{user_ids, role_ids, everyone}` + `reply_to_author_id` + `thread_id`), `message.edited`, `message.deleted`, `reaction.changed {message_id, emoji, count, actor_id, op}`, `thread.created`, `thread.updated {reply_count, last_reply_seq}`, `message.pinned|unpinned`, `read_cursor.advanced` (chỉ đi `rt:user`, không qua SNS).
+`message.created` (payload: DTO đầy đủ + `kind` (USER|BOT) + `mentions:{user_ids, role_ids, everyone}` + `reply_to_author_id` + `thread_id`), `message.edited`, `message.deleted`, `reaction.changed {message_id, emoji, count, actor_id, op}`, `thread.created`, `thread.updated {reply_count, last_reply_seq}`, `message.pinned|unpinned`, `read_cursor.advanced` (chỉ đi `rt:user`, không qua SNS).
 
 Payload của realtime **mang luôn DTO đầy đủ**. Client không phải gọi lại HTTP cho mỗi event, nhờ vậy tránh được thundering herd khi một channel có hàng nghìn người online.
 

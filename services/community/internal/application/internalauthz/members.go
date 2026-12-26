@@ -128,6 +128,10 @@ type CommunityInput struct {
 	UserID      uuid.UUID
 	CommunityID uuid.UUID
 	Need        []string
+	// TargetUserID (optional) asks whether UserID outranks this user in the
+	// role hierarchy (CanModerate), for moderation done outside Community
+	// such as voice mute/disconnect in Media.
+	TargetUserID uuid.UUID
 }
 
 // CommunityResult is a community-level decision (no channel overrides).
@@ -139,6 +143,9 @@ type CommunityResult struct {
 	Missing       []string
 	PolicyVersion int64
 	TTLMS         int
+	// CanModerate answers TargetUserID: false when the target owns the
+	// community or holds a role at or above the actor's top role.
+	CanModerate bool
 }
 
 // CommunityHandler answers community-scoped checks (Subscription billing,
@@ -158,7 +165,11 @@ func (h *CommunityHandler) Handle(ctx context.Context, in CommunityInput) (Commu
 		return CommunityResult{}, apperrors.ErrInvalidInput
 	}
 	denied := CommunityResult{Bits: role.PermissionSet{}.HexString(), Missing: role.MissingNames(role.PermissionSet{}, in.Need), TTLMS: defaultTTLMS}
-	ma, err := h.Repo.LoadMembersAuthz(ctx, in.CommunityID, []uuid.UUID{in.UserID})
+	users := []uuid.UUID{in.UserID}
+	if in.TargetUserID != uuid.Nil && in.TargetUserID != in.UserID {
+		users = append(users, in.TargetUserID)
+	}
+	ma, err := h.Repo.LoadMembersAuthz(ctx, in.CommunityID, users)
 	if errors.Is(err, postgres.ErrNotFound) {
 		return denied, nil
 	}
@@ -177,7 +188,33 @@ func (h *CommunityHandler) Handle(ctx context.Context, in CommunityInput) (Commu
 	if m := ma.Members[in.UserID]; m != nil {
 		res.MemberStatus = m.Status
 	}
+	if in.TargetUserID != uuid.Nil {
+		switch {
+		case in.TargetUserID == in.UserID:
+			res.CanModerate = ok
+		case !ok:
+			res.CanModerate = false
+		default:
+			res.CanModerate = role.CanModerate(res.IsOwner, topPriority(ma.Members[in.UserID]),
+				topPriority(ma.Members[in.TargetUserID]), in.TargetUserID == ma.OwnerUserID)
+		}
+	}
 	return res, nil
+}
+
+// topPriority is the member's highest granted role priority (0 = only the
+// default role, or not a member).
+func topPriority(m *ports.MemberAuthz) int {
+	top := 0
+	if m == nil {
+		return top
+	}
+	for _, r := range m.Roles {
+		if r.Priority > top {
+			top = r.Priority
+		}
+	}
+	return top
 }
 
 // RoleMembersInput is #63 GET /internal/v1/communities/{cid}/roles/{rid}/members.

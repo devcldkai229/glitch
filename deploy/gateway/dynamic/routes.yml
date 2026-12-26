@@ -9,20 +9,44 @@ http:
       service: identity
       middlewares: [identity-public]
       priority: 100
-    # Cognito register / email verify (no Bearer; no profile onboarding)
+    # Public auth for the browser: register, verify, resend, forgot/confirm
+    # password reset, Google OAuth start/callback (no Bearer; GL-ADR-065).
     identity-auth:
       rule: Host(`api.localhost`) && PathPrefix(`/identity/auth`)
       entryPoints: [web]
       service: identity
-      middlewares: [identity-public]
+      middlewares: [identity-auth-public]
       priority: 100
-    # Service-to-service provision (X-Glitch-Internal-Key; no ForwardAuth)
-    identity-internal:
+    # BFF-only auth routes never cross the edge (security review 2026-12-06):
+    # password login, refresh, logout and the OAuth code exchange are called
+    # by the Next.js BFF directly on Identity's port (IDENTITY_INTERNAL_URL),
+    # which forwards the client IP with the internal key for per-source login
+    # limits. Through Traefik every login would share the BFF's IP bucket.
+    identity-auth-bff-only-block:
+      rule: >-
+        Host(`api.localhost`) && (Path(`/identity/auth/login`) || Path(`/identity/auth/token/refresh`) ||
+        Path(`/identity/auth/logout`) || Path(`/identity/auth/oauth/exchange`))
+      entryPoints: [web]
+      service: identity
+      middlewares: [glitch-deny-edge]
+      priority: 200
+    # Internal service-to-service routes never cross the edge (DRIFT-15):
+    # callers use Identity's port directly (IDENTITY_INTERNAL_URL).
+    identity-internal-block:
       rule: Host(`api.localhost`) && PathPrefix(`/identity/internal`)
       entryPoints: [web]
       service: identity
-      middlewares: [identity-public]
-      priority: 100
+      middlewares: [glitch-deny-edge]
+      priority: 200
+    # Ops routes of every service never cross the public edge (GL-ADR-068):
+    # only the ops BFF, on the internal network, calls /ops/auth/* and /ops/v1/*
+    # on each service's port. Highest priority, so no service router wins.
+    ops-edge-block:
+      rule: Host(`api.localhost`) && PathRegexp(`^/[a-z0-9-]+/ops(/|$)`)
+      entryPoints: [web]
+      service: identity
+      middlewares: [glitch-deny-edge]
+      priority: 300
     community-health:
       rule: Host(`api.localhost`) && PathPrefix(`/community/health`)
       entryPoints: [web]
@@ -62,6 +86,27 @@ http:
       service: search
       middlewares: [glitch-deny-edge]
       priority: 200
+    media-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/media/internal`)
+      entryPoints: [web]
+      service: media
+      middlewares: [glitch-deny-edge]
+      priority: 200
+    # LiveKit signaling (GL-ADR-032): every WS handshake (/rtc, /rtc/validate,
+    # reconnects with refreshed tokens) passes Media Control's admission check.
+    # LiveKit's admin API (/twirp) is never served here.
+    rtc-signaling:
+      rule: Host(`rtc.localhost`) && PathPrefix(`/rtc`)
+      entryPoints: [web]
+      service: livekit
+      middlewares: [media-rtc-admit]
+      priority: 100
+    rtc-deny-other:
+      rule: Host(`rtc.localhost`)
+      entryPoints: [web]
+      service: livekit
+      middlewares: [glitch-deny-edge]
+      priority: 50
     messaging-internal-block:
       rule: Host(`api.localhost`) && PathPrefix(`/messaging/internal`)
       entryPoints: [web]
@@ -95,14 +140,8 @@ http:
       service: subscription
       middlewares: [subscription-public]
       priority: 100
-    # PayOS server-to-server webhook (GL-ADR-028): no ForwardAuth, POST only;
-    # the service trusts it only after verifying the checksum signature.
-    subscription-payos-webhook:
-      rule: Host(`api.localhost`) && Method(`POST`) && Path(`/subscription/v1/webhooks/payos`)
-      entryPoints: [web]
-      service: subscription
-      middlewares: [subscription-public]
-      priority: 100
+    # The PayOS webhook moved to the Payment Service (GL-ADR-058/059):
+    # see payment-payos-webhook below.
     search-health:
       rule: Host(`api.localhost`) && PathPrefix(`/search/health`)
       entryPoints: [web]
@@ -135,6 +174,12 @@ http:
       priority: 100
 
     # --- WebSocket (auth on handshake) ---
+    realtime-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/realtime/internal`)
+      entryPoints: [web]
+      service: realtime
+      middlewares: [glitch-deny-edge]
+      priority: 200
     realtime-ws:
       rule: Host(`api.localhost`) && PathPrefix(`/realtime/ws`)
       entryPoints: [web]
@@ -161,6 +206,122 @@ http:
       entryPoints: [web]
       service: search
       middlewares: [search-protected]
+      priority: 10
+    media-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/media/health`)
+      entryPoints: [web]
+      service: media
+      middlewares: [media-public]
+      priority: 100
+    media-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/media`)
+      entryPoints: [web]
+      service: media
+      middlewares: [media-protected]
+      priority: 10
+    cosmetics-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/cosmetics/health`)
+      entryPoints: [web]
+      service: cosmetics
+      middlewares: [cosmetics-public]
+      priority: 100
+    cosmetics-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/cosmetics/internal`)
+      entryPoints: [web]
+      service: cosmetics
+      middlewares: [glitch-deny-edge]
+      priority: 200
+    cosmetics-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/cosmetics`)
+      entryPoints: [web]
+      service: cosmetics
+      middlewares: [cosmetics-protected]
+      priority: 10
+    publishing-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/publishing/internal`)
+      entryPoints: [web]
+      service: publishing
+      middlewares: [glitch-deny-edge]
+      priority: 200
+    publishing-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/publishing/health`)
+      entryPoints: [web]
+      service: publishing
+      middlewares: [publishing-public]
+      priority: 100
+    publishing-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/publishing`)
+      entryPoints: [web]
+      service: publishing
+      middlewares: [publishing-protected]
+      priority: 10
+    broadcast-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/broadcast/internal`)
+      entryPoints: [web]
+      service: broadcast
+      middlewares: [glitch-deny-edge]
+      priority: 200
+    broadcast-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/broadcast/health`)
+      entryPoints: [web]
+      service: broadcast
+      middlewares: [broadcast-public]
+      priority: 100
+    broadcast-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/broadcast`)
+      entryPoints: [web]
+      service: broadcast
+      middlewares: [broadcast-protected]
+      priority: 10
+    commerce-internal-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/commerce/internal`)
+      entryPoints: [web]
+      service: commerce
+      middlewares: [glitch-deny-edge]
+      priority: 200
+    commerce-health:
+      rule: Host(`api.localhost`) && PathPrefix(`/commerce/health`)
+      entryPoints: [web]
+      service: commerce
+      middlewares: [commerce-public]
+      priority: 100
+    commerce-api:
+      rule: Host(`api.localhost`) && PathPrefix(`/commerce`)
+      entryPoints: [web]
+      service: commerce
+      middlewares: [commerce-protected]
+      priority: 10
+    # Payment Service (GL-ADR-053, 058): internal only, except the PayOS
+    # server-to-server webhook — POST on exactly one path, no ForwardAuth
+    # (the service verifies the HMAC signature), rate limited per IP.
+    # Everything else under /payment is refused at the edge.
+    payment-payos-webhook:
+      rule: Host(`api.localhost`) && Method(`POST`) && Path(`/payment/v1/webhooks/payos`)
+      entryPoints: [web]
+      service: payment
+      middlewares: [payment-webhook]
+      priority: 300
+    payment-block:
+      rule: Host(`api.localhost`) && PathPrefix(`/payment`)
+      entryPoints: [web]
+      service: payment
+      middlewares: [glitch-deny-edge]
+      priority: 200
+    # Live playback (GL-ADR-040): LL-HLS through the local HLS edge cache
+    # (deploy/hls-edge) to the origin. Edge and origin both ask Broadcast
+    # Control to authorize reads (playback grant), so the
+    # router itself needs no ForwardAuth.
+    live-lane:
+      rule: Host(`live.localhost`)
+      entryPoints: [web]
+      service: live-lane
+      priority: 10
+    hls:
+      rule: Host(`hls.localhost`)
+      entryPoints: [web]
+      service: hls-edge
+      # No compression: segments are already compressed and LL-HLS blocking
+      # playlist reloads must not be buffered.
       priority: 10
     messaging-api:
       rule: Host(`api.localhost`) && PathPrefix(`/messaging`)
@@ -207,6 +368,61 @@ http:
       loadBalancer:
         servers:
           - url: http://host.docker.internal:8083
+    media:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8087
+    mediamtx:
+      loadBalancer:
+        servers:
+          - url: http://mediamtx:8888
+    # Viewers reach the origin through the local HLS edge cache (deploy/hls-edge).
+    hls-edge:
+      loadBalancer:
+        servers:
+          - url: http://hls-edge:80
+    cosmetics:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8091
+    publishing:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8092
+    # Horizontal scale (docs/perf/glint-live-baseline.md): a second replica on
+    # :8193 joins when started; the health check drops whichever is down.
+    broadcast:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8093
+          - url: http://host.docker.internal:8193
+        healthCheck:
+          path: /health/live
+          interval: 2s
+          timeout: 1s
+    # Live lane replicas (GL-ADR-041): any node serves any room (redis-live
+    # carries the room across nodes); tickets point browsers at live.localhost.
+    live-lane:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8095
+          - url: http://host.docker.internal:8195
+        healthCheck:
+          path: /health/live
+          interval: 2s
+          timeout: 1s
+    commerce:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8094
+    payment:
+      loadBalancer:
+        servers:
+          - url: http://host.docker.internal:8096
+    livekit:
+      loadBalancer:
+        servers:
+          - url: http://glitch-livekit:7880
     search:
       loadBalancer:
         # SSE answers: flush every chunk as it arrives.

@@ -1,15 +1,10 @@
 "use client";
 
-import {
-  Compass,
-  Home,
-  MessageSquare,
-  Plus,
-} from "lucide-react";
+import { Clapperboard, Compass, Home, MessageSquare, Plus, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { useShell } from "@/components/app-shell/shell-context";
+import { MessagesBadge, useMessagesBadge } from "@/components/social/messages-badge";
 import { UserMenu } from "@/components/app-shell/user-menu";
 import { NotificationBellPopover } from "@/components/notification/notification-bell-popover";
 import {
@@ -31,15 +26,16 @@ import { useT } from "@/i18n/provider";
 export function MobileNavigation() {
   const t = useT();
   const pathname = usePathname();
-  const { showNotice } = useShell();
+  const messages = useMessagesBadge();
   const user = useShellUser();
   const communities = useShellAggregate().data?.communities ?? [];
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const setSidebarOpen = useUiStore((s) => s.setSidebarOpen);
   const isHome = pathname === "/app";
-  const isDiscover =
-    pathname === "/app/discover/communities" ||
-    pathname.startsWith("/app/discover/");
+  const isMessages = pathname.startsWith("/app/messages");
+  const isDiscover = pathname === "/app/discover" || pathname.startsWith("/app/discover/");
+  const isGlints = pathname.startsWith("/app/glints");
+  const isShop = pathname.startsWith("/app/shop") || pathname.startsWith("/app/profile/decorate");
 
   return (
     <>
@@ -59,7 +55,7 @@ export function MobileNavigation() {
           {t("nav.home")}
         </Link>
         <Link
-          href="/app/discover/communities"
+          href="/app/discover"
           className={cn(
             "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px]",
             isDiscover ? "text-glitch-accent" : "text-glitch-muted",
@@ -69,16 +65,42 @@ export function MobileNavigation() {
           <Compass className="size-5" aria-hidden />
           {t("nav.discover")}
         </Link>
-        <button
-          type="button"
-          className="flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] text-glitch-muted"
-          onClick={() =>
-            showNotice(t("nav.dmSoonTitle"), t("nav.dmSoonBody"))
-          }
+        <Link
+          href="/app/glints"
+          className={cn(
+            "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px]",
+            isGlints ? "text-glitch-accent" : "text-glitch-muted",
+          )}
+          aria-current={isGlints ? "page" : undefined}
         >
-          <MessageSquare className="size-5" aria-hidden />
+          <Clapperboard className="size-5" aria-hidden />
+          {t("nav.glints")}
+        </Link>
+        <Link
+          href="/app/shop"
+          className={cn(
+            "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px]",
+            isShop ? "text-glitch-accent" : "text-glitch-muted",
+          )}
+          aria-current={isShop ? "page" : undefined}
+        >
+          <Sparkles className="size-5" aria-hidden />
+          {t("nav.shop")}
+        </Link>
+        <Link
+          href="/app/messages"
+          className={cn(
+            "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px]",
+            isMessages ? "text-glitch-accent" : "text-glitch-muted",
+          )}
+          aria-current={isMessages ? "page" : undefined}
+        >
+          <span className="relative">
+            <MessageSquare className="size-5" aria-hidden />
+            <MessagesBadge label={messages.label} />
+          </span>
           {t("nav.directMessages")}
-        </button>
+        </Link>
         <NotificationBellPopover
           showLabel
           label={t("nav.alerts")}
@@ -91,7 +113,7 @@ export function MobileNavigation() {
       <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
         <SheetContent side="left" className="w-[280px] p-0">
           <SheetHeader className="border-b border-glitch-border">
-            <SheetTitle className="font-display">GLITCH</SheetTitle>
+            <SheetTitle className="font-brand">GLITCH</SheetTitle>
             <SheetDescription>{t("nav.yourCommunities")}</SheetDescription>
           </SheetHeader>
           <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
@@ -113,7 +135,7 @@ export function MobileNavigation() {
                 {communities.map((c) => (
                   <li key={c.id}>
                     <Link
-                      href={`/app/communities/${encodeURIComponent(c.slug || c.id)}`}
+                      href={`/app/communities/${encodeURIComponent(c.slug || c.id)}/workspace`}
                       className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-glitch-bg focus-visible:ring-2 focus-visible:ring-glitch-accent"
                       onClick={() => setSidebarOpen(false)}
                     >

@@ -1,0 +1,118 @@
+# Voice Memory alerts (AI-11, GL-ADR-064), channel #alerts-services.
+# Sources: voice-memory-api (:9198) and voice-memory-worker (:9298). Labels
+# are bounded (outcome, reason, kind, status): never a user, a channel, a
+# session or any meeting text. Speech metrics share the `speech_*` names with
+# AI-10, so every expression here selects job="voice-memory". A process that
+# is down is ServiceDown / ServiceUnitDown.
+groups:
+  - name: voice-memory
+    rules:
+      - alert: VoiceMemoryWindowLagHigh
+        # A sealed 5-minute window to its analysis, p95. Normal is well under a
+        # minute; minutes mean the model chain (Meta, then Ollama) is slow or retrying.
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(voice_memory_window_lag_seconds_bucket{job="voice-memory"}[30m]))) > 180
+          and sum(rate(voice_memory_window_lag_seconds_count{job="voice-memory"}[30m])) > 0
+        for: 15m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: worker }
+        annotations:
+          summary: "Meeting notes trail the meeting by {{ $value | humanize }}s (p95)."
+          impact: Live notes, Catch me up and Ask see an older state of the meeting.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+          logs: '{service_name="voice-memory", unit="worker"} |= "window"'
+          traces: http://localhost:16686/search?service=voice-memory
+          runbook: docs/observability/runbooks.md#voice-memory-analysis
+      - alert: VoiceMemoryWindowsFailing
+        # Windows given up after retries: their decisions and actions are missing
+        # and the report ends PARTIAL.
+        expr: |
+          sum(rate(voice_memory_windows_total{job="voice-memory", outcome="failed"}[1h]))
+            / clamp_min(sum(rate(voice_memory_windows_total{job="voice-memory", outcome=~"ok|failed"}[1h])), 1e-9) > 0.2
+          and sum(increase(voice_memory_windows_total{job="voice-memory", outcome="failed"}[1h])) >= 2
+        for: 5m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: worker }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of meeting windows failed analysis."
+          impact: Parts of meetings have no notes; reports are marked Partial with the gap shown.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+          logs: '{service_name="voice-memory", unit="worker"} | severity_text=~"WARN|ERROR"'
+          traces: http://localhost:16686/search?service=voice-memory
+          runbook: docs/observability/runbooks.md#voice-memory-analysis
+      - alert: VoiceMemoryFinalizeSlow
+        # Capture end to the final report, p95.
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(voice_memory_finalize_duration_seconds_bucket{job="voice-memory"}[1h]))) > 300
+          and sum(rate(voice_memory_finalize_duration_seconds_count{job="voice-memory"}[1h])) > 0
+        for: 10m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: worker }
+        annotations:
+          summary: "Final meeting notes take {{ $value | humanize }}s after the meeting (p95)."
+          impact: People wait longer for the report and its notification.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+          logs: '{service_name="voice-memory", unit="worker"} |= "finalized"'
+          traces: http://localhost:16686/search?service=voice-memory
+          runbook: docs/observability/runbooks.md#voice-memory-analysis
+      - alert: VoiceMemoryEvidenceRejectedHigh
+        # Model candidates dropped because their evidence does not check out
+        # (unknown segment, wrong revision, outside the window). A burst means
+        # the prompt or the model changed behaviour.
+        expr: sum(increase(voice_memory_evidence_validation_failures_total{job="voice-memory"}[1h])) > 50
+        for: 5m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: worker }
+        annotations:
+          summary: "{{ $value | humanize }} meeting-note candidates failed the evidence check in an hour."
+          impact: Fewer decisions and actions are captured; nothing unproven is shown.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+          logs: '{service_name="voice-memory", unit="worker"} |= "window analysed"'
+          traces: http://localhost:16686/search?service=voice-memory
+          runbook: docs/observability/runbooks.md#voice-memory-analysis
+      - alert: VoiceMemorySpeechDropped
+        # Speech lost because the STT queue was full or STT failed (not consent
+        # pauses, which are expected gaps).
+        expr: sum(rate(speech_gap_seconds_total{job="voice-memory", reason=~"QUEUE_FULL|STT_ERROR"}[10m])) > 0.05
+        for: 10m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: worker }
+        annotations:
+          summary: '{{ printf "%.2f" $value }}s of meeting speech per second is dropped before transcription.'
+          impact: Parts of meetings are missing from the transcript and notes; reports show the gap.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+          logs: '{service_name="voice-memory", unit="worker"} |= "stt"'
+          traces: http://localhost:16686/search?service=voice-memory
+          runbook: docs/observability/runbooks.md#voice-memory-capture
+      - alert: VoiceMemoryPurgeFailing
+        # Deleting a meeting failed; the worker retries on the next claim.
+        expr: sum(increase(voice_memory_purges_total{job="voice-memory", outcome="error"}[30m])) > 0
+        for: 0m
+        labels: { priority: P2, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: worker }
+        annotations:
+          summary: "A meeting deletion failed {{ $value | humanize }} times in 30 minutes."
+          impact: A deleted meeting's transcript and notes are still stored (privacy promise at risk) until the purge succeeds.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+          logs: '{service_name="voice-memory", unit="worker"} |= "purge"'
+          traces: http://localhost:16686/search?service=voice-memory
+          runbook: docs/observability/runbooks.md#voice-memory-purge
+      - alert: VoiceMemoryOutboxStuck
+        # Events (report ready, action confirmed) not published to SNS.
+        expr: max(voice_memory_outbox_pending{job="voice-memory"}) > 0
+        for: 30m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: worker }
+        annotations:
+          summary: "{{ $value | humanize }} Voice Memory events are waiting to be published."
+          impact: Participants and assignees are not notified that notes are ready or an action was confirmed.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+          logs: '{service_name="voice-memory", unit="worker"} |= "outbox"'
+          traces: http://localhost:16686/search?service=voice-memory
+          runbook: docs/observability/runbooks.md#voice-memory-outbox
+      - alert: VoiceMemoryTtsFailing
+        # Spoken briefings fail (Piper voices missing, model load or synthesis error);
+        # the web falls back to the browser voice, so this is degraded, not down.
+        expr: sum(increase(voice_memory_tts_total{job="voice-memory", outcome=~"error|unavailable"}[15m])) > 3
+        for: 5m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: api }
+        annotations:
+          summary: "{{ $value | humanize }} spoken briefings failed in 15 minutes."
+          impact: Read aloud uses the browser voice instead of the server voice (quality varies by browser, no Vietnamese voice on some systems).
+          dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+          logs: '{service_name="voice-memory", unit="api"} |= "briefing"'
+          traces: http://localhost:16686/search?service=voice-memory
+          runbook: docs/observability/runbooks.md#voice-memory-tts

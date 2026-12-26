@@ -24,6 +24,8 @@ type Input struct {
 	Description *string
 	Visibility  string
 	JoinPolicy  string
+	// TopicKeys are up to community.MaxTopicKeys catalog keys, primary first.
+	TopicKeys []string
 }
 
 // Result is the created community summary.
@@ -73,6 +75,10 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	if join != "OPEN" && join != "APPROVAL" && join != "INVITE_ONLY" {
 		return Result{}, apperrors.ErrInvalidInput
 	}
+	topics, err := community.NormalizeTopicKeys(in.TopicKeys)
+	if err != nil {
+		return Result{}, apperrors.ErrInvalidInput
+	}
 
 	userID, _, err := h.Users.Resolve(ctx, in.Issuer, in.Subject)
 	if err != nil {
@@ -118,6 +124,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		Description:     in.Description,
 		Visibility:      vis,
 		JoinPolicy:      join,
+		TopicKeys:       topics,
 		EveryoneAllow:   role.EveryoneDefaultAllow,
 		RoleID:          uuid.Must(uuid.NewV7()),
 		MembershipID:    uuid.Must(uuid.NewV7()),

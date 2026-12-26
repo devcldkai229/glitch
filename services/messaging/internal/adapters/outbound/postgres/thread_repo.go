@@ -23,23 +23,25 @@ const (
 	// conflicting insert waits for it, READ COMMITTED takes a fresh snapshot).
 	CreateThreadSQL = `
 		WITH root AS (
-		    SELECT id, status, thread_root_message_id, community_id
+		    SELECT id, status, thread_root_message_id, community_id, direct_conversation_id
 		    FROM messaging.messages WHERE id = $4 AND channel_id = $3
 		), ins AS (
 		    INSERT INTO messaging.threads (id, community_id, channel_id, root_message_id, created_by_user_id,
-		        name, state, reply_count, created_at, updated_at)
-		    SELECT $1, $2, $3, root.id, $5, $6, 'OPEN', 0, $7, $7
+		        name, state, reply_count, created_at, updated_at, direct_conversation_id)
+		    SELECT $1, $2, $3, root.id, $5, $6, 'OPEN', 0, $7, $7, root.direct_conversation_id
 		    FROM root
-		    WHERE root.status = 'ACTIVE' AND root.thread_root_message_id IS NULL AND root.community_id = $2
+		    -- $2 is NULL for a DM thread: the root's scope must match either way.
+		    WHERE root.status = 'ACTIVE' AND root.thread_root_message_id IS NULL
+		      AND root.community_id IS NOT DISTINCT FROM $2::uuid
 		    ON CONFLICT (root_message_id) DO NOTHING
 		    RETURNING id, community_id, channel_id, root_message_id, created_by_user_id, name, state, version
 		), ob AS (
 		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
 		    SELECT $8, 'thread', ins.id, ins.version, 'thread.created', 1, $7, $7,
 		           jsonb_build_object('thread_id', ins.id, 'channel_id', ins.channel_id, 'community_id', ins.community_id,
 		               'root_message_id', ins.root_message_id, 'created_by', ins.created_by_user_id,
-		               'name', ins.name, 'state', ins.state, 'reply_count', 0), $7
+		               'name', ins.name, 'state', ins.state, 'reply_count', 0), $7, $9::text
 		    FROM ins
 		    RETURNING 1
 		), n AS (
@@ -88,11 +90,11 @@ const (
 		    RETURNING ` + threadCols + `
 		), ob AS (
 		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
 		    SELECT $7, 'thread', upd.id, upd.version, 'thread.updated', 1, $6, $6,
 		           jsonb_build_object('thread_id', upd.id, 'channel_id', upd.channel_id, 'community_id', upd.community_id,
 		               'root_message_id', upd.root_message_id, 'name', upd.name, 'state', upd.state,
-		               'reply_count', upd.reply_count, 'last_reply_seq', upd.last_reply_seq, 'version', upd.version), $6
+		               'reply_count', upd.reply_count, 'last_reply_seq', upd.last_reply_seq, 'version', upd.version), $6, $8::text
 		    FROM upd
 		    RETURNING 1
 		), n AS (
@@ -119,8 +121,8 @@ func scanThread(row pgx.Row) (ports.Thread, error) {
 // CreateThread implements ports.ThreadRepository (1 RTT batch).
 func (r *ThreadRepo) CreateThread(ctx context.Context, in ports.CreateThreadInput) (ports.Thread, bool, error) {
 	batch := &pgx.Batch{}
-	batch.Queue(CreateThreadSQL, in.ThreadID, in.CommunityID, in.ChannelID, in.RootMessageID, in.UserID,
-		in.Name, in.Now, in.OutboxEventID)
+	batch.Queue(CreateThreadSQL, in.ThreadID, communityPtr(in.CommunityID), in.ChannelID, in.RootMessageID, in.UserID,
+		in.Name, in.Now, in.OutboxEventID, traceOf(ctx))
 	batch.Queue(threadByRootSQL, in.RootMessageID)
 	br := r.pool.SendBatch(ctx, batch)
 	defer br.Close()
@@ -212,7 +214,7 @@ func (r *ThreadRepo) ListReplies(ctx context.Context, threadID uuid.UUID, afterS
 // UpdateThread implements ports.ThreadRepository (1 RTT batch: update, then existence probe).
 func (r *ThreadRepo) UpdateThread(ctx context.Context, in ports.UpdateThreadInput) (ports.Thread, error) {
 	batch := &pgx.Batch{}
-	batch.Queue(UpdateThreadSQL, in.ThreadID, in.ExpectedVersion, in.Name, in.ClearName, in.State, in.Now, in.OutboxEventID)
+	batch.Queue(UpdateThreadSQL, in.ThreadID, in.ExpectedVersion, in.Name, in.ClearName, in.State, in.Now, in.OutboxEventID, traceOf(ctx))
 	batch.Queue(`SELECT EXISTS (SELECT 1 FROM messaging.threads WHERE id = $1)`, in.ThreadID)
 	br := r.pool.SendBatch(ctx, batch)
 	defer br.Close()

@@ -1,4 +1,4 @@
-"""Cognito access-token verification, same rules as the Go services.
+"""Access-token verification (tokens issued by Identity, GL-ADR-065), same rules as the Go services.
 
 Accept only RS256 tokens from the configured issuer, unexpired, with
 `token_use=access` and the configured `client_id`. The issuer and JWKS URL

@@ -7,12 +7,29 @@ $script:GlitchServices = @(
   @{ Name = "community";    Port = 8082; RelPath = "services/community"; Workers = @("outbox-relay", "worker") }
   # Workers: extra `cmd/<name>` processes started next to cmd/api (no port).
   @{ Name = "messaging";    Port = 8083; RelPath = "services/messaging"; Workers = @("outbox-relay", "asset-scanner", "retention-worker") }
-  @{ Name = "realtime";     Port = 8084; RelPath = "services/realtime" }
+  @{ Name = "realtime";     Port = 8084; RelPath = "services/realtime"; Workers = @("live") }
   @{ Name = "notification"; Port = 8085; RelPath = "services/notification"; Workers = @("outbox-relay", "worker") }
-  @{ Name = "subscription"; Port = 8086; RelPath = "services/subscription"; Workers = @("outbox-relay", "worker", "payos-mock") }
+  @{ Name = "subscription"; Port = 8086; RelPath = "services/subscription"; Workers = @("outbox-relay", "worker") }
+  @{ Name = "media";        Port = 8087; RelPath = "services/media" }
+  @{ Name = "cosmetics";    Port = 8091; RelPath = "services/cosmetics" }
+  @{ Name = "publishing";   Port = 8092; RelPath = "services/publishing"; Workers = @("transcoder", "outbox-relay") }
+  @{ Name = "broadcast";    Port = 8093; RelPath = "services/broadcast"; Workers = @("outbox-relay") }
+  @{ Name = "commerce";     Port = 8094; RelPath = "services/commerce"; Workers = @("outbox-relay") }
+  # payos-mock (GL-ADR-058): the local PayOS stand-in on 127.0.0.1:8099, webhooks to Payment.
+  @{ Name = "payment";      Port = 8096; RelPath = "services/payment"; Workers = @("outbox-relay", "payos-mock") }
   # Python (uv workspace, GL-ADR-029): entry points from services/search/pyproject.toml
   # (search-api, search-indexer, search-chunker). Skipped when uv is missing.
-  @{ Name = "search";       Port = 8090; RelPath = "services/search"; Lang = "py"; Workers = @("indexer", "chunker") }
+  @{ Name = "search";       Port = 8090; RelPath = "services/search"; Lang = "py"; Workers = @("indexer", "chunker", "lens-indexer") }
+  # AI-10 Interpreter (GL-ADR-062): interpreter-api + interpreter-worker (voice capture, STT, captions).
+  @{ Name = "interpreter";  Port = 8097; RelPath = "services/interpreter"; Lang = "py"; Workers = @("worker") }
+  # AI-11 Voice Memory (GL-ADR-064): voice-memory-api + voice-memory-worker (capture, analysis, report, outbox).
+  @{ Name = "voice-memory"; Port = 8098; RelPath = "services/voice-memory"; Lang = "py"; Workers = @("worker") }
+  # AI-3 Q&A: qa-api + qa-worker (detector poll, answer, curator).
+  @{ Name = "qa";           Port = 8088; RelPath = "services/qa"; Lang = "py"; Workers = @("worker") }
+  # AI-5 Catch-up (no Radio): catchup-api + catchup-worker (warmer, daily, outbox, janitor).
+  @{ Name = "catchup";      Port = 8089; RelPath = "services/catchup"; Lang = "py"; Workers = @("worker") }
+  # AI-9 Lens (GL-ADR-066): lens-api + lens-worker (parse, outbox, janitor/purge).
+  @{ Name = "lens";         Port = 8100; RelPath = "services/lens"; Lang = "py"; Workers = @("worker") }
 )
 
 # Every process run-all starts: one per cmd/api plus one per worker.

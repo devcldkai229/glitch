@@ -7,8 +7,10 @@ import {
   Hash,
   Info,
   Megaphone,
+  ScanSearch,
   Pin,
   Radio,
+  Volume2,
   Search,
   Shield,
   Users,
@@ -25,9 +27,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { ChannelNode, CommunityWorld } from "@/data/community/types";
-import {
-  channelTypeLabel,
-} from "@/lib/community/permissions";
 import { cn } from "@/lib/utils";
 import {
   type ContextPanelMode,
@@ -42,6 +41,9 @@ function HeaderIcon({ channel }: { channel: ChannelNode }) {
   }
   if (channel.channelType === "LIVE") {
     return <Radio className="size-4 text-glitch-accent" aria-hidden />;
+  }
+  if (channel.channelType === "VOICE") {
+    return <Volume2 className="size-4 text-glitch-accent" aria-hidden />;
   }
   return <Hash className="size-4 text-glitch-accent" aria-hidden />;
 }
@@ -92,7 +94,7 @@ export function ChannelHeader({
                 channel.channelType === "ANNOUNCEMENT" ? "accent" : "neutral"
               }
             >
-              {channelTypeLabel(channel.channelType)}
+              {t(`manage.types.${channel.channelType}`)}
             </StatusBadge>
             {channel.state === "ARCHIVED" ? (
               <StatusBadge tone="warn">
@@ -128,6 +130,13 @@ export function ChannelHeader({
             onClick={() => toggle("channel")}
           >
             <Info className="size-3.5" />
+          </HeaderTool>
+          <HeaderTool
+            label={t("lens.open")}
+            active={contextPanel === "lens"}
+            onClick={() => toggle("lens")}
+          >
+            <ScanSearch className="size-3.5" />
           </HeaderTool>
           <HeaderTool label={t("workspace.searchOpen")} active={searchOpen} onClick={() => setSearchOpen(true)}>
             <Search className="size-3.5" />

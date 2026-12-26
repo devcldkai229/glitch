@@ -1,0 +1,27 @@
+[project]
+name = "glitch-interpreter"
+version = "0.1.0"
+description = "GLITCH Interpreter (AI-10): message translation, live voice captions and per-listener translated captions."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "glitch-ai[speech]",
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "asyncpg>=0.30",
+  "httpx>=0.28",
+]
+
+[project.scripts]
+interpreter-api = "interpreter.main:run_api"
+interpreter-worker = "interpreter.main:run_worker"
+interpreter-cli = "interpreter.cli:main"
+
+[tool.uv.sources]
+glitch-ai = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/interpreter"]

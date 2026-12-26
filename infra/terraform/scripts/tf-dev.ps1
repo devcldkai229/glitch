@@ -1,13 +1,13 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Safe wrapper for Terraform against live/dev (real AWS: Cognito + optional SNS/SQS/S3).
+  Safe wrapper for Terraform against live/dev (real AWS: optional SNS/SQS/S3; Cognito retired).
 
 .DESCRIPTION
   Static phase: init -backend=false / validate without calling AWS.
   Plan/apply require -Profile and -ExpectedAccountId and explicit confirmations.
   Destroy / import / state / force-unlock / -auto-approve / -replace / -target are blocked.
-  Default root flags create Cognito only; enable_messaging / enable_storage need separate plans.
+  Every module defaults off; enable_messaging / enable_storage / enable_object_storage need separate plans.
 
 .EXAMPLE
   cd infra/terraform/live/dev

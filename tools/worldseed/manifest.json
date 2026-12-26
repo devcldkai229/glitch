@@ -1,0 +1,374 @@
+{
+  "name": "GLITCH WorldSeed Starter",
+  "version": "0.1.0",
+  "scope": "scaffold_and_unreviewed_source_corpus",
+  "synthetic": true,
+  "operational_dataset_generated": false,
+  "model_training_enabled": false,
+  "source_counts": {
+    "topics": 49,
+    "community_concepts": 98,
+    "sessions": 110,
+    "turns": 458
+  },
+  "starter_structural_validation": "PASS",
+  "human_review": "NOT_RUN",
+  "schema_audit": "NOT_RUN",
+  "files": [
+    {
+      "path": "CLAUDE_CODE_IMPLEMENTATION_PROMPT.md",
+      "bytes": 24557,
+      "sha256": "9a254b904036dbb2eab712420b521d0f600f5f816ff20d590aed7e13b88269d7"
+    },
+    {
+      "path": "README.md",
+      "bytes": 2576,
+      "sha256": "17929929bbeb4bf73b1480069127fb263c619feeb9d1a89f57ab358937a81650"
+    },
+    {
+      "path": "assets/README.md",
+      "bytes": 85,
+      "sha256": "a3981680e6e4ee21f7be7dfb51c34f750c74e764922892f0ee737b4c8b4891d4"
+    },
+    {
+      "path": "configs/distributions.json",
+      "bytes": 1800,
+      "sha256": "eb4f27b90217188239092094c4590f36c89845e9cb191f4a504479e1da67d0eb"
+    },
+    {
+      "path": "configs/l.json",
+      "bytes": 525,
+      "sha256": "d5ddccfbcbfa26337ebfa7212ede6a2487aa27927c60ba354842f898d2dc7b58"
+    },
+    {
+      "path": "configs/m.json",
+      "bytes": 519,
+      "sha256": "1fa8d302e16044b4282f45d7b1164042eeee660bf1521cdda0e06b84bb236220"
+    },
+    {
+      "path": "configs/s.json",
+      "bytes": 498,
+      "sha256": "6e6d7caabeae8a248dadc0024c363547fab2388605857ad8643a092664e6060e"
+    },
+    {
+      "path": "corpus/community_concepts.jsonl",
+      "bytes": 35171,
+      "sha256": "25b0990e1673ec4ecdcfa57a687814ddff5ad4638fab2df58199f9aae0d54b11"
+    },
+    {
+      "path": "corpus/conversations/pilot-en.jsonl",
+      "bytes": 30651,
+      "sha256": "dacaeea1db8194daf69ddd3d155609b58cdb9bdaa93de391aed61664d3eba8f3"
+    },
+    {
+      "path": "corpus/conversations/pilot-mixed.jsonl",
+      "bytes": 9699,
+      "sha256": "d25553bc1e49847965732ac9becda5c1d83d9025dc5fb7f5a33f96245df99747"
+    },
+    {
+      "path": "corpus/conversations/pilot-vi.jsonl",
+      "bytes": 32765,
+      "sha256": "9dbd7f290b85f7b42a5463a6077c7b59a6dc2c32540d40ae763ae9b65ae144c9"
+    },
+    {
+      "path": "corpus/personas/style_profiles.json",
+      "bytes": 2132,
+      "sha256": "43443feed9fb514d15dde6bf4a7b206ddcade0e5f83c08156fca803df5343891"
+    },
+    {
+      "path": "corpus/topics/building.content.json",
+      "bytes": 355,
+      "sha256": "086dc24ba4b77c222105bd272fc21d15cf07f2af2559fa7c9b5b9611995e4124"
+    },
+    {
+      "path": "corpus/topics/building.entrepreneurship.json",
+      "bytes": 352,
+      "sha256": "73aed375f373ccbe76e0e25f2e71fad47d7eba0edc3b25d3a86ba9673d66385a"
+    },
+    {
+      "path": "corpus/topics/building.finance.json",
+      "bytes": 369,
+      "sha256": "dd09c4c185ee7ca022887ebf36fb0822836e7a163c4416d8f0793b86c1ca40e5"
+    },
+    {
+      "path": "corpus/topics/building.marketing.json",
+      "bytes": 336,
+      "sha256": "f296cda49fe1b5a83ce53b04083a624426d1498d8d2dddde8529e75aab65fee0"
+    },
+    {
+      "path": "corpus/topics/building.products.json",
+      "bytes": 357,
+      "sha256": "006ae94e53d3a992c71dd2c7d61803c22eff509f943aef320dd64a54af3c0c0a"
+    },
+    {
+      "path": "corpus/topics/building.startups.json",
+      "bytes": 358,
+      "sha256": "581c11d0d68af6ff82a6e54b23d66b7ff6e30120012baa423762b25c827ae399"
+    },
+    {
+      "path": "corpus/topics/catalog.json",
+      "bytes": 20982,
+      "sha256": "c823f088af9deec63d8dcb1eadc41f0a6875f5cb3d5938d15989ea2fe8ae6a7b"
+    },
+    {
+      "path": "corpus/topics/design.3d.json",
+      "bytes": 326,
+      "sha256": "ce1cc1db90e3f389aa34d79628573c13e8b1801801a51f40b7bba341b3ca1fa2"
+    },
+    {
+      "path": "corpus/topics/design.animation.json",
+      "bytes": 352,
+      "sha256": "6eac1dcc78be77de44c7835f5f81f42c1b5bece08be215c48851b8dbe78a120c"
+    },
+    {
+      "path": "corpus/topics/design.architecture.json",
+      "bytes": 360,
+      "sha256": "34032dc7f699ae82c885e325eb946e5a106ddbbdf558b860093a8f6d09d459a2"
+    },
+    {
+      "path": "corpus/topics/design.digital-art.json",
+      "bytes": 350,
+      "sha256": "2897cc76ce43b0023f266ef7d39fbafc503005c2f878a5d98ffe9d6c7799f7c0"
+    },
+    {
+      "path": "corpus/topics/design.graphic.json",
+      "bytes": 342,
+      "sha256": "147e09264928655ba51d211a1930299b2e53c4c55eb906fb2dc04dd86493e59b"
+    },
+    {
+      "path": "corpus/topics/design.photography.json",
+      "bytes": 360,
+      "sha256": "64d97d3704af1fb43c74170bfd74106856d65c4f5bd28b491f8ebbd1dd48ac70"
+    },
+    {
+      "path": "corpus/topics/design.uiux.json",
+      "bytes": 369,
+      "sha256": "eb53c8edbe55b47a5bc242a372cb4b62811d25e5b3c7637b81fa9e8404bd0c43"
+    },
+    {
+      "path": "corpus/topics/entertainment.anime.json",
+      "bytes": 339,
+      "sha256": "daf3bff432c5a483571102b8005dac1f0f9646f16fe1087cf928e372215eec24"
+    },
+    {
+      "path": "corpus/topics/entertainment.books.json",
+      "bytes": 370,
+      "sha256": "bff92b3eca4fe4718bd9bc1a4d22b06451010497ca0ab27fcdfcd037bcb73e54"
+    },
+    {
+      "path": "corpus/topics/entertainment.kpop.json",
+      "bytes": 327,
+      "sha256": "56b62eb25f30d778ba6b8f11cfd27dbb45bcf9d6f2e5443835f7fa164887b6a9"
+    },
+    {
+      "path": "corpus/topics/entertainment.movies.json",
+      "bytes": 340,
+      "sha256": "9b9fe9289f359e5870c4f3d76ab4a75ad076bbe93b403bac55027fca1858a4fa"
+    },
+    {
+      "path": "corpus/topics/entertainment.music.json",
+      "bytes": 333,
+      "sha256": "20ce691a890cad7918c2fb2565f17561dd122d135489365aa6a9b6a3f7b31152"
+    },
+    {
+      "path": "corpus/topics/entertainment.podcasts.json",
+      "bytes": 344,
+      "sha256": "50c4a300243b4a778332634092c57a9324c23a61a96e2d475e5278c1169481b9"
+    },
+    {
+      "path": "corpus/topics/entertainment.tv.json",
+      "bytes": 351,
+      "sha256": "8795c5bfc74bfcde19931492dfbe8a78f6dc73c4b79b2c89edf12b76ca90f801"
+    },
+    {
+      "path": "corpus/topics/gaming.console.json",
+      "bytes": 341,
+      "sha256": "bab5933982219ed18b37bd39f83d7658935eb7e0ca0744f03a0fb32a07258aa3"
+    },
+    {
+      "path": "corpus/topics/gaming.esports.json",
+      "bytes": 360,
+      "sha256": "b87ce1f283dd737a140ba2bfc3529ffc7c251e136f60d7de00b8004d62d16205"
+    },
+    {
+      "path": "corpus/topics/gaming.gamedev.json",
+      "bytes": 342,
+      "sha256": "7d9b1cb1a009ccf5077143a548f0eee61ba9f20dd8e990f33e9420b264f7e5c2"
+    },
+    {
+      "path": "corpus/topics/gaming.indie.json",
+      "bytes": 341,
+      "sha256": "6a08c369230c8f8a9b22c1ae2ba70dbfa8ccd9bc6534b205d0b2ec5e8756bc89"
+    },
+    {
+      "path": "corpus/topics/gaming.json",
+      "bytes": 314,
+      "sha256": "5b43ba66f9d5ac630a8a5237583fb11fe6a64df83ba3039545a2970e398e4442"
+    },
+    {
+      "path": "corpus/topics/gaming.pc.json",
+      "bytes": 323,
+      "sha256": "2b473acb879f6519b1ef67b67bd645c623c53e56e4f2628afd0725a993cc06c7"
+    },
+    {
+      "path": "corpus/topics/gaming.rpg.json",
+      "bytes": 337,
+      "sha256": "26a968496abbb8e247257780f00f15068f1acfa756d36a1eeec3f38256d55a09"
+    },
+    {
+      "path": "corpus/topics/learning.astronomy.json",
+      "bytes": 373,
+      "sha256": "cd8f53332fbbdf1c2a5b3bcee5010a1bd2fa5fd5353d010505b090f5a7b2d875"
+    },
+    {
+      "path": "corpus/topics/learning.education.json",
+      "bytes": 335,
+      "sha256": "d77b14ee8ca6d93eaa1c355f74e739f28b26e9871b63dab0c01073495ec17925"
+    },
+    {
+      "path": "corpus/topics/learning.history.json",
+      "bytes": 363,
+      "sha256": "7445bfde1166655fb98a4d756af21d025e042bc404113cef21acb4ab72d0c151"
+    },
+    {
+      "path": "corpus/topics/learning.languages.json",
+      "bytes": 365,
+      "sha256": "573dcbbedf8e2b1fd312e31e92a7fffa2a9ce252cbf8283aeb9c5b65eb5bd091"
+    },
+    {
+      "path": "corpus/topics/learning.mathematics.json",
+      "bytes": 349,
+      "sha256": "4931125607d0cf5b1fb22cbe0ef14336622105f8919c17b84078bf7069f94497"
+    },
+    {
+      "path": "corpus/topics/learning.physics.json",
+      "bytes": 328,
+      "sha256": "d8c61c25b325f9454a3341de0f5a3988afde7f263db0f2a19799cd09aafc856d"
+    },
+    {
+      "path": "corpus/topics/learning.science.json",
+      "bytes": 354,
+      "sha256": "00aad11f4085a25a74882bce840b92fdb9cceaec8ce5c712a8627981edff117f"
+    },
+    {
+      "path": "corpus/topics/lifestyle.fashion.json",
+      "bytes": 341,
+      "sha256": "552a16a89aeffe07ab8f862dcbca26dcc41a2d32986929522ecca004dc3dfd66"
+    },
+    {
+      "path": "corpus/topics/lifestyle.fitness.json",
+      "bytes": 324,
+      "sha256": "bbd6055bcc1e5925950281bb2a6cca8a9d914d013bcdd4d4241a3eb2d4890605"
+    },
+    {
+      "path": "corpus/topics/lifestyle.food.json",
+      "bytes": 352,
+      "sha256": "393e69ef0c0d57a9a9811241f98b01044f14d2205491f41a22ca7f6e0e9f1785"
+    },
+    {
+      "path": "corpus/topics/lifestyle.outdoors.json",
+      "bytes": 362,
+      "sha256": "24473d4cd2b024e6fc532da608a951c1b6db9bcfcb8287f5c3e944019773f037"
+    },
+    {
+      "path": "corpus/topics/lifestyle.pets.json",
+      "bytes": 352,
+      "sha256": "18a842f80d525b45f02dbd26a1114536d2b1e172e066ec320bc1230ff48e4eaf"
+    },
+    {
+      "path": "corpus/topics/lifestyle.sports.json",
+      "bytes": 339,
+      "sha256": "a2a85a794da37377ae9e1775acfdb4c451387bdc7febe7732a009f6a5f74c094"
+    },
+    {
+      "path": "corpus/topics/lifestyle.travel.json",
+      "bytes": 344,
+      "sha256": "06688763fc6a86d65a77fe486307b2148e05b04dab14fbecca76b7fdadb11309"
+    },
+    {
+      "path": "corpus/topics/tech.ai.json",
+      "bytes": 375,
+      "sha256": "84bd14def168e21d0936ed118aef4358c4f5c6dc3dcbbf667b55e97c50d8e8b9"
+    },
+    {
+      "path": "corpus/topics/tech.cloud-devops.json",
+      "bytes": 352,
+      "sha256": "40ca374ea5ec6fb6ec21e5171eb9c68658b1ff3e79a60204e674cdbf7fd3178b"
+    },
+    {
+      "path": "corpus/topics/tech.cybersecurity.json",
+      "bytes": 357,
+      "sha256": "4f07d3c02139e45a937397264f61faf6c4be2f1d96989f4efb21a76a89db862c"
+    },
+    {
+      "path": "corpus/topics/tech.gadgets.json",
+      "bytes": 353,
+      "sha256": "8a61e2f8fc7488ffc933ff5a2309e80995ef7365bac381ac76a31801a87f3ee8"
+    },
+    {
+      "path": "corpus/topics/tech.json",
+      "bytes": 362,
+      "sha256": "8030f02af4feb9c0e46e5ca824b5115e21b242c9ecc97d9c7edcbfd8c4ec31db"
+    },
+    {
+      "path": "corpus/topics/tech.opensource.json",
+      "bytes": 347,
+      "sha256": "f3ca2b54ae7b96fbfddc972aa10e34e96062b7598f33a94aed50e741a7474c81"
+    },
+    {
+      "path": "corpus/topics/tech.programming.json",
+      "bytes": 342,
+      "sha256": "833b73b8b034e259282606eca1c0a25bf48450f8855dfdd39821e034cdf825c4"
+    },
+    {
+      "path": "corpus/topics/tech.robotics.json",
+      "bytes": 330,
+      "sha256": "de0ba9721219a465016dba93eefa0f2d0e9a249fe839a7662d03bd4905e788ea"
+    },
+    {
+      "path": "docs/GENERATION_CONTRACT.md",
+      "bytes": 4594,
+      "sha256": "6c67fdc04d0c73655aa20559ba8cf637dabc529b5dfeaac0b508fc9aa8342538"
+    },
+    {
+      "path": "docs/ORIGINAL_SEED_REQUIREMENTS.md",
+      "bytes": 25583,
+      "sha256": "b5492bc0e3eb9b1bd28e3c43d022e3796202e3cb4f87ffeb374127f47fbdb174"
+    },
+    {
+      "path": "evaluation/README.md",
+      "bytes": 106,
+      "sha256": "ed121978c634c1324e3d699cd182798e2609e977e16a2b00f6873737de18e6bd"
+    },
+    {
+      "path": "operational/README.md",
+      "bytes": 101,
+      "sha256": "ec90d2029c2eb7edbf2907242218d501db931858eed82c2e715df23fd7d47a6c"
+    },
+    {
+      "path": "reports/README.md",
+      "bytes": 70,
+      "sha256": "d5622278ef1d271b3588a6905cd2d1bb16d217740ccc9289511fd16e734a91b0"
+    },
+    {
+      "path": "reports/starter-validation.json",
+      "bytes": 987,
+      "sha256": "7a2422d61ef1f8188e9781328745e01474eae0b8f25fa54aab04f261b278d293"
+    },
+    {
+      "path": "schemas/conversation.schema.json",
+      "bytes": 1067,
+      "sha256": "1dd57f5adfdc9c50df1a0e409cb5e6c559704da2ba9c3f3725d46cace0d213d4"
+    },
+    {
+      "path": "tools/validate_starter.py",
+      "bytes": 4247,
+      "sha256": "d83335afd6e683bf98b73ff758628c1e02ce4ff42e8cd06794614c31349019ae"
+    },
+    {
+      "path": "world/README.md",
+      "bytes": 110,
+      "sha256": "5af4fb3a981a0a9ca1f2a097a354ab6463fc9924594013b164ca220a3524bdbc"
+    }
+  ]
+}

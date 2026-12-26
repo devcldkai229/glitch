@@ -14,10 +14,13 @@ export type ProfileShape =
   | "items" // { items: message[] }
   | "replies" // { thread, items: message[] }
   | "pins" // { items: [{ message, pinned_by }] }
+  | "reports" // { items: [{ message, resolved_by? }] } (reporters are never exposed)
   | "reactors" // { user_ids: [] }
   | "revisions" // { items: [{ editor_id }] }
   | "thread" // single thread
-  | "threads"; // { items: thread[] }
+  | "threads" // { items: thread[] }
+  | "dm" // one direct conversation { peer_user_id, last_message }
+  | "dms"; // { items: dm[] }
 
 export type RouteMatch = {
   /** Upstream path, e.g. /v1/channels/<uuid>/messages */
@@ -59,6 +62,11 @@ const RULES: Rule[] = [
   rule("PUT", "channels/{id}/pins/{id}", "none"),
   rule("DELETE", "channels/{id}/pins/{id}", "none"),
   rule("GET", "channels/{id}/pins", "pins"),
+  // Message reports and the moderation queue (GL-ADR-056); Messaging decides
+  // who moderates (Community MANAGE_MESSAGES per channel).
+  rule("POST", "channels/{id}/messages/{id}/reports", "none"),
+  rule("GET", "communities/{id}/reports", "reports"),
+  rule("POST", "reports/{id}/resolve", "none"),
   // Read state (#21) and unread counts for the channel list (#22)
   rule("PUT", "channels/{id}/read", "none"),
   rule("POST", "read-states/query", "none"),
@@ -67,6 +75,24 @@ const RULES: Rule[] = [
   rule("POST", "channels/{id}/uploads", "none"),
   rule("POST", "uploads/{id}/complete", "none"),
   rule("GET", "attachments/{id}/url", "none"),
+  // Sticker picker (catalog + the caller's favorites/recents). Files have their
+  // own binary route: /api/stickers/file/[id].
+  rule("GET", "sticker-packs", "none"),
+  rule("GET", "sticker-packs/{id}/stickers", "none"),
+  rule("GET", "stickers/search", "none"),
+  rule("GET", "me/sticker-favorites", "none"),
+  rule("PUT", "me/sticker-favorites/{id}", "none"),
+  rule("DELETE", "me/sticker-favorites/{id}", "none"),
+  rule("GET", "me/sticker-recents", "none"),
+  // 1:1 direct messages (GL-ADR-031). Their messages use the channel routes
+  // above with the conversation id; Messaging authorizes both participants.
+  rule("POST", "dms", "dm"),
+  rule("GET", "dms", "dms"),
+  rule("GET", "dms/unread", "none"),
+  rule("GET", "dms/{id}", "dm"),
+  rule("DELETE", "dms/{id}", "none"),
+  // DM typing (community channels announce typing over the Realtime socket).
+  rule("POST", "channels/{id}/typing", "none"),
 ];
 
 /** Query parameters forwarded upstream; anything else is dropped. */
@@ -78,6 +104,8 @@ export const ALLOWED_QUERY = new Set([
   "cursor",
   "state",
   "before",
+  "after",
+  "q",
 ]);
 
 /**
@@ -126,6 +154,16 @@ function messageIds(m: unknown, out: Set<string>) {
   if (replyAuthor) out.add(replyAuthor);
 }
 
+function dmIds(d: unknown, out: Set<string>) {
+  if (!d || typeof d !== "object") return;
+  const r = d as AnyRecord;
+  const peer = str(r.peer_user_id);
+  if (peer) out.add(peer);
+  const last = r.last_message as AnyRecord | undefined;
+  const author = last ? str(last.author_id) : null;
+  if (author) out.add(author);
+}
+
 /** Distinct user ids a response needs profiles for (bounded by the page size). */
 export function collectProfileIds(shape: ProfileShape, body: unknown): string[] {
   const out = new Set<string>();
@@ -154,6 +192,14 @@ export function collectProfileIds(shape: ProfileShape, body: unknown): string[] 
         if (by) out.add(by);
       }
       break;
+    case "reports":
+      for (const it of items) {
+        const r = it as AnyRecord;
+        messageIds(r.message, out);
+        const by = str(r.resolved_by);
+        if (by) out.add(by);
+      }
+      break;
     case "reactors":
       if (Array.isArray(b.user_ids)) for (const id of b.user_ids) if (str(id)) out.add(id as string);
       break;
@@ -173,6 +219,12 @@ export function collectProfileIds(shape: ProfileShape, body: unknown): string[] 
         const by = str((it as AnyRecord).created_by);
         if (by) out.add(by);
       }
+      break;
+    case "dm":
+      dmIds(b, out);
+      break;
+    case "dms":
+      items.forEach((d) => dmIds(d, out));
       break;
     case "none":
       break;

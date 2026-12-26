@@ -1,0 +1,81 @@
+# Search alerts (AI-2, GL-ADR-029/030), channel #alerts-services.
+# Sources: search-api (:9190), search-indexer (:9290), search-chunker (:9390),
+# search-lens-indexer (:9490).
+# Labels are bounded (outcome): never a user, a community, a channel or text.
+# A process that is down is ServiceDown / ServiceUnitDown; Ask and keyword
+# search failing to answer is ServiceErrorRateHigh (5xx).
+groups:
+  - name: search
+    rules:
+      - alert: SearchIndexerFailing
+        # Share of domain events the indexer could not apply (left on SQS for
+        # redelivery), with real traffic.
+        expr: |
+          sum(rate(search_index_events_total{job="search", outcome="failed"}[10m]))
+            / clamp_min(sum(rate(search_index_events_total{job="search"}[10m])), 1e-9) > 0.1
+          and sum(rate(search_index_events_total{job="search"}[10m])) > 0.01
+        for: 10m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: indexer }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of message events fail to index."
+          impact: New, edited and deleted messages do not show up (or still show up) in search and Ask until indexing recovers.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=search
+          logs: '{service_name="search", unit="indexer"} |= "event failed"'
+          traces: http://localhost:16686/search?service=search
+          runbook: docs/observability/runbooks.md#search-indexing
+      - alert: SearchChunkBacklogStale
+        # The oldest channel waiting for chunking/embedding is older than 30
+        # minutes: the chunker is stuck, retrying, or cannot keep up.
+        expr: max(search_dirty_oldest_seconds{job="search"}) > 1800
+        for: 15m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: chunker }
+        annotations:
+          summary: 'The oldest channel in the chunk queue has waited {{ $value | humanizeDuration }}.'
+          impact: Ask and semantic search answer from older conversations; recent messages are only found by keyword.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=search
+          logs: '{service_name="search", unit="chunker"} |= "chunk claim failed"'
+          traces: http://localhost:16686/search?service=search
+          runbook: docs/observability/runbooks.md#search-indexing
+      - alert: SearchLensIndexerFailing
+        # lens.* events the lens indexer could not apply (left on SQS for
+        # redelivery, then the DLQ). Stale events (purged, superseded) are ok.
+        expr: sum(increase(search_lens_events_total{job="search", outcome="failed"}[15m])) >= 3
+        for: 10m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: lens-indexer }
+        annotations:
+          summary: "{{ $value | humanize }} Lens events failed to index in the last 15 minutes."
+          impact: New Lens files and repos are not searchable by Ask, and removed ones stay in the index longer (Lens still filters them out of answers).
+          dashboard: http://localhost:3001/d/glitch-services?var-service=search
+          logs: '{service_name="search", unit="lens-indexer"} | severity_text=~"WARN|ERROR"'
+          traces: http://localhost:16686/search?service=search
+          runbook: docs/observability/runbooks.md#lens-ingest
+      - alert: SearchLensHybridDegraded
+        # GL-ADR-067: Lens asks answered by BM25 alone because the vector leg
+        # failed (embedder down, kNN error). Answers still work, recall drops
+        # (questions in Vietnamese over English docs most of all).
+        expr: |
+          sum(rate(search_lens_retrieval_total{job="search", mode="lexical_fallback"}[15m]))
+            / sum(rate(search_lens_retrieval_total{job="search", mode=~"hybrid|lexical_fallback"}[15m])) > 0.5
+          and sum(increase(search_lens_retrieval_total{job="search", mode=~"hybrid|lexical_fallback"}[15m])) >= 10
+        for: 15m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: lens-retrieval }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of Lens retrievals fell back to BM25 in the last 15 minutes."
+          impact: Lens still answers, but finds fewer sources for paraphrased and cross-language questions until embeddings recover.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=search
+          logs: '{service_name="search"} |= "lens knn failed"'
+          traces: http://localhost:16686/search?service=search
+          runbook: docs/observability/runbooks.md#lens-hybrid
+      - alert: SearchLensVectorsBacklog
+        # Chunks indexed without a vector (embedder was down) that the backfill
+        # loop has not caught up with. They are found by BM25 only meanwhile.
+        expr: max(search_lens_vectors_missing{job="search", unit="lens-indexer"}) > 500
+        for: 30m
+        labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: lens-indexer }
+        annotations:
+          summary: "{{ $value | humanize }} Lens chunks have no vector yet."
+          impact: Those chunks are only found by keyword search; Vietnamese questions over English sources miss them.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=search
+          logs: '{service_name="search", unit="lens-indexer"} |= "backfill"'
+          traces: http://localhost:16686/search?service=search
+          runbook: docs/observability/runbooks.md#lens-hybrid

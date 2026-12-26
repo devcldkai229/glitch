@@ -36,10 +36,16 @@ const CTA_KEY = {
 export function JoinActionBar({
   community,
   membership: known,
+  layout = "bar",
 }: {
   community: CommunityWorld;
   /** What the shell already knows about the caller's membership. */
   membership: MembershipStatus;
+  /**
+   * "bar": badges + CTA in one row. "hero": the CTA alone, large, for the
+   * preview header; on phones it docks to the bottom of the screen.
+   */
+  layout?: "bar" | "hero";
 }) {
   const { accessToken } = useCommunityAccessToken();
   const queryClient = useQueryClient();
@@ -49,7 +55,9 @@ export function JoinActionBar({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [status, setStatus] = useState<MembershipStatus | null>(null);
 
-  const membership = status ?? known;
+  // The shell (refreshed over realtime when a request is approved) wins over the
+  // local "pending" we set after submitting.
+  const membership = known === "ACTIVE" ? known : (status ?? known);
   const cta = joinCtaFor(community, membership);
   const ctaLabel = t(`communityPage.join.${CTA_KEY[cta.kind]}`);
   const workspaceHref = `/app/communities/${community.slug}/workspace`;
@@ -77,9 +85,21 @@ export function JoinActionBar({
     }
   }
 
+  const hero = layout === "hero";
+  const primary = cn(
+    "bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90",
+    hero && "h-11 rounded-xl px-6 text-[15px] font-semibold shadow-lg shadow-glitch-accent/20 max-sm:w-full",
+  );
+
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex flex-wrap gap-2">
+    <div
+      className={cn(
+        "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between",
+        hero &&
+          "max-sm:fixed max-sm:inset-x-0 max-sm:bottom-14 max-sm:z-30 max-sm:border-t max-sm:border-glitch-border/70 max-sm:bg-glitch-bg/95 max-sm:p-3 max-sm:backdrop-blur-md sm:justify-end",
+      )}
+    >
+      <div className={cn("flex flex-wrap gap-2", hero && "hidden")}>
         <StatusBadge tone="accent">{t(`communityPage.visibility.${community.visibility}`)}</StatusBadge>
         <StatusBadge>{t(`communityPage.policy.${community.joinPolicy}`)}</StatusBadge>
         {membership === "ACTIVE" ? <StatusBadge tone="ok">{t("communityPage.join.member")}</StatusBadge> : null}
@@ -87,26 +107,24 @@ export function JoinActionBar({
         {membership === "BANNED" ? <StatusBadge tone="danger">{t("communityPage.join.banned")}</StatusBadge> : null}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
         {cta.kind === "open" ? (
-          <Link
-            href={workspaceHref}
-            className={cn(buttonVariants(), "bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90")}
-          >
+          <Link href={workspaceHref} className={cn(buttonVariants(), primary)}>
             {ctaLabel}
           </Link>
         ) : null}
         {cta.kind === "join" || cta.kind === "request" ? (
-          <Button
-            type="button"
-            className="bg-glitch-accent text-glitch-bg hover:bg-glitch-accent/90"
-            onClick={() => setOpen(true)}
-          >
+          <Button type="button" className={primary} onClick={() => setOpen(true)}>
             {ctaLabel}
           </Button>
         ) : null}
         {cta.kind === "invite_required" || cta.kind === "pending" || cta.kind === "banned" || cta.kind === "full" ? (
-          <Button type="button" variant="outline" disabled className="border-glitch-border">
+          <Button
+            type="button"
+            variant="outline"
+            disabled
+            className={cn("border-glitch-border", hero && "h-11 rounded-xl px-6 max-sm:w-full")}
+          >
             {ctaLabel}
           </Button>
         ) : null}

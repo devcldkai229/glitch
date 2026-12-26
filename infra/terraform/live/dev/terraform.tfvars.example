@@ -1,34 +1,23 @@
 # Copy to terraform.tfvars (gitignored) before apply. Never commit real secrets.
-# Defaults already enable Cognito-only; messaging/storage stay false until a separate plan.
+# Every module stays false until a separate, owner-reviewed plan.
+# Cognito was retired by GL-ADR-065: Identity issues the tokens.
 
 environment         = "dev"
 aws_region          = "ap-southeast-1"
 aws_profile         = "glitch-dev"
 expected_account_id = "123456789012"
 
-enable_cognito   = true
 enable_messaging = false
 enable_storage   = false
-
-user_pool_name = "glitch-dev-users"
-client_name    = "glitch-web-dev"
-
-# Hosted UI + Google federation (email/password SRP remains on the App Client).
-enable_hosted_ui_domain = true
-domain_prefix           = "glitch-dev-auth" # must be globally unique in the region
-enable_google_idp       = true
-google_client_id        = "<google-oauth-client-id>"
-google_client_secret    = "<google-oauth-client-secret>" # stored in Terraform state
-
-callback_urls = ["http://localhost:3000/api/auth/callback/cognito"]
-logout_urls   = ["http://localhost:3000"]
-
-# Required for custom Login UI → Identity POST /auth/login (USER_PASSWORD_AUTH).
-# live/dev: applied 2026-10-23 (owner-approved). Other envs stay PLAN_ONLY until approved apply.
-# Do NOT terraform apply from automation; never commit real terraform.tfvars.
-enable_user_password_auth = true
 
 # Used only when enable_messaging / enable_storage are flipped true (separate approval):
 # sns_topic_name      = "glitch-dev-domain-events"
 # uploads_bucket_name = "glitch-dev-uploads-<account-suffix>"
 # assets_bucket_name  = "glitch-dev-assets-<account-suffix>"
+
+# Three-bucket object storage + CloudFront (modules/object-storage). Flip to true
+# only after reviewing the plan; bucket names must be globally unique.
+# enable_object_storage = true
+# ingest_bucket_name    = "glitch-dev-ingest"
+# private_bucket_name   = "glitch-dev-private"
+# public_bucket_name    = "glitch-dev-public"

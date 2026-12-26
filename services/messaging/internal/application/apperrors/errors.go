@@ -25,6 +25,10 @@ var (
 	ErrThreadClosed = errors.New("thread closed")
 	// ErrReplyInvalid: reply_to_id is not a message of the same channel.
 	ErrReplyInvalid = errors.New("reply target invalid")
+	// ErrStickerInvalid: sticker_id is unknown, hidden, or combined with attachments.
+	ErrStickerInvalid = errors.New("sticker invalid")
+	// ErrNotEditable: sticker messages cannot be edited.
+	ErrNotEditable = errors.New("not editable")
 	// ErrNotThreadable: a thread reply cannot root another thread.
 	ErrNotThreadable = errors.New("not threadable")
 	// ErrPinLimit: the channel already has the maximum number of pins.
@@ -44,3 +48,14 @@ func (e *QuotaError) Error() string { return "quota exceeded: " + e.Feature }
 
 // Unwrap keeps errors.Is(err, ErrQuotaExceeded) working.
 func (e *QuotaError) Unwrap() error { return ErrQuotaExceeded }
+
+// ErrDMDenied: a DM send was refused by the DM rule (GL-ADR-031).
+var ErrDMDenied = errors.New("dm denied")
+
+// DMDeniedError carries Identity's reason: BLOCKING | DM_CLOSED | UNAVAILABLE.
+type DMDeniedError struct{ Reason string }
+
+func (e *DMDeniedError) Error() string { return "dm denied: " + e.Reason }
+
+// Unwrap keeps errors.Is(err, ErrDMDenied) working.
+func (e *DMDeniedError) Unwrap() error { return ErrDMDenied }

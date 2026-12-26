@@ -11,13 +11,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/subscription/internal/domain/subscription"
 	"github.com/devcldkai229/glitch/services/subscription/internal/ports"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Store is what erasure needs from the subscription store.
@@ -25,12 +26,17 @@ type Store interface {
 	CurrentFor(ctx context.Context, subscriberType string, subscriberID uuid.UUID) (*ports.SubState, error)
 	Mutate(ctx context.Context, id uuid.UUID, expectedVersion *int64, decide func(ports.SubState) (ports.SubChange, error)) (ports.SubState, error)
 	WriteErasureCompleted(ctx context.Context, userID, requestID uuid.UUID, now time.Time) error
-	RemoveAllCards(ctx context.Context, subscriberType string, subscriberID uuid.UUID, now time.Time) (int64, error)
+}
+
+// Cards erases a holder's saved cards (the Payment Service's vault, GL-ADR-059).
+type Cards interface {
+	EraseHolder(ctx context.Context, subscriberType string, subscriberID uuid.UUID) error
 }
 
 // Consumer handles identity.user.deletion_started (idempotent).
 type Consumer struct {
 	Store Store
+	Cards Cards // nil: no vault configured
 	Now   func() time.Time
 }
 
@@ -64,13 +70,16 @@ func (c *Consumer) HandleMessage(ctx context.Context, body []byte) error {
 	if err := c.cancelCurrent(ctx, p.UserID); err != nil {
 		return err
 	}
-	if _, err := c.Store.RemoveAllCards(ctx, "USER", p.UserID, c.now()); err != nil {
-		return err
+	if c.Cards != nil {
+		// Fails the message (retried) while the Payment Service is down.
+		if err := c.Cards.EraseHolder(ctx, "USER", p.UserID); err != nil {
+			return err
+		}
 	}
 	if err := c.Store.WriteErasureCompleted(ctx, p.UserID, p.RequestID, c.now()); err != nil {
 		return err
 	}
-	log.Printf("erasure: request %s: subscriptions closed", p.RequestID)
+	obs.Logf(ctx, "erasure: request %s: subscriptions closed", p.RequestID)
 	return nil
 }
 

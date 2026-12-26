@@ -1,0 +1,43 @@
+P honestly
+P hmm,
+P ok so
+P tbh
+P {name},
+P yeah,
+P wait,
+P to be fair
+P late reply but
+P oh,
+P I mean
+P lol
+P right,
+P not gonna lie,
+P fwiw
+P just saw this,
+P my two cents:
+P well,
+T {name} probably knows better
+T heard the same thing at {place} on {day}
+T took me like {n} tries
+T anyway back in {n} minutes
+T I'm at {place} so typing slowly
+T eating {dish} while typing, sorry
+T that's just my experience
+T spent {price} finding that out
+T let's talk {day}
+T around {time} I can look properly
+T same time last year too
+T curious what {name} thinks
+T my roommate says the same
+T don't ask how I know
+T it's been {n} months now
+T could be wrong though
+T learned that at {place}
+T my mom would laugh at this
+T {name} owes me {dish2} for that one
+T been on it since {time}
+T ask {n} people, get {n} answers
+T I wrote it down this time
+T waiting for the bus at {place}, sorry for typos
+T feels like ages ago
+T seriously though

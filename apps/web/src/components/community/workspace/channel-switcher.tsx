@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -46,16 +45,15 @@ export function ChannelSwitcher({ community }: { community: CommunityWorld }) {
 
   return (
     <>
-      <Button
+      <button
         type="button"
-        variant="outline"
-        size="icon-sm"
-        className="size-8 border-glitch-border"
+        className="flex h-8 w-full items-center gap-2 rounded-lg bg-glitch-bg/60 px-2.5 text-left text-[13px] text-glitch-muted ring-1 ring-glitch-border/60 transition-colors outline-none hover:text-glitch-text hover:ring-glitch-border focus-visible:ring-2 focus-visible:ring-glitch-accent"
         aria-label={t("workspace.switcher")}
         onClick={() => setOpen(true)}
       >
-        <Search className="size-3.5" />
-      </Button>
+        <Search className="size-3.5 shrink-0" aria-hidden />
+        <span className="truncate">{t("workspace.findChannel")}</span>
+      </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>

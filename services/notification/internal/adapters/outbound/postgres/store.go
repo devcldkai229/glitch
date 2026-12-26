@@ -70,13 +70,15 @@ func strText(s *string) string {
 // InsertSQL fans one event out in one statement: rows arrive as parallel
 // text arrays ("" = NULL), the natural unique key drops redeliveries (N1),
 // and only inserted rows get a notification.created outbox event (keyed by
-// the notification id, so a replay cannot push twice).
+// the notification id, so a replay cannot push twice) and, when the recipient
+// has a phone registered, a MOBILE_PUSH delivery.
 const InsertSQL = `
 	WITH input AS (
 	    SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[], $7::text[],
-	                         $8::text[], $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[])
+	                         $8::text[], $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[],
+	                         $17::uuid[])
 	        AS t(id, recipient, source_event_id, notification_type, community_id, channel_id, actor_user_id,
-	             object_type, object_id, object_seq, thread_id, title, body_preview, expires_at)
+	             object_type, object_id, object_seq, thread_id, title, body_preview, expires_at, push_delivery_id)
 	), ins AS (
 	    INSERT INTO notification.notifications (id, recipient_user_id, source_event_id, notification_type,
 	        community_id, channel_id, actor_user_id, object_type, object_id, object_seq, thread_id,
@@ -96,15 +98,27 @@ const InsertSQL = `
 	    RETURNING ` + itemCols + `, recipient_user_id
 	), ob AS (
 	    INSERT INTO notification.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-	        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+	        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
 	    SELECT ins.id, 'notification', ins.id, 1, 'notification.created', 1, $15, $15,
 	           jsonb_build_object('user_id', ins.recipient_user_id, 'notification', jsonb_build_object(
 	               'id', ins.id, 'type', ins.notification_type, 'community_id', ins.community_id,
 	               'channel_id', ins.channel_id, 'actor_user_id', ins.actor_user_id,
 	               'object_type', ins.object_type, 'object_id', ins.object_id, 'object_seq', ins.object_seq,
 	               'thread_id', ins.thread_id, 'title', ins.title, 'body_preview', ins.body_preview,
-	               'created_at', ins.created_at)), $15
+	               'created_at', ins.created_at)), $15, $16
 	      FROM ins
+	    RETURNING 1
+	), push AS (
+	    -- Mobile push (GL-ADR-069): one MOBILE_PUSH delivery per inserted row
+	    -- whose recipient has a registered device (idx_push_devices_user).
+	    -- The dispatcher sends generic text only, never body_preview.
+	    INSERT INTO notification.notification_deliveries (id, notification_id, transport, state,
+	        next_attempt_at, created_at, updated_at)
+	    SELECT i.push_delivery_id, ins.id, 'MOBILE_PUSH', 'PENDING', $15, $15, $15
+	      FROM ins JOIN input i ON i.id = ins.id
+	     WHERE EXISTS (SELECT 1 FROM notification.push_devices d
+	                    WHERE d.user_id = ins.recipient_user_id)
+	    ON CONFLICT ON CONSTRAINT uq_notification_deliveries_transport DO NOTHING
 	    RETURNING 1
 	), wake AS (
 	    SELECT pg_notify('notification_outbox', '') WHERE EXISTS (SELECT 1 FROM ob)
@@ -117,13 +131,15 @@ func (s *Store) Insert(ctx context.Context, rows []ports.NewNotification, now ti
 		return nil, nil
 	}
 	n := len(rows)
-	ids, recips, srcs := make([]uuid.UUID, n), make([]uuid.UUID, n), make([]uuid.UUID, n)
+	ids, recips, srcs, pushIDs := make([]uuid.UUID, n), make([]uuid.UUID, n), make([]uuid.UUID, n), make([]uuid.UUID, n)
 	cols := make([][]string, 11)
 	for i := range cols {
 		cols[i] = make([]string, n)
 	}
 	for i, r := range rows {
 		ids[i], recips[i], srcs[i] = r.ID, r.RecipientID, r.SourceEventID
+		// UUIDv7 made in Go; used only when the recipient has a device.
+		pushIDs[i] = uuid.Must(uuid.NewV7())
 		cols[0][i] = string(r.Type)
 		cols[1][i] = uuidText(r.CommunityID)
 		cols[2][i] = uuidText(r.ChannelID)
@@ -141,7 +157,7 @@ func (s *Store) Insert(ctx context.Context, rows []ports.NewNotification, now ti
 		}
 	}
 	res, err := s.pool.Query(ctx, InsertSQL, ids, recips, srcs, cols[0], cols[1], cols[2], cols[3], cols[4],
-		cols[5], cols[6], cols[7], cols[8], cols[9], cols[10], now)
+		cols[5], cols[6], cols[7], cols[8], cols[9], cols[10], now, traceOf(ctx), pushIDs)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: insert notifications: %w", err)
 	}
@@ -310,8 +326,8 @@ func (s *Store) Get(ctx context.Context, userID, id uuid.UUID) (ports.Item, erro
 const readOutboxSQL = `
 	WITH ob AS (
 	    INSERT INTO notification.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-	        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
-	    VALUES ($1, 'notification_inbox', $2, NULL, 'notification.read', 1, $3, $3, $4::jsonb, $3)
+	        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
+	    VALUES ($1, 'notification_inbox', $2, NULL, 'notification.read', 1, $3, $3, $4::jsonb, $3, $5)
 	    RETURNING 1
 	)
 	SELECT pg_notify('notification_outbox', '') FROM ob`
@@ -356,7 +372,7 @@ func (s *Store) MarkRead(ctx context.Context, userID, id uuid.UUID, now time.Tim
 			return err
 		}
 		out, changed = it, true
-		_, err = tx.Exec(ctx, readOutboxSQL, uuid.Must(uuid.NewV7()), userID, now, readPayload(userID, &id, ports.ReadFilter{}))
+		_, err = tx.Exec(ctx, readOutboxSQL, uuid.Must(uuid.NewV7()), userID, now, readPayload(userID, &id, ports.ReadFilter{}), traceOf(ctx))
 		return err
 	})
 	return out, changed, err
@@ -387,7 +403,7 @@ func (s *Store) MarkReadMany(ctx context.Context, userID uuid.UUID, f ports.Read
 			if n == 0 {
 				return nil
 			}
-			_, err := tx.Exec(ctx, readOutboxSQL, uuid.Must(uuid.NewV7()), userID, now, readPayload(userID, nil, f))
+			_, err := tx.Exec(ctx, readOutboxSQL, uuid.Must(uuid.NewV7()), userID, now, readPayload(userID, nil, f), traceOf(ctx))
 			return err
 		})
 		// Two devices marking overlapping sets can deadlock (40P01): retry once.
@@ -416,8 +432,8 @@ func (s *Store) Hide(ctx context.Context, userID, id uuid.UUID, now time.Time) e
 		), ob AS (
 		    -- Other devices drop it from their badge (same event as a read).
 		    INSERT INTO notification.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
-		    SELECT $4, 'notification_inbox', $2, NULL, 'notification.read', 1, $3, $3, $5::jsonb, $3
+		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
+		    SELECT $4, 'notification_inbox', $2, NULL, 'notification.read', 1, $3, $3, $5::jsonb, $3, $6
 		      FROM upd WHERE upd.was_read IS NULL
 		    RETURNING 1
 		), wake AS (
@@ -425,7 +441,7 @@ func (s *Store) Hide(ctx context.Context, userID, id uuid.UUID, now time.Time) e
 		)
 		SELECT EXISTS (SELECT 1 FROM upd) OR (SELECT count(*) FROM wake) < 0
 		    OR EXISTS (SELECT 1 FROM notification.notifications WHERE id = $1 AND recipient_user_id = $2)`,
-		id, userID, now, uuid.Must(uuid.NewV7()), payload).Scan(&found)
+		id, userID, now, uuid.Must(uuid.NewV7()), payload, traceOf(ctx)).Scan(&found)
 	if err != nil {
 		return fmt.Errorf("postgres: hide: %w", err)
 	}

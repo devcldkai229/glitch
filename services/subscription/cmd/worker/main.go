@@ -11,23 +11,38 @@ package main
 import (
 	"context"
 	"flag"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/pgwatch"
 	"log"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/saga"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/inbound/sqsconsumer"
+	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/paymentclient"
 	"github.com/devcldkai229/glitch/services/subscription/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/erasure"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/lifecycle"
 	"github.com/devcldkai229/glitch/services/subscription/internal/application/payments"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/devcldkai229/glitch/services/subscription/internal/sagas"
 )
 
 const idlePoll = 15 * time.Second
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "subscription", "worker")
+	// Saga metrics (invoicepay.v1 runs here, GL-ADR-059): scraped as unit worker.
+	obs.ServeMetrics(obsCtx, "127.0.0.1:9286")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
 	role := flag.String("role", "all", "lifecycle | reservations | all")
 	flag.Parse()
 	if *role != "lifecycle" && *role != "reservations" && *role != "all" {
@@ -39,7 +54,7 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, databaseURL)
+	pool, err := pgwatch.New(ctx, databaseURL)
 	if err != nil {
 		log.Fatalf("db: %v", err)
 	}
@@ -58,12 +73,25 @@ func main() {
 			log.Fatalf("sqs: %v", err)
 		}
 		erase := &erasure.Consumer{Store: store}
+		if pc := paymentclient.New(os.Getenv("PAYMENT_INTERNAL_URL"), os.Getenv("PAYMENT_INTERNAL_API_KEY")); pc != nil {
+			erase.Cards = pc
+		}
 		go func() {
 			log.Printf("subscription worker: consuming %s", q)
 			_ = c.Run(ctx, erase.HandleMessage, 30*time.Second)
 		}()
 	}
-	pay := &payments.Handler{Subs: store, Store: store}
+	// Payments (GL-ADR-059): renewals, saga ticks (retries, deadlines,
+	// crash recovery) and the orphan sweep.
+	pay := &payments.Handler{Subs: store, Store: store, ReturnURL: os.Getenv("PAYMENT_RETURN_URL")}
+	var orch *saga.Orchestrator
+	if pc := paymentclient.New(os.Getenv("PAYMENT_INTERNAL_URL"), os.Getenv("PAYMENT_INTERNAL_API_KEY")); pc != nil {
+		pay.Payments = pc
+		orch = sagas.New(pool, pay, "worker")
+	} else {
+		log.Printf("subscription worker: Payment Service not configured; renewals off")
+	}
+	lastSweep := time.Time{}
 	log.Printf("subscription worker starting (role=%s)", *role)
 	for {
 		busy := false
@@ -73,6 +101,23 @@ func main() {
 				log.Printf("worker: lifecycle: %v", err)
 			}
 			busy = busy || n > 0
+			if orch != nil {
+				if n, err := orch.Tick(ctx, 50); err != nil && ctx.Err() == nil {
+					log.Printf("worker: sagas: %v", err)
+				} else if n > 0 {
+					busy = true
+				}
+				if time.Since(lastSweep) > 30*time.Second {
+					lastSweep = time.Now()
+					// Paid-but-not-activated gauges (GL-ADR-061).
+					if err := saga.ObserveOpen(ctx, orch, "subscription"); err != nil && ctx.Err() == nil {
+						log.Printf("worker: saga gauges: %v", err)
+					}
+					if _, err := pay.SweepOrphans(ctx, 50); err != nil && ctx.Err() == nil {
+						log.Printf("worker: orphan attempts: %v", err)
+					}
+				}
+			}
 			// Renewals: open invoices are charged to the subscriber's default card.
 			if c, err := pay.AutoCharge(ctx, 50); err != nil && ctx.Err() == nil {
 				log.Printf("worker: auto-charge: %v", err)

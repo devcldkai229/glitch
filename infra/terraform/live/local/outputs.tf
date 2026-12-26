@@ -18,12 +18,3 @@ output "dlq_urls" {
   value       = module.messaging.dlq_urls
 }
 
-output "uploads_bucket_name" {
-  description = "Local private uploads bucket."
-  value       = module.storage.uploads_bucket_name
-}
-
-output "assets_bucket_name" {
-  description = "Local private assets bucket."
-  value       = module.storage.assets_bucket_name
-}

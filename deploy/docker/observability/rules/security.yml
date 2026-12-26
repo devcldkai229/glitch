@@ -1,0 +1,170 @@
+# Security signals (GL-ADR-061), channel #alerts-security. These are counters
+# only: who did what lives in the security audit trail
+# (docs/observability/security-audit.md), never in metric labels. Webhook
+# signature failures are in payment.yml (channel security).
+groups:
+  - name: security
+    rules:
+      - alert: InternalAuthRejected
+        # A gRPC caller presented a wrong or missing internal key. It is a
+        # misconfiguration after a key rotation, or a caller that should not be
+        # on this network.
+        expr: sum by (service) (increase(grpc_server_handled_total{code="Unauthenticated"}[5m])) > 0
+        labels: { priority: P1, severity: high, channel: security, owner: team-security }
+        annotations:
+          summary: "{{ $labels.service }} rejected {{ $value | humanize }} internal gRPC call(s) without a valid internal key in 5 min."
+          impact: Calls between services fail closed (authorization denies); if it is an intrusion attempt, nothing was served.
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} |= "Unauthenticated"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&tags=%7B%22rpc.grpc.status_code%22%3A%22Unauthenticated%22%7D
+          runbook: docs/observability/runbooks.md#internal-auth-rejected
+      - alert: AuthRejectionsSpike
+        # The share of 401/403 answers jumped: tokens from the wrong issuer or
+        # audience, an expired JWKS, or token stuffing.
+        expr: |
+          sum by (service) (rate(http_server_requests_total{code=~"401|403"}[5m]))
+            / clamp_min(sum by (service) (rate(http_server_requests_total[5m])), 1e-9) > 0.3
+          and sum by (service) (rate(http_server_requests_total{code=~"401|403"}[5m])) > 0.5
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: security, owner: team-security }
+        annotations:
+          summary: "{{ $labels.service }} rejects {{ $value | humanizePercentage }} of requests as unauthenticated or forbidden."
+          impact: If it is a bug (issuer, client id, JWKS), signed-in users are locked out. If it is an attack, it is being refused.
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} | code=~"401|403"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&tags=%7B%22http.response.status_code%22%3A%22401%22%7D
+          runbook: docs/observability/runbooks.md#auth-rejections
+      - alert: LoginFailuresSpike
+        # Many failed sign-ins (4xx at POST /auth/login): credential stuffing or
+        # brute force. Identity locks an account for 15 min after 10 failures;
+        # this makes the attack visible.
+        expr: sum(rate(http_server_requests_total{service="identity", route="POST /auth/login", code=~"4.."}[5m])) * 60 > 30
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: security, owner: team-security, service: identity }
+        annotations:
+          summary: "{{ $value | humanize }} failed sign-ins per minute for 5 minutes."
+          impact: Possible credential stuffing. Real users may be locked out for 15 minutes by the Identity lockout.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "login"'
+          traces: http://localhost:16686/search?service=identity&operation=POST%20%2Fauth%2Flogin
+          runbook: docs/observability/runbooks.md#login-failures
+      - alert: RefreshTokenReuse
+        # A rotated refresh token came back after the 30 s grace: it was copied
+        # (stolen cookie, leaked log) or a client replays old tokens. Identity
+        # already revoked the whole session family; this makes it visible.
+        expr: increase(identity_auth_refresh_reuse_total[10m]) >= 3
+        for: 0m
+        labels: { priority: P2, severity: warning, channel: security, owner: team-security, service: identity }
+        annotations:
+          summary: "{{ $value | humanize }} rotated refresh tokens were presented again in 10 minutes."
+          impact: Possible session theft; the affected sessions are revoked and those users must sign in again.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "refresh"'
+          traces: http://localhost:16686/search?service=identity&operation=POST%20%2Fauth%2Ftoken%2Frefresh
+          runbook: docs/observability/runbooks.md#refresh-reuse
+      - alert: AuthEmailSendFailing
+        # Verification and reset codes cannot be delivered (SMTP / Resend down).
+        expr: increase(identity_auth_email_send_failures_total[15m]) >= 3
+        for: 0m
+        labels: { priority: P2, severity: warning, channel: security, owner: team-identity, service: identity }
+        annotations:
+          summary: "{{ $value | humanize }} verification or reset emails failed to send in 15 minutes."
+          impact: New users cannot verify their email and nobody can reset a password.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "mail"'
+          traces: http://localhost:16686/search?service=identity&operation=POST%20%2Fauth%2Fregister
+          runbook: docs/observability/runbooks.md#auth-email
+      - alert: RateLimitedSpike
+        expr: sum by (service) (rate(http_server_requests_total{code="429"}[5m])) * 60 > 60
+        for: 10m
+        labels: { priority: P3, severity: info, channel: security, owner: team-security }
+        annotations:
+          summary: "{{ $labels.service }} rate-limits {{ $value | humanize }} requests per minute."
+          impact: A client is being throttled (abuse, or a buggy retry loop in the web app).
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} | code="429"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}
+          runbook: docs/observability/runbooks.md#rate-limited
+      - alert: OpsStaffLoginFailures
+        # Wrong staff passwords or MFA codes at the ops login (GL-ADR-068).
+        # Identity locks a staff account for 15 min after 5 failures; staff
+        # are few, so ten failures in 15 minutes is a probe or a stolen
+        # password, not typing mistakes.
+        expr: sum(increase(ops_auth_logins_total{job="identity", result=~"invalid|locked"}[15m])) >= 10
+        for: 0m
+        labels: { priority: P3, severity: info, channel: security, owner: team-security, service: identity }
+        annotations:
+          summary: "{{ $value | humanize }} failed staff sign-in steps in 15 minutes."
+          impact: Someone is guessing staff credentials, or a staff member is locked out of the Operations Center for 15 minutes.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "ops auth"'
+          traces: http://localhost:16686/search?service=identity&operation=POST%20%2Fops%2Fauth%2Flogin
+          runbook: docs/observability/runbooks.md#ops-login-failures
+      - alert: OpsIntrospectionUnavailable
+        # A service could not reach Identity to introspect an ops session. It
+        # fails closed (503), so every operator write on that service stops.
+        expr: sum by (service) (increase(ops_introspect_requests_total{result="unavailable"}[5m])) >= 3
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: security, owner: team-identity }
+        annotations:
+          summary: "{{ $labels.service }} failed {{ $value | humanize }} ops introspection calls to Identity in 5 minutes."
+          impact: Operators cannot run any write on {{ $labels.service }} (refund retry, settlements, suspensions); reads keep working.
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} |= "introspect"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}
+          runbook: docs/observability/runbooks.md#ops-introspection
+      - alert: OpsAuditRetentionStalled
+        # The ops audit retention pass stamps every hour; only once the realm is
+        # enabled (the gauge stays 0 otherwise).
+        expr: |
+          (time() - max(ops_audit_retention_last_run_timestamp_seconds{job="identity"})) > 7200
+          and on () max(ops_audit_retention_last_run_timestamp_seconds{job="identity"}) > 0
+        for: 15m
+        labels: { priority: P3, severity: info, channel: security, owner: team-identity, service: identity }
+        annotations:
+          summary: "The ops audit retention pass has not run for {{ $value | humanizeDuration }}."
+          impact: Operator audit rows older than 365 days are not deleted on time; nothing is lost.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "ops audit retention"'
+          traces: http://localhost:16686/search?service=identity
+          runbook: docs/observability/runbooks.md#ops-audit-retention
+      - alert: OpsApprovalsStale
+        # A four-eyes request expires 24 h after creation; at 12 h somebody
+        # still has time to decide it.
+        expr: max by (domain) (ops_approvals_oldest_pending_age_seconds{job="identity"}) > 43200
+        for: 5m
+        labels: { priority: P3, severity: info, channel: security, owner: team-security, service: identity }
+        annotations:
+          summary: "The oldest pending {{ $labels.domain }} approval has waited {{ $value | humanizeDuration }}."
+          impact: The request expires 24 hours after it was made and the operator has to ask again.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "ops approvals"'
+          traces: http://localhost:16686/search?service=identity
+          runbook: docs/observability/runbooks.md#ops-approvals
+      - alert: OpsApprovalExecutionStuck
+        # Claimed more than 10 min ago and the reconciler cannot tell whether
+        # the owning service executed it.
+        expr: max(ops_approvals_executing_stuck{job="identity"}) > 0
+        for: 10m
+        labels: { priority: P2, severity: warning, channel: security, owner: team-identity, service: identity }
+        annotations:
+          summary: "{{ $value | humanize }} approved operations have an unknown outcome."
+          impact: An approved action (refund, settlement, staff change) may or may not have run; asking again could run it twice.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "ops approvals"'
+          traces: http://localhost:16686/search?service=identity
+          runbook: docs/observability/runbooks.md#ops-approvals
+      - alert: OpsApprovalReconcilerStalled
+        # Stamped every minute once the realm is enabled (0 otherwise).
+        expr: |
+          (time() - max(ops_approvals_reconcile_last_run_timestamp_seconds{job="identity"})) > 600
+          and on () max(ops_approvals_reconcile_last_run_timestamp_seconds{job="identity"}) > 0
+        for: 5m
+        labels: { priority: P3, severity: info, channel: security, owner: team-identity, service: identity }
+        annotations:
+          summary: "The approval reconciler has not run for {{ $value | humanizeDuration }}."
+          impact: Approvals are not expired on time and the other approval alerts are blind; a claim still refuses an expired approval.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "ops approvals reconcile"'
+          traces: http://localhost:16686/search?service=identity
+          runbook: docs/observability/runbooks.md#ops-approvals

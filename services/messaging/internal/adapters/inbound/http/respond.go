@@ -24,6 +24,13 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 }
 
 func writeAppError(w http.ResponseWriter, err error) {
+	var dm *apperrors.DMDeniedError
+	if errors.As(err, &dm) {
+		// The composer shows why: the sender blocked them, DMs are friends-only,
+		// or the user is unavailable (one code for "blocked you" and inactive).
+		writeError(w, http.StatusForbidden, "DM_"+dm.Reason, "you cannot send messages to this user")
+		return
+	}
 	var quota *apperrors.QuotaError
 	if errors.As(err, &quota) {
 		writeJSON(w, http.StatusConflict, map[string]any{
@@ -62,6 +69,10 @@ func writeAppError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "SCAN_PENDING", "attachment is still being processed")
 	case errors.Is(err, apperrors.ErrThreadClosed):
 		writeError(w, http.StatusConflict, "THREAD_CLOSED", "thread is locked or archived")
+	case errors.Is(err, apperrors.ErrStickerInvalid):
+		writeError(w, http.StatusUnprocessableEntity, "STICKER_INVALID", "sticker_id must name an available sticker and cannot be combined with attachments")
+	case errors.Is(err, apperrors.ErrNotEditable):
+		writeError(w, http.StatusConflict, "NOT_EDITABLE", "sticker messages cannot be edited")
 	case errors.Is(err, apperrors.ErrReplyInvalid):
 		writeError(w, http.StatusUnprocessableEntity, "REPLY_INVALID", "reply_to_id must be a message of this channel")
 	case errors.Is(err, apperrors.ErrNotThreadable):

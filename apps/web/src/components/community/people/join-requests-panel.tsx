@@ -1,14 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Inbox } from "lucide-react";
 
+import { UserAvatar } from "@/components/common/user-avatar";
 import { Button } from "@/components/ui/button";
 import type { CommunityWorld } from "@/data/community/types";
 import { useLiveCommunityGate } from "@/hooks/use-live-community-gate";
 import { getCommunityClient } from "@/lib/community/community-client";
-import { joinRequestItemToView } from "@/lib/community/mappers";
+import { useJoinRequests } from "@/hooks/use-join-requests";
 import { communityQueryKeys } from "@/lib/community/query-keys";
 import { ListSkeleton } from "@/components/common/states";
 import { useFormat, useT } from "@/i18n/provider";
@@ -39,20 +40,9 @@ function LiveJoinRequests({
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const q = useQuery({
-    queryKey: communityQueryKeys.joinRequests(community.id),
-    queryFn: async () => {
-      if (!accessToken) throw new Error(t("common.sessionExpired"));
-      return getCommunityClient().listJoinRequests(accessToken, community.id, {
-        limit: 50,
-      });
-    },
-    enabled: Boolean(accessToken) && allowed,
-  });
-
-  const pending = (q.data?.items ?? []).map((row) =>
-    joinRequestItemToView(row, community.id),
-  );
+  // Names come from the BFF (server-side profile resolve); Community still authorizes.
+  const q = useJoinRequests(community.id, community.slug, Boolean(accessToken) && allowed);
+  const pending = q.data?.items ?? [];
 
   async function resolve(userId: string, action: "approve" | "reject") {
     if (!accessToken) return;
@@ -120,9 +110,7 @@ function LiveJoinRequests({
               key={j.id}
               className="flex flex-wrap items-center gap-3 rounded-xl border border-glitch-border/70 px-4 py-3"
             >
-              <span className="flex size-9 items-center justify-center rounded-full bg-glitch-surface font-display text-xs">
-                {j.lettermark}
-              </span>
+              <UserAvatar name={j.displayName} dicebearSeed={j.avatarSeed} size="md" />
               <div className="min-w-0 flex-1">
                 <p className="font-medium text-glitch-text">{j.displayName}</p>
                 <p className="text-xs text-glitch-muted">

@@ -4,6 +4,7 @@ import { useMemo } from "react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { dicebearPreviewUrl } from "@/lib/dicebear";
+import { uploadedAvatar } from "@/lib/profile/avatar-ref";
 import { cn } from "@/lib/utils";
 
 const SIZES = { xs: "size-6", sm: "size-8", md: "size-10", lg: "size-14", xl: "size-20" } as const;
@@ -22,25 +23,24 @@ function initials(name: string): string {
 }
 
 /**
- * Person avatar: a signed image URL when the user uploaded one, their
- * DiceBear seed otherwise, and a coloured lettermark as the last resort.
+ * Person avatar from the profile's `avatarSeed` (see avatar-ref.ts): the
+ * uploaded image, the DiceBear drawing, or a coloured lettermark when there is
+ * neither or the image fails to load.
  */
 export function UserAvatar({
   name,
-  imageUrl,
   dicebearSeed,
   size = "md",
   status,
   className,
 }: {
   name: string;
-  imageUrl?: string | null;
   dicebearSeed?: string | null;
   size?: keyof typeof SIZES;
   status?: "online" | "idle" | "offline";
   className?: string;
 }) {
-  const src = useMemo(() => imageUrl || (dicebearSeed ? dicebearPreviewUrl(dicebearSeed) : null), [imageUrl, dicebearSeed]);
+  const src = useMemo(() => uploadedAvatar(dicebearSeed) ?? (dicebearSeed ? dicebearPreviewUrl(dicebearSeed) : null), [dicebearSeed]);
   const hue = hueOf(name || "?");
   return (
     <span className={cn("relative inline-flex shrink-0", className)}>

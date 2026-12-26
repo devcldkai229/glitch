@@ -1,0 +1,6 @@
+{
+  "name": "live-foreground",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Android foreground service (camera + microphone) that keeps a phone live running when GLITCH leaves the screen."
+}

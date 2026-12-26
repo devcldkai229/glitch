@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "gaming.rpg",
+  "label_vi": "RPG & giả tưởng",
+  "label_en": "RPG & Fantasy",
+  "group": "gaming",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "nhập vai",
+      "lore",
+      "tabletop"
+    ],
+    "en": [
+      "lore",
+      "tabletop",
+      "fantasy books"
+    ]
+  }
+}

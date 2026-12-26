@@ -4,7 +4,11 @@
   "projectType": "application",
   "root": "services/gateway-auth",
   "sourceRoot": "services/gateway-auth",
-  "tags": ["type:service", "lang:go", "scope:gateway"],
+  "tags": [
+    "type:service",
+    "lang:go",
+    "scope:gateway"
+  ],
   "targets": {
     "lint": {
       "executor": "nx:run-commands",
@@ -29,11 +33,16 @@
     },
     "build": {
       "executor": "nx:run-commands",
-      "outputs": ["{projectRoot}/bin"],
+      "outputs": [
+        "{projectRoot}/bin"
+      ],
       "options": {
         "cwd": "services/gateway-auth",
         "command": "go build -o bin/api ./cmd/api"
       }
     }
-  }
+  },
+  "implicitDependencies": [
+    "go-platform"
+  ]
 }

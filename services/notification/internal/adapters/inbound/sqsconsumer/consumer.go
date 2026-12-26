@@ -11,7 +11,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"github.com/devcldkai229/glitch/libs/go/platform/events"
+	"go.opentelemetry.io/otel/trace"
 	"net/url"
 	"strings"
 	"time"
@@ -19,6 +20,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // ErrInvalidConfig is a missing queue or a non-LocalStack endpoint.
@@ -102,12 +105,14 @@ func (c *Consumer) Run(ctx context.Context, handle Handler, perMessage time.Dura
 	for ctx.Err() == nil {
 		out, err := c.api.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
 			QueueUrl: aws.String(c.queueURL), MaxNumberOfMessages: 10, WaitTimeSeconds: c.wait,
+			// CloudEvents ce_* attributes and the W3C trace context (GL-ADR-051).
+			MessageAttributeNames: []string{"All"},
 		})
 		if err != nil {
 			if ctx.Err() != nil {
 				break
 			}
-			log.Printf("sqs: receive: %v (retry in %s)", err, backoff)
+			obs.Logf(ctx, "sqs: receive: %v (retry in %s)", err, backoff)
 			select {
 			case <-ctx.Done():
 			case <-time.After(backoff):
@@ -120,18 +125,34 @@ func (c *Consumer) Run(ctx context.Context, handle Handler, perMessage time.Dura
 			if m.Body == nil || m.ReceiptHandle == nil {
 				continue
 			}
-			mctx, cancel := context.WithTimeout(ctx, perMessage)
+			attrs := map[string]string{}
+			for k, v := range m.MessageAttributes {
+				if v.StringValue != nil {
+					attrs[k] = *v.StringValue
+				}
+			}
+			kind := attrs["event_type"]
+			if kind == "" {
+				kind = attrs["ce_type"]
+			}
+			// The handling span joins the producer's trace (GL-ADR-051).
+			mctx, span := events.Start(events.Extract(ctx, attrs), trace.SpanKindConsumer, "consume", kind)
+			mctx, cancel := context.WithTimeout(mctx, perMessage)
 			err := handle(mctx, []byte(*m.Body))
 			cancel()
 			if err != nil {
+				span.RecordError(err)
+			}
+			span.End()
+			if err != nil {
 				// Left in the queue: redelivered, then DLQ. Never log the body.
-				log.Printf("sqs: message %s not processed: %v", aws.ToString(m.MessageId), err)
+				obs.Logf(ctx, "sqs: message %s not processed: %v", aws.ToString(m.MessageId), err)
 				continue
 			}
 			if _, err := c.api.DeleteMessage(ctx, &sqs.DeleteMessageInput{
 				QueueUrl: aws.String(c.queueURL), ReceiptHandle: m.ReceiptHandle,
 			}); err != nil {
-				log.Printf("sqs: delete %s: %v (will be redelivered; handler is idempotent)", aws.ToString(m.MessageId), err)
+				obs.Logf(ctx, "sqs: delete %s: %v (will be redelivered; handler is idempotent)", aws.ToString(m.MessageId), err)
 			}
 		}
 	}

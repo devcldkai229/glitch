@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
 	"github.com/devcldkai229/glitch/services/subscription/internal/domain/subscription"
 	"github.com/devcldkai229/glitch/services/subscription/internal/ports"
 	"github.com/google/uuid"
@@ -27,6 +28,9 @@ type Store struct {
 
 // NewStore constructs a Store.
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+
+// Pool is the store's pool (the saga store shares it).
+func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
@@ -286,11 +290,11 @@ func (s *Store) Subscribe(ctx context.Context, in ports.SubscribeInput) (ports.S
 		sub, err := scanSub(tx.QueryRow(ctx, `
 			INSERT INTO subscription.subscriptions (id, subscriber_type, subscriber_id, plan_version_id, status,
 			    started_at, current_period_start, current_period_end, trial_end, billing_epoch,
-			    next_transition_at, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1, $10, $6, $6)
+			    next_transition_at, cancel_at_period_end, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1, $10, coalesce($11, false), $6, $6)
 			RETURNING `+subCols,
 			in.SubscriptionID, in.SubscriberType, in.SubscriberID, in.Plan.VersionID, string(ch.Status),
-			ch.Now, *ch.PeriodStart, *ch.PeriodEnd, ch.TrialEnd, ch.NextTransitionAt))
+			ch.Now, *ch.PeriodStart, *ch.PeriodEnd, ch.TrialEnd, ch.NextTransitionAt, ch.CancelAtPeriodEnd))
 		if err != nil {
 			return err
 		}
@@ -534,6 +538,10 @@ func sideEffects(ctx context.Context, tx pgx.Tx, before, after *ports.SubState, 
 			return err
 		}
 	}
+	// An operator's change leaves its audit row in this transaction.
+	if err := opskit.AuditTx(ctx, tx, map[string]any{"subscription_id": after.Sub.ID, "period_end": after.Sub.CurrentPeriodEnd}); err != nil {
+		return err
+	}
 	return writeOutbox(ctx, tx, after, ch, issued, policyVersion)
 }
 
@@ -623,9 +631,9 @@ func writeOutbox(ctx context.Context, tx pgx.Tx, st *ports.SubState, ch ports.Su
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO subscription.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-			    event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
-			VALUES ($1, 'subscription', $2, $3, $4, 1, $5, $5, $6, $5)`,
-			uuid.Must(uuid.NewV7()), st.Sub.ID, st.Sub.BillingEpoch, e.typ, ch.Now, raw); err != nil {
+			    event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
+			VALUES ($1, 'subscription', $2, $3, $4, 1, $5, $5, $6, $5, $7)`,
+			uuid.Must(uuid.NewV7()), st.Sub.ID, st.Sub.BillingEpoch, e.typ, ch.Now, raw, traceOf(ctx)); err != nil {
 			return err
 		}
 	}

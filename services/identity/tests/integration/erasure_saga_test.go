@@ -38,7 +38,7 @@ func TestErasureSaga(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	mk := func(sub, handle string) userprofile.Profile {
-		p := userprofile.Profile{ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: sub,
+		p := userprofile.Profile{ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://auth.glitch.test", OIDCSubject: sub,
 			Handle: handle, HandleNormalized: handle, DisplayName: handle, AvatarKind: userprofile.AvatarKindNone,
 			Status: userprofile.UserStatusActive, ProfileVisibility: userprofile.VisibilityPublic, CreatedAt: now, UpdatedAt: now, Version: 1}
 		seedProfile(t, pg, p)
@@ -54,8 +54,21 @@ func TestErasureSaga(t *testing.T) {
 		return id
 	}
 
-	gone := mk("sub-gone", "gonegirl")
-	held := mk("sub-held", "heldone")
+	// Local auth accounts (subject = account id): the erased one must go.
+	account := func(email string) string {
+		id := uuid.Must(uuid.NewV7())
+		if _, err := sqlDB.Exec(`INSERT INTO identity.auth_accounts (id, email, email_normalized, password_hash, email_verified_at, created_at, updated_at)
+			VALUES ($1, $2, $2, 'x', now(), now(), now())`, id, email); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sqlDB.Exec(`INSERT INTO identity.auth_refresh_tokens (id, account_id, family_id, token_hash, auth_time, expires_at)
+			VALUES ($1, $2, $1, $3, now(), now() + interval '1 day')`, uuid.Must(uuid.NewV7()), id, []byte(email+"-refresh-token-hash-32bytes!!")); err != nil {
+			t.Fatal(err)
+		}
+		return id.String()
+	}
+	gone := mk(account("gone@example.com"), "gonegirl")
+	held := mk(account("held@example.com"), "heldone")
 	later := mk("sub-later", "laterone")
 	goneReq := request(gone, now.Add(-time.Minute))
 	heldReq := request(held, now.Add(-time.Minute))
@@ -119,6 +132,18 @@ func TestErasureSaga(t *testing.T) {
 	}
 	// The handle is free again.
 	mk("sub-new", "gonegirl")
+	// Credentials are gone for the erased user only (cascade to refresh tokens).
+	var accounts, tokens int
+	_ = sqlDB.QueryRow(`SELECT count(*) FROM identity.auth_accounts WHERE email IN ('gone@example.com', 'held@example.com')`).Scan(&accounts)
+	_ = sqlDB.QueryRow(`SELECT count(*) FROM identity.auth_refresh_tokens`).Scan(&tokens)
+	if accounts != 1 || tokens != 1 {
+		t.Fatalf("after erasure: accounts=%d tokens=%d, want only the held user's", accounts, tokens)
+	}
+	var heldLeft int
+	_ = sqlDB.QueryRow(`SELECT count(*) FROM identity.auth_accounts WHERE email = 'held@example.com'`).Scan(&heldLeft)
+	if heldLeft != 1 {
+		t.Fatal("a held user's account must stay")
+	}
 
 	// A scheduled (not yet due) request is cancellable; the profile is ACTIVE.
 	out, err := dels.Cancel(ctx, later.ID, now)

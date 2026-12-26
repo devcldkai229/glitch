@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/devcldkai229/glitch/libs/go/platform/testenv"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -38,7 +39,7 @@ func startRedis8(t *testing.T) string {
 		})
 	}()
 	if err != nil {
-		t.Skipf("redis container unavailable: %v", err)
+		testenv.Unavailable(t, "redis container", err)
 	}
 	t.Cleanup(func() { _ = c.Terminate(ctx) })
 	host, _ := c.Host(ctx)
@@ -87,7 +88,10 @@ func TestCachexStampedeNegativeBloomFallback(t *testing.T) {
 	if n := int64(loads.Load()); n != 1 && n-1 > degraded {
 		t.Fatalf("stampede: %d loads, want 1 (degraded paths recorded: %d)", n, degraded)
 	}
-	if v, _ := cachex.Get(ctx, c, "hot", cachex.Options{TTL: time.Minute}, load); v != "v1" || loads.Load() != 1 {
+	// Compare against the count after the stampede: degraded extra loads above
+	// are tolerated, but a warm key must not load again.
+	warm := loads.Load()
+	if v, _ := cachex.Get(ctx, c, "hot", cachex.Options{TTL: time.Minute}, load); v != "v1" || loads.Load() != warm {
 		t.Fatal("second read must hit the cache")
 	}
 

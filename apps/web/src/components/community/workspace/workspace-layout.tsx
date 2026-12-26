@@ -7,6 +7,7 @@ import { AppShell } from "@/components/app-shell/app-shell";
 import { ErrorState, PageSkeleton } from "@/components/common/states";
 import { ChannelTree } from "@/components/community/workspace/channel-tree";
 import { CommunityNavHeader } from "@/components/community/workspace/community-nav-header";
+import { SidebarResizer, useCommunitySidebarWidth } from "@/components/community/workspace/sidebar-resizer";
 import { WorkspaceMobileNav } from "@/components/community/workspace/workspace-mobile-nav";
 import type { CommunityWorld } from "@/data/community/types";
 import { useWorkspaceHydrate } from "@/hooks/use-workspace-hydrate";
@@ -42,6 +43,10 @@ export function WorkspaceLayout({
         <div className="w-full p-6">
           <PageSkeleton />
         </div>
+        {/* The page mounts hidden meanwhile: its own queries start in parallel with
+            the workspace's (no waterfall), and Next can validate the segment for
+            instant navigation instead of reporting it as dropped. */}
+        <div hidden>{children}</div>
       </AppShell>
     );
   }
@@ -78,12 +83,17 @@ function WorkspaceChrome({
   conflictNotice: string | null;
   lastNotice: string | null;
 }) {
+  const sidebarWidth = useCommunitySidebarWidth();
   return (
     <AppShell title={community.name}>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
-          <aside className="hidden w-[280px] shrink-0 flex-col border-r border-glitch-border/80 bg-glitch-surface/20 lg:flex">
+          <aside
+            style={{ width: sidebarWidth }}
+            className="relative hidden shrink-0 flex-col border-r border-glitch-border/70 bg-glitch-surface/25 lg:flex"
+          >
+            <SidebarResizer />
             <CommunityNavHeader community={community} />
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-3 pb-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <ChannelTree community={community} />
             </div>
           </aside>
@@ -103,7 +113,8 @@ function WorkspaceChrome({
                 {conflictNotice ?? lastNotice}
               </p>
             )}
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {/* Pages scroll here; the channel view fills it and scrolls its own message list. */}
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
               {children}
             </div>
           </div>

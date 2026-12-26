@@ -230,7 +230,7 @@ func TestExplainAttachmentQueries(t *testing.T) {
 		args     []any
 		mustHave string
 	}{
-		{"create_asset_quota", postgres.CreateAssetSQL, []any{uuid.Must(uuid.NewV7()), owner, community, "k/" + uuid.NewString(), "b", "x.png", "image/png", int64(1), 50}, "idx_uploaded_assets_owner_created"},
+		{"create_asset_quota", postgres.CreateAssetSQL, []any{uuid.Must(uuid.NewV7()), owner, community, "k/" + uuid.NewString(), "b", "x.png", "image/png", int64(1), 50, nil}, "idx_uploaded_assets_owner_created"},
 		{"asset_access", postgres.GetAssetAccessSQL, []any{id}, "idx_message_attachments_asset_id"},
 		{"lease_scan_jobs", postgres.LeaseScanJobsSQL, []any{20, 60.0}, "idx_uploaded_assets_scan_pending"},
 		{"finish_scan", postgres.FinishScanSQL, []any{id, "CLEAN", nil, nil, uuid.Must(uuid.NewV7())}, "idx_message_attachments_asset_id"},

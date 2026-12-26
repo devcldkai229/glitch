@@ -21,11 +21,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/coalesce"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/domain/role"
 	"github.com/devcldkai229/glitch/services/community/internal/platform/cachex"
 	"github.com/devcldkai229/glitch/services/community/internal/ports"
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 )
 
 // TTLs (GLITCH_01 §cache): membership/authz 5–15s, community metadata
@@ -55,8 +57,17 @@ type Repo struct {
 		LoadMembersAuthz(ctx context.Context, communityID uuid.UUID, userIDs []uuid.UUID) (ports.MembersAuthz, error)
 		LoadChannelOverrides(ctx context.Context, channelID uuid.UUID) (role.ChannelEval, []role.ChannelOverride, error)
 		ListActiveRoleMemberIDs(ctx context.Context, communityID, roleID uuid.UUID, limit int) ([]uuid.UUID, error)
+		LoadChannelStructure(ctx context.Context, communityID uuid.UUID) (ports.ChannelStructure, error)
+		LoadMemberSlices(ctx context.Context, userID uuid.UUID, communityIDs []uuid.UUID) (map[uuid.UUID]ports.MemberSlice, error)
 	}
+
+	structures coalesce.Memo[ports.ChannelStructure]
+	members    coalesce.Group[[]ports.MemberListRow]
 }
+
+// structureL1TTL bounds memory use and, if the relay is down, staleness; an
+// invalidation takes effect at once because the epoch is part of the key.
+const structureL1TTL = 10 * time.Second
 
 // CommunityEpochKey is bumped on every community-scoped event.
 func CommunityEpochKey(cid uuid.UUID) string { return "c:{" + cid.String() + "}:ep" }
@@ -139,13 +150,110 @@ func (r *Repo) GetHeaderBatch(ctx context.Context, idOrSlug string, asUUID bool,
 
 // LoadChannelTree caches the caller's tree under the community epoch.
 func (r *Repo) LoadChannelTree(ctx context.Context, communityID, userID uuid.UUID) (ports.ChannelTreeData, error) {
-	ep, ok := r.epoch(ctx, CommunityEpochKey(communityID))
-	key := fmt.Sprintf("c:{%s}:e%d:tree:%s", communityID, ep, userID)
-	v, err := cachex.Get(ctx, r.Cache, key, cachex.Options{Bypass: !ok, TTL: TreeTTL, NegativeTTL: -1},
-		func(ctx context.Context) (ports.ChannelTreeData, error) {
-			return r.CommunityRepository.LoadChannelTree(ctx, communityID, userID)
+	ts, err := r.LoadChannelTrees(ctx, []uuid.UUID{communityID}, userID)
+	if err != nil {
+		return ports.ChannelTreeData{}, err
+	}
+	return ts[0], nil
+}
+
+// LoadChannelTrees returns the caller's tree in each community, in order.
+//
+// What members share (channels, roles, overrides) is cached once per
+// community, not once per member, so a crowd opening the same community cold
+// costs one structure load plus one small membership read each. The decoded
+// structure is also kept in process: its key contains the epoch just read
+// from Redis, so an old structure can never be returned after an
+// invalidation.
+func (r *Repo) LoadChannelTrees(ctx context.Context, communityIDs []uuid.UUID, userID uuid.UUID) ([]ports.ChannelTreeData, error) {
+	epochKeys := make([]string, len(communityIDs))
+	for i, cid := range communityIDs {
+		epochKeys[i] = CommunityEpochKey(cid)
+	}
+	var eps []int64
+	err := errNoCache
+	if r.Cache != nil {
+		if len(epochKeys) == 1 { // Version shares one read between callers
+			var ep int64
+			ep, err = r.Cache.Version(ctx, epochKeys[0])
+			eps = []int64{ep}
+		} else {
+			eps, err = r.Cache.Versions(ctx, epochKeys)
+		}
+	}
+	out := make([]ports.ChannelTreeData, len(communityIDs))
+	if err != nil { // no epoch, no cache: read the source
+		for i, cid := range communityIDs {
+			if out[i], err = r.CommunityRepository.LoadChannelTree(ctx, cid, userID); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	}
+
+	memberKeys := make([]string, len(communityIDs))
+	for i, cid := range communityIDs {
+		memberKeys[i] = fmt.Sprintf("c:{%s}:e%d:mem:%s", cid, eps[i], userID)
+	}
+	slices, _, err := cachex.GetMany(ctx, r.Cache, memberKeys, cachex.Options{TTL: TreeTTL, NegativeTTL: -1},
+		func(ctx context.Context, missing []int) (map[int]ports.MemberSlice, error) {
+			ids := make([]uuid.UUID, len(missing))
+			for j, i := range missing {
+				ids[j] = communityIDs[i]
+			}
+			got, err := r.Members.LoadMemberSlices(ctx, userID, ids)
+			if err != nil {
+				return nil, err
+			}
+			res := make(map[int]ports.MemberSlice, len(missing))
+			for _, i := range missing {
+				res[i] = got[communityIDs[i]] // zero value = not a member, cached too
+			}
+			return res, nil
 		})
-	return v, fromCache(err)
+	if err != nil {
+		return nil, err
+	}
+
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(8)
+	for i, cid := range communityIDs {
+		g.Go(func() error {
+			st, err := r.structure(gctx, cid, eps[i])
+			if err != nil {
+				return err
+			}
+			out[i] = st.Tree(slices[i])
+			return nil
+		})
+	}
+	return out, g.Wait()
+}
+
+var errNoCache = errors.New("cachedrepo: cache disabled")
+
+// structure is shared between callers: read only.
+func (r *Repo) structure(ctx context.Context, cid uuid.UUID, epoch int64) (ports.ChannelStructure, error) {
+	key := fmt.Sprintf("c:{%s}:e%d:struct", cid, epoch)
+	return r.structures.Get(ctx, key, structureL1TTL, func(ctx context.Context) (ports.ChannelStructure, error) {
+		return cachex.Get(ctx, r.Cache, key, cachex.Options{TTL: TreeTTL, NegativeTTL: -1},
+			func(ctx context.Context) (ports.ChannelStructure, error) {
+				return r.Members.LoadChannelStructure(ctx, cid)
+			})
+	})
+}
+
+// ListMembers shares one read between callers asking for the same page at the
+// same moment (the member list opens with the community). Not cached: the
+// page is the same for everyone who passed the permission check.
+func (r *Repo) ListMembers(ctx context.Context, communityID uuid.UUID, cursor *ports.MemberCursor, limit int) ([]ports.MemberListRow, error) {
+	key := fmt.Sprintf("%s|%d", communityID, limit)
+	if cursor != nil {
+		key += fmt.Sprintf("|%d|%s", cursor.JoinedAt.UnixNano(), cursor.ID)
+	}
+	return r.members.Do(ctx, key, func(ctx context.Context) ([]ports.MemberListRow, error) {
+		return r.CommunityRepository.ListMembers(ctx, communityID, cursor, limit)
+	})
 }
 
 // LoadAuthzSnapshot caches one (community, user, channel) snapshot.
@@ -185,11 +293,14 @@ func (r *Repo) LoadAuthzBatch(ctx context.Context, userID uuid.UUID, channelIDs 
 	for _, ch := range sorted {
 		fmt.Fprintf(h, "%s,", ch)
 	}
-	allOK := true
-	for _, cid := range cids {
-		ep, ok := r.epoch(ctx, CommunityEpochKey(cid))
-		allOK = allOK && ok
-		fmt.Fprintf(h, "|%s:%d", cid, ep)
+	epochKeys := make([]string, len(cids))
+	for i, cid := range cids {
+		epochKeys[i] = CommunityEpochKey(cid)
+	}
+	eps, err := r.Cache.Versions(ctx, epochKeys)
+	allOK := err == nil
+	for i := range eps {
+		fmt.Fprintf(h, "|%s:%d", cids[i], eps[i])
 	}
 	key := "acl:batch:" + userID.String() + ":" + hex.EncodeToString(h.Sum(nil))[:32]
 	v, err := cachex.Get(ctx, r.Cache, key, cachex.Options{Bypass: !allOK, StaleFor: -1, TTL: AuthzTTL, NegativeTTL: -1},
@@ -202,13 +313,17 @@ func (r *Repo) LoadAuthzBatch(ctx context.Context, userID uuid.UUID, channelIDs 
 // communitiesOf returns the distinct community ids of channels (sorted),
 // complete=false when any channel is not mapped yet.
 func (r *Repo) communitiesOf(ctx context.Context, channels []uuid.UUID) ([]uuid.UUID, bool) {
+	keys := make([]string, len(channels))
+	for i, ch := range channels {
+		keys[i] = channelMapKey(ch)
+	}
+	raws, ok := r.Cache.GetStrings(ctx, keys)
+	if !ok {
+		return nil, false
+	}
 	seen := map[uuid.UUID]bool{}
 	var out []uuid.UUID
-	for _, ch := range channels {
-		raw, ok := r.Cache.GetString(ctx, channelMapKey(ch))
-		if !ok {
-			return nil, false
-		}
+	for _, raw := range raws {
 		cid, err := uuid.Parse(raw)
 		if err != nil {
 			return nil, false

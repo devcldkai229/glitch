@@ -1,26 +1,25 @@
 "use client";
 
-import { useSession } from "next-auth/react";
+import { useAppSession } from "@/hooks/use-app-session";
 import { sessionCredential } from "@/lib/bff/session-shape";
+import { uuidV4 } from "@/lib/payments/idempotency";
 
 /**
- * Cognito access token from NextAuth session for Community Traefik calls.
+ * Identity-issued access token from the NextAuth session for Community Traefik calls.
  * Undefined while loading or unauthenticated.
  */
 export function useCommunityAccessToken(): {
   accessToken: string | undefined;
   status: "loading" | "authenticated" | "unauthenticated";
 } {
-  const { data, status } = useSession();
+  const { data, status } = useAppSession();
   return {
     accessToken: sessionCredential(data),
     status,
   };
 }
 
+/** A fresh UUID v4 (also outside secure contexts, where randomUUID is missing). */
 export function newIdempotencyKey(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID();
-  }
-  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return uuidV4();
 }

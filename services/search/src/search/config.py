@@ -46,14 +46,17 @@ def _float(name: str, default: float) -> float:
 @dataclass(frozen=True)
 class Settings:
     port: int
+    metrics_port: int
+    indexer_metrics_port: int
+    chunker_metrics_port: int
     database_url: str
     redis_url: str
     es_url: str
     es_username: str
     es_password: str
     es_shards: int
-    cognito_issuer: str
-    cognito_client_id: str
+    auth_issuer: str
+    auth_client_id: str
     jwks_url: str
     identity_grpc_addr: str
     identity_internal_key: str
@@ -72,6 +75,11 @@ class Settings:
     timezone: str
     chunk_debounce_s: int
     chunk_poll_s: float
+    lens_url: str
+    lens_internal_key: str
+    sqs_lens_queue_url: str
+    lens_indexer_metrics_port: int
+    lens_hybrid: bool
     log_level: str
 
     @classmethod
@@ -80,19 +88,22 @@ class Settings:
         internal = _req("SEARCH_INTERNAL_API_KEY")
         if len(internal) < 32:
             raise RuntimeError("SEARCH_INTERNAL_API_KEY must be at least 32 characters")
-        issuer = _req("COGNITO_ISSUER")
+        issuer = _req("AUTH_ISSUER")
         if not issuer.startswith("https://"):
-            raise RuntimeError("COGNITO_ISSUER must be an https URL")
+            raise RuntimeError("AUTH_ISSUER must be an https URL")
         return cls(
             port=_int("PORT", 8090),
+            metrics_port=_int("METRICS_PORT", 9190),
+            indexer_metrics_port=_int("INDEXER_METRICS_PORT", 9290),
+            chunker_metrics_port=_int("CHUNKER_METRICS_PORT", 9390),
             database_url=_req("DATABASE_URL"),
             redis_url=os.environ.get("REDIS_URL", "redis://127.0.0.1:6379"),
             es_url=os.environ.get("ES_URL", "http://127.0.0.1:9200"),
             es_username=os.environ.get("ES_USERNAME", "elastic"),
             es_password=_req("ES_PASSWORD"),
             es_shards=_int("ES_SHARDS", 3),
-            cognito_issuer=issuer,
-            cognito_client_id=_req("COGNITO_CLIENT_ID"),
+            auth_issuer=issuer,
+            auth_client_id=_req("AUTH_CLIENT_ID"),
             jwks_url=_req("JWKS_URL"),
             identity_grpc_addr=_req("IDENTITY_GRPC_ADDR"),
             identity_internal_key=_req("IDENTITY_INTERNAL_API_KEY"),
@@ -111,5 +122,12 @@ class Settings:
             timezone=os.environ.get("SEARCH_TIMEZONE", "Asia/Ho_Chi_Minh"),
             chunk_debounce_s=_int("CHUNK_DEBOUNCE_SECONDS", 120),
             chunk_poll_s=_float("CHUNK_POLL_SECONDS", 30.0),
+            # Lens (AI-9): chunks are read from Lens; its events come on their own queue.
+            lens_url=os.environ.get("LENS_INTERNAL_URL", "http://127.0.0.1:8100"),
+            lens_internal_key=os.environ.get("LENS_INTERNAL_API_KEY", "").strip(),
+            sqs_lens_queue_url=os.environ.get("SQS_LENS_QUEUE_URL", ""),
+            lens_indexer_metrics_port=_int("LENS_INDEXER_METRICS_PORT", 9490),
+            # GL-ADR-067 kill switch: "off" = Lens BM25 only (vectors are neither written nor queried).
+            lens_hybrid=os.environ.get("LENS_HYBRID", "on").strip().lower() not in ("off", "0", "false"),
             log_level=os.environ.get("LOG_LEVEL", "INFO"),
         )

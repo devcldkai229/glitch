@@ -172,7 +172,39 @@ func handleGetByID(h *getprofile.Handler) http.HandlerFunc {
 			writeAppError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, toMeResponse(profile))
+		writeJSON(w, http.StatusOK, toProfileView(profile))
+	}
+}
+
+// handleUserAvatar signs the uploaded avatar of any user the viewer may see.
+// A locked (private) profile still shows its avatar; a blocked viewer gets 404.
+func handleUserAvatar(profiles *getprofile.Handler, h *avatar.AccessHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if profiles == nil || h == nil {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "object storage not configured")
+			return
+		}
+		p, ok := auth.PrincipalFrom(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing principal")
+			return
+		}
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid user id")
+			return
+		}
+		v, err := profiles.ByID(r.Context(), getprofile.Viewer{Issuer: p.Issuer, Subject: p.Subject}, id)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		out, err := h.Sign(r.Context(), v.Profile)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"url": out.URL, "expires_in": out.ExpiresIn})
 	}
 }
 
@@ -192,7 +224,7 @@ func handleGetByHandle(h *getprofile.Handler) http.HandlerFunc {
 			writeAppError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, toMeResponse(profile))
+		writeJSON(w, http.StatusOK, toProfileView(profile))
 	}
 }
 
@@ -677,6 +709,31 @@ func writeAppError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "object storage temporarily unavailable")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "unexpected error")
+	}
+}
+
+// toProfileView is another user's profile. A restricted (private, not a
+// friend) view carries only the basics plus "restricted": true.
+func toProfileView(v getprofile.View) any {
+	if v.Self {
+		return toMeResponse(v.Profile)
+	}
+	if !v.Restricted {
+		// Another user's profile: no locale, timezone, last seen or
+		// onboarding state (security review 2026-12-06).
+		out := toMeResponse(v.Profile)
+		out.Locale, out.Timezone, out.LastSeenAt, out.OnboardingCompletedAt = nil, nil, nil, nil
+		return out
+	}
+	kind := string(v.AvatarKind)
+	if kind == "" {
+		kind = string(userprofile.AvatarKindNone)
+	}
+	return map[string]any{
+		"id": v.ID.String(), "handle": v.Handle, "display_name": v.DisplayName, "status": string(v.Status),
+		"profile_visibility": string(v.ProfileVisibility), "avatar_kind": kind, "avatar_style": v.AvatarStyle,
+		"avatar_seed": v.AvatarSeed, "avatar_object_key": v.AvatarObjectKey, "restricted": true,
+		"created_at": v.CreatedAt.UTC().Format(time.RFC3339),
 	}
 }
 

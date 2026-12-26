@@ -8,6 +8,7 @@ import type {
   ChannelTreeDto,
   CommunityHeaderDto,
   CursorListDto,
+  JoinRequestItemDto,
   MemberListItemDto,
   MyPermissionsDto,
 } from "@/lib/api/community-types";
@@ -69,6 +70,34 @@ export function fetchCommunityHeader(accessToken: string, idOrSlug: string) {
   return communityFetch<CommunityHeaderDto>(
     accessToken,
     `/v1/communities/${encodeURIComponent(idOrSlug)}`,
+  );
+}
+
+/** #20 pending join requests (owner / MANAGE_MEMBERS only; Community enforces it). */
+export function fetchJoinRequests(accessToken: string, communityId: string, opts?: { limit?: number; cursor?: string }) {
+  const q = new URLSearchParams();
+  if (opts?.limit) q.set("limit", String(opts.limit));
+  if (opts?.cursor) q.set("cursor", opts.cursor);
+  const qs = q.toString();
+  return communityFetch<CursorListDto<JoinRequestItemDto>>(
+    accessToken,
+    `/v1/communities/${encodeURIComponent(communityId)}/join-requests${qs ? `?${qs}` : ""}`,
+  );
+}
+
+/** #2 the caller's communities (newest membership first). */
+export function fetchMyCommunities(accessToken: string, limit = 50) {
+  return communityFetch<CursorListDto<{ id: string; slug: string; name: string; member_count: number }>>(
+    accessToken,
+    `/v1/me/communities?limit=${limit}`,
+  );
+}
+
+/** One member's card in a community; Community answers 404 unless the caller is a member. */
+export function fetchMemberCard(accessToken: string, communityId: string, userId: string) {
+  return communityFetch<{ user_id: string; status: string; joined_at: string | null }>(
+    accessToken,
+    `/v1/communities/${encodeURIComponent(communityId)}/members/${encodeURIComponent(userId)}`,
   );
 }
 

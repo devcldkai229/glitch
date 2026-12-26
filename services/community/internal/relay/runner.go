@@ -2,10 +2,11 @@ package relay
 
 import (
 	"context"
-	"log"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // Runner orchestrates LISTEN/NOTIFY + poll + cleanup for community outbox.
@@ -52,9 +53,9 @@ func (r *Runner) Run(ctx context.Context) error {
 		case <-cleanupTicker.C:
 			n, err := r.Claimer.CleanupPublished(ctx, 24*time.Hour, 5000)
 			if err != nil {
-				log.Printf("relay: cleanup: %v", err)
+				obs.Logf(ctx, "relay: cleanup: %v", err)
 			} else if n > 0 {
-				log.Printf("relay: cleanup deleted %d published events", n)
+				obs.Logf(ctx, "relay: cleanup deleted %d published events", n)
 			}
 		}
 	}
@@ -64,7 +65,7 @@ func (r *Runner) drain(ctx context.Context) {
 	for {
 		n, err := r.Claimer.ProcessOnce(ctx, r.Publisher)
 		if err != nil {
-			log.Printf("relay: process: %v", err)
+			obs.Logf(ctx, "relay: process: %v", err)
 			return
 		}
 		if n == 0 {
@@ -80,7 +81,7 @@ func (r *Runner) listenLoop(ctx context.Context, notify chan<- struct{}) {
 		}
 		conn, err := r.Pool.Acquire(ctx)
 		if err != nil {
-			log.Printf("relay: listen acquire: %v", err)
+			obs.Logf(ctx, "relay: listen acquire: %v", err)
 			select {
 			case <-ctx.Done():
 				return
@@ -91,7 +92,7 @@ func (r *Runner) listenLoop(ctx context.Context, notify chan<- struct{}) {
 		_, err = conn.Exec(ctx, "LISTEN "+r.ListenChan)
 		if err != nil {
 			conn.Release()
-			log.Printf("relay: LISTEN: %v", err)
+			obs.Logf(ctx, "relay: LISTEN: %v", err)
 			select {
 			case <-ctx.Done():
 				return
@@ -106,7 +107,7 @@ func (r *Runner) listenLoop(ctx context.Context, notify chan<- struct{}) {
 				if ctx.Err() != nil {
 					return
 				}
-				log.Printf("relay: wait notify: %v", err)
+				obs.Logf(ctx, "relay: wait notify: %v", err)
 				break
 			}
 			if notification == nil {

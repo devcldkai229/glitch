@@ -32,7 +32,7 @@ const profileProjectedColumns = `
 	onboarding_completed_at, last_seen_at, deleted_at, created_at, updated_at
 `
 
-// FindByOIDC loads a full profile row by Cognito issuer+subject (UNIQUE index).
+// FindByOIDC loads a full profile row by token issuer+subject (UNIQUE index).
 func (r *ProfileRepo) FindByOIDC(ctx context.Context, issuer, subject string) (userprofile.Profile, error) {
 	var m models.UserProfile
 	err := r.db.Gorm.WithContext(ctx).

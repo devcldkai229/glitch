@@ -11,6 +11,7 @@ const PRIMARY = [
   { href: "/app/profile", label: "profile.nav.overview", exact: true },
   { href: "/app/profile/edit", label: "profile.nav.edit", exact: false },
   { href: "/app/profile/interests", label: "profile.nav.interests", exact: false },
+  { href: "/app/profile/glints", label: "profile.nav.glints", exact: false },
   {
     href: "/app/profile/settings",
     label: "profile.nav.settings",
@@ -74,8 +75,6 @@ const SETTINGS = [
   { href: "/app/profile/settings/account", label: "settings.nav.account" },
   { href: "/app/profile/settings/appearance", label: "settings.nav.appearance" },
   { href: "/app/profile/settings/privacy", label: "settings.nav.privacy" },
-  { href: "/app/profile/settings/notifications", label: "settings.nav.notifications" },
-  { href: "/app/profile/settings/membership", label: "settings.nav.membership" },
   { href: "/app/profile/settings/sessions", label: "settings.nav.sessions" },
   { href: "/app/profile/settings/blocked", label: "settings.nav.blocked" },
 ] as const;

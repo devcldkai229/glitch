@@ -20,8 +20,8 @@ REGION="${AWS_DEFAULT_REGION:-ap-southeast-1}"
 ACCOUNT="000000000000"
 TOPIC="glitch-local-domain-events"
 QUEUES=(glitch-local-realtime glitch-local-search glitch-local-moderation glitch-local-notification
-        glitch-local-identity glitch-local-messaging glitch-local-community glitch-local-subscription)
-BUCKETS=(glitch-local-uploads glitch-local-assets)
+        glitch-local-identity glitch-local-messaging glitch-local-community glitch-local-subscription
+        glitch-local-community-discovery glitch-local-lens glitch-local-lens-ingest)
 aws() { awslocal --region "$REGION" "$@"; }
 
 TOPIC_ARN=$(aws sns create-topic --name "$TOPIC" --query TopicArn --output text)
@@ -31,12 +31,19 @@ echo "[glitch-localstack] topic $TOPIC_ARN"
 # what it handles. Queues without an entry (realtime, search, moderation)
 # receive every durable event.
 declare -A FILTERS=(
-  [glitch-local-notification]='{"event_type":["message.created","message.edited","message.deleted","message.author_purged","member.kicked","member.banned","community.ownership_transferred","identity.user.deletion_started"]}'
+  [glitch-local-notification]='{"event_type":["message.created","message.edited","message.deleted","message.author_purged","member.kicked","member.banned","member.joined","member.left","community.ownership_transferred","identity.user.deletion_started","identity.friend.requested","identity.friend.accepted","broadcast.started","payment.succeeded","payment.failed","payment.refunded","payment.refund_failed","voice_memory.report.ready","voice_memory.action_item.confirmed","catchup.digest_ready"]}'
   # Account erasure saga: Identity collects each service's answer.
   [glitch-local-identity]='{"event_type":["messaging.user_erasure_completed","community.user_erasure_completed","notification.user_erasure_completed","subscription.user_erasure_completed"]}'
   [glitch-local-messaging]='{"event_type":["identity.user.deletion_started"]}'
   [glitch-local-community]='{"event_type":["identity.user.deletion_started","entitlement.changed"]}'
   [glitch-local-subscription]='{"event_type":["identity.user.deletion_started"]}'
+  # Home & Discover read models (GL-ADR-033): activity of public communities.
+  # + trending Glints (GL-ADR-038 M3b): Publishing lifecycle and engagement.
+  # Lens (AI-9): Search's lens indexer reads only lens.* (ids only, text via the Lens API).
+  [glitch-local-lens]='{"event_type":[{"prefix":"lens."}]}'
+  # Lens itself (scale review S1): attachments arrive by event, revocation follows deletes.
+  [glitch-local-lens-ingest]='{"event_type":["message.created","message.deleted","message.author_purged","channel.deleted","community.deleting","community.ai_settings_changed"]}'
+  [glitch-local-community-discovery]='{"event_type":["message.created","message.deleted","message.author_purged","thread.created","thread.updated","member.joined","member.left","glint.published","glint.updated","glint.removed","glint.engagement"]}'
 )
 
 for q in "${QUEUES[@]}"; do
@@ -62,12 +69,5 @@ JSON
   echo "[glitch-localstack] queue $q (dlq $dlq_url) subscribed"
 done
 
-CORS='{"CORSRules":[{"AllowedHeaders":["*"],"AllowedMethods":["GET","PUT","HEAD"],"AllowedOrigins":["http://localhost:3000","http://api.localhost","http://localhost"],"MaxAgeSeconds":3000}]}'
-for b in "${BUCKETS[@]}"; do
-  aws s3api head-bucket --bucket "$b" 2>/dev/null || aws s3api create-bucket --bucket "$b" --create-bucket-configuration LocationConstraint="$REGION" >/dev/null
-  aws s3api put-public-access-block --bucket "$b" --public-access-block-configuration \
-    BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
-  aws s3api put-bucket-cors --bucket "$b" --cors-configuration "$CORS"
-  echo "[glitch-localstack] bucket $b"
-done
+# No S3 buckets: object storage is real S3 (docs/development/object-storage-aws.md).
 echo "[glitch-localstack] bootstrap done"

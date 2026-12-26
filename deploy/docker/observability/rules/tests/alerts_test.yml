@@ -1,0 +1,1661 @@
+# promtool unit tests of the alert catalog (GL-ADR-061). Run them with
+# tools/obs-verify.py, or directly:
+#   promtool test rules deploy/docker/observability/rules/tests/alerts_test.yml
+# Each case checks the threshold, the routing labels (priority, channel, owner)
+# and, for missing data, that silence is an alert.
+rule_files:
+  - ../slo.yml
+  - ../payment.yml
+  - ../services.yml
+  - ../infrastructure.yml
+  - ../security.yml
+  - ../media.yml
+  - ../observability.yml
+  - ../interpreter.yml
+  - ../voice-memory.yml
+  - ../qa.yml
+  - ../catchup.yml
+  - ../lens.yml
+  - ../search.yml
+  - ../notification.yml
+
+evaluation_interval: 30s
+
+tests:
+  # Refresh reuse: three reuses in 10 min fire; zero do not.
+  - name: refresh token reuse
+    interval: 1m
+    input_series:
+      - series: 'identity_auth_refresh_reuse_total{job="identity", unit="api"}'
+        values: '0 0 1 2 3 3 3'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: RefreshTokenReuse
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: RefreshTokenReuse
+        exp_alerts:
+          - exp_labels: { alertname: RefreshTokenReuse, job: identity, unit: api, priority: P2, severity: warning, channel: security, owner: team-security, service: identity }
+            exp_annotations:
+              summary: "3 rotated refresh tokens were presented again in 10 minutes."
+              impact: Possible session theft; the affected sessions are revoked and those users must sign in again.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+              logs: '{service_name="identity"} |= "refresh"'
+              traces: http://localhost:16686/search?service=identity&operation=POST%20%2Fauth%2Ftoken%2Frefresh
+              runbook: docs/observability/runbooks.md#refresh-reuse
+
+  # Forged webhooks: six signature failures in 5 min fire; three do not.
+  - name: webhook signature failures
+    interval: 30s
+    input_series:
+      - series: 'payment_webhook_signature_failures_total{provider="payos", reason="mismatch", job="payment", unit="api"}'
+        values: '0 0 1 2 3 4 5 6 6 6 6 6'
+      - series: 'payment_webhook_signature_failures_total{provider="other", reason="mismatch", job="payment", unit="api"}'
+        values: '0 0 1 2 3 3 3 3 3 3 3 3'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PaymentWebhookSignatureFailures
+        exp_alerts:
+          - exp_labels: { alertname: PaymentWebhookSignatureFailures, provider: payos, priority: P1, severity: high, channel: security, owner: team-payments, service: payment }
+            exp_annotations:
+              summary: "6 payos webhooks failed signature verification in 5 min (forged, or a wrong checksum key)."
+              impact: If the key is wrong, real payments are confirmed only by the reconciler (minutes late). If forged, nobody is credited.
+              dashboard: http://localhost:3001/d/glitch-payments
+              logs: '{service_name="payment"} |= "signature"'
+              traces: http://localhost:16686/search?service=payment&operation=POST%20%2Fv1%2Fwebhooks%2Fpayos
+              runbook: docs/observability/runbooks.md#payment-webhook-signature
+
+  # Ownership and priority come from glitch:service_owner: payment (tier 1)
+  # is P1, media (tier 2) is P2. A service that is up does not alert.
+  - name: service down uses the owner registry
+    interval: 30s
+    input_series:
+      - series: 'up{job="payment", unit="api", instance="host.docker.internal:9096"}'
+        values: '0x10'
+      - series: 'up{job="payment", unit="outbox-relay", instance="host.docker.internal:9296"}'
+        values: '0x10'
+      - series: 'up{job="media", unit="api", instance="host.docker.internal:9097"}'
+        values: '0x10'
+      - series: 'up{job="identity", unit="api", instance="host.docker.internal:9081"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: { alertname: ServiceDown, service: payment, job: payment, owner: team-payments, tier: "1", priority: P1, severity: high, channel: services }
+            exp_annotations: &down_payment
+              summary: "payment is down (every metrics target has failed its scrape for 2 minutes)."
+              impact: "Every feature served by payment fails; callers degrade or fail through their breakers."
+              dashboard: http://localhost:3001/d/glitch-services?var-service=payment
+              logs: '{service_name="payment"} | severity_text=~"ERROR|FATAL"'
+              traces: http://localhost:16686/search?service=payment
+              runbook: docs/observability/runbooks.md#service-down
+          - exp_labels: { alertname: ServiceDown, service: media, job: media, owner: team-media, tier: "2", priority: P2, severity: warning, channel: services }
+            exp_annotations:
+              summary: "media is down (every metrics target has failed its scrape for 2 minutes)."
+              impact: "Every feature served by media fails; callers degrade or fail through their breakers."
+              dashboard: http://localhost:3001/d/glitch-services?var-service=media
+              logs: '{service_name="media"} | severity_text=~"ERROR|FATAL"'
+              traces: http://localhost:16686/search?service=media
+              runbook: docs/observability/runbooks.md#service-down
+      - eval_time: 1m
+        alertname: ServiceDown
+        exp_alerts: []
+
+  # Missing data: the relay is up but its business gauge is gone.
+  - name: telemetry gap on a missing money gauge
+    interval: 1m
+    input_series:
+      - series: 'up{job="payment", unit="outbox-relay"}'
+        values: '1x15'
+      - series: 'up{job="commerce", unit="outbox-relay"}'
+        values: '1x15'
+      - series: 'saga_failed_instances{service="commerce", saga="topup.v1", job="commerce", unit="outbox-relay"}'
+        values: '0x15'
+      - series: 'ledger_reconcile_imbalance_units{service="commerce", job="commerce", unit="outbox-relay"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: TelemetryGap
+        exp_alerts:
+          - exp_labels: { alertname: TelemetryGap, job: payment, priority: P2, severity: warning, channel: infrastructure, owner: team-platform, component: observability }
+            exp_annotations:
+              summary: "A required business gauge is missing although its process is up (payment)."
+              impact: Money-flow alerts for this source cannot fire; payment or ledger problems would go unseen.
+              dashboard: http://localhost:3001/d/glitch-observability
+              logs: '{service_instance_unit=~"outbox-relay|worker"} |= "observe"'
+              traces: n/a
+              runbook: docs/observability/runbooks.md#telemetry-gap
+
+  # Business success differs from technical success: a top-up paid but
+  # sitting in credit_coins for minutes.
+  - name: top-up paid but not credited
+    interval: 1m
+    input_series:
+      - series: 'saga_open_oldest_seconds{service="commerce", saga="topup.v1", step="credit_coins", state="RUNNING", job="commerce", unit="outbox-relay"}'
+        values: '0 60 120 180 240 300 360 420'
+      - series: 'saga_open_oldest_seconds{service="commerce", saga="topup.v1", step="await_payment", state="WAITING", job="commerce", unit="outbox-relay"}'
+        values: '0 60 120 180 240 300 360 420'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TopupPaidNotCredited
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: TopupPaidNotCredited
+        exp_alerts:
+          - exp_labels: { alertname: TopupPaidNotCredited, service: commerce, saga: topup.v1, step: credit_coins, priority: P1, severity: high, channel: payment, owner: team-commerce }
+            exp_annotations:
+              summary: "A paid top-up has been waiting 7m 0s to be credited."
+              impact: A user paid and has not received their Coins.
+              dashboard: http://localhost:3001/d/glitch-payments
+              logs: '{service_name="commerce", service_instance_unit="outbox-relay"} |= "credit_coins"'
+              traces: http://localhost:16686/search?service=commerce
+              runbook: docs/observability/runbooks.md#paid-not-delivered
+
+  # P0: any ledger imbalance, with no for-clause.
+  - name: ledger imbalance is P0
+    interval: 1m
+    input_series:
+      - series: 'ledger_reconcile_imbalance_units{service="commerce", job="commerce", unit="outbox-relay"}'
+        values: '0 0 5'
+      - series: 'ledger_reconcile_mismatched_accounts{service="commerce", job="commerce", unit="outbox-relay"}'
+        values: '0 0 0'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: LedgerImbalance
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: LedgerImbalance
+        exp_alerts:
+          - exp_labels: { alertname: LedgerImbalance, job: commerce, unit: outbox-relay, priority: P0, severity: critical, channel: payment, owner: team-commerce, service: commerce }
+            exp_annotations:
+              summary: "Ledger reconciliation found an imbalance (5) or a wallet cache mismatch."
+              impact: Coin balances may be wrong; money correctness is broken. Freeze manual adjustments until it is explained.
+              dashboard: http://localhost:3001/d/glitch-payments
+              logs: '{service_name="commerce", service_instance_unit="outbox-relay"} |= "reconcile"'
+              traces: http://localhost:16686/search?service=commerce
+              runbook: docs/observability/runbooks.md#ledger
+
+  # Fast burn: 5 % of message sends fail for an hour (budget 0.1 %).
+  - name: message send fast burn
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_total{service="messaging", route="POST /v1/channels/{cid}/messages", method="POST", code="201"}'
+        values: '0+95x70'
+      - series: 'http_server_requests_total{service="messaging", route="POST /v1/channels/{cid}/messages", method="POST", code="503"}'
+        values: '0+5x70'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: MessageSendErrorBudgetFastBurn
+        exp_alerts:
+          - exp_labels: { alertname: MessageSendErrorBudgetFastBurn, priority: P1, severity: high, channel: services, owner: team-messaging, service: messaging, slo: message-send-availability }
+            exp_annotations:
+              summary: "Message sends fail at 5% (1 h)."
+              impact: Members cannot post in channels and threads; the composer shows a send error.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+              logs: '{service_name="messaging"} | severity_text=~"ERROR|WARN"'
+              traces: http://localhost:16686/search?service=messaging&tags=%7B%22error%22%3A%22true%22%7D
+              runbook: docs/observability/runbooks.md#message-send
+
+  # Healthy traffic: 0.05 % errors, well below every burn threshold.
+  - name: message send healthy
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_total{service="messaging", route="POST /v1/channels/{cid}/messages", method="POST", code="201"}'
+        values: '0+1999x400'
+      - series: 'http_server_requests_total{service="messaging", route="POST /v1/channels/{cid}/messages", method="POST", code="503"}'
+        values: '0+1x400'
+    alert_rule_test:
+      - eval_time: 390m
+        alertname: MessageSendErrorBudgetFastBurn
+        exp_alerts: []
+      - eval_time: 390m
+        alertname: MessageSendErrorBudgetSlowBurn
+        exp_alerts: []
+
+  # The pipeline watches itself: the Collector queue is nearly full.
+  - name: collector queue filling
+    interval: 1m
+    input_series:
+      - series: 'otelcol_exporter_queue_size{exporter="otlphttp/loki", job="otel-collector"}'
+        values: '100 4000 4000 4000 4000 4000 4000 4000'
+      - series: 'otelcol_exporter_queue_capacity{exporter="otlphttp/loki", job="otel-collector"}'
+        values: '5000x7'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: CollectorQueueFilling
+        exp_alerts:
+          - exp_labels: { alertname: CollectorQueueFilling, exporter: otlphttp/loki, priority: P2, severity: warning, channel: infrastructure, owner: team-platform, service: otel-collector, component: observability }
+            exp_annotations:
+              summary: "Collector exporter otlphttp/loki queue is 80% full."
+              impact: Its backend (Jaeger or Loki) is down or slow; at 100 % new traces and logs are dropped.
+              dashboard: http://localhost:3001/d/glitch-observability
+              logs: docker logs glitch-otel-collector --since 15m
+              traces: n/a
+              runbook: docs/observability/runbooks.md#collector-backpressure
+
+  # The dead man's switch always fires.
+  - name: watchdog
+    interval: 1m
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: Watchdog
+        exp_alerts:
+          - exp_labels: { alertname: Watchdog, priority: P3, severity: none, channel: watchdog, owner: team-platform, service: prometheus }
+            exp_annotations:
+              summary: Always firing. It proves that Prometheus evaluates rules and that Alertmanager receives them.
+              impact: None. Its absence is the alert (tools/obs-watchdog.py).
+              dashboard: http://localhost:3001/d/glitch-observability
+              logs: docker logs glitch-prometheus --since 10m
+              traces: n/a
+              runbook: docs/observability/runbooks.md#watchdog
+
+  # Wrong internal key on gRPC: security, P1.
+  - name: internal auth rejected
+    interval: 1m
+    input_series:
+      - series: 'grpc_server_handled_total{service="community", method="glitch.community.v1.AuthzService/Check", code="Unauthenticated"}'
+        values: '0 0 3 3'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: InternalAuthRejected
+        exp_alerts:
+          - exp_labels: { alertname: InternalAuthRejected, service: community, priority: P1, severity: high, channel: security, owner: team-security }
+            exp_annotations:
+              summary: "community rejected 3 internal gRPC call(s) without a valid internal key in 5 min."
+              impact: Calls between services fail closed (authorization denies); if it is an intrusion attempt, nothing was served.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=community
+              logs: '{service_name="community"} |= "Unauthenticated"'
+              traces: http://localhost:16686/search?service=community&tags=%7B%22rpc.grpc.status_code%22%3A%22Unauthenticated%22%7D
+              runbook: docs/observability/runbooks.md#internal-auth-rejected
+
+  # Client WebRTC: 40 % of live viewer reports above 5 % loss for 10 min.
+  - name: client packet loss
+    interval: 1m
+    input_series:
+      - series: 'webrtc_client_packet_loss_ratio_bucket{context="live", kind="video", direction="inbound", le="0.05", job="media"}'
+        values: '0+3x25'
+      - series: 'webrtc_client_packet_loss_ratio_count{context="live", kind="video", direction="inbound", job="media"}'
+        values: '0+5x25'
+      - series: 'webrtc_client_packet_loss_ratio_bucket{context="voice", kind="audio", direction="inbound", le="0.05", job="media"}'
+        values: '0+5x25'
+      - series: 'webrtc_client_packet_loss_ratio_count{context="voice", kind="audio", direction="inbound", job="media"}'
+        values: '0+5x25'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: ClientPacketLossHigh
+        exp_alerts:
+          - exp_labels: { alertname: ClientPacketLossHigh, context: live, priority: P2, severity: warning, channel: media, owner: team-media, service: media }
+            exp_annotations:
+              summary: "40% of live client reports see more than 5 % packet loss."
+              impact: Listeners and viewers hear gaps and see frozen or blurry video, even if the SFU itself is healthy.
+              dashboard: http://localhost:3001/d/glitch-media
+              logs: '{service_name="media"} |= "quality"'
+              traces: http://localhost:16686/search?service=media
+              runbook: docs/observability/runbooks.md#media-client-quality
+
+  # Regression: one receiver refusing both spans and logs must not break the
+  # rule (a __name__ regex used to collide on the same labelset).
+  - name: collector refusing telemetry
+    interval: 1m
+    input_series:
+      - series: 'otelcol_receiver_refused_spans{receiver="otlp", transport="http", job="otel-collector"}'
+        values: '0+10x10'
+      - series: 'otelcol_receiver_refused_log_records{receiver="otlp", transport="http", job="otel-collector"}'
+        values: '0+10x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: CollectorDroppingTelemetry
+        exp_alerts:
+          - exp_labels: { alertname: CollectorDroppingTelemetry, receiver: otlp, priority: P2, severity: warning, channel: infrastructure, owner: team-platform, service: otel-collector, component: observability }
+            exp_annotations:
+              summary: The Collector is failing to export, or is refusing telemetry (memory limiter).
+              impact: Traces and logs for this period are incomplete.
+              dashboard: http://localhost:3001/d/glitch-observability
+              logs: docker logs glitch-otel-collector --since 15m
+              traces: n/a
+              runbook: docs/observability/runbooks.md#collector-backpressure
+
+  # Interpreter (AI-10): message translations failing at 50 % fire; captions
+  # at 10 % do not. Speech dropped by a full STT queue fires; consent pauses
+  # (EPOCH_STALE) never do.
+  - name: interpreter translations failing
+    interval: 1m
+    input_series:
+      - series: 'interpreter_translations_total{kind="message", outcome="ok", job="interpreter", unit="api"}'
+        values: '0+3x30'
+      - series: 'interpreter_translations_total{kind="message", outcome="unavailable", job="interpreter", unit="api"}'
+        values: '0+3x30'
+      - series: 'interpreter_translations_total{kind="caption", outcome="ok", job="interpreter", unit="worker"}'
+        values: '0+9x30'
+      - series: 'interpreter_translations_total{kind="caption", outcome="unavailable", job="interpreter", unit="worker"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: InterpreterTranslationsFailing
+        exp_alerts:
+          - exp_labels: { alertname: InterpreterTranslationsFailing, kind: message, priority: P3, severity: warning, channel: services, owner: team-ai, service: interpreter }
+            exp_annotations:
+              summary: "50% of message translations fail."
+              impact: Readers see "couldn't translate" and live captions show the original only; nothing wrong is shown.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=interpreter
+              logs: '{service_name="interpreter"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=interpreter
+              runbook: docs/observability/runbooks.md#interpreter-translation
+
+  - name: interpreter speech dropped
+    interval: 1m
+    input_series:
+      - series: 'speech_gap_seconds_total{reason="QUEUE_FULL", job="interpreter", unit="worker"}'
+        values: '0+6x30'
+      - series: 'speech_gap_seconds_total{reason="EPOCH_STALE", job="interpreter", unit="worker"}'
+        values: '0+60x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: InterpreterSpeechDropped
+        exp_alerts:
+          - exp_labels: { alertname: InterpreterSpeechDropped, priority: P3, severity: warning, channel: services, owner: team-ai, service: interpreter, component: worker }
+            exp_annotations:
+              summary: "0.10s of speech per second is dropped before transcription."
+              impact: Parts of what people say never become captions.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=interpreter
+              logs: '{service_name="interpreter", unit="worker"} |= "caption failed"'
+              traces: http://localhost:16686/search?service=interpreter
+              runbook: docs/observability/runbooks.md#interpreter-captions
+      - eval_time: 25m
+        alertname: InterpreterCaptionLagHigh
+        exp_alerts: []
+
+  # Voice Memory (AI-11): speech gaps are scoped by job, so a voice-memory
+  # drop fires its own alert and never InterpreterSpeechDropped.
+  - name: voice memory speech dropped
+    interval: 1m
+    input_series:
+      - series: 'speech_gap_seconds_total{reason="QUEUE_FULL", job="voice-memory", unit="worker"}'
+        values: '0+6x30'
+      - series: 'speech_gap_seconds_total{reason="CONSENT_PENDING", job="voice-memory", unit="worker"}'
+        values: '0+60x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: VoiceMemorySpeechDropped
+        exp_alerts:
+          - exp_labels: { alertname: VoiceMemorySpeechDropped, priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: worker }
+            exp_annotations:
+              summary: "0.10s of meeting speech per second is dropped before transcription."
+              impact: Parts of meetings are missing from the transcript and notes; reports show the gap.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+              logs: '{service_name="voice-memory", unit="worker"} |= "stt"'
+              traces: http://localhost:16686/search?service=voice-memory
+              runbook: docs/observability/runbooks.md#voice-memory-capture
+      - eval_time: 25m
+        alertname: InterpreterSpeechDropped
+        exp_alerts: []
+
+  # Half the windows given up for an hour fires; the report would be Partial.
+  - name: voice memory windows failing
+    interval: 1m
+    input_series:
+      - series: 'voice_memory_windows_total{outcome="ok", job="voice-memory", unit="worker"}'
+        values: '0+1x90'
+      - series: 'voice_memory_windows_total{outcome="failed", job="voice-memory", unit="worker"}'
+        values: '0+1x90'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: VoiceMemoryWindowsFailing
+        exp_alerts:
+          - exp_labels: { alertname: VoiceMemoryWindowsFailing, priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: worker }
+            exp_annotations:
+              summary: "50% of meeting windows failed analysis."
+              impact: Parts of meetings have no notes; reports are marked Partial with the gap shown.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+              logs: '{service_name="voice-memory", unit="worker"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=voice-memory
+              runbook: docs/observability/runbooks.md#voice-memory-analysis
+
+  # Events waiting 30 minutes fire; a drained outbox does not.
+  - name: voice memory outbox stuck
+    interval: 1m
+    input_series:
+      - series: 'voice_memory_outbox_pending{job="voice-memory", unit="worker"}'
+        values: '3x45'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: VoiceMemoryOutboxStuck
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: VoiceMemoryOutboxStuck
+        exp_alerts:
+          - exp_labels: { alertname: VoiceMemoryOutboxStuck, priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: worker }
+            exp_annotations:
+              summary: "3 Voice Memory events are waiting to be published."
+              impact: Participants and assignees are not notified that notes are ready or an action was confirmed.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+              logs: '{service_name="voice-memory", unit="worker"} |= "outbox"'
+              traces: http://localhost:16686/search?service=voice-memory
+              runbook: docs/observability/runbooks.md#voice-memory-outbox
+
+  # One failed purge pages: a deleted meeting is still stored.
+  - name: voice memory purge failing
+    interval: 1m
+    input_series:
+      - series: 'voice_memory_purges_total{outcome="error", job="voice-memory", unit="worker"}'
+        values: '0x10 1x20'
+      - series: 'voice_memory_purges_total{outcome="ok", job="voice-memory", unit="worker"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: VoiceMemoryPurgeFailing
+        exp_alerts: []
+
+  # Spoken briefings keep failing: fires; a few successes do not.
+  - name: voice memory tts failing
+    interval: 1m
+    input_series:
+      - series: 'voice_memory_tts_total{language="vi", outcome="unavailable", job="voice-memory", unit="api"}'
+        values: '0x5 1+1x30'
+      - series: 'voice_memory_tts_total{language="vi", outcome="ok", job="voice-memory", unit="api"}'
+        values: '0+2x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: VoiceMemoryTtsFailing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: VoiceMemoryTtsFailing
+        exp_alerts:
+          - exp_labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: voice-memory, component: api }
+            exp_annotations:
+              summary: "15 spoken briefings failed in 15 minutes."
+              impact: Read aloud uses the browser voice instead of the server voice (quality varies by browser, no Vietnamese voice on some systems).
+              dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
+              logs: '{service_name="voice-memory", unit="api"} |= "briefing"'
+              traces: http://localhost:16686/search?service=voice-memory
+              runbook: docs/observability/runbooks.md#voice-memory-tts
+
+  # Search indexer: a third of events failing fires; healthy traffic does not.
+  - name: search indexer failing
+    interval: 1m
+    input_series:
+      - series: 'search_index_events_total{outcome="failed", job="search", unit="indexer"}'
+        values: '0x5 0+30x40'
+      - series: 'search_index_events_total{outcome="ok", job="search", unit="indexer"}'
+        values: '0+60x45'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SearchIndexerFailing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SearchIndexerFailing
+        exp_alerts:
+          - exp_labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: indexer }
+            exp_annotations:
+              summary: "33.33% of message events fail to index."
+              impact: New, edited and deleted messages do not show up (or still show up) in search and Ask until indexing recovers.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=search
+              logs: '{service_name="search", unit="indexer"} |= "event failed"'
+              traces: http://localhost:16686/search?service=search
+              runbook: docs/observability/runbooks.md#search-indexing
+
+  # Chunk queue: an entry older than 30 min for 15 min fires, not before.
+  - name: search chunk backlog stale
+    interval: 1m
+    input_series:
+      - series: 'search_dirty_oldest_seconds{job="search", unit="chunker"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: SearchChunkBacklogStale
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: SearchChunkBacklogStale
+        exp_alerts:
+          - exp_labels: { priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: chunker }
+            exp_annotations:
+              summary: 'The oldest channel in the chunk queue has waited 50m 0s.'
+              impact: Ask and semantic search answer from older conversations; recent messages are only found by keyword.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=search
+              logs: '{service_name="search", unit="chunker"} |= "chunk claim failed"'
+              traces: http://localhost:16686/search?service=search
+              runbook: docs/observability/runbooks.md#search-indexing
+
+  # A parked message in a DLQ fires per queue; an empty DLQ does not.
+  - name: sqs dead letters
+    interval: 1m
+    input_series:
+      - series: 'sqs_queue_messages{queue="glitch-local-community", kind="dlq", state="visible", job="sqs"}'
+        values: '0x3 2x20'
+      - series: 'sqs_queue_messages{queue="glitch-local-search", kind="dlq", state="visible", job="sqs"}'
+        values: '0x23'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SqsDeadLetters
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: SqsDeadLetters
+        exp_alerts:
+          - exp_labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, component: sqs, queue: glitch-local-community }
+            exp_annotations:
+              summary: "2 message(s) in the dead-letter queue of glitch-local-community."
+              impact: The consumer of this queue skipped these events (a missed notification, index update or saga step) until they are replayed.
+              dashboard: http://localhost:3001/d/glitch-infra
+              logs: '{service_name=~".+"} |= "sqs" | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?tags=%7B%22error%22%3A%22true%22%7D
+              runbook: docs/observability/runbooks.md#sqs-backlog
+
+  # A queue that never drains fires; one that drains, and the consumer-less
+  # realtime queue, do not.
+  - name: sqs queue backlog
+    interval: 1m
+    input_series:
+      - series: 'sqs_queue_messages{queue="glitch-local-notification", kind="main", state="visible", job="sqs"}'
+        values: '500+10x40'
+      - series: 'sqs_queue_messages{queue="glitch-local-search", kind="main", state="visible", job="sqs"}'
+        values: '500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500 0 500'
+      - series: 'sqs_queue_messages{queue="glitch-local-realtime", kind="main", state="visible", job="sqs"}'
+        values: '7000+1x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SqsQueueBacklog
+        exp_alerts:
+          - exp_labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, component: sqs, queue: glitch-local-notification, kind: main, state: visible, job: sqs }
+            exp_annotations:
+              summary: "glitch-local-notification holds 650 messages and has not drained for 15 minutes."
+              impact: Its consumer lags; notifications, search updates or saga steps arrive late.
+              dashboard: http://localhost:3001/d/glitch-infra
+              logs: '{service_name=~".+"} |= "sqs"'
+              traces: http://localhost:16686/search
+              runbook: docs/observability/runbooks.md#sqs-backlog
+
+  # LocalStack stops answering while the exporter runs.
+  - name: localstack down
+    interval: 1m
+    input_series:
+      - series: 'sqs_exporter_up{job="sqs"}'
+        values: '1x3 0x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: LocalStackDown
+        exp_alerts:
+          - exp_labels: { priority: P1, severity: high, channel: infrastructure, owner: team-platform, service: localstack, component: localstack }
+            exp_annotations:
+              summary: LocalStack does not answer SQS calls (SNS, SQS and S3 are unavailable).
+              impact: Domain events stop (outboxes wait, notifications, search indexing and sagas stall); uploads and media files fail.
+              dashboard: http://localhost:3001/d/glitch-infra
+              logs: docker logs glitch-localstack --since 10m
+              traces: http://localhost:16686/search?tags=%7B%22error%22%3A%22true%22%7D
+              runbook: docs/observability/runbooks.md#localstack
+
+  # Elasticsearch down behind a running exporter.
+  - name: elasticsearch down
+    interval: 1m
+    input_series:
+      - series: 'elasticsearch_node_stats_up{job="elasticsearch", optional="true"}'
+        values: '1x3 0x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ElasticsearchDown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: ElasticsearchDown
+        exp_alerts:
+          - exp_labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-ai, service: elasticsearch, component: elasticsearch }
+            exp_annotations:
+              summary: Elasticsearch does not answer its health check.
+              impact: Search and Ask fail; the search indexer leaves events on SQS until it is back.
+              dashboard: http://localhost:3001/d/glitch-infra
+              logs: docker logs glitch-elasticsearch --since 10m
+              traces: http://localhost:16686/search?service=search
+              runbook: docs/observability/runbooks.md#elasticsearch
+
+  # Realtime rejects 1 handshake per second for 20 minutes (60/min > 30/min).
+  - name: realtime admission rejecting
+    interval: 1m
+    input_series:
+      - series: 'realtime_ws_admission_rejected_total{job="realtime"}'
+        values: '0+60x25'
+      - series: 'realtime_ws_admission_rejected_total{job="realtime", instance="quiet"}'
+        values: '0x25'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RealtimeAdmissionRejecting
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: RealtimeAdmissionRejecting
+        exp_alerts:
+          - exp_labels: { priority: P3, severity: info, channel: services, owner: team-realtime, service: realtime }
+            exp_annotations:
+              summary: Realtime turns away 60 new connections per minute (admission limit).
+              impact: Some users connect a few seconds later than usual; connected users are unaffected.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=realtime
+              logs: '{service_name="realtime"} | severity_text=~"ERROR|WARN"'
+              traces: http://localhost:16686/search?service=realtime
+              runbook: docs/observability/runbooks.md#realtime-admission
+
+  # Q&A (AI-3): half the questions failing for an hour fires; skips do not count.
+  - name: qa answers failing
+    interval: 1m
+    input_series:
+      - series: 'qa_answers_total{mode="SUGGEST", outcome="failed", job="qa", unit="worker"}'
+        values: '0+1x90'
+      - series: 'qa_answers_total{mode="SUGGEST", outcome="suggested", job="qa", unit="worker"}'
+        values: '0+1x90'
+      - series: 'qa_answers_total{mode="SUGGEST", outcome="no_evidence", job="qa", unit="worker"}'
+        values: '0x90'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: QaAnswersFailing
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: QaAnswersFailing
+        exp_alerts:
+          - exp_labels: { alertname: QaAnswersFailing, priority: P3, severity: info, channel: services, owner: team-ai, service: qa, component: worker }
+            exp_annotations:
+              summary: "50% of detected questions failed to get an answer attempt."
+              impact: Askers get no suggestion where the community expects one; people answer as usual.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=qa
+              logs: '{service_name="qa", unit="worker"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=qa
+              runbook: docs/observability/runbooks.md#qa-answers
+
+  # Skips only (no evidence, low confidence) never fire.
+  - name: qa skips are not failures
+    interval: 1m
+    input_series:
+      - series: 'qa_answers_total{mode="PUBLIC_REPLY", outcome="low_confidence", job="qa", unit="worker"}'
+        values: '0+5x90'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: QaAnswersFailing
+        exp_alerts: []
+
+  # The poll stamp stops moving while the worker is up: stalled after 5 + 10 minutes.
+  - name: qa detector stalled
+    interval: 1m
+    input_series:
+      - series: 'qa_detector_last_poll_timestamp_seconds{job="qa", unit="worker"}'
+        values: '0x30'
+      - series: 'up{job="qa", unit="worker"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: QaDetectorStalled
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: QaDetectorStalled
+        exp_alerts:
+          - exp_labels: { alertname: QaDetectorStalled, priority: P3, severity: info, channel: services, owner: team-ai, service: qa, component: worker }
+            exp_annotations:
+              summary: "The Q&A detector has not finished a poll for 20m 0s."
+              impact: New questions are not detected; no suggestions or public answers until it recovers.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=qa
+              logs: '{service_name="qa", unit="worker"} |= "scan failed"'
+              traces: http://localhost:16686/search?service=qa
+              runbook: docs/observability/runbooks.md#qa-detector
+
+  # A detector that keeps polling never fires.
+  - name: qa detector healthy
+    interval: 1m
+    input_series:
+      - series: 'qa_detector_last_poll_timestamp_seconds{job="qa", unit="worker"}'
+        values: '0+60x30'
+      - series: 'up{job="qa", unit="worker"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: QaDetectorStalled
+        exp_alerts: []
+
+  # Messaging refuses public replies: one per minute for half an hour fires.
+  - name: qa bot messages failing
+    interval: 1m
+    input_series:
+      - series: 'qa_bot_messages_total{outcome="rejected", job="qa", unit="worker"}'
+        values: '0+1x60'
+      - series: 'qa_bot_messages_total{outcome="posted", job="qa", unit="worker"}'
+        values: '0+10x60'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: QaBotMessagesFailing
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: QaBotMessagesFailing
+        exp_alerts:
+          - exp_labels: { alertname: QaBotMessagesFailing, priority: P3, severity: info, channel: services, owner: team-ai, service: qa, component: worker }
+            exp_annotations:
+              summary: "30 public assistant replies failed in 30 minutes."
+              impact: Channels in PUBLIC_REPLY get no public answer; askers still see a private suggestion when Messaging was down.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=qa
+              logs: '{service_name="qa", unit="worker"} |= "bot"'
+              traces: http://localhost:16686/search?service=qa
+              runbook: docs/observability/runbooks.md#qa-answers
+
+  # Catch-up (AI-5): two thirds of digests on the fallback for an hour fires.
+  - name: catchup digests degraded
+    interval: 1m
+    input_series:
+      - series: 'catchup_digests_total{kind="ON_DEMAND", outcome="fallback", job="catchup", unit="api"}'
+        values: '0+2x90'
+      - series: 'catchup_digests_total{kind="ON_DEMAND", outcome="ready", job="catchup", unit="api"}'
+        values: '0+1x90'
+      - series: 'catchup_digests_total{kind="ON_DEMAND", outcome="cached", job="catchup", unit="api"}'
+        values: '0+20x90'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CatchupDigestsDegraded
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: CatchupDigestsDegraded
+        exp_alerts:
+          - exp_labels: { alertname: CatchupDigestsDegraded, priority: P3, severity: info, channel: services, owner: team-ai, service: catchup, component: api }
+            exp_annotations:
+              summary: "66.67% of catch-up digests were built without the model."
+              impact: People get a plainer catch-up (ranked points, no written summary); nothing is wrong or missing.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
+              logs: '{service_name="catchup"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=catchup
+              runbook: docs/observability/runbooks.md#catchup-digests
+
+  # Quiet and cached digests never fire.
+  - name: catchup quiet digests are not degraded
+    interval: 1m
+    input_series:
+      - series: 'catchup_digests_total{kind="ON_DEMAND", outcome="quiet", job="catchup", unit="api"}'
+        values: '0+5x90'
+    alert_rule_test:
+      - eval_time: 75m
+        alertname: CatchupDigestsDegraded
+        exp_alerts: []
+
+  # The warmer stamp stops moving while the worker is up: stalled after 10 + 10 minutes.
+  - name: catchup warmer stalled
+    interval: 1m
+    input_series:
+      - series: 'catchup_warmer_last_run_timestamp_seconds{job="catchup", unit="worker"}'
+        values: '0x30'
+      - series: 'up{job="catchup", unit="worker"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CatchupWarmerStalled
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: CatchupWarmerStalled
+        exp_alerts:
+          - exp_labels: { alertname: CatchupWarmerStalled, priority: P3, severity: info, channel: services, owner: team-ai, service: catchup, component: worker }
+            exp_annotations:
+              summary: "The catch-up warmer has not finished a pass for 25m 0s."
+              impact: Catch-up still works but is slower (segments are summarised on request); daily digests may be late.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
+              logs: '{service_name="catchup", unit="worker"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=catchup
+              runbook: docs/observability/runbooks.md#catchup-worker
+
+  # A warmer that keeps stamping never fires.
+  - name: catchup warmer healthy
+    interval: 1m
+    input_series:
+      - series: 'catchup_warmer_last_run_timestamp_seconds{job="catchup", unit="worker"}'
+        values: '0+60x30'
+      - series: 'up{job="catchup", unit="worker"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: CatchupWarmerStalled
+        exp_alerts: []
+
+  # Three daily runs given up within an hour fire; skips do not.
+  - name: catchup daily failing
+    interval: 1m
+    input_series:
+      - series: 'catchup_daily_runs_total{outcome="failed", job="catchup", unit="worker"}'
+        values: '0 1 2 3 3 3 3 3 3 3 3 3'
+      - series: 'catchup_daily_runs_total{outcome="skipped", job="catchup", unit="worker"}'
+        values: '0+10x11'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: CatchupDailyFailing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CatchupDailyFailing
+        exp_alerts:
+          - exp_labels: { alertname: CatchupDailyFailing, priority: P3, severity: info, channel: services, owner: team-ai, service: catchup, component: worker }
+            exp_annotations:
+              summary: "3 daily digests failed in the last hour."
+              impact: Some people who turned on the daily digest get none today; on-demand catch-up still works.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
+              logs: '{service_name="catchup", unit="worker"} |= "daily digest failed"'
+              traces: http://localhost:16686/search?service=catchup
+              runbook: docs/observability/runbooks.md#catchup-worker
+
+  # Notices waiting for 30 minutes fire; a drained outbox does not.
+  - name: catchup outbox stuck
+    interval: 1m
+    input_series:
+      - series: 'catchup_outbox_pending{job="catchup", unit="worker"}'
+        values: '2x40'
+      - series: 'catchup_outbox_pending{job="catchup", unit="api"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CatchupOutboxStuck
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: CatchupOutboxStuck
+        exp_alerts:
+          - exp_labels: { alertname: CatchupOutboxStuck, priority: P3, severity: info, channel: services, owner: team-ai, service: catchup, component: worker }
+            exp_annotations:
+              summary: "2 daily digest notices are waiting in the outbox."
+              impact: People are not notified that their daily digest is ready; the digest page still shows it.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
+              logs: '{service_name="catchup", unit="worker"} |= "outbox"'
+              traces: http://localhost:16686/search?service=catchup
+              runbook: docs/observability/runbooks.md#catchup-worker
+
+  # Lens (AI-9): a removed source older than 5 minutes in REMOVING fires (Q3).
+  - name: lens purge overdue
+    interval: 1m
+    input_series:
+      - series: 'lens_purge_oldest_age_seconds{job="lens", unit="worker"}'
+        values: '0 60 120 180 240 400 400 400 400'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: LensPurgeOverdue
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: LensPurgeOverdue
+        exp_alerts:
+          - exp_labels: { alertname: LensPurgeOverdue, priority: P2, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+            exp_annotations:
+              summary: "A removed Lens source has waited 6m 40s for its purge (promise: 5 minutes)."
+              impact: The source no longer answers (Ask filters it), but its chunks are still stored in Postgres or Elasticsearch past the privacy promise.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="worker"} |= "purge"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-purge
+
+  # The purge stamp stops while the worker is up: stalled after 5 + 5 minutes.
+  - name: lens purge loop stalled
+    interval: 1m
+    input_series:
+      - series: 'lens_worker_last_run_timestamp_seconds{job="lens", unit="worker", role="purge"}'
+        values: '0x30'
+      - series: 'up{job="lens", unit="worker"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: LensPurgeStalled
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: LensPurgeStalled
+        exp_alerts:
+          - exp_labels: { alertname: LensPurgeStalled, priority: P2, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+            exp_annotations:
+              summary: "The Lens purge loop has not finished a pass for 12m 0s."
+              impact: Removed sources and disabled channels are not purged; their content stays stored until the loop runs again.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="worker"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-purge
+
+  # Parser timeouts fire; files rejected for their content (too_large) never do.
+  - name: lens parser failing
+    interval: 1m
+    input_series:
+      - series: 'lens_parse_total{format="pdf", outcome="timeout", job="lens", unit="worker"}'
+        values: '0+1x20'
+      - series: 'lens_parse_total{format="pdf", outcome="too_large", job="lens", unit="worker"}'
+        values: '0+10x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: LensParserFailing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: LensParserFailing
+        exp_alerts:
+          - exp_labels: { alertname: LensParserFailing, priority: P3, severity: info, channel: services, owner: team-ai, service: lens, component: worker }
+            exp_annotations:
+              summary: "15 Lens parses timed out or crashed in the last hour."
+              impact: Those files show as ERROR and are not searchable by Ask; other files keep working.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="worker"} |= "parse"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-ingest
+
+  - name: lens rejected files are not a parser failure
+    interval: 1m
+    input_series:
+      - series: 'lens_parse_total{format="pdf", outcome="encrypted", job="lens", unit="worker"}'
+        values: '0+10x60'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: LensParserFailing
+        exp_alerts: []
+
+  # GitHub sync unavailable fires per kind; budget waits do not.
+  - name: lens sync failing
+    interval: 1m
+    input_series:
+      - series: 'lens_sync_total{kind="GITHUB", outcome="unavailable", job="lens", unit="worker"}'
+        values: '0+1x30'
+      - series: 'lens_sync_total{kind="URL", outcome="budget", job="lens", unit="worker"}'
+        values: '0+5x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: LensSyncFailing
+        exp_alerts:
+          - exp_labels: { alertname: LensSyncFailing, kind: GITHUB, priority: P3, severity: info, channel: services, owner: team-ai, service: lens, component: worker }
+            exp_annotations:
+              summary: "20 Lens GITHUB syncs failed in the last hour."
+              impact: Connected repos or web pages go stale; Ask answers from the last synced content.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="worker"} |= "sync"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-ingest
+
+  # Half of the answers fail on the model: fires; a few failures among many answers do not.
+  - name: lens ask model unavailable
+    interval: 1m
+    input_series:
+      - series: 'lens_asks_total{status="FAILED", model_scope="local", job="lens", unit="api"}'
+        values: '0+1x40'
+      - series: 'lens_asks_total{status="ANSWERED", model_scope="local", job="lens", unit="api"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: LensAskModelUnavailable
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: LensAskModelUnavailable
+        exp_alerts:
+          - exp_labels: { alertname: LensAskModelUnavailable, priority: P3, severity: info, channel: services, owner: team-ai, service: lens, component: api }
+            exp_annotations:
+              summary: "50% of Lens answers failed because no model answered."
+              impact: People asking Lens get "model unavailable"; sources and settings still work.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="api"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-ask
+
+  - name: lens ask rare failures are quiet
+    interval: 1m
+    input_series:
+      - series: 'lens_asks_total{status="FAILED", model_scope="cloud", job="lens", unit="api"}'
+        values: '0+0.1x40'
+      - series: 'lens_asks_total{status="ANSWERED", model_scope="cloud", job="lens", unit="api"}'
+        values: '0+2x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: LensAskModelUnavailable
+        exp_alerts: []
+
+  # Events waiting for 30 minutes fire.
+  - name: lens outbox stuck
+    interval: 1m
+    input_series:
+      - series: 'lens_outbox_pending{job="lens", unit="worker"}'
+        values: '3x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: LensOutboxStuck
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: LensOutboxStuck
+        exp_alerts:
+          - exp_labels: { alertname: LensOutboxStuck, priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+            exp_annotations:
+              summary: "3 Lens events are waiting to be published."
+              impact: New sources are not searchable yet and removed ones stay in the Search index (Ask still filters them out).
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="worker"} |= "outbox"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-ingest
+
+  # S1: a channel overdue for its scan fires after 10 minutes; a short lag does not.
+  - name: lens discovery lagging
+    interval: 1m
+    input_series:
+      - series: 'lens_discovery_lag_seconds{job="lens", unit="worker"}'
+        values: '30x5 700x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: LensDiscoveryLagging
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: LensDiscoveryLagging
+        exp_alerts:
+          - exp_labels: { alertname: LensDiscoveryLagging, priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+            exp_annotations:
+              summary: "A Lens channel has waited 11m 40s for its attachment scan."
+              impact: Files posted in Lens channels are not picked up yet, so Ask cannot cite them.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="worker"} |= "discovery"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-backlog
+
+  # The oldest runnable parse job past 30 minutes fires; other kinds do not.
+  - name: lens parse backlog
+    interval: 1m
+    input_series:
+      - series: 'lens_jobs_oldest_due_seconds{kind="PARSE", job="lens", unit="worker"}'
+        values: '2000x30'
+      - series: 'lens_jobs_oldest_due_seconds{kind="FETCH", job="lens", unit="worker"}'
+        values: '9000x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: LensParseBacklog
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: LensParseBacklog
+        exp_alerts:
+          - exp_labels: { alertname: LensParseBacklog, priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+            exp_annotations:
+              summary: "The oldest Lens parse job has waited 33m 20s."
+              impact: New files and web pages stay PENDING; Ask answers without them.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="worker"} |= "parse"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-backlog
+
+  # A hung parse loop fires per role while discovery keeps stamping; a stopped worker does not (ServiceUnitDown).
+  - name: lens worker loop stalled
+    interval: 1m
+    input_series:
+      - series: 'lens_worker_last_run_timestamp_seconds{job="lens", unit="worker", role="parse"}'
+        values: '0x30'
+      - series: 'lens_worker_last_run_timestamp_seconds{job="lens", unit="worker", role="discovery"}'
+        values: '0+60x30'
+      - series: 'up{job="lens", unit="worker"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: LensWorkerLoopStalled
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: LensWorkerLoopStalled
+        exp_alerts:
+          - exp_labels: { alertname: LensWorkerLoopStalled, role: parse, priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+            exp_annotations:
+              summary: "The Lens parse loop has not finished a pass for 22m 0s."
+              impact: Lens stops picking up files, parsing or syncing repos; Ask answers from what was indexed before.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="worker"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-backlog
+
+  - name: lens worker down is not a stalled loop
+    interval: 1m
+    input_series:
+      - series: 'lens_worker_last_run_timestamp_seconds{job="lens", unit="worker", role="parse"}'
+        values: '0x30'
+      - series: 'up{job="lens", unit="worker"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: LensWorkerLoopStalled
+        exp_alerts: []
+
+  # The cleanup carries the 7-day ask expiry and the 30-day audit retention.
+  - name: lens retention stalled
+    interval: 1m
+    input_series:
+      - series: 'lens_worker_last_run_timestamp_seconds{job="lens", unit="worker", role="cleanup"}'
+        values: '0x200'
+      - series: 'up{job="lens", unit="worker"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: LensRetentionStalled
+        exp_alerts: []
+      - eval_time: 2h20m
+        alertname: LensRetentionStalled
+        exp_alerts:
+          - exp_labels: { alertname: LensRetentionStalled, priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: janitor }
+            exp_annotations:
+              summary: "The Lens cleanup has not finished a pass for 2h 20m 0s."
+              impact: Asks older than 7 days and audit rows older than 30 days are not deleted, so Lens keeps data past its promised retention.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="worker"} |= "cleanup step failed"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-retention
+
+  - name: lens retention healthy
+    interval: 1m
+    input_series:
+      - series: 'lens_worker_last_run_timestamp_seconds{job="lens", unit="worker", role="cleanup"}'
+        values: '0+60x200'
+      - series: 'up{job="lens", unit="worker"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: LensRetentionStalled
+        exp_alerts: []
+
+  - name: lens worker down is not a stalled retention
+    interval: 1m
+    input_series:
+      - series: 'lens_worker_last_run_timestamp_seconds{job="lens", unit="worker", role="cleanup"}'
+        values: '0x200'
+      - series: 'up{job="lens", unit="worker"}'
+        values: '0x200'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: LensRetentionStalled
+        exp_alerts: []
+
+  # S1: failed event batches fire; applied ones do not.
+  - name: lens events failing
+    interval: 1m
+    input_series:
+      - series: 'lens_events_total{event_type="batch", outcome="failed", job="lens", unit="worker"}'
+        values: '0+1x30'
+      - series: 'lens_events_total{event_type="message.created", outcome="ok", job="lens", unit="worker"}'
+        values: '0+50x30'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: LensEventsFailing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: LensEventsFailing
+        exp_alerts:
+          - exp_labels: { alertname: LensEventsFailing, priority: P3, severity: warning, channel: services, owner: team-ai, service: lens, component: worker }
+            exp_annotations:
+              summary: "15 domain events failed in the Lens consumer in the last 15 minutes."
+              impact: New files wait for the 15-minute reconciliation, and files of deleted messages keep serving until the hourly recheck.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="worker"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-backlog
+
+  # Sustained refusals of one workload fire per workload.
+  - name: lens budget exhausted
+    interval: 1m
+    input_series:
+      - series: 'lens_budget_refusals_total{workload="lens.ask", job="lens", unit="api"}'
+        values: '0+1x40'
+      - series: 'lens_budget_refusals_total{workload="lens.ocr", job="lens", unit="worker"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: LensBudgetExhausted
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: LensBudgetExhausted
+        exp_alerts:
+          - exp_labels: { alertname: LensBudgetExhausted, workload: lens.ask, priority: P3, severity: info, channel: services, owner: team-ai, service: lens, component: budget }
+            exp_annotations:
+              summary: "The Lens lens.ask budget refused 40 requests in the last hour."
+              impact: Asks answer 429 budget_exceeded, or files and syncs wait for the next budget period (DEFERRED).
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens"} |= "budget"'
+              traces: http://localhost:16686/search?service=lens
+              runbook: docs/observability/runbooks.md#lens-backlog
+
+  # Lens events the Search indexer cannot apply fire; acked ones do not.
+  - name: search lens indexer failing
+    interval: 1m
+    input_series:
+      - series: 'search_lens_events_total{outcome="failed", job="search", unit="lens-indexer"}'
+        values: '0+1x30'
+      - series: 'search_lens_events_total{outcome="ok", job="search", unit="lens-indexer"}'
+        values: '0+20x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SearchLensIndexerFailing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: SearchLensIndexerFailing
+        exp_alerts:
+          - exp_labels: { alertname: SearchLensIndexerFailing, priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: lens-indexer }
+            exp_annotations:
+              summary: "15 Lens events failed to index in the last 15 minutes."
+              impact: New Lens files and repos are not searchable by Ask, and removed ones stay in the index longer (Lens still filters them out of answers).
+              dashboard: http://localhost:3001/d/glitch-services?var-service=search
+              logs: '{service_name="search", unit="lens-indexer"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=search
+              runbook: docs/observability/runbooks.md#lens-ingest
+
+  # GL-ADR-067: most Lens retrievals fall back to BM25 → fires; a quiet hour does not.
+  - name: search lens hybrid degraded
+    interval: 1m
+    input_series:
+      - series: 'search_lens_retrieval_total{mode="lexical_fallback", job="search", unit="api"}'
+        values: '0+3x60'
+      - series: 'search_lens_retrieval_total{mode="hybrid", job="search", unit="api"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SearchLensHybridDegraded
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: SearchLensHybridDegraded
+        exp_alerts:
+          - exp_labels: { alertname: SearchLensHybridDegraded, priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: lens-retrieval }
+            exp_annotations:
+              summary: "75% of Lens retrievals fell back to BM25 in the last 15 minutes."
+              impact: Lens still answers, but finds fewer sources for paraphrased and cross-language questions until embeddings recover.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=search
+              logs: '{service_name="search"} |= "lens knn failed"'
+              traces: http://localhost:16686/search?service=search
+              runbook: docs/observability/runbooks.md#lens-hybrid
+
+  - name: search lens hybrid low traffic
+    interval: 1m
+    input_series:
+      - series: 'search_lens_retrieval_total{mode="lexical_fallback", job="search", unit="api"}'
+        values: '0+0.1x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: SearchLensHybridDegraded
+        exp_alerts: []
+
+  - name: search lens vectors backlog
+    interval: 1m
+    input_series:
+      - series: 'search_lens_vectors_missing{job="search", unit="lens-indexer"}'
+        values: '800x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SearchLensVectorsBacklog
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: SearchLensVectorsBacklog
+        exp_alerts:
+          - exp_labels: { alertname: SearchLensVectorsBacklog, priority: P3, severity: warning, channel: services, owner: team-ai, service: search, component: lens-indexer }
+            exp_annotations:
+              summary: "800 Lens chunks have no vector yet."
+              impact: Those chunks are only found by keyword search; Vietnamese questions over English sources miss them.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=search
+              logs: '{service_name="search", unit="lens-indexer"} |= "backfill"'
+              traces: http://localhost:16686/search?service=search
+              runbook: docs/observability/runbooks.md#lens-hybrid
+
+  # Lens Ask SLO: streams that end FAILED (sent with 200) burn the budget like 5xx.
+  - name: lens ask error budget fast burn
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_total{service="lens", route="POST /v1/channels/{channel_id}/lens/ask", method="POST", code="200", job="lens", unit="api"}'
+        values: '0+10x90'
+      - series: 'lens_asks_total{status="FAILED", model_scope="local", job="lens", unit="api"}'
+        values: '0+2x90'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: LensAskErrorBudgetFastBurn
+        exp_alerts:
+          - exp_labels: { alertname: LensAskErrorBudgetFastBurn, priority: P2, severity: warning, channel: services, owner: team-ai, service: lens, slo: lens-ask-availability }
+            exp_annotations:
+              summary: "Lens asks fail at 20% (1 h), fast enough to spend the monthly error budget in ~2 days."
+              impact: People asking Lens in a channel get an error instead of an answer; sources and settings still work.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="api"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=lens&tags=%7B%22error%22%3A%22true%22%7D
+              runbook: docs/observability/runbooks.md#lens-ask
+
+  # 0.5 % failed asks and many 4xx (budget, no access) stay inside the 1 % budget.
+  - name: lens ask healthy
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_total{service="lens", route="POST /v1/channels/{channel_id}/lens/ask", method="POST", code="200", job="lens", unit="api"}'
+        values: '0+200x420'
+      - series: 'http_server_requests_total{service="lens", route="POST /v1/channels/{channel_id}/lens/ask", method="POST", code="429", job="lens", unit="api"}'
+        values: '0+50x420'
+      - series: 'http_server_requests_total{service="lens", route="POST /v1/channels/{channel_id}/lens/ask", method="POST", code="503", job="lens", unit="api"}'
+        values: '0+1x420'
+    alert_rule_test:
+      - eval_time: 400m
+        alertname: LensAskErrorBudgetFastBurn
+        exp_alerts: []
+      - eval_time: 400m
+        alertname: LensAskErrorBudgetSlowBurn
+        exp_alerts: []
+
+  # Answers around 30 s: p95 over 20 s fires after 15 minutes.
+  - name: lens ask slow
+    interval: 1m
+    input_series:
+      - series: 'lens_ask_duration_seconds_bucket{le="10", job="lens", unit="api"}'
+        values: '0x40'
+      - series: 'lens_ask_duration_seconds_bucket{le="20", job="lens", unit="api"}'
+        values: '0x40'
+      - series: 'lens_ask_duration_seconds_bucket{le="45", job="lens", unit="api"}'
+        values: '0+1x40'
+      - series: 'lens_ask_duration_seconds_bucket{le="+Inf", job="lens", unit="api"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: LensAskSlow
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: LensAskSlow
+        exp_alerts:
+          - exp_labels: { alertname: LensAskSlow, priority: P3, severity: info, channel: services, owner: team-ai, service: lens, slo: lens-ask-latency }
+            exp_annotations:
+              summary: "Lens answer p95 is 43.75s, over 20 s for 15 minutes."
+              impact: Lens answers arrive slowly; nobody is blocked.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+              logs: '{service_name="lens", unit="api"} |= "ask"'
+              traces: http://localhost:16686/search?service=lens&minDuration=20s
+              runbook: docs/observability/runbooks.md#lens-ask
+
+  # Ops staff login: ten failed steps in 15 min fire; nine do not.
+  - name: ops staff login failures
+    interval: 1m
+    input_series:
+      - series: 'ops_auth_logins_total{job="identity", unit="api", result="invalid"}'
+        values: '0 3 6 9 9 9'
+      - series: 'ops_auth_logins_total{job="identity", unit="api", result="locked"}'
+        values: '0 0 0 1 1 1'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: OpsStaffLoginFailures
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OpsStaffLoginFailures
+        exp_alerts:
+          - exp_labels: { alertname: OpsStaffLoginFailures, priority: P3, severity: info, channel: security, owner: team-security, service: identity }
+            exp_annotations:
+              summary: "10 failed staff sign-in steps in 15 minutes."
+              impact: Someone is guessing staff credentials, or a staff member is locked out of the Operations Center for 15 minutes.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+              logs: '{service_name="identity"} |= "ops auth"'
+              traces: http://localhost:16686/search?service=identity&operation=POST%20%2Fops%2Fauth%2Flogin
+              runbook: docs/observability/runbooks.md#ops-login-failures
+
+  # Introspection: unavailable answers for 5 min fire per service; allowed ones never.
+  - name: ops introspection unavailable
+    interval: 1m
+    input_series:
+      - series: 'ops_introspect_requests_total{job="payment", service="payment", result="unavailable"}'
+        values: '0+2x15'
+      - series: 'ops_introspect_requests_total{job="commerce", service="commerce", result="allowed"}'
+        values: '0+50x15'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: OpsIntrospectionUnavailable
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: OpsIntrospectionUnavailable
+        exp_alerts:
+          - exp_labels: { alertname: OpsIntrospectionUnavailable, priority: P2, severity: warning, channel: security, owner: team-identity, service: payment }
+            exp_annotations:
+              summary: "payment failed 10 ops introspection calls to Identity in 5 minutes."
+              impact: Operators cannot run any write on payment (refund retry, settlements, suspensions); reads keep working.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=payment
+              logs: '{service_name="payment"} |= "introspect"'
+              traces: http://localhost:16686/search?service=payment
+              runbook: docs/observability/runbooks.md#ops-introspection
+
+  # Ops audit retention: a disabled realm (gauge 0) is silent; a stale pass fires.
+  - name: ops audit retention stalled
+    interval: 5m
+    input_series:
+      - series: 'ops_audit_retention_last_run_timestamp_seconds{job="identity", unit="api"}'
+        values: '300x40'
+      - series: 'ops_audit_retention_last_run_timestamp_seconds{job="identity", unit="worker"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: OpsAuditRetentionStalled
+        exp_alerts: []
+      - eval_time: 2h30m
+        alertname: OpsAuditRetentionStalled
+        exp_alerts:
+          - exp_labels: { alertname: OpsAuditRetentionStalled, priority: P3, severity: info, channel: security, owner: team-identity, service: identity }
+            exp_annotations:
+              summary: "The ops audit retention pass has not run for 2h 25m 0s."
+              impact: Operator audit rows older than 365 days are not deleted on time; nothing is lost.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+              logs: '{service_name="identity"} |= "ops audit retention"'
+              traces: http://localhost:16686/search?service=identity
+              runbook: docs/observability/runbooks.md#ops-audit-retention
+  - name: ops audit retention silent while the realm is disabled
+    interval: 5m
+    input_series:
+      - series: 'ops_audit_retention_last_run_timestamp_seconds{job="identity", unit="api"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: OpsAuditRetentionStalled
+        exp_alerts: []
+
+  # Approvals: 11 h pending is silent, past 12 h fires per domain; an
+  # unresolved claim fires; a disabled reconciler (gauge 0) is silent.
+  - name: ops approvals
+    interval: 5m
+    input_series:
+      - series: 'ops_approvals_oldest_pending_age_seconds{job="identity", domain="payment"}'
+        values: '39600+300x40'
+      - series: 'ops_approvals_oldest_pending_age_seconds{job="identity", domain="identity"}'
+        values: '0x40'
+      - series: 'ops_approvals_executing_stuck{job="identity"}'
+        values: '0x10 2x30'
+      - series: 'ops_approvals_reconcile_last_run_timestamp_seconds{job="identity"}'
+        values: '300x40'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: OpsApprovalsStale
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: OpsApprovalsStale
+        exp_alerts:
+          - exp_labels: { alertname: OpsApprovalsStale, priority: P3, severity: info, channel: security, owner: team-security, service: identity, domain: payment }
+            exp_annotations:
+              summary: "The oldest pending payment approval has waited 12h 15m 0s."
+              impact: The request expires 24 hours after it was made and the operator has to ask again.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+              logs: '{service_name="identity"} |= "ops approvals"'
+              traces: http://localhost:16686/search?service=identity
+              runbook: docs/observability/runbooks.md#ops-approvals
+      - eval_time: 50m
+        alertname: OpsApprovalExecutionStuck
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: OpsApprovalExecutionStuck
+        exp_alerts:
+          - exp_labels: { alertname: OpsApprovalExecutionStuck, priority: P2, severity: warning, channel: security, owner: team-identity, service: identity }
+            exp_annotations:
+              summary: "2 approved operations have an unknown outcome."
+              impact: An approved action (refund, settlement, staff change) may or may not have run; asking again could run it twice.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+              logs: '{service_name="identity"} |= "ops approvals"'
+              traces: http://localhost:16686/search?service=identity
+              runbook: docs/observability/runbooks.md#ops-approvals
+      - eval_time: 10m
+        alertname: OpsApprovalReconcilerStalled
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: OpsApprovalReconcilerStalled
+        exp_alerts:
+          - exp_labels: { alertname: OpsApprovalReconcilerStalled, priority: P3, severity: info, channel: security, owner: team-identity, service: identity }
+            exp_annotations:
+              summary: "The approval reconciler has not run for 25m 0s."
+              impact: Approvals are not expired on time and the other approval alerts are blind; a claim still refuses an expired approval.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+              logs: '{service_name="identity"} |= "ops approvals reconcile"'
+              traces: http://localhost:16686/search?service=identity
+              runbook: docs/observability/runbooks.md#ops-approvals
+  - name: ops approval reconciler silent while the realm is disabled
+    interval: 5m
+    input_series:
+      - series: 'ops_approvals_reconcile_last_run_timestamp_seconds{job="identity"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: OpsApprovalReconcilerStalled
+        exp_alerts: []
+
+  # Notification push: 30% of attempts fail (3 retry/failed per minute of 10).
+  - name: notification push failing
+    interval: 1m
+    input_series:
+      - series: 'notification_push_sent_total{result="ok", job="notification", unit="worker"}'
+        values: '0+7x40'
+      - series: 'notification_push_sent_total{result="retry", job="notification", unit="worker"}'
+        values: '0+3x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: NotificationPushFailing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: NotificationPushFailing
+        exp_alerts:
+          - exp_labels: { alertname: NotificationPushFailing, priority: P3, severity: info, channel: services, owner: team-messaging, service: notification, component: worker }
+            exp_annotations:
+              summary: "30% of mobile push attempts failed in the last 15 minutes."
+              impact: Phones get notifications late or not at all; the in-app inbox still shows every notification.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=notification
+              logs: '{service_name="notification", unit="worker"} |= "notification push"'
+              traces: http://localhost:16686/search?service=notification
+              runbook: docs/observability/runbooks.md#notification-push
+
+  # Skipped (already read) and device_gone never count as failures.
+  - name: notification push skipped is not failing
+    interval: 1m
+    input_series:
+      - series: 'notification_push_sent_total{result="skipped", job="notification", unit="worker"}'
+        values: '0+5x40'
+      - series: 'notification_push_sent_total{result="device_gone", job="notification", unit="worker"}'
+        values: '0+5x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: NotificationPushFailing
+        exp_alerts: []
+
+  # The dispatcher stamp stops moving while the worker is up: stalled after 5 + 5 minutes.
+  - name: notification push stalled
+    interval: 1m
+    input_series:
+      - series: 'notification_push_last_run_timestamp_seconds{job="notification", unit="worker"}'
+        values: '0x20'
+      - series: 'up{job="notification", unit="worker"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: NotificationPushStalled
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: NotificationPushStalled
+        exp_alerts:
+          - exp_labels: { alertname: NotificationPushStalled, priority: P3, severity: info, channel: services, owner: team-messaging, service: notification, component: worker }
+            exp_annotations:
+              summary: "The push dispatcher has not finished a loop for 12m 0s."
+              impact: Phones stop getting notifications; the in-app inbox still shows every notification.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=notification
+              logs: '{service_name="notification", unit="worker"} |= "notification push"'
+              traces: http://localhost:16686/search?service=notification
+              runbook: docs/observability/runbooks.md#notification-push
+
+  # Push switched off: no series, no alert.
+  - name: notification push disabled is silent
+    interval: 1m
+    input_series:
+      - series: 'up{job="notification", unit="worker"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: NotificationPushStalled
+        exp_alerts: []
+
+  # obs/pgwatch and load shedding: a slow read, a starved pool, real database
+  # errors and refused requests each raise their own alert.
+  - name: database and overload alerts
+    interval: 1m
+    input_series:
+      - series: 'db_slow_queries_total{service="messaging", op="MessageRepo.ListBefore"}'
+        values: '0+12x20'
+      - series: 'db_pool_empty_acquire_wait_seconds_total{service="messaging"}'
+        values: '0+30x20'
+      - series: 'db_pool_empty_acquire_total{service="messaging"}'
+        values: '0+60x20'
+      - series: 'db_errors_total{service="messaging", op="MessageRepo.Send", code="53300"}'
+        values: '0+12x20'
+      - series: 'http_server_shed_total{service="messaging", kind="public"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DatabaseSlowQueries
+        exp_alerts:
+          - exp_labels:
+              priority: P3
+              severity: info
+              channel: services
+              owner: team-platform
+              service: messaging
+              op: MessageRepo.ListBefore
+            exp_annotations:
+              summary: "messaging MessageRepo.ListBefore runs over the slow-query limit 12 times per minute."
+              impact: "Screens that use this read feel slow, and it holds database connections others wait for."
+              dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+              logs: '{service_name="messaging"} |= "slow query"'
+              traces: http://localhost:16686/search?service=messaging&minDuration=250ms
+              runbook: docs/observability/runbooks.md#database-slow
+      - eval_time: 15m
+        alertname: DatabasePoolWaiting
+        exp_alerts:
+          - exp_labels:
+              priority: P2
+              severity: warning
+              channel: services
+              owner: team-platform
+              service: messaging
+            exp_annotations:
+              summary: "messaging requests wait 500ms for a database connection."
+              impact: "Everything in messaging that reads or writes is slow; requests are refused next if this grows."
+              dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+              logs: '{service_name="messaging"} |= "slow query"'
+              traces: http://localhost:16686/search?service=messaging&minDuration=250ms
+              runbook: docs/observability/runbooks.md#database-pool
+      - eval_time: 15m
+        alertname: DatabaseErrors
+        exp_alerts:
+          - exp_labels:
+              priority: P2
+              severity: warning
+              channel: services
+              owner: team-platform
+              service: messaging
+              code: "53300"
+            exp_annotations:
+              summary: "messaging gets database error 53300 12 times per minute."
+              impact: "Requests in messaging fail or time out."
+              dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+              logs: '{service_name="messaging"} |= "database error"'
+              traces: http://localhost:16686/search?service=messaging&minDuration=250ms
+              runbook: docs/observability/runbooks.md#database-errors
+      - eval_time: 15m
+        alertname: RequestsShed
+        exp_alerts:
+          - exp_labels:
+              priority: P2
+              severity: warning
+              channel: services
+              owner: team-platform
+              service: messaging
+            exp_annotations:
+              summary: "messaging is full and refuses 60 requests per minute."
+              impact: "Some people see a busy message and retry; the requests that are accepted stay fast."
+              dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+              logs: '{service_name="messaging"} |= "http"'
+              traces: http://localhost:16686/search?service=messaging&minDuration=250ms
+              runbook: docs/observability/runbooks.md#overload
+
+  # A healthy service waits a little for connections and is not alerted.
+  - name: database and overload alerts stay silent when healthy
+    interval: 1m
+    input_series:
+      - series: 'db_slow_queries_total{service="messaging", op="MessageRepo.ListBefore"}'
+        values: '0+1x20'
+      - series: 'db_pool_empty_acquire_wait_seconds_total{service="messaging"}'
+        values: '0+0.06x20'
+      - series: 'db_pool_empty_acquire_total{service="messaging"}'
+        values: '0+60x20'
+      - series: 'http_server_shed_total{service="messaging", kind="public"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DatabaseSlowQueries
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: DatabasePoolWaiting
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: RequestsShed
+        exp_alerts: []

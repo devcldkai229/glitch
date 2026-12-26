@@ -9,12 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 func now(f func() time.Time) time.Time {
@@ -54,7 +55,7 @@ func (c *Consumer) HandleMessage(ctx context.Context, body []byte) error {
 	if err != nil {
 		return fmt.Errorf("erasure: enqueue: %w", err)
 	}
-	log.Printf("erasure: purge job for request %s is %s", p.RequestID, state)
+	obs.Logf(ctx, "erasure: purge job for request %s is %s", p.RequestID, state)
 	return nil
 }
 
@@ -96,7 +97,7 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 			return true, fmt.Errorf("erasure: batch: %w", err)
 		}
 		if res.Done {
-			log.Printf("erasure: request %s purged (%d messages)", job.RequestID, res.Total)
+			obs.Logf(ctx, "erasure: request %s purged (%d messages)", job.RequestID, res.Total)
 			return true, nil
 		}
 		if w.Pause > 0 {

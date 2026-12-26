@@ -1,9 +1,17 @@
 from __future__ import annotations
 
+import calendar
+
 import fakeredis.aioredis
 import pytest
 
-from glitch_ai.guard.budget import BudgetExceeded, BudgetGuard
+from glitch_ai.guard.budget import (
+    BudgetExceeded,
+    BudgetGuard,
+    WorkloadBudget,
+    WorkloadBudgetExceeded,
+    WorkloadLimit,
+)
 from glitch_ai.guard.citations import ABSTAIN_SENTINEL, StreamingCitationFilter, validate_citations
 from glitch_ai.guard.evidence import EvidenceItem, escape, pack_evidence
 from glitch_ai.guard.ratelimit import Limit, RateLimiter
@@ -97,3 +105,37 @@ async def test_rate_limiter_bucket(redis: fakeredis.aioredis.FakeRedis) -> None:
     assert [d.allowed for d in results] == [True, True, True, False]
     assert results[-1].retry_after_ms > 0
     assert (await rl.hit("ask", "u2", lim)).allowed
+
+
+async def test_workload_budgets_are_separate_and_hard(redis: fakeredis.aioredis.FakeRedis) -> None:
+    now = calendar.timegm((2026, 12, 7, 10, 30, 0, 0, 0, 0))
+    ask = WorkloadBudget(redis, WorkloadLimit("lens.ask", 100, "month"), clock=lambda: now)
+    ocr = WorkloadBudget(redis, WorkloadLimit("lens.ocr", 2, "day"), clock=lambda: now)
+    assert ask.key("c1") == "ai:budget:lens.ask:c1:202612"
+    assert ocr.key("c1") == "ai:budget:lens.ocr:c1:20261207"
+    r = await ask.reserve("c1", 80)
+    await ocr.reserve("c1")
+    await ocr.reserve("c1")
+    with pytest.raises(WorkloadBudgetExceeded) as e:
+        await ocr.reserve("c1")
+    assert e.value.workload == "lens.ocr"
+    assert e.value.retry_after_s == 13 * 3600 + 30 * 60  # until 00:00 UTC
+    assert await ocr.used("c2") == 0  # scopes are separate
+    await ask.commit(r, 50)
+    assert await ask.used("c1") == 50  # the ocr counter never touched it
+    with pytest.raises(BudgetExceeded):  # subclass: existing handlers still catch it
+        await ask.reserve("c1", 51)
+
+
+def test_workload_budget_reset_and_validation() -> None:
+    import fakeredis.aioredis as fr
+
+    end_of_year = calendar.timegm((2026, 12, 31, 23, 0, 0, 0, 0, 0))
+    month = WorkloadBudget(fr.FakeRedis(), WorkloadLimit("lens.ask", 1, "month"), clock=lambda: end_of_year)
+    assert month.seconds_to_reset() == 3600
+    hour = WorkloadBudget(fr.FakeRedis(), WorkloadLimit("lens.sync", 1, "hour"), clock=lambda: end_of_year + 600)
+    assert hour.seconds_to_reset() == 3000
+    with pytest.raises(ValueError):
+        WorkloadLimit("lens.x", 1, "week")
+    with pytest.raises(ValueError):
+        WorkloadLimit("lens.x", -1, "day")

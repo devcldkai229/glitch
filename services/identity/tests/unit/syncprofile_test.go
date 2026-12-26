@@ -150,7 +150,7 @@ func TestSyncProfile_CreateThenIdempotent(t *testing.T) {
 	h := &syncprofile.Handler{Repo: repo, Now: func() time.Time { return fixed }}
 
 	p1, err := h.Handle(context.Background(), syncprofile.Input{
-		Issuer:  "https://cognito-idp.ap-southeast-1.amazonaws.com/pool",
+		Issuer:  "https://auth.glitch.test",
 		Subject: "sub-abc",
 	})
 	if err != nil {
@@ -161,7 +161,7 @@ func TestSyncProfile_CreateThenIdempotent(t *testing.T) {
 	}
 
 	p2, err := h.Handle(context.Background(), syncprofile.Input{
-		Issuer:  "https://cognito-idp.ap-southeast-1.amazonaws.com/pool",
+		Issuer:  "https://auth.glitch.test",
 		Subject: "sub-abc",
 	})
 	if err != nil {
@@ -195,7 +195,7 @@ func TestGetMe_LazySync(t *testing.T) {
 	syncH := &syncprofile.Handler{Repo: repo}
 	getMe := &getme.Handler{Repo: repo, Sync: syncH}
 	p, err := getMe.Handle(context.Background(), getme.Input{
-		Issuer: "https://cognito-idp.ap-southeast-1.amazonaws.com/pool", Subject: "new-user",
+		Issuer: "https://auth.glitch.test", Subject: "new-user",
 	})
 	if err != nil {
 		t.Fatal(err)

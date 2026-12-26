@@ -61,9 +61,19 @@ func handleInternalAuthzCommunityCheck(h *internalauthz.CommunityHandler) http.H
 			UserID      string   `json:"user_id"`
 			CommunityID string   `json:"community_id"`
 			Need        []string `json:"need"`
+			Target      string   `json:"target_user_id"`
 		}
 		if !decodeInternalJSON(w, r, &body) {
 			return
+		}
+		var target uuid.UUID
+		if body.Target != "" {
+			t, err := uuid.Parse(body.Target)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_input", "target_user_id must be a UUID")
+				return
+			}
+			target = t
 		}
 		userID, err := uuid.Parse(body.UserID)
 		if err != nil {
@@ -75,7 +85,7 @@ func handleInternalAuthzCommunityCheck(h *internalauthz.CommunityHandler) http.H
 			writeError(w, http.StatusBadRequest, "invalid_input", "community_id must be a UUID")
 			return
 		}
-		out, err := h.Handle(r.Context(), internalauthz.CommunityInput{UserID: userID, CommunityID: communityID, Need: body.Need})
+		out, err := h.Handle(r.Context(), internalauthz.CommunityInput{UserID: userID, CommunityID: communityID, Need: body.Need, TargetUserID: target})
 		if err != nil {
 			writeAppError(w, err)
 			return
@@ -88,10 +98,14 @@ func handleInternalAuthzCommunityCheck(h *internalauthz.CommunityHandler) http.H
 		if out.MemberStatus != "" {
 			status = out.MemberStatus
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		resp := map[string]any{
 			"allowed": out.Allowed, "is_owner": out.IsOwner, "member_status": status,
 			"bits": out.Bits, "missing": missing, "policy_version": out.PolicyVersion, "ttl_ms": out.TTLMS,
-		})
+		}
+		if target != uuid.Nil {
+			resp["can_moderate"] = out.CanModerate
+		}
+		writeJSON(w, http.StatusOK, resp)
 	}
 }
 

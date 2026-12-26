@@ -1,0 +1,328 @@
+# SLOs of the money, live, messaging and sign-in paths (GL-ADR-049, docs/architecture/slo.md).
+# Recording rules give each SLI over the windows the burn-rate alerts need
+# (an error ratio is 0, not empty, when traffic had no 5xx);
+# alerts follow the multi-window, multi-burn-rate pattern (fast: 2 % of a
+# 30-day budget in 1 h; slow: 5 % in 6 h).
+
+groups:
+  - name: slo-sli
+    interval: 30s
+    rules:
+      # Gift send availability: share of POST .../gifts answered with 5xx.
+      - record: sli:gift_send:error_ratio:rate5m
+        expr: |
+          (sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts",code=~"5.."}[5m])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts"}[5m])), 1e-9)
+      - record: sli:gift_send:error_ratio:rate30m
+        expr: |
+          (sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts",code=~"5.."}[30m])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts"}[30m])), 1e-9)
+      - record: sli:gift_send:error_ratio:rate1h
+        expr: |
+          (sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts",code=~"5.."}[1h])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts"}[1h])), 1e-9)
+      - record: sli:gift_send:error_ratio:rate6h
+        expr: |
+          (sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts",code=~"5.."}[6h])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="commerce",route="POST /v1/broadcasts/{id}/gifts"}[6h])), 1e-9)
+      # Message send availability (Messaging) and login availability (Identity,
+      # which issues the tokens itself). 4xx (bad input, wrong password) is not an error.
+      - record: sli:message_send:error_ratio:rate5m
+        expr: |
+          (sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages",code=~"5.."}[5m])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages"}[5m])), 1e-9)
+      - record: sli:message_send:error_ratio:rate30m
+        expr: |
+          (sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages",code=~"5.."}[30m])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages"}[30m])), 1e-9)
+      - record: sli:message_send:error_ratio:rate1h
+        expr: |
+          (sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages",code=~"5.."}[1h])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages"}[1h])), 1e-9)
+      - record: sli:message_send:error_ratio:rate6h
+        expr: |
+          (sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages",code=~"5.."}[6h])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="messaging",route="POST /v1/channels/{cid}/messages"}[6h])), 1e-9)
+      - record: sli:login:error_ratio:rate5m
+        expr: |
+          (sum(rate(http_server_requests_total{service="identity",route="POST /auth/login",code=~"5.."}[5m])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="identity",route="POST /auth/login"}[5m])), 1e-9)
+      - record: sli:login:error_ratio:rate30m
+        expr: |
+          (sum(rate(http_server_requests_total{service="identity",route="POST /auth/login",code=~"5.."}[30m])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="identity",route="POST /auth/login"}[30m])), 1e-9)
+      - record: sli:login:error_ratio:rate1h
+        expr: |
+          (sum(rate(http_server_requests_total{service="identity",route="POST /auth/login",code=~"5.."}[1h])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="identity",route="POST /auth/login"}[1h])), 1e-9)
+      - record: sli:login:error_ratio:rate6h
+        expr: |
+          (sum(rate(http_server_requests_total{service="identity",route="POST /auth/login",code=~"5.."}[6h])) or vector(0))
+          / clamp_min(sum(rate(http_server_requests_total{service="identity",route="POST /auth/login"}[6h])), 1e-9)
+      - record: sli:message_send:latency_p99:5m
+        expr: |
+          histogram_quantile(0.99, sum by (le) (
+            rate(http_server_request_duration_seconds_bucket{service="messaging",route="POST /v1/channels/{cid}/messages"}[5m])))
+      - record: sli:login:latency_p95:5m
+        expr: |
+          histogram_quantile(0.95, sum by (le) (
+            rate(http_server_request_duration_seconds_bucket{service="identity",route="POST /auth/login"}[5m])))
+      # Lens Quick Ask (AI-9): an ask fails when the route answers 5xx (Search,
+      # Community or the model down before the stream) or the stream ends in
+      # model_unavailable (status FAILED, sent with 200). 4xx (no access, Lens
+      # off, rate limit, budget) and abstentions are "good". A JSON-mode model
+      # failure is a 503 and a FAILED ask, so it counts twice: conservative.
+      - record: sli:lens_ask:error_ratio:rate5m
+        expr: |
+          ((sum(rate(http_server_requests_total{service="lens",route="POST /v1/channels/{channel_id}/lens/ask",code=~"5.."}[5m])) or vector(0))
+            + (sum(rate(lens_asks_total{job="lens",status="FAILED"}[5m])) or vector(0)))
+          / clamp_min(sum(rate(http_server_requests_total{service="lens",route="POST /v1/channels/{channel_id}/lens/ask"}[5m])), 1e-9)
+      - record: sli:lens_ask:error_ratio:rate30m
+        expr: |
+          ((sum(rate(http_server_requests_total{service="lens",route="POST /v1/channels/{channel_id}/lens/ask",code=~"5.."}[30m])) or vector(0))
+            + (sum(rate(lens_asks_total{job="lens",status="FAILED"}[30m])) or vector(0)))
+          / clamp_min(sum(rate(http_server_requests_total{service="lens",route="POST /v1/channels/{channel_id}/lens/ask"}[30m])), 1e-9)
+      - record: sli:lens_ask:error_ratio:rate1h
+        expr: |
+          ((sum(rate(http_server_requests_total{service="lens",route="POST /v1/channels/{channel_id}/lens/ask",code=~"5.."}[1h])) or vector(0))
+            + (sum(rate(lens_asks_total{job="lens",status="FAILED"}[1h])) or vector(0)))
+          / clamp_min(sum(rate(http_server_requests_total{service="lens",route="POST /v1/channels/{channel_id}/lens/ask"}[1h])), 1e-9)
+      - record: sli:lens_ask:error_ratio:rate6h
+        expr: |
+          ((sum(rate(http_server_requests_total{service="lens",route="POST /v1/channels/{channel_id}/lens/ask",code=~"5.."}[6h])) or vector(0))
+            + (sum(rate(lens_asks_total{job="lens",status="FAILED"}[6h])) or vector(0)))
+          / clamp_min(sum(rate(http_server_requests_total{service="lens",route="POST /v1/channels/{channel_id}/lens/ask"}[6h])), 1e-9)
+      - record: sli:lens_ask:latency_p95:15m
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(lens_ask_duration_seconds_bucket{job="lens"}[15m])))
+      # Latency SLIs: p95 per key route.
+      - record: sli:route:latency_p95:5m
+        expr: |
+          histogram_quantile(0.95, sum by (service, route, le) (
+            rate(http_server_request_duration_seconds_bucket{route=~"POST /v1/broadcasts/\\{id\\}/gifts|GET /v1/leaderboards|POST /v1/broadcasts/\\{id\\}/ticket|POST /v1/broadcasts/\\{id\\}/playback|GET /v1/wallet"}[5m])))
+
+  # Every alert carries the routing contract of docs/observability/alert-catalog.md:
+  #   labels      priority P0..P3, severity, channel, owner, service (+ env from
+  #               Prometheus external_labels)
+  #   annotations summary (observed condition), impact (user impact),
+  #               dashboard, logs (LogQL), traces (Jaeger search), runbook
+  - name: slo-alerts
+    rules:
+      - alert: GiftSendErrorBudgetFastBurn
+        # 99.9 % SLO, so the budget is 0.1 %. A 14.4x burn spends 2 % of 30 days in 1 h.
+        expr: sli:gift_send:error_ratio:rate1h > (14.4 * 0.001) and sli:gift_send:error_ratio:rate5m > (14.4 * 0.001)
+        for: 2m
+        labels: { priority: P1, severity: high, channel: payment, owner: team-commerce, service: commerce, slo: gift-send-availability }
+        annotations:
+          summary: "Gift sends fail at {{ $value | humanizePercentage }} (1 h), fast enough to spend the monthly error budget in ~2 days."
+          impact: Viewers cannot send gifts during live broadcasts; Coins are not debited for failed sends.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="commerce"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service=commerce&operation=POST%20%2Fv1%2Fbroadcasts%2F%7Bid%7D%2Fgifts&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#gift-send
+      - alert: GiftSendErrorBudgetSlowBurn
+        expr: sli:gift_send:error_ratio:rate6h > (6 * 0.001) and sli:gift_send:error_ratio:rate30m > (6 * 0.001)
+        for: 15m
+        labels: { priority: P2, severity: warning, channel: payment, owner: team-commerce, service: commerce, slo: gift-send-availability }
+        annotations:
+          summary: "Gift sends fail at {{ $value | humanizePercentage }} (6 h), burning the error budget steadily."
+          impact: Some gift sends fail; the budget runs out within the month at this rate.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="commerce"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service=commerce&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#gift-send
+      - alert: MessageSendErrorBudgetFastBurn
+        # 99.9 % SLO (budget 0.1 %), with the same burn rates as gift sends.
+        expr: sli:message_send:error_ratio:rate1h > (14.4 * 0.001) and sli:message_send:error_ratio:rate5m > (14.4 * 0.001)
+        for: 2m
+        labels: { priority: P1, severity: high, channel: services, owner: team-messaging, service: messaging, slo: message-send-availability }
+        annotations:
+          summary: "Message sends fail at {{ $value | humanizePercentage }} (1 h)."
+          impact: Members cannot post in channels and threads; the composer shows a send error.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+          logs: '{service_name="messaging"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service=messaging&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#message-send
+      - alert: MessageSendErrorBudgetSlowBurn
+        expr: sli:message_send:error_ratio:rate6h > (6 * 0.001) and sli:message_send:error_ratio:rate30m > (6 * 0.001)
+        for: 15m
+        labels: { priority: P2, severity: warning, channel: services, owner: team-messaging, service: messaging, slo: message-send-availability }
+        annotations:
+          summary: "Message sends fail at {{ $value | humanizePercentage }} (6 h), burning the error budget steadily."
+          impact: A small share of messages fail to send.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+          logs: '{service_name="messaging"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service=messaging&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#message-send
+      - alert: MessageSendSlow
+        expr: sli:message_send:latency_p99:5m > 0.5
+        for: 10m
+        labels: { priority: P2, severity: warning, channel: services, owner: team-messaging, service: messaging, slo: message-send-latency }
+        annotations:
+          summary: "Message send p99 is {{ $value | humanizeDuration }}, over the 500 ms target for 10 minutes."
+          impact: Messages appear late for the sender and for everyone in the channel.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=messaging
+          logs: '{service_name="messaging"} |= "slow"'
+          traces: http://localhost:16686/search?service=messaging&minDuration=500ms
+          runbook: docs/observability/runbooks.md#message-send
+      - alert: LoginErrorBudgetFastBurn
+        # 99.5 % SLO (budget 0.5 %): password hashing and mail make login the
+        # heaviest auth path.
+        expr: sli:login:error_ratio:rate1h > (14.4 * 0.005) and sli:login:error_ratio:rate5m > (14.4 * 0.005)
+        for: 2m
+        labels: { priority: P1, severity: high, channel: services, owner: team-identity, service: identity, slo: login-availability }
+        annotations:
+          summary: "Sign-ins fail with 5xx at {{ $value | humanizePercentage }} (1 h); check Identity, its Postgres and the signing key."
+          impact: People cannot sign in; existing sessions keep working until their token expires.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service=identity&operation=POST%20%2Fauth%2Flogin
+          runbook: docs/observability/runbooks.md#login
+      - alert: LoginSlow
+        expr: sli:login:latency_p95:5m > 1.5
+        for: 10m
+        labels: { priority: P3, severity: info, channel: services, owner: team-identity, service: identity, slo: login-latency }
+        annotations:
+          summary: "Sign-in p95 is {{ $value | humanizeDuration }}, over 1.5 s for 10 minutes."
+          impact: Sign-in feels slow; nobody is blocked.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=identity
+          logs: '{service_name="identity"} |= "auth"'
+          traces: http://localhost:16686/search?service=identity&minDuration=1500ms
+          runbook: docs/observability/runbooks.md#login
+      - alert: LensAskErrorBudgetFastBurn
+        # 99 % SLO, so the budget is 1 %. Lens is not a core path: a fast burn is
+        # P2 (not P1) and a slow burn P3 (docs/observability/slo-catalog.md).
+        expr: sli:lens_ask:error_ratio:rate1h > (14.4 * 0.01) and sli:lens_ask:error_ratio:rate5m > (14.4 * 0.01)
+        for: 2m
+        labels: { priority: P2, severity: warning, channel: services, owner: team-ai, service: lens, slo: lens-ask-availability }
+        annotations:
+          summary: "Lens asks fail at {{ $value | humanizePercentage }} (1 h), fast enough to spend the monthly error budget in ~2 days."
+          impact: People asking Lens in a channel get an error instead of an answer; sources and settings still work.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+          logs: '{service_name="lens", unit="api"} | severity_text=~"WARN|ERROR"'
+          traces: http://localhost:16686/search?service=lens&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#lens-ask
+      - alert: LensAskErrorBudgetSlowBurn
+        expr: sli:lens_ask:error_ratio:rate6h > (6 * 0.01) and sli:lens_ask:error_ratio:rate30m > (6 * 0.01)
+        for: 15m
+        labels: { priority: P3, severity: info, channel: services, owner: team-ai, service: lens, slo: lens-ask-availability }
+        annotations:
+          summary: "Lens asks fail at {{ $value | humanizePercentage }} (6 h), burning the error budget steadily."
+          impact: Some Lens asks fail; the budget runs out within the month at this rate.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+          logs: '{service_name="lens", unit="api"} | severity_text=~"WARN|ERROR"'
+          traces: http://localhost:16686/search?service=lens&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#lens-ask
+      - alert: LensAskSlow
+        # Model answers only, first event to done. A local model on a small GPU
+        # is slower than the cloud one, hence the generous 20 s.
+        expr: sli:lens_ask:latency_p95:15m > 20
+        for: 15m
+        labels: { priority: P3, severity: info, channel: services, owner: team-ai, service: lens, slo: lens-ask-latency }
+        annotations:
+          summary: "Lens answer p95 is {{ $value | humanizeDuration }}, over 20 s for 15 minutes."
+          impact: Lens answers arrive slowly; nobody is blocked.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=lens
+          logs: '{service_name="lens", unit="api"} |= "ask"'
+          traces: http://localhost:16686/search?service=lens&minDuration=20s
+          runbook: docs/observability/runbooks.md#lens-ask
+      - alert: KeyRouteSlow
+        expr: |
+          sli:route:latency_p95:5m{route="POST /v1/broadcasts/{id}/gifts"} > 0.3
+          or sli:route:latency_p95:5m{route="GET /v1/leaderboards"} > 0.2
+          or sli:route:latency_p95:5m{route=~"POST /v1/broadcasts/\\{id\\}/(ticket|playback)"} > 0.25
+        for: 10m
+        labels: { priority: P3, severity: info, channel: services, owner: team-live, slo: latency }
+        annotations:
+          summary: "{{ $labels.route }} p95 is {{ $value | humanizeDuration }}, over its target for 10 minutes."
+          impact: Live interactions (gifts, leaderboards, joining a broadcast) feel sluggish.
+          dashboard: http://localhost:3001/d/glitch-slo
+          logs: '{service_name="{{ $labels.service }}"}'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&minDuration=250ms
+          runbook: docs/observability/runbooks.md#latency
+
+  - name: correctness
+    rules:
+      - alert: LedgerImbalance
+        # The double-entry ledger must always sum to zero. Any drift is a bug.
+        expr: ledger_reconcile_imbalance_units != 0 or ledger_reconcile_mismatched_accounts > 0
+        labels: { priority: P0, severity: critical, channel: payment, owner: team-commerce, service: commerce }
+        annotations:
+          summary: "Ledger reconciliation found an imbalance ({{ $value }}) or a wallet cache mismatch."
+          impact: Coin balances may be wrong; money correctness is broken. Freeze manual adjustments until it is explained.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="commerce", service_instance_unit="outbox-relay"} |= "reconcile"'
+          traces: http://localhost:16686/search?service=commerce
+          runbook: docs/observability/runbooks.md#ledger
+      - alert: OutboxLagging
+        # The outbox feeds gift overlays and leaderboards; 5 s of lag is visible to users.
+        expr: outbox_oldest_pending_seconds > 5
+        for: 2m
+        labels: { priority: P2, severity: warning, channel: services, owner: team-platform, family: outbox-lag }
+        annotations:
+          summary: "{{ $labels.service }} outbox has an event waiting {{ $value | humanizeDuration }}."
+          impact: Downstream effects (overlays, notifications, projections) arrive late.
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}", service_instance_unit="outbox-relay"}'
+          traces: http://localhost:16686/search?service={{ $labels.service }}
+          runbook: docs/observability/runbooks.md#outbox
+      - alert: OutboxStalled
+        # Escalation of OutboxLagging: nothing has been delivered for 5 minutes.
+        expr: outbox_oldest_pending_seconds > 300
+        for: 5m
+        labels: { priority: P1, severity: high, channel: services, owner: team-platform, family: outbox-lag }
+        annotations:
+          summary: "{{ $labels.service }} outbox has been stuck for {{ $value | humanizeDuration }}."
+          impact: Events stop flowing; for payment and commerce this delays crediting, refunds and notifications.
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}", service_instance_unit="outbox-relay"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}
+          runbook: docs/observability/runbooks.md#outbox
+      - alert: OutboxDeadLetters
+        expr: outbox_dead_letters > 0
+        labels: { priority: P2, severity: warning, channel: services, owner: team-platform }
+        annotations:
+          summary: "{{ $labels.service }} has {{ $value }} dead-lettered event(s); replay them after fixing the cause."
+          impact: Some downstream effects never happened (a notification, a projection, a callback).
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}", service_instance_unit="outbox-relay"} |= "dead"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#outbox
+      - alert: SagaFailed
+        # A saga whose compensation kept failing (GL-ADR-054). Money or items
+        # may be half moved and a person must look (a pack paid for but neither
+        # granted nor refunded, a refused top-up refund...).
+        expr: sum by (service, saga) (increase(saga_transitions_total{phase="END", outcome="FAILED"}[30m])) > 0
+        labels: { priority: P1, severity: high, channel: payment, owner: team-payments }
+        annotations:
+          summary: "{{ $labels.service }} {{ $labels.saga }}: a saga ended FAILED (manual action needed)."
+          impact: One purchase is half done; the user may have paid without receiving the item, or the reverse.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="{{ $labels.service }}"} |= "saga"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#saga
+      - alert: SagaCompensationsHigh
+        # Many purchases or top-ups rolled back: a dependency refuses, or there is a bug.
+        expr: |
+          sum by (service, saga) (rate(saga_transitions_total{phase="END", outcome="COMPENSATED"}[15m]))
+            / clamp_min(sum by (service, saga) (rate(saga_transitions_total{phase="END"}[15m])), 1e-9) > 0.2
+        for: 15m
+        labels: { priority: P2, severity: warning, channel: payment, owner: team-payments }
+        annotations:
+          summary: "{{ $labels.service }} {{ $labels.saga }}: {{ $value | humanizePercentage }} of sagas compensated."
+          impact: Purchases are being rolled back (and refunded); users see failed checkouts.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="{{ $labels.service }}"} |= "compensat"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}
+          runbook: docs/observability/runbooks.md#saga
+      - alert: CircuitOpen
+        expr: circuit_breaker_state == 2
+        for: 1m
+        labels: { priority: P2, severity: warning, channel: services, owner: team-platform }
+        annotations:
+          summary: "{{ $labels.service }} → {{ $labels.target }} circuit breaker is open (the dependency is failing)."
+          impact: Features that need {{ $labels.target }} degrade or fail fast in {{ $labels.service }}.
+          dashboard: http://localhost:3001/d/glitch-services?var-service={{ $labels.service }}
+          logs: '{service_name="{{ $labels.service }}"} |= "{{ $labels.target }}"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#degradation

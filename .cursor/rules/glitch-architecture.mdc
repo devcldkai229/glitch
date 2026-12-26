@@ -20,7 +20,7 @@ alwaysApply: true
 
 - Independent Go microservices: Identity, Community, Messaging, Realtime, Subscription, … — **no `glitch-core`**.
 - Community owns channels, memberships, roles, invites, and RBAC initially — **no separate `access-service` yet**.
-- AWS Cognito User Pools is the only identity provider (GL-ADR-019); no Keycloak. Local-first applies to app/data development and isolated offline auth tests; real Cognito login remains an explicitly approved cloud integration.
+- Identity is the only token issuer (GL-ADR-065; Cognito retired 2026-12-05); no Keycloak, no paid IdP without an ADR. Sign-in runs fully locally.
 - Monorepo; one `go.mod` per Go service; independent CI/deploy paths.
 - Local-first: Docker Compose + **Traefik**; Kubernetes lab: Traefik + Gateway API + Helm.
 - Terraform owns AWS under `infra/terraform/`; Helm/GitOps own K8s under `platform/kubernetes/` (single owner each). EKS is optional after local lab.

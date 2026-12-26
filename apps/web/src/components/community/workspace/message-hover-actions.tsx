@@ -1,7 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import {
   Copy,
+  Flag,
   History,
   Link2,
   MessageSquare,
@@ -30,6 +32,8 @@ import { useMessagingCan } from "@/hooks/messaging/use-messaging-can";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 import { useShell } from "@/components/app-shell/shell-context";
 import { useT } from "@/i18n/provider";
+import { ReportMessageDialog } from "@/components/community/workspace/report-message-dialog";
+import { MessageTranslateButtons } from "@/components/interpreter/message-translate";
 
 export function MessageHoverActions({
   communityId,
@@ -56,6 +60,7 @@ export function MessageHoverActions({
     (s) => s.setRevisionsMessageId,
   );
   const { showNotice } = useShell();
+  const [reporting, setReporting] = useState(false);
 
   const can = useMessagingCan();
   const canReact = can("ADD_REACTIONS");
@@ -107,6 +112,14 @@ export function MessageHoverActions({
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
+      ) : null}
+      {!deleted && !message.sendState && message.body ? (
+        <MessageTranslateButtons
+          channelId={message.channelId}
+          messageId={message.id}
+          body={message.body}
+          editedAt={message.editedAt}
+        />
       ) : null}
       <Button
         type="button"
@@ -220,15 +233,30 @@ export function MessageHoverActions({
               </DropdownMenuItem>
             </>
           ) : null}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            disabled
-            title={t("workspace.reportSoon")}
-          >
-            {t("workspace.report")}
-          </DropdownMenuItem>
+          {!isOwn && !deleted && !message.sendState ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                data-testid="message-report"
+                className="text-rose-300 focus:text-rose-200"
+                onClick={() => setReporting(true)}
+              >
+                <Flag className="mr-2 size-3.5" />
+                {t("workspace.report")}
+              </DropdownMenuItem>
+            </>
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
+      {reporting ? (
+        <ReportMessageDialog
+          open={reporting}
+          onOpenChange={setReporting}
+          channelId={message.channelId}
+          messageId={message.id}
+          preview={message.body ?? null}
+        />
+      ) : null}
     </div>
   );
 }

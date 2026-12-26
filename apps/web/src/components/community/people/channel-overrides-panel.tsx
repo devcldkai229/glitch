@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useWorkspaceMembers } from "@/hooks/use-workspace-members";
 
 import { StatusBadge } from "@/components/community/status-badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -97,14 +98,15 @@ function LiveOverridesPanel({
     [rolesQ.data?.items, community.id],
   );
 
-  const members = useMemo(
-    () =>
-      (membersQ.data?.items ?? []).map((m) => ({
-        id: m.user_id,
-        displayName: m.user_id.slice(0, 8),
-      })),
-    [membersQ.data?.items],
-  );
+  // Display names via the BFF (Identity resolve, server-side); ids stay the values.
+  const namesQ = useWorkspaceMembers(community.slug, true);
+  const members = useMemo(() => {
+    const names = new Map((namesQ.data?.items ?? []).map((m) => [m.id, m.displayName]));
+    return (membersQ.data?.items ?? []).map((m) => ({
+      id: m.user_id,
+      displayName: m.nickname || names.get(m.user_id) || m.user_id.slice(0, 8),
+    }));
+  }, [membersQ.data?.items, namesQ.data?.items]);
 
   const effectivePrincipalId =
     principalId ||

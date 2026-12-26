@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "lifestyle.fashion",
+  "label_vi": "Thời trang",
+  "label_en": "Fashion",
+  "group": "lifestyle",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "phối đồ",
+      "sửa đồ",
+      "mua sắm"
+    ],
+    "en": [
+      "repair",
+      "outfits",
+      "secondhand"
+    ]
+  }
+}

@@ -10,6 +10,7 @@ export type PermissionGroupId =
   | "MESSAGING"
   | "MODERATION"
   | "COMMUNITY"
+  | "VOICE"
   | "OTHER";
 
 export type PermissionMeta = {
@@ -160,6 +161,60 @@ export const PERMISSION_CATALOG: PermissionMeta[] = [
     description: "Read the community audit trail.",
   },
   {
+    bit: "CONNECT_VOICE",
+    group: "VOICE",
+    label: "Connect",
+    description: "Join voice channels.",
+  },
+  {
+    bit: "SPEAK",
+    group: "VOICE",
+    label: "Speak",
+    description: "Talk in voice channels.",
+  },
+  {
+    bit: "MUTE_MEMBERS",
+    group: "VOICE",
+    label: "Mute members",
+    description: "Server-mute other people in voice channels.",
+  },
+  {
+    bit: "DEAFEN_MEMBERS",
+    group: "VOICE",
+    label: "Deafen members",
+    description: "Server-deafen other people in voice channels.",
+  },
+  {
+    bit: "MOVE_MEMBERS",
+    group: "VOICE",
+    label: "Disconnect members",
+    description: "Disconnect people from voice channels.",
+  },
+  {
+    bit: "STREAM",
+    group: "VOICE",
+    label: "Camera",
+    description: "Turn on the camera (live video) in voice channels.",
+  },
+  {
+    bit: "SHARE_SCREEN",
+    group: "VOICE",
+    label: "Share screen",
+    description: "Share a screen, window or tab (with its audio) in voice channels.",
+  },
+  {
+    bit: "PUBLISH_GLINTS",
+    group: "OTHER",
+    label: "Publish Glints",
+    description: "Publish Glints (posts, photos, short videos) in this community and its channels.",
+  },
+  {
+    bit: "MANAGE_GLINTS",
+    group: "OTHER",
+    label: "Manage Glints",
+    description: "Pin, feature or remove other people's Glints here.",
+  },
+  {
     bit: "START_LIVE",
     group: "OTHER",
     label: "Start live",
@@ -181,6 +236,7 @@ export const PERMISSION_GROUPS: {
   { id: "MESSAGING", label: "Messaging" },
   { id: "MODERATION", label: "Moderation" },
   { id: "COMMUNITY", label: "Community management" },
+  { id: "VOICE", label: "Voice" },
   { id: "OTHER", label: "Other" },
 ];
 

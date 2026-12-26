@@ -5,16 +5,15 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
 	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 )
 
 // Errors for HTTP mapping.
 var (
 	ErrInvalidInput = errors.New("register: invalid input")
-	ErrEmailTaken   = cognito.ErrEmailTaken
-	ErrRateLimited  = cognito.ErrRateLimited
-	ErrUnavailable  = cognito.ErrUnavailable
+	ErrEmailTaken   = ports.ErrEmailTaken
+	ErrRateLimited  = ports.ErrAuthRateLimited
+	ErrUnavailable  = ports.ErrAuthUnavailable
 )
 
 // Input is the register request (password never logged by callers).
@@ -27,14 +26,16 @@ type Input struct {
 type Result struct {
 	Email         string
 	UserConfirmed bool
+	// VerificationTicket must be sent back with the code to verify-email.
+	VerificationTicket string
 }
 
-// Handler proxies Cognito SignUp. Does not create user_profiles (no onboarding).
+// Handler delegates to the credential provider (SignUp). Does not create user_profiles (no onboarding).
 type Handler struct {
-	Pool ports.CognitoUserPool
+	Pool ports.CredentialProvider
 }
 
-// Handle registers email+password with Cognito; Cognito emails the verify code.
+// Handle registers email+password; the provider emails the verification code.
 func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	email := strings.TrimSpace(strings.ToLower(in.Email))
 	if !ValidateEmail(email) || !ValidatePassword(in.Password) {
@@ -47,16 +48,16 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	if err != nil {
 		return Result{}, mapErr(err)
 	}
-	return Result{Email: email, UserConfirmed: out.UserConfirmed}, nil
+	return Result{Email: email, UserConfirmed: out.UserConfirmed, VerificationTicket: out.VerificationTicket}, nil
 }
 
 func mapErr(err error) error {
 	switch {
-	case errors.Is(err, cognito.ErrEmailTaken):
+	case errors.Is(err, ports.ErrEmailTaken):
 		return ErrEmailTaken
-	case errors.Is(err, cognito.ErrInvalidInput):
+	case errors.Is(err, ports.ErrAuthInvalidInput):
 		return ErrInvalidInput
-	case errors.Is(err, cognito.ErrRateLimited):
+	case errors.Is(err, ports.ErrAuthRateLimited):
 		return ErrRateLimited
 	default:
 		return ErrUnavailable

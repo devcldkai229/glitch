@@ -1,11 +1,10 @@
-import type { NextAuthOptions, User } from "next-auth";
-import CredentialsProvider from "next-auth/providers/credentials";
-import CognitoProvider from "next-auth/providers/cognito";
+import type { NextAuthOptions } from "next-auth";
 
 import {
   fetchMeSnapshot,
   refreshAccessToken,
-} from "@/lib/cognito-token";
+  refreshRejected,
+} from "@/lib/auth-token";
 import { identityUrl } from "@/lib/identity-url";
 import { sessionHash } from "@/lib/session-device";
 
@@ -44,6 +43,15 @@ declare module "next-auth/jwt" {
   }
 }
 
+/**
+ * Refresh this long before the access token (15 min) expires. Larger than the
+ * SessionProvider refetchInterval (5 min) so an open tab always refreshes
+ * through /api/auth/session, the one place that can write the cookie.
+ */
+const REFRESH_AHEAD_MS = 6 * 60_000;
+/** Route handlers treat a token this close to expiry as expired. */
+const READ_SKEW_MS = 30_000;
+
 /** How often the BFF asks Identity whether this session was revoked. */
 const SESSION_CHECK_MS = 60_000;
 
@@ -68,9 +76,6 @@ async function checkRevoked(token: { accessToken?: string; sid?: string; session
     return false;
   }
 }
-
-const cognitoClientId = process.env.COGNITO_CLIENT_ID ?? "";
-const cognitoIssuer = process.env.COGNITO_ISSUER ?? "";
 
 type TokenCarrier = {
   accessToken?: string;
@@ -114,92 +119,12 @@ function applyTokens(
   token.error = undefined;
 }
 
-/**
- * Server-side call to Identity POST /auth/login (never from browser axios).
- */
-async function identityPasswordLogin(
-  email: string,
-  password: string,
-): Promise<User> {
-  const res = await fetch(identityUrl("/auth/login"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ email, password }),
-    signal: AbortSignal.timeout(15_000),
-  });
-
-  let body: {
-    error?: string;
-    access_token?: string;
-    id_token?: string;
-    refresh_token?: string;
-    expires_in?: number;
-    token_type?: string;
-  } = {};
-  try {
-    body = (await res.json()) as typeof body;
-  } catch {
-    /* ignore */
-  }
-
-  if (res.status === 403 || body.error === "unconfirmed") {
-    throw new Error("EmailNotConfirmed");
-  }
-  if (res.status === 429 || body.error === "rate_limited") {
-    throw new Error("RateLimited");
-  }
-  if (res.status === 503 || body.error === "unavailable") {
-    throw new Error("Unavailable");
-  }
-  if (!res.ok || !body.access_token || !body.refresh_token) {
-    throw new Error("InvalidCredentials");
-  }
-
-  return {
-    id: email,
-    email,
-    accessToken: body.access_token,
-    refreshToken: body.refresh_token,
-    idToken: body.id_token,
-    expiresIn: body.expires_in ?? 3600,
-  };
-}
-
 export const authOptions: NextAuthOptions = {
-  providers: [
-    CredentialsProvider({
-      id: "credentials",
-      name: "Email",
-      credentials: {
-        email: { label: "Email", type: "email" },
-        password: { label: "Password", type: "password" },
-      },
-      async authorize(credentials) {
-        const email = credentials?.email?.trim().toLowerCase() ?? "";
-        const password = credentials?.password ?? "";
-        if (!email || !password) {
-          return null;
-        }
-        try {
-          return await identityPasswordLogin(email, password);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : "InvalidCredentials";
-          // NextAuth surfaces thrown Error.message as result.error when redirect:false.
-          throw new Error(msg);
-        }
-      },
-    }),
-    CognitoProvider({
-      id: "cognito",
-      clientId: cognitoClientId,
-      clientSecret: process.env.COGNITO_CLIENT_SECRET ?? "",
-      issuer: cognitoIssuer,
-      checks: ["pkce", "state"],
-      client: {
-        token_endpoint_auth_method: "none",
-      },
-    }),
-  ],
+  // No NextAuth provider: sign-in goes through /api/auth/password-login and
+  // /api/auth/oauth/complete, which add rate limits, the same-origin check and
+  // a registered device session (security review 2026-12-06). A credentials
+  // provider here would expose /api/auth/callback/credentials without them.
+  providers: [],
   session: {
     strategy: "jwt",
   },
@@ -207,33 +132,10 @@ export const authOptions: NextAuthOptions = {
     signIn: "/login",
   },
   callbacks: {
-    async jwt({ token, account, user }) {
-      // Custom UI password login (Credentials → Identity → Cognito)
-      if (user?.accessToken) {
-        applyTokens(
-          token,
-          user.accessToken,
-          user.refreshToken,
-          user.expiresIn ?? 3600,
-        );
-        await enrichFromIdentity(token, true);
-        return token;
-      }
-
-      // Hosted UI / OIDC sign-in
-      if (account) {
-        token.accessToken = account.access_token;
-        token.refreshToken = account.refresh_token;
-        token.error = undefined;
-        if (account.expires_at) {
-          token.accessTokenExpires = account.expires_at * 1000;
-        } else if (account.expires_in) {
-          token.accessTokenExpires =
-            Date.now() + Number(account.expires_in) * 1000;
-        }
-        await enrichFromIdentity(token, true);
-        return token;
-      }
+    async jwt({ token }) {
+      // Sessions are minted by /api/auth/password-login and
+      // /api/auth/oauth/complete (lib/bff/issue-session.ts); this callback
+      // only checks revocation and refreshes.
 
       // Revoked from another device → end this session now.
       if (await checkRevoked(token)) {
@@ -244,34 +146,31 @@ export const authOptions: NextAuthOptions = {
         return token;
       }
 
-      // Still valid (60s skew)
+      // Still valid. Refresh early (REFRESH_AHEAD_MS > the SessionProvider
+      // poll) so the 5-minute session poll renews the cookie before route
+      // handlers, which cannot write it, ever see an expired token.
       if (
         token.accessToken &&
         token.accessTokenExpires &&
-        Date.now() < token.accessTokenExpires - 60_000
+        Date.now() < token.accessTokenExpires - REFRESH_AHEAD_MS
       ) {
         await enrichFromIdentity(token, false);
         return token;
       }
 
       // Refresh
-      if (token.refreshToken && cognitoIssuer && cognitoClientId) {
+      if (token.refreshToken) {
         try {
-          const refreshed = await refreshAccessToken({
-            issuer: cognitoIssuer,
-            clientId: cognitoClientId,
-            refreshToken: token.refreshToken,
-          });
-          token.accessToken = refreshed.access_token;
-          token.accessTokenExpires =
-            Date.now() + refreshed.expires_in * 1000;
-          if (refreshed.refresh_token) {
-            token.refreshToken = refreshed.refresh_token;
-          }
-          token.error = undefined;
+          const refreshed = await refreshAccessToken(token.refreshToken);
+          applyTokens(token, refreshed.access_token, refreshed.refresh_token, refreshed.expires_in);
           await enrichFromIdentity(token, true);
           return token;
-        } catch {
+        } catch (err) {
+          if (!refreshRejected(err)) {
+            // Transient: keep the refresh token and try again on the next request.
+            token.error = "RefreshRetry";
+            return token;
+          }
           token.accessToken = undefined;
           token.refreshToken = undefined;
           token.accessTokenExpires = undefined;
@@ -310,4 +209,27 @@ export const authOptions: NextAuthOptions = {
     },
   },
   secret: process.env.NEXTAUTH_SECRET,
+};
+
+/**
+ * For getServerSession in route handlers. next-auth 4 cannot write the
+ * session cookie there (its setCookie is a no-op), so a refresh in that path
+ * would rotate the refresh token at Identity and throw the new one away: the
+ * next request would present the old token and Identity would revoke the
+ * whole family as a reuse. This variant never refreshes and never calls
+ * Identity: an expiring token reads as signed out (401), and the browser
+ * renews the cookie through /api/auth/session and retries (lib/bff/client.ts).
+ */
+export const bffAuthOptions: NextAuthOptions = {
+  ...authOptions,
+  callbacks: {
+    ...authOptions.callbacks,
+    async jwt({ token }) {
+      if (!token.accessToken || !token.accessTokenExpires || Date.now() >= token.accessTokenExpires - READ_SKEW_MS) {
+        token.accessToken = undefined;
+        token.error = token.error ?? "RefreshRequired";
+      }
+      return token;
+    },
+  },
 };

@@ -6,6 +6,8 @@ package main
 
 import (
 	"context"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/pgwatch"
 	"log"
 	"os"
 	"os/signal"
@@ -17,12 +19,20 @@ import (
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/purgeassets"
 	"github.com/devcldkai229/glitch/services/messaging/internal/application/scanasset"
 	"github.com/devcldkai229/glitch/services/messaging/internal/config"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const idlePoll = 2 * time.Second
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "messaging", "asset-scanner")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
 	storage := config.LoadStorage()
 	if !storage.Configured() {
 		// Attachments are optional locally (the API answers 503 on upload routes),
@@ -38,7 +48,7 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	pool, err := pgxpool.New(ctx, databaseURL)
+	pool, err := pgwatch.New(ctx, databaseURL)
 	if err != nil {
 		log.Fatalf("db: %v", err)
 	}
@@ -47,7 +57,7 @@ func main() {
 		log.Fatalf("db ping: %v", err)
 	}
 	store, err := s3store.New(s3store.Config{
-		Endpoint: storage.Endpoint, PresignEndpoint: storage.PresignEndpoint, Region: storage.Region,
+		Mode: storage.Mode, Profile: storage.Profile, Endpoint: storage.Endpoint, PresignEndpoint: storage.PresignEndpoint, Region: storage.Region,
 		Bucket: storage.Bucket, AccessKeyID: storage.AccessKeyID, SecretAccessKey: storage.SecretAccessKey,
 		PresignTTL: storage.PresignTTL,
 	})

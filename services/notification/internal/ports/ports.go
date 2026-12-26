@@ -15,6 +15,8 @@ import (
 var (
 	// ErrNotFound means the row does not exist (or is not the caller's).
 	ErrNotFound = errors.New("notification: not found")
+	// ErrConflict means the change clashes with another owner's row.
+	ErrConflict = errors.New("notification: conflict")
 	// ErrVersion means an If-Match check failed or a create raced an existing row.
 	ErrVersion = errors.New("notification: version conflict")
 	// ErrLimit means a per-user cap was reached.
@@ -25,7 +27,7 @@ var (
 	ErrUnavailable = errors.New("notification: dependency unavailable")
 )
 
-// UserResolver maps Cognito (issuer, subject) to an Identity user id + status.
+// UserResolver maps the token (issuer, subject) to an Identity user id + status.
 type UserResolver interface {
 	Resolve(ctx context.Context, issuer, subject string) (uuid.UUID, string, error)
 }
@@ -42,6 +44,12 @@ type CommunityAuthz interface {
 type Blocks interface {
 	// Blocked returns the users with a block in either direction with actor.
 	Blocked(ctx context.Context, actor uuid.UUID, userIDs []uuid.UUID) (map[uuid.UUID]bool, error)
+}
+
+// Friends lists a user's accepted friends (Identity internal read).
+type Friends interface {
+	// FriendIDs returns one page of accepted friend ids and the next cursor ("" at the end).
+	FriendIDs(ctx context.Context, userID uuid.UUID, cursor string) ([]uuid.UUID, string, error)
 }
 
 // NewNotification is one row to insert.
@@ -142,4 +150,125 @@ type PreferenceStore interface {
 	Upsert(ctx context.Context, p preference.Preference, expectedVersion *int64, maxRows int, now time.Time) (preference.Preference, error)
 	// Delete removes one scope row; deleting a missing row is not an error.
 	Delete(ctx context.Context, userID uuid.UUID, scope preference.ScopeType, communityID, channelID *uuid.UUID) error
+}
+
+// --- Mobile push (GL-ADR-069, contracts/notification-push.md) ---
+
+// PushDevice is a registered Expo push token (the token itself never leaves
+// the store except to the sender).
+type PushDevice struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	Platform   string
+	Label      string
+	Locale     string
+	CreatedAt  time.Time
+	LastSeenAt time.Time
+}
+
+// NewPushDevice is a registration request.
+type NewPushDevice struct {
+	ID       uuid.UUID // used when the token is new
+	UserID   uuid.UUID
+	Platform string
+	Token    string
+	Label    string
+	Locale   string
+}
+
+// PushTarget is one active device of a recipient.
+type PushTarget struct {
+	DeviceID uuid.UUID
+	Token    string
+	Locale   string
+}
+
+// PushJob is one claimed MOBILE_PUSH delivery.
+type PushJob struct {
+	DeliveryID     uuid.UUID
+	NotificationID uuid.UUID
+	Type           notification.Type
+	Attempt        int // attempt number of this send (1 = first)
+	// Skip is true when the notification was read or cancelled meanwhile.
+	Skip    bool
+	Targets []PushTarget
+}
+
+// Delivery outcomes written back by the dispatcher.
+const (
+	PushDelivered = "DELIVERED"
+	PushRetrying  = "RETRYING"
+	PushFailed    = "FAILED"
+)
+
+// PushTicket is an Expo ticket waiting for its receipt.
+type PushTicket struct {
+	TicketID string
+	DeviceID uuid.UUID
+}
+
+// PushOutcome is the result of one delivery.
+type PushOutcome struct {
+	DeliveryID uuid.UUID
+	// Attempt is the attempt number seen at claim: the write is fenced on it,
+	// so a worker whose lease expired cannot overwrite a newer outcome.
+	Attempt       int
+	State         string // PushDelivered | PushRetrying | PushFailed
+	NextAttemptAt *time.Time
+	ErrorCode     string // bounded code, never provider text
+	Tickets       []PushTicket
+}
+
+// PushStore holds devices, the MOBILE_PUSH deliveries and Expo tickets.
+type PushStore interface {
+	// RegisterDevice upserts by token. A token active under another user and
+	// seen within takeoverAfter returns ErrConflict; an older one moves to
+	// this user. The user's devices beyond maxActive are deleted
+	// (least recently seen first). One transaction, serialized per user.
+	RegisterDevice(ctx context.Context, d NewPushDevice, maxActive int, takeoverAfter time.Duration, now time.Time) (PushDevice, error)
+	ListDevices(ctx context.Context, userID uuid.UUID) ([]PushDevice, error)
+	// RemoveDevice deletes one of the user's devices; ErrNotFound when it is
+	// not theirs.
+	RemoveDevice(ctx context.Context, userID, deviceID uuid.UUID) error
+	// RemoveDevices deletes devices Expo reported gone (any user).
+	RemoveDevices(ctx context.Context, deviceIDs []uuid.UUID) error
+
+	// ClaimPushes leases up to limit due deliveries (FOR UPDATE SKIP LOCKED),
+	// counting the attempt, and returns them with their active devices. Due
+	// rows that already used maxAttempts are marked FAILED instead.
+	ClaimPushes(ctx context.Context, now time.Time, lease time.Duration, limit, maxAttempts int) ([]PushJob, error)
+	// CompletePushes writes the outcomes and stores the tickets (one transaction).
+	CompletePushes(ctx context.Context, out []PushOutcome, receiptAt, now time.Time) error
+	// DueTickets returns tickets whose receipt can be read.
+	DueTickets(ctx context.Context, now time.Time, limit int) ([]PushTicket, error)
+	DeleteTickets(ctx context.Context, ticketIDs []string) error
+	// PendingPushes counts MOBILE_PUSH deliveries not finished yet (gauge).
+	PendingPushes(ctx context.Context) (int64, error)
+}
+
+// PushMessage is one Expo message (generic text only).
+type PushMessage struct {
+	To       string
+	Title    string
+	Body     string
+	Data     map[string]string
+	DeviceID uuid.UUID
+}
+
+// PushSendResult is Expo's answer for one message, in request order.
+type PushSendResult struct {
+	TicketID string
+	// Error is "" on success, else a bounded code: DeviceNotRegistered,
+	// MessageTooBig, MessageRateExceeded, InvalidCredentials, error.
+	Error string
+}
+
+// PushSender is the Expo Push API.
+type PushSender interface {
+	// Send posts up to 100 messages; a non-nil error means the whole batch
+	// failed (network, 5xx, 429) and should be retried.
+	Send(ctx context.Context, msgs []PushMessage) ([]PushSendResult, error)
+	// Receipts reads receipts; the map holds an error code ("" = delivered)
+	// for each ticket Expo knows about.
+	Receipts(ctx context.Context, ticketIDs []string) (map[string]string, error)
 }

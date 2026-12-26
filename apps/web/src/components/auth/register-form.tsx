@@ -46,8 +46,8 @@ export function RegisterForm() {
     setFormError(null);
     setSubmitting(true);
     try {
-      await registerAccount(values.email, values.password);
-      setPreviewEmail(values.email);
+      const res = await registerAccount(values.email, values.password);
+      setPreviewEmail(values.email, res.verification_ticket ?? null);
       router.push("/verify-email");
     } catch (err) {
       const apiErr = normalizeApiError(err);

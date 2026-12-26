@@ -92,7 +92,10 @@ func (h *Create) Handle(ctx context.Context, in CreateInput) (CreateResult, erro
 	}
 	id := uuid.Must(uuid.NewV7())
 	reserved := false
-	if h.Plans != nil {
+	direct := az.DirectConversationID != uuid.Nil
+	// A DM has no community plan: its uploads are bounded by MaxBytes and the
+	// hourly upload quota only (GL-ADR-031).
+	if h.Plans != nil && !direct {
 		e, err := h.Plans.Feature(ctx, "COMMUNITY", az.CommunityID, FeatureAttachmentMaxMB)
 		if err != nil {
 			return CreateResult{}, apperrors.ErrUnavailable
@@ -122,13 +125,17 @@ func (h *Create) Handle(ctx context.Context, in CreateInput) (CreateResult, erro
 		}
 	}
 	key := fmt.Sprintf("messaging/%s/%s", az.CommunityID, id)
+	if direct {
+		key = fmt.Sprintf("messaging/dm/%s/%s", az.DirectConversationID, id)
+	}
 	url, err := h.Store.PresignPut(ctx, key, ct, in.Size)
 	if err != nil {
 		release()
 		return CreateResult{}, apperrors.ErrUnavailable
 	}
 	ok, err := h.Repo.CreateAsset(ctx, ports.NewAsset{
-		ID: id, OwnerUserID: userID, CommunityID: az.CommunityID, ObjectKey: key, Bucket: h.Bucket,
+		ID: id, OwnerUserID: userID, CommunityID: az.CommunityID, DirectConversationID: az.DirectConversationID,
+		ObjectKey: key, Bucket: h.Bucket,
 		OriginalFilename: name, ContentType: ct, SizeBytes: in.Size, QuotaPerHour: asset.UploadQuotaPerHr,
 	})
 	if err != nil {
@@ -195,12 +202,12 @@ func (h *Complete) Handle(ctx context.Context, in CompleteInput) error {
 		return apperrors.ErrUnavailable
 	}
 	if size != a.SizeBytes || asset.NormalizeContentType(ct) != a.ContentType {
-		if h.Plans != nil {
+		if h.Plans != nil && !a.Direct {
 			_ = h.Plans.Release(ctx, in.AssetID)
 		}
 		return apperrors.ErrAttachmentInvalid
 	}
-	if h.Plans != nil {
+	if h.Plans != nil && !a.Direct {
 		// Commit before the state change: a failed commit leaves the asset
 		// INITIATED, so the client's retry of #24 commits again (idempotent).
 		if err := h.Plans.Commit(ctx, in.AssetID, mib(size)); err != nil {

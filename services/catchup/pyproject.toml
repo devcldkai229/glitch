@@ -1,0 +1,27 @@
+[project]
+name = "glitch-catchup"
+version = "0.1.0"
+description = "GLITCH Catch-up (AI-5): shared segment summaries, personal digests and the daily digest."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "glitch-ai",
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "asyncpg>=0.30",
+  "httpx>=0.28",
+  "aioboto3>=13.2",
+]
+
+[project.scripts]
+catchup-api = "catchup.main:run_api"
+catchup-worker = "catchup.main:run_worker"
+
+[tool.uv.sources]
+glitch-ai = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/catchup"]

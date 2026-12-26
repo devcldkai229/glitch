@@ -195,6 +195,35 @@ func TestRequestDeletion_HTTP(t *testing.T) {
 	}
 }
 
+// No open request is a normal state: GET answers 200 null (not 404), then the
+// request once one exists.
+func TestGetDeletion_HTTP_NoneIsNull(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	putProfile(repo, "sub-1", "alice")
+	dels := newMemDeletions()
+	dels.profiles = repo
+	mux := onboardingMuxFull(repo, &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}}, newMemPrefs(), newMemBlocks(), newMemSessions(), dels)
+
+	get := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/me/deletion-request", nil)
+		req.Header.Set("Authorization", "Bearer test")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := get(); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "null" {
+		t.Fatalf("none: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodPost, "/me/deletion-requests", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer test")
+	req.Header.Set("Idempotency-Key", uuid.Must(uuid.NewV7()).String())
+	mux.ServeHTTP(httptest.NewRecorder(), req)
+	if rec := get(); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "SCHEDULED") {
+		t.Fatalf("open: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestResolveBatch_OrderDedupeMissing(t *testing.T) {
 	t.Parallel()
 	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}

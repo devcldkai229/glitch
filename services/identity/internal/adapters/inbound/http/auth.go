@@ -49,10 +49,11 @@ func RequireAccessToken(v auth.Verifier) func(http.Handler) http.Handler {
 			}
 
 			p := auth.Principal{
-				Issuer:   claims.Issuer,
-				Subject:  claims.Subject,
-				ClientID: claims.ClientID,
-				TokenUse: claims.TokenUse,
+				Issuer:    claims.Issuer,
+				Subject:   claims.Subject,
+				ClientID:  claims.ClientID,
+				TokenUse:  claims.TokenUse,
+				SessionID: claims.SessionID,
 			}
 			next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 		})

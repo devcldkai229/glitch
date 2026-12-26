@@ -28,7 +28,7 @@ type ProfileStore = {
   hydrateStatus: "idle" | "loading" | "ready" | "error";
   hydrateError: string | null;
   saving: boolean;
-  /** Cognito access token (from the session). */
+  /** Access token (from the session). */
   accessToken: string | null;
   setAccessToken: (token: string | null) => void;
   hydrate: () => Promise<void>;

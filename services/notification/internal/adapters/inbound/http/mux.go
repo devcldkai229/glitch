@@ -5,6 +5,7 @@ import (
 
 	"github.com/devcldkai229/glitch/services/notification/internal/application/inbox"
 	"github.com/devcldkai229/glitch/services/notification/internal/application/prefs"
+	"github.com/devcldkai229/glitch/services/notification/internal/application/pushdevices"
 	"github.com/devcldkai229/glitch/services/notification/internal/auth"
 )
 
@@ -13,10 +14,12 @@ type Deps struct {
 	Verifier auth.Verifier
 	Inbox    *inbox.Handler
 	Prefs    *prefs.Handler
+	// Push is nil when mobile push is not wired (routes absent).
+	Push *pushdevices.Handler
 }
 
 // NewMux returns the Notification HTTP API (notification-api-plan §2.1–§2.2).
-// Every /v1 route needs a verified Cognito access token; there are no
+// Every /v1 route needs a verified access token; there are no
 // internal routes (fan-out arrives over SQS, not HTTP).
 func NewMux(d Deps) http.Handler {
 	mux := http.NewServeMux()
@@ -38,6 +41,12 @@ func NewMux(d Deps) http.Handler {
 	route("GET /v1/notification-preferences", handlePrefsList(d.Prefs))
 	route("PUT /v1/notification-preferences/{scope}", handlePrefsPut(d.Prefs))
 	route("DELETE /v1/notification-preferences/{scope}", handlePrefsDelete(d.Prefs))
+
+	if d.Push != nil {
+		route("PUT /v1/push-devices", handlePushDevicePut(d.Push))
+		route("GET /v1/push-devices", handlePushDeviceList(d.Push))
+		route("DELETE /v1/push-devices/{id}", handlePushDeviceDelete(d.Push))
+	}
 	return mux
 }
 

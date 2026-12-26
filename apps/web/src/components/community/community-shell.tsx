@@ -14,7 +14,9 @@ export function CommunityShell({
 }) {
   return (
     <AppShell title={title}>
-      <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+      {/* One scroll area: a page that scrolls its own <main> (Discover, Live)
+          gets the full height and scrolls itself; anything else scrolls here. */}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto [&>main]:min-h-0">{children}</div>
     </AppShell>
   );
 }

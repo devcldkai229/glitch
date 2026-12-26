@@ -34,7 +34,10 @@ type Handler struct {
 	Repo  ports.CommunityRepository
 }
 
-// Handle requires MANAGE_ROLES; OCC on every row.
+// Handle requires MANAGE_ROLES; OCC on every row. A non-owner may only move
+// roles that are strictly below its own top role, to a priority still below
+// it (security review 2026-12-06: the current priority was not checked, so a
+// manager could pull an admin role under itself and then edit or strip it).
 func (h *Handler) Handle(ctx context.Context, in Input) error {
 	if in.CommunityID == uuid.Nil || len(in.Items) == 0 {
 		return apperrors.ErrInvalidInput
@@ -93,6 +96,7 @@ func (h *Handler) Handle(ctx context.Context, in Input) error {
 	}
 	err = h.Repo.ReorderRoles(ctx, ports.ReorderRolesInput{
 		CommunityID: in.CommunityID, Items: items, ActorUserID: userID,
+		ActorIsOwner: isOwner, ActorTop: actorTop,
 		AuditID: uuid.Must(uuid.NewV7()), OutboxID: uuid.Must(uuid.NewV7()),
 		Now: time.Now().UTC(),
 	})
@@ -106,6 +110,8 @@ func mapRepoErr(err error) error {
 	switch {
 	case errors.Is(err, postgres.ErrVersionConflict):
 		return apperrors.ErrVersionConflict
+	case errors.Is(err, postgres.ErrHierarchy):
+		return apperrors.ErrHierarchyViolation
 	case errors.Is(err, postgres.ErrInvalidState):
 		return apperrors.ErrInvalidState
 	case errors.Is(err, postgres.ErrNotFound):

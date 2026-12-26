@@ -1,7 +1,7 @@
 /**
  * Rules for the generic BFF gateway `/api/gw/{service}/{...path}`.
  *
- * The gateway exists so the browser never holds or sends a Cognito token: the
+ * The gateway exists so the browser never holds or sends an access token: the
  * route handler attaches the session's access token server-side. Each service
  * owns its authorization; this layer only refuses paths that must never be
  * reachable from a browser (internal routes, traversal, odd characters) and
@@ -12,7 +12,8 @@
  * Leaf module (no imports) so node --test runs it directly.
  */
 
-export type GatewayService = "identity" | "community" | "subscription" | "notification" | "search";
+export type GatewayService = "identity" | "community" | "subscription" | "notification" | "search" | "media" | "cosmetics"
+  | "publishing" | "broadcast" | "commerce" | "interpreter" | "voicememory" | "qa" | "catchup" | "lens";
 
 export type GatewayMatch = {
   service: GatewayService;
@@ -57,6 +58,60 @@ const RULES: Record<GatewayService, ServiceRule> = {
     methods: new Set(["GET", "POST"]),
     deny: [/^v1\/ask$/],
   },
+  // Voice (GL-ADR-032): join/leave/state/rosters/moderation. Media Control's
+  // /internal routes (RTC admit, LiveKit webhook) are never reachable here.
+  media: { prefixes: ["v1/voice"], publicPaths: [], methods: new Set(["GET", "POST"]) },
+  // Profile cosmetics (GL-ADR-034): catalog, inventory, claims, loadout, effect triggers.
+  cosmetics: { prefixes: ["v1"], publicPaths: [], methods: new Set(["GET", "POST", "PUT"]) },
+  // GLINT & LIVE. Each service's /internal routes are never reachable here
+  // (only the v1 prefix is allowed).
+  publishing: { prefixes: ["v1"], publicPaths: [], methods: ALL },
+  broadcast: { prefixes: ["v1"], publicPaths: [], methods: ALL },
+  // PUT / DELETE: the host's live goal (GL-ADR-046); Commerce decides who may.
+  commerce: { prefixes: ["v1"], publicPaths: [], methods: new Set(["GET", "POST", "PUT", "DELETE"]) },
+  // Interpreter (AI-10, GL-ADR-062): message translation and live voice
+  // sessions. The caption SSE stream goes through /api/bff/captions instead.
+  interpreter: {
+    prefixes: ["v1/translate", "v1/speech"],
+    publicPaths: [],
+    methods: new Set(["GET", "POST"]),
+    deny: [/^v1\/speech\/sessions\/[^/]+\/captions$/],
+  },
+  // Voice Memory (AI-11, GL-ADR-064): meeting notes. DELETE starts the purge
+  // (Voice Memory decides who may). The live notes SSE stream goes through
+  // /api/bff/meeting-events instead.
+  voicememory: {
+    prefixes: ["v1/meetings"],
+    publicPaths: [],
+    methods: new Set(["GET", "POST", "DELETE"]),
+    // SSE and the WAV briefing have their own BFF routes (the gateway forwards text bodies only).
+    deny: [/^v1\/meetings\/[^/]+\/events$/, /^v1\/meetings\/[^/]+\/briefing\/audio$/],
+  },
+  // Q&A (AI-3): channel Q&A settings, the asker's suggestion cards, feedback,
+  // knowledge cards and stats. Q&A decides who may; it has no DELETE route.
+  qa: {
+    prefixes: ["v1/channels", "v1/messages", "v1/suggestions", "v1/questions", "v1/communities", "v1/knowledge-cards"],
+    publicPaths: [],
+    methods: new Set(["GET", "POST", "PUT", "PATCH"]),
+  },
+  // Catch-up (AI-5, no Radio): a community's catch-up (JSON; the SSE form goes
+  // through /api/bff/catchup-events), the Home overview, the daily digest,
+  // settings (If-Match) and feedback. Catch-up decides who may.
+  catchup: {
+    prefixes: ["v1/communities", "v1/me/catchup", "v1/me/daily-digest", "v1/me/catchup-settings", "v1/digests"],
+    publicPaths: [],
+    methods: new Set(["GET", "POST", "PUT"]),
+  },
+  // Lens (AI-9, GL-ADR-066): channel settings, sources, GitHub and URL
+  // bindings, manual sync and ask feedback. Lens decides who may. The ask SSE
+  // stream goes through /api/bff/lens-ask and the GitHub OAuth callback through
+  // /api/bff/lens-github/callback; the webhook is server-to-server only.
+  lens: {
+    prefixes: ["v1/channels", "v1/lens", "v1/github/pick"],
+    publicPaths: [],
+    methods: new Set(["GET", "POST", "PUT", "DELETE"]),
+    deny: [/^v1\/channels\/[^/]+\/lens\/ask$/],
+  },
 };
 
 export function isGatewayService(s: string): s is GatewayService {
@@ -89,8 +144,40 @@ export function matchGatewayRoute(service: string, method: string, segments: rea
 /** Request headers forwarded upstream (never Authorization or cookies). */
 export const FORWARD_REQUEST_HEADERS = ["content-type", "if-match", "if-none-match", "idempotency-key"] as const;
 
-/** Response headers returned to the browser (no Location: upstream URLs name internal hosts). */
-export const FORWARD_RESPONSE_HEADERS = ["content-type", "etag", "cache-control"] as const;
+/**
+ * Response headers returned to the browser (no Location: upstream URLs name
+ * internal hosts). Idempotent-Replayed tells a replay from a first answer;
+ * Retry-After paces a retry after 429/503 (GL-ADR-058).
+ */
+export const FORWARD_RESPONSE_HEADERS = ["content-type", "etag", "cache-control", "idempotent-replayed", "retry-after"] as const;
+
+/**
+ * Money routes wait longer than the default 8 s: their upstream chain
+ * (service → Payment 8 s → PSP 5 s) must answer before the BFF gives up,
+ * or the browser sees a 504 for a payment that went through.
+ */
+export const PAYMENT_TIMEOUT_MS = 15_000;
+
+const PAYMENT_ROUTES: Partial<Record<string, RegExp[]>> = {
+  commerce: [/^\/v1\/topups(\/|$)/, /^\/v1\/pack-orders(\/|$)/, /^\/v1\/broadcasts\/[^/]+\/gifts$/],
+  subscription: [/^\/v1\/invoices\/[^/]+\/checkout$/, /^\/v1\/payments\//, /^\/v1\/payment-methods(\/|$)/, /^\/v1\/subscriptions(\/|$)/],
+};
+
+/**
+ * A translation runs on the local model and may queue behind other requests
+ * (interpreter profile timeout 45 s): the BFF waits a little longer.
+ */
+export const TRANSLATE_TIMEOUT_MS = 50_000;
+
+/** Upstream timeout of one proxied request. */
+export function upstreamTimeout(service: string, servicePath: string): number | undefined {
+  if (service === "interpreter" && servicePath === "/v1/translate") return TRANSLATE_TIMEOUT_MS;
+  // Ask / Catch me up run a model (voice_memory.ask profile timeout 30 s, then the local fallback).
+  if (service === "voicememory" && /^\/v1\/meetings\/[^/]+\/(ask|catch-up)$/.test(servicePath)) return TRANSLATE_TIMEOUT_MS;
+  // A community catch-up may summarise several segments before composing (AI-5).
+  if (service === "catchup" && /^\/v1\/communities\/[^/]+\/catchup$/.test(servicePath)) return TRANSLATE_TIMEOUT_MS;
+  return PAYMENT_ROUTES[service]?.some((re) => re.test(servicePath)) ? PAYMENT_TIMEOUT_MS : undefined;
+}
 
 /** Bounded query copy: at most 30 params, 500 chars each. */
 export function boundedQuery(search: URLSearchParams): string | null {
@@ -113,7 +200,7 @@ const ACTION_RE = /^[a-z][a-z-]{0,40}$/;
 const ID_COLLECTIONS = new Set([
   "channels", "categories", "roles", "members", "bans", "notifications", "subscriptions", "invoices",
   "ownership-transfers", "join-requests", "overrides", "blocks", "sessions", "threads", "messages", "pins",
-  "ask",
+  "ask", "friends", "bindings", "asks",
 ]);
 
 /**

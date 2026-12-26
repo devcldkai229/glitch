@@ -14,8 +14,8 @@ This repository is **local-first**. Docs and Cursor guidance describe the target
 | Go microservices | `identity`, `community`, `messaging`, `realtime`, `notification`, `subscription`, `gateway-auth` — health APIs; core five have goose schemas + domain entities (GL-ADR-020); feature handlers not yet |
 | Nx monorepo | Root Nx graph + affected CI — only changed projects run; Go services matrix in parallel |
 | Local Docker Compose | `deploy/docker` — PostgreSQL 17, Redis, Traefik and LocalStack with SNS/SQS/S3; Go APIs via `--profile apps` (GL-ADR-021/022) |
-| Terraform roots | `live/dev` owns real AWS Cognito; `live/local` owns disposable LocalStack SNS/SQS/S3 (GL-ADR-022/023) |
-| AWS Cognito User Pools | Chosen IdP; gateway-auth supports `AUTH_MODE=jwks`; Compose default remains fixture JWT |
+| Terraform roots | `live/dev` owns real AWS (every module gated off by default; Cognito retired, GL-ADR-065); `live/local` owns disposable LocalStack SNS/SQS/S3 (GL-ADR-022/023) |
+| Authentication | Identity issues the tokens (GL-ADR-065): argon2id passwords, email codes, Google code + PKCE, RS256 access tokens (JWKS at `/.well-known/jwks.json`), rotating refresh tokens. gateway-auth and every service verify with that JWKS. Cognito was retired (pool deleted 2026-12-05) |
 | Helm / Kubernetes Gateway API | Not started |
 | Real AWS apply | Gated — **no apply without explicit per-operation approval** |
 
@@ -28,7 +28,7 @@ glitch/
   tools/                    # CI helpers (affected, gofmt-check)
   deploy/docker/            # Compose: Postgres/Redis/LocalStack (default); Traefik + Go APIs optional profile
   deploy/gateway/           # Traefik static + dynamic file provider
-  infra/terraform/          # live/dev (real Cognito) + live/local (LocalStack SNS/SQS/S3)
+  infra/terraform/          # live/dev (real AWS) + live/local (LocalStack SNS/SQS/S3)
   platform/kubernetes/      # Helm / Gateway API (created with first chart)
   contracts/                # OpenAPI / AsyncAPI when contracts exist
   docs/                     # Architecture, requirements, database design
@@ -40,12 +40,12 @@ Do **not** pre-create empty service folders or per-folder README noise. Do **not
 
 ## Guardrails
 
-- **Local-first:** develop app/data paths on Compose / kind-k3d; verify offline before approved cloud integration. Real Cognito login needs AWS even when the app runs locally (GL-ADR-019).
+- **Local-first:** develop app/data paths on Compose / kind-k3d; verify offline before approved cloud integration. Sign-in runs fully locally: Identity is the token issuer (GL-ADR-065), no cloud IdP.
 - **No AWS mutation without approval:** see `.cursor/rules/glitch-aws-change-control.mdc`. Budgets are alerts, not hard caps.
 - **PostgreSQL ownership:** one schema/credentials per bounded context; no cross-service SQL joins/writes/FKs.
 - **Edge:** Traefik file provider under `deploy/gateway/` + ForwardAuth via `gateway-auth` locally (GL-ADR-021); Traefik + Gateway API + Helm in Kubernetes lab.
-- **Auth:** AWS Cognito User Pools only, OIDC Authorization Code + PKCE; no Keycloak (GL-ADR-019). App does not own IdP passwords; Community owns RBAC.
-- **Local auth testing:** isolated JWT/JWKS fixtures for offline tests; these are not a login provider or evidence of Cognito integration. Real login needs an explicitly approved Cognito environment and network access. No automatic User Pool provisioning or cloud integration tests.
+- **Auth:** Identity authenticates and signs the tokens (GL-ADR-065, replaces the provider part of GL-ADR-019); no Keycloak, no paid IdP without an ADR and a cost estimate. Community owns RBAC. Contract: [docs/architecture/auth-login.md](docs/architecture/auth-login.md).
+- **Auth testing:** test keys and JWKS fixtures live in `tests/` only; runtime never trusts them. The signing key lives outside the repo (`AUTH_SIGNING_KEY_FILE`).
 - **Secrets:** never commit `.env`, keys, or cloud credentials. Commit only `.env.example` placeholders. See [docs/security/secrets-handling.md](docs/security/secrets-handling.md).
 
 ## Documentation map
@@ -104,24 +104,25 @@ pnpm services:restart       # stop → migrate → run
 pnpm services:logs          # tail all run-logs (or: pnpm services:logs -- identity)
 pnpm services:stop          # stop host listeners on 8080–8086
 curl -i http://api.localhost/identity/health/live
-# Register (Cognito emails a code; no Identity profile yet):
+# Register (Identity mails a code; Mailpit UI at http://localhost:8025 in dev):
 # curl -i http://api.localhost/identity/auth/register -H "Content-Type: application/json" \
 #   -d "{\"email\":\"you@example.com\",\"password\":\"StrongPass12\"}"
 # curl -i http://api.localhost/identity/auth/verify-email -H "Content-Type: application/json" \
-#   -d "{\"email\":\"you@example.com\",\"code\":\"123456\"}"
-# Cognito access token (Bearer) — lazy-provisions profile:
+#   -d "{\"email\":\"you@example.com\",\"code\":\"123456\",\"ticket\":\"<verification_ticket>\"}"
+# Sign-in goes through the web BFF (/api/auth/password-login); /identity/auth/login is blocked at the edge.
+# Access token (Bearer) — lazy-provisions profile:
 # curl -i http://api.localhost/identity/me -H "Authorization: Bearer <access_token>"
 # Dashboard: http://traefik.localhost  (host port 8088)
 ```
 
-Flow: register/verify (public) → Cognito; later login → Traefik ForwardAuth → Identity re-verifies JWT → `user_profiles` via `/me`.
-CI (`nx run identity:test-unit|test-integration|build`) mocks Cognito/S3 — no AWS cost; live Cognito Hosted UI + LocalStack avatar upload is manual only.
-Web: `NEXT_PUBLIC_API_URL=http://api.localhost`; after verify, Sign in with Cognito (PKCE) then `/onboarding`.
+Flow: register/verify (public) → Identity; sign-in through the BFF → Identity issues access + refresh tokens → Traefik ForwardAuth → each service re-verifies the JWT → `user_profiles` via `/me`.
+CI (`nx run identity:test-unit|test-integration|build`) fakes mail, Google and S3; no AWS cost.
+Web: `NEXT_PUBLIC_API_URL=http://api.localhost`; sign up, verify with the mailed code, sign in, then `/onboarding`.
 Optional all-in-Docker APIs: `docker compose --profile apps up -d --build` (stop `pnpm services` first — same ports).
 
 ### LocalStack SNS/SQS/S3
 
-LocalStack does not run Cognito. Create the local event and storage resources with the isolated local Terraform root:
+Create the local event and storage resources with the isolated local Terraform root:
 
 ```powershell
 cd infra/terraform/live/local
@@ -141,15 +142,14 @@ Commander connection:
 
 The root creates one SNS topic, four main SQS queues with four DLQs and SNS subscriptions, plus two private S3 buckets. The exact names and queue URLs are available through `terraform output`.
 
-LocalStack resources are disposable. After recreating/resetting its container or volume, run `terraform apply` in `live/local` again; Terraform will restore the declared resources without touching `live/dev` or real Cognito.
+LocalStack resources are disposable. After recreating/resetting its container or volume, run `terraform apply` in `live/local` again; Terraform will restore the declared resources without touching `live/dev` or real AWS.
 
 ## Terraform (`live/dev`, real AWS)
 
-The real AWS root owns Cognito email/password (SRP) + Google Hosted UI. Its SNS/SQS/S3 modules remain gated off; local resources belong to `live/local` and must not be enabled here.
+The real AWS root no longer has Cognito (GL-ADR-065: Identity issues the tokens; pool deleted 2026-12-05). Its SNS/SQS/S3 modules remain gated off; local resources belong to `live/local` and must not be enabled here.
 
 | Flag | Default | Notes |
 |---|---|---|
-| `enable_cognito` | `true` | User Pool Lite, App Client, Hosted UI + Google IdP |
 | `enable_messaging` | `false` | SNS/SQS — separate plan + approval |
 | `enable_storage` | `false` | S3 — separate plan + approval |
 
@@ -159,12 +159,12 @@ cd infra/terraform/live/dev
 ..\..\scripts\tf-dev.ps1 -Profile glitch-dev -ExpectedAccountId 123456789012 init -backend=false
 ..\..\scripts\tf-dev.ps1 -Profile glitch-dev -ExpectedAccountId 123456789012 validate
 
-# After explicit apply approval + terraform.tfvars (Google secrets, domain_prefix, account):
+# After explicit apply approval + terraform.tfvars (profile, account):
 # ..\..\scripts\tf-dev.ps1 ... plan -out tfplan
 # ..\..\scripts\tf-dev.ps1 ... apply tfplan   # type account ID to confirm
 ```
 
-For real authentication, use `AUTH_MODE=jwks` with the existing Cognito values (`deploy/docker/.env.cognito-dev.example`). LocalStack deliberately exposes only SNS, SQS and S3; it is never the GLITCH identity provider.
+For real authentication, use `AUTH_MODE=jwks` with Identity's JWKS (`pnpm services:env` writes `AUTH_ISSUER`, `AUTH_CLIENT_ID`, `JWKS_URL`; GL-ADR-065). LocalStack deliberately exposes only SNS, SQS and S3; it is never the GLITCH identity provider.
 
 ## Secrets (quick)
 

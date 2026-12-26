@@ -67,9 +67,9 @@ func writeErasureEvent(tx *gorm.DB, eventType string, p ErasurePayload) error {
 	}
 	if err := tx.Exec(`
 		INSERT INTO identity.outbox_events
-		    (event_id, aggregate_type, aggregate_id, event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
-		VALUES (?, 'account_deletion_requests', ?, ?, 1, ?, ?, ?::jsonb, ?)`,
-		id, p.RequestID, eventType, p.OccurredAt, p.OccurredAt, string(body), p.OccurredAt).Error; err != nil {
+		    (event_id, aggregate_type, aggregate_id, event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
+		VALUES (?, 'account_deletion_requests', ?, ?, 1, ?, ?, ?::jsonb, ?, ?)`,
+		id, p.RequestID, eventType, p.OccurredAt, p.OccurredAt, string(body), p.OccurredAt, traceOf(tx.Statement.Context)).Error; err != nil {
 		return fmt.Errorf("postgres: insert %s: %w", eventType, err)
 	}
 	return tx.Exec(`SELECT pg_notify('identity_outbox', '')`).Error
@@ -245,6 +245,10 @@ func (r *DeletionRepo) ReemitStale(ctx context.Context, now time.Time, every tim
 // pending step the request becomes COMPLETED, the profile is anonymised and
 // marked DELETED (deleted_at frees the handle), the user's own identity rows
 // are removed and identity.user.deleted is emitted. Replays are no-ops.
+// The local credentials go too (security review 2026-12-06): the auth
+// account (email, password hash) is deleted, which cascades to its Google
+// links, refresh tokens, codes and login counters, so the erased user can
+// neither sign in nor refresh, and the email becomes free again.
 func (r *DeletionRepo) CompleteStep(ctx context.Context, requestID uuid.UUID, service string, now time.Time) (finalized bool, userID uuid.UUID, err error) {
 	err = r.db.Gorm.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var state string
@@ -275,6 +279,15 @@ func (r *DeletionRepo) CompleteStep(ctx context.Context, requestID uuid.UUID, se
 			 WHERE id = ?`, now, now, requestID).Error; err != nil {
 			return err
 		}
+		// The auth account id is the profile's subject for Identity-issued
+		// tokens (GL-ADR-065); other subjects are not UUIDs and match nothing.
+		if err := tx.Exec(`
+			DELETE FROM identity.auth_accounts WHERE id = (
+			    SELECT CASE WHEN oidc_subject ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+			                THEN oidc_subject::uuid END
+			      FROM identity.user_profiles WHERE id = ?)`, userID).Error; err != nil {
+			return err
+		}
 		if err := tx.Exec(`
 			UPDATE identity.user_profiles
 			   SET status = ?, status_changed_at = ?, deleted_at = ?, display_name = ?,
@@ -287,6 +300,8 @@ func (r *DeletionRepo) CompleteStep(ctx context.Context, requestID uuid.UUID, se
 		for _, q := range []string{
 			`DELETE FROM identity.user_topic_interests WHERE user_id = ?`,
 			`DELETE FROM identity.user_blocks WHERE blocker_user_id = ?`,
+			`DELETE FROM identity.user_follows WHERE follower_id = ?`,
+			`DELETE FROM identity.user_follows WHERE followee_id = ?`,
 			`DELETE FROM identity.user_sessions_audit WHERE user_id = ?`,
 			`DELETE FROM identity.user_preferences WHERE user_id = ?`,
 		} {

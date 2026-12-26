@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/pgwatch"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"gorm.io/driver/postgres"
@@ -22,6 +23,8 @@ type DB struct {
 type OpenConfig struct {
 	DatabaseURL string
 	MaxConns    int32
+	// API adds a server-side statement timeout (request-serving processes).
+	API bool
 }
 
 // Open creates a pgx pool and GORM DB sharing the same connections.
@@ -39,7 +42,11 @@ func Open(ctx context.Context, cfg OpenConfig) (*DB, error) {
 	}
 	poolCfg.MaxConnLifetime = 30 * time.Minute
 
-	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	open := pgwatch.Open
+	if cfg.API {
+		open = pgwatch.OpenAPI
+	}
+	pool, err := open(ctx, poolCfg)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: connect: %w", err)
 	}

@@ -1,6 +1,9 @@
 "use client";
 
 import { useState } from "react";
+
+import { useLanguageName } from "@/components/discovery/discover-hub";
+import { PRIMARY_LANGUAGES } from "@/lib/discovery/shape";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
@@ -114,6 +117,7 @@ function LiveGeneralSettingsEditor({
   onHeaderRefresh: () => void;
 }) {
   const t = useT();
+  const langName = useLanguageName();
   const [draft, setDraft] = useState<CommunitySettingsDraft>(() =>
     draftFromMeta(meta),
   );
@@ -254,6 +258,24 @@ function LiveGeneralSettingsEditor({
             <option value="APPROVAL">{t("communityPage.policy.APPROVAL")}</option>
             <option value="INVITE_ONLY">{t("communityPage.policy.INVITE_ONLY")}</option>
           </select>
+        </label>
+        <label className="block space-y-1.5 sm:col-span-2">
+          <span className="text-xs font-medium text-glitch-muted">{t("discovery.languageLabel")}</span>
+          <select
+            value={draft.primaryLanguage}
+            disabled={readOnly}
+            onChange={(e) => patch("primaryLanguage", e.target.value)}
+            aria-describedby="general-language-hint"
+            className="w-full rounded-lg border border-glitch-border bg-glitch-bg px-3 py-2 text-sm sm:max-w-xs"
+          >
+            <option value="">{t("discovery.languageNone")}</option>
+            {PRIMARY_LANGUAGES.map((code) => (
+              <option key={code} value={code}>
+                {langName(code)}
+              </option>
+            ))}
+          </select>
+          <span id="general-language-hint" className="block text-xs text-glitch-muted">{t("discovery.languageHint")}</span>
         </label>
       </div>
 

@@ -41,6 +41,10 @@ class ChatRequest(BaseModel):
     temperature: float = 0.1
     timeout_s: float = 30.0
     stop: tuple[str, ...] = ()
+    # Reasoning models (Meta Muse): effort and the extra token budget spent
+    # thinking before the visible answer. Ignored by non-reasoning providers.
+    reasoning_effort: str | None = None
+    reasoning_budget: int | None = None
     metadata: dict[str, str] = Field(default_factory=dict)
 
 

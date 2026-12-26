@@ -1,12 +1,12 @@
 # Application session audit (Identity-owned)
 
 `identity.user_sessions_audit` is the intended store for **GLITCH application
-session revocation hints**. It is **not** a Cognito token store and must never
+session revocation hints**. It is **not** the refresh-token store (`auth_refresh_tokens`, GL-ADR-065) and must never
 hold raw access/refresh tokens or plaintext session secrets.
 
 ## How it works (IMPLEMENTED)
 
-- API auth stays **stateless Cognito JWT** (Traefik ForwardAuth → gateway-auth
+- API auth stays **stateless Identity JWT** (Traefik ForwardAuth → gateway-auth
   JWKS → Identity `RequireAccessToken`). Session rows never replace that check.
 - At sign-in the BFF (`apps/web/src/lib/auth.ts`) mints an opaque random `sid`,
   keeps it inside the encrypted NextAuth JWT cookie and calls
@@ -19,7 +19,7 @@ hold raw access/refresh tokens or plaintext session secrets.
   and the client `SessionGuard` signs the user out.
 - Errors on touch fail **open** on purpose: Identity still verifies the access
   token on every call, so the check only shortens a revoked session's life
-  (at most one access-token lifetime). Cognito global sign-out
+  (at most one access-token lifetime). Revoking the refresh family
   (`AdminUserGlobalSignOut`) is not wired: it needs real IAM (PLANNED).
 
 ## Local API
@@ -42,14 +42,14 @@ Never returned: `session_hash`, `ip_prefix`, `user_agent_hash`, tokens.
 
 - `session_status=active` when `revoked_at IS NULL`, `revoked` otherwise.
 - No `expired` status: the table has no expiry column; do not derive one from
-  the Cognito JWT `exp`.
+  the access JWT `exp`.
 - The header is trusted only because the BFF sets it server-side from its own
   cookie; it identifies *which* of the verified user's rows is current and
   never grants access by itself.
 
 Open: retention/purge of old rows (product/legal policy not decided).
 
-Do not claim Cognito Hosted UI device lists or JWT cookie presence as
+Do not claim device lists or JWT cookie presence as
 application session audit rows.
 
 ## Index

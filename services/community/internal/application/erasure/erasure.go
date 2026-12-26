@@ -8,12 +8,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"slices"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/community/internal/ports"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // maxSteps bounds one message's work (~200 memberships per step).
@@ -60,7 +61,7 @@ func (c *Consumer) HandleMessage(ctx context.Context, body []byte) error {
 			return fmt.Errorf("erasure: step: %w", err) // redelivered; steps are idempotent
 		}
 		if done {
-			log.Printf("erasure: request %s: memberships removed", p.RequestID)
+			obs.Logf(ctx, "erasure: request %s: memberships removed", p.RequestID)
 			return nil
 		}
 		if c.Pause > 0 {

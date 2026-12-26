@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 
@@ -14,8 +15,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// ErrNotFound is returned when a row is missing.
-var ErrNotFound = errors.New("postgres: not found")
+// ErrNotFound is returned when a row is missing. It wraps ports.ErrNotFound so
+// use cases written after DRIFT-11 test the port sentinel, not this package.
+var ErrNotFound = fmt.Errorf("postgres: %w", ports.ErrNotFound)
 
 // ErrVersionConflict is returned on optimistic concurrency failure.
 var ErrVersionConflict = errors.New("postgres: version conflict")
@@ -34,7 +36,7 @@ const messageSelectCols = `
 	id, community_id, channel_id, channel_seq, author_user_id, client_message_id,
 	body_text, body_format, reply_to_message_id, thread_root_message_id, kind, status,
 	content_revision, edited_at, deleted_at, delete_reason, pinned_at, attachments_count,
-	expires_at, moderation_state, created_at, updated_at, version`
+	expires_at, moderation_state, created_at, updated_at, version, sticker_id`
 
 // scanMessage scans messageSelectCols; prefix receives columns selected before them.
 func scanMessage(row pgx.Row, prefix ...any) (message.Message, error) {
@@ -45,7 +47,7 @@ func scanMessage(row pgx.Row, prefix ...any) (message.Message, error) {
 		&m.ID, &m.CommunityID, &m.ChannelID, &m.ChannelSeq, &m.AuthorUserID, &m.ClientMessageID,
 		&m.BodyText, &bodyFormat, &m.ReplyToMessageID, &m.ThreadRootMessageID, &kind, &status,
 		&m.ContentRevision, &m.EditedAt, &m.DeletedAt, &deleteReason, &m.PinnedAt, &m.AttachmentsCount,
-		&m.ExpiresAt, &modState, &m.CreatedAt, &m.UpdatedAt, &m.Version,
+		&m.ExpiresAt, &modState, &m.CreatedAt, &m.UpdatedAt, &m.Version, &m.StickerID,
 	)...)
 	if err != nil {
 		return message.Message{}, err
@@ -139,7 +141,7 @@ func collectMessages(rows pgx.Rows) ([]message.Message, error) {
 	return out, rows.Err()
 }
 
-var errDedupConflict = errors.New("postgres: client dedup conflict")
+var errDedupConflict = fmt.Errorf("postgres: %w", ports.ErrDedupConflict)
 
 // IsDedupConflict reports a unique violation on client_message_id.
 func IsDedupConflict(err error) bool {
@@ -151,6 +153,29 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
+const myReactionsSQL = `
+		SELECT message_id, emoji_key FROM messaging.message_reactions
+		WHERE message_id = ANY($1) AND user_id = $2 AND active`
+
+// MyReactions reads the viewer's own reactions on a page.
+func (r *MessageRepo) MyReactions(ctx context.Context, viewerID uuid.UUID, messageIDs []uuid.UUID) (map[uuid.UUID][]string, error) {
+	rows, err := r.pool.Query(ctx, myReactionsSQL, messageIDs, viewerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[uuid.UUID][]string{}
+	for rows.Next() {
+		var mid uuid.UUID
+		var emoji string
+		if err := rows.Scan(&mid, &emoji); err != nil {
+			return nil, err
+		}
+		out[mid] = append(out[mid], emoji)
+	}
+	return out, rows.Err()
+}
+
 // Enrich builds MessageDTOs with optional RTT2 batch (reactions / reply preview / threads).
 func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []message.Message) ([]ports.MessageDTO, error) {
 	if len(msgs) == 0 {
@@ -158,8 +183,11 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 	}
 	ids := make([]uuid.UUID, 0, len(msgs))
 	replyIDs := make([]uuid.UUID, 0)
-	var withAttachments []uuid.UUID
+	var withAttachments, stickerIDs []uuid.UUID
 	for _, m := range msgs {
+		if m.StickerID != nil && m.Status != message.StatusDeleted {
+			stickerIDs = append(stickerIDs, *m.StickerID)
+		}
 		ids = append(ids, m.ID)
 		if m.ReplyToMessageID != nil {
 			replyIDs = append(replyIDs, *m.ReplyToMessageID)
@@ -173,15 +201,18 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 	batch.Queue(`
 		SELECT message_id, emoji_key, count, created_at FROM messaging.message_reaction_counts
 		WHERE message_id = ANY($1) AND count > 0`, ids)
-	batch.Queue(`
-		SELECT message_id, emoji_key FROM messaging.message_reactions
-		WHERE message_id = ANY($1) AND user_id = $2 AND active`, ids, viewerID)
+	if viewerID != uuid.Nil {
+		batch.Queue(myReactionsSQL, ids, viewerID)
+	}
 	if len(replyIDs) > 0 {
 		batch.Queue(`
-			SELECT id, channel_id, channel_seq, author_user_id,
-			       CASE WHEN status = 'ACTIVE' AND moderation_state = 'VISIBLE'
-			            THEN left(COALESCE(body_text,''), 120) ELSE '' END
-			FROM messaging.messages WHERE id = ANY($1)`, replyIDs)
+			SELECT m.id, m.channel_id, m.channel_seq, m.author_user_id,
+			       CASE WHEN m.status = 'ACTIVE' AND m.moderation_state = 'VISIBLE'
+			            THEN COALESCE(NULLIF(left(COALESCE(m.body_text,''), 120), ''),
+			                          (SELECT '[sticker] ' || st.name_en FROM messaging.stickers st WHERE st.id = m.sticker_id),
+			                          '')
+			            ELSE '' END
+			FROM messaging.messages m WHERE m.id = ANY($1)`, replyIDs)
 	}
 	batch.Queue(`
 		SELECT root_message_id, id, reply_count, last_reply_seq, state
@@ -190,6 +221,13 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 		// Only messages whose attachments_count > 0 (plan §5.2): prefix of
 		// uq_message_attachments_message_asset, assets by PK. Ordered in Go.
 		batch.Queue(EnrichAttachmentsSQL, withAttachments)
+	}
+	if len(stickerIDs) > 0 {
+		// Sticker + pack by PK (≤ page size rows).
+		batch.Queue(`
+			SELECT st.id, st.pack_id, p.name_en, st.name_en, st.name_vi, st.emoji, st.animated, st.width, st.height
+			FROM messaging.stickers st JOIN messaging.sticker_packs p ON p.id = st.pack_id
+			WHERE st.id = ANY($1)`, stickerIDs)
 	}
 
 	br := r.pool.SendBatch(ctx, batch)
@@ -225,22 +263,24 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 	}
 
 	mine := map[reactKey]bool{}
-	rows, err = br.Query()
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var mid uuid.UUID
-		var emoji string
-		if err := rows.Scan(&mid, &emoji); err != nil {
-			rows.Close()
+	if viewerID != uuid.Nil {
+		rows, err = br.Query()
+		if err != nil {
 			return nil, err
 		}
-		mine[reactKey{mid, emoji}] = true
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+		for rows.Next() {
+			var mid uuid.UUID
+			var emoji string
+			if err := rows.Scan(&mid, &emoji); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			mine[reactKey{mid, emoji}] = true
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
 	}
 
 	type preview struct {
@@ -294,6 +334,25 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 			return nil, err
 		}
 	}
+	stickers := map[uuid.UUID]ports.StickerRef{}
+	if len(stickerIDs) > 0 {
+		rows, err = br.Query()
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var s ports.StickerRef
+			if err := rows.Scan(&s.ID, &s.PackID, &s.PackName, &s.Name, &s.NameVi, &s.Emoji, &s.Animated, &s.Width, &s.Height); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			stickers[s.ID] = s
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
 
 	out := make([]ports.MessageDTO, 0, len(msgs))
 	for _, m := range msgs {
@@ -324,6 +383,11 @@ func (r *MessageRepo) Enrich(ctx context.Context, viewerID uuid.UUID, msgs []mes
 		}
 		if as := attachments[m.ID]; len(as) > 0 {
 			dto.Attachments = as
+		}
+		if m.StickerID != nil && m.Status != message.StatusDeleted {
+			if s, ok := stickers[*m.StickerID]; ok {
+				dto.Sticker = &s
+			}
 		}
 		out = append(out, dto)
 	}

@@ -24,16 +24,16 @@ const norm = (s, svc = "community") =>
   s.replace(/\r\n/g, "\n").replaceAll(`/services/${svc}/`, "/services/community/");
 let failed = false;
 const summary = [];
-for (const { pkg, copies, only } of groups) {
-  const source = join(root, "services", "community", ...pkg);
+for (const { pkg, copies, only, source: from = "community" } of groups) {
+  const source = join(root, "services", from, ...pkg);
   const files = only ?? readdirSync(source).filter((f) => f.endsWith(".go"));
   for (const svc of copies) {
     const dir = join(root, "services", svc, ...pkg);
     if (!existsSync(dir)) continue;
     for (const f of files) {
       const p = join(dir, f);
-      if (!existsSync(p) || norm(readFileSync(p, "utf8"), svc) !== norm(readFileSync(join(source, f), "utf8"))) {
-        console.error(`drift: services/${svc}/${pkg.join("/")}/${f} differs from services/community (copy it over)`);
+      if (!existsSync(p) || norm(readFileSync(p, "utf8"), svc) !== norm(readFileSync(join(source, f), "utf8"), from)) {
+        console.error(`drift: services/${svc}/${pkg.join("/")}/${f} differs from services/${from} (copy it over)`);
         failed = true;
       }
     }

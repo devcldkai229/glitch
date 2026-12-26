@@ -3,9 +3,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Eye, EyeOff } from "lucide-react";
-import { signIn } from "next-auth/react";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useForm } from "react-hook-form";
 
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -20,7 +19,20 @@ import {
   type LoginFormValues,
 } from "@/lib/validations/auth";
 import { cn } from "@/lib/utils";
+import { safeReturnPath } from "@/lib/auth/return-path";
 import { useT } from "@/i18n/provider";
+
+/** Google's "G" mark (brand colours, as Google's sign-in guidelines ask). */
+function GoogleIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 48 48" className={className} aria-hidden focusable="false">
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+    </svg>
+  );
+}
 
 /**
  * Four corner brackets only — short rounded L-shapes at each corner,
@@ -71,6 +83,8 @@ function CornerBrackets({ open }: { open: boolean }) {
   );
 }
 
+const noSubscribe = () => () => {};
+
 export function LoginForm() {
   const t = useT();
   const reduced = useReducedMotion();
@@ -97,6 +111,23 @@ export function LoginForm() {
 
   const { ref: emailRegisterRef, ...emailRegisterRest } = register("email");
 
+  // Errors handed back by the Google flow or a step-up request (?error=…).
+  // Read from the URL on the client only (null during SSR, no mismatch).
+  const urlError = useSyncExternalStore(
+    noSubscribe,
+    () => new URLSearchParams(window.location.search).get("error"),
+    () => null,
+  );
+  const urlNote =
+    urlError === "oauth_failed"
+      ? t("auth.errors.oauthFailed")
+      : urlError === "reauth"
+        ? t("auth.errors.reauthRequired")
+        : urlError === "rate_limited" || urlError === "unavailable"
+          ? loginFailureMessage(urlError)
+          : null;
+  const note = providerNote ?? urlNote;
+
   useEffect(() => {
     if (!emailOpen) return;
     clearErrors();
@@ -118,7 +149,8 @@ export function LoginForm() {
         return;
       }
       // Full navigation so middleware sees the new session cookie (chunked JWT).
-      const dest = result.onboardingCompleted ? "/app" : "/onboarding";
+      const back = safeReturnPath(new URLSearchParams(window.location.search).get("callbackUrl"));
+      const dest = result.onboardingCompleted ? (back ?? "/app") : "/onboarding";
       window.location.assign(dest);
     } catch {
       setSubmitNote(loginFailureMessage("unavailable"));
@@ -156,16 +188,22 @@ export function LoginForm() {
       <div className="mt-8 flex flex-col gap-3">
         <Button
           type="button"
-          className="h-11 w-full justify-center gap-2"
-          onClick={() => void signIn("cognito", { callbackUrl: "/app" })}
+          variant="outline"
+          className="h-11 w-full justify-center gap-2.5 border-glitch-border bg-glitch-surface text-glitch-text hover:bg-glitch-surface-2"
+          // Full navigation: the BFF binds the flow to this browser, then
+          // Identity runs the Google code + PKCE flow (GL-ADR-065).
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a route handler, not a page: it must be a full navigation
+          onClick={() => window.location.assign("/api/auth/oauth/google")}
+          data-testid="login-google"
         >
-          {t("auth.login.sso")}
+          <GoogleIcon className="size-[18px]" />
+          {t("auth.login.google")}
         </Button>
       </div>
 
-      {providerNote ? (
+      {note ? (
         <p className="mt-3 text-sm text-glitch-muted" role="status">
-          {providerNote}
+          {note}
         </p>
       ) : null}
 

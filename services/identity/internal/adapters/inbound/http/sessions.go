@@ -32,7 +32,7 @@ func sessionPrincipal(w http.ResponseWriter, r *http.Request, requireHash bool) 
 		}
 		hash = nil
 	}
-	return managesessions.Principal{Issuer: p.Issuer, Subject: p.Subject, Hash: hash}, true
+	return managesessions.Principal{Issuer: p.Issuer, Subject: p.Subject, Hash: hash, Family: p.SessionID}, true
 }
 
 func writeSessionError(w http.ResponseWriter, err error) {

@@ -1,0 +1,190 @@
+# Infrastructure alerts (GL-ADR-061), channel #alerts-infrastructure. Sources:
+# postgres-exporter, redis-exporter (multi-target: redis and redis-live),
+# Traefik, sqs-exporter (LocalStack SQS depth) and elasticsearch-exporter
+# (profile ai). Container resources have no exporter yet (PLANNED in
+# docs/observability/alert-catalog.md).
+groups:
+  - name: infrastructure
+    rules:
+      - alert: PostgresDown
+        # Every service stores its state here; nothing works without it.
+        expr: max(pg_up) == 0
+        for: 1m
+        labels: { priority: P0, severity: critical, channel: infrastructure, owner: team-platform, service: postgres, component: postgres }
+        annotations:
+          summary: PostgreSQL is not answering the exporter (pg_up = 0).
+          impact: All writes and most reads fail across every service. Payments wait, and the outboxes stop.
+          dashboard: http://localhost:3001/d/glitch-infra
+          logs: docker logs glitch-postgres --since 10m
+          traces: http://localhost:16686/search?tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#postgres-down
+      - alert: PostgresConnectionsHigh
+        expr: sum(pg_stat_activity_count) / max(pg_settings_max_connections) > 0.8
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, service: postgres, component: postgres }
+        annotations:
+          summary: "PostgreSQL uses {{ $value | humanizePercentage }} of max_connections."
+          impact: New connections will soon be refused, and requests will fail with 5xx.
+          dashboard: http://localhost:3001/d/glitch-infra
+          logs: docker logs glitch-postgres --since 10m
+          traces: http://localhost:16686/search?minDuration=1s
+          runbook: docs/observability/runbooks.md#postgres-connections
+      - alert: PostgresDeadlocks
+        expr: sum by (datname) (increase(pg_stat_database_deadlocks[10m])) > 0
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, service: postgres, component: postgres }
+        annotations:
+          summary: "{{ $value | humanize }} deadlock(s) in database {{ $labels.datname }} in 10 min."
+          impact: Some transactions were aborted and retried or failed (a lock-ordering bug).
+          dashboard: http://localhost:3001/d/glitch-infra
+          logs: docker logs glitch-postgres --since 15m
+          traces: http://localhost:16686/search?tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#postgres-deadlocks
+      - alert: RedisDown
+        # redis holds rate limits, caches and leaderboards; redis-live holds live
+        # presence and room state.
+        expr: redis_up == 0
+        for: 1m
+        labels: { priority: P1, severity: high, channel: infrastructure, owner: team-platform, service: redis, component: redis }
+        annotations:
+          summary: "{{ $labels.instance }} is down."
+          impact: Rate limits fail closed, leaderboards and caches are empty, and live presence breaks (redis-live).
+          dashboard: http://localhost:3001/d/glitch-infra
+          logs: docker logs glitch-redis --since 10m
+          traces: http://localhost:16686/search?tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#redis-down
+      - alert: RedisMemoryHigh
+        expr: redis_memory_used_bytes / (redis_memory_max_bytes > 0) > 0.9
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, service: redis, component: redis }
+        annotations:
+          summary: "{{ $labels.instance }} uses {{ $value | humanizePercentage }} of maxmemory."
+          impact: Keys start being evicted (cached leaderboards, presence).
+          dashboard: http://localhost:3001/d/glitch-infra
+          logs: docker logs glitch-redis --since 10m
+          traces: http://localhost:16686/search
+          runbook: docs/observability/runbooks.md#redis-memory
+      - alert: RedisEvictions
+        expr: increase(redis_evicted_keys_total[10m]) > 0
+        labels: { priority: P3, severity: info, channel: infrastructure, owner: team-platform, service: redis, component: redis }
+        annotations:
+          summary: "{{ $labels.instance }} evicted {{ $value | humanize }} keys in 10 min."
+          impact: Caches are colder; correctness is unaffected because Redis is never the source of truth.
+          dashboard: http://localhost:3001/d/glitch-infra
+          logs: docker logs glitch-redis --since 15m
+          traces: http://localhost:16686/search
+          runbook: docs/observability/runbooks.md#redis-memory
+      - alert: EdgeErrorRateHigh
+        # 5xx seen at the edge (Traefik), including backends that are unreachable.
+        expr: |
+          sum by (service) (rate(traefik_service_requests_total{code=~"5.."}[5m]))
+            / clamp_min(sum by (service) (rate(traefik_service_requests_total[5m])), 1e-9) > 0.05
+          and sum by (service) (rate(traefik_service_requests_total[5m])) > 0.2
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, component: traefik }
+        annotations:
+          summary: "Traefik route {{ $labels.service }} answers {{ $value | humanizePercentage }} of requests with 5xx."
+          impact: Users reaching this route through the gateway see errors.
+          dashboard: http://localhost:3001/d/glitch-infra
+          logs: docker logs glitch-traefik --since 10m
+          traces: http://localhost:16686/search?tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#edge-errors
+      - alert: TraefikConfigReloadFailed
+        expr: max(traefik_config_last_reload_success) == 0
+        for: 2m
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, component: traefik }
+        annotations:
+          summary: Traefik failed to load its latest dynamic configuration (still serving the previous one).
+          impact: New or changed routes are not live.
+          dashboard: http://localhost:3001/d/glitch-infra
+          logs: docker logs glitch-traefik --since 10m
+          traces: http://localhost:16686/search
+          runbook: docs/observability/runbooks.md#edge-errors
+      - alert: LocalStackDown
+        # The exporter runs but LocalStack does not answer: SNS/SQS/S3 are gone.
+        expr: max(sqs_exporter_up) == 0
+        for: 3m
+        labels: { priority: P1, severity: high, channel: infrastructure, owner: team-platform, service: localstack, component: localstack }
+        annotations:
+          summary: LocalStack does not answer SQS calls (SNS, SQS and S3 are unavailable).
+          impact: Domain events stop (outboxes wait, notifications, search indexing and sagas stall); uploads and media files fail.
+          dashboard: http://localhost:3001/d/glitch-infra
+          logs: docker logs glitch-localstack --since 10m
+          traces: http://localhost:16686/search?tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#localstack
+      - alert: SqsDeadLetters
+        # A message failed maxReceiveCount (5) deliveries and was parked. It is
+        # never retried by itself: someone has to look at it.
+        expr: sum by (queue) (sqs_queue_messages{kind="dlq", state="visible"}) > 0
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, component: sqs }
+        annotations:
+          summary: "{{ $value }} message(s) in the dead-letter queue of {{ $labels.queue }}."
+          impact: The consumer of this queue skipped these events (a missed notification, index update or saga step) until they are replayed.
+          dashboard: http://localhost:3001/d/glitch-infra
+          logs: '{service_name=~".+"} |= "sqs" | severity_text=~"WARN|ERROR"'
+          traces: http://localhost:16686/search?tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#sqs-backlog
+      - alert: SqsQueueBacklog
+        # More than 100 visible messages for 15 minutes without ever draining:
+        # the consumer is down or cannot keep up. realtime and moderation have
+        # no SQS consumer yet (realtime reads Redis; moderation is PLANNED), so
+        # they are excluded; their retention (4 days) bounds them.
+        expr: min_over_time(sqs_queue_messages{kind="main", state="visible", queue!~"glitch-local-(realtime|moderation)"}[15m]) > 100
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, component: sqs }
+        annotations:
+          summary: "{{ $labels.queue }} holds {{ $value }} messages and has not drained for 15 minutes."
+          impact: Its consumer lags; notifications, search updates or saga steps arrive late.
+          dashboard: http://localhost:3001/d/glitch-infra
+          logs: '{service_name=~".+"} |= "sqs"'
+          traces: http://localhost:16686/search
+          runbook: docs/observability/runbooks.md#sqs-backlog
+      - alert: ElasticsearchDown
+        # The exporter runs (profile ai) but the cluster does not answer.
+        expr: max(elasticsearch_node_stats_up) == 0
+        for: 3m
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-ai, service: elasticsearch, component: elasticsearch }
+        annotations:
+          summary: Elasticsearch does not answer its health check.
+          impact: Search and Ask fail; the search indexer leaves events on SQS until it is back.
+          dashboard: http://localhost:3001/d/glitch-infra
+          logs: docker logs glitch-elasticsearch --since 10m
+          traces: http://localhost:16686/search?service=search
+          runbook: docs/observability/runbooks.md#elasticsearch
+      - alert: ElasticsearchClusterRed
+        # A primary shard is unassigned: some indexed messages cannot be searched.
+        expr: max(elasticsearch_cluster_health_status{color="red"}) == 1
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-ai, service: elasticsearch, component: elasticsearch }
+        annotations:
+          summary: Elasticsearch cluster health is red.
+          impact: Search and Ask miss part of the history or fail.
+          dashboard: http://localhost:3001/d/glitch-infra
+          logs: docker logs glitch-elasticsearch --since 10m
+          traces: http://localhost:16686/search?service=search
+          runbook: docs/observability/runbooks.md#elasticsearch
+      - alert: ElasticsearchHeapHigh
+        expr: |
+          max(elasticsearch_jvm_memory_used_bytes{area="heap"})
+            / max(elasticsearch_jvm_memory_max_bytes{area="heap"}) > 0.9
+        for: 15m
+        labels: { priority: P3, severity: info, channel: infrastructure, owner: team-ai, service: elasticsearch, component: elasticsearch }
+        annotations:
+          summary: "Elasticsearch uses {{ $value | humanizePercentage }} of its heap."
+          impact: Searches slow down and the node may stop with an out-of-memory error.
+          dashboard: http://localhost:3001/d/glitch-infra
+          logs: docker logs glitch-elasticsearch --since 10m
+          traces: http://localhost:16686/search?service=search&minDuration=1s
+          runbook: docs/observability/runbooks.md#elasticsearch
+      - alert: InfraExporterDown
+        # Without the exporter, the alerts above go silent, so missing data is an alert too.
+        expr: up{job=~"postgres|redis|traefik|sqs"} == 0
+        for: 3m
+        labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform }
+        annotations:
+          summary: "Scrape of {{ $labels.job }} ({{ $labels.instance }}) fails: its infrastructure alerts are blind."
+          impact: No direct impact, but a real outage of {{ $labels.job }} would not be detected.
+          dashboard: http://localhost:3001/d/glitch-observability
+          logs: docker logs glitch-postgres-exporter / glitch-redis-exporter / glitch-sqs-exporter / glitch-traefik --since 10m
+          traces: http://localhost:16686/search
+          runbook: docs/observability/runbooks.md#telemetry-gap

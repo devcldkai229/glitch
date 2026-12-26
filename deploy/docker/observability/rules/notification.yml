@@ -1,0 +1,40 @@
+# Notification mobile push alerts (GL-ADR-069), channel #alerts-services.
+# Source: notification-worker (:9285, unit worker), role push. Labels are
+# bounded (result only): never a user, a device, a token or a notification id.
+# A worker that is down is ServiceUnitDown / ServiceDown; with push switched off
+# (NOTIFICATION_PUSH_ENABLED=false) the series are absent and nothing fires.
+groups:
+  - name: notification-push
+    rules:
+      - alert: NotificationPushFailing
+        # Share of send attempts that Expo refused or that errored (retry or
+        # failed). Skipped (already read) and device_gone (uninstalled app) are
+        # normal outcomes and only count in the denominator.
+        expr: |
+          sum(rate(notification_push_sent_total{job="notification", result=~"retry|failed"}[15m]))
+            / clamp_min(sum(rate(notification_push_sent_total{job="notification"}[15m])), 1e-9) > 0.2
+          and sum(increase(notification_push_sent_total{job="notification", result=~"retry|failed"}[15m])) >= 10
+        for: 10m
+        labels: { priority: P3, severity: info, channel: services, owner: team-messaging, service: notification, component: worker }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of mobile push attempts failed in the last 15 minutes."
+          impact: Phones get notifications late or not at all; the in-app inbox still shows every notification.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=notification
+          logs: '{service_name="notification", unit="worker"} |= "notification push"'
+          traces: http://localhost:16686/search?service=notification
+          runbook: docs/observability/runbooks.md#notification-push
+      - alert: NotificationPushStalled
+        # The dispatcher stamps every loop (every 2s when idle). Five minutes
+        # without one while the worker is up means it is stuck on Postgres.
+        expr: |
+          (time() - max(notification_push_last_run_timestamp_seconds{job="notification"})) > 300
+          and on () max(up{job="notification", unit="worker"}) == 1
+        for: 5m
+        labels: { priority: P3, severity: info, channel: services, owner: team-messaging, service: notification, component: worker }
+        annotations:
+          summary: "The push dispatcher has not finished a loop for {{ $value | humanizeDuration }}."
+          impact: Phones stop getting notifications; the in-app inbox still shows every notification.
+          dashboard: http://localhost:3001/d/glitch-services?var-service=notification
+          logs: '{service_name="notification", unit="worker"} |= "notification push"'
+          traces: http://localhost:16686/search?service=notification
+          runbook: docs/observability/runbooks.md#notification-push

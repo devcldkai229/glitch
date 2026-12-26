@@ -35,7 +35,7 @@
 
 | Target service | Runtime | Phạm vi và authoritative ownership | Bắt đầu |
 |---|---|---|---|
-| `services/identity` | Go | Profile, stable subject mapping, suspension projection; authentication qua AWS Cognito User Pools duy nhất (GL-ADR-019), RBAC vẫn thuộc Community | R1 |
+| `services/identity` | Go | Profile, stable subject mapping, suspension projection; authentication do chính Identity đảm nhiệm: mật khẩu argon2id, mã email, Google, cấp access/refresh token và JWKS (GL-ADR-065), RBAC vẫn thuộc Community | R1 |
 | `services/community` | Go | Communities, channel categories/channels, membership, invites, roles/RBAC, ban, owner transfer | R1 |
 | `services/messaging` | Go | Durable send/history/threads/reactions, sequences, dedup, revisions, outbox | R1 |
 | `services/realtime` | Go | WS connection/session delivery, presence, typing, fan-out, bounded buffers | R1 |

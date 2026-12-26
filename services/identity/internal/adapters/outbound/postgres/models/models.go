@@ -99,6 +99,23 @@ type UserBlock struct {
 
 func (UserBlock) TableName() string { return "identity.user_blocks" }
 
+// Friendship maps identity.friendships (00009): one row per unordered pair,
+// UserLowID < UserHighID. Status PENDING|ACCEPTED; decline/cancel/unfriend delete the row.
+type Friendship struct {
+	ID              uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
+	UserLowID       uuid.UUID  `gorm:"column:user_low_id;type:uuid"`
+	UserHighID      uuid.UUID  `gorm:"column:user_high_id;type:uuid"`
+	RequesterUserID uuid.UUID  `gorm:"column:requester_user_id;type:uuid"`
+	Status          string     `gorm:"column:status"`
+	RequestedAt     time.Time  `gorm:"column:requested_at"`
+	AcceptedAt      *time.Time `gorm:"column:accepted_at"`
+	CreatedAt       time.Time  `gorm:"column:created_at"`
+	UpdatedAt       time.Time  `gorm:"column:updated_at"`
+	Version         int64      `gorm:"column:version"`
+}
+
+func (Friendship) TableName() string { return "identity.friendships" }
+
 // UserSessionAudit maps identity.user_sessions_audit.
 type UserSessionAudit struct {
 	ID               uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
@@ -111,6 +128,7 @@ type UserSessionAudit struct {
 	RevocationReason *string    `gorm:"column:revocation_reason"`
 	IPPrefix         *string    `gorm:"column:ip_prefix;type:inet"`
 	UserAgentHash    []byte     `gorm:"column:user_agent_hash"`
+	RefreshFamilyID  *uuid.UUID `gorm:"column:refresh_family_id;type:uuid"`
 	CreatedAt        time.Time  `gorm:"column:created_at"`
 	UpdatedAt        time.Time  `gorm:"column:updated_at"`
 	Version          int64      `gorm:"column:version"`

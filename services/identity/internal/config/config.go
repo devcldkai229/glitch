@@ -6,20 +6,41 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/authcfg"
+	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 )
 
 // Config holds process configuration for the Identity API.
 type Config struct {
-	Port         string
-	DatabaseURL  string
-	Issuer       string
-	ClientID     string
-	JWKSURL      string
-	JWKSCacheTTL time.Duration
-	Region       string
-	UserPoolID   string
+	Port        string
+	DatabaseURL string
 
-	// LocalStack S3 (optional until avatar upload is used).
+	// Token issuer (GL-ADR-065): Identity signs the access tokens itself.
+	Issuer           string        // AUTH_ISSUER (https identifier, exact iss)
+	ClientID         string        // AUTH_CLIENT_ID (exact client_id)
+	SigningKeyFile   string        // AUTH_SIGNING_KEY_FILE (RSA PEM, outside the repo)
+	PreviousKeyFiles []string      // AUTH_PREVIOUS_KEY_FILES (comma-separated, still verified)
+	AccessTTL        time.Duration // AUTH_ACCESS_TTL, default 15m
+	RefreshTTL       time.Duration // AUTH_REFRESH_TTL, default 720h
+	PublicJWKSURL    string        // AUTH_PUBLIC_JWKS_URL, advertised in the discovery document
+
+	// Google sign-in (optional; all three Google values or none).
+	GoogleClientID     string
+	GoogleClientSecret string
+	GoogleRedirectURL  string // default http://localhost:<port>/auth/oauth/google/callback
+	GoogleHostedDomain string // optional: only accounts of this Workspace domain (signed hd claim)
+	WebBaseURL         string // WEB_BASE_URL, where the callback sends the browser (default http://localhost:3000)
+
+	// SMTP for verification and reset codes (Mailpit in dev).
+	SMTPAddr     string
+	SMTPFrom     string
+	SMTPUsername string
+	SMTPPassword string
+
+	// Object storage: LocalStack S3 or real S3 (S3_MODE=aws); optional.
+	S3Mode            string // S3_MODE: localstack (default) or aws
+	S3Profile         string // S3_AWS_PROFILE (aws mode)
 	S3Endpoint        string
 	S3PresignEndpoint string
 	S3Bucket          string
@@ -44,20 +65,37 @@ type Config struct {
 	// Community internal API (#61 ownership guard on deletion requests).
 	CommunityInternalURL string
 	CommunityInternalKey string
+
+	// Staff realm and ops tokens (GL-ADR-068). Empty OpsIssuer disables the
+	// realm: /ops and /internal/v1/ops routes answer 503.
+	OpsIssuer           string   // AUTH_OPS_ISSUER (https, differs from AUTH_ISSUER)
+	OpsSigningKeyFile   string   // AUTH_OPS_SIGNING_KEY_FILE (RSA PEM, outside the repo, not the user key)
+	OpsPreviousKeyFiles []string // AUTH_OPS_PREVIOUS_KEY_FILES
+	OpsMFAKeyFile       string   // AUTH_OPS_MFA_KEY_FILE (32-byte AES key, outside the repo)
+	OpsBFFKey           string   // OPS_BFF_KEY: only the ops BFF calls /ops/auth/*
+	// OPS_SERVICE_KEYS ("payment:<key>,…"): the key of each service that owns
+	// /ops/v1 routes; OPS_SERVICE_URLS overrides where Identity calls back.
+	OpsServiceKeys map[string]string
+	OpsServiceURLs map[string]string
 }
 
-// Load reads configuration from the environment. Cognito JWKS settings are required.
+// OpsEnabled reports whether the staff realm is configured.
+func (c Config) OpsEnabled() bool { return c.OpsIssuer != "" }
+
+// Load reads configuration from the environment. Issuer settings and a signing key are required.
 func Load(defaultPort string) (Config, error) {
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = defaultPort
 	}
 
-	ttl := 5 * time.Minute
-	if v := os.Getenv("JWKS_CACHE_TTL"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			ttl = d
-		}
+	accessTTL, err := durationEnv("AUTH_ACCESS_TTL", 15*time.Minute, time.Minute, time.Hour)
+	if err != nil {
+		return Config{}, err
+	}
+	refreshTTL, err := durationEnv("AUTH_REFRESH_TTL", 30*24*time.Hour, time.Hour, 90*24*time.Hour)
+	if err != nil {
+		return Config{}, err
 	}
 
 	s3TTL := 5 * time.Minute
@@ -72,12 +110,24 @@ func Load(defaultPort string) (Config, error) {
 	cfg := Config{
 		Port:                     port,
 		DatabaseURL:              strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		Region:                   strings.TrimSpace(os.Getenv("COGNITO_REGION")),
-		UserPoolID:               strings.TrimSpace(os.Getenv("COGNITO_USER_POOL_ID")),
-		ClientID:                 strings.TrimSpace(os.Getenv("COGNITO_CLIENT_ID")),
-		Issuer:                   strings.TrimSpace(os.Getenv("COGNITO_ISSUER")),
-		JWKSURL:                  strings.TrimSpace(os.Getenv("JWKS_URL")),
-		JWKSCacheTTL:             ttl,
+		Issuer:                   strings.TrimSpace(os.Getenv("AUTH_ISSUER")),
+		ClientID:                 strings.TrimSpace(os.Getenv("AUTH_CLIENT_ID")),
+		SigningKeyFile:           strings.TrimSpace(os.Getenv("AUTH_SIGNING_KEY_FILE")),
+		PreviousKeyFiles:         splitList(os.Getenv("AUTH_PREVIOUS_KEY_FILES")),
+		AccessTTL:                accessTTL,
+		RefreshTTL:               refreshTTL,
+		PublicJWKSURL:            strings.TrimSpace(os.Getenv("AUTH_PUBLIC_JWKS_URL")),
+		GoogleClientID:           strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
+		GoogleClientSecret:       strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
+		GoogleRedirectURL:        strings.TrimSpace(os.Getenv("GOOGLE_REDIRECT_URL")),
+		GoogleHostedDomain:       strings.TrimSpace(os.Getenv("GOOGLE_HOSTED_DOMAIN")),
+		WebBaseURL:               strings.TrimRight(strings.TrimSpace(os.Getenv("WEB_BASE_URL")), "/"),
+		SMTPAddr:                 strings.TrimSpace(os.Getenv("SMTP_ADDR")),
+		SMTPFrom:                 strings.TrimSpace(os.Getenv("SMTP_FROM")),
+		SMTPUsername:             strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
+		SMTPPassword:             os.Getenv("SMTP_PASSWORD"),
+		S3Mode:                   strings.TrimSpace(os.Getenv("S3_MODE")),
+		S3Profile:                strings.TrimSpace(os.Getenv("S3_AWS_PROFILE")),
 		S3Endpoint:               strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
 		S3PresignEndpoint:        strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
 		S3Bucket:                 strings.TrimSpace(os.Getenv("S3_BUCKET")),
@@ -92,6 +142,17 @@ func Load(defaultPort string) (Config, error) {
 		AccountDeletionGraceDays: 30,
 		CommunityInternalURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("COMMUNITY_INTERNAL_URL")), "/"),
 		CommunityInternalKey:     strings.TrimSpace(os.Getenv("COMMUNITY_INTERNAL_API_KEY")),
+		OpsIssuer:                strings.TrimSpace(os.Getenv("AUTH_OPS_ISSUER")),
+		OpsSigningKeyFile:        strings.TrimSpace(os.Getenv("AUTH_OPS_SIGNING_KEY_FILE")),
+		OpsPreviousKeyFiles:      splitList(os.Getenv("AUTH_OPS_PREVIOUS_KEY_FILES")),
+		OpsMFAKeyFile:            strings.TrimSpace(os.Getenv("AUTH_OPS_MFA_KEY_FILE")),
+		OpsBFFKey:                strings.TrimSpace(os.Getenv("OPS_BFF_KEY")),
+		OpsServiceKeys:           pairs(os.Getenv("OPS_SERVICE_KEYS"), nil),
+		OpsServiceURLs: pairs(os.Getenv("OPS_SERVICE_URLS"), map[string]string{
+			"community": "http://127.0.0.1:8082", "messaging": "http://127.0.0.1:8083", "subscription": "http://127.0.0.1:8086",
+			"media": "http://127.0.0.1:8087", "cosmetics": "http://127.0.0.1:8091", "publishing": "http://127.0.0.1:8092",
+			"broadcast": "http://127.0.0.1:8093", "commerce": "http://127.0.0.1:8094", "payment": "http://127.0.0.1:8096",
+		}),
 	}
 	if cfg.PrivacyPolicyVersion == "" {
 		cfg.PrivacyPolicyVersion = "2026-01-01"
@@ -107,14 +168,40 @@ func Load(defaultPort string) (Config, error) {
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
 	}
-	if err := cfg.resolveJWKS(); err != nil {
+	if err := authcfg.ValidateIssuer(cfg.Issuer); err != nil {
 		return Config{}, err
+	}
+	if cfg.ClientID == "" {
+		return Config{}, fmt.Errorf("AUTH_CLIENT_ID is required")
+	}
+	if cfg.SigningKeyFile == "" {
+		return Config{}, fmt.Errorf("AUTH_SIGNING_KEY_FILE is required (run tools/auth-keygen)")
+	}
+	if cfg.PublicJWKSURL == "" {
+		cfg.PublicJWKSURL = "http://localhost:" + port + "/.well-known/jwks.json"
+	}
+	if err := authcfg.ValidateJWKSURL(cfg.PublicJWKSURL); err != nil {
+		return Config{}, err
+	}
+	if cfg.WebBaseURL == "" {
+		cfg.WebBaseURL = "http://localhost:3000"
+	}
+	if err := validateOps(cfg); err != nil {
+		return Config{}, err
+	}
+	if cfg.GoogleClientID != "" || cfg.GoogleClientSecret != "" {
+		if cfg.GoogleClientID == "" || cfg.GoogleClientSecret == "" {
+			return Config{}, fmt.Errorf("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set together")
+		}
+		if cfg.GoogleRedirectURL == "" {
+			cfg.GoogleRedirectURL = "http://localhost:" + port + "/auth/oauth/google/callback"
+		}
+	}
+	if cfg.SMTPAddr != "" && cfg.SMTPFrom == "" {
+		cfg.SMTPFrom = "GLITCH <no-reply@glitch.local>"
 	}
 	if cfg.S3PresignEndpoint == "" {
 		cfg.S3PresignEndpoint = cfg.S3Endpoint
-	}
-	if cfg.S3Region == "" {
-		cfg.S3Region = cfg.Region
 	}
 	if cfg.S3Region == "" {
 		cfg.S3Region = "ap-southeast-1"
@@ -124,7 +211,7 @@ func Load(defaultPort string) (Config, error) {
 
 // S3Configured reports whether LocalStack S3 env is present.
 func (c Config) S3Configured() bool {
-	return c.S3Endpoint != "" && c.S3Bucket != ""
+	return s3conn.Enabled(c.S3Mode, c.S3Endpoint, c.S3Bucket)
 }
 
 // ResendConfigured reports whether Resend can send transactional mail.
@@ -132,44 +219,80 @@ func (c Config) ResendConfigured() bool {
 	return c.ResendAPIKey != "" && c.ResendFromEmail != ""
 }
 
-func (c *Config) resolveJWKS() error {
-	if c.ClientID == "" {
-		return fmt.Errorf("COGNITO_CLIENT_ID is required")
-	}
+// GoogleConfigured reports whether Google sign-in is enabled.
+func (c Config) GoogleConfigured() bool { return c.GoogleClientID != "" && c.GoogleClientSecret != "" }
 
-	derivedIssuer := ""
-	derivedJWKS := ""
-	if c.Region != "" && c.UserPoolID != "" {
-		derivedIssuer = fmt.Sprintf("https://cognito-idp.%s.amazonaws.com/%s", c.Region, c.UserPoolID)
-		derivedJWKS = derivedIssuer + "/.well-known/jwks.json"
-	}
+// SMTPConfigured reports whether verification and reset codes can be emailed over SMTP.
+func (c Config) SMTPConfigured() bool { return c.SMTPAddr != "" }
 
-	if c.Issuer == "" {
-		c.Issuer = derivedIssuer
+// validateOps refuses a half-configured staff realm, or one that shares the
+// user realm's issuer, signing key or internal key.
+func validateOps(c Config) error {
+	if !c.OpsEnabled() {
+		return nil
 	}
-	if c.JWKSURL == "" {
-		c.JWKSURL = derivedJWKS
+	if err := authcfg.ValidateIssuer(c.OpsIssuer); err != nil {
+		return fmt.Errorf("AUTH_OPS_ISSUER: %w", err)
 	}
-	if c.Issuer == "" || c.JWKSURL == "" {
-		return fmt.Errorf("requires COGNITO_REGION+COGNITO_USER_POOL_ID or COGNITO_ISSUER+JWKS_URL")
+	if strings.TrimRight(c.OpsIssuer, "/") == strings.TrimRight(c.Issuer, "/") {
+		return fmt.Errorf("AUTH_OPS_ISSUER must differ from AUTH_ISSUER")
 	}
-
-	if !strings.HasPrefix(c.Issuer, "https://cognito-idp.") || !strings.Contains(c.Issuer, ".amazonaws.com/") {
-		return fmt.Errorf("COGNITO_ISSUER must be https://cognito-idp.<region>.amazonaws.com/<poolId>")
+	if c.OpsSigningKeyFile == "" || c.OpsMFAKeyFile == "" {
+		return fmt.Errorf("AUTH_OPS_SIGNING_KEY_FILE and AUTH_OPS_MFA_KEY_FILE are required with AUTH_OPS_ISSUER (run cmd/auth-keygen)")
 	}
-	if !strings.HasPrefix(c.JWKSURL, "https://cognito-idp.") || !strings.HasSuffix(c.JWKSURL, "/.well-known/jwks.json") {
-		return fmt.Errorf("JWKS_URL must be https://cognito-idp.<region>.amazonaws.com/<poolId>/.well-known/jwks.json")
+	if c.OpsSigningKeyFile == c.SigningKeyFile {
+		return fmt.Errorf("AUTH_OPS_SIGNING_KEY_FILE must not be the user signing key")
 	}
-	if !strings.HasPrefix(c.JWKSURL, c.Issuer) {
-		return fmt.Errorf("JWKS_URL must match COGNITO_ISSUER")
+	if len(c.OpsBFFKey) < 32 {
+		return fmt.Errorf("OPS_BFF_KEY is required with AUTH_OPS_ISSUER (at least 32 characters)")
 	}
-	if derivedIssuer != "" && c.Issuer != derivedIssuer {
-		return fmt.Errorf("COGNITO_ISSUER does not match COGNITO_REGION/COGNITO_USER_POOL_ID")
+	if c.OpsBFFKey == c.InternalAPIKey {
+		return fmt.Errorf("OPS_BFF_KEY must differ from IDENTITY_INTERNAL_API_KEY")
 	}
-	if derivedJWKS != "" && c.JWKSURL != derivedJWKS {
-		return fmt.Errorf("JWKS_URL does not match COGNITO_REGION/COGNITO_USER_POOL_ID")
+	seen := map[string]bool{c.OpsBFFKey: true, c.InternalAPIKey: true}
+	for service, key := range c.OpsServiceKeys {
+		if len(key) < 32 || seen[key] {
+			return fmt.Errorf("OPS_SERVICE_KEYS: the key of %s must be at least 32 characters and unique", service)
+		}
+		seen[key] = true
 	}
 	return nil
+}
+
+// pairs reads "name:value,name:value" over the defaults in def.
+func pairs(s string, def map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range def {
+		out[k] = v
+	}
+	for _, p := range splitList(s) {
+		if name, v, ok := strings.Cut(p, ":"); ok && name != "" && v != "" {
+			out[strings.TrimSpace(name)] = strings.TrimSpace(v)
+		}
+	}
+	return out
+}
+
+func durationEnv(key string, def, lo, hi time.Duration) (time.Duration, error) {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < lo || d > hi {
+		return 0, fmt.Errorf("%s must be a duration between %s and %s", key, lo, hi)
+	}
+	return d, nil
+}
+
+func splitList(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // DefaultPort is the local development listen port for this service.

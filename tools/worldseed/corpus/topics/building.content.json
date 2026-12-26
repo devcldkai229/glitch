@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "building.content",
+  "label_vi": "Sáng tạo nội dung",
+  "label_en": "Content Creation",
+  "group": "building",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "video",
+      "âm thanh",
+      "ý tưởng"
+    ],
+    "en": [
+      "video",
+      "audio",
+      "creative routines"
+    ]
+  }
+}

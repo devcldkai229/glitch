@@ -26,6 +26,8 @@ export type WorkspaceHydrateNav = {
   isMember: boolean;
   isOwner: boolean;
   lettermark: string;
+  /** settings.topic_keys, primary first. */
+  topicKeys: string[];
 };
 
 export type WorkspaceHydrateResponse = {
@@ -43,6 +45,7 @@ export type WorkspaceMembersResponse = {
     displayName: string;
     handle: string;
     lettermark: string;
+    avatarSeed: string | null;
     nickname: string | null;
     joinedAt: string;
     roleIds: string[];

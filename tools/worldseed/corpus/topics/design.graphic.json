@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "design.graphic",
+  "label_vi": "Thiết kế đồ hoạ",
+  "label_en": "Graphic Design",
+  "group": "design",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "poster",
+      "chữ",
+      "khách hàng"
+    ],
+    "en": [
+      "posters",
+      "type",
+      "freelance"
+    ]
+  }
+}

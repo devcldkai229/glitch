@@ -4,7 +4,11 @@
   "projectType": "application",
   "root": "services/notification",
   "sourceRoot": "services/notification",
-  "tags": ["type:service", "lang:go", "scope:notification"],
+  "tags": [
+    "type:service",
+    "lang:go",
+    "scope:notification"
+  ],
   "targets": {
     "lint": {
       "executor": "nx:run-commands",
@@ -36,11 +40,16 @@
     },
     "build": {
       "executor": "nx:run-commands",
-      "outputs": ["{projectRoot}/bin"],
+      "outputs": [
+        "{projectRoot}/bin"
+      ],
       "options": {
         "cwd": "services/notification",
         "command": "go build -o bin/api ./cmd/api"
       }
     }
-  }
+  },
+  "implicitDependencies": [
+    "go-platform"
+  ]
 }

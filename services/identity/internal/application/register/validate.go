@@ -6,7 +6,7 @@ import (
 	"unicode"
 )
 
-// ValidateEmail checks a non-empty email shape (Cognito username = email).
+// ValidateEmail checks a non-empty email shape (the login is the email).
 func ValidateEmail(email string) bool {
 	email = strings.TrimSpace(email)
 	if email == "" || len(email) > 256 {
@@ -19,7 +19,7 @@ func ValidateEmail(email string) bool {
 	return addr.Address == email
 }
 
-// ValidatePassword enforces the Cognito pool policy used in live/dev (Lite).
+// ValidatePassword enforces the GLITCH password policy.
 // minimum_length=12, require upper, lower, number; symbols not required.
 func ValidatePassword(password string) bool {
 	if len(password) < 12 || len(password) > 256 {

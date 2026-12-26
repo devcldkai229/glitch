@@ -14,7 +14,7 @@ Policy: `.cursor/rules/glitch-aws-change-control.mdc` (GL-ADR-006). Terraform de
 
 | Root / file | Target | Notes |
 |---|---|---|
-| `infra/terraform/live/dev` | **Real AWS account** (`allowed_account_ids`, named profile) | Owns the live Cognito User Pool (`deletion_protection=ACTIVE`, `prevent_destroy`). State is outside the repo under `%USERPROFILE%\.glitch\tfstate\dev\`. Always go through `scripts/tf-dev.ps1` |
+| `infra/terraform/live/dev` | **Real AWS account** (`allowed_account_ids`, named profile) | Cognito retired (GL-ADR-065, pool deleted 2026-12-05); every remaining module is gated off by default. State is outside the repo under `%USERPROFILE%\.glitch\tfstate\dev\`. Always go through `scripts/tf-dev.ps1` |
 | `infra/terraform/live/local` | LocalStack `localhost:4566` | SNS/SQS/S3 only; no Cognito. Disposable state in the root (gitignored) |
 | `infra/terraform/modules/*` | Shared by both roots | A module change affects real AWS on the next `live/dev` apply. Review it as a live change |
 | `deploy/docker` | Local Compose | Volumes `postgres_data`, `redis_data`, `localstack_data` hold persistent dev data |
@@ -36,7 +36,7 @@ Any change that can create cost, modify real AWS, or destroy persistent data nee
 
 ## Invariants to preserve
 
-- `live/dev/provider.tf`: no `endpoints`, `localhost`, `4566`, `skip_*`, `access_key`. `live/local`: no Cognito module or `cognito-idp`. CI greps for both; keep those checks passing.
+- `live/dev/provider.tf`: no `endpoints`, `localhost`, `4566`, `skip_*`, `access_key`. Neither root has a Cognito module or `cognito-idp`. CI greps for these; keep those checks passing.
 - `live/dev` messaging/storage flags stay `false` unless the user approves enabling them.
 - Never commit `terraform.tfvars`, state, plans, `.terraform/`. Update `terraform.tfvars.example` with placeholders instead.
 - CI (`.github/workflows/ci.yml`) never gets AWS credentials, `plan`, `apply`, `helm` or deploy steps. Actions stay pinned by commit SHA.

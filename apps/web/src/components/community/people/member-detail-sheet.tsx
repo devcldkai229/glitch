@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import { UserAvatar } from "@/components/common/user-avatar";
 import { StatusBadge } from "@/components/community/status-badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -99,9 +100,7 @@ export function MemberDetailSheet({
           </SheetHeader>
           <div className="flex flex-col gap-4 px-4 pb-6">
             <div className="flex items-center gap-3">
-              <span className="flex size-14 items-center justify-center rounded-full bg-glitch-surface font-display text-lg font-semibold">
-                {live.lettermark}
-              </span>
+              <UserAvatar name={live.displayName} dicebearSeed={live.avatarSeed} size="lg" />
               <div>
                 <p className="text-sm text-glitch-text">
                   {live.nickname ? (

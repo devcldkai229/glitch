@@ -1,7 +1,7 @@
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 import { BUCKETS, rateLimit } from "@/lib/bff/rate-limit";
 import { appOriginFrom, BodyTooLarge, checkSameOrigin, readBoundedBody } from "@/lib/bff/request-guard";
 import { serviceUrl } from "@/lib/bff/services";
@@ -27,7 +27,7 @@ export async function POST(req: Request): Promise<Response> {
   if (checkSameOrigin(req.method, req.headers, appOriginFrom(process.env.NEXTAUTH_URL))) {
     return json(403, "FORBIDDEN", "Cross-origin request refused");
   }
-  const session = await getServerSession(authOptions);
+  const session = await getServerSession(bffAuthOptions);
   const token = session?.accessToken;
   if (!token || !session?.userId) return json(401, "unauthorized", "Sign in required");
   const retry = await rateLimit(`u:${session.userId}`, BUCKETS.user);

@@ -22,12 +22,14 @@ export function NotificationBellPopover({
   iconClassName,
   label,
   showLabel,
+  labelClassName,
   side = "right",
 }: {
   className?: string;
   iconClassName?: string;
   label?: string;
   showLabel?: boolean;
+  labelClassName?: string;
   side?: "top" | "bottom" | "left" | "right";
 }) {
   const t = useT();
@@ -49,7 +51,7 @@ export function NotificationBellPopover({
         }
       >
         <Bell className={cn("size-5", iconClassName)} aria-hidden />
-        {showLabel ? <span className="text-[10px]">{label ?? t("notif.alerts")}</span> : null}
+        {showLabel ? <span className={cn("text-[10px]", labelClassName)}>{label ?? t("notif.alerts")}</span> : null}
         {badge ? (
           <span className="absolute -top-0.5 -right-0.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-glitch-unread px-1 text-[10px] font-bold text-white ring-2 ring-glitch-bg">
             {badge}

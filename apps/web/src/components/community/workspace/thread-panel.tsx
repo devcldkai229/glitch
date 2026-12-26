@@ -1,5 +1,8 @@
 "use client";
 
+import { UserAvatar } from "@/components/common/user-avatar";
+import { MessageSticker } from "@/components/community/workspace/message-sticker";
+import { MessageAttachments } from "@/components/community/workspace/message-attachments";
 import { Lock, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -194,9 +197,13 @@ function ThreadBody({
               {formatMessageTime(parent.createdAt)}
             </time>
           </div>
-          <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-glitch-text/90">
-            {parent.status === "DELETED" ? t("workspace.messageDeleted") : parent.body}
-          </p>
+          {parent.status === "DELETED" || parent.body ? (
+            <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-glitch-text/90">
+              {parent.status === "DELETED" ? t("workspace.messageDeleted") : parent.body}
+            </p>
+          ) : null}
+          {parent.status !== "DELETED" && parent.sticker ? <MessageSticker sticker={parent.sticker} size="sm" /> : null}
+          {parent.status !== "DELETED" ? <MessageAttachments attachments={parent.attachments} /> : null}
           {parent.status !== "DELETED" ? (
             <MessageReactions
               communityId={liveBundle.communityId}
@@ -233,9 +240,7 @@ function ThreadBody({
           const a = memberById(liveBundle, r.authorId);
           return (
             <div key={r.id} className="flex gap-2.5">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-glitch-surface text-[10px] font-semibold text-glitch-text">
-                {a?.lettermark ?? "?"}
-              </span>
+              <UserAvatar name={a?.displayName ?? "?"} dicebearSeed={a?.avatarSeed} size="sm" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline gap-2">
                   <span className="text-sm font-medium text-glitch-text">
@@ -245,9 +250,11 @@ function ThreadBody({
                     {formatMessageTime(r.createdAt)}
                   </time>
                 </div>
-                <p className="mt-0.5 text-sm leading-relaxed text-glitch-text/90">
-                  {r.body}
-                </p>
+                {r.body ? (
+                  <p className="mt-0.5 whitespace-pre-wrap text-sm leading-relaxed text-glitch-text/90">{r.body}</p>
+                ) : null}
+                {r.sticker ? <MessageSticker sticker={r.sticker} size="sm" /> : null}
+                {r.attachments?.length ? <MessageAttachments attachments={r.attachments} /> : null}
               </div>
             </div>
           );

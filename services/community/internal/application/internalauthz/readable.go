@@ -18,6 +18,9 @@ type ReadableInput struct {
 	UserID      uuid.UUID
 	CommunityID uuid.UUID
 	Need        []string
+	// CategoryID keeps only the channels currently in that category
+	// (Publishing category Glints). Nil: every channel.
+	CategoryID *uuid.UUID
 }
 
 // ReadableResult lists the allowed channels (sorted by id) with the policy
@@ -68,9 +71,15 @@ func (h *ReadableHandler) Handle(ctx context.Context, in ReadableInput) (Readabl
 	out.AIEnabled = dir.AI.Enabled
 	out.AIDisabledChannels = dir.AI.DisabledChannelIDs
 
-	ids := make([]uuid.UUID, len(dir.Channels))
-	for i, c := range dir.Channels {
-		ids[i] = c.ID
+	ids := make([]uuid.UUID, 0, len(dir.Channels))
+	for _, c := range dir.Channels {
+		if in.CategoryID != nil && (c.CategoryID == nil || *c.CategoryID != *in.CategoryID) {
+			continue
+		}
+		ids = append(ids, c.ID)
+	}
+	if len(ids) == 0 {
+		return out, nil
 	}
 	batch, err := h.Repo.LoadAuthzBatch(ctx, in.UserID, ids)
 	if err != nil {

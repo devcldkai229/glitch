@@ -69,7 +69,13 @@ class FakeMessages:
         return {i: self.rows[i] for i in ids if i in self.rows}
 
     async def range(
-        self, channel_id: str, after_seq: int, *, before_seq: int | None = None, limit: int = 200
+        self,
+        channel_id: str,
+        after_seq: int,
+        *,
+        before_seq: int | None = None,
+        limit: int = 200,
+        reactions: bool = False,
     ) -> RangePage:
         items = sorted(
             (r for r in self.rows.values() if r.channel_id == channel_id and r.seq > after_seq), key=lambda r: r.seq

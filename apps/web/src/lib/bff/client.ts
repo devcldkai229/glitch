@@ -2,9 +2,13 @@
 
 import { signIn } from "next-auth/react";
 
+import { renewSession } from "./renew-session";
+
 /**
  * Browser fetch for same-origin BFF routes. The session cookie authenticates;
- * no token is ever attached here. 401 sends the user to /login.
+ * no token is ever attached here. A 401 first renews the session cookie
+ * (the access token may just have expired) and retries once; a second 401
+ * sends the user to /login.
  */
 
 export class BffError extends Error {
@@ -33,14 +37,19 @@ export async function bffFetch<T>(
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json", ...(init.headers ?? {}) };
   if (init.body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(path, {
-    method: init.method ?? "GET",
-    headers,
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
-    credentials: "same-origin",
-    cache: "no-store",
-    signal: init.signal,
-  });
+  const send = () =>
+    fetch(path, {
+      method: init.method ?? "GET",
+      headers,
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: init.signal,
+    });
+  let res = await send();
+  if (res.status === 401 && (await renewSession())) {
+    res = await send();
+  }
   if (res.status === 401) {
     toLogin();
     throw new BffError(401, "unauthorized", "Sign in required");

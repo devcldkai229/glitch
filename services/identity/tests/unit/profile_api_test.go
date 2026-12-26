@@ -90,13 +90,16 @@ func TestGetProfile_VisibilityPrivate(t *testing.T) {
 	putProfile(repo, "other", "bob")
 
 	h := &getprofile.Handler{Repo: repo}
-	viewerOther := getprofile.Viewer{Issuer: "https://cognito-idp.example.com/pool", Subject: "other"}
-	_, err := h.ByID(context.Background(), viewerOther, owner.ID)
-	if err != getprofile.ErrNotFound {
-		t.Fatalf("private to other: err=%v", err)
+	viewerOther := getprofile.Viewer{Issuer: "https://auth.glitch.test", Subject: "other"}
+	// A stranger sees a locked profile: basics only, no bio.
+	owner.Bio = strPtr("secret bio")
+	_ = repo.Update(context.Background(), owner)
+	v, err := h.ByID(context.Background(), viewerOther, owner.ID)
+	if err != nil || !v.Restricted || v.Bio != nil || v.Handle != "alice" {
+		t.Fatalf("private to other: %+v err=%v", v, err)
 	}
 
-	viewerOwner := getprofile.Viewer{Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-1"}
+	viewerOwner := getprofile.Viewer{Issuer: "https://auth.glitch.test", Subject: "sub-1"}
 	p, err := h.ByHandle(context.Background(), viewerOwner, "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -196,13 +199,15 @@ func TestHTTP_GetUserPrivateVisibility(t *testing.T) {
 	ir := &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}, byUser: map[uuid.UUID][]userprofile.TopicInterest{}}
 	mux := onboardingMux(repo, ir)
 
-	// okVerifier is sub-1 (owner of alice); private bob → 404
+	// okVerifier is sub-1 (owner of alice); private bob → locked view (basics only)
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/users/"+other.ID.String(), nil)
 	req.Header.Set("Authorization", "Bearer tok")
 	mux.ServeHTTP(rr, req)
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("private other status=%d body=%s", rr.Code, rr.Body.String())
+	body := rr.Body.String()
+	if rr.Code != http.StatusOK || !strings.Contains(body, `"restricted":true`) || strings.Contains(body, `"bio"`) ||
+		strings.Contains(body, `"locale"`) || strings.Contains(body, `"last_seen_at"`) {
+		t.Fatalf("private other status=%d body=%s", rr.Code, body)
 	}
 
 	// owner can read own private profile
@@ -215,6 +220,65 @@ func TestHTTP_GetUserPrivateVisibility(t *testing.T) {
 	}
 }
 
+// Another user's PUBLIC profile leaves out locale, timezone and last seen;
+// the owner still gets them.
+func TestHTTP_GetUserPublicProjection(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	owner := putProfile(repo, "sub-1", "alice")
+	other := putProfile(repo, "other", "bob")
+	seen := other.UpdatedAt
+	for _, p := range []*userprofile.Profile{&owner, &other} {
+		p.Locale, p.Timezone, p.LastSeenAt = strPtr("vi"), strPtr("Asia/Ho_Chi_Minh"), &seen
+		_ = repo.Update(context.Background(), *p)
+	}
+	ir := &memInterestRepo{catalog: map[string]userprofile.TopicCatalogEntry{}, byUser: map[uuid.UUID][]userprofile.TopicInterest{}}
+	mux := onboardingMux(repo, ir)
+	get := func(id uuid.UUID) (int, string) {
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/users/"+id.String(), nil)
+		req.Header.Set("Authorization", "Bearer tok")
+		mux.ServeHTTP(rr, req)
+		return rr.Code, rr.Body.String()
+	}
+	code, body := get(other.ID)
+	if code != http.StatusOK || strings.Contains(body, `"locale"`) || strings.Contains(body, `"timezone"`) ||
+		strings.Contains(body, `"last_seen_at"`) || !strings.Contains(body, `"handle":"bob"`) {
+		t.Fatalf("other: %d %s", code, body)
+	}
+	code, body = get(owner.ID)
+	if code != http.StatusOK || !strings.Contains(body, `"timezone":"Asia/Ho_Chi_Minh"`) {
+		t.Fatalf("self: %d %s", code, body)
+	}
+}
+
+type oneBlock struct{ blocker, blocked uuid.UUID }
+
+func (b oneBlock) Exists(_ context.Context, blocker, blocked uuid.UUID) (bool, error) {
+	return blocker == b.blocker && blocked == b.blocked, nil
+}
+
+// Someone the owner blocked cannot look the profile up (404, like an unknown
+// user); the owner can still see who they blocked.
+func TestGetProfile_BlockedViewerGets404(t *testing.T) {
+	t.Parallel()
+	repo := &memProfileRepo{byOIDC: map[string]userprofile.Profile{}}
+	alice := putProfile(repo, "sub-a", "alice")
+	bob := putProfile(repo, "sub-b", "bob")
+	h := &getprofile.Handler{Repo: repo, Blocks: oneBlock{blocker: alice.ID, blocked: bob.ID}}
+	asBob := getprofile.Viewer{Issuer: "https://auth.glitch.test", Subject: "sub-b"}
+	asAlice := getprofile.Viewer{Issuer: "https://auth.glitch.test", Subject: "sub-a"}
+	if _, err := h.ByID(context.Background(), asBob, alice.ID); err != getprofile.ErrNotFound {
+		t.Fatalf("blocked by id: %v", err)
+	}
+	if _, err := h.ByHandle(context.Background(), asBob, "alice"); err != getprofile.ErrNotFound {
+		t.Fatalf("blocked by handle: %v", err)
+	}
+	if v, err := h.ByID(context.Background(), asAlice, bob.ID); err != nil || v.ID != bob.ID {
+		t.Fatalf("blocker sees the blocked: %+v %v", v, err)
+	}
+}
+
 func TestProvision_Idempotent(t *testing.T) {
 	t.Parallel()
 	repo := newMemRepo()
@@ -222,7 +286,7 @@ func TestProvision_Idempotent(t *testing.T) {
 	h := &provision.Handler{Sync: syncH}
 
 	p1, err := h.Handle(context.Background(), provision.Input{
-		OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: "sub-x", PreferredHandle: "preferred",
+		OIDCIssuer: "https://auth.glitch.test", OIDCSubject: "sub-x", PreferredHandle: "preferred",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +295,7 @@ func TestProvision_Idempotent(t *testing.T) {
 		t.Fatalf("handle=%s", p1.HandleNormalized)
 	}
 	p2, err := h.Handle(context.Background(), provision.Input{
-		OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: "sub-x",
+		OIDCIssuer: "https://auth.glitch.test", OIDCSubject: "sub-x",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -263,7 +327,7 @@ func TestHTTP_HandleAvailabilityAndProvision(t *testing.T) {
 
 	rr = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, "/internal/users/provision", strings.NewReader(
-		`{"oidc_issuer":"https://cognito-idp.example.com/pool","oidc_subject":"sub-new","preferred_handle":"charlie"}`,
+		`{"oidc_issuer":"https://auth.glitch.test","oidc_subject":"sub-new","preferred_handle":"charlie"}`,
 	))
 	req.Header.Set("X-Glitch-Internal-Key", "test-internal-key")
 	mux.ServeHTTP(rr, req)

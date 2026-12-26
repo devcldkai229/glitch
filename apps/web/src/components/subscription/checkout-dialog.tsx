@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CreditCard, Landmark, Loader2, Lock, QrCode } from "lucide-react";
+import { CreditCard, Landmark, Lock, QrCode } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { newIdempotencyKey } from "@/hooks/use-community-access-token";
+import { useClickLock, usePaymentKey } from "@/hooks/payments/use-payment-action";
 import { useT } from "@/i18n/provider";
 import { bffFetch, BffError } from "@/lib/bff/client";
 import { money, type InvoiceWire } from "@/lib/subscription/live";
@@ -31,6 +31,21 @@ export type Subscriber = { type: "USER" | "COMMUNITY"; id: string };
 export const cardsKey = (s: Subscriber) => ["subscription", "cards", s.type, s.id] as const;
 
 type FieldError = "number" | "expiry" | "cvc" | "holder";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Polls a PENDING attempt (the provider was slow: 202) until it has a
+ * checkout link or a final status, for at most ~20 s.
+ */
+async function waitForPayment(a: PaymentWire): Promise<PaymentWire> {
+  let cur = a;
+  for (let i = 0; i < 12 && cur.status === "PENDING" && !cur.checkout_url; i++) {
+    await sleep(1500);
+    cur = await bffFetch<PaymentWire>(`${GW}/payments/${a.id}`);
+  }
+  return cur;
+}
 
 /**
  * Pays one invoice: PayOS (redirect to the QR / bank page) or a card (saved
@@ -59,8 +74,11 @@ export function CheckoutDialog({
   const [holder, setHolder] = useState("");
   const [fieldError, setFieldError] = useState<FieldError | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  // One key per dialog session: a double click or retry never pays twice.
-  const [idemKey] = useState(newIdempotencyKey);
+  // One key per intent to pay this invoice (provider + card), kept across a
+  // closed dialog: a retry after a lost answer replays, never pays twice;
+  // a final answer (paid, declined) retires it (GL-ADR-058).
+  const keys = usePaymentKey(`checkout:${invoice.id}`);
+  const guard = useClickLock();
 
   const cards = useQuery({
     queryKey: cardsKey(subscriber),
@@ -75,11 +93,13 @@ export function CheckoutDialog({
       setFieldError(null);
       setMessage(null);
       if (method === "PAYOS") {
-        const a = await bffFetch<PaymentWire>(`${GW}/invoices/${invoice.id}/checkout`, {
-          method: "POST",
-          headers: { "Idempotency-Key": idemKey },
-          body: { provider: "PAYOS" },
-        });
+        const a = await waitForPayment(
+          await bffFetch<PaymentWire>(`${GW}/invoices/${invoice.id}/checkout`, {
+            method: "POST",
+            headers: { "Idempotency-Key": keys.key("PAYOS") },
+            body: { provider: "PAYOS" },
+          }),
+        );
         if (a.checkout_url) window.location.assign(a.checkout_url);
         return a;
       }
@@ -108,20 +128,31 @@ export function CheckoutDialog({
         setCvc("");
         void qc.invalidateQueries({ queryKey: cardsKey(subscriber) });
       }
-      return bffFetch<PaymentWire>(`${GW}/invoices/${invoice.id}/checkout`, {
-        method: "POST",
-        headers: { "Idempotency-Key": idemKey },
-        body: { provider: "CARD", payment_method_id: pmId },
-      });
+      return waitForPayment(
+        await bffFetch<PaymentWire>(`${GW}/invoices/${invoice.id}/checkout`, {
+          method: "POST",
+          headers: { "Idempotency-Key": keys.key(`CARD|${pmId}`) },
+          body: { provider: "CARD", payment_method_id: pmId },
+        }),
+      );
     },
     onSuccess: (a) => {
+      if (a.status === "PENDING" && !a.checkout_url) {
+        // Still with the provider: keep the key (a retry replays) and say so.
+        setMessage(t("checkout.stillProcessing"));
+        return;
+      }
+      keys.retire();
       if (a.provider === "CARD" && a.status === "SUCCEEDED") {
         toast.success(t("checkout.succeeded"));
         onPaid();
         onOpenChange(false);
+      } else if (a.status !== "PENDING" && a.status !== "SUCCEEDED") {
+        setMessage(t(paymentOutcomeKey(a)));
       }
     },
     onError: (err: unknown) => {
+      keys.settle(err);
       const field = (err as { field?: FieldError }).field;
       if (field) {
         setFieldError(field);
@@ -154,7 +185,7 @@ export function CheckoutDialog({
   const amount = money(invoice.total_minor, invoice.currency);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(o) => (pay.isPending ? undefined : onOpenChange(o))}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("checkout.title", { number: invoice.number })}</DialogTitle>
@@ -252,11 +283,11 @@ export function CheckoutDialog({
         ) : null}
 
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={pay.isPending}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => pay.mutate()} disabled={pay.isPending}>
-            {pay.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Lock aria-hidden />}
+          <Button loading={pay.isPending} onClick={() => guard(() => pay.mutateAsync())}>
+            <Lock aria-hidden />
             {pay.isPending ? t("checkout.processing") : method === "PAYOS" ? t("checkout.openPayos") : t("checkout.payAmount", { amount })}
           </Button>
         </DialogFooter>

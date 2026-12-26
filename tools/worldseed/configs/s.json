@@ -1,0 +1,22 @@
+{
+  "profile": "S",
+  "seed": 20261126,
+  "as_of": "2026-11-26T15:59:00Z",
+  "targets": {
+    "users": 500,
+    "communities": 40,
+    "memberships": 3000,
+    "channels": 400,
+    "messages": 50000,
+    "conversation_sessions": 5000,
+    "threads": 1000,
+    "reactions": 30000,
+    "attachments_metadata": 1000,
+    "notifications": 20000,
+    "golden_questions": 50,
+    "history_months": 3
+  },
+  "status": "TARGET_NOT_GENERATED",
+  "requires_schema_audit": true,
+  "training_enabled": false
+}

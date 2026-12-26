@@ -9,7 +9,7 @@ export async function MarketingFooter() {
     <footer className="border-t border-glitch-border bg-glitch-bg">
       <div className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-12 sm:px-6 lg:flex-row lg:items-start lg:justify-between lg:px-8">
         <div className="max-w-sm">
-          <p className="font-display text-lg font-semibold text-glitch-text">
+          <p className="font-brand text-lg font-semibold text-glitch-text">
             GLITCH
           </p>
           <p className="mt-2 text-sm leading-relaxed text-glitch-muted">

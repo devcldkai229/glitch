@@ -1,7 +1,7 @@
 "use client";
 
-import { LogOut, Settings, UserRound, WalletCards } from "lucide-react";
-import { useSession } from "next-auth/react";
+import { Bell, LogOut, Settings, UserRound, WalletCards } from "lucide-react";
+import { useAppSession } from "@/hooks/use-app-session";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -28,7 +28,7 @@ type UserMenuProps = {
 };
 
 export function UserMenu({ user, compact = false, className }: UserMenuProps) {
-  const { status } = useSession();
+  const { status } = useAppSession();
   const { showNotice } = useShell();
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
@@ -39,24 +39,12 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
     if (!hasSession || signingOut) return;
     setSigningOut(true);
     try {
-      const res = await fetch("/api/auth/logout", {
+      await fetch("/api/auth/logout", {
         method: "POST",
         headers: { Accept: "application/json" },
       });
-      let cognitoLogoutUrl: string | undefined;
-      try {
-        const body = (await res.json()) as { cognitoLogoutUrl?: string };
-        cognitoLogoutUrl = body.cognitoLogoutUrl;
-      } catch {
-        /* ignore */
-      }
-      if (cognitoLogoutUrl) {
-        // Hosted UI logout is an absolute Cognito URL.
-        window.location.href = cognitoLogoutUrl;
-        return;
-      }
-      router.replace("/login");
-      router.refresh();
+      // A full load drops every in-memory cache (TanStack Query) of this account.
+      window.location.replace("/login");
     } catch {
       setSigningOut(false);
       showNotice(t("account.signOutFailedTitle"), t("account.signOutFailedBody"));
@@ -85,7 +73,7 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
           src={user.avatar}
           alt=""
           className={cn(
-            "rounded-full ring-1 ring-glitch-border",
+            "rounded-full object-cover ring-1 ring-glitch-border",
             compact ? "size-8" : "size-7",
           )}
         />
@@ -119,6 +107,10 @@ export function UserMenu({ user, compact = false, className }: UserMenuProps) {
           >
             <Settings />
             {t("account.settings")}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => router.push("/app/profile/settings/notifications")}>
+            <Bell />
+            {t("account.notifications")}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => router.push("/app/membership")}>
             <WalletCards />

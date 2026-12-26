@@ -22,8 +22,8 @@ from glitch_ai.auth.verifier import (
 )
 from glitch_ai.events.sqs import SqsConfig, parse_envelope
 
-ISS = "https://cognito-idp.ap-southeast-1.amazonaws.com/pool"
-JWKS = "https://cognito.test/jwks.json"
+ISS = "https://auth.glitch.test"
+JWKS = "https://auth.glitch.test/.well-known/jwks.json"
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 OTHER = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 

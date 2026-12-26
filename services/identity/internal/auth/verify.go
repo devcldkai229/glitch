@@ -25,14 +25,17 @@ type Claims struct {
 	Issuer   string
 	TokenUse string
 	ClientID string
+	// SessionID is the optional "sid" claim: the refresh-token family of
+	// an Identity-issued token. Empty when absent.
+	SessionID string
 }
 
-// Verifier validates Cognito access tokens.
+// Verifier validates Identity-issued access tokens.
 type Verifier interface {
 	Verify(ctx context.Context, bearer string) (Claims, error)
 }
 
-// JWKSVerifier fetches keys from a JWKS URL and validates Cognito access tokens.
+// JWKSVerifier fetches keys from a JWKS URL and validates Identity-issued access tokens.
 type JWKSVerifier struct {
 	Issuer       string
 	ClientID     string
@@ -243,11 +246,13 @@ func mapToClaims(m jwt.MapClaims, expectedClientID string) (Claims, error) {
 	if expectedClientID != "" && clientID != expectedClientID {
 		return Claims{}, ErrInvalidAudience
 	}
+	sid, _ := m["sid"].(string)
 	return Claims{
-		Subject:  sub,
-		Issuer:   iss,
-		TokenUse: tokenUse,
-		ClientID: clientID,
+		Subject:   sub,
+		Issuer:    iss,
+		TokenUse:  tokenUse,
+		ClientID:  clientID,
+		SessionID: sid,
 	}, nil
 }
 

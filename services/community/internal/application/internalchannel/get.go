@@ -23,6 +23,8 @@ type Result struct {
 	SlowmodeSeconds   *int
 	RetentionDays     *int
 	PermissionVersion int64
+	// UserLimit is the VOICE seat cap (nil = DefaultVoiceUserLimit); Media reads it.
+	UserLimit *int
 }
 
 // Handler loads channel detail without end-user JWT (internal key only).
@@ -49,5 +51,6 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 		SlowmodeSeconds:   detail.SlowmodeSeconds,
 		RetentionDays:     detail.RetentionDays,
 		PermissionVersion: detail.PermissionVersion,
+		UserLimit:         detail.UserLimit,
 	}, nil
 }

@@ -3,13 +3,14 @@ package ports
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/devcldkai229/glitch/services/messaging/internal/domain/message"
 	"github.com/google/uuid"
 )
 
-// UserResolver maps Cognito (issuer, subject) to an Identity user id.
+// UserResolver maps the token (issuer, subject) to an Identity user id.
 type UserResolver interface {
 	Resolve(ctx context.Context, issuer, subject string) (uuid.UUID, string, error)
 }
@@ -23,6 +24,18 @@ type AuthzResult struct {
 	SlowmodeSeconds *int
 	MutedUntil      *time.Time
 	TTL             time.Duration
+	// DirectConversationID is set (and CommunityID is Nil) when the channel is
+	// a 1:1 DM (GL-ADR-031); PeerUserID is the other participant.
+	DirectConversationID uuid.UUID
+	PeerUserID           uuid.UUID
+	// DenyReason explains a refused DM send: BLOCKING | DM_CLOSED | UNAVAILABLE.
+	DenyReason string
+}
+
+// Scoped reports whether the result names a stream the caller may use:
+// a community channel or a direct conversation.
+func (r AuthzResult) Scoped() bool {
+	return r.CommunityID != uuid.Nil || r.DirectConversationID != uuid.Nil
 }
 
 // AuthzChecker calls Community internal authz with cache.
@@ -108,6 +121,10 @@ var (
 	ErrThreadClosed = errors.New("messaging: thread closed")
 	// ErrReplyInvalid means reply_to does not name a message of the same channel.
 	ErrReplyInvalid = errors.New("messaging: reply target invalid")
+	// ErrDedupConflict means a concurrent send with the same client_message_id won.
+	ErrDedupConflict = errors.New("messaging: client dedup conflict")
+	// ErrStickerInvalid means the sticker does not exist or is not ACTIVE.
+	ErrStickerInvalid = errors.New("messaging: sticker invalid")
 	// ErrConflict means an optimistic-concurrency (If-Match) check failed.
 	ErrConflict = errors.New("messaging: version conflict")
 	// ErrLimitReached means a per-resource cap is full (e.g. 50 pins per channel).
@@ -126,15 +143,17 @@ type ObjectStore interface {
 
 // NewAsset is an upload intent row (#23): INITIATED, PENDING.
 type NewAsset struct {
-	ID               uuid.UUID
-	OwnerUserID      uuid.UUID
-	CommunityID      uuid.UUID
-	ObjectKey        string
-	Bucket           string
-	OriginalFilename string
-	ContentType      string
-	SizeBytes        int64
-	QuotaPerHour     int
+	ID          uuid.UUID
+	OwnerUserID uuid.UUID
+	CommunityID uuid.UUID // Nil for a DM upload
+	// DirectConversationID scopes a DM upload (GL-ADR-031); Nil for a community.
+	DirectConversationID uuid.UUID
+	ObjectKey            string
+	Bucket               string
+	OriginalFilename     string
+	ContentType          string
+	SizeBytes            int64
+	QuotaPerHour         int
 }
 
 // AssetForComplete is what #24 needs to verify an upload.
@@ -143,6 +162,8 @@ type AssetForComplete struct {
 	ContentType string
 	SizeBytes   int64
 	UploadState string
+	// Direct: a DM upload (no community plan, so no storage reservation to commit).
+	Direct bool
 }
 
 // AssetAccess is what #25 needs to decide and sign a download.
@@ -153,6 +174,7 @@ type AssetAccess struct {
 	OriginalFilename string
 	ScanState        string
 	UploadState      string
+	SizeBytes        int64
 	// Attached is set when the asset belongs to a message; ChannelID/MessageDeleted describe it.
 	Attached       bool
 	ChannelID      uuid.UUID
@@ -161,6 +183,18 @@ type AssetAccess struct {
 	// as message reads: a non-VISIBLE message's files are author/moderator only.
 	MessageAuthorID        *uuid.UUID
 	MessageModerationState string
+}
+
+// ChannelAttachment is one file of an active, visible channel message (Lens, AI-9).
+type ChannelAttachment struct {
+	AssetID     uuid.UUID
+	MessageID   uuid.UUID
+	ChannelSeq  int64
+	Filename    string
+	ContentType string
+	SizeBytes   int64
+	ScanState   string
+	CreatedAt   time.Time
 }
 
 // ScanJob is one leased PENDING asset for the scanner.
@@ -221,11 +255,17 @@ type SendInput struct {
 	Mentions        []ParsedMention
 	// AttachmentIDs are validated (≤10, unique) and attached atomically in the send TX.
 	AttachmentIDs []uuid.UUID
+	// StickerID sends a sticker (no attachments; the body may be empty).
+	StickerID *uuid.UUID
 	// ThreadID/ThreadRootID are set for a thread reply (#16): the reply shares the
 	// parent channel's seq and bumps the thread counters in the same transaction.
 	ThreadID     *uuid.UUID
 	ThreadRootID *uuid.UUID
-	Now          time.Time
+	// Direct is set for a DM send (CommunityID is Nil, ChannelID = Direct.ID).
+	Direct *Conversation
+	// Kind is USER when empty; BOT for assistant replies (botmessage).
+	Kind message.Kind
+	Now  time.Time
 }
 
 // MessageRow is a message loaded for API responses.
@@ -279,10 +319,13 @@ type MessageDTO struct {
 	ReplyTo     *ReplyPreview
 	Thread      *ThreadSummary
 	Attachments []AttachmentDTO
-	Reactions   []ReactionSummary
-	EditedAt    *time.Time
-	Deleted     bool
-	Pinned      bool
+	// Sticker is set for a sticker message (catalog metadata, no URLs: files are
+	// served by GET /v1/stickers/{id}/file).
+	Sticker   *StickerRef
+	Reactions []ReactionSummary
+	EditedAt  *time.Time
+	Deleted   bool
+	Pinned    bool
 	// ModerationState is VISIBLE | PENDING | RESTRICTED. Non-VISIBLE bodies are
 	// redacted for viewers other than the author and moderators (plan §5.2).
 	ModerationState string
@@ -290,6 +333,72 @@ type MessageDTO struct {
 	Redacted  bool
 	CreatedAt time.Time
 	Version   int64
+}
+
+// StickerRef is the sticker shown in a message.
+type StickerRef struct {
+	ID       uuid.UUID
+	PackID   uuid.UUID
+	PackName string
+	Name     string
+	NameVi   string
+	Emoji    *string
+	Animated bool
+	Width    int
+	Height   int
+}
+
+// StickerPack is one picker pack (catalog row, display + attribution fields).
+type StickerPack struct {
+	ID            uuid.UUID
+	Slug          string
+	Name          string
+	NameVi        string
+	Kind          string
+	Category      string
+	Source        string
+	License       string
+	Attribution   string
+	SourceURL     string
+	Animated      bool
+	StickerCount  int
+	TrayStickerID *uuid.UUID
+}
+
+// StickerItem is one sticker in a picker page, search result, favorites or recents.
+type StickerItem struct {
+	ID       uuid.UUID
+	PackID   uuid.UUID
+	Name     string
+	NameVi   string
+	Emoji    *string
+	Animated bool
+	Width    int
+	Height   int
+}
+
+// StickerFile locates a sticker variant in object storage.
+type StickerFile struct {
+	ObjectKey   string
+	ContentType string
+	SHA256      string
+}
+
+// StickerCatalog is the read/favorites side of the sticker feature.
+type StickerCatalog interface {
+	ListPacks(ctx context.Context) ([]StickerPack, error)
+	ListPackStickers(ctx context.Context, packID uuid.UUID, afterPosition, limit int) ([]StickerItem, error)
+	Search(ctx context.Context, terms []string, limit int) ([]StickerItem, error)
+	GetFile(ctx context.Context, id uuid.UUID, thumb bool) (StickerFile, error)
+	Favorites(ctx context.Context, userID uuid.UUID) ([]StickerItem, error)
+	AddFavorite(ctx context.Context, userID, stickerID uuid.UUID) error
+	RemoveFavorite(ctx context.Context, userID, stickerID uuid.UUID) error
+	Recents(ctx context.Context, userID uuid.UUID) ([]StickerItem, error)
+}
+
+// StickerObjects streams sticker files from object storage.
+type StickerObjects interface {
+	GetObject(ctx context.Context, objectKey string) (io.ReadCloser, int64, error)
 }
 
 // HistoryPage is a page of messages plus optional backfill reset.
@@ -309,7 +418,11 @@ type MessageRepository interface {
 	ListBefore(ctx context.Context, channelID uuid.UUID, beforeSeq int64, limit int) ([]message.Message, error)
 	ListAfter(ctx context.Context, channelID uuid.UUID, afterSeq int64, limit int) ([]message.Message, error)
 	LastSeq(ctx context.Context, channelID uuid.UUID) (int64, error)
+	// Enrich builds DTOs. With uuid.Nil as viewer nothing in them depends on
+	// who asked (Me is false), so they can be shared between readers.
 	Enrich(ctx context.Context, viewerID uuid.UUID, msgs []message.Message) ([]MessageDTO, error)
+	// MyReactions returns the emoji the viewer reacted with, per message.
+	MyReactions(ctx context.Context, viewerID uuid.UUID, messageIDs []uuid.UUID) (map[uuid.UUID][]string, error)
 	Edit(ctx context.Context, channelID, messageID, authorID uuid.UUID, newBody string, expectedVersion int64, revisionID, outboxID uuid.UUID, now time.Time) (message.Message, error)
 	Delete(ctx context.Context, channelID, messageID uuid.UUID, actorID uuid.UUID, asModerator bool, outboxID uuid.UUID, now time.Time) (message.Message, error)
 }
@@ -612,4 +725,41 @@ type PlanQuota interface {
 	Reserve(ctx context.Context, op uuid.UUID, subscriberType string, subscriberID uuid.UUID, feature string, units int64, lease time.Duration) error
 	Commit(ctx context.Context, op uuid.UUID, units int64) error
 	Release(ctx context.Context, op uuid.UUID) error
+}
+
+// Report is one member's report of a message (GL-ADR-056).
+type Report struct {
+	ID          uuid.UUID
+	CommunityID uuid.UUID
+	ChannelID   uuid.UUID
+	MessageID   uuid.UUID
+	ReporterID  uuid.UUID
+	Reason      string
+	Note        *string
+	State       string
+	ResolvedBy  *uuid.UUID
+	ResolvedAt  *time.Time
+	CreatedAt   time.Time
+}
+
+// ReportQueueItem is one reported message of a moderation queue: its latest
+// report, how many open reports it has and the reasons given.
+type ReportQueueItem struct {
+	Report  Report
+	Reports int
+	Reasons []string
+}
+
+// ReportRepository owns messaging.message_reports.
+type ReportRepository interface {
+	// Create inserts a report; created=false returns the reporter's existing one.
+	Create(ctx context.Context, r Report) (out Report, created bool, err error)
+	Get(ctx context.Context, id uuid.UUID) (Report, error)
+	// QueueChannels lists the channels with reports in state for a community.
+	QueueChannels(ctx context.Context, communityID uuid.UUID, state string) ([]uuid.UUID, error)
+	// Queue pages reports of a community in state, restricted to channels,
+	// grouped by message (latest report first), keyset on (created_at, id).
+	Queue(ctx context.Context, communityID uuid.UUID, state string, channels []uuid.UUID, beforeAt time.Time, beforeID uuid.UUID, limit int) ([]ReportQueueItem, error)
+	// Resolve closes every OPEN report of a message; it returns how many.
+	Resolve(ctx context.Context, messageID uuid.UUID, state string, by uuid.UUID, now time.Time) (int64, error)
 }

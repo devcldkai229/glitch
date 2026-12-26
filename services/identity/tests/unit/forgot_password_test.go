@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
-	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/confirmreset"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/forgotpassword"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
@@ -50,7 +49,7 @@ func (p *resetPool) ConfirmForgotPassword(ctx context.Context, email, code, pw s
 
 func (p *resetPool) InitiatePasswordAuth(_ context.Context, email, password string) (ports.AuthTokens, error) {
 	if p.passwords == nil || p.passwords[email] != password {
-		return ports.AuthTokens{}, cognito.ErrNotAuthorized
+		return ports.AuthTokens{}, ports.ErrNotAuthorized
 	}
 	return ports.AuthTokens{
 		AccessToken:  "access-after-reset",
@@ -62,20 +61,22 @@ func (p *resetPool) InitiatePasswordAuth(_ context.Context, email, password stri
 }
 
 type fakeMail struct {
-	err    error
-	to     string
-	sentPW string
-	calls  int
+	err     error
+	to      string
+	notices []string
+	calls   int
 }
 
-func (m *fakeMail) SendTempPassword(_ context.Context, to, pw string) error {
+func (m *fakeMail) SendCode(context.Context, string, string, string) error { return nil }
+
+func (m *fakeMail) SendNotice(_ context.Context, to, notice string) error {
 	m.calls++
 	m.to = to
-	m.sentPW = pw
+	m.notices = append(m.notices, notice)
 	return m.err
 }
 
-func resetMux(pool ports.CognitoUserPool, mail ports.TransactionalEmail) http.Handler {
+func resetMux(pool ports.CredentialProvider, mail ports.TransactionalEmail) http.Handler {
 	syncH := &syncprofile.Handler{Repo: nil}
 	return httpapi.NewMux(httpapi.Deps{
 		Verifier:       rejectV{},
@@ -93,11 +94,11 @@ func TestForgotPassword_AcceptedEvenIfUserMissing(t *testing.T) {
 	t.Parallel()
 	pool := &resetPool{
 		forgotFn: func(context.Context, string) error {
-			return cognito.ErrUserNotFound
+			return ports.ErrUserNotFound
 		},
 	}
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/forgot-password", strings.NewReader(
+	req := authPost("/auth/forgot-password", strings.NewReader(
 		`{"email":"missing@example.com"}`,
 	))
 	resetMux(pool, &fakeMail{}).ServeHTTP(rr, req)
@@ -109,7 +110,7 @@ func TestForgotPassword_AcceptedEvenIfUserMissing(t *testing.T) {
 func TestForgotPassword_InvalidEmail(t *testing.T) {
 	t.Parallel()
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/forgot-password", strings.NewReader(
+	req := authPost("/auth/forgot-password", strings.NewReader(
 		`{"email":"not-an-email"}`,
 	))
 	resetMux(&resetPool{}, &fakeMail{}).ServeHTTP(rr, req)
@@ -118,13 +119,18 @@ func TestForgotPassword_InvalidEmail(t *testing.T) {
 	}
 }
 
-func TestConfirmPasswordReset_OK_EmailsTempPassword(t *testing.T) {
+const resetPW = "Chosen-Pass-2026"
+
+func confirmBody(code, pw string) string {
+	return `{"email":"user@example.com","code":"` + code + `","new_password":"` + pw + `"}`
+}
+
+func TestConfirmPasswordReset_OK_SetsChosenPasswordAndNotifies(t *testing.T) {
 	t.Parallel()
 	pool := &resetPool{}
 	mail := &fakeMail{}
 	rr := httptest.NewRecorder()
-	body := `{"email":"user@example.com","code":"123456"}`
-	req := httptest.NewRequest(http.MethodPost, "/auth/confirm-password-reset", strings.NewReader(body))
+	req := authPost("/auth/confirm-password-reset", strings.NewReader(confirmBody("123456", resetPW)))
 	resetMux(pool, mail).ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
@@ -134,37 +140,34 @@ func TestConfirmPasswordReset_OK_EmailsTempPassword(t *testing.T) {
 	if out["email"] != "user@example.com" {
 		t.Fatalf("out=%v", out)
 	}
-	if out["new_password"] != nil || out["password"] != nil {
+	if strings.Contains(rr.Body.String(), resetPW) {
 		t.Fatal("password must not appear in response")
 	}
-	if mail.calls != 1 || mail.to != "user@example.com" || mail.sentPW == "" {
-		t.Fatalf("mail calls=%d to=%q pwEmpty=%v", mail.calls, mail.to, mail.sentPW == "")
+	if pool.lastPW != resetPW {
+		t.Fatalf("provider got %q, want the chosen password", pool.lastPW)
 	}
-	if pool.lastPW == "" || pool.lastPW != mail.sentPW {
-		t.Fatalf("cognito pw mismatch pool=%q mail=%q", pool.lastPW, mail.sentPW)
-	}
-	if !register.ValidatePassword(pool.lastPW) {
-		t.Fatalf("generated password fails policy")
-	}
-	if strings.Contains(rr.Body.String(), pool.lastPW) {
-		t.Fatal("temp password leaked in response body")
+	if mail.calls != 1 || mail.to != "user@example.com" || mail.notices[0] != ports.EmailNoticePasswordChanged {
+		t.Fatalf("mail calls=%d to=%q notices=%v", mail.calls, mail.to, mail.notices)
 	}
 }
 
-func TestConfirmPasswordReset_RejectsClientNewPassword(t *testing.T) {
+func TestConfirmPasswordReset_WeakOrMissingPassword(t *testing.T) {
 	t.Parallel()
-	pool := &resetPool{}
-	mail := &fakeMail{}
-	rr := httptest.NewRecorder()
-	// Client-supplied new_password must be ignored; server generates.
-	body := `{"email":"user@example.com","code":"123456","new_password":"ClientPass99xx"}`
-	req := httptest.NewRequest(http.MethodPost, "/auth/confirm-password-reset", strings.NewReader(body))
-	resetMux(pool, mail).ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status=%d", rr.Code)
-	}
-	if pool.lastPW == "ClientPass99xx" {
-		t.Fatal("must not use client new_password")
+	for _, body := range []string{
+		`{"email":"user@example.com","code":"123456"}`,
+		confirmBody("123456", "short"),
+		confirmBody("123456", "alllowercase12345"),
+	} {
+		pool := &resetPool{}
+		rr := httptest.NewRecorder()
+		req := authPost("/auth/confirm-password-reset", strings.NewReader(body))
+		resetMux(pool, &fakeMail{}).ServeHTTP(rr, req)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("body=%s status=%d", body, rr.Code)
+		}
+		if pool.lastPW != "" {
+			t.Fatal("provider must not be called with an invalid password")
+		}
 	}
 }
 
@@ -172,14 +175,12 @@ func TestConfirmPasswordReset_InvalidCode(t *testing.T) {
 	t.Parallel()
 	pool := &resetPool{
 		confirmFn: func(context.Context, string, string, string) error {
-			return cognito.ErrInvalidCode
+			return ports.ErrInvalidCode
 		},
 	}
 	mail := &fakeMail{}
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/confirm-password-reset", strings.NewReader(
-		`{"email":"user@example.com","code":"000000"}`,
-	))
+	req := authPost("/auth/confirm-password-reset", strings.NewReader(confirmBody("000000", resetPW)))
 	resetMux(pool, mail).ServeHTTP(rr, req)
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d", rr.Code)
@@ -189,58 +190,44 @@ func TestConfirmPasswordReset_InvalidCode(t *testing.T) {
 	}
 }
 
-func TestConfirmPasswordReset_MailFailAfterCognito(t *testing.T) {
+// The notice is best effort: the password is already changed.
+func TestConfirmPasswordReset_NoticeFailureStillOK(t *testing.T) {
 	t.Parallel()
 	pool := &resetPool{}
-	mail := &fakeMail{err: errors.New("resend down")}
+	mail := &fakeMail{err: errors.New("mail down")}
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/confirm-password-reset", strings.NewReader(
-		`{"email":"user@example.com","code":"123456"}`,
-	))
+	req := authPost("/auth/confirm-password-reset", strings.NewReader(confirmBody("123456", resetPW)))
 	resetMux(pool, mail).ServeHTTP(rr, req)
-	if rr.Code != http.StatusServiceUnavailable {
+	if rr.Code != http.StatusOK {
 		t.Fatalf("status=%d", rr.Code)
-	}
-	if pool.lastPW == "" {
-		t.Fatal("cognito should have been called before mail fail")
 	}
 }
 
-func TestConfirmPasswordReset_NoMailer(t *testing.T) {
+func TestConfirmPasswordReset_NoMailerStillOK(t *testing.T) {
 	t.Parallel()
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/confirm-password-reset", strings.NewReader(
-		`{"email":"user@example.com","code":"123456"}`,
-	))
+	req := authPost("/auth/confirm-password-reset", strings.NewReader(confirmBody("123456", resetPW)))
 	resetMux(&resetPool{}, nil).ServeHTTP(rr, req)
-	if rr.Code != http.StatusServiceUnavailable {
+	if rr.Code != http.StatusOK {
 		t.Fatalf("status=%d", rr.Code)
 	}
 }
 
-// Temp password emailed after reset must authenticate via USER_PASSWORD_AUTH login.
-func TestConfirmPasswordReset_TempPasswordCanLogin(t *testing.T) {
+// The chosen password authenticates afterwards.
+func TestConfirmPasswordReset_NewPasswordCanLogin(t *testing.T) {
 	t.Parallel()
 	pool := &resetPool{}
-	mail := &fakeMail{}
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/confirm-password-reset", strings.NewReader(
-		`{"email":"user@example.com","code":"123456"}`,
-	))
-	resetMux(pool, mail).ServeHTTP(rr, req)
+	req := authPost("/auth/confirm-password-reset", strings.NewReader(confirmBody("123456", resetPW)))
+	resetMux(pool, &fakeMail{}).ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("confirm status=%d body=%s", rr.Code, rr.Body.String())
 	}
-	if mail.sentPW == "" || !register.ValidatePassword(mail.sentPW) {
-		t.Fatalf("mailed password invalid for Cognito policy")
-	}
-
 	loginRR := httptest.NewRecorder()
-	loginBody := `{"email":"user@example.com","password":"` + mail.sentPW + `"}`
-	loginReq := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(loginBody))
+	loginReq := authPost("/auth/login", strings.NewReader(`{"email":"user@example.com","password":"`+resetPW+`"}`))
 	loginMux(pool).ServeHTTP(loginRR, loginReq)
 	if loginRR.Code != http.StatusOK {
-		t.Fatalf("login status=%d body=%s (temp password must work for login)", loginRR.Code, loginRR.Body.String())
+		t.Fatalf("login status=%d body=%s", loginRR.Code, loginRR.Body.String())
 	}
 	var tok map[string]any
 	_ = json.Unmarshal(loginRR.Body.Bytes(), &tok)

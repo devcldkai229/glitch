@@ -15,7 +15,8 @@
  * - Frames are handed to `onFrame`; the provider turns them into cache work.
  */
 
-import { backoffMs, closeAction, type ServerFrame } from "@/lib/realtime/routing";
+import { backoffMs, closeAction, retryAfterMs, type ServerFrame } from "@/lib/realtime/routing";
+import { renewSession } from "@/lib/bff/renew-session";
 
 export type ConnectionState = "idle" | "connecting" | "open" | "reconnecting" | "offline";
 
@@ -222,12 +223,15 @@ export class RealtimeConnection {
         void this.opts.refreshSession().finally(() => void this.connect());
         return;
       }
-      this.scheduleReconnect();
+      this.scheduleReconnect(retryAfterMs(e.code, e.reason));
     };
   }
 
   private async fetchTicket(): Promise<{ ticket: string; wsUrl: string | null } | "signed-out"> {
-    const res = await fetch("/api/realtime/ticket", { method: "POST", credentials: "same-origin", cache: "no-store" });
+    const send = () => fetch("/api/realtime/ticket", { method: "POST", credentials: "same-origin", cache: "no-store" });
+    let res = await send();
+    // An expired access token: renew the session cookie once, then retry.
+    if (res.status === 401 && (await renewSession())) res = await send();
     if (res.status === 401) return "signed-out";
     if (!res.ok) throw new Error(`ticket ${res.status}`);
     return (await res.json()) as { ticket: string; wsUrl: string | null };
@@ -244,10 +248,11 @@ export class RealtimeConnection {
     }
   }
 
-  private scheduleReconnect() {
+  private scheduleReconnect(minDelayMs = 0) {
     if (this.stopped) return;
     this.setState("reconnecting");
-    const delay = backoffMs(this.attempt++);
+    // A 4429 (node over its admission rate) sets a floor; jitter stays on top.
+    const delay = minDelayMs + backoffMs(this.attempt++);
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.connect(), delay);
   }

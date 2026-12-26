@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { IdentityApiError } from "@/lib/api/errors";
 import { resolveBatchProfiles } from "@/lib/api/identity-internal";
 import { messagingFetch } from "@/lib/api/messaging-server";
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 import { appOriginFrom, BodyTooLarge, checkSameOrigin, readBoundedBody } from "@/lib/bff/request-guard";
 import {
   collectProfileIds,
@@ -29,7 +29,7 @@ async function handle(req: Request, ctx: RouteCtx): Promise<Response> {
   if (checkSameOrigin(req.method, req.headers, appOriginFrom(process.env.NEXTAUTH_URL))) {
     return NextResponse.json({ error: "FORBIDDEN", message: "Cross-origin request refused" }, { status: 403 });
   }
-  const session = await getServerSession(authOptions);
+  const session = await getServerSession(bffAuthOptions);
   const token = session?.accessToken;
   if (!token) {
     return NextResponse.json({ error: "unauthorized", message: "Sign in required" }, { status: 401 });

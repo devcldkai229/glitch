@@ -5,7 +5,8 @@
 
 import { IdentityApiError } from "@/lib/api/errors";
 import type { ProfileRef } from "@/lib/community/mappers";
-import { identityUrl } from "@/lib/identity-url";
+import { avatarRef } from "@/lib/profile/avatar-ref";
+import { identityUrl, resolveIdentityApi } from "@/lib/identity-url";
 
 export type ResolveBatchItemDto = {
   id: string;
@@ -20,7 +21,13 @@ export type ResolveBatchItemDto = {
   avatar_object_key?: string | null;
 };
 
+/**
+ * The internal key only travels to Identity's own port (IDENTITY_INTERNAL_URL).
+ * The edge blocks /identity/internal (DRIFT-15), so without a direct URL the
+ * internal APIs are simply unavailable instead of leaking the key to Traefik.
+ */
 function internalKey(): string | null {
+  if (resolveIdentityApi().mode !== "direct") return null;
   const key = (process.env.IDENTITY_INTERNAL_KEY ?? "").trim();
   return key || null;
 }
@@ -68,7 +75,7 @@ export async function resolveBatchProfiles(
         displayName,
         handle,
         lettermark: displayName.slice(0, 1).toUpperCase(),
-        avatarSeed: it.avatar_kind === "DICEBEAR" ? (it.avatar_seed ?? null) : null,
+        avatarSeed: avatarRef(it),
       };
     }
     return out;

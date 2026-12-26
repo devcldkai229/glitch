@@ -35,6 +35,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/devcldkai229/glitch/libs/go/platform/coalesce"
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/singleflight"
 )
@@ -67,9 +68,15 @@ type Cache struct {
 	prefix string
 	sem    chan struct{}
 	sf     singleflight.Group
-	stats  stats
-	now    func() time.Time
-	rnd    func() float64
+	// Callers that want the same key or epoch at the same moment share one
+	// Redis read that starts after they arrived, so an answer is never older
+	// than their own read would have been. This keeps one hot key (everybody
+	// opening the same community) from saturating its Redis node.
+	gets     coalesce.Group[[]byte]
+	versions coalesce.Group[int64]
+	stats    stats
+	now      func() time.Time
+	rnd      func() float64
 }
 
 type stats struct {
@@ -280,7 +287,7 @@ func (c *Cache) get(ctx context.Context, key string, o Options, load loaderFn, d
 		}
 	}
 	full := c.prefix + key
-	raw, err := c.rdb.Get(ctx, full).Bytes()
+	raw, err := c.gets.Do(ctx, full, func(ctx context.Context) ([]byte, error) { return c.rdb.Get(ctx, full).Bytes() })
 	switch {
 	case err == nil:
 		var env envelope
@@ -492,12 +499,64 @@ func (c *Cache) Version(ctx context.Context, key string) (int64, error) {
 	if c == nil {
 		return 0, nil
 	}
-	n, err := initScript.Run(ctx, c.rdb, []string{c.prefix + key}, c.now().UnixMilli()).Int64()
+	full := c.prefix + key
+	n, err := c.versions.Do(ctx, full, func(ctx context.Context) (int64, error) {
+		// A script runs on the master: a replica could return an old epoch.
+		return initScript.Run(ctx, c.rdb, []string{full}, c.now().UnixMilli()).Int64()
+	})
 	if err != nil {
 		c.stats.redisErrors.Add(1)
 		return 0, fmt.Errorf("cachex: version %s: %w", key, err)
 	}
 	return n, nil
+}
+
+// Versions is Version for many counters in one round trip.
+func (c *Cache) Versions(ctx context.Context, keys []string) ([]int64, error) {
+	out := make([]int64, len(keys))
+	if c == nil || len(keys) == 0 {
+		return out, nil
+	}
+	pipe := c.rdb.Pipeline()
+	cmds := make([]*redis.Cmd, len(keys))
+	for i, k := range keys {
+		cmds[i] = initScript.EvalSha(ctx, pipe, []string{c.prefix + k}, c.now().UnixMilli())
+	}
+	_, _ = pipe.Exec(ctx) // per-command errors are read below
+	for i, cmd := range cmds {
+		n, err := cmd.Int64()
+		if err != nil { // e.g. NOSCRIPT on a node that has not seen the script
+			if n, err = c.Version(ctx, keys[i]); err != nil {
+				return nil, err
+			}
+		}
+		out[i] = n
+	}
+	return out, nil
+}
+
+// GetStrings is GetString for many keys in one round trip; ok is false when
+// any key is missing.
+func (c *Cache) GetStrings(ctx context.Context, keys []string) (vals []string, ok bool) {
+	if c == nil || len(keys) == 0 {
+		return nil, len(keys) == 0
+	}
+	pipe := c.rdb.Pipeline()
+	cmds := make([]*redis.StringCmd, len(keys))
+	for i, k := range keys {
+		cmds[i] = pipe.Get(ctx, c.prefix+k)
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		if !errors.Is(err, redis.Nil) {
+			c.stats.redisErrors.Add(1)
+		}
+		return nil, false
+	}
+	vals = make([]string, len(keys))
+	for i, cmd := range cmds {
+		vals[i] = cmd.Val()
+	}
+	return vals, true
 }
 
 // GetString reads a plain string value (immutable mappings).

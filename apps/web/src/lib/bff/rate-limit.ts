@@ -13,6 +13,10 @@ export type Bucket = { capacity: number; refillPerSec: number };
 export const BUCKETS = {
   publicIp: { capacity: 20, refillPerSec: 20 / 60 }, // 20/min burst, 20/min sustained
   user: { capacity: 120, refillPerSec: 10 }, // 120 burst, 600/min sustained
+  // Designer Studio asset uploads: their own budget so a large import never
+  // starves the rest of the app (and vice versa). The importer paces itself
+  // below this (≈4/s) and honours Retry-After.
+  designerUpload: { capacity: 30, refillPerSec: 5 },
   // One budget shared by every anonymous caller: caps email-sending auth
   // routes (sign-up, resend, forgot password) even across rotating IPs.
   publicGlobal: { capacity: 300, refillPerSec: 300 / 60 },
@@ -66,6 +70,15 @@ function getClient(): Client | null {
     /* fail open; ioredis reconnects */
   });
   return client;
+}
+
+/**
+ * The shared BFF cache Redis (null when CACHE_REDIS_ADDRS is unset). Used by
+ * short-lived one-time values such as mobile sign-in codes, which fail closed
+ * when Redis is down (unlike the limiter, which fails open).
+ */
+export function bffRedis(): Client | null {
+  return getClient();
 }
 
 /** Pure bucket math (shared with tests): returns [allowed, retryAfterMs, tokensLeft]. */

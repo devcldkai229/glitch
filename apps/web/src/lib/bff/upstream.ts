@@ -4,6 +4,7 @@
  */
 
 import { serviceUrl, type UpstreamService } from "@/lib/bff/services";
+import { log } from "@/lib/log";
 
 export const DEFAULT_TIMEOUT_MS = 8_000;
 
@@ -35,20 +36,28 @@ export async function upstreamRaw(
   const timer = setTimeout(() => ctrl.abort(), init.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const headers: Record<string, string> = { Accept: "application/json", ...(init.headers ?? {}) };
   if (init.token) headers.Authorization = `Bearer ${init.token}`;
+  const method = init.method ?? "GET";
+  const started = Date.now();
   try {
     const res = await fetch(serviceUrl(service, servicePathWithQuery), {
-      method: init.method ?? "GET",
+      method,
       headers,
       body: init.body,
       signal: ctrl.signal,
       cache: "no-store",
     });
     const text = res.status === 204 ? "" : await res.text();
+    if (res.status >= 500) {
+      // Never the path (ids, query) or the body: the service, the outcome and the trace id.
+      log.warn("bff: upstream 5xx", { upstream: service, method, status: res.status, duration_ms: Date.now() - started });
+    }
     return { status: res.status, headers: res.headers, text };
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") {
+      log.warn("bff: upstream timeout", { upstream: service, method, duration_ms: Date.now() - started });
       throw new UpstreamError(504, "timeout", `${service} timed out`);
     }
+    log.warn("bff: upstream unreachable", { upstream: service, method, duration_ms: Date.now() - started });
     throw new UpstreamError(502, "upstream_unavailable", `${service} is unreachable`);
   } finally {
     clearTimeout(timer);

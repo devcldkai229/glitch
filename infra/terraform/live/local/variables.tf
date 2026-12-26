@@ -29,17 +29,9 @@ variable "consumer_queues" {
     search       = "glitch-local-search"
     moderation   = "glitch-local-moderation"
     notification = "glitch-local-notification"
+    # Home & Discover read models (GL-ADR-033). The bootstrap script also sets
+    # its event_type filter; without one the consumer ignores other events.
+    community_discovery = "glitch-local-community-discovery"
   }
 }
 
-variable "uploads_bucket_name" {
-  description = "Private local S3 bucket for attachments and media uploads."
-  type        = string
-  default     = "glitch-local-uploads"
-}
-
-variable "assets_bucket_name" {
-  description = "Private local S3 bucket for avatars and application assets."
-  type        = string
-  default     = "glitch-local-assets"
-}

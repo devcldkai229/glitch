@@ -6,7 +6,7 @@ Browser access only through the web BFF: `/api/gw/search/v1/*` (search, ask canc
 
 ## Auth
 
-Public routes need a Cognito **access** token (`Authorization: Bearer`), verified by Search itself (RS256, issuer, `client_id`, `token_use=access`, expiry). `X-Glitch-*` headers, when present, must match the claims. The user comes from Identity `ResolveByOIDC` (ACTIVE only).
+Public routes need an Identity **access** token (`Authorization: Bearer`), verified by Search itself (RS256, issuer, `client_id`, `token_use=access`, expiry). `X-Glitch-*` headers, when present, must match the claims. The user comes from Identity `ResolveByOIDC` (ACTIVE only).
 
 | Case | Status |
 |---|---|
@@ -60,13 +60,15 @@ Only the asker; anyone else gets 404. Feedback body: `{rating: 1|-1, issue_type?
 
 ```json
 { "user_id": "…", "community_id": "…", "query": "…", "channel_ids": ["…"]?,
-  "time_range": {"from": "…", "to": "…"}?, "k": 8, "mode": "hybrid|lexical" }
+  "time_range": {"from": "…", "to": "…"}?, "k": 8, "mode": "hybrid|lexical",
+  "lens": {"channel_id": "…", "excluded_source_ids": ["…"], "max_sensitivity": "PUBLIC|PRIVATE"}? }
 → { "evidence": [{ "id": "E1", "chunk_id": "…|null", "channel_id": "…", "message_ids": ["…"],
                    "anchor_message_id": "…", "text": "[HH:mm] u:abcd: …", "score": 0.031, "created_at": "…" }],
+    "lens_evidence": [{ "id": "L1", "kind": "LENS", "artifact_id": "…", "anchor": "p.4", "sensitivity": "PRIVATE", "text": "…", … }],
     "acl_policy_version": 42, "ai_enabled": true }
 ```
 
-Evidence has passed both ACL layers and fresh hydration for `user_id`. Callers must not show it to anyone else. AI consent off → `evidence: []`, `ai_enabled: false`.
+Evidence has passed both ACL layers and fresh hydration for `user_id`. Callers must not show it to anyone else. `lens_evidence` is filled only when `lens` is given (Lens AI-9, see [events-lens.md](events-lens.md#retrieve-search-internal-extended)). AI consent off → `evidence: []`, `ai_enabled: false`.
 
 ## `POST /internal/v1/index/rebuild` → 202
 

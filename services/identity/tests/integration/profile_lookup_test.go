@@ -52,7 +52,7 @@ func TestProfileLookups_UseIndexesAndProjectedColumns(t *testing.T) {
 	repo := pgadapter.NewProfileRepo(db)
 	now := time.Now().UTC()
 	p := userprofile.Profile{
-		ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: "sub-lookup",
+		ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://auth.glitch.test", OIDCSubject: "sub-lookup",
 		Handle: "lookup_user", HandleNormalized: "lookup_user", DisplayName: "Lookup",
 		AvatarKind: userprofile.AvatarKindNone,
 		Status:     userprofile.UserStatusActive, ProfileVisibility: userprofile.VisibilityPublic,
@@ -152,7 +152,7 @@ func TestGetMe_ReadPathDoesNotBumpLastSeen(t *testing.T) {
 	ctx := context.Background()
 	seen := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
 	p := seedProfile(t, repo, userprofile.Profile{
-		ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: "sub-getme",
+		ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://auth.glitch.test", OIDCSubject: "sub-getme",
 		Handle: "getme_user", HandleNormalized: "getme_user", DisplayName: "GetMe",
 		AvatarKind: userprofile.AvatarKindNone, LastSeenAt: &seen,
 		Status: userprofile.UserStatusActive, ProfileVisibility: userprofile.VisibilityPublic,
@@ -204,7 +204,7 @@ func TestSoftDeletedHandle_Reusable(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 	old := seedProfile(t, repo, userprofile.Profile{
-		ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: "sub-old",
+		ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://auth.glitch.test", OIDCSubject: "sub-old",
 		Handle: "reuse_me", HandleNormalized: "reuse_me", DisplayName: "Old",
 		AvatarKind: userprofile.AvatarKindNone,
 		Status:     userprofile.UserStatusActive, ProfileVisibility: userprofile.VisibilityPublic,
@@ -231,7 +231,7 @@ func TestSoftDeletedHandle_Reusable(t *testing.T) {
 	}
 
 	replacement := seedProfile(t, repo, userprofile.Profile{
-		ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://cognito-idp.example.com/pool", OIDCSubject: "sub-new",
+		ID: uuid.Must(uuid.NewV7()), OIDCIssuer: "https://auth.glitch.test", OIDCSubject: "sub-new",
 		Handle: "reuse_me", HandleNormalized: "reuse_me", DisplayName: "New",
 		AvatarKind: userprofile.AvatarKindNone,
 		Status:     userprofile.UserStatusActive, ProfileVisibility: userprofile.VisibilityPublic,

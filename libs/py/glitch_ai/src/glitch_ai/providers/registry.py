@@ -27,6 +27,7 @@ from typing import Any
 
 import yaml
 
+from glitch_ai.opsflags import ops_flags
 from glitch_ai.providers.errors import (
     CircuitOpen,
     ProviderBusy,
@@ -34,8 +35,11 @@ from glitch_ai.providers.errors import (
     ProviderError,
     ProviderRateLimited,
     ProviderTimeout,
+    ProviderUnavailable,
 )
 from glitch_ai.providers.fake import FakeChat, FakeEmbedding
+from glitch_ai.providers.meta import DEFAULT_BASE_URL as META_BASE_URL
+from glitch_ai.providers.meta import MetaChat, MetaClient
 from glitch_ai.providers.ollama import OllamaChat, OllamaClient, OllamaEmbedding
 from glitch_ai.providers.ports import (
     ChatCapabilities,
@@ -49,6 +53,7 @@ from glitch_ai.providers.ports import (
 )
 from glitch_ai.providers.resilience import CircuitBreaker, ConcurrencyGate
 from glitch_ai.telemetry import metrics
+from glitch_ai.tracing import end_model_span, start_model_span
 
 PAID_PROVIDERS = frozenset({"bedrock", "meta"})
 KNOWN_PROVIDERS = frozenset({"ollama", "fake", *PAID_PROVIDERS})
@@ -63,6 +68,8 @@ class ChatProfile:
     max_out: int = 512
     timeout_s: float = 30.0
     temperature: float = 0.1
+    reasoning_effort: str | None = None
+    reasoning_budget: int | None = None
 
 
 @dataclass(frozen=True)
@@ -123,16 +130,33 @@ class ResilientChat:
             max_output_tokens=self.profile.max_out,
             temperature=self.profile.temperature,
             timeout_s=self.profile.timeout_s,
+            reasoning_effort=self.profile.reasoning_effort,
+            reasoning_budget=self.profile.reasoning_budget,
             metadata=dict(metadata or {}),
         )
 
     def _attempts(self) -> list[tuple[_Lane, bool]]:
         """(lane, is_retry) in order: every lane once, the last lane retried once on timeout."""
-        out = [(lane, False) for lane in self._lanes]
-        out.append((self._lanes[-1], True))
+        lanes = self._allowed()
+        out = [(lane, False) for lane in lanes]
+        out.append((lanes[-1], True))
         return out
 
+    def _allowed(self) -> list[_Lane]:
+        """The chain under the operators' switches and routing policy."""
+        if ops_flags.stopped(self.profile.name.split(".")[0]):
+            raise ProviderUnavailable("stopped by an operator")
+        lanes = [x for x in self._lanes if not ops_flags.provider_off(x.model.provider)]
+        if ops_flags.routing == "local_only":
+            lanes = [x for x in lanes if x.model.provider not in PAID_PROVIDERS]
+        elif ops_flags.routing == "local_first":
+            lanes.sort(key=lambda x: x.model.provider in PAID_PROVIDERS)
+        if not lanes:
+            raise ProviderUnavailable("no model is allowed by the operators")
+        return lanes
+
     async def generate(self, req: ChatRequest) -> ChatResult:
+        await ops_flags.ensure()
         last: ProviderError | None = None
         for lane, is_retry in self._attempts():
             if is_retry and not isinstance(last, _RETRY_SAME):
@@ -143,18 +167,19 @@ class ResilientChat:
                 last = e
                 continue
             started = time.perf_counter()
+            span = self._span(req, lane, is_retry)
             try:
                 async with lane.gate.slot():
                     result = await asyncio.wait_for(lane.model.generate(req), timeout=req.timeout_s)
             except TimeoutError:
                 lane.breaker.record_failure()
                 last = ProviderTimeout("timeout")
-                self._observe(req, lane, "timeout", started)
+                self._observe(req, lane, "timeout", started, span=span)
                 continue
             except ProviderBusy as e:
                 lane.breaker.release_trial()
                 last = e
-                self._observe(req, lane, "busy", started)
+                self._observe(req, lane, "busy", started, span=span)
                 continue
             except ProviderError as e:
                 if not isinstance(e, ProviderRateLimited):
@@ -162,13 +187,22 @@ class ResilientChat:
                 else:
                     lane.breaker.release_trial()
                 last = e
-                self._observe(req, lane, "error", started)
+                self._observe(req, lane, "error", started, span=span)
                 if not e.retryable:
                     raise
                 continue
+            except BaseException:
+                end_model_span(span, "cancelled")
+                raise
             lane.breaker.record_success()
             self._observe(
-                req, lane, "ok", started, tokens_in=result.usage.input_tokens, tokens_out=result.usage.output_tokens
+                req,
+                lane,
+                "ok",
+                started,
+                tokens_in=result.usage.input_tokens,
+                tokens_out=result.usage.output_tokens,
+                span=span,
             )
             if lane is not self._lanes[0]:
                 metrics.fallback.labels(task=self.profile.name).inc()
@@ -177,6 +211,7 @@ class ResilientChat:
 
     async def stream(self, req: ChatRequest) -> AsyncIterator[ChatDelta]:
         """Falls back only before the first delta; afterwards errors propagate."""
+        await ops_flags.ensure()
         last: ProviderError | None = None
         for lane, is_retry in self._attempts():
             if is_retry and not isinstance(last, _RETRY_SAME):
@@ -187,6 +222,7 @@ class ResilientChat:
                 last = e
                 continue
             started = time.perf_counter()
+            span = self._span(req, lane, is_retry)
             emitted = False
             try:
                 async with lane.gate.slot():
@@ -203,6 +239,7 @@ class ResilientChat:
                                     started,
                                     tokens_in=u.input_tokens if u else 0,
                                     tokens_out=u.output_tokens if u else 0,
+                                    span=span,
                                 )
                                 if lane is not self._lanes[0]:
                                     metrics.fallback.labels(task=self.profile.name).inc()
@@ -210,14 +247,14 @@ class ResilientChat:
                 return
             except TimeoutError:
                 lane.breaker.record_failure()
-                self._observe(req, lane, "timeout", started)
+                self._observe(req, lane, "timeout", started, span=span)
                 if emitted:
                     raise ProviderTimeout("timeout mid-stream") from None
                 last = ProviderTimeout("timeout")
                 continue
             except ProviderBusy as e:
                 lane.breaker.release_trial()
-                self._observe(req, lane, "busy", started)
+                self._observe(req, lane, "busy", started, span=span)
                 last = e
                 continue
             except ProviderError as e:
@@ -225,7 +262,7 @@ class ResilientChat:
                     lane.breaker.release_trial()
                 else:
                     lane.breaker.record_failure()
-                self._observe(req, lane, "error", started)
+                self._observe(req, lane, "error", started, span=span)
                 if emitted or not e.retryable:
                     raise
                 last = e
@@ -233,14 +270,39 @@ class ResilientChat:
             except (asyncio.CancelledError, GeneratorExit):
                 # Client went away: no verdict on the provider's health.
                 lane.breaker.release_trial()
-                self._observe(req, lane, "cancelled", started)
+                self._observe(req, lane, "cancelled", started, span=span)
                 raise
+            finally:
+                end_model_span(span, "incomplete")  # no-op once _observe ended it
         raise last or ProviderBusy("no lane available")
 
+    def _task(self, req: ChatRequest) -> str:
+        return req.metadata.get("task", self.profile.name)
+
+    def _span(self, req: ChatRequest, lane: _Lane, is_retry: bool) -> Any:
+        return start_model_span(
+            "chat",
+            lane.model.provider,
+            lane.model.model_id,
+            self._task(req),
+            lane_index=self._lanes.index(lane),
+            retry=is_retry,
+        )
+
     def _observe(
-        self, req: ChatRequest, lane: _Lane, outcome: str, started: float, *, tokens_in: int = 0, tokens_out: int = 0
+        self,
+        req: ChatRequest,
+        lane: _Lane,
+        outcome: str,
+        started: float,
+        *,
+        tokens_in: int = 0,
+        tokens_out: int = 0,
+        span: Any = None,
     ) -> None:
-        task = req.metadata.get("task", self.profile.name)
+        task = self._task(req)
+        if span is not None:
+            end_model_span(span, outcome, tokens_in=tokens_in, tokens_out=tokens_out)
         metrics.requests.labels(task=task, provider=lane.model.provider, outcome=outcome).inc()
         metrics.latency.labels(task=task, provider=lane.model.provider).observe(time.perf_counter() - started)
         if tokens_in or tokens_out:
@@ -270,24 +332,34 @@ class ResilientEmbedding:
         self._batch = batch_size
 
     async def embed(self, texts: list[str], kind: EmbedKind) -> list[list[float]]:
+        await ops_flags.ensure()
+        if ops_flags.provider_off(self.provider):
+            raise ProviderUnavailable("turned off by an operator")
         out: list[list[float]] = []
         for i in range(0, len(texts), self._batch):
             part = texts[i : i + self._batch]
             self._breaker.before_call()
             started = time.perf_counter()
+            span = start_model_span("embeddings", self.provider, self.model_id, f"embed.{self.profile.name}")
+            span.set_attribute("glitch.ai.batch_size", len(part))
             try:
                 async with self._gate.slot():
                     vectors = await self._model.embed(part, kind)
             except ProviderBusy:
                 self._breaker.release_trial()
+                end_model_span(span, "busy")
                 raise
-            except ProviderError:
+            except BaseException as e:
+                end_model_span(span, "error" if isinstance(e, ProviderError) else "cancelled")
+                if not isinstance(e, ProviderError):
+                    raise
                 self._breaker.record_failure()
                 metrics.requests.labels(
                     task=f"embed.{self.profile.name}", provider=self.provider, outcome="error"
                 ).inc()
                 raise
             self._breaker.record_success()
+            end_model_span(span, "ok")
             metrics.requests.labels(task=f"embed.{self.profile.name}", provider=self.provider, outcome="ok").inc()
             metrics.latency.labels(task=f"embed.{self.profile.name}", provider=self.provider).observe(
                 time.perf_counter() - started
@@ -315,6 +387,8 @@ class RegistryConfig:
                 max_out=int(p.get("max_out", 512)),
                 timeout_s=float(p.get("timeout_s", 30)),
                 temperature=float(p.get("temperature", 0.1)),
+                reasoning_effort=(str(p["reasoning_effort"]) if p.get("reasoning_effort") else None),
+                reasoning_budget=(int(p["reasoning_budget"]) if p.get("reasoning_budget") is not None else None),
             )
         for name, e in (raw.get("embeddings") or {}).items():
             provider, _ = split_ref(str(e["model"]))
@@ -336,11 +410,14 @@ class ProviderRegistry:
         self, config: RegistryConfig, *, allow_paid: bool | None = None, overrides: Mapping[str, str] | None = None
     ) -> None:
         self.config = config
+        for name in config.profiles:  # this process's use case, for the operators' switches
+            ops_flags.feature = ops_flags.feature or name.split(".")[0]
         if allow_paid is None:
             allow_paid = os.environ.get("AI_ALLOW_PAID_PROVIDERS", "false").lower() == "true"
         self.allow_paid = allow_paid
         self._overrides = dict(overrides or {})
         self._ollama: OllamaClient | None = None
+        self._meta: MetaClient | None = None
         self._gates: dict[str, ConcurrencyGate] = {}
         self._breakers: dict[str, CircuitBreaker] = {}
         self._chats: dict[str, ResilientChat] = {}
@@ -358,7 +435,10 @@ class ProviderRegistry:
                     raise ProviderConfigError(
                         f"{provider} is a paid provider; set AI_ALLOW_PAID_PROVIDERS=true after owner approval"
                     )
-                raise ProviderConfigError(f"{provider} adapter is not available in phase A")
+                if provider == "bedrock":
+                    raise ProviderConfigError("bedrock adapter is not available yet")
+                if provider == "meta" and not os.environ.get("META_API_KEY"):
+                    raise ProviderConfigError("meta is configured but META_API_KEY is empty")
 
     def _provider_cfg(self, provider: str) -> dict[str, Any]:
         return self.config.providers.get(provider, {})
@@ -392,6 +472,15 @@ class ProviderRegistry:
             self._ollama = OllamaClient(base, max_connections=int(cfg.get("max_connections", 16)))
         return self._ollama
 
+    def meta_client(self) -> MetaClient:
+        if self._meta is None:
+            cfg = self._provider_cfg("meta")
+            base = os.environ.get("META_BASE_URL") or str(cfg.get("base_url", META_BASE_URL))
+            self._meta = MetaClient(
+                os.environ.get("META_API_KEY", ""), base, max_connections=int(cfg.get("max_connections", 16))
+            )
+        return self._meta
+
     def fake(self, ref: str) -> FakeChat | FakeEmbedding:
         """Test hook: the fake instance behind `fake:<id>` refs."""
         return self._fakes[ref]
@@ -406,6 +495,14 @@ class ProviderRegistry:
                 model,
                 num_ctx=int(cfg.get("num_ctx", 4096)),
                 keep_alive=str(cfg.get("keep_alive", "30m")),
+            )
+        if provider == "meta":
+            cfg = self._provider_cfg("meta")
+            return MetaChat(
+                self.meta_client(),
+                model,
+                reasoning_effort=str(cfg.get("reasoning_effort", "minimal")),
+                reasoning_budget=int(cfg.get("reasoning_budget", 1024)),
             )
         if provider == "fake":
             inst = self._fakes.setdefault(ref, FakeChat(model))
@@ -457,8 +554,14 @@ class ProviderRegistry:
             split_ref(self._overrides.get(r, r))[0] == "ollama" for p in self.config.profiles.values() for r in p.chain
         ):
             out["ollama"] = await self.ollama_client().ping()
+        if self._meta is not None or any(
+            split_ref(self._overrides.get(r, r))[0] == "meta" for p in self.config.profiles.values() for r in p.chain
+        ):
+            out["meta"] = await self.meta_client().ping()
         return out
 
     async def aclose(self) -> None:
         if self._ollama is not None:
             await self._ollama.aclose()
+        if self._meta is not None:
+            await self._meta.aclose()

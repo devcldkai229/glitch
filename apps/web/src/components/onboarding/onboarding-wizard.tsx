@@ -59,7 +59,7 @@ export function OnboardingWizard() {
         >
           <Link
             href="/"
-            className="font-display text-xl font-semibold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
+            className="font-brand text-xl font-semibold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-glitch-accent"
           >
             GLITCH
           </Link>

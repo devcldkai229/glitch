@@ -1,0 +1,55 @@
+{{- $root := . }}
+{{- range $svc, $cfg := .Values.services }}
+{{- $units := prepend (default (list) $cfg.workers) "api" }}
+{{- range $unit := $units }}
+{{- $ctx := dict "root" $root "svc" $svc "unit" $unit "cfg" $cfg }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "glitch.unitName" $ctx }}
+  labels:
+    {{- include "glitch.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ $root.Values.podDefaults.replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "glitch.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "glitch.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "glitch.podSecurity" $ctx | nindent 6 }}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: {{ $unit }}
+          image: {{ include "glitch.image" $ctx }}
+          imagePullPolicy: {{ $root.Values.global.imagePullPolicy }}
+          command: ["/app/{{ $unit }}"]
+          {{- include "glitch.env" $ctx | nindent 10 }}
+          {{- include "glitch.containerSecurity" $ctx | nindent 10 }}
+          resources:
+            {{- toYaml $root.Values.podDefaults.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          {{- if eq $unit "api" }}
+          ports:
+            - name: http
+              containerPort: {{ $cfg.port }}
+          readinessProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+{{- end }}
+{{- end }}

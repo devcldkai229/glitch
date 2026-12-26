@@ -15,10 +15,10 @@ alwaysApply: true
 
 ## Authentication and authorization
 
-- Target: AWS Cognito User Pools only, OIDC Authorization Code + PKCE (GL-ADR-019); no Keycloak. Do not treat email/password Credentials stubs as the production design.
-- Offline JWT/JWKS fixtures belong only in isolated tests; never trust their issuer/keys in application runtime. Real Cognito login/integration tests require a separately approved environment; choosing Cognito does not authorize AWS operations.
+- Identity is the token issuer (GL-ADR-065, replaces the provider part of GL-ADR-019): argon2id passwords, email codes, Google code + PKCE, RS256 access tokens with JWKS, rotating refresh tokens. Cognito was retired (pool deleted 2026-12-05); no Keycloak, no paid IdP without an ADR and a cost estimate. Contract: `docs/architecture/auth-login.md`.
+- Test JWT/JWKS fixtures belong only in `tests/`; never trust their issuer/keys in application runtime. The signing key lives outside the repo (`AUTH_SIGNING_KEY_FILE`).
 - Verify JWT signature, issuer, audience, expiry, and algorithm allowlist. Reject `alg=none` and algorithm confusion.
-- For Cognito, distinguish `token_use`: validate app-client binding via `aud` for ID tokens and `client_id` for access tokens, plus scopes/resource audience where configured. Do not treat an ID token or NextAuth session JWT as an API access token. See `docs/database/design-review.md` for the pending integration contract.
+- Accept only `token_use=access` with the configured `client_id` and `AUTH_ISSUER`. Do not treat an ID token or NextAuth session JWT as an API access token.
 - Actor identity comes from verified security context — never from client-supplied `user_id` alone.
 - Every tenant/community/channel command and sensitive read needs authorization. Community is the policy authority; Search/RAG must recheck ACL before returning content.
 - Protect IDOR/BOLA, BFLA, mass assignment, and cross-tenant enumeration. Private resources must not leak via inconsistent 404/403 messaging or timing where policy requires concealment.

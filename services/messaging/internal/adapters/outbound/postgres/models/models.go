@@ -10,7 +10,7 @@ import (
 type ChannelSequence struct {
 	ID              uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
 	ChannelID       uuid.UUID  `gorm:"column:channel_id;type:uuid"`
-	CommunityID     uuid.UUID  `gorm:"column:community_id;type:uuid"`
+	CommunityID     *uuid.UUID `gorm:"column:community_id;type:uuid"` // NULL for a direct conversation (00014)
 	LastSeq         int64      `gorm:"column:last_seq"`
 	Epoch           int32      `gorm:"column:epoch"`
 	UpdatedAtSource *time.Time `gorm:"column:updated_at_source"`
@@ -23,29 +23,31 @@ func (ChannelSequence) TableName() string { return "messaging.channel_sequences"
 
 // Message maps messaging.messages.
 type Message struct {
-	ID                  uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
-	CommunityID         uuid.UUID  `gorm:"column:community_id;type:uuid"`
-	ChannelID           uuid.UUID  `gorm:"column:channel_id;type:uuid"`
-	ChannelSeq          int64      `gorm:"column:channel_seq"`
-	AuthorUserID        *uuid.UUID `gorm:"column:author_user_id;type:uuid"`
-	ClientMessageID     *uuid.UUID `gorm:"column:client_message_id;type:uuid"`
-	BodyText            *string    `gorm:"column:body_text"`
-	BodyFormat          string     `gorm:"column:body_format"`
-	ReplyToMessageID    *uuid.UUID `gorm:"column:reply_to_message_id;type:uuid"`
-	ThreadRootMessageID *uuid.UUID `gorm:"column:thread_root_message_id;type:uuid"`
-	Kind                string     `gorm:"column:kind"`
-	Status              string     `gorm:"column:status"`
-	ContentRevision     int32      `gorm:"column:content_revision"`
-	EditedAt            *time.Time `gorm:"column:edited_at"`
-	DeletedAt           *time.Time `gorm:"column:deleted_at"`
-	DeleteReason        *string    `gorm:"column:delete_reason"`
-	PinnedAt            *time.Time `gorm:"column:pinned_at"`
-	AttachmentsCount    int16      `gorm:"column:attachments_count"`
-	ExpiresAt           *time.Time `gorm:"column:expires_at"`
-	ModerationState     string     `gorm:"column:moderation_state"`
-	CreatedAt           time.Time  `gorm:"column:created_at"`
-	UpdatedAt           time.Time  `gorm:"column:updated_at"`
-	Version             int64      `gorm:"column:version"`
+	ID                   uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
+	CommunityID          *uuid.UUID `gorm:"column:community_id;type:uuid"`           // NULL for a DM (00014)
+	DirectConversationID *uuid.UUID `gorm:"column:direct_conversation_id;type:uuid"` // = ChannelID for a DM
+	ChannelID            uuid.UUID  `gorm:"column:channel_id;type:uuid"`
+	ChannelSeq           int64      `gorm:"column:channel_seq"`
+	AuthorUserID         *uuid.UUID `gorm:"column:author_user_id;type:uuid"`
+	ClientMessageID      *uuid.UUID `gorm:"column:client_message_id;type:uuid"`
+	BodyText             *string    `gorm:"column:body_text"`
+	BodyFormat           string     `gorm:"column:body_format"`
+	ReplyToMessageID     *uuid.UUID `gorm:"column:reply_to_message_id;type:uuid"`
+	ThreadRootMessageID  *uuid.UUID `gorm:"column:thread_root_message_id;type:uuid"`
+	Kind                 string     `gorm:"column:kind"`
+	Status               string     `gorm:"column:status"`
+	ContentRevision      int32      `gorm:"column:content_revision"`
+	EditedAt             *time.Time `gorm:"column:edited_at"`
+	DeletedAt            *time.Time `gorm:"column:deleted_at"`
+	DeleteReason         *string    `gorm:"column:delete_reason"`
+	PinnedAt             *time.Time `gorm:"column:pinned_at"`
+	AttachmentsCount     int16      `gorm:"column:attachments_count"`
+	StickerID            *uuid.UUID `gorm:"column:sticker_id;type:uuid"`
+	ExpiresAt            *time.Time `gorm:"column:expires_at"`
+	ModerationState      string     `gorm:"column:moderation_state"`
+	CreatedAt            time.Time  `gorm:"column:created_at"`
+	UpdatedAt            time.Time  `gorm:"column:updated_at"`
+	Version              int64      `gorm:"column:version"`
 }
 
 func (Message) TableName() string { return "messaging.messages" }
@@ -85,20 +87,21 @@ func (MessageIdempotencyKey) TableName() string { return "messaging.message_idem
 
 // Thread maps messaging.threads.
 type Thread struct {
-	ID              uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
-	CommunityID     uuid.UUID  `gorm:"column:community_id;type:uuid"`
-	ChannelID       uuid.UUID  `gorm:"column:channel_id;type:uuid"`
-	RootMessageID   uuid.UUID  `gorm:"column:root_message_id;type:uuid"`
-	CreatedByUserID uuid.UUID  `gorm:"column:created_by_user_id;type:uuid"`
-	Name            *string    `gorm:"column:name"`
-	State           string     `gorm:"column:state"`
-	ReplyCount      int64      `gorm:"column:reply_count"`
-	LastReplySeq    *int64     `gorm:"column:last_reply_seq"`
-	ArchivedAt      *time.Time `gorm:"column:archived_at"`
-	LockedAt        *time.Time `gorm:"column:locked_at"`
-	CreatedAt       time.Time  `gorm:"column:created_at"`
-	UpdatedAt       time.Time  `gorm:"column:updated_at"`
-	Version         int64      `gorm:"column:version"`
+	ID                   uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
+	CommunityID          *uuid.UUID `gorm:"column:community_id;type:uuid"` // NULL for a DM thread (00016)
+	DirectConversationID *uuid.UUID `gorm:"column:direct_conversation_id;type:uuid"`
+	ChannelID            uuid.UUID  `gorm:"column:channel_id;type:uuid"`
+	RootMessageID        uuid.UUID  `gorm:"column:root_message_id;type:uuid"`
+	CreatedByUserID      uuid.UUID  `gorm:"column:created_by_user_id;type:uuid"`
+	Name                 *string    `gorm:"column:name"`
+	State                string     `gorm:"column:state"`
+	ReplyCount           int64      `gorm:"column:reply_count"`
+	LastReplySeq         *int64     `gorm:"column:last_reply_seq"`
+	ArchivedAt           *time.Time `gorm:"column:archived_at"`
+	LockedAt             *time.Time `gorm:"column:locked_at"`
+	CreatedAt            time.Time  `gorm:"column:created_at"`
+	UpdatedAt            time.Time  `gorm:"column:updated_at"`
+	Version              int64      `gorm:"column:version"`
 }
 
 func (Thread) TableName() string { return "messaging.threads" }
@@ -150,28 +153,29 @@ func (MessageMention) TableName() string { return "messaging.message_mentions" }
 
 // UploadedAsset maps messaging.uploaded_assets.
 type UploadedAsset struct {
-	ID               uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
-	OwnerUserID      uuid.UUID  `gorm:"column:owner_user_id;type:uuid"`
-	CommunityID      uuid.UUID  `gorm:"column:community_id;type:uuid"`
-	ObjectKey        string     `gorm:"column:object_key"`
-	StorageBucket    string     `gorm:"column:storage_bucket"`
-	SHA256           []byte     `gorm:"column:sha256"`
-	OriginalFilename *string    `gorm:"column:original_filename"`
-	ContentType      *string    `gorm:"column:content_type"`
-	SizeBytes        *int64     `gorm:"column:size_bytes"`
-	WidthPx          *int32     `gorm:"column:width_px"`
-	HeightPx         *int32     `gorm:"column:height_px"`
-	ScanState        string     `gorm:"column:scan_state"`
-	UploadState      string     `gorm:"column:upload_state"`
-	ScanAttempts     int32      `gorm:"column:scan_attempts"`
-	ScanLeaseUntil   *time.Time `gorm:"column:scan_lease_until"`
-	PurgeAfter       *time.Time `gorm:"column:purge_after"`
-	StorageClass     *string    `gorm:"column:storage_class"`
-	RetentionUntil   *time.Time `gorm:"column:retention_until"`
-	DeletedAt        *time.Time `gorm:"column:deleted_at"`
-	CreatedAt        time.Time  `gorm:"column:created_at"`
-	UpdatedAt        time.Time  `gorm:"column:updated_at"`
-	Version          int64      `gorm:"column:version"`
+	ID                   uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
+	OwnerUserID          uuid.UUID  `gorm:"column:owner_user_id;type:uuid"`
+	CommunityID          *uuid.UUID `gorm:"column:community_id;type:uuid"` // NULL for a DM upload (00014)
+	DirectConversationID *uuid.UUID `gorm:"column:direct_conversation_id;type:uuid"`
+	ObjectKey            string     `gorm:"column:object_key"`
+	StorageBucket        string     `gorm:"column:storage_bucket"`
+	SHA256               []byte     `gorm:"column:sha256"`
+	OriginalFilename     *string    `gorm:"column:original_filename"`
+	ContentType          *string    `gorm:"column:content_type"`
+	SizeBytes            *int64     `gorm:"column:size_bytes"`
+	WidthPx              *int32     `gorm:"column:width_px"`
+	HeightPx             *int32     `gorm:"column:height_px"`
+	ScanState            string     `gorm:"column:scan_state"`
+	UploadState          string     `gorm:"column:upload_state"`
+	ScanAttempts         int32      `gorm:"column:scan_attempts"`
+	ScanLeaseUntil       *time.Time `gorm:"column:scan_lease_until"`
+	PurgeAfter           *time.Time `gorm:"column:purge_after"`
+	StorageClass         *string    `gorm:"column:storage_class"`
+	RetentionUntil       *time.Time `gorm:"column:retention_until"`
+	DeletedAt            *time.Time `gorm:"column:deleted_at"`
+	CreatedAt            time.Time  `gorm:"column:created_at"`
+	UpdatedAt            time.Time  `gorm:"column:updated_at"`
+	Version              int64      `gorm:"column:version"`
 }
 
 func (UploadedAsset) TableName() string { return "messaging.uploaded_assets" }
@@ -282,3 +286,24 @@ type ConsumerInbox struct {
 }
 
 func (ConsumerInbox) TableName() string { return "messaging.consumer_inbox" }
+
+// DirectConversation maps messaging.direct_conversations (00014): a 1:1 DM
+// stream whose id is the channel_id of its messages. Users are ordered
+// (UserLowID < UserHighID); per-side state sits on the row.
+type DirectConversation struct {
+	ID              uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
+	UserLowID       uuid.UUID  `gorm:"column:user_low_id;type:uuid"`
+	UserHighID      uuid.UUID  `gorm:"column:user_high_id;type:uuid"`
+	CreatedByUserID uuid.UUID  `gorm:"column:created_by_user_id;type:uuid"`
+	LastMessageID   *uuid.UUID `gorm:"column:last_message_id;type:uuid"`
+	LastMessageAt   *time.Time `gorm:"column:last_message_at"`
+	LowHiddenAt     *time.Time `gorm:"column:low_hidden_at"`
+	HighHiddenAt    *time.Time `gorm:"column:high_hidden_at"`
+	LowMutedUntil   *time.Time `gorm:"column:low_muted_until"`
+	HighMutedUntil  *time.Time `gorm:"column:high_muted_until"`
+	CreatedAt       time.Time  `gorm:"column:created_at"`
+	UpdatedAt       time.Time  `gorm:"column:updated_at"`
+	Version         int64      `gorm:"column:version"`
+}
+
+func (DirectConversation) TableName() string { return "messaging.direct_conversations" }

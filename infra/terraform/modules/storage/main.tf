@@ -1,7 +1,6 @@
 # Reusable private S3 bucket module (GL-ADR-022/023).
 # live/local uses it for disposable LocalStack storage; live/dev keeps it
 # disabled until an independently approved real-AWS plan needs storage.
-# Cognito remains separate in live/dev and is never emulated by this module.
 # Buckets are NOT public by default. Presigned URLs: host uses localhost:4566; containers use localstack:4566.
 
 locals {

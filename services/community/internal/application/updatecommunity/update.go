@@ -9,6 +9,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/identityclient"
 	"github.com/devcldkai229/glitch/services/community/internal/adapters/outbound/postgres"
 	"github.com/devcldkai229/glitch/services/community/internal/application/apperrors"
+	"github.com/devcldkai229/glitch/services/community/internal/domain/community"
 	"github.com/devcldkai229/glitch/services/community/internal/domain/role"
 	"github.com/devcldkai229/glitch/services/community/internal/ports"
 	"github.com/google/uuid"
@@ -34,6 +35,10 @@ type Input struct {
 	Rules           *[]string
 	// AI replaces settings.ai (consent for AI features, GL-ADR-029).
 	AI *ports.AISettings
+	// TopicKeys replaces settings.topic_keys (catalog keys, at most 3).
+	TopicKeys *[]string
+	// PrimaryLanguage sets the main language ("" clears).
+	PrimaryLanguage *string
 }
 
 // Handler patches community fields with MANAGE_COMMUNITY / owner authz.
@@ -86,6 +91,17 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.CommunityHeader, 
 		}
 	}
 
+	if in.PrimaryLanguage != nil && !community.ValidLanguage(*in.PrimaryLanguage) {
+		return ports.CommunityHeader{}, apperrors.ErrInvalidInput
+	}
+	if in.TopicKeys != nil {
+		topics, err := community.NormalizeTopicKeys(*in.TopicKeys)
+		if err != nil {
+			return ports.CommunityHeader{}, apperrors.ErrInvalidInput
+		}
+		in.TopicKeys = &topics
+	}
+
 	header, mem, roles, err := h.Repo.GetHeaderBatch(ctx, in.CommunityID.String(), true, userID)
 	if err != nil {
 		if errors.Is(err, postgres.ErrNotFound) {
@@ -111,6 +127,8 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.CommunityHeader, 
 		BannerObjectKey: in.BannerObjectKey,
 		Rules:           in.Rules,
 		AI:              in.AI,
+		TopicKeys:       in.TopicKeys,
+		PrimaryLanguage: in.PrimaryLanguage,
 		ActorUserID:     userID,
 		AuditID:         uuid.Must(uuid.NewV7()),
 		OutboxID:        uuid.Must(uuid.NewV7()),
@@ -120,6 +138,9 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.CommunityHeader, 
 	if err != nil {
 		if errors.Is(err, postgres.ErrVersionConflict) {
 			return ports.CommunityHeader{}, apperrors.ErrVersionConflict
+		}
+		if errors.Is(err, postgres.ErrInvalidState) {
+			return ports.CommunityHeader{}, apperrors.ErrInvalidState // the platform holds it
 		}
 		return ports.CommunityHeader{}, err
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/deleteoverride"
 	"github.com/devcldkai229/glitch/services/community/internal/application/getchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listchannels"
+	"github.com/devcldkai229/glitch/services/community/internal/application/listoverrides"
 	"github.com/devcldkai229/glitch/services/community/internal/application/movechannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/patchchannel"
 	"github.com/devcldkai229/glitch/services/community/internal/application/putoverride"
@@ -280,6 +281,7 @@ func TestPutOverrideHierarchy(t *testing.T) {
 	mid := uuid.Must(uuid.NewV7())
 	repo.memberships[cid.String()+"|"+mod.String()] = ports.MembershipProbe{ID: mid, Status: "ACTIVE", Found: true}
 	repo.roles[cid] = []role.RoleBits{{Allow: role.PermissionSet{}.With(role.BitManageRoles, role.BitViewChannel)}}
+	repo.evalRoles[cid] = []role.EvalRole{{Allow: role.PermissionSet{}.With(role.BitManageRoles, role.BitViewChannel), IsDefault: true}}
 	repo.priorities[cid.String()+"|"+mod.String()] = 5
 	highRole := uuid.Must(uuid.NewV7())
 	repo.roleRows[cid] = append(repo.roleRows[cid], ports.RoleRow{
@@ -370,3 +372,71 @@ func (s *stubUsers) Resolve(_ context.Context, _, _ string) (uuid.UUID, string, 
 }
 
 var _ = postgres.ErrNotFound
+
+// MEMBER overrides follow the moderation hierarchy (security review
+// 2026-12-06): a manager cannot restrict a member ranked above itself.
+func TestPutOverrideMemberHierarchy(t *testing.T) {
+	t.Parallel()
+	repo := newMemRepo()
+	owner := uuid.Must(uuid.NewV7())
+	mod := uuid.Must(uuid.NewV7())
+	senior := uuid.Must(uuid.NewV7())
+	junior := uuid.Must(uuid.NewV7())
+	cid := seedCommunity(t, repo, owner)
+	chID := findChannelSlug(t, repo, cid, "general")
+	manage := role.PermissionSet{}.With(role.BitManageRoles, role.BitViewChannel, role.BitSendMessages)
+	repo.roles[cid] = []role.RoleBits{{Allow: manage}}
+	repo.evalRoles[cid] = []role.EvalRole{{Allow: manage, IsDefault: true}}
+	seniorMID, juniorMID := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	for u, mid := range map[uuid.UUID]uuid.UUID{mod: uuid.Must(uuid.NewV7()), senior: seniorMID, junior: juniorMID} {
+		repo.memberships[cid.String()+"|"+u.String()] = ports.MembershipProbe{ID: mid, Status: "ACTIVE", Found: true}
+	}
+	repo.priorities[cid.String()+"|"+mod.String()] = 5
+	repo.priorities[cid.String()+"|"+senior.String()] = 9
+	repo.priorities[cid.String()+"|"+junior.String()] = 1
+	h := &putoverride.Handler{Users: &stubUsers{id: mod}, Repo: repo}
+	deny := role.PermissionSet{}.With(role.BitSendMessages)
+	_, err := h.Handle(context.Background(), putoverride.Input{
+		Issuer: testIssuer, Subject: "s", ChannelID: chID, PrincipalType: "MEMBER", PrincipalID: seniorMID, DenyBits: deny,
+	})
+	if !errors.Is(err, apperrors.ErrHierarchyViolation) {
+		t.Fatalf("senior member: got %v", err)
+	}
+	if _, err := h.Handle(context.Background(), putoverride.Input{
+		Issuer: testIssuer, Subject: "s", ChannelID: chID, PrincipalType: "MEMBER", PrincipalID: juniorMID, DenyBits: deny,
+	}); err != nil {
+		t.Fatalf("junior member: %v", err)
+	}
+}
+
+// Channel management checks the caller's effective permissions on that
+// channel: a manager who cannot see a channel gets 404, not 403.
+func TestChannelManagementHiddenChannelIs404(t *testing.T) {
+	t.Parallel()
+	repo := newMemRepo()
+	owner := uuid.Must(uuid.NewV7())
+	mod := uuid.Must(uuid.NewV7())
+	cid := seedCommunity(t, repo, owner)
+	chID := findChannelSlug(t, repo, cid, "general")
+	manage := role.PermissionSet{}.With(role.BitManageRoles, role.BitManageChannels, role.BitViewChannel)
+	repo.roles[cid] = []role.RoleBits{{Allow: manage}}
+	repo.evalRoles[cid] = []role.EvalRole{{Allow: manage, IsDefault: true}}
+	mid := uuid.Must(uuid.NewV7())
+	repo.memberships[cid.String()+"|"+mod.String()] = ports.MembershipProbe{ID: mid, Status: "ACTIVE", Found: true}
+	repo.priorities[cid.String()+"|"+mod.String()] = 5
+	// The moderator is denied VIEW_CHANNEL on this channel.
+	repo.treeOverrides[cid] = append(repo.treeOverrides[cid], ports.TreeOverrideRow{
+		ChannelID: chID, PrincipalType: "MEMBER", PrincipalID: mid, Deny: role.PermissionSet{}.With(role.BitViewChannel),
+	})
+	lh := &listoverrides.Handler{Users: &stubUsers{id: mod}, Repo: repo}
+	if _, err := lh.Handle(context.Background(), listoverrides.Input{Issuer: testIssuer, Subject: "s", ChannelID: chID}); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("list overrides of a hidden channel: %v", err)
+	}
+	ph := &putoverride.Handler{Users: &stubUsers{id: mod}, Repo: repo}
+	if _, err := ph.Handle(context.Background(), putoverride.Input{
+		Issuer: testIssuer, Subject: "s", ChannelID: chID, PrincipalType: "MEMBER", PrincipalID: mid,
+		AllowBits: role.PermissionSet{}.With(role.BitViewChannel),
+	}); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("self-unhide override: %v", err)
+	}
+}

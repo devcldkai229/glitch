@@ -8,12 +8,26 @@ const (
 	TypeReply   Type = "REPLY"
 	TypeInvite  Type = "INVITE"
 	TypeSystem  Type = "SYSTEM"
+	// GL-ADR-031 (00007). DIRECT_MESSAGE is reserved: DMs are surfaced by the
+	// DM unread badge, not by one bell row per message.
+	TypeDirectMessage  Type = "DIRECT_MESSAGE"
+	TypeFriendRequest  Type = "FRIEND_REQUEST"
+	TypeFriendAccepted Type = "FRIEND_ACCEPTED"
+	// TypeLiveStarted: a friend started a PUBLIC live broadcast (00009).
+	TypeLiveStarted Type = "LIVE_STARTED"
+	// TypePayment: the payer's money moved (GL-ADR-058, 00011): a payment
+	// succeeded, failed, was refunded, or its refund is delayed.
+	TypePayment Type = "PAYMENT"
+	// TypeMeetingNotes: AI-11 Voice Memory (GL-ADR-064, 00013): the notes of
+	// a meeting the user took part in are ready, or an action item assigned
+	// to them was confirmed.
+	TypeMeetingNotes Type = "MEETING_NOTES"
 )
 
 // Valid reports whether t is an allowed Type.
 func (t Type) Valid() bool {
 	switch t {
-	case TypeMention, TypeReply, TypeInvite, TypeSystem:
+	case TypeMention, TypeReply, TypeInvite, TypeSystem, TypeDirectMessage, TypeFriendRequest, TypeFriendAccepted, TypeLiveStarted, TypePayment, TypeMeetingNotes:
 		return true
 	default:
 		return false

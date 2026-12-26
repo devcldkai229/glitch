@@ -38,18 +38,19 @@ function authHeaders(accessToken: string): Record<string, string> {
 
 export async function registerAccount(email: string, password: string) {
   return unwrap(() =>
-    api.post<{ email: string; user_confirmed: boolean }>(
+    api.post<{ email: string; user_confirmed: boolean; verification_ticket?: string }>(
       "/identity/auth/register",
       { email, password },
     ),
   );
 }
 
-export async function verifyEmail(email: string, code: string) {
+/** ticket: the verification_ticket register returned to this browser (GL-ADR-065). */
+export async function verifyEmail(email: string, code: string, ticket: string | null) {
   return unwrap(() =>
     api.post<{ email: string; confirmed: boolean }>(
       "/identity/auth/verify-email",
-      { email, code },
+      { email, code, ticket: ticket ?? "" },
     ),
   );
 }
@@ -68,12 +69,13 @@ export async function forgotPassword(email: string) {
   );
 }
 
-/** Confirms reset code; server emails a temporary password (never returned in body). */
-export async function confirmPasswordReset(email: string, code: string) {
+/** Confirms the reset code and sets the password the user chose (every device is signed out). */
+export async function confirmPasswordReset(email: string, code: string, newPassword: string) {
   return unwrap(() =>
     api.post<{ email: string }>("/identity/auth/confirm-password-reset", {
       email,
       code,
+      new_password: newPassword,
     }),
   );
 }

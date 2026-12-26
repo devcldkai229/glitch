@@ -3,6 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/obsgrpc"
+	"github.com/devcldkai229/glitch/libs/go/platform/opskit"
+	"github.com/devcldkai229/glitch/services/community/internal/application/discovery"
 	"log"
 	"net/http"
 	"os"
@@ -88,13 +92,23 @@ import (
 )
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set, /metrics on loopback (METRICS_ADDR overrides).
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "community", "api")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
+	obs.ServeMetrics(obsCtx, "127.0.0.1:9182") // 9082 is the gRPC port
 	cfg, err := config.Load(config.DefaultPort)
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
 
 	ctx := context.Background()
-	db, err := postgres.Open(ctx, postgres.OpenConfig{DatabaseURL: cfg.DatabaseURL, MaxConns: 10})
+	db, err := postgres.Open(ctx, postgres.OpenConfig{DatabaseURL: cfg.DatabaseURL, MaxConns: 20, API: true})
 	if err != nil {
 		log.Fatalf("db: %v", err)
 	}
@@ -104,7 +118,8 @@ func main() {
 	// Plan limits (Subscription #13), fail closed when configured.
 	var plans ports.Entitlements
 	if cfg.SubscriptionInternalURL != "" {
-		plans = &subscriptionclient.Client{BaseURL: cfg.SubscriptionInternalURL, InternalKey: cfg.SubscriptionInternalKey}
+		plans = &subscriptionclient.Client{BaseURL: cfg.SubscriptionInternalURL, InternalKey: cfg.SubscriptionInternalKey,
+			HTTP: obs.BreakerClient(3*time.Second, obs.NewBreaker("community", "subscription"))}
 		log.Printf("community: plan limits from %s", cfg.SubscriptionInternalURL)
 	} else {
 		log.Printf("community: SUBSCRIPTION_INTERNAL_URL unset; plan limits not enforced (hard caps only)")
@@ -118,13 +133,14 @@ func main() {
 		go cache.LogStats(ctx, time.Minute)
 		go rebuildBloom(ctx, cache, repo)
 	}
+	identityBreaker := obs.NewBreaker("community", "identity")
 	users := &identityclient.Resolver{
 		BaseURL:     cfg.IdentityBaseURL,
 		InternalKey: cfg.IdentityInternalKey,
-		Client:      &http.Client{Timeout: 5 * time.Second},
+		Client:      obs.BreakerClient(5*time.Second, identityBreaker),
 		TTL:         60 * time.Second,
 	}
-	if conn, err := grpcx.Dial(os.Getenv("IDENTITY_GRPC_ADDR"), cfg.IdentityInternalKey); err != nil {
+	if conn, err := grpcx.Dial(os.Getenv("IDENTITY_GRPC_ADDR"), cfg.IdentityInternalKey, obsgrpc.UnaryClientBreaker(identityBreaker)); err != nil {
 		log.Fatalf("grpc identity: %v", err)
 	} else if conn != nil {
 		users.GRPC = identityv1.NewUsersServiceClient(conn)
@@ -134,6 +150,8 @@ func main() {
 	var store *s3store.Client
 	if cfg.S3Configured() {
 		store, err = s3store.New(s3store.Config{
+			Mode:            cfg.S3Mode,
+			Profile:         cfg.S3Profile,
 			Endpoint:        cfg.S3Endpoint,
 			PresignEndpoint: cfg.S3PresignEndpoint,
 			Region:          cfg.S3Region,
@@ -183,13 +201,29 @@ func main() {
 	}()
 	defer grpcSrv.GracefulStop()
 
+	// Home & Discover (GL-ADR-033): reads over the discovery read models.
+	discoveryRepo := postgres.NewDiscoveryRepo(db)
+	discoveryQuery := &discovery.Query{
+		Repo: discoveryRepo, Community: readRepo, Users: users,
+		Guest: &discovery.GuestCatalog{Repo: repo, TTL: time.Minute},
+	}
+	var assets httpapi.AssetReader
+	if store != nil {
+		assets = store
+	}
 	mux := httpapi.NewMux(httpapi.Deps{
+		Ready:                       func(ctx context.Context) error { return db.Pool.Ping(ctx) },
+		Discovery:                   discoveryQuery,
+		Assets:                      assets,
 		Verifier:                    verifier,
 		InternalKey:                 cfg.InternalAPIKey,
 		InternalAuthz:               authzCheck,
 		InternalAuthzBatch:          authzBatch,
 		InternalAuthzUsers:          authzUsers,
 		InternalAuthzCommunity:      authzCommunity,
+		InternalReadable:            &internalauthz.ReadableHandler{Repo: readRepo, Directory: repo},
+		PublicCommunities:           repo,
+		TrendingGlints:              discoveryRepo,
 		InternalRoleMembers:         &internalauthz.RoleMembersHandler{Repo: repo},
 		InternalChannel:             &internalchannel.Handler{Repo: repo},
 		InternalMemberships:         &internalmemberships.Handler{Repo: repo},
@@ -205,7 +239,7 @@ func main() {
 		Delete:                      &deletecommunity.Handler{Users: users, Repo: repo},
 		Join:                        &joincommunity.Handler{Users: users, Repo: repo},
 		Leave:                       &leavecommunity.Handler{Users: users, Repo: repo},
-		ListMembers:                 &listmembers.Handler{Users: users, Repo: repo},
+		ListMembers:                 &listmembers.Handler{Users: users, Repo: readRepo},
 		GetMember:                   &getmember.Handler{Users: users, Repo: repo},
 		PatchOwnNickname:            &patchownnickname.Handler{Users: users, Repo: repo},
 		PatchMember:                 &patchmember.Handler{Users: users, Repo: repo},
@@ -254,9 +288,11 @@ func main() {
 		ListAuditLog:                &listauditlog.Handler{Users: users, Repo: repo},
 	})
 
+	ops := opskit.New(opskit.FromEnv("community"), db.Pool, "community")
+	ops.QueueSQL = opskit.OutboxQueue("community")
 	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
-		Handler:           mux,
+		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
+		Handler:           obs.HTTP("community", ops.Wrap(mux, httpapi.RegisterOps)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -290,15 +326,15 @@ func rebuildBloom(ctx context.Context, cache *cachex.Cache, repo *postgres.Commu
 	}
 	n, err := repo.CountCommunities(ctx)
 	if err != nil {
-		log.Printf("bloom: count: %v", err)
+		obs.Logf(ctx, "bloom: count: %v", err)
 		return
 	}
 	added, err := cache.BloomRebuild(ctx, cachedrepo.BloomCommunityIDs, max(n*2, 10_000), func(yield func(string) error) error { return repo.EachCommunityID(ctx, yield) })
 	if err != nil {
-		log.Printf("bloom: rebuild: %v", err)
+		obs.Logf(ctx, "bloom: rebuild: %v", err)
 		return
 	}
-	log.Printf("bloom: community ids ready (%d)", added)
+	obs.Logf(ctx, "bloom: community ids ready (%d)", added)
 }
 
 func envOr(key, def string) string {

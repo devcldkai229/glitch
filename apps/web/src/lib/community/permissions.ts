@@ -38,6 +38,15 @@ export const ALL_PERMISSION_BITS: PermissionBit[] = [
   "VIEW_AUDIT_LOG", // 22
   "START_LIVE", // 23
   "ADMINISTRATOR", // 24
+  "CONNECT_VOICE", // 25
+  "SPEAK", // 26
+  "MUTE_MEMBERS", // 27
+  "DEAFEN_MEMBERS", // 28
+  "MOVE_MEMBERS", // 29
+  "STREAM", // 30
+  "SHARE_SCREEN", // 31
+  "PUBLISH_GLINTS", // 32 (GL-ADR-038)
+  "MANAGE_GLINTS", // 33
 ];
 
 /** Answers whether the caller holds a bit (see useMessagingCan / useLiveCommunityGate). */
@@ -88,15 +97,20 @@ export function channelTypeLabel(type: ChannelType): string {
       return "Announcement";
     case "LIVE":
       return "Live";
+    case "VOICE":
+      return "Voice";
   }
 }
 
-/** Actor may only edit roles with priority strictly below their top priority. */
+/**
+ * Actor may only edit roles with priority strictly below their top priority.
+ * @everyone is editable (permissions only; Community keeps its name and priority).
+ */
 export function canEditRole(
   actorTopPriority: number,
   target: CommunityRole,
 ): { ok: true } | { ok: false; reason: string } {
-  if (target.isManaged || target.isDefault) {
+  if (target.isManaged) {
     return { ok: false, reason: "roles.managedReason" };
   }
   if (target.priority >= actorTopPriority) {

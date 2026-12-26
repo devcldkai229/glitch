@@ -50,6 +50,9 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.ChannelOverrideRo
 		}
 		return ports.ChannelOverrideRowDetail{}, err
 	}
+	if err := createcategory.RequireChannelAccess(ctx, h.Users, h.Repo, in.Issuer, in.Subject, detail.CommunityID, in.ChannelID, role.BitManageRoles); err != nil {
+		return ports.ChannelOverrideRowDetail{}, err
+	}
 	actor, err := createcategory.RequireManageRoles(ctx, h.Users, h.Repo, in.Issuer, in.Subject, detail.CommunityID)
 	if err != nil {
 		return ports.ChannelOverrideRowDetail{}, err
@@ -64,6 +67,11 @@ func (h *Handler) Handle(ctx context.Context, in Input) (ports.ChannelOverrideRo
 		}
 		if !actor.IsOwner && row.Priority >= actor.ActorTop {
 			return ports.ChannelOverrideRowDetail{}, apperrors.ErrHierarchyViolation
+		}
+	}
+	if pt == channel.PrincipalTypeMember {
+		if err := createcategory.RequireMemberOverrideHierarchy(ctx, h.Repo, actor, detail.CommunityID, in.PrincipalID); err != nil {
+			return ports.ChannelOverrideRowDetail{}, err
 		}
 	}
 

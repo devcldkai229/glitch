@@ -4,5 +4,3 @@ localstack_endpoint = "http://localhost:4566"
 
 # Optional local names:
 # sns_topic_name      = "glitch-local-domain-events"
-# uploads_bucket_name = "glitch-local-uploads"
-# assets_bucket_name  = "glitch-local-assets"

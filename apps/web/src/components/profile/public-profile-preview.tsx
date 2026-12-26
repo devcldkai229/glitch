@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 
+import { DecoratedAvatar, ProfileDecor } from "@/components/cosmetics/decorations";
 import { InterestCollection } from "@/components/profile/interest-collection";
 import { ProfileCover } from "@/components/profile/profile-cover";
 import { buttonVariants } from "@/components/ui/button";
+import { useMyLoadout } from "@/hooks/cosmetics/use-cosmetics";
 import { cn } from "@/lib/utils";
 import { useCommittedProfile } from "@/stores/profile-store";
 import { useT } from "@/i18n/provider";
@@ -16,6 +18,8 @@ import { useT } from "@/i18n/provider";
 export function PublicProfilePreview() {
   const t = useT();
   const { identity } = useCommittedProfile();
+  const look = useMyLoadout().data ?? null;
+  const framed = Boolean(look?.slots?.["profile.frame"]);
 
   if (identity.visibility === "PRIVATE") {
     return (
@@ -43,16 +47,19 @@ export function PublicProfilePreview() {
       <p className="text-sm text-glitch-muted">
         {t("profileView.publicNote", { value: t(`profileSettings.visibility.${identity.visibility}`) })}
       </p>
-      <section className="overflow-hidden rounded-2xl border border-glitch-border bg-glitch-surface/40">
+      <section className={cn(!framed && "overflow-hidden rounded-2xl border border-glitch-border bg-glitch-surface/40")}>
+        <ProfileDecor loadout={look}>
         <ProfileCover />
         <div className="relative px-4 pb-6 sm:px-6">
           <div className="-mt-12 flex items-end gap-4">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={identity.avatar.previewUrl}
-              alt={t("profileView.avatarAlt", { name: identity.displayName })}
-              className="size-24 rounded-full object-cover ring-4 ring-glitch-bg"
-            />
+            <DecoratedAvatar loadout={look} size={104} className="shrink-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={identity.avatar.previewUrl}
+                alt={t("profileView.avatarAlt", { name: identity.displayName })}
+                className="size-24 rounded-full object-cover ring-4 ring-glitch-bg"
+              />
+            </DecoratedAvatar>
             <div className="pb-1">
               <h2 className="font-display text-2xl font-semibold text-glitch-text">
                 {identity.displayName}
@@ -62,10 +69,11 @@ export function PublicProfilePreview() {
               </p>
             </div>
           </div>
-          <p className="mt-5 max-w-2xl whitespace-pre-wrap text-base leading-relaxed text-glitch-text/90">
+          <p className={cn(look?.slots?.["avatar.frame"] ? "mt-8" : "mt-5", "max-w-2xl whitespace-pre-wrap text-base leading-relaxed text-glitch-text/90")}>
             {identity.bio}
           </p>
         </div>
+        </ProfileDecor>
       </section>
 
       <section className="space-y-3">

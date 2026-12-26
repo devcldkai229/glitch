@@ -23,6 +23,7 @@ import {
   toggleReactionCap,
 } from "@/lib/community/messaging-mutations";
 import { isUnauthorized, messagingErrorText } from "@/lib/messaging/errors";
+import { onMessageSent } from "@/lib/cosmetics/triggers";
 import { messagingApi, newClientMessageId } from "@/lib/messaging/live-client";
 import {
   mergeChannelMessages,
@@ -154,6 +155,7 @@ export function createLiveMessaging(set: Set, get: Get) {
         body: local.body,
         reply_to_id: local.replyTo?.id ?? null,
         ...(ids && ids.length > 0 ? { attachment_ids: ids } : {}),
+        ...(local.sticker ? { sticker_id: local.sticker.id } : {}),
       };
       let res: MessageWire & { profiles?: ProfilesWire };
       if (threadRoot) {
@@ -161,6 +163,7 @@ export function createLiveMessaging(set: Set, get: Get) {
         res = await messagingApi.replyInThread(threadId, body);
       } else {
         res = await messagingApi.send(local.channelId, body);
+        onMessageSent(local.channelId, res.id);
       }
       update(communityId, (b) => withProfiles(b, res.profiles));
       replaceLocal(communityId, local.id, wireToSampleMessage(res, threadRoot));
@@ -284,6 +287,7 @@ export function createLiveMessaging(set: Set, get: Get) {
         replyToId?: string | null;
         threadRootId?: string | null;
         attachments?: Array<{ assetId: string; fileName: string; sizeBytes: number }>;
+        sticker?: SampleMessage["sticker"];
       },
     ): { ok: boolean; message: string; messageId?: string } {
       const bundle = get().ensureBundle(communityId);
@@ -295,6 +299,7 @@ export function createLiveMessaging(set: Set, get: Get) {
         clientMessageId: newClientMessageId(),
         replyToId: opts?.replyToId,
         threadRootId: opts?.threadRootId,
+        sticker: opts?.sticker ?? null,
         pending: true,
         // Shown while sending; the server's message replaces them on ACK.
         attachments: opts?.attachments?.map((a) => ({
@@ -309,7 +314,8 @@ export function createLiveMessaging(set: Set, get: Get) {
       // The optimistic seq is a guess; the server assigns the real one on ACK.
       set((s) => ({
         bundles: { ...s.bundles, [communityId]: next },
-        drafts: opts?.threadRootId ? s.drafts : { ...s.drafts, [channelId]: "" },
+        // A sticker is sent alongside whatever is being typed: keep the draft.
+        drafts: opts?.threadRootId || opts?.sticker ? s.drafts : { ...s.drafts, [channelId]: "" },
         replyTargetId: null,
       }));
       void deliver(communityId, message);

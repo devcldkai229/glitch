@@ -1,0 +1,19 @@
+{{- $root := . }}
+{{- range $svc, $cfg := .Values.services }}
+{{- $ctx := dict "root" $root "svc" $svc "unit" "api" "cfg" $cfg }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $svc }}
+  labels:
+    {{- include "glitch.labels" $ctx | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "glitch.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $cfg.port }}
+      targetPort: http
+{{- end }}

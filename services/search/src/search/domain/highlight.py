@@ -23,6 +23,10 @@ def segments(highlighted: str) -> list[dict[str, object]]:
             break
         out.append({"text": rest[start + 1 : end], "hl": True})
         rest = rest[end + 1 :]
+    # A fragment can start or end inside a highlight (a lone post or pre tag);
+    # markers are control characters and must never reach the UI.
+    for s in out:
+        s["text"] = str(s["text"]).replace(HL_PRE, "").replace(HL_POST, "")
     return [s for s in out if s["text"]]
 
 

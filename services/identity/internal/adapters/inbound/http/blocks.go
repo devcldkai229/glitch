@@ -30,15 +30,18 @@ type blockResponse struct {
 }
 
 type blockListItemResponse struct {
-	ID            string  `json:"id"`
-	BlockedUserID string  `json:"blocked_user_id"`
-	Handle        string  `json:"handle,omitempty"`
-	DisplayName   string  `json:"display_name,omitempty"`
-	ReasonCode    *string `json:"reason_code,omitempty"`
-	ExpiresAt     *string `json:"expires_at,omitempty"`
-	CreatedAt     string  `json:"created_at"`
-	UpdatedAt     string  `json:"updated_at"`
-	Version       int64   `json:"version"`
+	ID              string  `json:"id"`
+	BlockedUserID   string  `json:"blocked_user_id"`
+	Handle          string  `json:"handle,omitempty"`
+	DisplayName     string  `json:"display_name,omitempty"`
+	AvatarKind      string  `json:"avatar_kind,omitempty"`
+	AvatarSeed      *string `json:"avatar_seed,omitempty"`
+	AvatarObjectKey *string `json:"avatar_object_key,omitempty"`
+	ReasonCode      *string `json:"reason_code,omitempty"`
+	ExpiresAt       *string `json:"expires_at,omitempty"`
+	CreatedAt       string  `json:"created_at"`
+	UpdatedAt       string  `json:"updated_at"`
+	Version         int64   `json:"version"`
 }
 
 func handlePostBlock(h *createblock.Handler) http.HandlerFunc {
@@ -171,14 +174,17 @@ func toBlockResponse(b userprofile.Block) blockResponse {
 func toBlockListItem(it listblocks.Item) blockListItemResponse {
 	b := toBlockResponse(it.Block)
 	return blockListItemResponse{
-		ID:            b.ID,
-		BlockedUserID: b.BlockedUserID,
-		Handle:        it.Handle,
-		DisplayName:   it.DisplayName,
-		ReasonCode:    b.ReasonCode,
-		ExpiresAt:     b.ExpiresAt,
-		CreatedAt:     b.CreatedAt,
-		UpdatedAt:     b.UpdatedAt,
-		Version:       b.Version,
+		ID:              b.ID,
+		BlockedUserID:   b.BlockedUserID,
+		Handle:          it.Handle,
+		DisplayName:     it.DisplayName,
+		AvatarKind:      string(it.AvatarKind),
+		AvatarSeed:      it.AvatarSeed,
+		AvatarObjectKey: it.AvatarObjectKey,
+		ReasonCode:      b.ReasonCode,
+		ExpiresAt:       b.ExpiresAt,
+		CreatedAt:       b.CreatedAt,
+		UpdatedAt:       b.UpdatedAt,
+		Version:         b.Version,
 	}
 }

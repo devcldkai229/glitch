@@ -1,6 +1,6 @@
 /**
  * NextAuth JWT session cookies — chunk large tokens the same way next-auth does.
- * Cognito access+refresh in one JWT often exceeds ~4KB; a single cookie is dropped
+ * Access + refresh tokens in one JWT can exceed ~4KB; a single cookie is dropped
  * by the browser and withAuth then redirects to /login?callbackUrl=...
  */
 

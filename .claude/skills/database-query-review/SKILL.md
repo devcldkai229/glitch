@@ -32,7 +32,7 @@ Default mode is **read-only**. Never run DDL/DML against a shared database; EXPL
 
 ## 3. Evidence for performance claims
 
-Copy [explain-template.sql](explain-template.sql), fill in the query with realistic parameters, and give it to the user (or run it locally with their agreement against the Compose database, `localhost:${POSTGRES_PORT:-5433}`). Compare plans before and after an index. Small dev tables often choose Seq Scan correctly; say so rather than claiming the index is unused. Without a plan, label every performance statement a hypothesis.
+Copy [explain-template.sql](explain-template.sql), fill in the query with realistic parameters, and give it to the user (or run it locally with their agreement against the Compose database, `localhost:${POSTGRES_PORT:-5434}`). Compare plans before and after an index. Small dev tables often choose Seq Scan correctly; say so rather than claiming the index is unused. Without a plan, label every performance statement a hypothesis.
 
 ## 4. Output
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/devcldkai229/glitch/libs/go/platform/testenv"
 	"testing"
 	"time"
 
@@ -37,7 +38,7 @@ func startRedis8(t *testing.T) string {
 		})
 	}()
 	if err != nil {
-		t.Skipf("redis container unavailable: %v", err)
+		testenv.Unavailable(t, "redis container", err)
 	}
 	t.Cleanup(func() { _ = c.Terminate(ctx) })
 	host, _ := c.Host(ctx)
@@ -58,7 +59,7 @@ func TestCachedProfilesEvictOnWriteAndBatch(t *testing.T) {
 	repo := &cachedrepo.Profiles{ProfileRepository: pg, Cache: cache}
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	iss := "https://cognito-idp.example.com/pool"
+	iss := "https://auth.glitch.test"
 	mk := func(sub, handle string) userprofile.Profile {
 		return userprofile.Profile{ID: uuid.Must(uuid.NewV7()), OIDCIssuer: iss, OIDCSubject: sub, Handle: handle, HandleNormalized: handle,
 			DisplayName: handle, AvatarKind: userprofile.AvatarKindNone, Status: userprofile.UserStatusActive,

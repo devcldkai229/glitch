@@ -1,0 +1,244 @@
+openapi: 3.1.0
+info:
+  title: GLITCH Commerce (Flares) API
+  version: 1.0.0
+  description: |
+    Simulated Coin wallet, gifts on lives, top-ups, live goals and gift
+    leaderboards (GL-ADR-042/043/046/047). Reached through the BFF at
+    `/api/gw/commerce/...` or Traefik at `/commerce/...`. Prose contract:
+    contracts/flares-api.md. Route coverage is checked against the Go code
+    by `node tools/contracts-check.mjs` (CI).
+servers:
+  - url: http://127.0.0.1:8094
+    description: local host run
+security:
+  - bearerAuth: []
+tags:
+  - name: wallet
+  - name: gifts
+  - name: topups
+  - name: engagement
+paths:
+  /v1/wallet:
+    get:
+      tags: [wallet]
+      summary: The caller's balance and whether today's free grant is claimed.
+      responses:
+        "200": { description: Wallet, content: { application/json: { schema: { $ref: "#/components/schemas/Wallet" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/wallet/daily-grant:
+    post:
+      tags: [wallet]
+      summary: Claim today's free Coins (once per Vietnam day, capped balance).
+      responses:
+        "200": { description: Grant result, content: { application/json: { schema: { $ref: "#/components/schemas/Grant" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/gifts:
+    get:
+      tags: [gifts]
+      summary: Gift catalog (each gift pins a Cosmetics effect revision).
+      responses:
+        "200": { description: Catalog, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Gift" } } } } } } }
+  /v1/broadcasts/{id}/gifts:
+    post:
+      tags: [gifts]
+      summary: Send a gift to a live (idempotent on Idempotency-Key).
+      parameters:
+        - $ref: "#/components/parameters/BroadcastId"
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 128 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [gift_id, quantity], properties: { gift_id: { type: string, format: uuid }, quantity: { type: integer, minimum: 1, maximum: 99 } } }
+      responses:
+        "201": { description: Receipt, content: { application/json: { schema: { $ref: "#/components/schemas/Receipt" } } } }
+        "200": { description: Replay of the same key, content: { application/json: { schema: { $ref: "#/components/schemas/Receipt" } } } }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "402": { description: Not enough Coins }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Not live, gifts off, or the key was used for another request }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/me/gift-receipts:
+    get:
+      tags: [gifts]
+      summary: The caller's sent gifts, newest first (keyset).
+      parameters:
+        - { name: before, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        "200": { description: Receipts, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Receipt" } }, next: { type: [string, "null"] } } } } } }
+  /v1/topups/offer:
+    get:
+      tags: [topups]
+      summary: Coin packs and the first top-up bonus.
+      responses:
+        "200": { description: Offer, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+  /v1/topups:
+    post:
+      tags: [topups]
+      summary: Create a top-up order (simulated card or PayOS checkout).
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [pack], properties: { pack: { type: string }, method: { type: string, enum: [CARD, PAYOS] } } } } }
+      responses:
+        "201": { description: Order, content: { application/json: { schema: { $ref: "#/components/schemas/TopupOrder" } } } }
+        "400": { $ref: "#/components/responses/Invalid" }
+  /v1/topups/{id}:
+    get:
+      tags: [topups]
+      summary: One of the caller's orders.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Order, content: { application/json: { schema: { $ref: "#/components/schemas/TopupOrder" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/topups/{id}/confirm:
+    post:
+      tags: [topups]
+      summary: Settle an order after the provider says it is paid (re-checked server side).
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Order, content: { application/json: { schema: { $ref: "#/components/schemas/TopupOrder" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/pack-orders:
+    post:
+      tags: [packs]
+      summary: Buy a cosmetic pack with Coins (GL-ADR-057, saga packbuy.v1).
+      description: |
+        The price is the pack's Coin price from Cosmetics when the order is made.
+        COMPLETED: the items are in the buyer's inventory. FAILED with
+        INSUFFICIENT_COINS: nothing was charged. REFUNDED: Cosmetics refused the
+        grant and the Coins came back. PAID: still granting (poll GET).
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 128 } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [pack], properties: { pack: { type: string, description: Pack slug } } } } }
+      responses:
+        "201": { description: Order, content: { application/json: { schema: { $ref: "#/components/schemas/PackOrder" } } } }
+        "200": { description: Same key, same pack (Idempotent-Replayed), content: { application/json: { schema: { $ref: "#/components/schemas/PackOrder" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: not_for_sale, already_owned or idempotency_conflict, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "428": { description: Idempotency-Key missing, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/pack-orders/{id}:
+    get:
+      tags: [packs]
+      summary: One of the caller's pack orders.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Order, content: { application/json: { schema: { $ref: "#/components/schemas/PackOrder" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/broadcasts/{id}/board:
+    get:
+      tags: [engagement]
+      summary: A live's active goal and top supporters (viewers who may watch).
+      parameters:
+        - $ref: "#/components/parameters/BroadcastId"
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 10 } }
+      responses:
+        "200": { description: Board, content: { application/json: { schema: { $ref: "#/components/schemas/Board" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/broadcasts/{id}/goal:
+    put:
+      tags: [engagement]
+      summary: Host sets the live goal (Coins and/or up to 5 gifts with quantities).
+      parameters: [{ $ref: "#/components/parameters/BroadcastId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 60 }
+                target_coins: { type: integer, minimum: 1, maximum: 10000000 }
+                items: { type: array, maxItems: 5, items: { type: object, required: [gift_id, quantity], properties: { gift_id: { type: string, format: uuid }, quantity: { type: integer, minimum: 1, maximum: 100000 } } } }
+      responses:
+        "200": { description: Goal, content: { application/json: { schema: { $ref: "#/components/schemas/Goal" } } } }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: The broadcast is not live }
+    delete:
+      tags: [engagement]
+      summary: Host ends the goal.
+      parameters: [{ $ref: "#/components/parameters/BroadcastId" }]
+      responses:
+        "204": { description: Ended }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/leaderboards:
+    get:
+      tags: [engagement]
+      summary: Creators (Coins received) or supporters (Coins sent) of the current period, with the caller's place.
+      parameters:
+        - { name: period, in: query, required: true, schema: { type: string, enum: [day, week, month, all] } }
+        - { name: side, in: query, required: true, schema: { type: string, enum: [creators, supporters] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        "200": { description: Leaderboard, content: { application/json: { schema: { $ref: "#/components/schemas/Leaderboard" } } } }
+        "400": { $ref: "#/components/responses/Invalid" }
+  /v1/leaderboards/hall:
+    get:
+      tags: [engagement]
+      summary: Hall of Fame — top 3 of the latest closed windows and their rewards.
+      parameters:
+        - { name: period, in: query, required: true, schema: { type: string, enum: [day, week, month] } }
+        - { name: side, in: query, required: true, schema: { type: string, enum: [creators, supporters] } }
+        - { name: windows, in: query, schema: { type: integer, minimum: 1, maximum: 12, default: 4 } }
+      responses:
+        "200":
+          description: Winners
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Winner" } }, rewards: { type: object, properties: { week: { $ref: "#/components/schemas/Podium" }, month: { $ref: "#/components/schemas/Podium" } } } } }
+  /v1/leaderboards/titles:
+    get:
+      tags: [engagement]
+      summary: Latest wins (≤ 3 each) of up to 50 people, for badges.
+      parameters:
+        - { name: user_ids, in: query, required: true, schema: { type: string, description: comma-separated uuids } }
+      responses:
+        "200": { description: Titles, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Winner" } } } } } } }
+        "400": { $ref: "#/components/responses/Invalid" }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT, description: "Identity access token (token_use=access); the BFF attaches it" }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    BroadcastId: { name: id, in: path, required: true, description: broadcast id, schema: { type: string, format: uuid } }
+  responses:
+    Unauthorized: { description: Missing or invalid access token, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    NotFound: { description: Not found or not visible to the caller, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Invalid: { description: Invalid input, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Unavailable: { description: A dependency is down (fail closed), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  schemas:
+    Error: { type: object, required: [error], properties: { error: { type: string }, message: { type: string } } }
+    Wallet: { type: object, properties: { balance: { type: integer }, daily_claimed: { type: boolean } }, additionalProperties: true }
+    Grant: { type: object, properties: { granted: { type: integer }, already: { type: boolean }, balance: { type: integer } } }
+    Gift: { type: object, properties: { id: { type: string, format: uuid }, sku: { type: string }, price: { type: integer }, tier: { type: string }, rarity: { type: string } }, additionalProperties: true }
+    Receipt: { type: object, properties: { id: { type: string, format: uuid }, gift_id: { type: string, format: uuid }, sku: { type: string }, quantity: { type: integer }, total: { type: integer }, state: { type: string, enum: [COMMITTED, REFUNDED] }, balance_after: { type: integer }, created_at: { type: string, format: date-time } }, additionalProperties: true }
+    TopupOrder: { type: object, properties: { id: { type: string, format: uuid }, state: { type: string }, checkout_url: { type: [string, "null"] } }, additionalProperties: true }
+    PackOrder: { type: object, properties: { id: { type: string, format: uuid }, pack: { type: string }, price_coins: { type: integer }, state: { type: string, enum: [PENDING, PAID, COMPLETED, REFUNDED, FAILED] }, failure_code: { type: [string, "null"] }, balance: { type: integer }, created_at: { type: string, format: date-time }, completed_at: { type: [string, "null"], format: date-time } } }
+    GoalItem: { type: object, properties: { gift_id: { type: string, format: uuid }, sku: { type: string }, quantity: { type: integer }, progress: { type: integer } } }
+    Goal: { type: object, properties: { id: { type: string, format: uuid }, title: { type: string }, target_coins: { type: [integer, "null"] }, progress_coins: { type: integer }, items: { type: array, items: { $ref: "#/components/schemas/GoalItem" } }, started_at: { type: string, format: date-time }, reached: { type: boolean } } }
+    Ranked: { type: object, properties: { rank: { type: integer }, prev_rank: { type: integer }, user_id: { type: string, format: uuid }, coins: { type: integer }, gifts: { type: integer } } }
+    Board: { type: object, properties: { goal: { oneOf: [{ $ref: "#/components/schemas/Goal" }, { type: "null" }] }, supporters: { type: array, items: { $ref: "#/components/schemas/Ranked" } } } }
+    Leaderboard:
+      type: object
+      properties:
+        period: { type: string }
+        side: { type: string }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        items: { type: array, items: { $ref: "#/components/schemas/Ranked" } }
+        me:
+          description: The caller's place; null when the read model is down.
+          oneOf:
+            - { type: "null" }
+            - { type: object, properties: { rank: { type: integer }, coins: { type: integer }, gifts: { type: integer }, to_next: { type: integer }, beyond: { type: boolean } } }
+    Winner: { type: object, properties: { period: { type: string }, side: { type: string }, window_start: { type: string, format: date-time }, rank: { type: integer }, user_id: { type: string, format: uuid }, coins: { type: integer }, gifts: { type: integer }, reward_coins: { type: integer } } }
+    Podium: { type: array, items: { type: integer }, minItems: 3, maxItems: 3 }

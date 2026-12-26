@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "tech.opensource",
+  "label_vi": "Mã nguồn mở",
+  "label_en": "Open Source",
+  "group": "tech",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "maintainer",
+      "đóng góp",
+      "tài liệu"
+    ],
+    "en": [
+      "maintainers",
+      "docs",
+      "collaboration"
+    ]
+  }
+}

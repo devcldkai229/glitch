@@ -26,3 +26,13 @@ providers:
 
 ping:
   entryPoint: web
+
+# Prometheus metrics on the internal traefik entrypoint (:8080, dashboard
+# port): request counts / latency per entrypoint and service, backend health
+# (traefik_service_server_up). Service labels are bounded (file-owned routes).
+metrics:
+  prometheus:
+    entryPoint: traefik
+    addEntryPointsLabels: true
+    addServicesLabels: true
+    buckets: [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5]

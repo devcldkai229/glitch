@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "learning.mathematics",
+  "label_vi": "Toán học",
+  "label_en": "Mathematics",
+  "group": "learning",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "bài toán",
+      "học tập",
+      "xác suất"
+    ],
+    "en": [
+      "puzzles",
+      "probability",
+      "learning"
+    ]
+  }
+}

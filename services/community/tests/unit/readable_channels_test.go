@@ -163,3 +163,25 @@ func TestListChannels_UnknownCommunity(t *testing.T) {
 		t.Fatalf("want not found, got %v", err)
 	}
 }
+
+// GL-ADR-038: a category filter keeps only readable channels in that category.
+func TestReadableChannels_CategoryFilter(t *testing.T) {
+	t.Parallel()
+	f := newReadableFixture("ACTIVE", "ACTIVE")
+	cat, other := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	f.directory.dir.Channels[0].CategoryID = &cat // public, readable
+	f.directory.dir.Channels[1].CategoryID = &other
+	f.directory.dir.Channels[2].CategoryID = &cat // private, not readable
+	out, err := f.handler().Handle(context.Background(), internalauthz.ReadableInput{UserID: uuid.Must(uuid.NewV7()), CommunityID: f.community, CategoryID: &cat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.ChannelIDs) != 1 || out.ChannelIDs[0] != f.public {
+		t.Fatalf("category filter: got %v, want only the public channel", out.ChannelIDs)
+	}
+	empty := uuid.Must(uuid.NewV7())
+	out, err = f.handler().Handle(context.Background(), internalauthz.ReadableInput{UserID: uuid.Must(uuid.NewV7()), CommunityID: f.community, CategoryID: &empty})
+	if err != nil || len(out.ChannelIDs) != 0 {
+		t.Fatalf("empty category: %v %v", out.ChannelIDs, err)
+	}
+}

@@ -1,7 +1,7 @@
 # uv workspace for the Python AI services (GL-ADR-029). Virtual root: it is
 # not a package. One lock file (uv.lock) pins every member.
 [tool.uv.workspace]
-members = ["libs/py/glitch_ai", "services/search"]
+members = ["libs/py/glitch_ai", "services/catchup", "services/interpreter", "services/lens", "services/qa", "services/search", "services/voice-memory", "tools/worldseed"]
 
 [tool.uv]
 required-version = ">=0.5"
@@ -38,10 +38,17 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["glitch_ai", "search"]
+known-first-party = ["catchup", "glitch_ai", "interpreter", "lens", "qa", "search", "voice_memory", "worldseed"]
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["S101", "S105", "S106", "PLC0415"]
+# WorldSeed is an offline, local-only generator: deterministic RNG by design (S311);
+# SQL is built from internal constants and the seed's own ids, never user input (S608);
+# psql runs through `docker exec` on allowlisted local containers (S603); the CLI imports
+# lazily to start fast (PLC0415); MinHash uses fast non-security hashes (S324).
+"tools/worldseed/src/**" = ["S311", "S608", "S603", "PLC0415", "S324"]
+# Generated PowerShell, LLM prompt templates and inline SQL keep their lines intact.
+"tools/worldseed/src/worldseed/{accounts,prompts,stickers,discovery_backfill,load}.py" = ["S311", "S608", "S603", "PLC0415", "S324", "E501"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -51,7 +58,7 @@ plugins = ["pydantic.mypy"]
 exclude = ["/gen/"]
 
 [[tool.mypy.overrides]]
-module = ["glitch_ai.gen.*", "grpc.*", "aioboto3.*", "aiobotocore.*", "testcontainers.*", "fakeredis.*", "respx.*"]
+module = ["glitch_ai.gen.*", "faster_whisper.*", "piper.*", "grpc.*", "aioboto3.*", "aiobotocore.*", "testcontainers.*", "fakeredis.*", "respx.*", "PIL.*", "rapidocr_onnxruntime.*", "pypdfium2.*", "docx.*", "openpyxl.*"]
 ignore_missing_imports = true
 ignore_errors = true
 

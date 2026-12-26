@@ -5,33 +5,32 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
 	"github.com/devcldkai229/glitch/services/identity/internal/ports"
 )
 
 var (
 	ErrInvalidInput = register.ErrInvalidInput
-	ErrRateLimited  = cognito.ErrRateLimited
-	ErrUnavailable  = cognito.ErrUnavailable
+	ErrRateLimited  = ports.ErrAuthRateLimited
+	ErrUnavailable  = ports.ErrAuthUnavailable
 )
 
-// Input starts a Cognito forgot-password flow.
+// Input starts a forgot-password flow.
 type Input struct {
 	Email string
 }
 
-// Result is returned after Cognito accepts the request (anti-enumeration: always OK shape).
+// Result is returned after the provider accepts the request (anti-enumeration: always OK shape).
 type Result struct {
 	Email string
 }
 
-// Handler proxies Cognito ForgotPassword.
+// Handler delegates to the credential provider (ForgotPassword).
 type Handler struct {
-	Pool ports.CognitoUserPool
+	Pool ports.CredentialProvider
 }
 
-// Handle asks Cognito to email a reset code. UserNotFound is swallowed as success
+// Handle emails a reset code. UserNotFound is swallowed as success
 // when the pool prevents user-existence errors (generic 202 to clients).
 func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	email := strings.TrimSpace(strings.ToLower(in.Email))
@@ -44,12 +43,12 @@ func (h *Handler) Handle(ctx context.Context, in Input) (Result, error) {
 	err := h.Pool.ForgotPassword(ctx, email)
 	if err != nil {
 		switch {
-		case errors.Is(err, cognito.ErrUserNotFound):
+		case errors.Is(err, ports.ErrUserNotFound):
 			// Anti-enumeration: same success response.
 			return Result{Email: email}, nil
-		case errors.Is(err, cognito.ErrInvalidInput):
+		case errors.Is(err, ports.ErrAuthInvalidInput):
 			return Result{}, ErrInvalidInput
-		case errors.Is(err, cognito.ErrRateLimited):
+		case errors.Is(err, ports.ErrAuthRateLimited):
 			return Result{}, ErrRateLimited
 		default:
 			return Result{}, ErrUnavailable

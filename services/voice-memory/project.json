@@ -1,0 +1,48 @@
+{
+  "name": "voice-memory",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "root": "services/voice-memory",
+  "sourceRoot": "services/voice-memory/src",
+  "tags": [
+    "type:service",
+    "lang:py",
+    "scope:voice-memory"
+  ],
+  "implicitDependencies": [
+    "glitch-ai"
+  ],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/voice-memory",
+        "command": "uv run --frozen ruff check . && uv run --frozen ruff format --check ."
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/voice-memory",
+        "command": "uv run --frozen mypy src"
+      }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/voice-memory",
+        "command": "uv run --frozen pytest tests/unit -q"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": [
+        "{workspaceRoot}/dist/py/voice-memory"
+      ],
+      "options": {
+        "cwd": "services/voice-memory",
+        "command": "uv build --package glitch-voice-memory --out-dir ../../dist/py/voice-memory"
+      }
+    }
+  }
+}

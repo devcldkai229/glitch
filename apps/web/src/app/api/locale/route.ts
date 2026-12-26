@@ -1,7 +1,7 @@
 import { getServerSession } from "next-auth";
 import { type NextRequest, NextResponse } from "next/server";
 
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 import { appOriginFrom, checkSameOrigin } from "@/lib/bff/request-guard";
 import { upstreamJson } from "@/lib/bff/upstream";
 import { isLocale, isTimeZone, LOCALE_COOKIE, LOCALE_COOKIE_MAX_AGE, TZ_COOKIE } from "@/i18n/config";
@@ -36,7 +36,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   let saved = false;
   if (body.save !== false) {
-    const token = (await getServerSession(authOptions))?.accessToken;
+    const token = (await getServerSession(bffAuthOptions))?.accessToken;
     if (token) {
       const patch: Record<string, string> = {};
       if (locale !== undefined) patch.locale = locale;

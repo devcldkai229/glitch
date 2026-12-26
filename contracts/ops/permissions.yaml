@@ -1,0 +1,290 @@
+# GLITCH platform RBAC: the single source of operator permissions (GL-ADR-068, Proposed).
+#
+# Every /ops/v1 route names exactly one permission from this file. Go services
+# read it through libs/go/platform/opsauth (generated catalogue), Python
+# services through glitch_ai.opsauth. Identity stamps `perm_ver` in ops tokens
+# and introspection answers with `policy_version`; every operator audit row
+# records the version that decided it.
+#
+# Rules (enforced in code, not by this file alone):
+# - id is `<domain>.<resource>.<action>`, lower snake case per segment.
+# - tier: T0 read · T1 light, reversible · T2 important, reversible (reason,
+#   step-up MFA within 5 min, Idempotency-Key) · T3 irreversible, money or wide
+#   blast radius (all of T2, plus a four-eyes approval and typed confirmation).
+# - approved_by: the permission an approver must hold for a T3 action. The
+#   approver is never the requester and also passes step-up.
+# - emergency: true marks a T2 incident-stop action that runs without waiting
+#   for approval but always opens a post-incident review and fires an alert.
+# - grant_only: true is never part of a role; only a break-glass grant gives it.
+# - Nobody grants roles to themselves; PLATFORM_ADMIN governs access and holds
+#   no domain rights; SECURITY_AUDITOR holds no write or approve rights.
+# - Bump policy_version on any change to a permission, tier or role.
+#
+# Status: PLANNED. Phase 1 consumes identity.*, governance.*; Phase 2 payment.*,
+# commerce.*; Phase 3 identity.user.*. The rest are candidates for Phase 4+.
+
+policy_version: 1
+
+tiers:
+  T0: { step_up: false, reason: false, approval: false }
+  T1: { step_up: false, reason: true, approval: false }
+  T2: { step_up: true, reason: true, approval: false }
+  T3: { step_up: true, reason: true, approval: true }
+
+permissions:
+  # identity: users
+  - { id: identity.user.read, tier: T0, description: Read a user summary; email masked }
+  - { id: identity.user.pii_reveal, tier: T2, description: Reveal masked personal data of one user; always audited }
+  - { id: identity.user.sessions_revoke, tier: T2, description: Revoke every refresh family of a user }
+  - { id: identity.user.suspend, tier: T2, description: Suspend a user account }
+  - { id: identity.user.unsuspend, tier: T2, description: Lift a suspension }
+  - { id: identity.user.disable, tier: T3, approved_by: identity.user.approve_disable, description: Disable a user account permanently }
+  - { id: identity.user.approve_disable, tier: T3, kind: approve, description: Approve a request to disable a user }
+  # identity: staff and access governance
+  - { id: identity.staff.read, tier: T0, description: List staff accounts, roles and sessions }
+  - { id: identity.staff.manage, tier: T3, approved_by: governance.access.approve, description: Invite, suspend or disable a staff account }
+  - { id: identity.staff.mfa_reset, tier: T3, approved_by: governance.access.approve, description: Reset the MFA factors of a staff account }
+  - { id: identity.staff.sessions_revoke, tier: T2, description: Revoke the ops sessions of a staff account }
+  - { id: identity.role.assign, tier: T3, approved_by: governance.access.approve, description: Grant or revoke a platform role }
+  - { id: governance.access.approve, tier: T3, kind: approve, description: Approve staff, role and MFA changes }
+  - { id: governance.breakglass.request, tier: T2, description: Request a case-scoped break-glass grant }
+  - { id: governance.breakglass.approve, tier: T3, kind: approve, description: Approve a break-glass grant }
+  # community
+  - { id: community.community.read, tier: T0, description: Read community details for operations }
+  - { id: community.member.read, tier: T0, description: Read membership of a community }
+  - { id: community.community.takedown, tier: T2, description: Take a community down }
+  - { id: community.community.restore, tier: T2, description: Restore a community that was taken down }
+  - { id: community.community.ai_disable, tier: T2, description: Turn AI features off for a community }
+  - { id: community.discovery.delist, tier: T2, description: Remove a community from discovery }
+  # messaging
+  - { id: messaging.report.read, tier: T0, description: Read reports and their preserved evidence; audited }
+  - { id: messaging.report.resolve, tier: T1, description: Resolve a report }
+  - { id: messaging.message.remove, tier: T2, description: Remove a message }
+  - { id: messaging.content.breakglass, tier: T3, approved_by: governance.breakglass.approve, grant_only: true, description: Read private content under a case-scoped grant }
+  # broadcast and media
+  - { id: broadcast.live.read, tier: T0, description: List live sessions }
+  - { id: broadcast.live.terminate, tier: T2, emergency: true, description: End a live session }
+  - { id: media.voice.disconnect, tier: T2, description: Disconnect participants from a voice channel }
+  # publishing
+  - { id: publishing.glint.read, tier: T0, description: Read glints for review }
+  - { id: publishing.glint.takedown, tier: T2, description: Take a glint down }
+  # commerce
+  - { id: commerce.wallet.read, tier: T0, description: Read a wallet and its ledger }
+  - { id: commerce.reconciliation.read, tier: T0, description: Read the ledger reconciliation report }
+  - { id: commerce.gift.refund, tier: T3, approved_by: commerce.gift.approve_refund, description: Refund a gift send once }
+  - { id: commerce.gift.approve_refund, tier: T3, kind: approve, description: Approve a gift refund }
+  - { id: commerce.deadletter.read, tier: T0, description: List Commerce outbox dead letters }
+  - { id: commerce.deadletter.replay, tier: T2, description: Replay Commerce outbox dead letters }
+  # cosmetics
+  - { id: cosmetics.catalog.read, tier: T0, description: Read the cosmetics catalogue }
+  - { id: cosmetics.item.retire, tier: T2, description: Retire a catalogue item }
+  - { id: cosmetics.designer.grant, tier: T2, description: Grant or revoke the designer right }
+  # payment
+  - { id: payment.intent.read, tier: T0, description: Read payment intents, transitions and refunds }
+  - { id: payment.refund.retry, tier: T2, description: Retry a FAILED refund }
+  - { id: payment.refund.create, tier: T3, approved_by: payment.refund.approve, description: Request an operator refund of an intent }
+  - { id: payment.refund.manual_settle, tier: T3, approved_by: payment.refund.approve, description: Record a refund settled outside the provider }
+  - { id: payment.refund.approve, tier: T3, kind: approve, description: Approve an operator refund or a manual settlement }
+  - { id: payment.deadletter.read, tier: T0, description: List Payment outbox dead letters }
+  - { id: payment.deadletter.replay, tier: T2, description: Replay Payment outbox dead letters }
+  # subscription
+  - { id: subscription.billing.read, tier: T0, description: Read subscriptions and invoices }
+  - { id: subscription.override.grant, tier: T3, approved_by: subscription.override.approve, description: Grant or extend a plan outside billing }
+  - { id: subscription.override.approve, tier: T3, kind: approve, description: Approve a plan override }
+  # ai
+  - { id: ai.usage.read, tier: T0, description: Read AI usage and budgets }
+  - { id: ai.budget.adjust, tier: T2, description: Change a community AI budget }
+  - { id: ai.provider.toggle, tier: T2, description: Turn a model provider on or off }
+  - { id: ai.emergency.stop, tier: T2, emergency: true, description: Stop an AI use case platform-wide }
+  - { id: ai.policy.edit, tier: T3, approved_by: ai.policy.approve, description: Change a model routing or data policy }
+  - { id: ai.policy.approve, tier: T3, kind: approve, description: Approve an AI policy change }
+  - { id: ai.lens.disable, tier: T2, description: Turn Lens off for a community or channel }
+  - { id: ai.lens_audit.read, tier: T0, description: Read the Lens audit trail }
+  - { id: ai.interpreter.disable, tier: T2, description: Turn Interpreter off for a scope }
+  - { id: ai.voicememory.disable, tier: T2, description: Turn Voice Memory off for a scope }
+  # platform
+  - { id: platform.health.read, tier: T0, description: Read service health }
+  - { id: platform.queue.read, tier: T0, description: Read queue and outbox depth }
+  - { id: platform.config.read, tier: T0, description: Read runtime configuration; secrets never shown }
+  - { id: platform.config.edit, tier: T3, approved_by: platform.config.approve, description: Change a runtime configuration key }
+  - { id: platform.config.approve, tier: T3, kind: approve, description: Approve a runtime configuration change }
+  # audit
+  - { id: audit.log.read_own, tier: T0, description: Read operator audit of the domains listed in the role audit_scope }
+  - { id: audit.log.read_all, tier: T0, description: Read operator audit of every domain }
+  - { id: audit.log.export, tier: T3, approved_by: audit.log.approve_export, description: Export audit rows }
+  - { id: audit.log.approve_export, tier: T3, kind: approve, description: Approve an audit export }
+  # cases
+  - { id: case.case.read, tier: T0, description: Read cases }
+  - { id: case.case.manage, tier: T1, description: Open, update and close cases }
+  - { id: case.case.assign, tier: T1, description: Assign a case }
+
+roles:
+  SUPPORT:
+    description: Answers users; reads accounts and payments, revokes sessions
+    audit_scope: [identity, payment, commerce, subscription, case]
+    permissions:
+      - identity.user.read
+      - identity.user.pii_reveal
+      - identity.user.sessions_revoke
+      - messaging.report.read
+      - payment.intent.read
+      - subscription.billing.read
+      - commerce.wallet.read
+      - platform.health.read
+      - audit.log.read_own
+      - case.case.read
+      - case.case.manage
+      - case.case.assign
+
+  TRUST_SAFETY:
+    description: Moderates users, communities, content and live
+    audit_scope: [identity, community, messaging, broadcast, media, publishing, case]
+    permissions:
+      - identity.user.read
+      - identity.user.pii_reveal
+      - identity.user.sessions_revoke
+      - identity.user.suspend
+      - identity.user.unsuspend
+      - identity.user.disable
+      - identity.user.approve_disable
+      - community.community.read
+      - community.member.read
+      - community.community.takedown
+      - community.community.restore
+      - community.community.ai_disable
+      - community.discovery.delist
+      - messaging.report.read
+      - messaging.report.resolve
+      - messaging.message.remove
+      - broadcast.live.read
+      - broadcast.live.terminate
+      - media.voice.disconnect
+      - publishing.glint.read
+      - publishing.glint.takedown
+      - governance.breakglass.request
+      - audit.log.read_own
+      - case.case.read
+      - case.case.manage
+      - case.case.assign
+
+  BILLING_OPS:
+    description: Payments, refunds, subscriptions and their dead letters
+    audit_scope: [payment, subscription, commerce, case]
+    permissions:
+      - identity.user.read
+      - payment.intent.read
+      - payment.refund.retry
+      - payment.refund.create
+      - payment.refund.manual_settle
+      - payment.refund.approve
+      - payment.deadletter.read
+      - payment.deadletter.replay
+      - subscription.billing.read
+      - subscription.override.grant
+      - subscription.override.approve
+      - commerce.wallet.read
+      - commerce.reconciliation.read
+      - audit.log.read_own
+      - case.case.read
+      - case.case.manage
+      - case.case.assign
+
+  COMMERCE_OPS:
+    description: Wallets, gifts, ledger reconciliation and the cosmetics catalogue
+    audit_scope: [commerce, cosmetics, case]
+    permissions:
+      - identity.user.read
+      - commerce.wallet.read
+      - commerce.reconciliation.read
+      - commerce.gift.refund
+      - commerce.gift.approve_refund
+      - commerce.deadletter.read
+      - commerce.deadletter.replay
+      - cosmetics.catalog.read
+      - cosmetics.item.retire
+      - cosmetics.designer.grant
+      - audit.log.read_own
+      - case.case.read
+      - case.case.manage
+      - case.case.assign
+
+  AI_OPS:
+    description: AI usage, budgets, providers, policies and per-feature kill switches
+    audit_scope: [ai, community, case]
+    permissions:
+      - ai.usage.read
+      - ai.budget.adjust
+      - ai.provider.toggle
+      - ai.emergency.stop
+      - ai.policy.edit
+      - ai.policy.approve
+      - ai.lens.disable
+      - ai.lens_audit.read
+      - ai.interpreter.disable
+      - ai.voicememory.disable
+      - community.community.ai_disable
+      - platform.health.read
+      - audit.log.read_own
+      - case.case.read
+      - case.case.manage
+      - case.case.assign
+
+  PLATFORM_OPS:
+    description: Service health, queues, runtime configuration and dead letters
+    audit_scope: [platform, payment, commerce, case]
+    permissions:
+      - platform.health.read
+      - platform.queue.read
+      - platform.config.read
+      - platform.config.edit
+      - platform.config.approve
+      - payment.deadletter.read
+      - payment.deadletter.replay
+      - commerce.deadletter.read
+      - commerce.deadletter.replay
+      - audit.log.read_own
+      - case.case.read
+      - case.case.manage
+      - case.case.assign
+
+  SECURITY_AUDITOR:
+    description: Independent read-only oversight; no write and no approve rights
+    audit_scope: [all]
+    permissions:
+      - identity.user.read
+      - identity.staff.read
+      - payment.intent.read
+      - commerce.wallet.read
+      - commerce.reconciliation.read
+      - ai.usage.read
+      - ai.lens_audit.read
+      - platform.health.read
+      - platform.queue.read
+      - platform.config.read
+      - audit.log.read_all
+      - audit.log.export
+      - case.case.read
+
+  PLATFORM_ADMIN:
+    description: Governs staff, roles and MFA; holds no domain rights
+    audit_scope: [all]
+    permissions:
+      - identity.user.read
+      - identity.staff.read
+      - identity.staff.manage
+      - identity.staff.mfa_reset
+      - identity.staff.sessions_revoke
+      - identity.role.assign
+      - governance.access.approve
+      - governance.breakglass.approve
+      - platform.health.read
+      - platform.queue.read
+      - audit.log.read_all
+      - audit.log.approve_export
+      - case.case.read
+
+# Assigning PLATFORM_ADMIN or SECURITY_AUDITOR always needs governance.access.approve
+# from another PLATFORM_ADMIN. The only exception is `identity-cli staff bootstrap`,
+# run by the owner on the database host, while fewer than 2 PLATFORM_ADMIN are ACTIVE.
+privileged_roles: [PLATFORM_ADMIN, SECURITY_AUDITOR]
+bootstrap_max_admins: 2

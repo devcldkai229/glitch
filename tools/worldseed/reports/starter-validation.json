@@ -1,0 +1,40 @@
+{
+  "status": "PASS",
+  "scope": "starter structural checks only; no human naturalness, operational schema, ACL or load validation",
+  "topics": 49,
+  "community_concepts": 98,
+  "sessions": 110,
+  "turns": 458,
+  "language_session_counts": {
+    "en": 51,
+    "vi": 53,
+    "vi-en": 1,
+    "ja": 1,
+    "ko": 1,
+    "es": 1,
+    "th": 1,
+    "zh": 1
+  },
+  "message_length_counts": {
+    "under_80": 458
+  },
+  "review_status_counts": {
+    "UNREVIEWED": 110
+  },
+  "exact_conversation_duplicates": 0,
+  "files": [
+    {
+      "path": "corpus/conversations/pilot-en.jsonl",
+      "sha256": "dacaeea1db8194daf69ddd3d155609b58cdb9bdaa93de391aed61664d3eba8f3"
+    },
+    {
+      "path": "corpus/conversations/pilot-mixed.jsonl",
+      "sha256": "d25553bc1e49847965732ac9becda5c1d83d9025dc5fb7f5a33f96245df99747"
+    },
+    {
+      "path": "corpus/conversations/pilot-vi.jsonl",
+      "sha256": "9dbd7f290b85f7b42a5463a6077c7b59a6dc2c32540d40ae763ae9b65ae144c9"
+    }
+  ],
+  "errors": []
+}

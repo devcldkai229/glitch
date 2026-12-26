@@ -71,7 +71,7 @@ func TestDeleteWaitingOnEditStillWipesRevision(t *testing.T) {
 
 	a := beginA(t, pool)
 	drainQuery(t, a, postgres.EditMessageSQL, m.ID, channel, "v2 secret", author, m.Version, time.Now().UTC(),
-		uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()))
+		uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), nil)
 
 	done := make(chan error, 1)
 	go func() {
@@ -108,7 +108,7 @@ func TestPinWaitingOnDeleteIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := beginA(t, pool)
-	drainQuery(t, a, postgres.DeleteMessageSQL, m.ID, channel, author, time.Now().UTC(), false, uuid.Must(uuid.NewV7()))
+	drainQuery(t, a, postgres.DeleteMessageSQL, m.ID, channel, author, time.Now().UTC(), false, uuid.Must(uuid.NewV7()), nil)
 
 	type res struct {
 		out ports.PinOutcome
@@ -159,7 +159,7 @@ func TestRetentionWaitingOnUserDeleteKeepsReason(t *testing.T) {
 	}
 
 	a := beginA(t, pool)
-	drainQuery(t, a, postgres.DeleteMessageSQL, m.ID, channel, author, time.Now().UTC(), false, uuid.Must(uuid.NewV7()))
+	drainQuery(t, a, postgres.DeleteMessageSQL, m.ID, channel, author, time.Now().UTC(), false, uuid.Must(uuid.NewV7()), nil)
 	done := make(chan error, 1)
 	go func() {
 		ids := make([]uuid.UUID, 10)
@@ -207,7 +207,7 @@ func TestClearReactionWaitingOnAddKeepsCount(t *testing.T) {
 	late := reactionInput(channel, m.ID, uuid.Must(uuid.NewV7()), "u:👍")
 	a := beginA(t, pool)
 	drainQuery(t, a, postgres.AddReactionSQL, late.MessageID, late.ChannelID, late.UserID, late.Key,
-		late.ReactionID, late.CountID, late.Now, late.MaxDistinct, late.OutboxEventID)
+		late.ReactionID, late.CountID, late.Now, late.MaxDistinct, late.OutboxEventID, nil)
 
 	done := make(chan error, 1)
 	go func() {
@@ -215,7 +215,7 @@ func TestClearReactionWaitingOnAddKeepsCount(t *testing.T) {
 			ChannelID: channel, MessageID: m.ID, ActorID: author, Key: "u:👍", Now: time.Now().UTC()})
 		done <- err
 	}()
-	waitBlocked(t, db, "%'clear'%")
+	waitBlocked(t, db, "%clear_reaction%")
 	if err := a.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}

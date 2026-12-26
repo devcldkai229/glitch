@@ -22,15 +22,15 @@ var (
 	ErrConflict  = errors.New("syncprofile: handle conflict")
 )
 
-// Input is the verified OIDC principal (and optional Cognito username hint).
+// Input is the verified OIDC principal (and optional username hint).
 type Input struct {
 	Issuer          string
 	Subject         string
-	Username        string // optional cognito:username / preferred_username
+	Username        string // optional preferred_username
 	PreferredHandle string // optional preferred handle for first-time provision
 }
 
-// Handler upserts a user profile for the Cognito principal.
+// Handler upserts a user profile for the token principal.
 type Handler struct {
 	Repo        ports.ProfileRepository
 	Preferences ports.PreferencesRepository // optional; creates defaults on first provision

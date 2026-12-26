@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	httpapi "github.com/devcldkai229/glitch/services/identity/internal/adapters/inbound/http"
-	"github.com/devcldkai229/glitch/services/identity/internal/adapters/outbound/cognito"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/getme"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/login"
 	"github.com/devcldkai229/glitch/services/identity/internal/application/register"
@@ -37,7 +36,7 @@ func (p *loginPool) InitiatePasswordAuth(ctx context.Context, email, password st
 	}, nil
 }
 
-func loginMux(pool ports.CognitoUserPool) http.Handler {
+func loginMux(pool ports.CredentialProvider) http.Handler {
 	syncH := &syncprofile.Handler{Repo: nil}
 	return httpapi.NewMux(httpapi.Deps{
 		Verifier: rejectV{},
@@ -53,7 +52,7 @@ func loginMux(pool ports.CognitoUserPool) http.Handler {
 func TestLogin_OK(t *testing.T) {
 	t.Parallel()
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(
+	req := authPost("/auth/login", strings.NewReader(
 		`{"email":"user@example.com","password":"StrongPass12"}`,
 	))
 	loginMux(&loginPool{}).ServeHTTP(rr, req)
@@ -76,11 +75,11 @@ func TestLogin_InvalidCredentials(t *testing.T) {
 	t.Parallel()
 	pool := &loginPool{
 		authFn: func(context.Context, string, string) (ports.AuthTokens, error) {
-			return ports.AuthTokens{}, cognito.ErrNotAuthorized
+			return ports.AuthTokens{}, ports.ErrNotAuthorized
 		},
 	}
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(
+	req := authPost("/auth/login", strings.NewReader(
 		`{"email":"user@example.com","password":"wrong"}`,
 	))
 	loginMux(pool).ServeHTTP(rr, req)
@@ -98,11 +97,11 @@ func TestLogin_Unconfirmed(t *testing.T) {
 	t.Parallel()
 	pool := &loginPool{
 		authFn: func(context.Context, string, string) (ports.AuthTokens, error) {
-			return ports.AuthTokens{}, cognito.ErrUserNotConfirmed
+			return ports.AuthTokens{}, ports.ErrUserNotConfirmed
 		},
 	}
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(
+	req := authPost("/auth/login", strings.NewReader(
 		`{"email":"user@example.com","password":"StrongPass12"}`,
 	))
 	loginMux(pool).ServeHTTP(rr, req)
@@ -120,11 +119,11 @@ func TestLogin_RateLimited(t *testing.T) {
 	t.Parallel()
 	pool := &loginPool{
 		authFn: func(context.Context, string, string) (ports.AuthTokens, error) {
-			return ports.AuthTokens{}, cognito.ErrRateLimited
+			return ports.AuthTokens{}, ports.ErrAuthRateLimited
 		},
 	}
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(
+	req := authPost("/auth/login", strings.NewReader(
 		`{"email":"user@example.com","password":"StrongPass12"}`,
 	))
 	loginMux(pool).ServeHTTP(rr, req)
@@ -136,24 +135,11 @@ func TestLogin_RateLimited(t *testing.T) {
 func TestLogin_InvalidEmail(t *testing.T) {
 	t.Parallel()
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(
+	req := authPost("/auth/login", strings.NewReader(
 		`{"email":"not-an-email","password":"x"}`,
 	))
 	loginMux(&loginPool{}).ServeHTTP(rr, req)
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d", rr.Code)
-	}
-}
-
-func TestClientInitiatePasswordAuth(t *testing.T) {
-	t.Parallel()
-	api := &fakeAPI{}
-	c := cognito.NewClientWithAPI(api, "client-abc")
-	out, err := c.InitiatePasswordAuth(context.Background(), "user@example.com", "StrongPass12")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out.AccessToken != "access" || out.RefreshToken != "refresh" || out.ExpiresIn != 3600 {
-		t.Fatalf("tokens=%+v", out)
 	}
 }

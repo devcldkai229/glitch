@@ -1,5 +1,6 @@
-# LocalStack root: disposable SNS/SQS/S3 only.
-# Cognito is intentionally absent and remains real-AWS-owned by live/dev.
+# LocalStack root: disposable SNS/SQS only. Object storage is real S3
+# (live/dev modules/object-storage); LocalStack runs without S3.
+# No identity provider here: Identity issues the tokens (GL-ADR-065).
 
 module "messaging" {
   source = "../../modules/messaging"
@@ -9,14 +10,3 @@ module "messaging" {
   queue_names = var.consumer_queues
 }
 
-module "storage" {
-  source = "../../modules/storage"
-
-  environment         = "local"
-  uploads_bucket_name = var.uploads_bucket_name
-  assets_bucket_name  = var.assets_bucket_name
-
-  # LocalStack 4.3 returns an inconsistent lifecycle read-after-write response,
-  # which causes a perpetual Terraform diff. Real AWS keeps the module default.
-  enable_incomplete_multipart_lifecycle = false
-}

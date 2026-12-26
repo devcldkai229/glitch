@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "learning.astronomy",
+  "label_vi": "Vũ trụ & thiên văn",
+  "label_en": "Space & Astronomy",
+  "group": "learning",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "bầu trời",
+      "kính thiên văn",
+      "ánh sáng"
+    ],
+    "en": [
+      "stargazing",
+      "telescopes",
+      "weather"
+    ]
+  }
+}

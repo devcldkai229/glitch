@@ -9,13 +9,13 @@ type ctxKey int
 
 const principalKey ctxKey = 1
 
-// Principal is the verified Cognito access-token actor.
+// Principal is the verified access-token actor (Identity-issued, GL-ADR-065).
 type Principal struct {
 	Issuer   string
 	Subject  string
 	ClientID string
 	TokenUse string
-	// AuthTime is Cognito auth_time (unix seconds). Zero if absent.
+	// AuthTime is auth_time (unix seconds). Zero if absent.
 	AuthTime int64
 }
 

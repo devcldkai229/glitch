@@ -116,6 +116,21 @@ function ImageThumb({
   const t = useT();
   const setLightbox = useCommunityWorkspaceStore((s) => s.setLightboxSrc);
   const quarantined = scanState === "QUARANTINED";
+  if (!src) {
+    // No signed URL (object not uploaded, or still scanning): a plain tile, never <Image src="">.
+    return (
+      <div
+        className={cn(
+          "relative rounded-xl bg-glitch-surface/60 ring-1 ring-glitch-border/80",
+          large ? "aspect-[16/10] w-full" : "aspect-[4/3] w-full",
+        )}
+        role="img"
+        aria-label={alt}
+      >
+        <ScanBadge scanState={scanState} />
+      </div>
+    );
+  }
   return (
     <button
       type="button"

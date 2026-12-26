@@ -78,6 +78,9 @@ func handleListChannels(h *listchannels.Handler) http.HandlerFunc {
 			if ch.Topic != nil {
 				item["topic"] = *ch.Topic
 			}
+			if ch.UserLimit != nil {
+				item["user_limit"] = *ch.UserLimit
+			}
 			chs = append(chs, item)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"categories": cats, "channels": chs})
@@ -232,6 +235,7 @@ func handleCreateChannel(h *createchannel.Handler) http.HandlerFunc {
 			Topic           *string `json:"topic"`
 			NSFW            bool    `json:"nsfw"`
 			SlowmodeSeconds *int    `json:"slowmode_seconds"`
+			UserLimit       *int    `json:"user_limit"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_input", "invalid JSON body")
@@ -246,7 +250,7 @@ func handleCreateChannel(h *createchannel.Handler) http.HandlerFunc {
 			Issuer: p.Issuer, Subject: p.Subject, CommunityID: id,
 			Name: body.Name, Slug: body.Slug, ChannelType: body.ChannelType,
 			CategoryID: catID, Visibility: body.Visibility, Topic: body.Topic,
-			NSFW: body.NSFW, SlowmodeSeconds: body.SlowmodeSeconds,
+			NSFW: body.NSFW, SlowmodeSeconds: body.SlowmodeSeconds, UserLimit: body.UserLimit,
 		})
 		if err != nil {
 			writeAppError(w, err)
@@ -343,6 +347,18 @@ func handlePatchChannel(h *patchchannel.Handler) http.HandlerFunc {
 					return
 				}
 				in.SlowmodeSeconds = &n
+			}
+		}
+		if v, ok := raw["user_limit"]; ok {
+			if string(v) == "null" {
+				in.ClearUserLimit = true
+			} else {
+				var n int
+				if err := json.Unmarshal(v, &n); err != nil {
+					writeError(w, http.StatusBadRequest, "invalid_input", "invalid user_limit")
+					return
+				}
+				in.UserLimit = &n
 			}
 		}
 		if v, ok := raw["nsfw"]; ok {
@@ -490,6 +506,9 @@ func channelDetailJSON(d ports.ChannelDetail, permissions *string) map[string]an
 	}
 	if d.RetentionDays != nil {
 		body["retention_days"] = *d.RetentionDays
+	}
+	if d.UserLimit != nil {
+		body["user_limit"] = *d.UserLimit
 	}
 	if permissions != nil {
 		body["permissions"] = *permissions

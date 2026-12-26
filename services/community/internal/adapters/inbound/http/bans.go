@@ -140,21 +140,12 @@ func handleListBans(h *listbans.Handler) http.HandlerFunc {
 			writeAppError(w, err)
 			return
 		}
+		// Same record shape as ban / history responses (id and status included:
+		// the web groups by status).
 		items := make([]map[string]any, 0, len(out.Items))
 		for _, it := range out.Items {
-			row := map[string]any{
-				"user_id":       it.UserID.String(),
-				"actor_user_id": it.ActorUserID.String(),
-				"starts_at":     it.StartsAt.UTC().Format(time.RFC3339),
-				"version":       it.Version,
-			}
-			if it.Reason != nil {
-				row["reason"] = *it.Reason
-			}
-			if it.EndsAt != nil {
-				row["ends_at"] = it.EndsAt.UTC().Format(time.RFC3339)
-			}
-			items = append(items, row)
+			items = append(items, banRecordJSON(ports.BanRecordRow{ID: it.ID, Status: it.Status, UserID: it.UserID,
+				ActorUserID: it.ActorUserID, Reason: it.Reason, StartsAt: it.StartsAt, EndsAt: it.EndsAt, Version: it.Version}))
 		}
 		body := map[string]any{"items": items}
 		if out.NextCursor != "" {

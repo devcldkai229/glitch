@@ -139,6 +139,28 @@ func TestMembersAuthzMatchesSingleUserOracle(t *testing.T) {
 		if out, err := ch.Handle(ctx, internalauthz.CommunityInput{UserID: owner, CommunityID: uuid.Must(uuid.NewV7()), Need: []string{"VIEW_CHANNEL"}}); err != nil || out.Allowed || out.IsOwner {
 			t.Fatalf("unknown community: %+v %v", out, err)
 		}
+		// Hierarchy for moderation outside Community (Media voice): owner
+		// outranks everyone, the mods role (priority 10) outranks a plain
+		// member, nobody outranks the owner, equals do not outrank each other,
+		// and a non-member actor outranks nobody.
+		for _, tc := range []struct {
+			name          string
+			actor, target uuid.UUID
+			want          bool
+		}{
+			{"owner>mod", owner, granted, true},
+			{"mod>member", granted, member, true},
+			{"member>mod", member, granted, false},
+			{"mod>owner", granted, owner, false},
+			{"member>member", member, denied, false},
+			{"stranger>member", stranger, member, false},
+			{"self", member, member, true},
+		} {
+			out, err := ch.Handle(ctx, internalauthz.CommunityInput{UserID: tc.actor, CommunityID: a.communityID, Need: []string{"VIEW_CHANNEL"}, TargetUserID: tc.target})
+			if err != nil || out.CanModerate != tc.want {
+				t.Fatalf("%s: can_moderate=%v err=%v, want %v", tc.name, out.CanModerate, err, tc.want)
+			}
+		}
 	})
 
 	t.Run("role_members", func(t *testing.T) {

@@ -114,3 +114,29 @@ type ConsumerInbox struct {
 }
 
 func (ConsumerInbox) TableName() string { return "notification.consumer_inbox" }
+
+// PushDevice maps notification.push_devices (GL-ADR-069).
+type PushDevice struct {
+	ID          uuid.UUID `gorm:"column:id;type:uuid;primaryKey"`
+	UserID      uuid.UUID `gorm:"column:user_id;type:uuid"`
+	Platform    string    `gorm:"column:platform"`
+	ExpoToken   string    `gorm:"column:expo_token"`
+	DeviceLabel string    `gorm:"column:device_label"`
+	Locale      string    `gorm:"column:locale"`
+	LastSeenAt  time.Time `gorm:"column:last_seen_at"`
+	CreatedAt   time.Time `gorm:"column:created_at"`
+	UpdatedAt   time.Time `gorm:"column:updated_at"`
+	Version     int64     `gorm:"column:version"`
+}
+
+func (PushDevice) TableName() string { return "notification.push_devices" }
+
+// PushTicket maps notification.push_tickets (append-only, deleted once checked).
+type PushTicket struct {
+	TicketID   string    `gorm:"column:ticket_id;primaryKey"`
+	DeviceID   uuid.UUID `gorm:"column:device_id;type:uuid"`
+	CheckAfter time.Time `gorm:"column:check_after"`
+	CreatedAt  time.Time `gorm:"column:created_at"`
+}
+
+func (PushTicket) TableName() string { return "notification.push_tickets" }

@@ -1,0 +1,20 @@
+{
+  "topic_key_proposed": "tech.gadgets",
+  "label_vi": "Thiết bị công nghệ",
+  "label_en": "Gadgets",
+  "group": "tech",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "tai nghe",
+      "chuột",
+      "bàn phím",
+      "pin"
+    ],
+    "en": [
+      "headphones",
+      "keyboards",
+      "repairs"
+    ]
+  }
+}

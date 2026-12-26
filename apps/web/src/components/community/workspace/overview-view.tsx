@@ -2,8 +2,9 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { Hash, Megaphone, Sparkles, Users } from "lucide-react";
+import { Hash, Megaphone, Newspaper, Sparkles, Users } from "lucide-react";
 
+import { UserAvatar } from "@/components/common/user-avatar";
 import { LifecycleBadges } from "@/components/community/admin/lifecycle-badges";
 import { StatusBadge } from "@/components/community/status-badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -14,6 +15,7 @@ import { useT } from "@/i18n/provider";
 import { overviewEntryPoints } from "@/lib/community/channel-tree";
 import { canViewChannel } from "@/lib/community/permissions";
 import { memberById } from "@/lib/community/workspace-selectors";
+import { communityAccentClass } from "@/lib/home/community-accent";
 import { cn } from "@/lib/utils";
 import { useCommunityWorkspaceStore } from "@/stores/community-workspace-store";
 
@@ -37,14 +39,19 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
   return (
     <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
       <div className="relative mb-6 aspect-[2.4/1] overflow-hidden rounded-2xl">
-        <Image
-          src={community.coverImage}
-          alt=""
-          fill
-          priority
-          className="object-cover"
-          sizes="(max-width:768px) 100vw, 768px"
-        />
+        {community.coverImage ? (
+          <Image
+            src={community.coverImage}
+            alt=""
+            fill
+            priority
+            className="object-cover"
+            sizes="(max-width:768px) 100vw, 768px"
+          />
+        ) : (
+          // No cover uploaded: the community accent gradient, never <Image src="">.
+          <div className={cn("absolute inset-0", communityAccentClass(community.accent))} aria-hidden />
+        )}
         <div className="absolute inset-0 bg-gradient-to-t from-glitch-bg via-glitch-bg/40 to-transparent" />
         <div className="absolute right-4 bottom-4 left-4">
           <div className="mb-2 flex flex-wrap gap-2">
@@ -125,6 +132,16 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
             </span>
           </Link>
         ) : null}
+        <Link
+          href={`/app/communities/${community.slug}/glints`}
+          className="flex items-start gap-3 rounded-xl border border-glitch-border/80 p-4 transition-colors hover:bg-glitch-surface/50"
+        >
+          <Newspaper className="mt-0.5 size-5 text-glitch-accent" aria-hidden />
+          <span>
+            <span className="block font-medium text-glitch-text">{t("glints.tabs.news")}</span>
+            <span className="text-xs text-glitch-muted">{t("glints.overviewHint")}</span>
+          </span>
+        </Link>
       </section>
 
       <section className="mb-8">
@@ -139,9 +156,7 @@ export function OverviewView({ community }: { community: CommunityWorld }) {
               key={m.id}
               className="flex items-center gap-2 rounded-full border border-glitch-border/70 px-2.5 py-1 text-xs text-glitch-text"
             >
-              <span className="flex size-6 items-center justify-center rounded-full bg-glitch-surface font-display text-[10px]">
-                {m.lettermark}
-              </span>
+              <UserAvatar name={m.displayName} dicebearSeed={m.avatarSeed} size="xs" />
               {m.nickname || m.displayName}
             </li>
           ))}

@@ -2,10 +2,11 @@ package hub
 
 import (
 	"context"
-	"log"
 
 	"github.com/devcldkai229/glitch/services/realtime/internal/protocol"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // PermissionHook re-authorizes one client after a permission-affecting
@@ -168,7 +169,7 @@ func (h *Hub) CommunityCount() int {
 func (h *Hub) unregisterCommunities(ctx context.Context, c *Client) {
 	if ids := c.communityIDs(); len(ids) > 0 {
 		if err := h.UnsubscribeCommunities(ctx, c, ids); err != nil {
-			log.Printf("realtime: unsubscribe communities on close: %v", err)
+			obs.Logf(ctx, "realtime: unsubscribe communities on close: %v", err)
 		}
 	}
 }

@@ -36,13 +36,17 @@ const (
 		    RETURNING last_seq
 		), r AS (
 		    SELECT messaging.assert_true($9::uuid IS NULL OR EXISTS (
-		        SELECT 1 FROM messaging.messages WHERE id = $9 AND channel_id = $3), 'REPLY_INVALID') AS ok
+		        SELECT 1 FROM messaging.messages WHERE id = $9 AND channel_id = $3), 'REPLY_INVALID') AS ok,
+		           -- A sticker must exist and be ACTIVE in an ACTIVE pack (PK probe + pack PK probe).
+		           messaging.assert_true($13::uuid IS NULL OR EXISTS (
+		        SELECT 1 FROM messaging.stickers st JOIN messaging.sticker_packs p ON p.id = st.pack_id
+		         WHERE st.id = $13 AND st.state = 'ACTIVE' AND p.state = 'ACTIVE'), 'STICKER_INVALID') AS sticker_ok
 		)
 		INSERT INTO messaging.messages (
 		    id, community_id, channel_id, channel_seq, author_user_id, client_message_id,
 		    body_text, body_format, reply_to_message_id, thread_root_message_id, kind, status,
-		    attachments_count, created_at, updated_at)
-		SELECT $4, $2, $3, s.last_seq, $5, $6, $7, $8, $9, $10, 'USER', 'ACTIVE', $12, $11, $11
+		    attachments_count, created_at, updated_at, sticker_id, direct_conversation_id)
+		SELECT $4, $2, $3, s.last_seq, $5, $6, $7, $8, $9, $10, $15, 'ACTIVE', $12, $11, $11, $13, $14
 		FROM s, r
 		RETURNING channel_seq`
 
@@ -71,13 +75,13 @@ const (
 		    RETURNING id, community_id, channel_id, root_message_id, reply_count, last_reply_seq, state, version
 		), ob AS (
 		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
 		    SELECT $5, 'thread', u.id, u.version, 'thread.updated', 1, $4, $4,
 		           jsonb_build_object('thread_id', u.id, 'channel_id', u.channel_id, 'community_id', u.community_id,
 		               'root_message_id', u.root_message_id, 'reply_count', u.reply_count,
 		               'last_reply_seq', u.last_reply_seq, 'state', u.state, 'version', u.version,
 		               'reopened', COALESCE((SELECT state FROM prev) = 'ARCHIVED', false)),
-		           $4
+		           $4, $6::text
 		    FROM u
 		    RETURNING 1
 		)
@@ -90,16 +94,38 @@ const (
 	SendOutboxSQL = `
 		WITH ob AS (
 		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+		        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
 		    SELECT $1, 'message', m.id, 1, 'message.created', 1, $3, $3,
 		           $4::jsonb || jsonb_build_object('seq', m.channel_seq,
+		               'sticker_id', m.sticker_id,
+		               'sticker_name', (SELECT st.name_en FROM messaging.stickers st WHERE st.id = m.sticker_id),
 		               'reply_to_author_id', (SELECT r.author_user_id FROM messaging.messages r WHERE r.id = m.reply_to_message_id),
-		               'thread_root_author_id', (SELECT t.author_user_id FROM messaging.messages t WHERE t.id = m.thread_root_message_id)), $3
+		               'thread_root_author_id', (SELECT t.author_user_id FROM messaging.messages t WHERE t.id = m.thread_root_message_id)), $3, $5::text
 		    FROM messaging.messages m WHERE m.id = $2
 		    RETURNING 1
 		)
 		SELECT pg_notify('messaging_outbox', '') FROM ob`
 )
+
+// SendDirectTouchSQL moves the conversation's activity to this message (PK
+// update; the guard keeps the newest message when two sends race) and
+// advances the sender's own read cursor to it, so a DM the sender wrote is
+// never unread for them. Both run inside the send pipeline (same implicit TX).
+const SendDirectTouchSQL = `
+	WITH m AS (
+	    SELECT id, channel_seq FROM messaging.messages WHERE id = $2
+	), c AS (
+	    UPDATE messaging.direct_conversations
+	       SET last_message_id = $2, last_message_at = $3, updated_at = $3, version = version + 1
+	     WHERE id = $1 AND (last_message_at IS NULL OR last_message_at <= $3)
+	    RETURNING 1
+	)
+	INSERT INTO messaging.read_cursors (id, user_id, channel_id, last_read_seq, read_at, created_at, updated_at)
+	SELECT $4, $5, $1, m.channel_seq, $3, $3, $3 FROM m
+	ON CONFLICT (user_id, channel_id) DO UPDATE
+	   SET last_read_seq = GREATEST(messaging.read_cursors.last_read_seq, EXCLUDED.last_read_seq),
+	       read_at = EXCLUDED.read_at, updated_at = EXCLUDED.updated_at,
+	       version = messaging.read_cursors.version + 1`
 
 // Invariant codes raised by messaging.assert_true (SQLSTATE GL001).
 const (
@@ -107,7 +133,21 @@ const (
 	assertAttachmentCode  = "ATTACHMENT_INVALID"
 	assertThreadCode      = "THREAD_CLOSED"
 	assertReplyTargetCode = "REPLY_INVALID"
+	assertStickerCode     = "STICKER_INVALID"
 )
+
+// SendStickerRecentSQL records the sticker as recently used and keeps the
+// caller's last 30 (PK upsert; the trim reads idx_sticker_recents_user_used).
+const SendStickerRecentSQL = `
+	WITH up AS (
+	    INSERT INTO messaging.sticker_recents (user_id, sticker_id, used_at) VALUES ($1, $2, $3)
+	    ON CONFLICT (user_id, sticker_id) DO UPDATE SET used_at = EXCLUDED.used_at
+	    RETURNING 1
+	)
+	DELETE FROM messaging.sticker_recents
+	 WHERE user_id = $1 AND sticker_id IN (
+	       SELECT sticker_id FROM messaging.sticker_recents WHERE user_id = $1
+	        ORDER BY used_at DESC OFFSET 30)`
 
 // Send allocates seq and commits message, mentions, attachments, thread
 // counters and outbox in one round trip (see the pipeline comment above).
@@ -117,11 +157,27 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 		now = time.Now().UTC()
 	}
 	body := in.BodyText
+	kind := in.Kind
+	if kind == "" {
+		kind = message.KindUser
+	}
 	payload := map[string]any{
-		"id": in.MessageID.String(), "channel_id": in.ChannelID.String(),
-		"community_id": in.CommunityID.String(),
-		"author_id":    in.AuthorUserID.String(), "body": body, "format": string(in.BodyFormat),
+		"kind": string(kind),
+		"id":   in.MessageID.String(), "channel_id": in.ChannelID.String(),
+		"author_id": in.AuthorUserID.String(), "body": body, "format": string(in.BodyFormat),
 		"attachment_ids": in.AttachmentIDs,
+	}
+	var directID *uuid.UUID
+	if in.Direct != nil {
+		// DM (GL-ADR-031): no community, no mentions. direct_user_ids lets
+		// Notification address the recipient and Search skip the event.
+		id := in.Direct.ID
+		directID = &id
+		in.Mentions = nil
+		payload["direct_conversation_id"] = id.String()
+		payload["direct_user_ids"] = []string{in.Direct.UserLowID.String(), in.Direct.UserHighID.String()}
+	} else {
+		payload["community_id"] = in.CommunityID.String()
 	}
 	if in.ReplyToID != nil {
 		payload["reply_to_id"] = in.ReplyToID.String()
@@ -150,8 +206,8 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 
 	batch := &pgx.Batch{}
 	batch.Queue(SendMessageSQL,
-		uuid.Must(uuid.NewV7()), in.CommunityID, in.ChannelID, in.MessageID, in.AuthorUserID, in.ClientMessageID,
-		body, string(in.BodyFormat), in.ReplyToID, in.ThreadRootID, now, int16(len(in.AttachmentIDs)))
+		uuid.Must(uuid.NewV7()), communityPtr(in.CommunityID), in.ChannelID, in.MessageID, in.AuthorUserID, in.ClientMessageID,
+		body, string(in.BodyFormat), in.ReplyToID, in.ThreadRootID, now, int16(len(in.AttachmentIDs)), in.StickerID, directID, string(kind))
 	if len(in.Mentions) > 0 {
 		ids := make([]uuid.UUID, len(in.Mentions))
 		types := make([]string, len(in.Mentions))
@@ -168,12 +224,18 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 			attIDs[i] = uuid.Must(uuid.NewV7())
 		}
 		batch.Queue(FinalizeAttachmentsSQL,
-			in.AttachmentIDs, in.AuthorUserID, in.CommunityID, in.MessageID, now, attIDs, n)
+			in.AttachmentIDs, in.AuthorUserID, communityPtr(in.CommunityID), in.MessageID, now, attIDs, n, directID)
+	}
+	if in.StickerID != nil {
+		batch.Queue(SendStickerRecentSQL, in.AuthorUserID, *in.StickerID, now)
 	}
 	if in.ThreadID != nil {
-		batch.Queue(SendThreadReplySQL, *in.ThreadID, in.MessageID, in.ChannelID, now, uuid.Must(uuid.NewV7()))
+		batch.Queue(SendThreadReplySQL, *in.ThreadID, in.MessageID, in.ChannelID, now, uuid.Must(uuid.NewV7()), traceOf(ctx))
 	}
-	batch.Queue(SendOutboxSQL, in.OutboxEventID, in.MessageID, now, payloadJSON)
+	if in.Direct != nil {
+		batch.Queue(SendDirectTouchSQL, in.Direct.ID, in.MessageID, now, uuid.Must(uuid.NewV7()), in.AuthorUserID)
+	}
+	batch.Queue(SendOutboxSQL, in.OutboxEventID, in.MessageID, now, payloadJSON, traceOf(ctx))
 
 	br := r.pool.SendBatch(ctx, batch)
 	var seq int64
@@ -193,9 +255,9 @@ func (r *MessageRepo) Send(ctx context.Context, in ports.SendInput) (message.Mes
 		ID: in.MessageID, CommunityID: in.CommunityID, ChannelID: in.ChannelID, ChannelSeq: seq,
 		AuthorUserID: &author, ClientMessageID: &client, BodyText: &body, BodyFormat: in.BodyFormat,
 		ReplyToMessageID: in.ReplyToID, ThreadRootMessageID: in.ThreadRootID,
-		Kind: message.KindUser, Status: message.StatusActive,
-		AttachmentsCount: int16(len(in.AttachmentIDs)),
-		ContentRevision:  1, ModerationState: message.ModerationVisible,
+		Kind: kind, Status: message.StatusActive,
+		AttachmentsCount: int16(len(in.AttachmentIDs)), StickerID: in.StickerID,
+		ContentRevision: 1, ModerationState: message.ModerationVisible,
 		CreatedAt: now, UpdatedAt: now, Version: 1,
 	}, nil
 }
@@ -216,6 +278,8 @@ func mapSendErr(err error) error {
 		return ports.ErrThreadClosed
 	case pgErr.Code == assertSQLState && pgErr.Message == assertReplyTargetCode:
 		return ports.ErrReplyInvalid
+	case pgErr.Code == assertSQLState && pgErr.Message == assertStickerCode:
+		return ports.ErrStickerInvalid
 	default:
 		return err
 	}

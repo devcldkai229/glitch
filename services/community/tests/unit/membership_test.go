@@ -71,6 +71,23 @@ func TestJoinPolicies(t *testing.T) {
 		}
 	})
 
+	t.Run("private_without_invite_is_hidden", func(t *testing.T) {
+		for _, policy := range []string{"OPEN", "APPROVAL", "INVITE_ONLY"} {
+			repo := newMemRepo()
+			cid := uuid.Must(uuid.NewV7())
+			repo.headers[cid] = ports.CommunityHeader{
+				ID: cid, OwnerUserID: owner, Slug: "priv", Visibility: "PRIVATE", JoinPolicy: policy, State: "ACTIVE", MemberCount: 1,
+			}
+			h := &joincommunity.Handler{Users: users, Repo: repo}
+			_, err := h.Handle(context.Background(), joincommunity.Input{
+				Issuer: testIssuer, Subject: "joiner", CommunityID: cid,
+			})
+			if err != apperrors.ErrNotFound {
+				t.Fatalf("%s: want not found, got %v", policy, err)
+			}
+		}
+	})
+
 	t.Run("banned", func(t *testing.T) {
 		repo := newMemRepo()
 		cid := uuid.Must(uuid.NewV7())

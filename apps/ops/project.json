@@ -1,0 +1,27 @@
+{
+  "name": "ops",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "root": "apps/ops",
+  "sourceRoot": "apps/ops/src",
+  "tags": ["type:app", "lang:ts", "scope:ops"],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": { "cwd": "apps/ops", "command": "pnpm lint" }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": { "cwd": "apps/ops", "command": "pnpm exec next typegen && pnpm exec tsc --noEmit" }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "options": { "cwd": "apps/ops", "command": "pnpm test" }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": ["{projectRoot}/.next"],
+      "options": { "cwd": "apps/ops", "command": "pnpm build" }
+    }
+  }
+}

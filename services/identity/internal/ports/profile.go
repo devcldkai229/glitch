@@ -97,11 +97,15 @@ type SessionListCursor struct {
 type SessionAuditRepository interface {
 	ListByUser(ctx context.Context, userID uuid.UUID, cursor *SessionListCursor, limit int) ([]session.Audit, error)
 	// Write lifecycle (SESSIONS.md): hash = SHA-256 of the BFF's app session id.
-	RegisterSession(ctx context.Context, userID uuid.UUID, hash []byte, deviceLabel *string, now time.Time) error
+	// family is the refresh-token family the device signed in with (nil if unknown).
+	RegisterSession(ctx context.Context, userID uuid.UUID, hash []byte, family *uuid.UUID, deviceLabel *string, now time.Time) error
 	TouchSession(ctx context.Context, userID uuid.UUID, hash []byte, now time.Time, minGap time.Duration) (revoked, found bool, err error)
 	RevokeSession(ctx context.Context, userID, id uuid.UUID, reason string, now time.Time) (bool, error)
 	RevokeSessionByHash(ctx context.Context, userID uuid.UUID, hash []byte, reason string, now time.Time) error
-	RevokeOtherSessions(ctx context.Context, userID uuid.UUID, keep []byte, now time.Time) (int64, error)
+	// Revoking a session also revokes its refresh family. RevokeOtherSessions
+	// additionally revokes every other refresh family of account when both
+	// account and keepFamily are known.
+	RevokeOtherSessions(ctx context.Context, userID uuid.UUID, keep []byte, account, keepFamily *uuid.UUID, now time.Time) (int64, error)
 	CurrentSessionID(ctx context.Context, userID uuid.UUID, hash []byte) (uuid.UUID, error)
 }
 

@@ -1,0 +1,9 @@
+# Go service images build from the repository root (GL-ADR-050): send only
+# the services and the shared Go module, never node_modules, data or secrets.
+*
+!libs/go/platform/
+!services/
+services/**/bin/
+services/**/.env
+services/**/*.exe
+**/node_modules/

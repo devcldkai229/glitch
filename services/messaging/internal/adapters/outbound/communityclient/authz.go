@@ -16,6 +16,8 @@ import (
 	communityv1 "github.com/devcldkai229/glitch/services/messaging/internal/gen/community/v1"
 	"github.com/devcldkai229/glitch/services/messaging/internal/ports"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 )
@@ -35,6 +37,9 @@ type AuthzClient struct {
 	DefaultTTL  time.Duration
 	// GRPC, when set, checks over gRPC (GL-ADR-027) instead of REST.
 	GRPC communityv1.AuthzServiceClient
+	// Breaker (optional) fails fast while Community is down (GL-ADR-049):
+	// sends and reads answer 503 at once instead of each waiting the timeout.
+	Breaker *obs.Breaker
 
 	group singleflight.Group
 	mu    sync.Mutex
@@ -80,7 +85,13 @@ func (c *AuthzClient) Check(ctx context.Context, userID, channelID uuid.UUID, ne
 		// Shared by every waiter: detach from the first caller's cancellation.
 		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout)
 		defer cancel()
-		return c.fetch(fctx, userID, channelID, need)
+		var e cacheEntry
+		err := c.guard(fctx, func(ctx context.Context) error {
+			var ferr error
+			e, ferr = c.fetch(ctx, userID, channelID, need)
+			return ferr
+		})
+		return e, err
 	})
 	if err != nil {
 		return ports.AuthzResult{}, err
@@ -128,7 +139,7 @@ func (c *AuthzClient) CheckBatch(ctx context.Context, userID uuid.UUID, channelI
 	now := time.Now()
 	c.mu.Lock()
 	for _, id := range channelIDs {
-		if e, ok := c.cache[userID.String()+"|"+id.String()+"|"+needKey]; ok && now.Before(e.ExpiresAt) {
+		if e, ok := c.cache[batchKey(userID, id, needKey)]; ok && now.Before(e.ExpiresAt) {
 			out[id] = e.Result.Allowed
 		} else {
 			misses = append(misses, id)
@@ -140,7 +151,12 @@ func (c *AuthzClient) CheckBatch(ctx context.Context, userID uuid.UUID, channelI
 	for start := 0; start < len(misses); start += maxBatch {
 		chunk := misses[start:min(start+maxBatch, len(misses))]
 		g.Go(func() error {
-			res, err := c.fetchBatch(gctx, userID, chunk, need)
+			var res checkBatchResponse
+			err := c.guard(gctx, func(ctx context.Context) error {
+				var ferr error
+				res, ferr = c.fetchBatch(ctx, userID, chunk, need)
+				return ferr
+			})
 			if err != nil {
 				return err
 			}
@@ -161,7 +177,7 @@ func (c *AuthzClient) CheckBatch(ctx context.Context, userID uuid.UUID, channelI
 				if err != nil {
 					continue
 				}
-				c.cache[userID.String()+"|"+id.String()+"|"+needKey] = cacheEntry{
+				c.cache[batchKey(userID, id, needKey)] = cacheEntry{
 					Result: ports.AuthzResult{Allowed: it.Allowed, TTL: ttl}, ExpiresAt: exp,
 				}
 				out[id] = it.Allowed // guarded by c.mu
@@ -221,6 +237,27 @@ func (c *AuthzClient) InvalidateChannel(channelID uuid.UUID) {
 			delete(c.cache, k)
 		}
 	}
+}
+
+// batchKey keys batch decisions apart from Check's: a batch item carries only
+// allowed, while a Check result also carries the community, the channel state,
+// slow mode and the caller's mute. Sharing one key let a Check after a batch
+// return a result without them (no community: a 404 for a channel the caller
+// moderates; no mute: a muted member could post).
+func batchKey(userID, channelID uuid.UUID, needKey string) string {
+	return "b|" + userID.String() + "|" + channelID.String() + "|" + needKey
+}
+
+// guard runs fn through the breaker when one is set; an open breaker is ErrUnavailable.
+func (c *AuthzClient) guard(ctx context.Context, fn func(context.Context) error) error {
+	if c.Breaker == nil {
+		return fn(ctx)
+	}
+	err := c.Breaker.Do(ctx, fn)
+	if errors.Is(err, obs.ErrOpen) {
+		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	return err
 }
 
 func normalizeNeed(need []string) string {

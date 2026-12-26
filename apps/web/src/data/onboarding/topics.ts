@@ -6,14 +6,9 @@
  * Local files under /topics/{key}.webp
  */
 
-export type TopicCategory =
-  | "technology"
-  | "gaming"
-  | "design"
-  | "entertainment"
-  | "learning"
-  | "lifestyle"
-  | "building";
+import type { TopicCategory } from "@glitch/client/community/topic-category";
+
+export type { TopicCategory };
 
 export type OnboardingTopic = {
   key: string;

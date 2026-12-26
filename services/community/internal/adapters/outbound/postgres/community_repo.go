@@ -71,12 +71,12 @@ func (r *CommunityRepo) CreateCommunity(ctx context.Context, in ports.CreateComm
 		INSERT INTO community.communities (
 			id, owner_user_id, slug, slug_normalized, name, description,
 			visibility, join_policy, member_limit, member_count, state,
-			created_at, updated_at, version
+			settings, created_at, updated_at, version
 		) VALUES (
-			$1,$2,$3,$4,$5,$6,$7,$8,$9,1,'ACTIVE',$10,$10,1
+			$1,$2,$3,$4,$5,$6,$7,$8,$9,1,'ACTIVE',$11,$10,$10,1
 		)`,
 		in.ID, in.OwnerUserID, in.Slug, in.SlugNormalized, in.Name, in.Description,
-		in.Visibility, in.JoinPolicy, in.MemberLimit, now,
+		in.Visibility, in.JoinPolicy, in.MemberLimit, now, createSettings(in.TopicKeys),
 	)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -156,14 +156,14 @@ func (r *CommunityRepo) CreateCommunity(ctx context.Context, in ports.CreateComm
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
 		) VALUES
-			($1,'community',$4,1,'community.created',1,$7,$7,$8,$7),
-			($2,'channel',$5,1,'channel.created',1,$7,$7,$9,$7),
-			($3,'channel',$6,1,'channel.created',1,$7,$7,$10,$7)`,
+			($1,'community',$4,1,'community.created',1,$7,$7,$8,$7, $11),
+			($2,'channel',$5,1,'channel.created',1,$7,$7,$9,$7, $11),
+			($3,'channel',$6,1,'channel.created',1,$7,$7,$10,$7, $11)`,
 		in.OutboxCommunity, in.OutboxGeneral, in.OutboxAnnounce,
 		in.ID, in.GeneralID, in.AnnouncementsID, now,
-		communityPayload, generalPayload, announcePayload,
+		communityPayload, generalPayload, announcePayload, traceOf(ctx),
 	)
 	if err != nil {
 		return ports.CreateCommunityResult{}, fmt.Errorf("postgres: insert outbox: %w", err)
@@ -213,7 +213,7 @@ func (r *CommunityRepo) ListSidebar(ctx context.Context, userID uuid.UUID) ([]po
 const communityHeaderSelect = `
 		SELECT id, owner_user_id, slug, name, description, icon_object_key, banner_object_key,
 		       visibility, join_policy, member_count, member_limit, state, policy_version,
-		       rules_version, settings, version, created_at, updated_at
+		       rules_version, settings, version, created_at, updated_at, primary_language
 		FROM community.communities`
 
 // GetHeaderByID loads a community by PK.
@@ -234,7 +234,7 @@ func (r *CommunityRepo) scanHeader(ctx context.Context, sql string, arg any) (po
 	err := r.pool.QueryRow(ctx, sql, arg).Scan(
 		&h.ID, &h.OwnerUserID, &h.Slug, &h.Name, &h.Description, &h.IconObjectKey, &h.BannerObjectKey,
 		&h.Visibility, &h.JoinPolicy, &h.MemberCount, &h.MemberLimit, &h.State, &h.PolicyVersion,
-		&h.RulesVersion, &settings, &h.Version, &h.CreatedAt, &h.UpdatedAt,
+		&h.RulesVersion, &settings, &h.Version, &h.CreatedAt, &h.UpdatedAt, &h.PrimaryLanguage,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.CommunityHeader{}, ErrNotFound
@@ -321,7 +321,7 @@ func scanHeaderRow(br pgx.BatchResults) (ports.CommunityHeader, error) {
 	err := br.QueryRow().Scan(
 		&h.ID, &h.OwnerUserID, &h.Slug, &h.Name, &h.Description, &h.IconObjectKey, &h.BannerObjectKey,
 		&h.Visibility, &h.JoinPolicy, &h.MemberCount, &h.MemberLimit, &h.State, &h.PolicyVersion,
-		&h.RulesVersion, &settings, &h.Version, &h.CreatedAt, &h.UpdatedAt,
+		&h.RulesVersion, &settings, &h.Version, &h.CreatedAt, &h.UpdatedAt, &h.PrimaryLanguage,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.CommunityHeader{}, ErrNotFound
@@ -529,14 +529,16 @@ func (r *CommunityRepo) Discover(ctx context.Context, limit int, cursor *ports.D
 	var err error
 	if cursor == nil {
 		rows, err = r.pool.Query(ctx, `
-			SELECT id, slug, name, icon_object_key, member_count, created_at
+			SELECT id, slug, name, description, icon_object_key, banner_object_key,
+			       settings->'topic_keys', member_count, created_at
 			FROM community.communities
 			WHERE visibility = 'PUBLIC' AND state = 'ACTIVE' AND deleted_at IS NULL
 			ORDER BY created_at DESC, id DESC
 			LIMIT $1`, limit)
 	} else {
 		rows, err = r.pool.Query(ctx, `
-			SELECT id, slug, name, icon_object_key, member_count, created_at
+			SELECT id, slug, name, description, icon_object_key, banner_object_key,
+			       settings->'topic_keys', member_count, created_at
 			FROM community.communities
 			WHERE visibility = 'PUBLIC' AND state = 'ACTIVE' AND deleted_at IS NULL
 			  AND (created_at, id) < ($1, $2)
@@ -550,8 +552,13 @@ func (r *CommunityRepo) Discover(ctx context.Context, limit int, cursor *ports.D
 	out := make([]ports.DiscoverRow, 0, limit)
 	for rows.Next() {
 		var row ports.DiscoverRow
-		if err := rows.Scan(&row.ID, &row.Slug, &row.Name, &row.IconObjectKey, &row.MemberCount, &row.CreatedAt); err != nil {
+		var topics []byte
+		if err := rows.Scan(&row.ID, &row.Slug, &row.Name, &row.Description, &row.IconObjectKey,
+			&row.BannerObjectKey, &topics, &row.MemberCount, &row.CreatedAt); err != nil {
 			return nil, err
+		}
+		if len(topics) > 0 {
+			_ = json.Unmarshal(topics, &row.TopicKeys) // malformed → no topics, never a failed listing
 		}
 		out = append(out, row)
 	}
@@ -584,7 +591,14 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 		if in.BannerObjectKey != nil {
 			updates["banner_object_key"] = *in.BannerObjectKey
 		}
-		if in.Rules != nil || in.AI != nil {
+		if in.PrimaryLanguage != nil {
+			if *in.PrimaryLanguage == "" {
+				updates["primary_language"] = nil
+			} else {
+				updates["primary_language"] = *in.PrimaryLanguage
+			}
+		}
+		if in.Rules != nil || in.AI != nil || in.TopicKeys != nil {
 			var cur struct {
 				Settings []byte `gorm:"column:settings"`
 			}
@@ -610,13 +624,18 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 					return err
 				}
 			}
+			if in.TopicKeys != nil {
+				if merged, err = mergeSettingsTopics(merged, *in.TopicKeys); err != nil {
+					return err
+				}
+			}
 			updates["settings"] = merged
 		}
 		res := tx.Table("community.communities").
 			Where("id = ? AND version = ? AND deleted_at IS NULL", in.ID, in.ExpectedVersion).
 			Updates(updates)
 		if res.Error != nil {
-			return res.Error
+			return opsHeld(res.Error)
 		}
 		if res.RowsAffected == 0 {
 			return ErrVersionConflict
@@ -630,6 +649,7 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			Description     *string
 			IconObjectKey   *string
 			BannerObjectKey *string
+			PrimaryLanguage *string `gorm:"column:primary_language"`
 			Visibility      string
 			JoinPolicy      string
 			MemberCount     int
@@ -643,7 +663,7 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			UpdatedAt       time.Time
 		}
 		if err := tx.Table("community.communities").
-			Select("id, owner_user_id, slug, name, description, icon_object_key, banner_object_key, visibility, join_policy, member_count, member_limit, state, policy_version, rules_version, settings, version, created_at, updated_at").
+			Select("id, owner_user_id, slug, name, description, icon_object_key, banner_object_key, visibility, join_policy, member_count, member_limit, state, policy_version, rules_version, settings, version, created_at, updated_at, primary_language").
 			Where("id = ?", in.ID).
 			Take(&row).Error; err != nil {
 			return err
@@ -665,9 +685,9 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 		if err := tx.Exec(`
 			INSERT INTO community.outbox_events (
 				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-				schema_version, occurred_at, created_at, payload, next_attempt_at
-			) VALUES (?, 'community', ?, ?, 'community.updated', 1, ?, ?, ?::jsonb, ?)`,
-			in.OutboxID, in.ID, row.Version, in.Now, in.Now, string(payload), in.Now,
+				schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+			) VALUES (?, 'community', ?, ?, 'community.updated', 1, ?, ?, ?::jsonb, ?, ?)`,
+			in.OutboxID, in.ID, row.Version, in.Now, in.Now, string(payload), in.Now, traceOf(ctx),
 		).Error; err != nil {
 			return err
 		}
@@ -686,9 +706,9 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			if err := tx.Exec(`
 				INSERT INTO community.outbox_events (
 					event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-					schema_version, occurred_at, created_at, payload, next_attempt_at
-				) VALUES (?, 'community', ?, ?, 'community.ai_settings_changed', 1, ?, ?, ?::jsonb, ?)`,
-				in.AIOutboxID, in.ID, row.Version, in.Now, in.Now, string(aiPayload), in.Now,
+					schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+				) VALUES (?, 'community', ?, ?, 'community.ai_settings_changed', 1, ?, ?, ?::jsonb, ?, ?)`,
+				in.AIOutboxID, in.ID, row.Version, in.Now, in.Now, string(aiPayload), in.Now, traceOf(ctx),
 			).Error; err != nil {
 				return err
 			}
@@ -704,6 +724,7 @@ func (r *CommunityRepo) PatchCommunity(ctx context.Context, in ports.PatchCommun
 			Visibility: row.Visibility, JoinPolicy: row.JoinPolicy, MemberCount: row.MemberCount,
 			MemberLimit: row.MemberLimit, State: row.State, PolicyVersion: row.PolicyVersion,
 			Rules: rules, RulesVersion: row.RulesVersion, AI: aiFromSettings(row.Settings),
+			TopicKeys: topicsFromSettings(row.Settings), PrimaryLanguage: row.PrimaryLanguage,
 			Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		}
 		return nil
@@ -790,7 +811,7 @@ func (r *CommunityRepo) TransitionLifecycle(ctx context.Context, in ports.Lifecy
 			Where("id = ? AND version = ? AND deleted_at IS NULL", in.ID, in.ExpectedVersion).
 			Updates(updates)
 		if res.Error != nil {
-			return res.Error
+			return opsHeld(res.Error)
 		}
 		if res.RowsAffected == 0 {
 			return ErrVersionConflict
@@ -840,9 +861,9 @@ func (r *CommunityRepo) TransitionLifecycle(ctx context.Context, in ports.Lifecy
 		if err := tx.Exec(`
 			INSERT INTO community.outbox_events (
 				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-				schema_version, occurred_at, created_at, payload, next_attempt_at
-			) VALUES (?, 'community', ?, ?, ?, 1, ?, ?, ?::jsonb, ?)`,
-			in.OutboxID, in.ID, row.Version, eventType, in.Now, in.Now, string(payload), in.Now,
+				schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+			) VALUES (?, 'community', ?, ?, ?, 1, ?, ?, ?::jsonb, ?, ?)`,
+			in.OutboxID, in.ID, row.Version, eventType, in.Now, in.Now, string(payload), in.Now, traceOf(ctx),
 		).Error; err != nil {
 			return err
 		}
@@ -936,26 +957,6 @@ func (r *CommunityRepo) JoinCommunity(ctx context.Context, in ports.JoinInput) (
 		}
 	}
 
-	memberCount := 0
-	if status == "ACTIVE" && created {
-		err = tx.QueryRow(ctx, `
-			UPDATE community.communities
-			   SET member_count = member_count + 1, updated_at = $2
-			 WHERE id = $1 AND state = 'ACTIVE'
-			   AND (member_limit IS NULL OR member_count < member_limit)
-			RETURNING member_count`,
-			in.CommunityID, now,
-		).Scan(&memberCount)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ports.JoinResult{}, ErrCommunityFull
-			}
-			return ports.JoinResult{}, fmt.Errorf("postgres: join count: %w", err)
-		}
-	} else {
-		_ = tx.QueryRow(ctx, `SELECT member_count FROM community.communities WHERE id = $1`, in.CommunityID).Scan(&memberCount)
-	}
-
 	if created {
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.access_policy_audit (
@@ -975,17 +976,49 @@ func (r *CommunityRepo) JoinCommunity(ctx context.Context, in ports.JoinInput) (
 		if in.IdempotencyKey != nil {
 			payload["idempotency_key"] = in.IdempotencyKey.String()
 		}
+		// A PENDING membership is a join request: name who can resolve it so
+		// Notification can tell them without asking Community for permissions.
+		if status == "PENDING" {
+			approvers, err := joinApprovers(ctx, tx, in.CommunityID, now)
+			if err != nil {
+				return ports.JoinResult{}, err
+			}
+			payload["approver_user_ids"] = approvers
+		}
 		raw, _ := json.Marshal(payload)
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.outbox_events (
 				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-				schema_version, occurred_at, created_at, payload, next_attempt_at
-			) VALUES ($1, 'membership', $2, 1, 'member.joined', 1, $3, $3, $4::jsonb, $3)`,
-			in.OutboxID, mid, now, string(raw),
+				schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+			) VALUES ($1, 'membership', $2, 1, 'member.joined', 1, $3, $3, $4::jsonb, $3, $5)`,
+			in.OutboxID, mid, now, string(raw), traceOf(ctx),
 		)
 		if err != nil {
 			return ports.JoinResult{}, fmt.Errorf("postgres: join outbox: %w", err)
 		}
+	}
+
+	// Last, because it locks the community's row: everyone joining at the same
+	// moment waits here, so the lock covers this statement and the commit only.
+	// A full community rolls everything above back.
+	memberCount := 0
+	if status == "ACTIVE" && created {
+		err = tx.QueryRow(ctx, `
+			UPDATE community.communities
+			   SET member_count = member_count + 1, updated_at = $2
+			 WHERE id = $1 AND state = 'ACTIVE'
+			   AND (member_limit IS NULL OR member_count < member_limit)
+			RETURNING member_count`,
+			in.CommunityID, now,
+		).Scan(&memberCount)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ports.JoinResult{}, ErrCommunityFull
+			}
+			return ports.JoinResult{}, fmt.Errorf("postgres: join count: %w", err)
+		}
+	} else {
+		_ = tx.QueryRow(ctx, `SELECT member_count FROM community.communities WHERE id = $1`, in.CommunityID).Scan(&memberCount)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -1075,9 +1108,9 @@ func (r *CommunityRepo) LeaveCommunity(ctx context.Context, in ports.LeaveInput)
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1, 'membership', $2, 1, 'member.left', 1, $3, $3, $4::jsonb, $3)`,
-		in.OutboxID, mid, now, string(payload),
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+		) VALUES ($1, 'membership', $2, 1, 'member.left', 1, $3, $3, $4::jsonb, $3, $5)`,
+		in.OutboxID, mid, now, string(payload), traceOf(ctx),
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: leave outbox: %w", err)
@@ -1396,9 +1429,9 @@ func (r *CommunityRepo) PatchMembership(ctx context.Context, in ports.PatchMembe
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.outbox_events (
 				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-				schema_version, occurred_at, created_at, payload, next_attempt_at
-			) VALUES ($1, 'membership', $2, 1, 'member.timed_out', 1, $3, $3, $4::jsonb, $3)`,
-			in.OutboxID, mid, now, string(raw),
+				schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+			) VALUES ($1, 'membership', $2, 1, 'member.timed_out', 1, $3, $3, $4::jsonb, $3, $5)`,
+			in.OutboxID, mid, now, string(raw), traceOf(ctx),
 		)
 		if err != nil {
 			return ports.MemberCard{}, fmt.Errorf("postgres: mute outbox: %w", err)
@@ -1536,13 +1569,14 @@ func (r *CommunityRepo) ResolveJoinRequest(ctx context.Context, in ports.Resolve
 		payload, _ := json.Marshal(map[string]any{
 			"community_id": in.CommunityID.String(), "user_id": in.UserID.String(),
 			"membership_id": mid.String(), "status": "ACTIVE", "via": "approve",
+			"actor_user_id": in.ActorUserID.String(),
 		})
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.outbox_events (
 				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-				schema_version, occurred_at, created_at, payload, next_attempt_at
-			) VALUES ($1, 'membership', $2, 1, 'member.joined', 1, $3, $3, $4::jsonb, $3)`,
-			in.OutboxID, mid, now, string(payload),
+				schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+			) VALUES ($1, 'membership', $2, 1, 'member.joined', 1, $3, $3, $4::jsonb, $3, $5)`,
+			in.OutboxID, mid, now, string(payload), traceOf(ctx),
 		)
 		if err != nil {
 			return ports.ResolveJoinResult{}, err
@@ -1574,13 +1608,14 @@ func (r *CommunityRepo) ResolveJoinRequest(ctx context.Context, in ports.Resolve
 		payload, _ := json.Marshal(map[string]any{
 			"community_id": in.CommunityID.String(), "user_id": in.UserID.String(),
 			"membership_id": mid.String(), "reason": "rejected",
+			"actor_user_id": in.ActorUserID.String(),
 		})
 		_, err = tx.Exec(ctx, `
 			INSERT INTO community.outbox_events (
 				event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-				schema_version, occurred_at, created_at, payload, next_attempt_at
-			) VALUES ($1, 'membership', $2, 1, 'member.left', 1, $3, $3, $4::jsonb, $3)`,
-			in.OutboxID, mid, now, string(payload),
+				schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+			) VALUES ($1, 'membership', $2, 1, 'member.left', 1, $3, $3, $4::jsonb, $3, $5)`,
+			in.OutboxID, mid, now, string(payload), traceOf(ctx),
 		)
 		if err != nil {
 			return ports.ResolveJoinResult{}, err
@@ -1666,14 +1701,31 @@ func (r *CommunityRepo) KickMember(ctx context.Context, in ports.KickMemberInput
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1, 'membership', $2, 1, 'member.kicked', 1, $3, $3, $4::jsonb, $3)`,
-		in.OutboxID, mid, now, string(payload),
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+		) VALUES ($1, 'membership', $2, 1, 'member.kicked', 1, $3, $3, $4::jsonb, $3, $5)`,
+		in.OutboxID, mid, now, string(payload), traceOf(ctx),
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: kick outbox: %w", err)
 	}
 	return tx.Commit(ctx)
+}
+
+// MembershipUser maps an ACTIVE membership of the community to its user
+// (primary key lookup, scoped to the community).
+func (r *CommunityRepo) MembershipUser(ctx context.Context, communityID, membershipID uuid.UUID) (uuid.UUID, error) {
+	var userID uuid.UUID
+	err := r.pool.QueryRow(ctx, `
+		SELECT user_id FROM community.community_memberships
+		WHERE id = $2 AND community_id = $1 AND status = 'ACTIVE'`, communityID, membershipID,
+	).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrNotFound
+	}
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("postgres: membership user: %w", err)
+	}
+	return userID, nil
 }
 
 // LoadMemberPriorities returns max role priority for an ACTIVE member.
@@ -1825,9 +1877,9 @@ func (r *CommunityRepo) BanMember(ctx context.Context, in ports.BanMemberInput) 
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1, 'membership', $2, 1, 'member.banned', 1, $3, $3, $4::jsonb, $3)`,
-		in.OutboxID, mid, now, string(raw),
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+		) VALUES ($1, 'membership', $2, 1, 'member.banned', 1, $3, $3, $4::jsonb, $3, $5)`,
+		in.OutboxID, mid, now, string(raw), traceOf(ctx),
 	)
 	if err != nil {
 		return ports.BanRecordRow{}, fmt.Errorf("postgres: ban outbox: %w", err)
@@ -1927,9 +1979,9 @@ func (r *CommunityRepo) UnbanMember(ctx context.Context, in ports.UnbanMemberInp
 	_, err = tx.Exec(ctx, `
 		INSERT INTO community.outbox_events (
 			event_id, aggregate_type, aggregate_id, aggregate_version, event_type,
-			schema_version, occurred_at, created_at, payload, next_attempt_at
-		) VALUES ($1, 'membership', $2, 1, 'member.unbanned', 1, $3, $3, $4::jsonb, $3)`,
-		in.OutboxID, mid, now, string(payload),
+			schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent
+		) VALUES ($1, 'membership', $2, 1, 'member.unbanned', 1, $3, $3, $4::jsonb, $3, $5)`,
+		in.OutboxID, mid, now, string(payload), traceOf(ctx),
 	)
 	if err != nil {
 		return fmt.Errorf("postgres: unban outbox: %w", err)

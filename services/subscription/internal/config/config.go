@@ -2,9 +2,13 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/authcfg"
 )
 
 // Config holds process configuration for the Subscription API.
@@ -30,13 +34,11 @@ type Config struct {
 	// SimulatorEnabled exposes #12 (SUBSCRIPTION_SIMULATOR=enabled). Off by default.
 	SimulatorEnabled bool
 
-	// Payments (GL-ADR-028). PayOS is enabled when all four PAYOS_* are set
-	// (PAYOS_BASE_URL points at the local mock in development).
-	PayOSBaseURL, PayOSClientID, PayOSAPIKey, PayOSChecksumKey string
-	// CardFingerprintKey keys the saved-card fingerprint HMAC (≥ 32 chars).
-	CardFingerprintKey string
-	// PaymentReturnURL / PaymentCancelURL are the web pages PayOS returns to.
-	PaymentReturnURL, PaymentCancelURL string
+	// Payments go through the Payment Service (GL-ADR-059): its internal URL
+	// and key; PaymentEventsKey gates its callback to us.
+	PaymentBaseURL, PaymentInternalKey, PaymentEventsKey string
+	// PaymentReturnURL is the web page PayOS returns the payer to.
+	PaymentReturnURL string
 }
 
 // MinInternalKeyLen is the shortest accepted internal key.
@@ -67,30 +69,29 @@ func Load(defaultPort string) (Config, error) {
 	env := func(k string) string { return strings.TrimSpace(os.Getenv(k)) }
 	cfg := Config{
 		Port: port, DatabaseURL: env("DATABASE_URL"),
-		Issuer: env("COGNITO_ISSUER"), ClientID: env("COGNITO_CLIENT_ID"), JWKSURL: env("JWKS_URL"), JWKSCacheTTL: ttl,
+		Issuer: env("AUTH_ISSUER"), ClientID: env("AUTH_CLIENT_ID"), JWKSURL: env("JWKS_URL"), JWKSCacheTTL: ttl,
 		IdentityBaseURL: env("IDENTITY_INTERNAL_URL"), IdentityInternalKey: env("IDENTITY_INTERNAL_API_KEY"),
 		CommunityBaseURL: env("COMMUNITY_INTERNAL_URL"), CommunityInternalKey: env("COMMUNITY_INTERNAL_API_KEY"),
 		EntitlementsKey: env("SUBSCRIPTION_INTERNAL_API_KEY"), QuotaKey: env("SUBSCRIPTION_QUOTA_KEY"),
 		SimulatorEnabled: env("SUBSCRIPTION_SIMULATOR") == "enabled",
-		PayOSBaseURL:     env("PAYOS_BASE_URL"), PayOSClientID: env("PAYOS_CLIENT_ID"),
-		PayOSAPIKey: env("PAYOS_API_KEY"), PayOSChecksumKey: env("PAYOS_CHECKSUM_KEY"),
-		CardFingerprintKey: env("PAYMENT_CARD_FINGERPRINT_KEY"),
-		PaymentReturnURL:   env("PAYMENT_RETURN_URL"), PaymentCancelURL: env("PAYMENT_CANCEL_URL"),
+		PaymentBaseURL:   env("PAYMENT_INTERNAL_URL"), PaymentInternalKey: env("PAYMENT_INTERNAL_API_KEY"),
+		PaymentEventsKey: env("SUBSCRIPTION_PAYMENT_EVENTS_KEY"),
+		PaymentReturnURL: env("PAYMENT_RETURN_URL"),
 	}
-	if err := validateInternalKey("PAYMENT_CARD_FINGERPRINT_KEY", cfg.CardFingerprintKey); err != nil {
+	if err := validateInternalKey("SUBSCRIPTION_PAYMENT_EVENTS_KEY", cfg.PaymentEventsKey); err != nil {
 		return Config{}, err
 	}
 	if cfg.PaymentReturnURL == "" {
 		cfg.PaymentReturnURL = "http://localhost:3000/app/billing/return"
 	}
-	if cfg.PaymentCancelURL == "" {
-		cfg.PaymentCancelURL = cfg.PaymentReturnURL
-	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
 	}
 	if cfg.Issuer == "" || cfg.ClientID == "" || cfg.JWKSURL == "" {
-		return Config{}, fmt.Errorf("COGNITO_ISSUER, COGNITO_CLIENT_ID, and JWKS_URL are required")
+		return Config{}, fmt.Errorf("AUTH_ISSUER, AUTH_CLIENT_ID, and JWKS_URL are required")
+	}
+	if err := (authcfg.Settings{Issuer: cfg.Issuer, ClientID: cfg.ClientID, JWKSURL: cfg.JWKSURL}).Validate(); err != nil {
+		return Config{}, err
 	}
 	if err := validateInternalKey("SUBSCRIPTION_INTERNAL_API_KEY", cfg.EntitlementsKey); err != nil {
 		return Config{}, err
@@ -101,6 +102,11 @@ func Load(defaultPort string) (Config, error) {
 	if cfg.EntitlementsKey != "" && cfg.EntitlementsKey == cfg.QuotaKey {
 		return Config{}, fmt.Errorf("SUBSCRIPTION_INTERNAL_API_KEY and SUBSCRIPTION_QUOTA_KEY must differ")
 	}
+	if cfg.SimulatorEnabled && !localJWKS(cfg.JWKSURL) {
+		// The simulator lets a subscriber mark their own invoice paid (free
+		// premium). It is a local test tool only (security review 2026-12-06).
+		return Config{}, fmt.Errorf("SUBSCRIPTION_SIMULATOR=enabled is local only: JWKS_URL must point at localhost")
+	}
 	if cfg.IdentityBaseURL == "" {
 		cfg.IdentityBaseURL = "http://127.0.0.1:8081"
 	}
@@ -108,6 +114,21 @@ func Load(defaultPort string) (Config, error) {
 		cfg.CommunityBaseURL = "http://127.0.0.1:8082"
 	}
 	return cfg, nil
+}
+
+// localJWKS reports whether the token issuer's JWKS is served from this
+// machine (loopback, or the Docker host alias used by local Compose).
+func localJWKS(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	if host == "localhost" || host == "host.docker.internal" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // DefaultPort is the local development listen port for this service.

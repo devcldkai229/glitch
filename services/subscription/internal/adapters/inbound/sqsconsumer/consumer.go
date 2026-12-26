@@ -11,7 +11,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/url"
 	"strings"
 	"time"
@@ -19,6 +18,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 // ErrInvalidConfig is a missing queue or a non-LocalStack endpoint.
@@ -107,7 +108,7 @@ func (c *Consumer) Run(ctx context.Context, handle Handler, perMessage time.Dura
 			if ctx.Err() != nil {
 				break
 			}
-			log.Printf("sqs: receive: %v (retry in %s)", err, backoff)
+			obs.Logf(ctx, "sqs: receive: %v (retry in %s)", err, backoff)
 			select {
 			case <-ctx.Done():
 			case <-time.After(backoff):
@@ -125,13 +126,13 @@ func (c *Consumer) Run(ctx context.Context, handle Handler, perMessage time.Dura
 			cancel()
 			if err != nil {
 				// Left in the queue: redelivered, then DLQ. Never log the body.
-				log.Printf("sqs: message %s not processed: %v", aws.ToString(m.MessageId), err)
+				obs.Logf(ctx, "sqs: message %s not processed: %v", aws.ToString(m.MessageId), err)
 				continue
 			}
 			if _, err := c.api.DeleteMessage(ctx, &sqs.DeleteMessageInput{
 				QueueUrl: aws.String(c.queueURL), ReceiptHandle: m.ReceiptHandle,
 			}); err != nil {
-				log.Printf("sqs: delete %s: %v (will be redelivered; handler is idempotent)", aws.ToString(m.MessageId), err)
+				obs.Logf(ctx, "sqs: delete %s: %v (will be redelivered; handler is idempotent)", aws.ToString(m.MessageId), err)
 			}
 		}
 	}

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 
+import { UserAvatar } from "@/components/common/user-avatar";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -60,8 +61,7 @@ export function BlockedUsersPanel() {
           {visible.map((b) => (
             <li key={b.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
               <div className="flex items-center gap-3">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={b.avatarUrl} alt="" className="size-10 rounded-full ring-1 ring-glitch-border" />
+                <UserAvatar name={b.displayName} dicebearSeed={b.avatarSeed} size="md" />
                 <div>
                   <p className="text-sm font-medium text-glitch-text">{b.displayName}</p>
                   <p className="font-mono text-xs text-glitch-muted">@{b.handle}</p>

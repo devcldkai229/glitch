@@ -87,7 +87,7 @@ Sơ đồ là **logical view**, không phải kê khai các Pods/containers đan
 
 ### 4.1 Login / identity
 
-1. Client login bằng OIDC Authorization Code + PKCE qua AWS Cognito User Pools, identity provider duy nhất theo GL-ADR-019. Đăng nhập thật cần Cognito environment được phê duyệt riêng; offline JWT/JWKS fixtures chỉ dùng trong tests cô lập, không cung cấp login runtime.
+1. Client đăng nhập qua BFF bằng mật khẩu (Identity, argon2id) hoặc Google (code + PKCE do Identity chạy). Identity là nhà cấp token duy nhất (GL-ADR-065, thay phần Cognito của GL-ADR-019): access token RS256 15 phút, refresh token xoay vòng lưu dạng SHA-256. Khoá test chỉ nằm trong tests.
 2. Backend xác minh JWT (signature, issuer, audience, expiry, algorithm/key policy); không tin `user_id` do client tùy ý gửi.
 3. Identity ánh xạ `(issuer, subject)` đến `user_profiles.id` ổn định.
 4. Tài khoản bị suspend vẫn không được truy cập chức năng bị cấm chỉ vì JWT chưa hết hạn.
@@ -121,8 +121,8 @@ Sơ đồ là **logical view**, không phải kê khai các Pods/containers đan
 | Ephemeral | Redis (presence/cache) | Redis workload riêng | Managed cache chỉ khi cần |
 | Events | LocalStack SNS/SQS, Terraform `live/local` | Queue adapter có thử nghiệm failure modes | SQS/EventBridge khi được phê duyệt |
 | Search | **ELK = Elasticsearch, Logstash, Kibana** | Tài nguyên/index lifecycle theo chi phí lab | Không tự thay bằng OpenSearch |
-| Identity | Cognito User Pools thật qua OIDC/JWKS; fixture chỉ cho test cô lập | OIDC/JWT | Cognito User Pools duy nhất; không dùng Keycloak hoặc Cognito LocalStack |
-| Object storage | LocalStack S3, Terraform `live/local` | Object storage tương thích | S3 khi được duyệt |
+| Identity | Tự cấp token (GL-ADR-065), JWKS công khai; khoá ký ngoài repo | JWT RS256 | Không dùng IdP trả phí; không Keycloak, không Kratos |
+| Object storage | Amazon S3 thật từ 2026-12-04 (`S3_MODE=aws`, 3 bucket + CloudFront, Terraform `live/dev`) | S3 | LocalStack không còn chạy S3 |
 | AI/ML | Python workers, hạn mức tài nguyên | Inference/training separated | GPU/managed AI không bật mặc định |
 | Media | OME riêng và optional | Separate media workload | Self-host theo bandwidth estimate |
 | Observability | OpenTelemetry + Prometheus/Grafana + ELK logs | SLO/alerts/OBSERVA | Cloud metrics sau khi có ngân sách |
@@ -156,7 +156,7 @@ Sơ đồ là **logical view**, không phải kê khai các Pods/containers đan
 ## 8. Trình tự hiện thực hóa (vertical slices)
 
 1. **Repository/CI**: xác định tree thực tế, docs/ADRs, contracts, Go tests và không có cloud apply.
-2. **Local platform**: Traefik + PostgreSQL + Redis + LocalStack SNS/SQS/S3; health/metrics. Không có Keycloak hoặc Cognito emulator; runtime auth dùng Cognito thật, fixtures chỉ dùng cho test cô lập.
+2. **Local platform**: Traefik + PostgreSQL + Redis + LocalStack SNS/SQS/S3; health/metrics. Auth chạy hoàn toàn local: Identity cấp token, gateway-auth xác minh bằng JWKS của Identity.
 3. **R1**: Identity → Community/RBAC/Channels → Messaging transaction/outbox → Realtime reconnect.
 4. **R2**: Moderation thủ công, subscription simulator, attachment, notification, keyword search.
 5. **R3**: consented analytics, async AI moderation, ACL-aware RAG, recommendation.

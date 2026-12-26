@@ -31,6 +31,7 @@ type Channel struct {
 	Topic             *string
 	Position          float64
 	SlowmodeSeconds   *int
+	UserLimit         *int // VOICE only; nil = DefaultVoiceUserLimit
 	NSFW              bool
 	RetentionDays     *int
 	MessageCount      int64

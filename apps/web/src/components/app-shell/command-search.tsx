@@ -46,9 +46,10 @@ function SearchDialogBody() {
   function activate(index: number) {
     const hit = hits[index];
     if (!hit) return;
+    const joined = hit.kind === "community" && (communities ?? []).some((c) => c.id === hit.id);
     router.push(
       hit.kind === "community"
-        ? `/app/communities/${encodeURIComponent(hit.slug || hit.id)}`
+        ? `/app/communities/${encodeURIComponent(hit.slug || hit.id)}${joined ? "/workspace" : ""}`
         : "/app/discover/communities",
     );
     setSearchOpen(false);

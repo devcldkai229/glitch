@@ -4,6 +4,7 @@
  */
 
 import { MessagingError } from "./errors";
+import { renewSession } from "@/lib/bff/renew-session";
 import type {
   HistoryWire,
   MessageWire,
@@ -31,15 +32,19 @@ async function call<T>(
   const headers: Record<string, string> = { Accept: "application/json" };
   if (opts?.body !== undefined) headers["Content-Type"] = "application/json";
   if (opts?.ifMatch !== undefined) headers["If-Match"] = `"${opts.ifMatch}"`;
-  let res: Response;
-  try {
-    res = await fetch(url, {
+  const send = () =>
+    fetch(url, {
       method,
       headers,
       body: opts?.body === undefined ? undefined : JSON.stringify(opts.body),
       credentials: "same-origin",
       cache: "no-store",
     });
+  let res: Response;
+  try {
+    res = await send();
+    // An expired access token: renew the session cookie once, then retry.
+    if (res.status === 401 && (await renewSession())) res = await send();
   } catch {
     throw new MessagingError(0, "network_error", "Network error");
   }
@@ -57,6 +62,9 @@ async function call<T>(
   return data as T;
 }
 
+/** Shared with sibling client modules (stickers) so every call keeps one error shape. */
+export const messagingCall = call;
+
 const enc = encodeURIComponent;
 
 export type SendBody = {
@@ -66,6 +74,8 @@ export type SendBody = {
   reply_to_id?: string | null;
   /** Completed uploads (#23/#24) to attach, at most 10. */
   attachment_ids?: string[];
+  /** A catalog sticker (never with attachments). */
+  sticker_id?: string;
 };
 
 export type UploadIntentWire = {
@@ -75,6 +85,34 @@ export type UploadIntentWire = {
   headers: { "Content-Type": string; "Content-Length": number };
   expires_at: string;
 };
+
+export const REPORT_REASONS = ["SPAM", "HARASSMENT", "HATE", "SEXUAL", "VIOLENCE", "SELF_HARM", "MISINFORMATION", "OTHER"] as const;
+export type ReportReason = (typeof REPORT_REASONS)[number];
+export type ReportState = "OPEN" | "ACTIONED" | "DISMISSED";
+
+export type ReportWire = {
+  id: string;
+  community_id: string;
+  channel_id: string;
+  message_id: string;
+  reason: ReportReason;
+  note: string | null;
+  state: ReportState;
+  created_at: string;
+  resolved_at?: string;
+  resolved_by?: string;
+  /** True when the caller had reported this message before (nothing changed). */
+  already_reported?: boolean;
+};
+
+export type ReportQueueItemWire = Omit<ReportWire, "note"> & {
+  latest_note: string | null;
+  reports: number;
+  reasons: ReportReason[];
+  message?: MessageWire;
+};
+
+export type ReportQueueWire = { items: ReportQueueItemWire[]; next_cursor: string | null; profiles?: ProfilesWire };
 
 export type ReadStateWire = {
   channel_id: string;
@@ -117,6 +155,17 @@ export const messagingApi = {
   pin: (channelId: string, messageId: string, pinned: boolean) =>
     call<void>(pinned ? "PUT" : "DELETE", `channels/${enc(channelId)}/pins/${enc(messageId)}`),
   pins: (channelId: string) => call<PinsWire>("GET", `channels/${enc(channelId)}/pins`),
+  /** Report a message to the channel's moderators (GL-ADR-056): 201 new, 200 already reported. */
+  report: (channelId: string, messageId: string, reason: ReportReason, note?: string) =>
+    call<ReportWire>("POST", `channels/${enc(channelId)}/messages/${enc(messageId)}/reports`, {
+      body: note ? { reason, note } : { reason },
+    }),
+  /** Moderation queue of the channels the caller moderates (empty when none). */
+  reportQueue: (communityId: string, state: ReportState, cursor?: string) =>
+    call<ReportQueueWire>("GET", `communities/${enc(communityId)}/reports`, { query: { state, cursor, limit: 20 } }),
+  /** One decision closes every open report of the message. */
+  resolveReport: (reportId: string, action: "DISMISS" | "DELETE_MESSAGE") =>
+    call<{ closed: number }>("POST", `reports/${enc(reportId)}/resolve`, { body: { action } }),
   markRead: (channelId: string, seq: number) => call<void>("PUT", `channels/${enc(channelId)}/read`, { body: { seq } }),
   /** #22: unread counters for the channel list (≤ 100 ids per call). */
   readStates: (channelIds: string[]) =>

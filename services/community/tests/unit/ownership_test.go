@@ -2,6 +2,7 @@ package unit_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/devcldkai229/glitch/services/community/internal/application/apperrors"
 	"github.com/devcldkai229/glitch/services/community/internal/application/cancelownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/createownershiptransfer"
+	"github.com/devcldkai229/glitch/services/community/internal/application/getpendingownershiptransfer"
 	"github.com/devcldkai229/glitch/services/community/internal/application/listauditlog"
 	"github.com/devcldkai229/glitch/services/community/internal/domain/role"
 	"github.com/devcldkai229/glitch/services/community/internal/ports"
@@ -103,8 +105,8 @@ func TestAcceptAndCancelOwnershipTransfer(t *testing.T) {
 	_, err := acceptH.Handle(context.Background(), acceptownershiptransfer.Input{
 		Issuer: testIssuer, Subject: "stranger", TransferID: tid, ExpectedVersion: 1,
 	})
-	if err != apperrors.ErrForbidden {
-		t.Fatalf("want FORBIDDEN for wrong recipient, got %v", err)
+	if err != apperrors.ErrNotFound {
+		t.Fatalf("want NOT_FOUND for wrong recipient, got %v", err)
 	}
 
 	// Reset for cancel path first on a fresh transfer.
@@ -171,5 +173,45 @@ func TestListAuditLogForbiddenWithoutBit(t *testing.T) {
 	})
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("list=%+v err=%v", rows, err)
+	}
+}
+
+// No pending transfer: the owner learns "none" (200 null upstream); a member
+// still gets 404, so the answer never reveals whether one is pending.
+func TestGetPendingOwnershipTransferNoneForOwnerOnly(t *testing.T) {
+	t.Parallel()
+	owner := uuid.Must(uuid.NewV7())
+	member := uuid.Must(uuid.NewV7())
+	users := &identityclient.MemoryResolver{Users: map[string]struct {
+		ID     uuid.UUID
+		Status string
+	}{
+		identityclient.Key(testIssuer, "owner"):  {ID: owner, Status: "ACTIVE"},
+		identityclient.Key(testIssuer, "member"): {ID: member, Status: "ACTIVE"},
+	}}
+	repo := newMemRepo()
+	cid := uuid.Must(uuid.NewV7())
+	repo.headers[cid] = ports.CommunityHeader{ID: cid, OwnerUserID: owner, State: "ACTIVE", MemberCount: 2}
+	h := &getpendingownershiptransfer.Handler{Users: users, Repo: repo}
+
+	_, err := h.Handle(context.Background(), getpendingownershiptransfer.Input{Issuer: testIssuer, Subject: "owner", CommunityID: cid})
+	if !errors.Is(err, getpendingownershiptransfer.ErrNonePending) {
+		t.Fatalf("owner: want ErrNonePending, got %v", err)
+	}
+	_, err = h.Handle(context.Background(), getpendingownershiptransfer.Input{Issuer: testIssuer, Subject: "member", CommunityID: cid})
+	if !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("member: want ErrNotFound, got %v", err)
+	}
+
+	// With a pending transfer to someone else, the member is refused.
+	other := uuid.Must(uuid.NewV7())
+	trID := uuid.Must(uuid.NewV7())
+	repo.transfers[trID] = ports.OwnershipTransferRow{ID: trID, CommunityID: cid, FromUserID: owner, ToUserID: other, State: "PENDING", ExpiresAt: time.Now().Add(time.Hour)}
+	_, err = h.Handle(context.Background(), getpendingownershiptransfer.Input{Issuer: testIssuer, Subject: "member", CommunityID: cid})
+	if !errors.Is(err, apperrors.ErrForbidden) {
+		t.Fatalf("member with pending transfer: want ErrForbidden, got %v", err)
+	}
+	if tr, err := h.Handle(context.Background(), getpendingownershiptransfer.Input{Issuer: testIssuer, Subject: "owner", CommunityID: cid}); err != nil || tr.ID != trID {
+		t.Fatalf("owner: want the pending transfer, got %+v %v", tr, err)
 	}
 }

@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "building.entrepreneurship",
+  "label_vi": "Kinh doanh",
+  "label_en": "Entrepreneurship",
+  "group": "building",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "bán hàng",
+      "cửa hàng",
+      "chi phí"
+    ],
+    "en": [
+      "shops",
+      "cash flow",
+      "customers"
+    ]
+  }
+}

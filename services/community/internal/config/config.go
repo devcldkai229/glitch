@@ -6,6 +6,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/authcfg"
+	"github.com/devcldkai229/glitch/libs/go/platform/s3conn"
 )
 
 // Config holds process configuration for the Community API.
@@ -28,6 +31,8 @@ type Config struct {
 	SubscriptionInternalURL string
 	SubscriptionInternalKey string
 
+	S3Mode            string // S3_MODE: localstack (default) or aws
+	S3Profile         string // S3_AWS_PROFILE (aws mode)
 	S3Endpoint        string
 	S3PresignEndpoint string
 	S3Bucket          string
@@ -60,8 +65,8 @@ func Load(defaultPort string) (Config, error) {
 	cfg := Config{
 		Port:                    port,
 		DatabaseURL:             strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		Issuer:                  strings.TrimSpace(os.Getenv("COGNITO_ISSUER")),
-		ClientID:                strings.TrimSpace(os.Getenv("COGNITO_CLIENT_ID")),
+		Issuer:                  strings.TrimSpace(os.Getenv("AUTH_ISSUER")),
+		ClientID:                strings.TrimSpace(os.Getenv("AUTH_CLIENT_ID")),
 		JWKSURL:                 strings.TrimSpace(os.Getenv("JWKS_URL")),
 		JWKSCacheTTL:            ttl,
 		IdentityBaseURL:         strings.TrimSpace(os.Getenv("IDENTITY_INTERNAL_URL")),
@@ -69,6 +74,8 @@ func Load(defaultPort string) (Config, error) {
 		SubscriptionInternalURL: strings.TrimRight(strings.TrimSpace(os.Getenv("SUBSCRIPTION_INTERNAL_URL")), "/"),
 		SubscriptionInternalKey: strings.TrimSpace(os.Getenv("SUBSCRIPTION_INTERNAL_API_KEY")),
 		InternalAPIKey:          strings.TrimSpace(os.Getenv("COMMUNITY_INTERNAL_API_KEY")),
+		S3Mode:                  strings.TrimSpace(os.Getenv("S3_MODE")),
+		S3Profile:               strings.TrimSpace(os.Getenv("S3_AWS_PROFILE")),
 		S3Endpoint:              strings.TrimSpace(os.Getenv("S3_ENDPOINT")),
 		S3PresignEndpoint:       strings.TrimSpace(os.Getenv("S3_PRESIGN_ENDPOINT")),
 		S3Bucket:                strings.TrimSpace(os.Getenv("S3_BUCKET")),
@@ -81,7 +88,10 @@ func Load(defaultPort string) (Config, error) {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
 	}
 	if cfg.Issuer == "" || cfg.ClientID == "" || cfg.JWKSURL == "" {
-		return Config{}, fmt.Errorf("COGNITO_ISSUER, COGNITO_CLIENT_ID, and JWKS_URL are required")
+		return Config{}, fmt.Errorf("AUTH_ISSUER, AUTH_CLIENT_ID, and JWKS_URL are required")
+	}
+	if err := (authcfg.Settings{Issuer: cfg.Issuer, ClientID: cfg.ClientID, JWKSURL: cfg.JWKSURL}).Validate(); err != nil {
+		return Config{}, err
 	}
 	if cfg.IdentityBaseURL == "" {
 		cfg.IdentityBaseURL = "http://127.0.0.1:8081"
@@ -94,7 +104,7 @@ func Load(defaultPort string) (Config, error) {
 
 // S3Configured reports whether LocalStack S3 env is present.
 func (c Config) S3Configured() bool {
-	return c.S3Endpoint != "" && c.S3Bucket != ""
+	return s3conn.Enabled(c.S3Mode, c.S3Endpoint, c.S3Bucket)
 }
 
 // DefaultPort is the local development listen port.

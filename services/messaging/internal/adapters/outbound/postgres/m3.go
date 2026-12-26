@@ -149,9 +149,10 @@ const (
 	// WHERE active; lock order reaction rows → count row, same as add/remove.
 	// The count is decremented by what was cleared (not set to 0): an add that
 	// commits while this statement waits for the count row is not in `r`, and
-	// must keep its +1.
+	// must keep its +1. The leading comment names the statement in
+	// pg_stat_activity, whose query text is cut at 1 kB.
 	ClearReactionSQL = `
-		WITH m AS (
+		/* clear_reaction */ WITH m AS (
 		    SELECT id FROM messaging.messages WHERE id = $1 AND channel_id = $2
 		), r AS (
 		    UPDATE messaging.message_reactions
@@ -165,11 +166,11 @@ const (
 		    RETURNING count
 		), ob AS (
 		    INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, event_type,
-		        schema_version, occurred_at, created_at, payload, next_attempt_at)
+		        schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
 		    SELECT $6, 'message', $1, 'reaction.changed', 1, $5, $5,
 		           jsonb_build_object('message_id', $1::uuid, 'channel_id', $2::uuid, 'emoji', $3::text,
 		                              'count', c.count, 'actor_id', $4::uuid, 'op', 'clear'),
-		           $5
+		           $5, $7::text
 		    FROM c
 		    RETURNING 1
 		), n AS (
@@ -360,6 +361,28 @@ func (r *InternalRepo) Range(ctx context.Context, channelID uuid.UUID, afterSeq 
 	return collectMessages(rows)
 }
 
+// ReactionTotals implements messagerange.Reader (message_reaction_counts by
+// its message_id prefix).
+func (r *InternalRepo) ReactionTotals(ctx context.Context, messageIDs []uuid.UUID) (map[uuid.UUID]int64, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT message_id, sum(count)::bigint FROM messaging.message_reaction_counts
+		WHERE message_id = ANY($1) AND count > 0 GROUP BY message_id`, messageIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]int64{}
+	for rows.Next() {
+		var id uuid.UUID
+		var n int64
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
+}
+
 func isRetryable(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && (pgErr.Code == "40P01" || pgErr.Code == "40001")
@@ -418,7 +441,7 @@ func (r *InternalRepo) DeleteAuthorContent(ctx context.Context, in ports.Content
 func (r *InternalRepo) ClearReaction(ctx context.Context, in ports.ClearReactionInput) (found bool, cleared int64, err error) {
 	var notified int64
 	err = r.pool.QueryRow(ctx, ClearReactionSQL,
-		in.MessageID, in.ChannelID, in.Key, in.ActorID, in.Now, in.OutboxEventID,
+		in.MessageID, in.ChannelID, in.Key, in.ActorID, in.Now, in.OutboxEventID, traceOf(ctx),
 	).Scan(&found, &cleared, &notified)
 	return found, cleared, err
 }

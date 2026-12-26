@@ -1,15 +1,15 @@
 "use client";
 
 import { AppShell } from "@/components/app-shell/app-shell";
-import { LiveHome } from "@/components/home/live-home";
+import { HomeView } from "@/components/home/home-view";
 import { useT } from "@/i18n/provider";
 
-/** Home: continue chatting, discover and recent activity from the live services. */
+/** Home (GL-ADR-033): live rooms, unread, people, highlights and recommendations. */
 export function HomeApp() {
   const t = useT();
   return (
     <AppShell title={t("nav.home")}>
-      <LiveHome />
+      <HomeView />
     </AppShell>
   );
 }

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {
   Ban,
+  Bot,
   ClipboardList,
   Crown,
   ImageIcon,
@@ -31,18 +32,20 @@ type SettingsLink = {
   anyOf: PermissionBit[];
 };
 
-const LINKS: SettingsLink[] = [
+/** Settings sections and the bits that open them (the hub and SettingsSectionGate). */
+export const SETTINGS_SECTIONS: SettingsLink[] = [
   { href: "general", key: "general", icon: Settings, anyOf: ["MANAGE_COMMUNITY"] },
   { href: "appearance", key: "appearance", icon: ImageIcon, anyOf: ["MANAGE_COMMUNITY"] },
   { href: "rules", key: "rules", icon: ScrollText, anyOf: ["MANAGE_COMMUNITY"] },
   { href: "roles", key: "roles", icon: Shield, anyOf: ["MANAGE_ROLES"] },
   { href: "join-requests", key: "joinRequests", icon: Inbox, anyOf: ["MANAGE_MEMBERS"] },
   { href: "invites", key: "invites", icon: KeyRound, anyOf: ["CREATE_INVITE", "MANAGE_INVITES"] },
-  { href: "moderation", key: "moderation", icon: UserCog, anyOf: ["MODERATE_MEMBERS", "KICK_MEMBERS"] },
+  { href: "moderation", key: "moderation", icon: UserCog, anyOf: ["MODERATE_MEMBERS", "KICK_MEMBERS", "MANAGE_MESSAGES"] },
   { href: "bans", key: "bans", icon: Ban, anyOf: ["BAN_MEMBERS"] },
   { href: "audit", key: "audit", icon: ClipboardList, anyOf: ["VIEW_AUDIT_LOG"] },
   { href: "ownership", key: "ownership", icon: Crown, anyOf: ["MANAGE_COMMUNITY"] },
   { href: "ai", key: "ai", icon: Sparkles, anyOf: ["MANAGE_COMMUNITY"] },
+  { href: "qa", key: "qa", icon: Bot, anyOf: ["MANAGE_COMMUNITY", "MANAGE_CHANNELS", "MANAGE_MESSAGES"] },
   { href: "membership", key: "membership", icon: WalletCards, anyOf: ["MANAGE_COMMUNITY"] },
   { href: "advanced", key: "advanced", icon: TriangleAlert, anyOf: ["MANAGE_COMMUNITY"] },
 ];
@@ -80,7 +83,7 @@ export function SettingsHub({ community }: { community: CommunityWorld }) {
             hint={t("communitySettings.links.members.hint")}
           />
         </li>
-        {LINKS.filter((l) => l.anyOf.some((bit) => can(bit))).map((l) => (
+        {SETTINGS_SECTIONS.filter((l) => l.anyOf.some((bit) => can(bit))).map((l) => (
           <li key={l.href}>
             <HubLink
               href={`${base}/${l.href}`}

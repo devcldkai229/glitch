@@ -1,2 +1,5 @@
 packages:
   - "apps/web"
+  - "apps/ops"
+  - "apps/mobile"
+  - "libs/ts/*"

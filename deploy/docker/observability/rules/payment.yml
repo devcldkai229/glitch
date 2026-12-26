@@ -1,0 +1,191 @@
+# Payment and money-flow alerts (GL-ADR-058, GL-ADR-061). Channel #alerts-payment;
+# P0/P1 alerts are also copied to #alert-critical. Metrics come from the Payment
+# Service (services/payment/internal/metrics), the saga engine and the saga state
+# gauges (libs/go/platform/saga/metrics.go). Telemetry is never the financial
+# source of truth: each runbook confirms against the payment, ledger and saga tables.
+groups:
+  - name: payment
+    rules:
+      - alert: PaymentWebhookSignatureFailures
+        # The HMAC signature of a webhook fails to verify again and again. Either
+        # the checksum key is wrong after a rotation, or someone is forging "paid"
+        # notifications. Nothing is applied in either case. It is a security
+        # signal first, so it routes to #alerts-security.
+        expr: sum by (provider) (increase(payment_webhook_signature_failures_total[5m])) >= 5
+        labels: { priority: P1, severity: high, channel: security, owner: team-payments, service: payment }
+        annotations:
+          summary: "{{ $value | humanize }} {{ $labels.provider }} webhooks failed signature verification in 5 min (forged, or a wrong checksum key)."
+          impact: If the key is wrong, real payments are confirmed only by the reconciler (minutes late). If forged, nobody is credited.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="payment"} |= "signature"'
+          traces: http://localhost:16686/search?service=payment&operation=POST%20%2Fv1%2Fwebhooks%2Fpayos
+          runbook: docs/observability/runbooks.md#payment-webhook-signature
+      - alert: PaymentWebhookAmountMismatch
+        # A signed notification reports a different amount than its order. It
+        # is never applied; someone must compare it with the provider's records.
+        expr: sum(increase(payment_webhooks_total{outcome="inbox_amount_mismatch"}[15m])) > 0
+        labels: { priority: P1, severity: high, channel: payment, owner: team-payments, service: payment }
+        annotations:
+          summary: A signed PayOS notification reported an amount that does not match its payment (not applied).
+          impact: One payer's payment is held unapplied until an operator reconciles it.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="payment"} |= "AMOUNT_MISMATCH"'
+          traces: http://localhost:16686/search?service=payment
+          runbook: docs/observability/runbooks.md#payment-amount-mismatch
+      - alert: PaymentFailureRateHigh
+        # Many payments fail at once: the provider is down or refusing.
+        expr: |
+          (
+            sum(increase(payment_intent_transitions_total{to="FAILED"}[10m]))
+            / clamp_min(sum(increase(payment_intent_transitions_total{from="NEW"}[10m])), 1)
+          ) > 0.3
+          and sum(increase(payment_intent_transitions_total{from="NEW"}[10m])) >= 10
+        labels: { priority: P1, severity: high, channel: payment, owner: team-payments, service: payment }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of new payments failed in the last 10 min."
+          impact: Users cannot top up Coins or pay invoices; checkouts end in an error.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="payment"} | severity_text=~"ERROR|WARN"'
+          traces: http://localhost:16686/search?service=payment&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#payment-failures
+      - alert: PaymentProviderUnavailable
+        # The PSP does not answer: the breaker is open, or most calls fail.
+        expr: |
+          max(circuit_breaker_state{service="payment", target="payos"}) == 2
+          or (
+            sum(rate(payment_provider_calls_total{outcome=~"ERROR|TIMEOUT"}[5m]))
+            / clamp_min(sum(rate(payment_provider_calls_total[5m])), 1e-9)
+          ) > 0.5
+        for: 2m
+        labels: { priority: P1, severity: high, channel: payment, owner: team-payments, service: payment }
+        annotations:
+          summary: PayOS is not answering (circuit open, or more than 50 % of calls failing); payments wait and reconcile.
+          impact: New checkouts return "processing" and links may not open; nobody is charged twice and late payments are refunded.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="payment"} |= "payos"'
+          traces: http://localhost:16686/search?service=payment&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#payment-provider-down
+      - alert: PaymentReconcileUnresolved
+        # Payments whose outcome PayOS has not confirmed by expiry + 30 min.
+        expr: max(payment_reconcile_unresolved) > 0
+        for: 10m
+        labels: { priority: P2, severity: warning, channel: payment, owner: team-payments, service: payment }
+        annotations:
+          summary: "{{ $value }} payment(s) are still unconfirmed by PayOS. They are closed locally, and a late payment is refunded."
+          impact: These payers do not know yet whether they were charged.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="payment", service_instance_unit="outbox-relay"} |= "reconcile"'
+          traces: http://localhost:16686/search?service=payment
+          runbook: docs/observability/runbooks.md#payment-reconcile
+      - alert: PaymentRefundFailed
+        # A refund gave up after 12 attempts, so the payer is owed money.
+        expr: max(payment_refunds_failed) > 0
+        labels: { priority: P1, severity: high, channel: payment, owner: team-payments, service: payment }
+        annotations:
+          summary: "{{ $value }} refund(s) FAILED: a payer is owed money (retry from the runbook)."
+          impact: A user paid and got neither the item nor the money back.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="payment"} |= "refund"'
+          traces: http://localhost:16686/search?service=payment&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#payment-refund-failed
+      - alert: PaymentLateSuccessUnrefunded
+        # A late payment that no owner refunded within an hour.
+        expr: max(payment_late_success_unrefunded) > 0
+        labels: { priority: P1, severity: high, channel: payment, owner: team-payments, service: payment }
+        annotations:
+          summary: "{{ $value }} late payment(s) not refunded after 1 h (the owner did not act)."
+          impact: A user was charged for an order that had already closed, and has not been refunded.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name=~"payment|commerce|subscription"} |= "late"'
+          traces: http://localhost:16686/search?service=payment
+          runbook: docs/observability/runbooks.md#payment-late-success
+      - alert: PaymentLateSuccessRefunds
+        # Payments refunded because they arrived after their order closed.
+        # A few are normal (slow banks); many mean the deadlines are too short.
+        expr: sum(increase(payment_refunds_total{reason="LATE_PAYMENT", outcome="requested"}[1h])) >= 3
+        labels: { priority: P3, severity: info, channel: payment, owner: team-payments, service: payment }
+        annotations:
+          summary: "{{ $value | humanize }} late payments refunded in the last hour."
+          impact: Users paid too late, were refunded, and must buy again.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="payment"} |= "LATE_PAYMENT"'
+          traces: http://localhost:16686/search?service=payment
+          runbook: docs/observability/runbooks.md#payment-late-success
+      - alert: PaymentWebhookInboxLagging
+        # Verified webhooks are acknowledged at once and processed from the inbox.
+        # A growing backlog means confirmations are not being applied.
+        expr: max(payment_webhook_oldest_pending_seconds) > 60
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: payment, owner: team-payments, service: payment }
+        annotations:
+          summary: "The oldest unprocessed PayOS webhook has been waiting {{ $value | humanizeDuration }}."
+          impact: Paid orders are confirmed late (Coins and plan activation are delayed).
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="payment", service_instance_unit="outbox-relay"} |= "inbox"'
+          traces: http://localhost:16686/search?service=payment
+          runbook: docs/observability/runbooks.md#payment-webhook-inbox
+      - alert: SagaStepStuck
+        # A step that must not be undone (credit Coins, apply an invoice, close
+        # an order) keeps failing after all its attempts.
+        expr: sum by (service, saga, step) (increase(saga_transitions_total{outcome="STUCK"}[15m])) > 0
+        labels: { priority: P1, severity: high, channel: payment, owner: team-payments }
+        annotations:
+          summary: "{{ $labels.service }} {{ $labels.saga }}/{{ $labels.step }} keeps failing (still retrying; a person must look)."
+          impact: A paid order is not being completed (no Coins, no plan, or the order is not closed).
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="{{ $labels.service }}"} |= "{{ $labels.step }}"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}&tags=%7B%22error%22%3A%22true%22%7D
+          runbook: docs/observability/runbooks.md#saga
+
+  # Business observability (GL-ADR-061): "HTTP 200" is a technical success,
+  # "the user got what they paid for" is the business success. These read the
+  # saga state gauges, which come from the saga tables.
+  - name: money-flows
+    rules:
+      - alert: TopupPaidNotCredited
+        expr: max by (service, saga, step) (saga_open_oldest_seconds{saga="topup.v1", step="credit_coins"}) > 120
+        for: 3m
+        labels: { priority: P1, severity: high, channel: payment, owner: team-commerce, service: commerce }
+        annotations:
+          summary: "A paid top-up has been waiting {{ $value | humanizeDuration }} to be credited."
+          impact: A user paid and has not received their Coins.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="commerce", service_instance_unit="outbox-relay"} |= "credit_coins"'
+          traces: http://localhost:16686/search?service=commerce
+          runbook: docs/observability/runbooks.md#paid-not-delivered
+      - alert: InvoicePaidNotActivated
+        expr: max by (service, saga, step) (saga_open_oldest_seconds{saga="invoicepay.v1", step="apply_invoice"}) > 300
+        for: 3m
+        labels: { priority: P1, severity: high, channel: payment, owner: team-payments, service: subscription }
+        annotations:
+          summary: "A paid invoice has been waiting {{ $value | humanizeDuration }} to be applied."
+          impact: A user or community paid for a plan that is not active yet.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="subscription", service_instance_unit="worker"} |= "apply_invoice"'
+          traces: http://localhost:16686/search?service=subscription
+          runbook: docs/observability/runbooks.md#paid-not-delivered
+      - alert: RefundInFlightTooLong
+        # A compensation (refund) has been running for more than 30 minutes.
+        expr: max by (service, saga, step) (saga_open_oldest_seconds{state="COMPENSATING"}) > 1800
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: payment, owner: team-payments }
+        annotations:
+          summary: "{{ $labels.service }} {{ $labels.saga }} has been compensating at {{ $labels.step }} for {{ $value | humanizeDuration }}."
+          impact: A refund owed to a user is delayed.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="{{ $labels.service }}"} |= "refund"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}
+          runbook: docs/observability/runbooks.md#saga
+      - alert: SagaInstancesFailedOpen
+        # Sagas in FAILED state that nobody has resolved yet. This is a state
+        # gauge, so unlike SagaFailed it stays until an operator acts.
+        expr: max by (service, saga) (saga_failed_instances) > 0
+        for: 5m
+        labels: { priority: P2, severity: warning, channel: payment, owner: team-payments }
+        annotations:
+          summary: "{{ $labels.service }} {{ $labels.saga }}: {{ $value }} FAILED saga(s) still unresolved."
+          impact: Purchases are left half done until an operator resolves them.
+          dashboard: http://localhost:3001/d/glitch-payments
+          logs: '{service_name="{{ $labels.service }}"} |= "FAILED"'
+          traces: http://localhost:16686/search?service={{ $labels.service }}
+          runbook: docs/observability/runbooks.md#saga

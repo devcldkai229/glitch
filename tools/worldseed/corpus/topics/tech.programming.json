@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "tech.programming",
+  "label_vi": "Lập trình",
+  "label_en": "Programming",
+  "group": "tech",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "bug",
+      "nghề lập trình",
+      "học code"
+    ],
+    "en": [
+      "debugging",
+      "jobs",
+      "side projects"
+    ]
+  }
+}

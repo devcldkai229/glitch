@@ -1,19 +1,23 @@
 import { create } from "zustand";
 
 /**
- * In-memory only — never persist passwords or OTP.
- * Carries the email from Register to Verify and the onboarding summary.
+ * In-memory only — never persist passwords, OTP or the verification ticket.
+ * Carries the email (and the ticket that binds the emailed code to this
+ * registration) from Register to Verify, and the onboarding summary.
  */
 type AuthPreviewState = {
   previewEmail: string | null;
-  setPreviewEmail: (email: string) => void;
+  verificationTicket: string | null;
+  setPreviewEmail: (email: string, ticket?: string | null) => void;
   clearPreviewEmail: () => void;
 };
 
 export const useAuthPreviewStore = create<AuthPreviewState>((set) => ({
   previewEmail: null,
-  setPreviewEmail: (email) => set({ previewEmail: email.trim() }),
-  clearPreviewEmail: () => set({ previewEmail: null }),
+  verificationTicket: null,
+  setPreviewEmail: (email, ticket = null) =>
+    set({ previewEmail: email.trim(), verificationTicket: ticket }),
+  clearPreviewEmail: () => set({ previewEmail: null, verificationTicket: null }),
 }));
 
 export function maskEmail(email: string): string {

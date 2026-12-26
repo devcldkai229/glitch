@@ -5,7 +5,6 @@ package ws
 import (
 	"context"
 	"encoding/json"
-	"log"
 	"sync"
 	"time"
 
@@ -15,6 +14,8 @@ import (
 	"github.com/devcldkai229/glitch/services/realtime/internal/ports"
 	"github.com/devcldkai229/glitch/services/realtime/internal/protocol"
 	"github.com/google/uuid"
+
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
 )
 
 const (
@@ -44,6 +45,10 @@ type Session struct {
 	Now       func() time.Time
 	// ReauthLead overrides DefaultReauthLead (tests).
 	ReauthLead time.Duration
+	// Recheck re-authorizes every subscription (Revalidator.Recheck). It runs
+	// every RecheckEvery and after each successful reauth. Nil = off.
+	Recheck      func(c *hub.Client)
+	RecheckEvery time.Duration
 
 	expMu      sync.Mutex
 	reauthWarn *time.Timer
@@ -118,7 +123,7 @@ func (s *Session) Run(ctx context.Context) {
 	defer s.stopExpiry()
 	if s.Presence != nil {
 		if err := s.Presence.Connect(ctx, c.UserID); err != nil {
-			log.Printf("realtime: presence connect: %v", err)
+			obs.Logf(ctx, "realtime: presence connect: %v", err)
 		}
 		go s.refreshPresence(ctx)
 		defer func() {
@@ -126,6 +131,10 @@ func (s *Session) Run(ctx context.Context) {
 			defer cancel()
 			_ = s.Presence.Disconnect(pctx, c.UserID)
 		}()
+	}
+
+	if s.Recheck != nil && s.RecheckEvery > 0 {
+		go s.recheckLoop(ctx)
 	}
 
 	writerDone := make(chan struct{})
@@ -298,7 +307,7 @@ func (s *Session) handleSub(ctx context.Context, in protocol.Inbound) {
 		allowed, err := s.Authz.CheckBatch(actx, c.UserID, fresh)
 		cancel()
 		if err != nil {
-			log.Printf("realtime: authz check-batch: %v", err)
+			obs.Logf(ctx, "realtime: authz check-batch: %v", err)
 			c.Enqueue(protocol.Error(protocol.ErrAuthzDown, in.Ref))
 			return
 		}
@@ -311,7 +320,7 @@ func (s *Session) handleSub(ctx context.Context, in protocol.Inbound) {
 			}
 		}
 		if err := s.Hub.Subscribe(ctx, c, grant); err != nil {
-			log.Printf("realtime: broker subscribe: %v", err)
+			obs.Logf(ctx, "realtime: broker subscribe: %v", err)
 			c.Enqueue(protocol.Error(protocol.ErrBrokerDown, in.Ref))
 			return
 		}
@@ -346,7 +355,7 @@ func (s *Session) subCommunities(ctx context.Context, ref string, ids []uuid.UUI
 		member, err := s.Authz.CommunityMember(actx, c.UserID, id)
 		cancel()
 		if err != nil {
-			log.Printf("realtime: authz community-check: %v", err)
+			obs.Logf(ctx, "realtime: authz community-check: %v", err)
 			c.Enqueue(protocol.Error(protocol.ErrAuthzDown, ref))
 			return nil, nil, true
 		}
@@ -357,7 +366,7 @@ func (s *Session) subCommunities(ctx context.Context, ref string, ids []uuid.UUI
 		}
 	}
 	if err := s.Hub.SubscribeCommunities(ctx, c, grant); err != nil {
-		log.Printf("realtime: broker subscribe community: %v", err)
+		obs.Logf(ctx, "realtime: broker subscribe community: %v", err)
 		c.Enqueue(protocol.Error(protocol.ErrBrokerDown, ref))
 		return nil, nil, true
 	}
@@ -374,16 +383,33 @@ func (s *Session) handleUnsub(ctx context.Context, in protocol.Inbound) {
 		return
 	}
 	if err := s.Hub.Unsubscribe(ctx, s.Client, ids); err != nil {
-		log.Printf("realtime: broker unsubscribe: %v", err)
+		obs.Logf(ctx, "realtime: broker unsubscribe: %v", err)
 	}
 	if err := s.Hub.UnsubscribeCommunities(ctx, s.Client, comms); err != nil {
-		log.Printf("realtime: broker unsubscribe community: %v", err)
+		obs.Logf(ctx, "realtime: broker unsubscribe community: %v", err)
 	}
 	out := make([]string, len(ids))
 	for i, id := range ids {
 		out[i] = id.String()
 	}
 	s.Client.Enqueue(protocol.Encode(protocol.OpUnsubOK, map[string][]string{"channel_ids": out}, in.Ref))
+}
+
+// recheckLoop re-authorizes the subscriptions every RecheckEvery until the
+// connection ends.
+func (s *Session) recheckLoop(ctx context.Context) {
+	t := time.NewTicker(s.RecheckEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.Client.Dead():
+			return
+		case <-t.C:
+			s.Recheck(s.Client)
+		}
+	}
 }
 
 func (s *Session) refreshPresence(ctx context.Context) {
@@ -395,7 +421,7 @@ func (s *Session) refreshPresence(ctx context.Context) {
 			return
 		case <-t.C:
 			if err := s.Presence.Refresh(ctx, s.Client.UserID); err != nil && ctx.Err() == nil {
-				log.Printf("realtime: presence refresh: %v", err)
+				obs.Logf(ctx, "realtime: presence refresh: %v", err)
 			}
 		}
 	}
@@ -425,6 +451,11 @@ func (s *Session) handleReauth(ctx context.Context, in protocol.Inbound) {
 		return
 	}
 	s.armExpiry(t.TokenExp)
+	if s.Recheck != nil {
+		// A fresh ticket proves the account still signs in, not that it may
+		// still read every stream: check them again.
+		s.Recheck(c)
+	}
 	c.Enqueue(protocol.Encode(protocol.OpReauthOK, map[string]string{"expires_at": t.TokenExp.UTC().Format(time.RFC3339)}, in.Ref))
 }
 
@@ -460,6 +491,6 @@ func (s *Session) handleTyping(ctx context.Context, in protocol.Inbound) {
 	}
 	s.typedAt[id] = now
 	if err := s.Ephemeral.PublishTyping(ctx, id, c.UserID); err != nil {
-		log.Printf("realtime: typing publish: %v", err)
+		obs.Logf(ctx, "realtime: typing publish: %v", err)
 	}
 }

@@ -37,11 +37,11 @@ WITH s AS (
     RETURNING last_read_seq, device_sync_version
 ), ob AS (
     INSERT INTO messaging.outbox_events (event_id, aggregate_type, aggregate_id, aggregate_version,
-        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at)
+        event_type, schema_version, occurred_at, created_at, payload, next_attempt_at, traceparent)
     SELECT $5, 'read_cursor', $2, up.device_sync_version, 'read_cursor.advanced', 1, $6, $6,
            jsonb_build_object('user_id', $2::uuid, 'channel_id', $3::uuid,
                               'last_read_seq', up.last_read_seq, 'device_sync_version', up.device_sync_version),
-           $6
+           $6, $7::text
     FROM up
     RETURNING 1
 ), n AS (
@@ -73,7 +73,7 @@ var _ ports.ReadStateRepository = (*ReadStateRepo)(nil)
 func (r *ReadStateRepo) AdvanceReadCursor(ctx context.Context, in ports.AdvanceCursorInput) (bool, int64, error) {
 	var last, notified int64
 	err := r.pool.QueryRow(ctx, AdvanceReadCursorSQL,
-		in.CursorID, in.UserID, in.ChannelID, in.Seq, in.OutboxEventID, in.Now).Scan(&last, &notified)
+		in.CursorID, in.UserID, in.ChannelID, in.Seq, in.OutboxEventID, in.Now, traceOf(ctx)).Scan(&last, &notified)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, 0, nil
 	}

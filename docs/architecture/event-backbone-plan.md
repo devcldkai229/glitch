@@ -192,7 +192,7 @@ Client: `github.com/redis/go-redis/v9`. Pub/Sub dùng 1 connection subscribe ri�
 | `message.pinned` / `unpinned` | Messaging | `rt:ch` | — |
 | `read_cursor.advanced` | Messaging | `rt:user` | — (sync giữa các thiết bị) |
 | `typing` | Realtime (không qua DB) | `rt:ch` | — |
-| `member.joined/left/kicked/banned`, `member.roles_changed` | Community | `rt:comm` | Notification (kicked/banned/join approved) |
+| `member.joined/left/kicked/banned`, `member.roles_changed` | Community | `rt:comm` | Notification (kicked/banned; `member.joined` có `status=PENDING` là yêu cầu tham gia, kèm `approver_user_ids` = owner + người có `MANAGE_MEMBERS`, tối đa 25, Notification tạo SYSTEM `member.join_requested` cho từng người duyệt — IMPLEMENTED 2026-11-27) |
 | `channel.created/updated/archived/deleted`, `channel.permissions_changed`, `community.policy_changed` | Community | `rt:comm` | — |
 | `community.ownership_transfer_requested` | Community | — | Notification |
 | `notification.created` | Notification | `rt:user` | — |

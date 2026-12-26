@@ -5,9 +5,11 @@
 
 .DESCRIPTION
   Calls stop-all first so ports are free. Loads each service `.env` if present,
-  forces PORT from the catalogue, runs `go run ./cmd/api`, then each worker of
-  the service (`go run ./cmd/<worker>`, e.g. messaging outbox-relay and
-  asset-scanner) with the same env file. Worker process trees are recorded in
+  forces PORT from the catalogue, builds each Go service once
+  (`go build -o bin/ ./cmd/...`) and starts bin/api.exe, then each worker of
+  the service (bin/<worker>.exe, e.g. messaging outbox-relay and
+  asset-scanner) with the same env file. -Visible keeps `go run` in one
+  window per process. Worker process trees are recorded in
   tools/run-logs/workers.pids so stop-all can end them (they have no port).
 
   Default: hidden windows; stdout/stderr → tools/run-logs/<service>.log|.err.log
@@ -51,9 +53,41 @@ if (-not $go) {
 $modeLabel = if ($Visible) { "VISIBLE windows" } else { "hidden + run-logs" }
 Write-Host "=== GLITCH run-all (host, $modeLabel) ===" -ForegroundColor Cyan
 
+# Hidden mode runs prebuilt binaries (services/<svc>/bin/<cmd>.exe): no
+# PowerShell or `go run` wrapper per process, which saves about 100 MB per unit.
+$units = @(Get-GlitchProcessUnits -Repo $repo)
+if (-not $Visible) {
+  foreach ($d in ($units | Where-Object { $_.Run -like "go run*" } | Select-Object -ExpandProperty Dir -Unique)) {
+    Write-Host "[build] $(Split-Path $d -Leaf)" -ForegroundColor DarkGray
+    Push-Location $d
+    try {
+      & go build -o bin/ ./cmd/...
+      if ($LASTEXITCODE -ne 0) { throw "go build failed in $d" }
+    } finally {
+      Pop-Location
+    }
+  }
+}
+
+# The Python AI services embed with Ollama (bge-m3) and fall back to it for chat;
+# without it Search stops building semantic chunks. Start it when it is down.
+if ($units | Where-Object { $_.Run -like "uv run*" }) {
+  $ollamaUp = $false
+  try { $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 http://127.0.0.1:11434/api/tags; $ollamaUp = $true } catch { }
+  if (-not $ollamaUp) {
+    $ollama = Get-Command ollama -ErrorAction SilentlyContinue
+    if ($ollama) {
+      Write-Host "[start] ollama serve" -ForegroundColor DarkGray
+      Start-Process -WindowStyle Hidden -FilePath $ollama.Source -ArgumentList "serve"
+    } else {
+      Write-Host "[warn] Ollama is not running and not on PATH: Search embeddings and local AI fallback are unavailable" -ForegroundColor DarkYellow
+    }
+  }
+}
+
 $started = @()
 $workerPids = @()
-foreach ($unit in Get-GlitchProcessUnits -Repo $repo) {
+foreach ($unit in $units) {
   $dir = $unit.Dir
   $logPath = Join-Path $logDir "$($unit.Name).log"
   $errPath = Join-Path $logDir "$($unit.Name).err.log"
@@ -63,11 +97,24 @@ foreach ($unit in Get-GlitchProcessUnits -Repo $repo) {
   $isWorker = $port -eq ""
   $title = if ($isWorker) { "glitch-$($unit.Name)" } else { "glitch-$($unit.Name):$port" }
   # APIs get the catalogue port; workers listen on nothing.
-  $portLine = if ($isWorker) { "" } else { "`$env:PORT = '$port'" }
+  # HTTP_BIND=127.0.0.1: listen on loopback only, so Windows Firewall never prompts for the
+  # freshly built api.exe; Traefik still reaches it through Docker Desktop's host.docker.internal.
+  $portLine = if ($isWorker) { "" } else { "`$env:PORT = '$port'; `$env:HTTP_BIND = '127.0.0.1'" }
 
   # Fresh log files for this launch.
-  "" | Set-Content -LiteralPath $logPath -Encoding utf8
-  "" | Set-Content -LiteralPath $errPath -Encoding utf8
+  # Fresh log files; a file still held by a leftover process gets a new name
+  # instead of aborting the whole run.
+  foreach ($pathVar in @("logPath", "errPath")) {
+    $path = Get-Variable -Name $pathVar -ValueOnly
+    try {
+      "" | Set-Content -LiteralPath $path -Encoding utf8 -ErrorAction Stop
+    } catch {
+      $alt = $path -replace "\.log$", (".{0}.log" -f (Get-Date -Format "HHmmss"))
+      Write-Host "[warn] $path is locked; logging to $alt" -ForegroundColor DarkYellow
+      Set-Variable -Name $pathVar -Value $alt
+      "" | Set-Content -LiteralPath $alt -Encoding utf8
+    }
+  }
 
   if ($Visible) {
     # Live console (no RedirectStandard* — that hides output from the window).
@@ -98,6 +145,28 @@ Read-Host | Out-Null
       -WorkingDirectory $dir `
       -WindowStyle Normal `
       -PassThru
+  }
+  elseif ($unit.Run -like "go run*") {
+    # Prebuilt binary, started directly with the service env (restored afterwards).
+    $exe = Join-Path $dir "bin\$($unit.Cmd).exe"
+    $saved = @{}
+    Get-ChildItem Env: | ForEach-Object { $saved[$_.Name] = $_.Value }
+    try {
+      Import-GlitchDotEnv -Path $envPath
+      if (-not $isWorker) {
+        $env:PORT = $port
+        $env:HTTP_BIND = "127.0.0.1"
+      }
+      $proc = Start-Process -FilePath $exe `
+        -WorkingDirectory $dir `
+        -RedirectStandardOutput $logPath `
+        -RedirectStandardError $errPath `
+        -WindowStyle Hidden `
+        -PassThru
+    } finally {
+      Get-ChildItem Env: | ForEach-Object { if (-not $saved.ContainsKey($_.Name)) { Remove-Item -LiteralPath "Env:$($_.Name)" } }
+      foreach ($k in $saved.Keys) { Set-Item -LiteralPath "Env:$k" -Value $saved[$k] }
+    }
   }
   else {
     $runner = @"

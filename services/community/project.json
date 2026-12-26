@@ -4,7 +4,11 @@
   "projectType": "application",
   "root": "services/community",
   "sourceRoot": "services/community",
-  "tags": ["type:service", "lang:go", "scope:community"],
+  "tags": [
+    "type:service",
+    "lang:go",
+    "scope:community"
+  ],
   "targets": {
     "lint": {
       "executor": "nx:run-commands",
@@ -36,11 +40,16 @@
     },
     "build": {
       "executor": "nx:run-commands",
-      "outputs": ["{projectRoot}/bin"],
+      "outputs": [
+        "{projectRoot}/bin"
+      ],
       "options": {
         "cwd": "services/community",
         "command": "go build -o bin/api ./cmd/api"
       }
     }
-  }
+  },
+  "implicitDependencies": [
+    "go-platform"
+  ]
 }

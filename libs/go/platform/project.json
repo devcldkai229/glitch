@@ -1,0 +1,13 @@
+{
+  "name": "go-platform",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "library",
+  "root": "libs/go/platform",
+  "sourceRoot": "libs/go/platform",
+  "tags": ["type:lib", "lang:go", "scope:platform"],
+  "targets": {
+    "lint": { "executor": "nx:run-commands", "options": { "cwd": "libs/go/platform", "command": "node ../../../tools/gofmt-check.mjs" } },
+    "vet": { "executor": "nx:run-commands", "options": { "cwd": "libs/go/platform", "command": "go vet ./..." } },
+    "test-unit": { "executor": "nx:run-commands", "options": { "cwd": "libs/go/platform", "command": "go test ./..." } }
+  }
+}

@@ -22,9 +22,11 @@ type Deps struct {
 	Entitlements *entitlements.Resolver
 	Quota        *quota.Handler
 
-	// EntitlementsKey gates #13; QuotaKey gates #14–#16 (one key per caller class).
-	EntitlementsKey string
-	QuotaKey        string
+	// EntitlementsKey gates #13; QuotaKey gates #14–#16; PaymentEventsKey
+	// gates the Payment Service's callback (one key per caller class).
+	EntitlementsKey  string
+	QuotaKey         string
+	PaymentEventsKey string
 }
 
 // NewMux returns the HTTP handler for Subscription (subscription-api-plan §3).
@@ -53,8 +55,6 @@ func NewMux(d Deps) http.Handler {
 	mux.Handle("POST /v1/payment-methods/{id}/default", authMW(http.HandlerFunc(handleDefaultCard(d.Pay))))
 	mux.Handle("POST /v1/invoices/{id}/checkout", authMW(http.HandlerFunc(handleCheckout(d.Pay))))
 	mux.Handle("GET /v1/payments/{id}", authMW(http.HandlerFunc(handleGetPayment(d.Pay))))
-	// Public: PayOS server-to-server; verified by the checksum signature only.
-	mux.HandleFunc("POST /v1/webhooks/payos", handlePayOSWebhook(d.Pay))
 	if d.Payments != nil && d.Payments.Enabled {
 		// #12 exists only when SUBSCRIPTION_SIMULATOR=enabled; otherwise the route is absent (404).
 		mux.Handle("POST /v1/dev/payment-simulator/invoices/{id}", authMW(http.HandlerFunc(handlePaymentSim(d.Payments))))
@@ -66,6 +66,8 @@ func NewMux(d Deps) http.Handler {
 	mux.Handle("POST /internal/v1/quota/reserve", quotaMW(http.HandlerFunc(handleReserve(d.Quota))))
 	mux.Handle("POST /internal/v1/quota/{key}/commit", quotaMW(http.HandlerFunc(handleCommit(d.Quota))))
 	mux.Handle("POST /internal/v1/quota/{key}/release", quotaMW(http.HandlerFunc(handleRelease(d.Quota))))
+	// Payment Service callback (GL-ADR-059): its webhook replaces ours.
+	mux.Handle("POST /internal/v1/payment-events", RequireInternalKey(d.PaymentEventsKey)(http.HandlerFunc(handlePaymentEvent(d.Pay))))
 	return mux
 }
 

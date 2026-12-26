@@ -66,7 +66,7 @@ export type BlockedUser = {
   id: string;
   displayName: string;
   handle: string;
-  avatarUrl: string;
+  avatarSeed: string | null;
   blockedAt: string;
   expiresAt: string | null;
   reason_code: BlockReason;

@@ -25,13 +25,13 @@ func TestSessions_ListEmptyIsolationExplain(t *testing.T) {
 	ctx := context.Background()
 	syncH := &syncprofile.Handler{Repo: profileRepo, Preferences: prefRepo}
 	alice, err := syncH.Handle(ctx, syncprofile.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-sess-a", PreferredHandle: "sessa",
+		Issuer: "https://auth.glitch.test", Subject: "sub-sess-a", PreferredHandle: "sessa",
 	})
 	if err != nil {
 		t.Fatalf("alice: %v", err)
 	}
 	bob, err := syncH.Handle(ctx, syncprofile.Input{
-		Issuer: "https://cognito-idp.example.com/pool", Subject: "sub-sess-b", PreferredHandle: "sessb",
+		Issuer: "https://auth.glitch.test", Subject: "sub-sess-b", PreferredHandle: "sessb",
 	})
 	if err != nil {
 		t.Fatalf("bob: %v", err)

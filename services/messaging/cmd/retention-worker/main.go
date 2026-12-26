@@ -7,6 +7,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/pgwatch"
 	"log"
 	"os"
 	"os/signal"
@@ -23,6 +25,15 @@ import (
 const idlePoll = 10 * time.Second
 
 func main() {
+	// Observability (GL-ADR-049/050): JSON logs, traces when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+	obsCtx, obsStop := context.WithCancel(context.Background())
+	defer obsStop()
+	flushObs := obs.Setup(obsCtx, "messaging", "retention-worker")
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = flushObs(c)
+	}()
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		log.Fatal("DATABASE_URL is required")
@@ -30,7 +41,7 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	pool, err := pgxpool.New(ctx, databaseURL)
+	pool, err := pgwatch.New(ctx, databaseURL)
 	if err != nil {
 		log.Fatalf("db: %v", err)
 	}
@@ -74,6 +85,7 @@ func main() {
 	} else {
 		log.Printf("erasure: ERASURE_SQS_QUEUE_URL unset; no account erasure jobs will be queued")
 	}
+	go purgeEvidence(ctx, pool)
 	log.Printf("messaging retention-worker starting (owner=%s)", w.Owner)
 	for {
 		ran, err := w.RunOnce(ctx)
@@ -92,11 +104,28 @@ func main() {
 	}
 }
 
+// purgeEvidence removes report evidence that expired, or whose author was
+// erased while no report of it is open (hourly).
+func purgeEvidence(ctx context.Context, pool *pgxpool.Pool) {
+	for {
+		if _, err := pool.Exec(ctx, `DELETE FROM messaging.report_evidence e WHERE e.purge_after < now()
+			OR (EXISTS (SELECT 1 FROM messaging.user_content_purge_jobs j WHERE j.user_id = e.author_user_id AND j.state = 'DONE')
+			    AND NOT EXISTS (SELECT 1 FROM messaging.message_reports r WHERE r.message_id = e.message_id AND r.state = 'OPEN'))`); err != nil && ctx.Err() == nil {
+			obs.Logf(ctx, "report evidence purge: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Hour):
+		}
+	}
+}
+
 func runErasure(ctx context.Context, w *erasure.Worker) {
 	for {
 		ran, err := w.RunOnce(ctx)
 		if err != nil && ctx.Err() == nil {
-			log.Printf("erasure-worker: %v", err)
+			obs.Logf(ctx, "erasure-worker: %v", err)
 		}
 		if ran && err == nil {
 			continue

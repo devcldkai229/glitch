@@ -1,11 +1,12 @@
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 
-import { authOptions } from "@/lib/auth";
+import { bffAuthOptions } from "@/lib/auth";
 import {
   boundedQuery,
   FORWARD_REQUEST_HEADERS,
   FORWARD_RESPONSE_HEADERS,
+  upstreamTimeout,
   matchGatewayRoute,
   validateParams,
 } from "@/lib/bff/gateway-routes";
@@ -16,7 +17,7 @@ import { upstreamRaw, UpstreamError } from "@/lib/bff/upstream";
 /**
  * Generic BFF gateway (GL-ADR-026): same-origin `/api/gw/{service}/{...path}`
  * for Identity, Community, Subscription and Notification.
- * - The Cognito access token comes from the server session; a browser-sent
+ * - The access token comes from the server session; a browser-sent
  *   Authorization header or cookie is never forwarded.
  * - Paths are checked by lib/bff/gateway-routes.ts (no internal routes, no
  *   traversal); the owning service still authorizes every request.
@@ -41,7 +42,7 @@ async function handle(req: Request, ctx: RouteCtx): Promise<Response> {
   const bad = validateParams(route.service, path ?? []);
   if (bad) return json(400, "invalid_input", `Malformed ${bad}`);
 
-  const session = await getServerSession(authOptions);
+  const session = await getServerSession(bffAuthOptions);
   const token = session?.accessToken;
   if (!token && !route.public) return json(401, "unauthorized", "Sign in required");
 
@@ -81,6 +82,7 @@ async function handle(req: Request, ctx: RouteCtx): Promise<Response> {
       token: route.public && !token ? undefined : token,
       headers,
       body,
+      timeoutMs: upstreamTimeout(route.service, route.servicePath),
     });
     const out = new Headers();
     for (const h of FORWARD_RESPONSE_HEADERS) {

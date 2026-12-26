@@ -34,7 +34,7 @@ import (
 )
 
 const (
-	testIssuer = "https://cognito.test/pool"
+	testIssuer = "https://auth.glitch.test"
 	testClient = "messaging-test-client"
 )
 
@@ -169,6 +169,10 @@ func (m *memRepo) Send(_ context.Context, in ports.SendInput) (message.Message, 
 	m.dedup[key] = msg.ID
 	m.outbox++
 	return msg, nil
+}
+
+func (m *memRepo) MyReactions(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID][]string, error) {
+	return nil, nil
 }
 
 func (m *memRepo) Enrich(_ context.Context, _ uuid.UUID, msgs []message.Message) ([]ports.MessageDTO, error) {

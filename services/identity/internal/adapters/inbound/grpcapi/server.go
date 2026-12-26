@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"github.com/devcldkai229/glitch/libs/go/platform/obs/obsgrpc"
 	"net"
 	"time"
 
@@ -51,7 +52,8 @@ func AuthInterceptor(expected string) grpc.UnaryServerInterceptor {
 // NewGRPCServer builds the server with auth, keepalive and size limits.
 func NewGRPCServer(internalKey string, s *Server) *grpc.Server {
 	g := grpc.NewServer(
-		grpc.UnaryInterceptor(AuthInterceptor(internalKey)),
+		// Observability first (a refused call is traced and counted too), then auth.
+		grpc.ChainUnaryInterceptor(obsgrpc.UnaryServer("identity"), AuthInterceptor(internalKey)),
 		grpc.MaxRecvMsgSize(1<<20),
 		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionIdle: 5 * time.Minute, Time: time.Minute}),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 20 * time.Second, PermitWithoutStream: true}),

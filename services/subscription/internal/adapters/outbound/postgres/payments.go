@@ -3,155 +3,24 @@ package postgres
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
+	"github.com/devcldkai229/glitch/services/subscription/internal/domain/subscription"
 	"github.com/devcldkai229/glitch/services/subscription/internal/ports"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var _ ports.PaymentStore = (*Store)(nil)
 
-const cardCols = `id, subscriber_type, subscriber_id, brand, last4, exp_month, exp_year, holder_name,
-	fingerprint, charge_behavior, is_default, created_at`
-
-func scanCard(row pgx.Row) (ports.PaymentMethod, error) {
-	var m ports.PaymentMethod
-	var em, ey int16
-	err := row.Scan(&m.ID, &m.SubscriberType, &m.SubscriberID, &m.Brand, &m.Last4, &em, &ey, &m.Holder,
-		&m.Fingerprint, &m.ChargeBehavior, &m.IsDefault, &m.CreatedAt)
-	m.ExpMonth, m.ExpYear = int(em), int(ey)
-	return m, err
-}
-
-func isUnique(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
-}
-
-// AddCard saves a card; the first card of a subscriber becomes the default.
-func (s *Store) AddCard(ctx context.Context, m ports.PaymentMethod) (ports.PaymentMethod, error) {
-	var out ports.PaymentMethod
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var others int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM subscription.payment_methods
-		    WHERE subscriber_type = $1 AND subscriber_id = $2 AND status = 'ACTIVE'`, m.SubscriberType, m.SubscriberID).Scan(&others); err != nil {
-			return err
-		}
-		var err error
-		out, err = scanCard(tx.QueryRow(ctx, `
-			INSERT INTO subscription.payment_methods (id, subscriber_type, subscriber_id, brand, last4, exp_month, exp_year,
-			    holder_name, fingerprint, charge_behavior, is_default, created_at, updated_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12)
-			RETURNING `+cardCols,
-			m.ID, m.SubscriberType, m.SubscriberID, m.Brand, m.Last4, m.ExpMonth, m.ExpYear, m.Holder,
-			m.Fingerprint, m.ChargeBehavior, others == 0, m.CreatedAt))
-		if isUnique(err) {
-			return ports.ErrDuplicateCard
-		}
-		return err
-	})
-	return out, err
-}
-
-// ListCards uses idx_payment_methods_subscriber.
-func (s *Store) ListCards(ctx context.Context, subscriberType string, subscriberID uuid.UUID) ([]ports.PaymentMethod, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+cardCols+` FROM subscription.payment_methods
-	    WHERE subscriber_type = $1 AND subscriber_id = $2 AND status = 'ACTIVE'
-	    ORDER BY created_at DESC LIMIT 20`, subscriberType, subscriberID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []ports.PaymentMethod{}
-	for rows.Next() {
-		m, err := scanCard(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
-// GetCard loads an ACTIVE card.
-func (s *Store) GetCard(ctx context.Context, id uuid.UUID) (ports.PaymentMethod, error) {
-	m, err := scanCard(s.pool.QueryRow(ctx, `SELECT `+cardCols+` FROM subscription.payment_methods WHERE id = $1 AND status = 'ACTIVE'`, id))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ports.PaymentMethod{}, ports.ErrNotFound
-	}
-	return m, err
-}
-
-// RemoveCard deletes a card; when it was the default the newest other card
-// takes over (so auto-renewal keeps working).
-func (s *Store) RemoveCard(ctx context.Context, id uuid.UUID, now time.Time) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var st string
-		var sid uuid.UUID
-		var wasDefault bool
-		err := tx.QueryRow(ctx, `UPDATE subscription.payment_methods
-		    SET status = 'REMOVED', is_default = false, updated_at = $2, version = version + 1
-		    WHERE id = $1 AND status = 'ACTIVE'
-		    RETURNING subscriber_type, subscriber_id, (SELECT is_default FROM subscription.payment_methods WHERE id = $1)`,
-			id, now).Scan(&st, &sid, &wasDefault)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ports.ErrNotFound
-		}
-		if err != nil || !wasDefault {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE subscription.payment_methods SET is_default = true, updated_at = $3, version = version + 1
-		    WHERE id = (SELECT id FROM subscription.payment_methods
-		                WHERE subscriber_type = $1 AND subscriber_id = $2 AND status = 'ACTIVE'
-		                ORDER BY created_at DESC LIMIT 1)`, st, sid, now)
-		return err
-	})
-}
-
-// SetDefaultCard makes one card the default (uq_payment_methods_default).
-func (s *Store) SetDefaultCard(ctx context.Context, id uuid.UUID, now time.Time) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var st string
-		var sid uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT subscriber_type, subscriber_id FROM subscription.payment_methods
-		    WHERE id = $1 AND status = 'ACTIVE' FOR UPDATE`, id).Scan(&st, &sid)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ports.ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE subscription.payment_methods SET is_default = false, updated_at = $3, version = version + 1
-		    WHERE subscriber_type = $1 AND subscriber_id = $2 AND status = 'ACTIVE' AND is_default`, st, sid, now); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE subscription.payment_methods SET is_default = true, updated_at = $2, version = version + 1 WHERE id = $1`, id, now)
-		return err
-	})
-}
-
-// RemoveAllCards is account erasure.
-func (s *Store) RemoveAllCards(ctx context.Context, subscriberType string, subscriberID uuid.UUID, now time.Time) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE subscription.payment_methods
-	    SET status = 'REMOVED', is_default = false, holder_name = '', updated_at = $3, version = version + 1
-	    WHERE subscriber_type = $1 AND subscriber_id = $2 AND status = 'ACTIVE'`, subscriberType, subscriberID, now)
-	if err != nil {
-		return 0, fmt.Errorf("postgres: remove cards: %w", err)
-	}
-	return tag.RowsAffected(), nil
-}
-
-const attemptCols = `id, invoice_id, provider, order_code, payment_method_id, amount_minor, currency, status,
-	COALESCE(checkout_url, ''), COALESCE(qr_code, ''), COALESCE(failure_code, ''), idempotency_key,
+const attemptCols = `id, invoice_id, provider, order_code, payment_method_id, payment_intent_id, amount_minor, currency, status,
+	COALESCE(checkout_url, ''), COALESCE(qr_code, ''), COALESCE(failure_code, ''), COALESCE(refund_reason, ''), idempotency_key,
 	actor_user_id, expires_at, settled_at, created_at`
 
 func scanAttempt(row pgx.Row) (ports.PaymentAttempt, error) {
 	var a ports.PaymentAttempt
-	err := row.Scan(&a.ID, &a.InvoiceID, &a.Provider, &a.OrderCode, &a.PaymentMethodID, &a.AmountMinor, &a.Currency,
-		&a.Status, &a.CheckoutURL, &a.QRCode, &a.FailureCode, &a.IdempotencyKey, &a.ActorUserID, &a.ExpiresAt,
+	err := row.Scan(&a.ID, &a.InvoiceID, &a.Provider, &a.OrderCode, &a.PaymentMethodID, &a.PaymentIntentID, &a.AmountMinor, &a.Currency,
+		&a.Status, &a.CheckoutURL, &a.QRCode, &a.FailureCode, &a.RefundReason, &a.IdempotencyKey, &a.ActorUserID, &a.ExpiresAt,
 		&a.SettledAt, &a.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ports.PaymentAttempt{}, ports.ErrNotFound
@@ -177,22 +46,9 @@ func (s *Store) CreateAttempt(ctx context.Context, a ports.PaymentAttempt) (port
 	return out, err == nil, err
 }
 
-// SetAttemptLink stores the PayOS checkout data.
-func (s *Store) SetAttemptLink(ctx context.Context, id uuid.UUID, l ports.Link, now time.Time) error {
-	_, err := s.pool.Exec(ctx, `UPDATE subscription.payment_attempts
-	    SET checkout_url = $2, qr_code = $3, provider_ref = $4, updated_at = $5, version = version + 1 WHERE id = $1`,
-		id, l.CheckoutURL, l.QRCode, l.ProviderRef, now)
-	return err
-}
-
 // GetAttempt by id.
 func (s *Store) GetAttempt(ctx context.Context, id uuid.UUID) (ports.PaymentAttempt, error) {
 	return scanAttempt(s.pool.QueryRow(ctx, `SELECT `+attemptCols+` FROM subscription.payment_attempts WHERE id = $1`, id))
-}
-
-// GetAttemptByOrderCode uses uq_payment_attempts_order_code (webhooks).
-func (s *Store) GetAttemptByOrderCode(ctx context.Context, orderCode int64) (ports.PaymentAttempt, error) {
-	return scanAttempt(s.pool.QueryRow(ctx, `SELECT `+attemptCols+` FROM subscription.payment_attempts WHERE order_code = $1`, orderCode))
 }
 
 // FindAttempt looks up an attempt by its idempotency key.
@@ -216,6 +72,15 @@ func (s *Store) OpenLink(ctx context.Context, invoiceID uuid.UUID, now time.Time
 	return &a, nil
 }
 
+// SetAttemptIntent links a PENDING attempt to its intent (uq_payment_attempts_intent).
+func (s *Store) SetAttemptIntent(ctx context.Context, id uuid.UUID, it ports.PaymentIntent, now time.Time) error {
+	_, err := s.pool.Exec(ctx, `UPDATE subscription.payment_attempts
+	    SET payment_intent_id = $2, checkout_url = COALESCE(NULLIF($3, ''), checkout_url), expires_at = COALESCE($4, expires_at),
+	        updated_at = $5, version = version + 1
+	    WHERE id = $1 AND status = 'PENDING' AND payment_intent_id IS DISTINCT FROM $2`, id, it.ID, it.CheckoutURL, it.ExpiresAt, now)
+	return err
+}
+
 // SettleAttempt finishes a pending attempt (guarded: settles once).
 func (s *Store) SettleAttempt(ctx context.Context, id uuid.UUID, status, failureCode string, now time.Time) (bool, error) {
 	var fc *string
@@ -231,16 +96,88 @@ func (s *Store) SettleAttempt(ctx context.Context, id uuid.UUID, status, failure
 	return tag.RowsAffected() == 1, nil
 }
 
-// DueAutoCharges: ISSUED invoices whose subscriber has a default card, with
-// no card attempt in the last 24 h and fewer than 3 card attempts overall.
-// Runs from the worker every cycle; the open-invoice set is small.
+// ApplyAttempt applies a collected attempt to its invoice in one
+// transaction: the subscription is locked first (the lock order of
+// PaymentEvent), then the invoice; an invoice no longer ISSUED changes
+// nothing (applied=false). Otherwise the event is recorded once (event_key
+// = attempt id), the decision applied and the attempt SUCCEEDED. A repeat
+// after a crash finds the event and the SUCCEEDED attempt: applied=true.
+func (s *Store) ApplyAttempt(ctx context.Context, a ports.PaymentAttempt, now time.Time,
+	decide func(ports.SubState, ports.Invoice) (ports.SubChange, error)) (bool, error) {
+	applied := false
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var subID uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT subscription_id FROM subscription.invoices WHERE id = $1`, a.InvoiceID).Scan(&subID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ports.ErrNotFound
+			}
+			return err
+		}
+		sub, err := scanSub(tx.QueryRow(ctx, `SELECT `+subCols+` FROM subscription.subscriptions WHERE id = $1 FOR UPDATE`, subID))
+		if err != nil {
+			return err
+		}
+		var status string
+		if err := tx.QueryRow(ctx, `SELECT status FROM subscription.payment_attempts WHERE id = $1 FOR UPDATE`, a.ID).Scan(&status); err != nil {
+			return err
+		}
+		if status == "SUCCEEDED" {
+			applied = true // applied before (a repeated step)
+			return nil
+		}
+		inv, err := scanInvoice(tx.QueryRow(ctx, `SELECT `+invoiceCols+` FROM subscription.invoices WHERE id = $1 FOR UPDATE`, a.InvoiceID))
+		if err != nil {
+			return err
+		}
+		if inv.Status != "ISSUED" || status != "PENDING" {
+			return nil // paid by another attempt, voided or superseded; or the attempt closed
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO subscription.payment_simulator_events (id, invoice_id, event_key, simulated_status, simulated_at)
+			VALUES ($1, $2, $3, 'SUCCEEDED', $4) ON CONFLICT (event_key) DO NOTHING`, uuid.Must(uuid.NewV7()), a.InvoiceID, a.ID, now); err != nil {
+			return err
+		}
+		st, err := loadState(ctx, tx, sub)
+		if err != nil {
+			return err
+		}
+		ch, err := decide(st, inv)
+		if err != nil && !errors.Is(err, subscription.ErrNoChange) {
+			return err
+		}
+		if err == nil {
+			if err := applyChange(ctx, tx, st, ch); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE subscription.payment_attempts SET status = 'SUCCEEDED', failure_code = NULL, settled_at = $2,
+			updated_at = $2, version = version + 1 WHERE id = $1 AND status = 'PENDING'`, a.ID, now); err != nil {
+			return err
+		}
+		applied = true
+		return nil
+	})
+	return applied, err
+}
+
+// RefundedAttempt marks an attempt whose money went back (guarded: a
+// SUCCEEDED attempt, whose payment paid the invoice, never changes).
+func (s *Store) RefundedAttempt(ctx context.Context, id uuid.UUID, reason string, now time.Time) error {
+	_, err := s.pool.Exec(ctx, `UPDATE subscription.payment_attempts SET status = 'REFUNDED', refund_reason = $2,
+	    settled_at = COALESCE(settled_at, $3), updated_at = $3, version = version + 1
+	    WHERE id = $1 AND status IN ('PENDING', 'FAILED', 'EXPIRED', 'CANCELLED')`, id, reason, now)
+	return err
+}
+
+// DueAutoCharges: ISSUED invoices with no card attempt in the last 24 h,
+// none SUCCEEDED, and fewer than 3 card attempts. Whether the subscriber
+// has a default card is the Payment Service's to say (the caller asks).
+// The next attempt's number makes its idempotency key, so two workers
+// converge on one attempt.
 func (s *Store) DueAutoCharges(ctx context.Context, now time.Time, limit int) ([]ports.AutoCharge, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT i.id, pm.id
+		SELECT i.id, i.subscriber_type, i.subscriber_id,
+		       (SELECT count(*) FROM subscription.payment_attempts a WHERE a.invoice_id = i.id AND a.provider = 'CARD')::int
 		  FROM subscription.invoices i
-		  JOIN subscription.payment_methods pm
-		    ON pm.subscriber_type = i.subscriber_type AND pm.subscriber_id = i.subscriber_id
-		   AND pm.status = 'ACTIVE' AND pm.is_default
 		 WHERE i.status = 'ISSUED'
 		   AND NOT EXISTS (SELECT 1 FROM subscription.payment_attempts a
 		                    WHERE a.invoice_id = i.id AND a.provider = 'CARD'
@@ -251,14 +188,21 @@ func (s *Store) DueAutoCharges(ctx context.Context, now time.Time, limit int) ([
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []ports.AutoCharge
-	for rows.Next() {
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (ports.AutoCharge, error) {
 		var a ports.AutoCharge
-		if err := rows.Scan(&a.InvoiceID, &a.PaymentMethodID); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
+		err := r.Scan(&a.InvoiceID, &a.SubscriberType, &a.SubscriberID, &a.CardAttempts)
+		return a, err
+	})
+}
+
+// OrphanAttempts uses idx_payment_attempts_pending (the saga id is the attempt id).
+func (s *Store) OrphanAttempts(ctx context.Context, cutoff time.Time, limit int) ([]ports.PaymentAttempt, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+attemptCols+` FROM subscription.payment_attempts a
+	    WHERE a.status = 'PENDING' AND a.created_at < $1
+	      AND NOT EXISTS (SELECT 1 FROM subscription.saga_instances si WHERE si.id = a.id)
+	    ORDER BY a.created_at LIMIT $2`, cutoff, limit)
+	if err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (ports.PaymentAttempt, error) { return scanAttempt(r) })
 }

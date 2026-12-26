@@ -1,0 +1,70 @@
+{
+  "status": "targets, not observed statistics",
+  "user_origin_pct": {
+    "VN": 60,
+    "english_speaking": 15,
+    "east_asia": 8,
+    "other_se_asia": 7,
+    "europe_latin_america": 7,
+    "other_or_edge": 3
+  },
+  "community_language_pct": {
+    "vi": 70,
+    "en": 15,
+    "bilingual": 10,
+    "other": 5
+  },
+  "message_style_pct": {
+    "vi_standard": 35,
+    "vi_unaccented": 15,
+    "vi_teencode": 7,
+    "vi_en_mixed": 13,
+    "en": 20,
+    "other_language": 5,
+    "nonlexical": 5
+  },
+  "message_intent_pct": {
+    "casual_life": 40,
+    "discussion": 25,
+    "sharing": 12,
+    "qa": 10,
+    "planning": 5,
+    "announcement": 3,
+    "short_or_test": 5
+  },
+  "community_size_counts_M": {
+    "tiny": 2400,
+    "small": 1200,
+    "medium": 500,
+    "large": 90,
+    "huge": 10
+  },
+  "topic_community_primary_counts_M": {
+    "tech": 750,
+    "gaming": 700,
+    "design": 550,
+    "entertainment": 650,
+    "learning": 450,
+    "lifestyle": 650,
+    "building": 450
+  },
+  "hot_channels_M": {
+    "top_1_percent_message_share_target": 0.4,
+    "at_least_3_channels_with_messages": 50000,
+    "low_activity_channel_share_target": 0.3,
+    "low_activity_threshold": 20
+  },
+  "quality": {
+    "human_review_target": 0.95,
+    "naturalness_mean_target": 4.0,
+    "language_tolerance_percentage_points": 3,
+    "no_invalid_operational_rows": true
+  },
+  "notes": [
+    "Topic coverage in S may use secondary topics; M/L all 49 with multiple primary communities each.",
+    "Age band distribution is optional generator metadata, not production demographics.",
+    "National origin and style are not deterministically tied.",
+    "Reconcile quotas, private ACL and historical membership before allocating messages.",
+    "Gold questions count is operational evaluation, not training."
+  ]
+}

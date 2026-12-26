@@ -37,6 +37,20 @@ class ChannelDirectory:
     ai_disabled_channel_ids: frozenset[str]
 
 
+@dataclass(frozen=True)
+class ChannelDecision:
+    allowed: bool
+    community_id: str  # "" when Community does not own the channel (a DM, Messaging-owned)
+    channel_type: str
+
+
+@dataclass(frozen=True)
+class CommunityDecision:
+    allowed: bool
+    is_owner: bool
+    member_status: str
+
+
 class CommunityAuthz(Protocol):
     async def readable_channels(
         self, user_id: str, community_id: str, need: Sequence[str] = READ_NEED
@@ -47,6 +61,8 @@ class CommunityAuthz(Protocol):
     ) -> set[str]: ...
 
     async def list_channels(self, community_id: str) -> ChannelDirectory: ...
+
+    async def check(self, user_id: str, channel_id: str, need: Sequence[str] = READ_NEED) -> ChannelDecision: ...
 
 
 class GrpcCommunityAuthz:
@@ -91,6 +107,21 @@ class GrpcCommunityAuthz:
             ai_enabled=bool(r.ai_enabled),
             ai_disabled_channel_ids=frozenset(r.ai_disabled_channel_ids),
         )
+
+    async def check(self, user_id: str, channel_id: str, need: Sequence[str] = READ_NEED) -> ChannelDecision:
+        """One channel decision; community_id is empty for channels Community does not own."""
+        r = await self._g.call(
+            self._stub.Check, authz_pb2.CheckRequest(user_id=user_id, channel_id=channel_id, need=list(need))
+        )
+        return ChannelDecision(allowed=bool(r.allowed), community_id=r.community_id, channel_type=r.channel_type)
+
+    async def community_check(self, user_id: str, community_id: str, need: Sequence[str]) -> CommunityDecision:
+        """Community-level permission (MANAGE_COMMUNITY, ...); non-members are denied."""
+        r = await self._g.call(
+            self._stub.CommunityCheck,
+            authz_pb2.CommunityCheckRequest(user_id=user_id, community_id=community_id, need=list(need)),
+        )
+        return CommunityDecision(allowed=bool(r.allowed), is_owner=bool(r.is_owner), member_status=r.member_status)
 
     async def aclose(self) -> None:
         await self._g.aclose()

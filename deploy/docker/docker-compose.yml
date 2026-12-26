@@ -23,16 +23,61 @@ networks:
 volumes:
   postgres_data:
   redis_data:
+  redis_live_data:
   localstack_data:
   es_data:
+  # Observability (profile obs, GL-ADR-061): Collector queue, Loki chunks.
+  otelcol_queue:
+  loki_data:
 
 services:
   # --- Infra (default `docker compose up -d`) ---
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
     container_name: glitch-postgres
     restart: unless-stopped
+    command:
+      - postgres
+      # Tuning for the local dataset (500K users, 32M messages, 32 GB) on NVMe.
+      # The API pools alone can ask for more than 200 connections (20 each); the
+      # default of 100 failed requests with "too many clients" under load. In
+      # production put PgBouncer / RDS Proxy in front instead of raising this.
+      - -c
+      - max_connections=400
+      - -c
+      - shared_buffers=1GB
+      - -c
+      - effective_cache_size=4GB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=256MB
+      # SSD: an index probe costs about the same as a sequential page.
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      # Short OLTP queries: compiling a plan costs more than running it.
+      - -c
+      - jit=off
+      - -c
+      - max_wal_size=4GB
+      - -c
+      - checkpoint_timeout=15min
+      # Stopwatch: totals per statement, I/O time, waits longer than 1 s. Bind
+      # values are never logged (they can hold message bodies).
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - track_io_timing=on
+      - -c
+      - log_lock_waits=on
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
+    shm_size: 512mb
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-glitch}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-glitch_local_dev}
@@ -184,9 +229,10 @@ services:
     container_name: glitch-localstack
     restart: unless-stopped
     environment:
-      # Cognito is deliberately excluded: GLITCH uses the real AWS Cognito
-      # User Pool from live/dev. LocalStack owns only disposable local services.
-      SERVICES: sqs,sns,s3
+      # No Cognito: Identity issues the tokens itself (GL-ADR-065).
+      # LocalStack owns only disposable local services.
+      # No S3: object storage is real S3 (docs/development/object-storage-aws.md).
+      SERVICES: sqs,sns
       DEBUG: ${LOCALSTACK_DEBUG:-0}
       PERSISTENCE: "1"
       AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-ap-southeast-1}
@@ -242,7 +288,7 @@ services:
       start_period: 60s
 
   # Edge gateway only — ForwardAuth + upstreams point at host.docker.internal (see deploy/gateway/dynamic).
-  # Dashboard on 8088 so it does not clash with host gateway-auth on 8080.
+  # Dashboard on 8079: host 8080 is gateway-auth and 8088 is the Q&A service (AI-3).
   traefik:
     image: traefik:v3.3.5
     container_name: glitch-traefik
@@ -251,7 +297,7 @@ services:
       - --configFile=/etc/traefik/traefik.yml
     ports:
       - "${TRAEFIK_HTTP_PORT:-80}:80"
-      - "${TRAEFIK_DASHBOARD_PORT:-8088}:8080"
+      - "${TRAEFIK_DASHBOARD_PORT:-8079}:8080"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -265,25 +311,330 @@ services:
       - traefik.http.routers.dashboard.rule=Host(`traefik.localhost`)
       - traefik.http.routers.dashboard.service=api@internal
 
+  # Live lane Redis (GL-ADR-041): live chat / reaction / gift fan-out
+  # (db 0, rt:live:*) and the LiveKit <-> Egress bus (db 1). Separate from
+  # `redis` so a live audience burst cannot starve chat, tickets or voice.
+  # Local mail catcher for Identity's verification / reset codes (GL-ADR-065).
+  # SMTP on 127.0.0.1:1025, web UI on http://localhost:8025. Nothing leaves the machine.
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    container_name: glitch-mailpit
+    restart: unless-stopped
+    environment:
+      MP_MAX_MESSAGES: "2000"
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    networks:
+      - glitch
+    deploy:
+      resources:
+        limits:
+          memory: 64m
+
+  redis-live:
+    image: redis:7.4.2-alpine
+    container_name: glitch-redis-live
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1:${REDIS_LIVE_PORT:-6380}:6379"
+    volumes:
+      - redis_live_data:/data
+    networks:
+      - glitch
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Local HLS edge (stands in for a CDN): Traefik hls.localhost -> this cache
+  # -> mediamtx. Authorizes every request with the viewer's playback grant
+  # (Broadcast Control), caches segments under grant-free keys.
+  hls-edge:
+    profiles: ["live"]
+    image: nginx:1.27.5-alpine
+    container_name: glitch-hls-edge
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ../hls-edge/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - mediamtx
+    networks:
+      - glitch
+
+  # Live origin (GL-ADR-040): RTMP in from Egress, LL-HLS out to viewers via
+  # Traefik hls.localhost (through hls-edge). Profile `live`: docker compose --profile live up -d
+  mediamtx:
+    profiles: ["live"]
+    # -ffmpeg: the origin encodes the ABR renditions itself (mediamtx.yml runOnReady).
+    image: bluenviron/mediamtx:1.11.3-ffmpeg
+    container_name: glitch-mediamtx
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ../mediamtx/mediamtx.yml:/mediamtx.yml:ro
+    networks:
+      - glitch
+
+  # LiveKit Egress (GL-ADR-040): headless Chrome composites the stage room and
+  # pushes RTMP to mediamtx. CPU heavy; profile `live` only.
+  livekit-egress:
+    profiles: ["live"]
+    image: livekit/egress:v1.9.0
+    container_name: glitch-livekit-egress
+    restart: unless-stopped
+    cap_add:
+      - SYS_ADMIN
+    environment:
+      EGRESS_CONFIG_FILE: /etc/egress.yaml
+      LIVEKIT_API_KEY: glitch-local
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?run pnpm services:env first}
+    volumes:
+      - ../livekit/egress.yaml:/etc/egress.yaml:ro
+    # Shares the SFU's network namespace: LiveKit advertises 127.0.0.1 ICE
+    # candidates (--node-ip) for the host browser, which a separate container
+    # could never reach (Egress aborted with "Start signal not received").
+    # Through LiveKit's netns it still reaches redis-live and mediamtx on `glitch`.
+    network_mode: "service:livekit"
+    depends_on:
+      redis-live:
+        condition: service_healthy
+      livekit:
+        condition: service_started
+
+  # LiveKit SFU (GL-ADR-032): carries voice media. Browsers reach signaling only
+  # through Traefik (rtc.localhost, ForwardAuth → Media Control). 7880 is
+  # published on loopback for Media Control's private RoomService API.
+  livekit:
+    image: livekit/livekit-server:v1.8.4
+    container_name: glitch-livekit
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit.yaml", "--node-ip", "${LIVEKIT_NODE_IP:-127.0.0.1}"]
+    environment:
+      LIVEKIT_KEYS: "glitch-local: ${LIVEKIT_API_SECRET:?run pnpm services:env first}"
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "7881:7881"
+      - "7882:7882/udp"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ../livekit/livekit.yaml:/etc/livekit.yaml:ro
+    depends_on:
+      redis-live:
+        condition: service_healthy
+    networks:
+      - glitch
+
+  # --- Observability (profile: obs, GL-ADR-049) — docker compose --profile obs up -d
+  # Traces: services export OTLP when OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+  # (pnpm dev:up -- -WithObs sets it). Metrics: Prometheus scrapes each
+  # service's loopback /metrics through host.docker.internal. All three are
+  # memory-capped and keep little data: local diagnosis, not long-term storage.
+  jaeger:
+    profiles: ["obs"]
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: glitch-jaeger
+    restart: unless-stopped
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+      MEMORY_MAX_TRACES: "20000"
+    # OTLP now arrives through the Collector (otel-collector below), which
+    # owns host port 4318; Jaeger keeps only its UI on the host.
+    ports:
+      - "127.0.0.1:16686:16686" # UI
+    mem_limit: 512m
+    networks:
+      - glitch
+
+  prometheus:
+    profiles: ["obs"]
+    image: prom/prometheus:v2.55.1
+    container_name: glitch-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+      - --web.enable-lifecycle
+      # Exemplars: a latency bucket links to one real trace (GL-ADR-061).
+      - --enable-feature=exemplar-storage
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/rules:/etc/prometheus/rules:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    mem_limit: 512m
+    networks:
+      - glitch
+
+  # Telemetry gateway (GL-ADR-061): OTLP in (host 4317/4318), service log
+  # files tailed, memory-limited, persistent queue on a volume; exports to
+  # Jaeger (traces) and Loki (logs). Its own metrics on :8888.
+  otel-collector:
+    profiles: ["obs"]
+    image: otel/opentelemetry-collector-contrib:0.111.0
+    container_name: glitch-otel-collector
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    user: "0:0"
+    environment:
+      # Tail sampling (GL-ADR-061): share of ordinary traces kept; errors, slow
+      # and money traces are always kept. 100 locally, e.g. 10 in production.
+      TRACE_SAMPLE_PERCENT: ${TRACE_SAMPLE_PERCENT:-100}
+    volumes:
+      - ./observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+      - ../../tools/run-logs:/logs:ro
+      - otelcol_queue:/var/lib/otelcol/queue
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:13133:13133"
+    mem_limit: 200m
+    depends_on:
+      - jaeger
+      - loki
+    networks:
+      - glitch
+
+  # Logs (GL-ADR-061): 48 h, filesystem, OTLP from the Collector.
+  loki:
+    profiles: ["obs"]
+    image: grafana/loki:3.2.1
+    container_name: glitch-loki
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes:
+      - ./observability/loki.yaml:/etc/loki/config.yaml:ro
+      - loki_data:/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+    mem_limit: 256m
+    networks:
+      - glitch
+
+  # Infrastructure metrics (GL-ADR-061): PostgreSQL and both Redis.
+  postgres-exporter:
+    profiles: ["obs"]
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: glitch-postgres-exporter
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_URI: "postgres:5432/${POSTGRES_DB:-glitch}?sslmode=disable"
+      DATA_SOURCE_USER: ${POSTGRES_USER:-glitch}
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD:-glitch_local_dev}
+    mem_limit: 64m
+    networks:
+      - glitch
+
+  redis-exporter:
+    profiles: ["obs"]
+    image: oliver006/redis_exporter:v1.66.0
+    container_name: glitch-redis-exporter
+    restart: unless-stopped
+    # Multi-target: Prometheus passes ?target=redis://… per Redis (prometheus.yml).
+    command: ["--redis.addr="]
+    mem_limit: 48m
+    networks:
+      - glitch
+
+  # LocalStack has no metrics endpoint: queue and DLQ depth, read-only
+  # (ListQueues + GetQueueAttributes only). Stock image, stdlib script.
+  sqs-exporter:
+    profiles: ["obs"]
+    image: python:3.12-alpine
+    container_name: glitch-sqs-exporter
+    restart: unless-stopped
+    command: ["python", "-I", "/app/sqs_exporter.py"]
+    environment:
+      SQS_ENDPOINT: http://localstack:4566
+      AWS_REGION: ${AWS_DEFAULT_REGION:-ap-southeast-1}
+    volumes:
+      - ./observability/sqs-exporter:/app:ro
+    mem_limit: 48m
+    networks:
+      - glitch
+
+  # Elasticsearch health, heap and disk; runs only with ES (profile ai).
+  elasticsearch-exporter:
+    profiles: ["ai"]
+    image: prometheuscommunity/elasticsearch-exporter:v1.8.0
+    container_name: glitch-elasticsearch-exporter
+    restart: unless-stopped
+    command: ["--es.uri=http://elasticsearch:9200", "--es.timeout=5s"]
+    environment:
+      ES_USERNAME: elastic
+      ES_PASSWORD: ${ELASTIC_PASSWORD:?set ELASTIC_PASSWORD in deploy/docker/.env}
+    mem_limit: 48m
+    networks:
+      - glitch
+
+  # Alerts from Prometheus, grouped and routed by severity (risk R-06).
+  # Host port 9097: 9093 is Broadcast's metrics port on the host.
+  alertmanager:
+    profiles: ["obs"]
+    image: prom/alertmanager:v0.27.0
+    container_name: glitch-alertmanager
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./observability/alertmanager/slack.tmpl:/etc/alertmanager/slack.tmpl:ro
+      # Slack webhook URL (GL-ADR-060): gitignored; see slack_webhook_url.example.
+      - ./observability/alertmanager/secrets:/etc/alertmanager/secrets:ro
+    ports:
+      - "127.0.0.1:9097:9093"
+    mem_limit: 64m
+    networks:
+      - glitch
+
+  grafana:
+    profiles: ["obs"]
+    image: grafana/grafana:11.3.1
+    container_name: glitch-grafana
+    restart: unless-stopped
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "false"
+      GF_USERS_DEFAULT_THEME: dark
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      - prometheus
+      - jaeger
+      - alertmanager
+    mem_limit: 256m
+    networks:
+      - glitch
+
   # --- Optional API containers (profile: apps) — prefer host `pnpm services:run` instead ---
 
   gateway-auth:
     profiles: ["apps"]
     build:
-      context: ../../services/gateway-auth
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/gateway-auth/Dockerfile
     container_name: glitch-gateway-auth
     restart: unless-stopped
     environment:
       PORT: "8080"
-      AUTH_MODE: ${AUTH_MODE:-fixture}
-      COGNITO_REGION: ${COGNITO_REGION:-}
-      COGNITO_USER_POOL_ID: ${COGNITO_USER_POOL_ID:-}
-      COGNITO_ISSUER: ${COGNITO_ISSUER:-}
-      COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:-}
-      JWKS_URL: ${JWKS_URL:-}
-      FIXTURE_ISSUER: ${FIXTURE_ISSUER:-https://fixture.glitch.local/local}
-      FIXTURE_CLIENT_ID: ${FIXTURE_CLIENT_ID:-glitch-local-client}
+      # Tokens are issued by Identity on the host (GL-ADR-065); jwks is the only mode.
+      AUTH_MODE: jwks
+      AUTH_ISSUER: ${AUTH_ISSUER:-https://auth.glitch.local}
+      AUTH_CLIENT_ID: ${AUTH_CLIENT_ID:-glitch-web}
+      JWKS_URL: ${JWKS_URL:-http://host.docker.internal:8081/.well-known/jwks.json}
     ports:
       - "8080:8080"
     networks:
@@ -298,8 +649,8 @@ services:
   identity:
     profiles: ["apps"]
     build:
-      context: ../../services/identity
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/identity/Dockerfile
     container_name: glitch-identity
     restart: unless-stopped
     environment:
@@ -312,8 +663,8 @@ services:
   community:
     profiles: ["apps"]
     build:
-      context: ../../services/community
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/community/Dockerfile
     container_name: glitch-community
     restart: unless-stopped
     environment:
@@ -326,8 +677,8 @@ services:
   messaging:
     profiles: ["apps"]
     build:
-      context: ../../services/messaging
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/messaging/Dockerfile
     container_name: glitch-messaging
     restart: unless-stopped
     environment:
@@ -340,13 +691,13 @@ services:
   realtime:
     profiles: ["apps"]
     build:
-      context: ../../services/realtime
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/realtime/Dockerfile
     container_name: glitch-realtime
     restart: unless-stopped
     environment:
       PORT: "8084"
-      # Cognito / internal keys come from services/realtime/.env (see .env.example).
+      # AUTH_* / JWKS_URL and internal keys come from services/realtime/.env (see .env.example).
       REDIS_URL: redis://redis:6379/0
       WS_PUBLIC_URL: ws://api.localhost/realtime/ws
       WS_ALLOWED_ORIGINS: localhost:3000
@@ -358,8 +709,8 @@ services:
   notification:
     profiles: ["apps"]
     build:
-      context: ../../services/notification
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/notification/Dockerfile
     container_name: glitch-notification
     restart: unless-stopped
     environment:
@@ -372,8 +723,8 @@ services:
   subscription:
     profiles: ["apps"]
     build:
-      context: ../../services/subscription
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: services/subscription/Dockerfile
     container_name: glitch-subscription
     restart: unless-stopped
     environment:

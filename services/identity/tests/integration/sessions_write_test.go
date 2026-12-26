@@ -27,7 +27,7 @@ func TestSessionWriteLifecycle(t *testing.T) {
 	}
 	t.Cleanup(db.Close)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	iss := "https://cognito-idp.example.com/pool"
+	iss := "https://auth.glitch.test"
 	mk := func(sub, handle string) userprofile.Profile {
 		p := userprofile.Profile{ID: uuid.Must(uuid.NewV7()), OIDCIssuer: iss, OIDCSubject: sub, Handle: handle, HandleNormalized: handle,
 			DisplayName: handle, AvatarKind: userprofile.AvatarKindNone, Status: userprofile.UserStatusActive,

@@ -49,7 +49,7 @@ For a large or sensitive diff, delegate an independent pass to the matching suba
 ```
 Verified:   <command> → pass/fail (counts)
 Skipped:    <suite> — reason
-Not verified: Cognito E2E / LocalStack / Traefik smoke / visual check / -race …
+Not verified: Google sign-in E2E / real mail delivery / Traefik smoke / visual check / -race …
 Risks found: P0..P3 with file:line
 Ready for PR: yes / no — blocking items
 ```

@@ -2,7 +2,11 @@
 
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useWorkspaceMembers } from "@/hooks/use-workspace-members";
 
+import { UserCog } from "lucide-react";
+
+import { ReportsQueue } from "@/components/community/people/reports-queue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { CommunityWorld } from "@/data/community/types";
@@ -13,14 +17,23 @@ import { useT } from "@/i18n/provider";
 
 export function ModerationPanel({ community }: { community: CommunityWorld }) {
   const { accessToken, can } = useLiveCommunityGate();
+  const t = useT();
   return (
-    <LiveModeration
-      community={community}
-      accessToken={accessToken}
-      canKick={can("KICK_MEMBERS")}
-      canModerate={can("MODERATE_MEMBERS")}
-      canBan={can("BAN_MEMBERS")}
-    />
+    <div className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6">
+      <header>
+        <h1 className="font-display text-2xl font-semibold text-glitch-text">{t("moderation.title")}</h1>
+        <p className="mt-1.5 text-sm text-glitch-muted">{t("moderation.pageSubtitle")}</p>
+      </header>
+      {/* Messaging decides per channel who moderates (MANAGE_MESSAGES). */}
+      <ReportsQueue community={community} />
+      <LiveModeration
+        community={community}
+        accessToken={accessToken}
+        canKick={can("KICK_MEMBERS")}
+        canModerate={can("MODERATE_MEMBERS")}
+        canBan={can("BAN_MEMBERS")}
+      />
+    </div>
   );
 }
 
@@ -57,6 +70,10 @@ function LiveModeration({
   });
 
   const members = useMemo(() => membersQ.data?.items ?? [], [membersQ.data]);
+  // Display names via the BFF (Identity resolve, server-side); ids stay the values.
+  const namesQ = useWorkspaceMembers(community.slug, true);
+  const nameOf = (id: string) => namesQ.data?.items.find((m) => m.id === id)?.displayName;
+
   const selected = userId || members[0]?.user_id || "";
 
   async function withBusy(fn: () => Promise<void>) {
@@ -121,21 +138,16 @@ function LiveModeration({
   }
 
   if (!accessToken) {
-    return (
-      <div className="mx-auto max-w-xl px-4 py-6 text-sm text-glitch-muted">
-        {t("moderation.signIn")}
-      </div>
-    );
+    return <p className="text-sm text-glitch-muted">{t("moderation.signIn")}</p>;
   }
 
   return (
-    <div className="mx-auto max-w-xl px-4 py-6 sm:px-6">
-      <h1 className="font-display text-2xl font-semibold text-glitch-text">
-        {t("moderation.title")}
-      </h1>
-      <p className="mt-2 text-sm text-glitch-muted">
-        Live kick / mute (#17 via #14 version) / ban (#21).
-      </p>
+    <section className="rounded-2xl border border-glitch-border bg-glitch-surface/40 p-4 sm:p-5" data-testid="member-actions">
+      <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-glitch-text">
+        <UserCog className="size-4 text-glitch-accent" aria-hidden />
+        {t("moderation.membersTitle")}
+      </h2>
+      <p className="mt-1 text-sm text-glitch-muted">{t("moderation.subtitle")}</p>
       {!canAct ? (
         <p className="mt-6 text-sm text-glitch-muted">
           {t("moderation.noAccess")}
@@ -143,7 +155,7 @@ function LiveModeration({
       ) : membersQ.isLoading ? (
         <p className="mt-6 text-sm text-glitch-muted">{t("moderation.loading")}</p>
       ) : (
-        <div className="mt-6 space-y-4">
+        <div className="mt-5 grid max-w-xl gap-4">
           <label className="grid gap-1 text-xs text-glitch-muted">
             {t("moderation.member")}
             <select
@@ -153,7 +165,7 @@ function LiveModeration({
             >
               {members.map((m) => (
                 <option key={m.user_id} value={m.user_id}>
-                  {m.nickname || m.user_id.slice(0, 8)}
+                  {m.nickname || nameOf(m.user_id) || m.user_id.slice(0, 8)}
                 </option>
               ))}
             </select>
@@ -207,7 +219,7 @@ function LiveModeration({
           ) : null}
         </div>
       )}
-    </div>
+    </section>
   );
 }
 

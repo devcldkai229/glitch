@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "building.products",
+  "label_vi": "Xây dựng sản phẩm",
+  "label_en": "Product Building",
+  "group": "building",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "prototype",
+      "feedback",
+      "ưu tiên"
+    ],
+    "en": [
+      "prototypes",
+      "users",
+      "priorities"
+    ]
+  }
+}

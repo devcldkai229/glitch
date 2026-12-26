@@ -1,0 +1,19 @@
+{
+  "topic_key_proposed": "entertainment.kpop",
+  "label_vi": "K-Pop",
+  "label_en": "K-Pop",
+  "group": "entertainment",
+  "mapping_status": "PENDING_REPO_AUDIT",
+  "subtopics": {
+    "vi": [
+      "album",
+      "comeback",
+      "concert"
+    ],
+    "en": [
+      "albums",
+      "fandom",
+      "concert plans"
+    ]
+  }
+}
