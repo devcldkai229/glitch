@@ -216,47 +216,43 @@ class Chunker:
 
     async def _reindex_lexical(self, claim: DirtyClaim, rows: Sequence[MessageRow]) -> int:
         """Backfill: write the message projection from Messaging (external versions keep it idempotent)."""
-        ops: list[dict[str, Any]] = []
-        writes: list[LedgerWrite] = []
-        for r in rows:
-            if not r.visible:
-                continue
-            ops.extend(
-                EsIndex.index_message_ops(
-                    MessageDoc(
-                        message_id=r.id,
-                        community_id=claim.community_id,
-                        channel_id=r.channel_id,
-                        seq=r.seq,
-                        author_id=r.author_id,
-                        body=r.body or "",
-                        created_at=r.created_at,
-                        content_revision=r.content_revision,
-                        thread_root_id=r.thread_root_id,
-                        kind=r.kind,
-                        has_attachment=r.has_attachment,
-                    )
-                )
-            )
-            writes.append(
-                LedgerWrite(
-                    r.id,
-                    claim.community_id,
-                    r.channel_id,
-                    r.author_id,
-                    r.seq,
-                    r.content_revision,
-                    "ACTIVE",
-                    BACKFILL_EVENT_ID,
-                )
-            )
+        ops, writes = message_projection(claim.community_id, [r for r in rows if r.visible])
         if not ops:
             return 0
-        results = await self.index.bulk(ops)
-        if not all(results):
+        if not all(await self.index.bulk(ops)):
             raise RuntimeError("lexical backfill bulk partially failed")
         await self.store.apply(writes, [], [])
         return len(writes)
+
+
+def message_projection(community_id: str, rows: Sequence[MessageRow]) -> tuple[list[dict[str, Any]], list[LedgerWrite]]:
+    """Bulk operations and ledger rows for visible messages read back from Messaging."""
+    ops: list[dict[str, Any]] = []
+    writes: list[LedgerWrite] = []
+    for r in rows:
+        ops.extend(
+            EsIndex.index_message_ops(
+                MessageDoc(
+                    message_id=r.id,
+                    community_id=community_id,
+                    channel_id=r.channel_id,
+                    seq=r.seq,
+                    author_id=r.author_id,
+                    body=r.body or "",
+                    created_at=r.created_at,
+                    content_revision=r.content_revision,
+                    thread_root_id=r.thread_root_id,
+                    kind=r.kind,
+                    has_attachment=r.has_attachment,
+                )
+            )
+        )
+        writes.append(
+            LedgerWrite(
+                r.id, community_id, r.channel_id, r.author_id, r.seq, r.content_revision, "ACTIVE", BACKFILL_EVENT_ID
+            )
+        )
+    return ops, writes
 
 
 async def schedule_backfill(store: SearchStore, community: CommunityAuthz, community_id: str, *, lexical: bool) -> int:

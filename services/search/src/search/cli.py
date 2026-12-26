@@ -2,6 +2,9 @@
 
 search-cli es-init                         create indexes + aliases (idempotent)
 search-cli backfill --community <id> [--lexical] [--semantic-only]
+search-cli backfill-all [--step plan|lexical|semantic|all] [--workers 8] [--max-minutes N] [--min-free-gb 25]
+                                           every community's history; stop and rerun at any time
+search-cli backfill-status
 search-cli chunk-once                      run one chunker pass now (no debounce)
 """
 
@@ -9,12 +12,16 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import logging
+import time
 
 from glitch_ai.telemetry import setup_logging
 from search.adapters.es.index import CHUNKS_ALIAS, MESSAGES_ALIAS, MESSAGES_INDEX, chunks_body, messages_body
 from search.adapters.es.lens import LENS_ALIAS, LENS_INDEX, lens_body
+from search.adapters.postgres.backfill import BackfillStore
+from search.application.backfill import Backfill, DiskLow, free_bytes_of
 from search.application.chunker import schedule_backfill
 from search.config import Settings
 from search.container import build
@@ -58,6 +65,55 @@ async def backfill(settings: Settings, community_id: str, lexical: bool) -> dict
         await c.aclose()
 
 
+async def backfill_all(settings: Settings, args: argparse.Namespace) -> dict[str, object]:
+    c = await build(settings, pool_size=args.workers + 2)
+    b = Backfill(
+        store=BackfillStore(c.store.pool),
+        index=c.index,
+        messages=c.messages,
+        community=c.community,
+        workers=args.workers,
+        free_bytes=free_bytes_of(args.disk_path),
+        min_free_bytes=args.min_free_gb * 2**30,
+    )
+    out: dict[str, object] = {}
+
+    async def watch() -> None:
+        deadline = time.monotonic() + args.max_minutes * 60 if args.max_minutes else float("inf")
+        while time.monotonic() < deadline:
+            await asyncio.sleep(min(30.0, max(0.1, deadline - time.monotonic())))
+            p = b.progress
+            print(json.dumps({"messages": p.messages, "channels": p.channels, "per_second": round(p.rate)}), flush=True)
+        b.stop.set()
+
+    watcher = asyncio.create_task(watch())
+    try:
+        if args.step in ("plan", "all"):
+            out["channels_planned"] = await b.plan(restart=args.replan)
+        if args.step in ("lexical", "all") and not b.stop.is_set():
+            p = await b.lexical()
+            out.update(messages=p.messages, channels=p.channels, per_second=round(p.rate))
+        if args.step in ("semantic", "all") and not b.stop.is_set():
+            out["semantic_channels_queued"] = await b.feed()
+    except DiskLow as e:
+        out["stopped"] = str(e)
+    finally:
+        watcher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher
+        out["status"] = (await b.store.status()).__dict__
+        await c.aclose()
+    return out
+
+
+async def backfill_status(settings: Settings) -> dict[str, object]:
+    c = await build(settings, pool_size=2)
+    try:
+        return dict((await BackfillStore(c.store.pool).status()).__dict__)
+    finally:
+        await c.aclose()
+
+
 async def chunk_once(settings: Settings) -> dict[str, object]:
     c = await build(settings, pool_size=2)
     try:
@@ -74,6 +130,14 @@ def main() -> None:
     b = sub.add_parser("backfill")
     b.add_argument("--community", required=True)
     b.add_argument("--semantic-only", action="store_true", help="only (re)build AI windows, keep the message index")
+    a = sub.add_parser("backfill-all")
+    a.add_argument("--step", choices=("plan", "lexical", "semantic", "all"), default="all")
+    a.add_argument("--workers", type=int, default=8)
+    a.add_argument("--max-minutes", type=float, default=0, help="stop after this long (0 = until done)")
+    a.add_argument("--min-free-gb", type=int, default=25, help="stop when the disk has less than this")
+    a.add_argument("--disk-path", default=".", help="a path on the disk Elasticsearch and Postgres write to")
+    a.add_argument("--replan", action="store_true", help="visit every community again (new channels, AI consent)")
+    sub.add_parser("backfill-status")
     sub.add_parser("chunk-once")
     args = p.parse_args()
     settings = Settings.from_env()
@@ -82,6 +146,10 @@ def main() -> None:
         result = asyncio.run(es_init(settings))
     elif args.cmd == "backfill":
         result = asyncio.run(backfill(settings, args.community, lexical=not args.semantic_only))
+    elif args.cmd == "backfill-all":
+        result = asyncio.run(backfill_all(settings, args))
+    elif args.cmd == "backfill-status":
+        result = asyncio.run(backfill_status(settings))
     else:
         result = asyncio.run(chunk_once(settings))
     print(json.dumps(result))
