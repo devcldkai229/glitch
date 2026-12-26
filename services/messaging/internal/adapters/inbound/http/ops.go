@@ -19,11 +19,15 @@ type OpsMessages interface {
 	Delete(ctx context.Context, channelID, messageID, actorID uuid.UUID, asModerator bool, outboxID uuid.UUID, now time.Time) (message.Message, error)
 }
 
-const opsReportCols = `r.id, r.community_id, r.channel_id, r.message_id, r.reporter_id, r.reason, r.state, r.resolved_at, r.created_at`
+const opsReportCols = `r.id, r.community_id, r.channel_id, r.message_id, r.reporter_id, r.reason, r.state, r.resolved_at, r.created_at,
+	r.source, r.ai_category, r.ai_confidence, r.appealed_at`
+
+// ReportResolver closes every open report of a message inside tx.
+type ReportResolver func(ctx context.Context, tx pgx.Tx, messageID uuid.UUID, state string, by uuid.UUID, now time.Time) (int64, error)
 
 // RegisterOps mounts /ops/v1 (contracts/ops/trust-safety-ops.md). The list
 // never shows content; the evidence of one report does, and is audited.
-func RegisterOps(mux *http.ServeMux, k *opskit.Kit, msgs OpsMessages) {
+func RegisterOps(mux *http.ServeMux, k *opskit.Kit, msgs OpsMessages, resolve ReportResolver) {
 	k.Read(mux, "GET /ops/v1/reports", "messaging.report.read", func(ctx context.Context, r *opskit.Request) (any, error) {
 		q := r.URL.Query()
 		cur, err := r.Cursor()
@@ -92,17 +96,20 @@ func RegisterOps(mux *http.ServeMux, k *opskit.Kit, msgs OpsMessages) {
 				return opskit.Result{}, opskit.ErrInvalid
 			}
 			// A decision closes every open report of the message.
-			tag, err := tx.Exec(ctx, `UPDATE messaging.message_reports SET state = $2, resolved_by = $3, resolved_at = now(), updated_at = now(),
-				version = version + 1 WHERE state = 'OPEN' AND message_id = (SELECT message_id FROM messaging.message_reports WHERE id = $1)`,
-				id, b.State, r.P.Claims.StaffID)
+			// Dismissing it shows a message hidden by AI moderation again.
+			var messageID uuid.UUID
+			if err := tx.QueryRow(ctx, `SELECT message_id FROM messaging.message_reports WHERE id = $1`, id).Scan(&messageID); err != nil {
+				return opskit.Result{}, err // no rows → 404
+			}
+			closed, err := resolve(ctx, tx, messageID, b.State, r.P.Claims.StaffID, time.Now().UTC())
 			if err != nil {
 				return opskit.Result{}, err
 			}
-			if tag.RowsAffected() == 0 {
+			if closed == 0 {
 				return opskit.Result{}, opskit.ErrConflict
 			}
-			return opskit.Result{Body: map[string]any{"closed": tag.RowsAffected(), "state": b.State},
-				Details: map[string]any{"state": b.State, "closed": tag.RowsAffected()}}, nil
+			return opskit.Result{Body: map[string]any{"closed": closed, "state": b.State},
+				Details: map[string]any{"state": b.State, "closed": closed}}, nil
 		}})
 	k.Write(mux, "POST /ops/v1/messages/{id}/remove", opskit.Op{Perm: "messaging.message.remove", TargetType: "message", TargetPath: "id",
 		Run: func(ctx context.Context, r *opskit.Request) (opskit.Result, error) {
@@ -123,8 +130,10 @@ func RegisterOps(mux *http.ServeMux, k *opskit.Kit, msgs OpsMessages) {
 				}
 				return opskit.Result{}, err
 			}
-			_, err = k.Pool.Exec(ctx, `UPDATE messaging.message_reports SET state = 'ACTIONED', resolved_by = $2, resolved_at = now(),
-				updated_at = now(), version = version + 1 WHERE message_id = $1 AND state = 'OPEN'`, id, r.P.Claims.StaffID)
+			err = pgx.BeginFunc(ctx, k.Pool, func(tx pgx.Tx) error {
+				_, err := resolve(ctx, tx, id, "ACTIONED", r.P.Claims.StaffID, time.Now().UTC())
+				return err
+			})
 			return opskit.Result{Body: map[string]any{"id": id, "status": "DELETED"},
 				Details: map[string]any{"channel_id": channel, "community_id": community}}, err
 		}})

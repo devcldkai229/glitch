@@ -93,6 +93,9 @@ func RedisChannelFor(t Target) (string, bool) {
 	case "messaging.user_erasure_completed":
 		// Saga answer to Identity; on Redis only the erased user's own sessions see it.
 		return userChannel(t.UserID)
+	case "message.report_resolved":
+		// Moderation feedback for the bus; on Redis only the deciding moderator sees it.
+		return userChannel(t.UserID)
 	case "read_cursor.advanced":
 		// Private to the reader: never fanned out on the channel.
 		return userChannel(t.UserID)

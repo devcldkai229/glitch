@@ -35,6 +35,10 @@ const (
 // outbox and enrichment working unchanged.
 var AssistantUserID = uuid.MustParse("01930000-0000-7000-8000-00000000a551")
 
+// AutoModUserID files the reports of AI moderation (GL-ADR-070). Like the
+// assistant it is not an Identity user; message_reports.source says 'AI'.
+var AutoModUserID = uuid.MustParse("01930000-0000-7000-8000-00000000a552")
+
 // Valid reports whether k is an allowed Kind.
 func (k Kind) Valid() bool {
 	switch k {

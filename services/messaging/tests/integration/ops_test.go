@@ -20,7 +20,7 @@ func TestOpsReports(t *testing.T) {
 	pool, _ := migrated(t)
 	ctx := context.Background()
 	repo, reports := postgres.NewMessageRepo(pool), postgres.NewReportRepo(pool)
-	h := opskittest.New(t, "messaging", "messaging", pool, func(mux *http.ServeMux, k *opskit.Kit) { httpapi.RegisterOps(mux, k, repo) })
+	h := opskittest.New(t, "messaging", "messaging", pool, func(mux *http.ServeMux, k *opskit.Kit) { httpapi.RegisterOps(mux, k, repo, postgres.ResolveReportsTx) })
 	community, channel, author := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
 	m, err := repo.Send(ctx, sendInput(community, channel, author, "bad words"))
 	if err != nil {

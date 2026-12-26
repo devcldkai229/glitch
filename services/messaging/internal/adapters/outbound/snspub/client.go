@@ -32,8 +32,11 @@ var durableEvents = map[string]bool{
 	"message.created": true,
 	"message.edited":  true,
 	"message.deleted": true,
-	"thread.created":  true,
-	"thread.updated":  true,
+	// AI moderation (GL-ADR-070): hidden/shown again, and how a finding was judged.
+	"message.moderated":       true,
+	"message.report_resolved": true,
+	"thread.created":          true,
+	"thread.updated":          true,
 	// Account erasure: one event per channel per batch, and the saga answer.
 	"message.author_purged":            true,
 	"messaging.user_erasure_completed": true,

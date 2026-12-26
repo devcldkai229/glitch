@@ -190,6 +190,7 @@ func main() {
 		"MESSAGING_RETENTION_KEY (retention jobs)":  cfg.RetentionKey,
 		"MESSAGING_BOT_KEY (assistant replies)":     cfg.BotKey,
 		"MESSAGING_LENS_KEY (Lens channel files)":   cfg.LensKey,
+		"MESSAGING_MODERATION_KEY (AI moderation)":  cfg.ModerationKey,
 	} {
 		if key == "" {
 			log.Printf("internal: %s unset, those routes answer 503", name)
@@ -228,6 +229,7 @@ func main() {
 		Bot:                &botmessage.Handler{Repo: repo},
 		LensKey:            cfg.LensKey,
 		LensAssets:         lensFiles,
+		ModerationKey:      cfg.ModerationKey,
 		LastSeqs:           &channelactivity.Handler{Repo: internalRepo},
 		UserReadStates:     &channelactivity.ReadStates{Repo: readRepo},
 		BatchGet:           &batchget.Handler{Repo: internalRepo, Messages: repo},
@@ -240,7 +242,7 @@ func main() {
 	ops.QueueSQL = opskit.OutboxQueue("messaging")
 	srv := &http.Server{
 		Addr:              os.Getenv("HTTP_BIND") + ":" + cfg.Port, // HTTP_BIND=127.0.0.1 on a dev host; empty = all interfaces (containers)
-		Handler:           obs.HTTP("messaging", ops.Wrap(mux, func(m *http.ServeMux, k *opskit.Kit) { httpapi.RegisterOps(m, k, repo) })),
+		Handler:           obs.HTTP("messaging", ops.Wrap(mux, func(m *http.ServeMux, k *opskit.Kit) { httpapi.RegisterOps(m, k, repo, postgres.ResolveReportsTx) })),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

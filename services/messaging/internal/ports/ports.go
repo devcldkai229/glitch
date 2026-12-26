@@ -740,6 +740,37 @@ type Report struct {
 	ResolvedBy  *uuid.UUID
 	ResolvedAt  *time.Time
 	CreatedAt   time.Time
+	// AI is set on a report filed by AI moderation (GL-ADR-070).
+	AI *AIFinding
+}
+
+// AIFinding is what AI moderation said about a message, and the author's appeal.
+type AIFinding struct {
+	Category   string
+	Confidence *float32
+	AppealNote *string
+	AppealedAt *time.Time
+}
+
+// ModerationInput is one finding of AI moderation about one revision of a message.
+type ModerationInput struct {
+	ReportID             uuid.UUID
+	ChannelID, MessageID uuid.UUID
+	ContentRevision      int64
+	Reason, Category     string
+	Confidence           *float32
+	Note                 *string
+	Hide                 bool
+	Now                  time.Time
+}
+
+// ModerationOutcome says what the finding changed. Filed is false for a
+// message that is gone, was edited since, or already has a finding for this
+// revision (a moderator's answer to it stands).
+type ModerationOutcome struct {
+	Filed, Hidden bool
+	// Stale: the message exists with another content revision.
+	Stale bool
 }
 
 // ReportQueueItem is one reported message of a moderation queue: its latest
@@ -748,6 +779,8 @@ type ReportQueueItem struct {
 	Report  Report
 	Reports int
 	Reasons []string
+	// AI is the message's AI finding, also when the latest report is a member's.
+	AI *AIFinding
 }
 
 // ReportRepository owns messaging.message_reports.
@@ -760,6 +793,12 @@ type ReportRepository interface {
 	// Queue pages reports of a community in state, restricted to channels,
 	// grouped by message (latest report first), keyset on (created_at, id).
 	Queue(ctx context.Context, communityID uuid.UUID, state string, channels []uuid.UUID, beforeAt time.Time, beforeID uuid.UUID, limit int) ([]ReportQueueItem, error)
+	// Moderate files an AI finding and, when asked, hides the message.
+	Moderate(ctx context.Context, in ModerationInput) (ModerationOutcome, error)
+	// Appeal records the author's appeal against a hidden message; ok=false
+	// when the message is not hidden or not theirs. A repeat keeps the first.
+	Appeal(ctx context.Context, channelID, messageID, authorID uuid.UUID, note *string, now time.Time) (ok bool, err error)
 	// Resolve closes every OPEN report of a message; it returns how many.
+	// DISMISSED also shows a hidden message again.
 	Resolve(ctx context.Context, messageID uuid.UUID, state string, by uuid.UUID, now time.Time) (int64, error)
 }
