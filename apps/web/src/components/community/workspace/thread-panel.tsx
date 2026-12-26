@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 
 import { MessageComposer } from "@/components/community/workspace/message-composer";
 import { MessageReactions } from "@/components/community/workspace/message-reactions";
+import { HiddenMessageNote } from "@/components/moderation/hidden-message-note";
 import { StatusBadge } from "@/components/community/status-badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -109,6 +110,7 @@ function ThreadBody({
   const liveThread = useLiveThread(liveBundle.communityId, parent.id);
   const replies = threadRepliesFor(liveBundle, parent.id);
   const author = memberById(liveBundle, parent.authorId);
+  const meId = actorMemberId(liveBundle);
   const canReply = can("SEND_IN_THREADS");
   const canManage = can("MANAGE_THREADS");
   const thread = (liveBundle.threads ?? []).find(
@@ -202,6 +204,15 @@ function ThreadBody({
               {parent.status === "DELETED" ? t("workspace.messageDeleted") : parent.body}
             </p>
           ) : null}
+          {parent.status !== "DELETED" ? (
+            <HiddenMessageNote
+              channelId={parent.channelId}
+              messageId={parent.id}
+              moderationState={parent.moderationState}
+              redacted={parent.redacted}
+              own={parent.authorId === meId}
+            />
+          ) : null}
           {parent.status !== "DELETED" && parent.sticker ? <MessageSticker sticker={parent.sticker} size="sm" /> : null}
           {parent.status !== "DELETED" ? <MessageAttachments attachments={parent.attachments} /> : null}
           {parent.status !== "DELETED" ? (
@@ -253,6 +264,13 @@ function ThreadBody({
                 {r.body ? (
                   <p className="mt-0.5 whitespace-pre-wrap text-sm leading-relaxed text-glitch-text/90">{r.body}</p>
                 ) : null}
+                <HiddenMessageNote
+                  channelId={parent.channelId}
+                  messageId={r.id}
+                  moderationState={r.moderationState}
+                  redacted={r.redacted}
+                  own={r.authorId === meId}
+                />
                 {r.sticker ? <MessageSticker sticker={r.sticker} size="sm" /> : null}
                 {r.attachments?.length ? <MessageAttachments attachments={r.attachments} /> : null}
               </div>

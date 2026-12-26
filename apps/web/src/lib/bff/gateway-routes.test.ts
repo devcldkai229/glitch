@@ -185,6 +185,20 @@ test("catchup: catch-up, overview, daily digest, settings and feedback pass; oth
   assert.equal(upstreamTimeout("catchup", "/v1/me/catchup/overview"), undefined);
 });
 
+test("moderation: settings, findings and try pass; health, internal and DELETE do not", () => {
+  const id = "01930000-0000-7000-8000-000000000001";
+  const path = ["v1", "communities", id, "moderation"];
+  assert.equal(matchGatewayRoute("moderation", "GET", path)?.servicePath, `/v1/communities/${id}/moderation`);
+  assert.equal(matchGatewayRoute("moderation", "GET", path)?.public, false);
+  assert.notEqual(matchGatewayRoute("moderation", "PUT", path), null);
+  assert.notEqual(matchGatewayRoute("moderation", "GET", [...path, "findings"]), null);
+  assert.notEqual(matchGatewayRoute("moderation", "POST", [...path, "try"]), null);
+  assert.equal(matchGatewayRoute("moderation", "DELETE", path), null);
+  assert.equal(matchGatewayRoute("moderation", "GET", ["health", "ready"]), null);
+  assert.equal(matchGatewayRoute("moderation", "GET", ["v1", "communities", id, "internal"]), null);
+  assert.equal(upstreamTimeout("moderation", `/v1/communities/${id}/moderation/try`), TRANSLATE_TIMEOUT_MS);
+});
+
 test("lens: settings, sources, bindings, pick and feedback pass; ask stream, callback and webhook do not", () => {
   const id = ID;
   assert.equal(matchGatewayRoute("lens", "GET", ["v1", "channels", id, "lens"])?.servicePath, `/v1/channels/${id}/lens`);

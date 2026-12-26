@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Flag, Hash, Loader2, ShieldCheck, Trash2 } from "lucide-react";
+import { Bot, CheckCircle2, EyeOff, Flag, Hash, Loader2, ShieldCheck, Trash2 } from "lucide-react";
 
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { UserAvatar } from "@/components/common/user-avatar";
@@ -121,6 +121,8 @@ export function ReportsQueue({ community }: { community: CommunityWorld }) {
             const m = it.message;
             const author = m?.author_id ? profiles[m.author_id] : undefined;
             const name = channelName(it.channel_id);
+            const hidden = m?.moderation_state === "RESTRICTED" && !m.deleted;
+            const byMembers = it.reports - (it.ai ? 1 : 0);
             return (
               <article
                 key={it.id}
@@ -128,9 +130,31 @@ export function ReportsQueue({ community }: { community: CommunityWorld }) {
                 className="rounded-xl border border-glitch-border bg-glitch-bg/50 p-3.5"
               >
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="rounded-full bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-300">
-                    {it.reports === 1 ? t("moderation.reports.countOne") : t("moderation.reports.count", { n: it.reports })}
-                  </span>
+                  {it.ai ? (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-full bg-glitch-accent/15 px-2 py-0.5 font-semibold text-glitch-accent"
+                      data-testid="report-ai"
+                    >
+                      <Bot className="size-3" aria-hidden />
+                      {it.ai.confidence === null
+                        ? t("moderation.reports.ai", { category: t(`moderation.category.${it.ai.category}`) })
+                        : t("moderation.reports.aiScore", {
+                            category: t(`moderation.category.${it.ai.category}`),
+                            score: Math.round(it.ai.confidence * 100),
+                          })}
+                    </span>
+                  ) : null}
+                  {hidden ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 px-2 py-0.5 font-semibold text-amber-200">
+                      <EyeOff className="size-3" aria-hidden />
+                      {t("moderation.reports.hidden")}
+                    </span>
+                  ) : null}
+                  {byMembers > 0 ? (
+                    <span className="rounded-full bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-300">
+                      {byMembers === 1 ? t("moderation.reports.countOne") : t("moderation.reports.count", { n: byMembers })}
+                    </span>
+                  ) : null}
                   {it.reasons.map((r) => (
                     <span key={r} className="rounded-full border border-glitch-border px-2 py-0.5 text-glitch-muted">
                       {t(`workspace.reportReason.${r}`)}
@@ -153,6 +177,12 @@ export function ReportsQueue({ community }: { community: CommunityWorld }) {
                     ) : (
                       <p className="mt-0.5 text-sm italic text-glitch-muted">{t("moderation.reports.deletedMessage")}</p>
                     )}
+                    {it.ai?.appealed_at ? (
+                      <p className="mt-2 rounded-lg border border-amber-400/30 bg-amber-400/5 px-2.5 py-1.5 text-xs text-amber-200" data-testid="report-appeal">
+                        <span className="font-semibold">{t("moderation.reports.appealed")}</span>
+                        {it.ai.appeal_note ? <>: {it.ai.appeal_note}</> : null}
+                      </p>
+                    ) : null}
                     {it.latest_note ? (
                       <p className="mt-2 rounded-lg bg-glitch-surface/60 px-2.5 py-1.5 text-xs text-glitch-muted">
                         <span className="font-semibold text-glitch-text/80">{t("moderation.reports.latestNote")}: </span>
@@ -172,7 +202,7 @@ export function ReportsQueue({ community }: { community: CommunityWorld }) {
                       onClick={() => decide(it, "DISMISS")}
                     >
                       <CheckCircle2 className="mr-1.5 size-3.5" aria-hidden />
-                      {t("moderation.reports.dismiss")}
+                      {hidden ? t("moderation.reports.restore") : t("moderation.reports.dismiss")}
                     </Button>
                     <Button
                       type="button"

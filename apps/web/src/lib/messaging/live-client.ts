@@ -110,6 +110,8 @@ export type ReportQueueItemWire = Omit<ReportWire, "note"> & {
   reports: number;
   reasons: ReportReason[];
   message?: MessageWire;
+  /** Filed by AI moderation (GL-ADR-070); members' reports have none. */
+  ai?: { category: string; confidence: number | null; appeal_note: string | null; appealed_at: string | null } | null;
 };
 
 export type ReportQueueWire = { items: ReportQueueItemWire[]; next_cursor: string | null; profiles?: ProfilesWire };
@@ -160,6 +162,9 @@ export const messagingApi = {
     call<ReportWire>("POST", `channels/${enc(channelId)}/messages/${enc(messageId)}/reports`, {
       body: note ? { reason, note } : { reason },
     }),
+  /** Ask the moderators to look again at the caller's own hidden message. */
+  appeal: (channelId: string, messageId: string, note?: string) =>
+    call<void>("POST", `channels/${enc(channelId)}/messages/${enc(messageId)}/appeal`, { body: note ? { note } : {} }),
   /** Moderation queue of the channels the caller moderates (empty when none). */
   reportQueue: (communityId: string, state: ReportState, cursor?: string) =>
     call<ReportQueueWire>("GET", `communities/${enc(communityId)}/reports`, { query: { state, cursor, limit: 20 } }),

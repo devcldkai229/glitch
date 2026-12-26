@@ -65,6 +65,8 @@ const RULES: Rule[] = [
   // Message reports and the moderation queue (GL-ADR-056); Messaging decides
   // who moderates (Community MANAGE_MESSAGES per channel).
   rule("POST", "channels/{id}/messages/{id}/reports", "none"),
+  // The author of a message hidden by AI moderation asks for a second look (GL-ADR-070).
+  rule("POST", "channels/{id}/messages/{id}/appeal", "none"),
   rule("GET", "communities/{id}/reports", "reports"),
   rule("POST", "reports/{id}/resolve", "none"),
   // Read state (#21) and unread counts for the channel list (#22)

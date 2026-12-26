@@ -22,6 +22,7 @@ export const SERVICES: Record<string, Upstream> = {
   interpreter: up("INTERPRETER", 8097),
   "voice-memory": up("VOICE_MEMORY", 8098),
   lens: up("LENS", 8100),
+  moderation: up("MODERATION", 8101),
   "gateway-auth": up("GATEWAY_AUTH", 8080, false),
   realtime: up("REALTIME", 8084, false),
   notification: up("NOTIFICATION", 8085, false),

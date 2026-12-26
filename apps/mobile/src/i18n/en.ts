@@ -194,6 +194,8 @@ const en = {
     placeholderDm: "Message @{name}",
     send: "Send",
     empty: "No messages yet. Say hello!",
+    hidden: "This message is hidden while a moderator reviews it.",
+    hiddenVisibleToYou: "Hidden automatically. Only you and the moderators see it.",
     deleted: "Message deleted",
     edited: "(edited)",
     sending: "Sending…",
@@ -226,6 +228,8 @@ const en = {
     blocked: "File blocked",
   },
   actions: {
+    appeal: "Ask for a review",
+    appealSent: "Sent. A moderator will take another look.",
     reply: "Reply",
     startThread: "Start a thread",
     openThread: "Open thread",

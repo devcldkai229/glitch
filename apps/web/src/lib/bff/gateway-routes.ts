@@ -13,7 +13,7 @@
  */
 
 export type GatewayService = "identity" | "community" | "subscription" | "notification" | "search" | "media" | "cosmetics"
-  | "publishing" | "broadcast" | "commerce" | "interpreter" | "voicememory" | "qa" | "catchup" | "lens";
+  | "publishing" | "broadcast" | "commerce" | "interpreter" | "voicememory" | "qa" | "catchup" | "lens" | "moderation";
 
 export type GatewayMatch = {
   service: GatewayService;
@@ -112,6 +112,13 @@ const RULES: Record<GatewayService, ServiceRule> = {
     methods: new Set(["GET", "POST", "PUT", "DELETE"]),
     deny: [/^v1\/channels\/[^/]+\/lens\/ask$/],
   },
+  // AI Moderation (AI-1, GL-ADR-070): a community's settings, findings and the
+  // "try a text" box. Moderation asks Community who may (MANAGE_COMMUNITY).
+  moderation: {
+    prefixes: ["v1/communities"],
+    publicPaths: [],
+    methods: new Set(["GET", "PUT", "POST"]),
+  },
 };
 
 export function isGatewayService(s: string): s is GatewayService {
@@ -176,6 +183,8 @@ export function upstreamTimeout(service: string, servicePath: string): number | 
   if (service === "voicememory" && /^\/v1\/meetings\/[^/]+\/(ask|catch-up)$/.test(servicePath)) return TRANSLATE_TIMEOUT_MS;
   // A community catch-up may summarise several segments before composing (AI-5).
   if (service === "catchup" && /^\/v1\/communities\/[^/]+\/catchup$/.test(servicePath)) return TRANSLATE_TIMEOUT_MS;
+  // Trying a text may reach the judging model (AI-1, profile timeout 20 s behind a 20 s queue).
+  if (service === "moderation" && servicePath.endsWith("/moderation/try")) return TRANSLATE_TIMEOUT_MS;
   return PAYMENT_ROUTES[service]?.some((re) => re.test(servicePath)) ? PAYMENT_TIMEOUT_MS : undefined;
 }
 

@@ -11,7 +11,7 @@ import { AI_FEATURES } from "@/lib/actions";
 import { useOps, type Row } from "@/lib/api";
 import { usePerms } from "@/lib/session";
 
-const AI_SERVICES = ["search", "qa", "catchup", "interpreter", "voice-memory", "lens"];
+const AI_SERVICES = ["search", "qa", "catchup", "interpreter", "voice-memory", "lens", "moderation"];
 
 function Switches({ d }: { d: FlagState }) {
   const { t } = useT();

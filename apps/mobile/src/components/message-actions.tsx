@@ -12,7 +12,7 @@ import { messaging, REPORT_REASONS, type ReportReason } from "@/lib/bff";
 import { applyMessage } from "@/lib/history";
 import { queryClient } from "@/lib/query";
 import { showActionSheet, type SheetAction } from "./action-sheet";
-import { renderBody } from "./message-row";
+import { isHidden, renderBody } from "./message-row";
 
 function failed(err: unknown) {
   Alert.alert(err instanceof ApiError && err.status === 403 ? t("chat.errors.notAllowed") : t("common.error"));
@@ -52,6 +52,13 @@ export function messageActions(
   const out: SheetAction[] = [];
   if (o.reply) out.push({ label: t("actions.reply"), icon: "arrow-undo-outline", onPress: o.reply });
   if (o.thread) out.push({ label: m.thread ? t("actions.openThread") : t("actions.startThread"), icon: "chatbubbles-outline", onPress: o.thread });
+  if (mine && isHidden(m)) {
+    out.push({
+      label: t("actions.appeal"),
+      icon: "eye-outline",
+      onPress: () => void messaging.appeal(m.channel_id, m.id).then(() => Alert.alert(t("actions.appealSent"))).catch(failed),
+    });
+  }
   if (mine && o.edit && m.body && !m.sticker) out.push({ label: t("actions.edit"), icon: "create-outline", onPress: o.edit });
   if (m.body) {
     out.push({
