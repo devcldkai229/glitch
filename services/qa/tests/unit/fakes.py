@@ -108,6 +108,15 @@ class FakeCommunity:
     community_perms: dict[tuple[str, str], set[str]] = field(default_factory=dict)
     ai_enabled: bool = True
     ai_disabled: set[str] = field(default_factory=set)
+    shared: set[str] = field(default_factory=set)  # channels every member can read
+    shared_later: set[str] | None = None  # what the second call answers, when set
+    shared_calls: int = 0
+
+    async def member_channels(self, community_id: str) -> frozenset[str]:
+        self.shared_calls += 1
+        if self.shared_calls > 1 and self.shared_later is not None:
+            return frozenset(self.shared_later)
+        return frozenset(self.shared)
 
     def grant_read(self, user: str, channel: str) -> None:
         community = self.channel_community[channel]

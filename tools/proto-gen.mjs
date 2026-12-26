@@ -56,7 +56,8 @@ try {
   console.log("uv not found: skipped Python stubs (libs/py/glitch_ai/src/glitch_ai/gen)");
 }
 if (uvOK) {
-  rmSync(pyOut, { recursive: true, force: true });
+  // Only the packages generated here: gen/ also holds ops_catalog.py (ops-perms-gen.py).
+  for (const p of Object.keys(TARGETS)) rmSync(join(pyOut, p), { recursive: true, force: true });
   mkdirSync(pyOut, { recursive: true });
   execFileSync(
     "uv",

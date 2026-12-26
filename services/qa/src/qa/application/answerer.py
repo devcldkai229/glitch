@@ -36,6 +36,7 @@ from qa.domain.answer import (
     check_citations,
     evidence_scope,
     fused_confidence,
+    public_safe,
     retrieval_strength,
     strip_refs,
 )
@@ -147,7 +148,8 @@ class Answerer:
             return Outcome("SKIPPED", "question_gone")
 
         readable = await self.community.readable_channels(q.asker_id, q.community_id)
-        scope = evidence_scope(mode, q.channel_id, readable.ai_channel_ids)
+        shared = await self.community.member_channels(q.community_id) if mode == PUBLIC_REPLY else frozenset()
+        scope = evidence_scope(mode, q.channel_id, readable.ai_channel_ids, shared)
         if not scope:
             return Outcome("SKIPPED", "no_access")
 
@@ -198,6 +200,11 @@ class Answerer:
                 c = refs_k[ref]
                 first = c.source_message_ids[0] if c.source_message_ids else None
                 sources.append({"ref": ref, "card_id": c.id, "message_id": first, "channel_id": c.channel_id})
+        if mode == PUBLIC_REPLY and any(s["channel_id"] != q.channel_id for s in sources):
+            # The model took seconds: a cited channel may have been closed to someone meanwhile.
+            shared = await self.community.member_channels(q.community_id)
+            if not public_safe(q.channel_id, [s["channel_id"] for s in sources], shared):
+                return Outcome("SKIPPED", "scope_changed")
         saved = await self.store.save_suggestion(
             NewSuggestion(
                 id=uuid7(),

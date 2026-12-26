@@ -41,6 +41,17 @@ func (r *CommunityRepo) PublicCommunities(ctx context.Context, ids []uuid.UUID) 
 	return out, rows.Err()
 }
 
+// ListCommunityIDs pages live communities by primary key (service jobs that
+// visit every community).
+func (r *CommunityRepo) ListCommunityIDs(ctx context.Context, after uuid.UUID, limit int) ([]uuid.UUID, error) {
+	rows, err := r.pool.Query(ctx, `SELECT id FROM community.communities
+		WHERE id > $1 AND deleted_at IS NULL ORDER BY id LIMIT $2`, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
 // LoadCommunityChannels implements ports.ChannelDirectory.
 func (r *CommunityRepo) LoadCommunityChannels(ctx context.Context, communityID uuid.UUID) (ports.CommunityChannels, bool, error) {
 	batch := &pgx.Batch{}

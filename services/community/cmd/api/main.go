@@ -190,6 +190,9 @@ func main() {
 		Single: authzCheck, Batch: authzBatch, Users: authzUsers, Community: authzCommunity,
 		Readable: &internalauthz.ReadableHandler{Repo: readRepo, Directory: repo},
 		Channels: &internalauthz.ListChannelsHandler{Directory: repo},
+		// Straight from Postgres: the caller is about to publish what it finds.
+		MemberChannels: &internalauthz.MemberChannelsHandler{Repo: repo},
+		Communities:    &internalauthz.CommunitiesHandler{Repo: repo},
 	})
 	go func() {
 		// Loopback by default; containers set GRPC_BIND=0.0.0.0.

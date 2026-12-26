@@ -180,6 +180,15 @@ async def test_promote_rechecks_public_scope() -> None:
     assert w.bot.posts == {}
 
 
+async def test_promote_allows_sources_every_member_reads() -> None:
+    w = world()
+    w.store.set_config(w.channel, w.community_id, "SUGGEST")
+    w.community.shared = {w.other_channel}
+    sid = await suggestion(w, evidence_channel=w.other_channel)
+    assert (await w.svc.promote(w.asker, sid)).state == "PROMOTED"
+    assert len(w.bot.posts) == 1
+
+
 async def test_promote_by_asker_posts_once_and_others_cannot() -> None:
     w = world()
     w.store.set_config(w.channel, w.community_id, "SUGGEST")

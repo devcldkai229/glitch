@@ -18,7 +18,7 @@ from qa.adapters.postgres.store import Card, ChannelConfig, Stats, Store, Sugges
 from qa.application.answerer import publish_bot
 from qa.application.curator import card_text
 from qa.application.ports import Bot, Cards, Community, Llm, Messages, Realtime
-from qa.domain.answer import MODES, NEGATIVE_FEEDBACK_REVIEW, OFF, SUGGEST, normalize_tags
+from qa.domain.answer import MODES, NEGATIVE_FEEDBACK_REVIEW, OFF, SUGGEST, normalize_tags, public_safe
 from qa.metrics import metrics
 
 log = logging.getLogger("qa.service")
@@ -220,13 +220,16 @@ class QaService:
         cfg = await self.store.get_config(s.channel_id)
         if cfg is None or cfg.mode == OFF:
             raise InvalidState
-        # Q5 again, for the public scope: every source must be the question's channel.
-        if any(e.get("channel_id") != s.channel_id for e in s.evidence):
+        # Q5 again, for the public scope: the question's channel, or one every member can read.
+        cards = await self.store.cards_by_ids(s.card_ids) if s.card_ids else {}
+        sources = [e.get("channel_id") for e in s.evidence] + [c.channel_id for c in cards.values()]
+        shared: frozenset[str] = frozenset()
+        if any(src != s.channel_id for src in sources):
+            shared = await self.community.member_channels(s.community_id)
+        if not public_safe(s.channel_id, sources, shared):
             raise NotPublicSafe
-        if s.card_ids:
-            cards = await self.store.cards_by_ids(s.card_ids)
-            if any(c.channel_id != s.channel_id or c.status != "PUBLISHED" for c in cards.values()):
-                raise NotPublicSafe
+        if any(c.status != "PUBLISHED" for c in cards.values()):
+            raise NotPublicSafe
         out = await publish_bot(self.bot, self.store, self.realtime, s, state="PROMOTED")
         if out is None:
             raise InvalidState

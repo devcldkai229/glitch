@@ -64,6 +64,16 @@ class AuthzServiceStub:
                 request_serializer=community_dot_v1_dot_authz__pb2.ListChannelsRequest.SerializeToString,
                 response_deserializer=community_dot_v1_dot_authz__pb2.ListChannelsResponse.FromString,
                 _registered_method=True)
+        self.MemberReadableChannels = channel.unary_unary(
+                '/glitch.community.v1.AuthzService/MemberReadableChannels',
+                request_serializer=community_dot_v1_dot_authz__pb2.MemberReadableChannelsRequest.SerializeToString,
+                response_deserializer=community_dot_v1_dot_authz__pb2.MemberReadableChannelsResponse.FromString,
+                _registered_method=True)
+        self.ListCommunities = channel.unary_unary(
+                '/glitch.community.v1.AuthzService/ListCommunities',
+                request_serializer=community_dot_v1_dot_authz__pb2.ListCommunitiesRequest.SerializeToString,
+                response_deserializer=community_dot_v1_dot_authz__pb2.ListCommunitiesResponse.FromString,
+                _registered_method=True)
 
 
 class AuthzServiceServicer:
@@ -113,6 +123,22 @@ class AuthzServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def MemberReadableChannels(self, request, context):
+        """Channels EVERY active member holds `need` on (default VIEW_CHANNEL +
+        READ_HISTORY): no role and no member is denied. What a public AI answer
+        may cite besides its own channel (AI-3 Q5). Not cached.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListCommunities(self, request, context):
+        """Live communities by id, keyset (service jobs; Search full backfill).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AuthzServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -145,6 +171,16 @@ def add_AuthzServiceServicer_to_server(servicer, server):
                     servicer.ListChannels,
                     request_deserializer=community_dot_v1_dot_authz__pb2.ListChannelsRequest.FromString,
                     response_serializer=community_dot_v1_dot_authz__pb2.ListChannelsResponse.SerializeToString,
+            ),
+            'MemberReadableChannels': grpc.unary_unary_rpc_method_handler(
+                    servicer.MemberReadableChannels,
+                    request_deserializer=community_dot_v1_dot_authz__pb2.MemberReadableChannelsRequest.FromString,
+                    response_serializer=community_dot_v1_dot_authz__pb2.MemberReadableChannelsResponse.SerializeToString,
+            ),
+            'ListCommunities': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListCommunities,
+                    request_deserializer=community_dot_v1_dot_authz__pb2.ListCommunitiesRequest.FromString,
+                    response_serializer=community_dot_v1_dot_authz__pb2.ListCommunitiesResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -309,6 +345,60 @@ class AuthzService:
             '/glitch.community.v1.AuthzService/ListChannels',
             community_dot_v1_dot_authz__pb2.ListChannelsRequest.SerializeToString,
             community_dot_v1_dot_authz__pb2.ListChannelsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def MemberReadableChannels(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/glitch.community.v1.AuthzService/MemberReadableChannels',
+            community_dot_v1_dot_authz__pb2.MemberReadableChannelsRequest.SerializeToString,
+            community_dot_v1_dot_authz__pb2.MemberReadableChannelsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListCommunities(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/glitch.community.v1.AuthzService/ListCommunities',
+            community_dot_v1_dot_authz__pb2.ListCommunitiesRequest.SerializeToString,
+            community_dot_v1_dot_authz__pb2.ListCommunitiesResponse.FromString,
             options,
             channel_credentials,
             insecure,

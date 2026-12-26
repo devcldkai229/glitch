@@ -129,6 +129,28 @@ async def test_public_reply_only_uses_the_question_channel() -> None:
     assert s.bot_message_id == post["id"]
 
 
+async def test_public_reply_may_cite_a_channel_every_member_reads() -> None:
+    w = world("PUBLIC_REPLY")
+    await ask(w)
+    w.community.shared = {w.private}  # open to all members after all
+    w.retriever.evidence = [evidence(w.private)]
+    w.llm.respond("qa.answer", good_answer())
+    await w.answerer.run_once()
+    assert set(w.retriever.calls[0]["channel_ids"]) == {w.channel, w.private}
+    assert len(w.bot.posts) == 1
+
+
+async def test_public_reply_is_dropped_when_a_cited_channel_closes_meanwhile() -> None:
+    w = world("PUBLIC_REPLY")
+    mid = await ask(w)
+    w.community.shared, w.community.shared_later = {w.private}, set()
+    w.retriever.evidence = [evidence(w.private)]
+    w.llm.respond("qa.answer", good_answer())
+    await w.answerer.run_once()
+    assert w.bot.posts == {} and w.store.suggestions == {}
+    assert w.store.reasons[mid] == "scope_changed"
+
+
 async def test_public_reply_yields_to_a_human_answer() -> None:
     w = world("PUBLIC_REPLY")
     mid = await ask(w)

@@ -23,12 +23,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AuthzService_Check_FullMethodName            = "/glitch.community.v1.AuthzService/Check"
-	AuthzService_CheckBatch_FullMethodName       = "/glitch.community.v1.AuthzService/CheckBatch"
-	AuthzService_CheckUsers_FullMethodName       = "/glitch.community.v1.AuthzService/CheckUsers"
-	AuthzService_CommunityCheck_FullMethodName   = "/glitch.community.v1.AuthzService/CommunityCheck"
-	AuthzService_ReadableChannels_FullMethodName = "/glitch.community.v1.AuthzService/ReadableChannels"
-	AuthzService_ListChannels_FullMethodName     = "/glitch.community.v1.AuthzService/ListChannels"
+	AuthzService_Check_FullMethodName                  = "/glitch.community.v1.AuthzService/Check"
+	AuthzService_CheckBatch_FullMethodName             = "/glitch.community.v1.AuthzService/CheckBatch"
+	AuthzService_CheckUsers_FullMethodName             = "/glitch.community.v1.AuthzService/CheckUsers"
+	AuthzService_CommunityCheck_FullMethodName         = "/glitch.community.v1.AuthzService/CommunityCheck"
+	AuthzService_ReadableChannels_FullMethodName       = "/glitch.community.v1.AuthzService/ReadableChannels"
+	AuthzService_ListChannels_FullMethodName           = "/glitch.community.v1.AuthzService/ListChannels"
+	AuthzService_MemberReadableChannels_FullMethodName = "/glitch.community.v1.AuthzService/MemberReadableChannels"
+	AuthzService_ListCommunities_FullMethodName        = "/glitch.community.v1.AuthzService/ListCommunities"
 )
 
 // AuthzServiceClient is the client API for AuthzService service.
@@ -49,6 +51,12 @@ type AuthzServiceClient interface {
 	ReadableChannels(ctx context.Context, in *ReadableChannelsRequest, opts ...grpc.CallOption) (*ReadableChannelsResponse, error)
 	// Service-level list of a community's live channels (no user; Search backfill).
 	ListChannels(ctx context.Context, in *ListChannelsRequest, opts ...grpc.CallOption) (*ListChannelsResponse, error)
+	// Channels EVERY active member holds `need` on (default VIEW_CHANNEL +
+	// READ_HISTORY): no role and no member is denied. What a public AI answer
+	// may cite besides its own channel (AI-3 Q5). Not cached.
+	MemberReadableChannels(ctx context.Context, in *MemberReadableChannelsRequest, opts ...grpc.CallOption) (*MemberReadableChannelsResponse, error)
+	// Live communities by id, keyset (service jobs; Search full backfill).
+	ListCommunities(ctx context.Context, in *ListCommunitiesRequest, opts ...grpc.CallOption) (*ListCommunitiesResponse, error)
 }
 
 type authzServiceClient struct {
@@ -119,6 +127,26 @@ func (c *authzServiceClient) ListChannels(ctx context.Context, in *ListChannelsR
 	return out, nil
 }
 
+func (c *authzServiceClient) MemberReadableChannels(ctx context.Context, in *MemberReadableChannelsRequest, opts ...grpc.CallOption) (*MemberReadableChannelsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MemberReadableChannelsResponse)
+	err := c.cc.Invoke(ctx, AuthzService_MemberReadableChannels_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *authzServiceClient) ListCommunities(ctx context.Context, in *ListCommunitiesRequest, opts ...grpc.CallOption) (*ListCommunitiesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListCommunitiesResponse)
+	err := c.cc.Invoke(ctx, AuthzService_ListCommunities_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AuthzServiceServer is the server API for AuthzService service.
 // All implementations must embed UnimplementedAuthzServiceServer
 // for forward compatibility.
@@ -137,6 +165,12 @@ type AuthzServiceServer interface {
 	ReadableChannels(context.Context, *ReadableChannelsRequest) (*ReadableChannelsResponse, error)
 	// Service-level list of a community's live channels (no user; Search backfill).
 	ListChannels(context.Context, *ListChannelsRequest) (*ListChannelsResponse, error)
+	// Channels EVERY active member holds `need` on (default VIEW_CHANNEL +
+	// READ_HISTORY): no role and no member is denied. What a public AI answer
+	// may cite besides its own channel (AI-3 Q5). Not cached.
+	MemberReadableChannels(context.Context, *MemberReadableChannelsRequest) (*MemberReadableChannelsResponse, error)
+	// Live communities by id, keyset (service jobs; Search full backfill).
+	ListCommunities(context.Context, *ListCommunitiesRequest) (*ListCommunitiesResponse, error)
 	mustEmbedUnimplementedAuthzServiceServer()
 }
 
@@ -164,6 +198,12 @@ func (UnimplementedAuthzServiceServer) ReadableChannels(context.Context, *Readab
 }
 func (UnimplementedAuthzServiceServer) ListChannels(context.Context, *ListChannelsRequest) (*ListChannelsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListChannels not implemented")
+}
+func (UnimplementedAuthzServiceServer) MemberReadableChannels(context.Context, *MemberReadableChannelsRequest) (*MemberReadableChannelsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method MemberReadableChannels not implemented")
+}
+func (UnimplementedAuthzServiceServer) ListCommunities(context.Context, *ListCommunitiesRequest) (*ListCommunitiesResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListCommunities not implemented")
 }
 func (UnimplementedAuthzServiceServer) mustEmbedUnimplementedAuthzServiceServer() {}
 func (UnimplementedAuthzServiceServer) testEmbeddedByValue()                      {}
@@ -294,6 +334,42 @@ func _AuthzService_ListChannels_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AuthzService_MemberReadableChannels_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MemberReadableChannelsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthzServiceServer).MemberReadableChannels(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AuthzService_MemberReadableChannels_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthzServiceServer).MemberReadableChannels(ctx, req.(*MemberReadableChannelsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AuthzService_ListCommunities_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListCommunitiesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthzServiceServer).ListCommunities(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AuthzService_ListCommunities_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthzServiceServer).ListCommunities(ctx, req.(*ListCommunitiesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AuthzService_ServiceDesc is the grpc.ServiceDesc for AuthzService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -324,6 +400,14 @@ var AuthzService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListChannels",
 			Handler:    _AuthzService_ListChannels_Handler,
+		},
+		{
+			MethodName: "MemberReadableChannels",
+			Handler:    _AuthzService_MemberReadableChannels_Handler,
+		},
+		{
+			MethodName: "ListCommunities",
+			Handler:    _AuthzService_ListCommunities_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

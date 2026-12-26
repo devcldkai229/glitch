@@ -11,6 +11,7 @@ from glitch_ai.gen.community.v1 import authz_pb2, authz_pb2_grpc
 
 READ_NEED = ("VIEW_CHANNEL", "READ_HISTORY")
 MAX_CHECK_BATCH = 100
+MAX_COMMUNITY_PAGE = 1000
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,21 @@ class GrpcCommunityAuthz:
             ai_enabled=bool(r.ai_enabled),
             ai_disabled_channel_ids=frozenset(r.ai_disabled_channel_ids),
         )
+
+    async def member_channels(self, community_id: str, need: Sequence[str] = READ_NEED) -> frozenset[str]:
+        """Channels EVERY active member can read: what an answer shown to all of them may cite."""
+        r = await self._g.call(
+            self._stub.MemberReadableChannels,
+            authz_pb2.MemberReadableChannelsRequest(community_id=community_id, need=list(need)),
+        )
+        return frozenset(r.channel_ids)
+
+    async def list_communities(self, after_id: str = "", limit: int = MAX_COMMUNITY_PAGE) -> list[str]:
+        """One keyset page of live community ids; shorter than `limit` = the last one."""
+        r = await self._g.call(
+            self._stub.ListCommunities, authz_pb2.ListCommunitiesRequest(after_id=after_id, limit=limit)
+        )
+        return list(r.community_ids)
 
     async def check(self, user_id: str, channel_id: str, need: Sequence[str] = READ_NEED) -> ChannelDecision:
         """One channel decision; community_id is empty for channels Community does not own."""
