@@ -5,6 +5,7 @@ search-cli backfill --community <id> [--lexical] [--semantic-only]
 search-cli backfill-all [--step plan|lexical|semantic|all] [--workers 8] [--max-minutes N] [--min-free-gb 25]
                                            every community's history; stop and rerun at any time
 search-cli backfill-status
+search-cli compact-chunks                  drop the second copy of vectors from an older chunk index
 search-cli chunk-once                      run one chunker pass now (no debounce)
 """
 
@@ -94,7 +95,7 @@ async def backfill_all(settings: Settings, args: argparse.Namespace) -> dict[str
             p = await b.lexical()
             out.update(messages=p.messages, channels=p.channels, per_second=round(p.rate))
         if args.step in ("semantic", "all") and not b.stop.is_set():
-            out["semantic_channels_queued"] = await b.feed()
+            out["semantic_channels_queued"] = await b.feed(debounce_s=settings.chunk_debounce_s)
     except DiskLow as e:
         out["stopped"] = str(e)
     finally:
@@ -110,6 +111,17 @@ async def backfill_status(settings: Settings) -> dict[str, object]:
     c = await build(settings, pool_size=2)
     try:
         return dict((await BackfillStore(c.store.pool).status()).__dict__)
+    finally:
+        await c.aclose()
+
+
+async def compact_chunks(settings: Settings) -> dict[str, object]:
+    c = await build(settings, pool_size=2)
+    try:
+        if c.embedder is None:
+            return {"moved": 0}
+        icu = await c.index.has_icu()
+        return await c.index.compact_chunks(chunks_body(settings.es_shards, icu, c.embedder.dimensions))
     finally:
         await c.aclose()
 
@@ -138,6 +150,7 @@ def main() -> None:
     a.add_argument("--disk-path", default=".", help="a path on the disk Elasticsearch and Postgres write to")
     a.add_argument("--replan", action="store_true", help="visit every community again (new channels, AI consent)")
     sub.add_parser("backfill-status")
+    sub.add_parser("compact-chunks")
     sub.add_parser("chunk-once")
     args = p.parse_args()
     settings = Settings.from_env()
@@ -150,6 +163,8 @@ def main() -> None:
         result = asyncio.run(backfill_all(settings, args))
     elif args.cmd == "backfill-status":
         result = asyncio.run(backfill_status(settings))
+    elif args.cmd == "compact-chunks":
+        result = asyncio.run(compact_chunks(settings))
     else:
         result = asyncio.run(chunk_once(settings))
     print(json.dumps(result))

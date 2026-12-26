@@ -190,11 +190,11 @@ class Backfill:
         return writes
 
     # ---- 3. semantic -------------------------------------------------------
-    async def feed(self, queue_target: int = 64, poll_s: float = 5.0) -> int:
+    async def feed(self, queue_target: int = 64, poll_s: float = 5.0, debounce_s: int = 0) -> int:
         """Hands channels to the running chunker until none is left."""
         total = 0
         while not self.stop.is_set():
-            total += await self.store.feed_semantic(queue_target)
+            total += await self.store.feed_semantic(queue_target, debounce_s)
             if (await self.store.status()).semantic_todo == 0:
                 break
             self._check_disk()

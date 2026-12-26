@@ -123,9 +123,10 @@ class BackfillStore:
                 [uuid.UUID(c) for c in channel_ids],
             )
 
-    async def feed_semantic(self, queue_target: int) -> int:
+    async def feed_semantic(self, queue_target: int, debounce_s: int = 0) -> int:
         """Top the chunker's queue up to `queue_target` with old AI channels, never
-        above it, so new messages do not wait behind the whole history."""
+        above it, so new messages do not wait behind the whole history. History has
+        nothing to wait for, so it enters with the chunker's debounce already served."""
         done = await self.pool.execute(
             """
             WITH room AS (SELECT GREATEST(0, $1::int - count(*)) AS n FROM search.chunk_dirty_channels),
@@ -136,11 +137,12 @@ class BackfillStore:
             upd AS (
                 UPDATE search.backfill_channels b SET semantic_queued = now()
                   FROM todo WHERE b.channel_id = todo.channel_id)
-            INSERT INTO search.chunk_dirty_channels AS d (channel_id, community_id, min_seq)
-            SELECT channel_id, community_id, 0 FROM todo
+            INSERT INTO search.chunk_dirty_channels AS d (channel_id, community_id, min_seq, dirty_since)
+            SELECT channel_id, community_id, 0, now() - make_interval(secs => $2) FROM todo
             ON CONFLICT (channel_id) DO UPDATE SET min_seq = 0, version = d.version + 1
             """,
             queue_target,
+            float(debounce_s),
         )
         return int(done.split()[-1])
 

@@ -5,7 +5,7 @@ Messaging range from the first affected window → build windows → embed only
 new or changed windows (content hash) → upsert ES + ledger → drop stale.
 Channels of communities without AI consent (or opted out) get no vectors; a
 `lexical` mark (backfill) also re-indexes the message projection.
-Work per claim is bounded (MAX_MESSAGES_PER_RUN); the rest continues next poll.
+Work per claim is bounded (MAX_MESSAGES_PER_RUN); the rest continues next pass.
 """
 
 from __future__ import annotations
@@ -76,6 +76,11 @@ class Chunker:
                 stats = await self.run_once()
                 if stats.channels:
                     log.info("chunk pass", extra=stats.__dict__)
+                # A full claim means more is waiting: go on at once instead of
+                # sleeping. A failed channel carries its own backoff, so this cannot spin.
+                if stats.channels >= CLAIM_BATCH:
+                    await asyncio.sleep(0)
+                    continue
             except Exception:
                 log.exception("chunk pass failed")
             with contextlib.suppress(TimeoutError):

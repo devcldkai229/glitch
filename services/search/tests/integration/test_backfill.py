@@ -10,14 +10,14 @@ from elasticsearch import AsyncElasticsearch
 from glitch_ai.clients.community import ChannelDirectory
 from glitch_ai.clients.errors import AuthorityUnavailable
 from glitch_ai.clients.messaging import RangePage
-from search.adapters.es.index import EsIndex, MessageFilter
+from search.adapters.es.index import ChunkDoc, EsIndex, MessageFilter, chunks_body, chunks_index_name
 from search.adapters.postgres.backfill import BackfillStore
 from search.adapters.postgres.store import DirtyMark, SearchStore
 from search.application import backfill as mod
 from search.application.backfill import Backfill, DiskLow
 
 from ..unit.fakes import FakeMessages
-from .conftest import refresh
+from .conftest import DIMS, refresh
 
 COMMUNITIES = sorted(str(uuid.uuid4()) for _ in range(3))  # AI on, AI off, being deleted
 CHANNELS = {c: [str(uuid.uuid4()) for _ in range(2)] for c in COMMUNITIES}
@@ -160,8 +160,57 @@ async def test_semantic_feeds_only_ai_channels_and_leaves_room(
     await b.lexical()
     await store.mark_dirty([DirtyMark(str(uuid.uuid4()), COMMUNITIES[1], 0, False)])
     assert await b.store.feed_semantic(1) == 0  # the queue is full with a new message
-    assert await b.store.feed_semantic(2) == 1
+    assert await b.store.feed_semantic(2, debounce_s=120) == 1
+    # History does not wait for the debounce; the new message still does.
+    due = await store.claim_dirty(limit=8, debounce_s=119)
+    assert [c.channel_id for c in due] == [CHANNELS[COMMUNITIES[0]][0]]
     queued = await store.pool.fetch("SELECT channel_id FROM search.chunk_dirty_channels")
     assert CHANNELS[COMMUNITIES[0]][0] in {str(r["channel_id"]) for r in queued}
     assert CHANNELS[COMMUNITIES[0]][1] not in {str(r["channel_id"]) for r in queued}  # AI off in this channel
     assert (await b.store.status()).semantic_todo == 0
+
+
+async def test_compacting_the_chunk_index_keeps_every_window_searchable(es: AsyncElasticsearch, index: EsIndex) -> None:
+    body = chunks_body(1, await index.has_icu(), DIMS)
+    old = chunks_index_name("fake-embed", DIMS)
+    await es.indices.delete(index=old)
+    legacy = {k: v for k, v in body["mappings"].items() if k != "_source"}
+    await es.indices.create(
+        index=old,
+        settings=body["settings"],
+        mappings=legacy,
+        aliases={"glitch-chunks": {"is_write_index": True}},
+    )
+    vector = [1.0] + [0.0] * (DIMS - 1)
+
+    def doc(n: int) -> ChunkDoc:
+        return ChunkDoc(
+            chunk_id=str(uuid.uuid4()),
+            community_id=COMMUNITIES[0],
+            channel_id=CHANNELS[COMMUNITIES[0]][0],
+            thread_root_id=None,
+            seq_from=n,
+            seq_to=n,
+            message_ids=[str(uuid.uuid4())],
+            anchor_message_id=str(uuid.uuid4()),
+            author_ids=[],
+            time_from="2026-01-01T00:00:00Z",
+            time_to="2026-01-01T00:00:00Z",
+            text="window",
+            embedding=vector,
+        )
+
+    await index.upsert_chunks([doc(1), doc(2)])
+    moved = await index.compact_chunks(body, poll_s=0.1)
+    assert moved == {"index": f"{old}-compact", "moved": 2}
+    assert not await es.indices.exists(index=old)
+    await index.upsert_chunks([doc(3)])  # writes go on, through the same alias
+    await refresh(es)
+    hits = await es.search(
+        index="glitch-chunks", knn={"field": "embedding", "query_vector": vector, "k": 5, "num_candidates": 10}
+    )
+    assert len(hits["hits"]["hits"]) == 3
+    assert all("embedding" not in h["_source"] for h in hits["hits"]["hits"])
+    # A second run and es-init change nothing.
+    assert (await index.compact_chunks(body))["moved"] == 0
+    assert await index.ensure_index(old, "glitch-chunks", body) is False
