@@ -93,6 +93,9 @@ export const messaging = {
     api<{ id: string; already_reported?: boolean }>("POST", m(`channels/${enc(channelId)}/messages/${enc(messageId)}/reports`), {
       body: { reason },
     }),
+  /** The author of a message hidden by moderation asks for a second look. */
+  appeal: (channelId: string, messageId: string) =>
+    api<void>("POST", m(`channels/${enc(channelId)}/messages/${enc(messageId)}/appeal`), { body: {} }),
   uploadIntent: (channelId: string, file: { name: string; type: string; size: number }) =>
     api<UploadIntentWire>("POST", m(`channels/${enc(channelId)}/uploads`), {
       body: { filename: file.name, content_type: file.type, size: file.size },

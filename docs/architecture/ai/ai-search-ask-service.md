@@ -112,7 +112,7 @@ flowchart LR
 ### 3.2 Chunker (worker riêng trong cùng service)
 
 ```
-mỗi 30s: claim dirty channels WHERE dirty_since < now() - 2 phút   (FOR UPDATE SKIP LOCKED)
+mỗi 30s (hoặc ngay lập tức khi lần trước lấy đủ 8 kênh): claim dirty channels WHERE dirty_since < now() - 2 phút   (FOR UPDATE SKIP LOCKED)
   → Messaging internal messages/range (từ seq_from của chunk đầu tiên bị ảnh hưởng)
   → cắt cửa sổ: cùng channel (thread tách riêng), khoảng cách giữa 2 tin ≤ 10 phút, ≤ 30 tin, ≤ 400 token
   → content_hash = sha256(text)  → trùng hash cũ thì bỏ qua (không embed lại, FR-071)
@@ -122,7 +122,19 @@ mỗi 30s: claim dirty channels WHERE dirty_since < now() - 2 phút   (FOR UPDAT
 - **Debounce 2 phút** giúp không embed lại liên tục khi cuộc hội thoại còn đang diễn ra.
 - Chunk text có dạng `[HH:mm] u:<4 ký tự đầu của author_id>: nội dung` để giữ ngữ cảnh ai nói gì mà không nhét PII hay tên hiển thị (vì tên có thể đổi).
 
-### 3.3 Đổi embedding model
+### 3.3 Nạp toàn bộ tin nhắn cũ (IMPLEMENTED 2026-12-26)
+
+`pnpm search:backfill-all` gồm ba bước, dừng lúc nào cũng được và chạy lại thì tiếp tục (`search.backfill_channels` giữ tiến độ):
+
+1. **plan**: liệt kê mọi kênh của mọi cộng đồng qua Community. Tin nhắn riêng không thuộc cộng đồng nào nên không bao giờ vào.
+2. **lexical**: đọc từ Messaging và ghi index từ khoá. An toàn khi indexer đang chạy: ghi theo phiên bản nội dung, tombstone luôn thắng.
+3. **semantic**: chỉ kênh của cộng đồng **đã đồng ý AI**. Mỗi lần đưa cho chunker tối đa 64 kênh, nên tin mới không phải xếp hàng sau lịch sử.
+
+Lệnh tự dừng khi ổ đĩa còn dưới `--min-free-gb` (mặc định 25) hoặc một dependency chết. Bước 1 và 2 cần Community, Messaging và Elasticsearch; bước 3 cần thêm chunker và Ollama.
+
+**Vector chỉ lưu một lần.** Index đoạn hội thoại bỏ vector khỏi `_source` (trước đó mỗi vector được lưu thêm một bản JSON mà không ai đọc). Index tạo trước 2026-12-26 chuyển sang dạng gọn bằng `search-cli compact-chunks`: khoá ghi, sao chép, so số lượng rồi đổi alias trong một bước; tìm kiếm không gián đoạn.
+
+### 3.4 Đổi embedding model
 
 1. Tạo index mới `glitch-chunks-v2-<model>-<dims>` (`search_index_definitions.state = BUILDING`).
 2. Backfill bằng chunker.

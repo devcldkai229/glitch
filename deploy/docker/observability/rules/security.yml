@@ -168,3 +168,21 @@ groups:
           logs: '{service_name="identity"} |= "ops approvals reconcile"'
           traces: http://localhost:16686/search?service=identity
           runbook: docs/observability/runbooks.md#ops-approvals
+      - alert: SecretInLogs
+        # The Collector dropped a log line that still looked like a token, a
+        # webhook URL or a URL with a password: a process's own redaction let
+        # it through. The line never reached Loki, but it is in that process's
+        # log file. The counter is absent until the first drop, which
+        # increase() cannot see: the second half catches that one.
+        expr: |
+          sum(increase(otelcol_processor_filter_logs_filtered{job="otel-collector"}[15m])) > 0
+          or sum(otelcol_processor_filter_logs_filtered{job="otel-collector"}
+                 unless otelcol_processor_filter_logs_filtered{job="otel-collector"} offset 15m) > 0
+        labels: { priority: P2, severity: warning, channel: security, owner: team-security, service: otel-collector }
+        annotations:
+          summary: "The Collector dropped {{ $value | humanize }} log line(s) that looked like they carry a secret in 15 min."
+          impact: Nothing left the machine through logs, but a credential may sit in a local log file.
+          dashboard: http://localhost:3001/d/glitch-logs
+          logs: n/a (dropped on purpose; tools/obs-verify.py --live names the file)
+          traces: n/a
+          runbook: docs/observability/runbooks.md#secret-in-logs

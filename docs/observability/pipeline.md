@@ -12,12 +12,12 @@
 | `glitch-postgres-exporter`, `glitch-redis-exporter` | | 64m, 48m | USE của hạ tầng |
 | `tools/obs-watchdog.py` | Python stdlib, ngoài Docker | | Dead man's switch |
 
-Cấu hình: `deploy/docker/observability/{otel-collector.yaml, loki.yaml, prometheus.yml, rules/, alertmanager/}`.
+Cấu hình: `deploy/docker/observability/{otel-collector.yaml, loki.yaml, loki-rules/, prometheus.yml, rules/, alertmanager/}`. Loki tự chạy các rule trong `loki-rules/` và gửi tới cùng Alertmanager; chỉ đặt rule ở đó khi không metric nào thấy được vấn đề.
 
 ## 2. Đường đi
 
 - **Trace:** SDK (batch, bất đồng bộ) → OTLP HTTP `127.0.0.1:4318` → Collector (`memory_limiter`, `resource`, `batch`) → `otlp/jaeger` (queue bền vững).
-- **Log:** stderr JSON → `tools/run-logs/<svc>.err.log` (hoặc `.err.<HHMMSS>.log` khi file cũ còn bị khoá trên Windows) → `filelog/services` (`json_parser`, `trace_parser`, map `service` → `service.name`) → `filter/secrets` → `otlphttp/loki` (queue bền vững).
+- **Log:** stderr JSON → `tools/run-logs/<svc>.err.log` (hoặc `.err.<HHMMSS>.log` khi file cũ còn bị khoá trên Windows) → `filelog/services` (dòng JSON: `json_parser`, `trace_parser`, map `service` → `service.name`; dòng khác: gom thành một bản ghi `crash`) → `filter/secrets` → `transform/crash` → `otlphttp/loki` (queue bền vững).
 - **Metric:** Prometheus pull mỗi 15 s. Không đi qua Collector, vì pull mô hình đơn giản hơn và Prometheus đã tự biết target chết (`up == 0`).
 
 ## 3. Sampling, retention, chi phí

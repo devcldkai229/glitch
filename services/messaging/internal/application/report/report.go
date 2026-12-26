@@ -12,6 +12,7 @@ package report
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -43,6 +44,8 @@ const (
 	StateDismissed = "DISMISSED"
 	StateActioned  = "ACTIONED"
 )
+
+var categoryRe = regexp.MustCompile(`^[a-z_]{2,32}$`)
 
 // ErrOwnMessage: a member cannot report their own message.
 var ErrOwnMessage = errors.New("report: own message")
@@ -201,6 +204,63 @@ type ResolveInput struct {
 	Issuer, Subject string
 	ReportID        uuid.UUID
 	Action          string // DISMISS | DELETE_MESSAGE
+}
+
+// ModerateInput is one finding of the Moderation service (GL-ADR-070).
+type ModerateInput struct {
+	ChannelID, MessageID uuid.UUID
+	ContentRevision      int64
+	Reason, Category     string
+	Confidence           *float32
+	Note                 string
+	Hide                 bool
+}
+
+// Moderate files an AI finding in the queue and hides the message when asked.
+// Only the Moderation service reaches it (its own internal key). It never
+// deletes, and never touches a direct message.
+func (h *Handler) Moderate(ctx context.Context, in ModerateInput) (ports.ModerationOutcome, error) {
+	reason, note := strings.ToUpper(strings.TrimSpace(in.Reason)), strings.TrimSpace(in.Note)
+	if in.ChannelID == uuid.Nil || in.MessageID == uuid.Nil || in.ContentRevision < 1 || !Reasons[reason] ||
+		!categoryRe.MatchString(in.Category) || utf8.RuneCountInString(note) > MaxNote ||
+		(in.Confidence != nil && !(*in.Confidence >= 0 && *in.Confidence <= 1)) {
+		return ports.ModerationOutcome{}, apperrors.ErrInvalidInput
+	}
+	mi := ports.ModerationInput{ReportID: uuid.Must(uuid.NewV7()), ChannelID: in.ChannelID, MessageID: in.MessageID,
+		ContentRevision: in.ContentRevision, Reason: reason, Category: in.Category, Confidence: in.Confidence, Hide: in.Hide, Now: h.now()}
+	if note != "" {
+		mi.Note = &note
+	}
+	out, err := h.Reports.Moderate(ctx, mi)
+	if errors.Is(err, ports.ErrNotFound) {
+		return out, apperrors.ErrNotFound
+	}
+	return out, err
+}
+
+// Appeal lets the author of a hidden message ask for a second look. The
+// message must be theirs and hidden, otherwise 404; a repeat changes nothing.
+func (h *Handler) Appeal(ctx context.Context, issuer, subject string, channelID, messageID uuid.UUID, note string) error {
+	note = strings.TrimSpace(note)
+	if channelID == uuid.Nil || messageID == uuid.Nil || utf8.RuneCountInString(note) > MaxNote {
+		return apperrors.ErrInvalidInput
+	}
+	me, err := access.Actor(ctx, h.Users, issuer, subject)
+	if err != nil {
+		return err
+	}
+	if _, err := access.Channel(ctx, h.Authz, me, channelID, "VIEW_CHANNEL"); err != nil {
+		return err
+	}
+	var n *string
+	if note != "" {
+		n = &note
+	}
+	ok, err := h.Reports.Appeal(ctx, channelID, messageID, me, n, h.now())
+	if err == nil && !ok {
+		return apperrors.ErrNotFound
+	}
+	return err
 }
 
 // Resolve applies a decision to every open report of the report's message.

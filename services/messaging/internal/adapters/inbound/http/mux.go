@@ -72,6 +72,7 @@ type Deps struct {
 	Bot                *botmessage.Handler
 	LensKey            string // Lens channel files (AI-9)
 	LensAssets         *lensasset.Handler
+	ModerationKey      string // AI moderation findings (AI-1, GL-ADR-070)
 	LastSeqs           *channelactivity.Handler
 	UserReadStates     *channelactivity.ReadStates
 	BatchGet           *batchget.Handler
@@ -138,12 +139,15 @@ func NewMux(deps Deps) http.Handler {
 	mux.Handle("POST /v1/channels/{cid}/messages/{mid}/reports", authMW(http.HandlerFunc(handleCreateReport(deps.Reports))))
 	mux.Handle("GET /v1/communities/{community_id}/reports", authMW(http.HandlerFunc(handleReportQueue(deps.Reports))))
 	mux.Handle("POST /v1/reports/{id}/resolve", authMW(http.HandlerFunc(handleResolveReport(deps.Reports))))
+	mux.Handle("POST /v1/channels/{cid}/messages/{mid}/appeal", authMW(http.HandlerFunc(handleAppeal(deps.Reports))))
 	// One key per caller class: a leaked read key cannot delete content.
 	readMW := RequireInternalKey(deps.InternalKey)
 	deletionMW := RequireInternalKey(deps.ContentDeletionKey)
 	retentionMW := RequireInternalKey(deps.RetentionKey)
 	botMW := RequireInternalKey(deps.BotKey)
 	lensMW := RequireInternalKey(deps.LensKey)
+	moderationMW := RequireInternalKey(deps.ModerationKey)
+	mux.Handle("POST /internal/v1/channels/{cid}/messages/{mid}/moderation", moderationMW(http.HandlerFunc(handleModerate(deps.Reports))))
 	mux.Handle("POST /internal/v1/channels/last-seq", readMW(http.HandlerFunc(handleLastSeqs(deps.LastSeqs))))
 	mux.Handle("POST /internal/v1/messages/batch-get", readMW(http.HandlerFunc(handleBatchGet(deps.BatchGet))))
 	mux.Handle("POST /internal/v1/messages/range", readMW(http.HandlerFunc(handleRange(deps.Range))))

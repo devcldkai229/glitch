@@ -22,6 +22,12 @@ service AuthzService {
   rpc ReadableChannels(ReadableChannelsRequest) returns (ReadableChannelsResponse);
   // Service-level list of a community's live channels (no user; Search backfill).
   rpc ListChannels(ListChannelsRequest) returns (ListChannelsResponse);
+  // Channels EVERY active member holds `need` on (default VIEW_CHANNEL +
+  // READ_HISTORY): no role and no member is denied. What a public AI answer
+  // may cite besides its own channel (AI-3 Q5). Not cached.
+  rpc MemberReadableChannels(MemberReadableChannelsRequest) returns (MemberReadableChannelsResponse);
+  // Live communities by id, keyset (service jobs; Search full backfill).
+  rpc ListCommunities(ListCommunitiesRequest) returns (ListCommunitiesResponse);
 }
 
 message CheckRequest {
@@ -121,4 +127,26 @@ message ListChannelsResponse {
   repeated ChannelRef channels = 2;
   bool ai_enabled = 3;
   repeated string ai_disabled_channel_ids = 4;
+}
+
+message MemberReadableChannelsRequest {
+  string community_id = 1;
+  repeated string need = 2;
+}
+
+message MemberReadableChannelsResponse {
+  repeated string channel_ids = 1;
+  int64 policy_version = 2;
+}
+
+message ListCommunitiesRequest {
+  // Exclusive; empty starts from the first community.
+  string after_id = 1;
+  // 1..1000 (default 1000).
+  int32 limit = 2;
+}
+
+message ListCommunitiesResponse {
+  // Sorted by id; fewer than `limit` ids means the last page.
+  repeated string community_ids = 1;
 }

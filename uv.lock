@@ -8,6 +8,7 @@ members = [
     "glitch-catchup",
     "glitch-interpreter",
     "glitch-lens",
+    "glitch-moderation",
     "glitch-qa",
     "glitch-search",
     "glitch-voice-memory",
@@ -760,6 +761,27 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
 provides-extras = ["ocr"]
+
+[[package]]
+name = "glitch-moderation"
+version = "0.1.0"
+source = { editable = "services/moderation" }
+dependencies = [
+    { name = "asyncpg" },
+    { name = "fastapi" },
+    { name = "glitch-ai" },
+    { name = "httpx" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "asyncpg", specifier = ">=0.30" },
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "glitch-ai", editable = "libs/py/glitch_ai" },
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
+]
 
 [[package]]
 name = "glitch-qa"

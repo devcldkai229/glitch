@@ -126,10 +126,10 @@ groups:
           runbook: docs/observability/runbooks.md#sqs-backlog
       - alert: SqsQueueBacklog
         # More than 100 visible messages for 15 minutes without ever draining:
-        # the consumer is down or cannot keep up. realtime and moderation have
-        # no SQS consumer yet (realtime reads Redis; moderation is PLANNED), so
-        # they are excluded; their retention (4 days) bounds them.
-        expr: min_over_time(sqs_queue_messages{kind="main", state="visible", queue!~"glitch-local-(realtime|moderation)"}[15m]) > 100
+        # the consumer is down or cannot keep up. realtime has no
+        # SQS consumer (it reads Redis), so it is excluded; its retention
+        # (4 days) bounds it.
+        expr: min_over_time(sqs_queue_messages{kind="main", state="visible", queue!="glitch-local-realtime"}[15m]) > 100
         for: 5m
         labels: { priority: P2, severity: warning, channel: infrastructure, owner: team-platform, component: sqs }
         annotations:

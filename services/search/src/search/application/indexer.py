@@ -130,9 +130,11 @@ class Indexer:
         )
         ops = EsIndex.index_message_ops(doc)
         if body is None:
-            # Edited into a non-VISIBLE moderation state: the body never travels.
-            # Hidden (not terminal): a later VISIBLE edit has a higher revision.
+            # Edited while hidden by moderation: the body never travels. One
+            # version below the revision's own, so the same revision can still
+            # be indexed when a moderator shows the message again.
             ops[1]["status"] = "hidden"
+            ops[0]["index"]["version"] = rev * 2 - 1
         return _MessageOp(r, write, ops, mark)
 
     async def _messages(self, batch: Sequence[Received]) -> set[str]:
@@ -184,6 +186,16 @@ class Indexer:
         p = env.payload
         t = env.event_type
         community = _str(p, "community_id") or env.community_id
+        if t == "message.moderated":
+            # Hidden: search already drops it when it re-reads Messaging; its
+            # conversation window is rebuilt without it. Shown again: the
+            # message itself may be missing from the index, so read it back.
+            channel = _str(p, "channel_id") or env.channel_id
+            seq = int(p.get("seq") or 0)
+            if not (community and channel and seq):
+                return False
+            await self.store.mark_dirty([DirtyMark(channel, community, seq, p.get("moderation_state") == "VISIBLE")])
+            return True
         if t == "message.author_purged":
             channel = _str(p, "channel_id") or env.channel_id
             author = _str(p, "author_id")

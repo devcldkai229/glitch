@@ -24,16 +24,23 @@ PUBLISH_CONFIDENCE = 0.75  # §3.4 step 5
 NEGATIVE_FEEDBACK_REVIEW = 3  # §3.3: three 👎 send the linked cards to review
 
 
-def evidence_scope(mode: str, channel_id: str, readable_ai_channels: Collection[str]) -> list[str]:
+def evidence_scope(
+    mode: str, channel_id: str, readable_ai_channels: Collection[str], member_channels: Collection[str] = ()
+) -> list[str]:
     """Q5. SUGGEST: every channel the asker can read where AI may use content.
-    PUBLIC_REPLY: only the question's own channel, so a public answer never
-    reveals a private channel (a stricter subset of the design's "current +
-    @everyone channels" until Community exposes public channels)."""
+    PUBLIC_REPLY: the question's own channel plus `member_channels`, the ones
+    every member of the community can read, so a public answer never reveals
+    a channel one of its readers was shut out of."""
     if channel_id not in readable_ai_channels:
         return []
     if mode == PUBLIC_REPLY:
-        return [channel_id]
+        return sorted({channel_id} | (set(member_channels) & set(readable_ai_channels)))
     return sorted(readable_ai_channels)
+
+
+def public_safe(channel_id: str, sources: Iterable[str | None], member_channels: Collection[str]) -> bool:
+    """Every source of a public answer is its own channel or one all members read."""
+    return all(s is not None and (s == channel_id or s in member_channels) for s in sources)
 
 
 def retrieval_strength(best_retrieval_score: float | None) -> float:

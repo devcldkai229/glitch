@@ -1,0 +1,25 @@
+{
+  "cascade_on_hard_cases": {
+    "bad_flag": 6,
+    "bad_hide": 17,
+    "bad_left": 2,
+    "ok_flag": 9,
+    "ok_left": 35
+  },
+  "band": [
+    0.5,
+    0.95
+  ],
+  "doubtful_share": 0.0676,
+  "judged": 160,
+  "ok_kept": 61,
+  "ok_flagged": 13,
+  "bad_flagged": 60,
+  "bad_missed": 26,
+  "same_category": 38,
+  "errors": 0,
+  "false_alarms_removed": 0.824,
+  "violations_kept": 0.698,
+  "median_seconds": 0.19,
+  "note": "labels and judge are both qwen2.5 models; human review NOT_RUN"
+}

@@ -7,6 +7,7 @@ import { useWorkspaceMembers } from "@/hooks/use-workspace-members";
 import { UserCog } from "lucide-react";
 
 import { ReportsQueue } from "@/components/community/people/reports-queue";
+import { AutoModerationSettings } from "@/components/moderation/auto-moderation-settings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { CommunityWorld } from "@/data/community/types";
@@ -26,6 +27,7 @@ export function ModerationPanel({ community }: { community: CommunityWorld }) {
       </header>
       {/* Messaging decides per channel who moderates (MANAGE_MESSAGES). */}
       <ReportsQueue community={community} />
+      {can("MANAGE_COMMUNITY") ? <AutoModerationSettings community={community} /> : null}
       <LiveModeration
         community={community}
         accessToken={accessToken}

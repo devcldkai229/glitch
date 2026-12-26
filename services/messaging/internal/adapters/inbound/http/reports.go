@@ -17,11 +17,18 @@ import (
 func reportJSON(r ports.Report) map[string]any {
 	out := map[string]any{"id": r.ID, "community_id": r.CommunityID, "channel_id": r.ChannelID, "message_id": r.MessageID,
 		"reason": r.Reason, "note": r.Note, "state": r.State, "created_at": r.CreatedAt.UTC().Format(time.RFC3339Nano)}
+	if r.AI != nil {
+		out["ai"] = findingJSON(r.AI)
+	}
 	if r.ResolvedAt != nil {
 		out["resolved_at"] = r.ResolvedAt.UTC().Format(time.RFC3339Nano)
 		out["resolved_by"] = r.ResolvedBy
 	}
 	return out
+}
+
+func findingJSON(f *ports.AIFinding) map[string]any {
+	return map[string]any{"category": f.Category, "confidence": f.Confidence, "appeal_note": f.AppealNote, "appealed_at": formatTimePtr(f.AppealedAt)}
 }
 
 func writeReportError(w http.ResponseWriter, err error) {
@@ -118,6 +125,10 @@ func handleReportQueue(h *report.Handler) http.HandlerFunc {
 			row["latest_note"] = it.Report.Note
 			row["reports"] = it.Reports
 			row["reasons"] = it.Reasons
+			row["ai"] = nil
+			if it.AI != nil {
+				row["ai"] = findingJSON(it.AI)
+			}
 			if it.Message != nil {
 				row["message"] = messageJSON(*it.Message)
 			}
@@ -177,5 +188,73 @@ func handleResolveReport(h *report.Handler) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"closed": n})
+	}
+}
+
+// POST /v1/channels/{cid}/messages/{mid}/appeal {note?} → 204. The author of a
+// message hidden by AI moderation asks the moderators for a second look.
+func handleAppeal(h *report.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			unavailable(w)
+			return
+		}
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		ids, ok := pathUUIDs(w, r, "cid", "mid")
+		if !ok {
+			return
+		}
+		var body struct {
+			Note string `json:"note"`
+		}
+		if !decodeJSON(w, r, &body) {
+			return
+		}
+		if err := h.Appeal(r.Context(), p.Issuer, p.Subject, ids[0], ids[1], body.Note); err != nil {
+			writeReportError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// POST /internal/v1/channels/{cid}/messages/{mid}/moderation
+// {content_revision, action: FLAG|HIDE, reason, category, confidence?, note?}
+// → {filed, hidden, stale}. Moderation service only (GL-ADR-070).
+func handleModerate(h *report.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			unavailable(w)
+			return
+		}
+		ids, ok := pathUUIDs(w, r, "cid", "mid")
+		if !ok {
+			return
+		}
+		var body struct {
+			ContentRevision int64    `json:"content_revision"`
+			Action          string   `json:"action"`
+			Reason          string   `json:"reason"`
+			Category        string   `json:"category"`
+			Confidence      *float32 `json:"confidence"`
+			Note            string   `json:"note"`
+		}
+		if !decodeJSON(w, r, &body) {
+			return
+		}
+		if body.Action != "FLAG" && body.Action != "HIDE" {
+			writeError(w, http.StatusBadRequest, "invalid_input", "action must be FLAG or HIDE")
+			return
+		}
+		out, err := h.Moderate(r.Context(), report.ModerateInput{ChannelID: ids[0], MessageID: ids[1], ContentRevision: body.ContentRevision,
+			Reason: body.Reason, Category: body.Category, Confidence: body.Confidence, Note: body.Note, Hide: body.Action == "HIDE"})
+		if err != nil {
+			writeReportError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"filed": out.Filed, "hidden": out.Hidden, "stale": out.Stale})
 	}
 }

@@ -83,8 +83,10 @@ question. Retract uses `DELETE /internal/v1/channels/{cid}/bot-messages/{mid}`
 
 ## Scope notes
 
-- Public evidence scope (Q5) is the stricter subset: **only the question's
-  channel**. Community has no "channels `@everyone` can read" RPC yet.
+- Public evidence scope (Q5): the question's channel plus the channels **every
+  active member can read** (Community gRPC `MemberReadableChannels`: no role and
+  no member is denied `VIEW_CHANNEL` or `READ_HISTORY`), where AI is on. Checked
+  again just before the reply is posted (`scope_changed`) and on promote.
 - Detection runs in pull mode (Messaging `range` every `QA_POLL_INTERVAL_S`)
   until the `glitch-local-qa` queue exists.
 - Card staleness is checked when a card is used: a deleted or hidden source

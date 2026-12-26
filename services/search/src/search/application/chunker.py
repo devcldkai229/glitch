@@ -5,7 +5,7 @@ Messaging range from the first affected window → build windows → embed only
 new or changed windows (content hash) → upsert ES + ledger → drop stale.
 Channels of communities without AI consent (or opted out) get no vectors; a
 `lexical` mark (backfill) also re-indexes the message projection.
-Work per claim is bounded (MAX_MESSAGES_PER_RUN); the rest continues next poll.
+Work per claim is bounded (MAX_MESSAGES_PER_RUN); the rest continues next pass.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ log = logging.getLogger("search.chunker")
 MAX_MESSAGES_PER_RUN = 2000
 PAGE = 500
 CLAIM_BATCH = 8
+PARALLEL = 3  # channels at once: one reads or writes while another waits for the model
 MAX_ATTEMPTS_BACKOFF_S = 600
 BACKFILL_EVENT_ID = "00000000-0000-7000-8000-000000000000"
 
@@ -76,6 +77,11 @@ class Chunker:
                 stats = await self.run_once()
                 if stats.channels:
                     log.info("chunk pass", extra=stats.__dict__)
+                # A full claim means more is waiting: go on at once instead of
+                # sleeping. A failed channel carries its own backoff, so this cannot spin.
+                if stats.channels >= CLAIM_BATCH:
+                    await asyncio.sleep(0)
+                    continue
             except Exception:
                 log.exception("chunk pass failed")
             with contextlib.suppress(TimeoutError):
@@ -86,35 +92,42 @@ class Chunker:
             limit=CLAIM_BATCH, debounce_s=self.debounce_s if debounce_s is None else debounce_s
         )
         self._dirs.clear()
-        total = ChunkStats(channels=len(claims))
-        for claim in claims:
-            try:
-                # One trace per channel pass; idle polls make no trace (orphan DB spans are not sampled).
-                with tracer().start_as_current_span(
-                    "chunker channel",
-                    kind=SpanKind.CONSUMER,  # consumes the dirty-channel queue: a trace may start here
-                    attributes={"glitch.channel_id": str(claim.channel_id)},
-                ):
-                    s = await self._process(claim)
-            except (ClientError, ProviderError, RuntimeError):
-                backoff = min(MAX_ATTEMPTS_BACKOFF_S, 30 * (2 ** min(claim.attempts, 5)))
-                log.warning(
-                    "chunk claim failed; will retry",
-                    extra={"channel_id": claim.channel_id, "attempts": claim.attempts, "backoff_s": backoff},
-                    exc_info=True,
-                )
-                await self.store.release_dirty(claim, backoff_s=backoff)
-                metrics.chunk_claims.labels(outcome="retry").inc()
-                continue
-            metrics.chunk_claims.labels(outcome="ok").inc()
-            total = ChunkStats(
-                total.channels,
-                total.embedded + s.embedded,
-                total.kept + s.kept,
-                total.deleted + s.deleted,
-                total.lexical + s.lexical,
+        gate = asyncio.Semaphore(PARALLEL)
+
+        async def one(claim: DirtyClaim) -> ChunkStats:
+            async with gate:
+                return await self._claimed(claim)
+
+        done = await asyncio.gather(*(one(c) for c in claims))
+        return ChunkStats(
+            channels=len(claims),
+            embedded=sum(s.embedded for s in done),
+            kept=sum(s.kept for s in done),
+            deleted=sum(s.deleted for s in done),
+            lexical=sum(s.lexical for s in done),
+        )
+
+    async def _claimed(self, claim: DirtyClaim) -> ChunkStats:
+        try:
+            # One trace per channel pass; idle polls make no trace (orphan DB spans are not sampled).
+            with tracer().start_as_current_span(
+                "chunker channel",
+                kind=SpanKind.CONSUMER,  # consumes the dirty-channel queue: a trace may start here
+                attributes={"glitch.channel_id": str(claim.channel_id)},
+            ):
+                stats = await self._process(claim)
+        except (ClientError, ProviderError, RuntimeError):
+            backoff = min(MAX_ATTEMPTS_BACKOFF_S, 30 * (2 ** min(claim.attempts, 5)))
+            log.warning(
+                "chunk claim failed; will retry",
+                extra={"channel_id": claim.channel_id, "attempts": claim.attempts, "backoff_s": backoff},
+                exc_info=True,
             )
-        return total
+            await self.store.release_dirty(claim, backoff_s=backoff)
+            metrics.chunk_claims.labels(outcome="retry").inc()
+            return ChunkStats()
+        metrics.chunk_claims.labels(outcome="ok").inc()
+        return stats
 
     async def _directory(self, community_id: str) -> ChannelDirectory | None:
         if community_id not in self._dirs:
@@ -216,47 +229,43 @@ class Chunker:
 
     async def _reindex_lexical(self, claim: DirtyClaim, rows: Sequence[MessageRow]) -> int:
         """Backfill: write the message projection from Messaging (external versions keep it idempotent)."""
-        ops: list[dict[str, Any]] = []
-        writes: list[LedgerWrite] = []
-        for r in rows:
-            if not r.visible:
-                continue
-            ops.extend(
-                EsIndex.index_message_ops(
-                    MessageDoc(
-                        message_id=r.id,
-                        community_id=claim.community_id,
-                        channel_id=r.channel_id,
-                        seq=r.seq,
-                        author_id=r.author_id,
-                        body=r.body or "",
-                        created_at=r.created_at,
-                        content_revision=r.content_revision,
-                        thread_root_id=r.thread_root_id,
-                        kind=r.kind,
-                        has_attachment=r.has_attachment,
-                    )
-                )
-            )
-            writes.append(
-                LedgerWrite(
-                    r.id,
-                    claim.community_id,
-                    r.channel_id,
-                    r.author_id,
-                    r.seq,
-                    r.content_revision,
-                    "ACTIVE",
-                    BACKFILL_EVENT_ID,
-                )
-            )
+        ops, writes = message_projection(claim.community_id, [r for r in rows if r.visible])
         if not ops:
             return 0
-        results = await self.index.bulk(ops)
-        if not all(results):
+        if not all(await self.index.bulk(ops)):
             raise RuntimeError("lexical backfill bulk partially failed")
         await self.store.apply(writes, [], [])
         return len(writes)
+
+
+def message_projection(community_id: str, rows: Sequence[MessageRow]) -> tuple[list[dict[str, Any]], list[LedgerWrite]]:
+    """Bulk operations and ledger rows for visible messages read back from Messaging."""
+    ops: list[dict[str, Any]] = []
+    writes: list[LedgerWrite] = []
+    for r in rows:
+        ops.extend(
+            EsIndex.index_message_ops(
+                MessageDoc(
+                    message_id=r.id,
+                    community_id=community_id,
+                    channel_id=r.channel_id,
+                    seq=r.seq,
+                    author_id=r.author_id,
+                    body=r.body or "",
+                    created_at=r.created_at,
+                    content_revision=r.content_revision,
+                    thread_root_id=r.thread_root_id,
+                    kind=r.kind,
+                    has_attachment=r.has_attachment,
+                )
+            )
+        )
+        writes.append(
+            LedgerWrite(
+                r.id, community_id, r.channel_id, r.author_id, r.seq, r.content_revision, "ACTIVE", BACKFILL_EVENT_ID
+            )
+        )
+    return ops, writes
 
 
 async def schedule_backfill(store: SearchStore, community: CommunityAuthz, community_id: str, *, lexical: bool) -> int:

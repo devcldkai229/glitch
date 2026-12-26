@@ -18,6 +18,7 @@ rule_files:
   - ../lens.yml
   - ../search.yml
   - ../notification.yml
+  - ../moderation.yml
 
 evaluation_interval: 30s
 
@@ -359,7 +360,7 @@ tests:
               summary: "0.10s of speech per second is dropped before transcription."
               impact: Parts of what people say never become captions.
               dashboard: http://localhost:3001/d/glitch-services?var-service=interpreter
-              logs: '{service_name="interpreter", unit="worker"} |= "caption failed"'
+              logs: '{service_name="interpreter", service_instance_unit="worker"} |= "caption failed"'
               traces: http://localhost:16686/search?service=interpreter
               runbook: docs/observability/runbooks.md#interpreter-captions
       - eval_time: 25m
@@ -384,7 +385,7 @@ tests:
               summary: "0.10s of meeting speech per second is dropped before transcription."
               impact: Parts of meetings are missing from the transcript and notes; reports show the gap.
               dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
-              logs: '{service_name="voice-memory", unit="worker"} |= "stt"'
+              logs: '{service_name="voice-memory", service_instance_unit="worker"} |= "stt"'
               traces: http://localhost:16686/search?service=voice-memory
               runbook: docs/observability/runbooks.md#voice-memory-capture
       - eval_time: 25m
@@ -408,7 +409,7 @@ tests:
               summary: "50% of meeting windows failed analysis."
               impact: Parts of meetings have no notes; reports are marked Partial with the gap shown.
               dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
-              logs: '{service_name="voice-memory", unit="worker"} | severity_text=~"WARN|ERROR"'
+              logs: '{service_name="voice-memory", service_instance_unit="worker"} | severity_text=~"WARN|ERROR"'
               traces: http://localhost:16686/search?service=voice-memory
               runbook: docs/observability/runbooks.md#voice-memory-analysis
 
@@ -430,7 +431,7 @@ tests:
               summary: "3 Voice Memory events are waiting to be published."
               impact: Participants and assignees are not notified that notes are ready or an action was confirmed.
               dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
-              logs: '{service_name="voice-memory", unit="worker"} |= "outbox"'
+              logs: '{service_name="voice-memory", service_instance_unit="worker"} |= "outbox"'
               traces: http://localhost:16686/search?service=voice-memory
               runbook: docs/observability/runbooks.md#voice-memory-outbox
 
@@ -467,7 +468,7 @@ tests:
               summary: "15 spoken briefings failed in 15 minutes."
               impact: Read aloud uses the browser voice instead of the server voice (quality varies by browser, no Vietnamese voice on some systems).
               dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
-              logs: '{service_name="voice-memory", unit="api"} |= "briefing"'
+              logs: '{service_name="voice-memory", service_instance_unit="api"} |= "briefing"'
               traces: http://localhost:16686/search?service=voice-memory
               runbook: docs/observability/runbooks.md#voice-memory-tts
 
@@ -491,7 +492,7 @@ tests:
               summary: "33.33% of message events fail to index."
               impact: New, edited and deleted messages do not show up (or still show up) in search and Ask until indexing recovers.
               dashboard: http://localhost:3001/d/glitch-services?var-service=search
-              logs: '{service_name="search", unit="indexer"} |= "event failed"'
+              logs: '{service_name="search", service_instance_unit="indexer"} |= "event failed"'
               traces: http://localhost:16686/search?service=search
               runbook: docs/observability/runbooks.md#search-indexing
 
@@ -513,7 +514,7 @@ tests:
               summary: 'The oldest channel in the chunk queue has waited 50m 0s.'
               impact: Ask and semantic search answer from older conversations; recent messages are only found by keyword.
               dashboard: http://localhost:3001/d/glitch-services?var-service=search
-              logs: '{service_name="search", unit="chunker"} |= "chunk claim failed"'
+              logs: '{service_name="search", service_instance_unit="chunker"} |= "chunk claim failed"'
               traces: http://localhost:16686/search?service=search
               runbook: docs/observability/runbooks.md#search-indexing
 
@@ -652,7 +653,7 @@ tests:
               summary: "50% of detected questions failed to get an answer attempt."
               impact: Askers get no suggestion where the community expects one; people answer as usual.
               dashboard: http://localhost:3001/d/glitch-services?var-service=qa
-              logs: '{service_name="qa", unit="worker"} | severity_text=~"WARN|ERROR"'
+              logs: '{service_name="qa", service_instance_unit="worker"} | severity_text=~"WARN|ERROR"'
               traces: http://localhost:16686/search?service=qa
               runbook: docs/observability/runbooks.md#qa-answers
 
@@ -687,7 +688,7 @@ tests:
               summary: "The Q&A detector has not finished a poll for 20m 0s."
               impact: New questions are not detected; no suggestions or public answers until it recovers.
               dashboard: http://localhost:3001/d/glitch-services?var-service=qa
-              logs: '{service_name="qa", unit="worker"} |= "scan failed"'
+              logs: '{service_name="qa", service_instance_unit="worker"} |= "scan failed"'
               traces: http://localhost:16686/search?service=qa
               runbook: docs/observability/runbooks.md#qa-detector
 
@@ -724,7 +725,7 @@ tests:
               summary: "30 public assistant replies failed in 30 minutes."
               impact: Channels in PUBLIC_REPLY get no public answer; askers still see a private suggestion when Messaging was down.
               dashboard: http://localhost:3001/d/glitch-services?var-service=qa
-              logs: '{service_name="qa", unit="worker"} |= "bot"'
+              logs: '{service_name="qa", service_instance_unit="worker"} |= "bot"'
               traces: http://localhost:16686/search?service=qa
               runbook: docs/observability/runbooks.md#qa-answers
 
@@ -785,7 +786,7 @@ tests:
               summary: "The catch-up warmer has not finished a pass for 25m 0s."
               impact: Catch-up still works but is slower (segments are summarised on request); daily digests may be late.
               dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
-              logs: '{service_name="catchup", unit="worker"} | severity_text=~"WARN|ERROR"'
+              logs: '{service_name="catchup", service_instance_unit="worker"} | severity_text=~"WARN|ERROR"'
               traces: http://localhost:16686/search?service=catchup
               runbook: docs/observability/runbooks.md#catchup-worker
 
@@ -822,7 +823,7 @@ tests:
               summary: "3 daily digests failed in the last hour."
               impact: Some people who turned on the daily digest get none today; on-demand catch-up still works.
               dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
-              logs: '{service_name="catchup", unit="worker"} |= "daily digest failed"'
+              logs: '{service_name="catchup", service_instance_unit="worker"} |= "daily digest failed"'
               traces: http://localhost:16686/search?service=catchup
               runbook: docs/observability/runbooks.md#catchup-worker
 
@@ -846,7 +847,7 @@ tests:
               summary: "2 daily digest notices are waiting in the outbox."
               impact: People are not notified that their daily digest is ready; the digest page still shows it.
               dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
-              logs: '{service_name="catchup", unit="worker"} |= "outbox"'
+              logs: '{service_name="catchup", service_instance_unit="worker"} |= "outbox"'
               traces: http://localhost:16686/search?service=catchup
               runbook: docs/observability/runbooks.md#catchup-worker
 
@@ -868,7 +869,7 @@ tests:
               summary: "A removed Lens source has waited 6m 40s for its purge (promise: 5 minutes)."
               impact: The source no longer answers (Ask filters it), but its chunks are still stored in Postgres or Elasticsearch past the privacy promise.
               dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-              logs: '{service_name="lens", unit="worker"} |= "purge"'
+              logs: '{service_name="lens", service_instance_unit="worker"} |= "purge"'
               traces: http://localhost:16686/search?service=lens
               runbook: docs/observability/runbooks.md#lens-purge
 
@@ -892,7 +893,7 @@ tests:
               summary: "The Lens purge loop has not finished a pass for 12m 0s."
               impact: Removed sources and disabled channels are not purged; their content stays stored until the loop runs again.
               dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-              logs: '{service_name="lens", unit="worker"} | severity_text=~"WARN|ERROR"'
+              logs: '{service_name="lens", service_instance_unit="worker"} | severity_text=~"WARN|ERROR"'
               traces: http://localhost:16686/search?service=lens
               runbook: docs/observability/runbooks.md#lens-purge
 
@@ -916,7 +917,7 @@ tests:
               summary: "15 Lens parses timed out or crashed in the last hour."
               impact: Those files show as ERROR and are not searchable by Ask; other files keep working.
               dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-              logs: '{service_name="lens", unit="worker"} |= "parse"'
+              logs: '{service_name="lens", service_instance_unit="worker"} |= "parse"'
               traces: http://localhost:16686/search?service=lens
               runbook: docs/observability/runbooks.md#lens-ingest
 
@@ -947,7 +948,7 @@ tests:
               summary: "20 Lens GITHUB syncs failed in the last hour."
               impact: Connected repos or web pages go stale; Ask answers from the last synced content.
               dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-              logs: '{service_name="lens", unit="worker"} |= "sync"'
+              logs: '{service_name="lens", service_instance_unit="worker"} |= "sync"'
               traces: http://localhost:16686/search?service=lens
               runbook: docs/observability/runbooks.md#lens-ingest
 
@@ -971,7 +972,7 @@ tests:
               summary: "50% of Lens answers failed because no model answered."
               impact: People asking Lens get "model unavailable"; sources and settings still work.
               dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-              logs: '{service_name="lens", unit="api"} | severity_text=~"WARN|ERROR"'
+              logs: '{service_name="lens", service_instance_unit="api"} | severity_text=~"WARN|ERROR"'
               traces: http://localhost:16686/search?service=lens
               runbook: docs/observability/runbooks.md#lens-ask
 
@@ -1005,7 +1006,7 @@ tests:
               summary: "3 Lens events are waiting to be published."
               impact: New sources are not searchable yet and removed ones stay in the Search index (Ask still filters them out).
               dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-              logs: '{service_name="lens", unit="worker"} |= "outbox"'
+              logs: '{service_name="lens", service_instance_unit="worker"} |= "outbox"'
               traces: http://localhost:16686/search?service=lens
               runbook: docs/observability/runbooks.md#lens-ingest
 
@@ -1027,7 +1028,7 @@ tests:
               summary: "A Lens channel has waited 11m 40s for its attachment scan."
               impact: Files posted in Lens channels are not picked up yet, so Ask cannot cite them.
               dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-              logs: '{service_name="lens", unit="worker"} |= "discovery"'
+              logs: '{service_name="lens", service_instance_unit="worker"} |= "discovery"'
               traces: http://localhost:16686/search?service=lens
               runbook: docs/observability/runbooks.md#lens-backlog
 
@@ -1051,7 +1052,7 @@ tests:
               summary: "The oldest Lens parse job has waited 33m 20s."
               impact: New files and web pages stay PENDING; Ask answers without them.
               dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-              logs: '{service_name="lens", unit="worker"} |= "parse"'
+              logs: '{service_name="lens", service_instance_unit="worker"} |= "parse"'
               traces: http://localhost:16686/search?service=lens
               runbook: docs/observability/runbooks.md#lens-backlog
 
@@ -1077,7 +1078,7 @@ tests:
               summary: "The Lens parse loop has not finished a pass for 22m 0s."
               impact: Lens stops picking up files, parsing or syncing repos; Ask answers from what was indexed before.
               dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-              logs: '{service_name="lens", unit="worker"} | severity_text=~"WARN|ERROR"'
+              logs: '{service_name="lens", service_instance_unit="worker"} | severity_text=~"WARN|ERROR"'
               traces: http://localhost:16686/search?service=lens
               runbook: docs/observability/runbooks.md#lens-backlog
 
@@ -1113,7 +1114,7 @@ tests:
               summary: "The Lens cleanup has not finished a pass for 2h 20m 0s."
               impact: Asks older than 7 days and audit rows older than 30 days are not deleted, so Lens keeps data past its promised retention.
               dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-              logs: '{service_name="lens", unit="worker"} |= "cleanup step failed"'
+              logs: '{service_name="lens", service_instance_unit="worker"} |= "cleanup step failed"'
               traces: http://localhost:16686/search?service=lens
               runbook: docs/observability/runbooks.md#lens-retention
 
@@ -1161,7 +1162,7 @@ tests:
               summary: "15 domain events failed in the Lens consumer in the last 15 minutes."
               impact: New files wait for the 15-minute reconciliation, and files of deleted messages keep serving until the hourly recheck.
               dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-              logs: '{service_name="lens", unit="worker"} | severity_text=~"WARN|ERROR"'
+              logs: '{service_name="lens", service_instance_unit="worker"} | severity_text=~"WARN|ERROR"'
               traces: http://localhost:16686/search?service=lens
               runbook: docs/observability/runbooks.md#lens-backlog
 
@@ -1209,7 +1210,7 @@ tests:
               summary: "15 Lens events failed to index in the last 15 minutes."
               impact: New Lens files and repos are not searchable by Ask, and removed ones stay in the index longer (Lens still filters them out of answers).
               dashboard: http://localhost:3001/d/glitch-services?var-service=search
-              logs: '{service_name="search", unit="lens-indexer"} | severity_text=~"WARN|ERROR"'
+              logs: '{service_name="search", service_instance_unit="lens-indexer"} | severity_text=~"WARN|ERROR"'
               traces: http://localhost:16686/search?service=search
               runbook: docs/observability/runbooks.md#lens-ingest
 
@@ -1264,7 +1265,7 @@ tests:
               summary: "800 Lens chunks have no vector yet."
               impact: Those chunks are only found by keyword search; Vietnamese questions over English sources miss them.
               dashboard: http://localhost:3001/d/glitch-services?var-service=search
-              logs: '{service_name="search", unit="lens-indexer"} |= "backfill"'
+              logs: '{service_name="search", service_instance_unit="lens-indexer"} |= "backfill"'
               traces: http://localhost:16686/search?service=search
               runbook: docs/observability/runbooks.md#lens-hybrid
 
@@ -1285,7 +1286,7 @@ tests:
               summary: "Lens asks fail at 20% (1 h), fast enough to spend the monthly error budget in ~2 days."
               impact: People asking Lens in a channel get an error instead of an answer; sources and settings still work.
               dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-              logs: '{service_name="lens", unit="api"} | severity_text=~"WARN|ERROR"'
+              logs: '{service_name="lens", service_instance_unit="api"} | severity_text=~"WARN|ERROR"'
               traces: http://localhost:16686/search?service=lens&tags=%7B%22error%22%3A%22true%22%7D
               runbook: docs/observability/runbooks.md#lens-ask
 
@@ -1331,7 +1332,7 @@ tests:
               summary: "Lens answer p95 is 43.75s, over 20 s for 15 minutes."
               impact: Lens answers arrive slowly; nobody is blocked.
               dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-              logs: '{service_name="lens", unit="api"} |= "ask"'
+              logs: '{service_name="lens", service_instance_unit="api"} |= "ask"'
               traces: http://localhost:16686/search?service=lens&minDuration=20s
               runbook: docs/observability/runbooks.md#lens-ask
 
@@ -1502,7 +1503,7 @@ tests:
               summary: "30% of mobile push attempts failed in the last 15 minutes."
               impact: Phones get notifications late or not at all; the in-app inbox still shows every notification.
               dashboard: http://localhost:3001/d/glitch-services?var-service=notification
-              logs: '{service_name="notification", unit="worker"} |= "notification push"'
+              logs: '{service_name="notification", service_instance_unit="worker"} |= "notification push"'
               traces: http://localhost:16686/search?service=notification
               runbook: docs/observability/runbooks.md#notification-push
 
@@ -1539,7 +1540,7 @@ tests:
               summary: "The push dispatcher has not finished a loop for 12m 0s."
               impact: Phones stop getting notifications; the in-app inbox still shows every notification.
               dashboard: http://localhost:3001/d/glitch-services?var-service=notification
-              logs: '{service_name="notification", unit="worker"} |= "notification push"'
+              logs: '{service_name="notification", service_instance_unit="worker"} |= "notification push"'
               traces: http://localhost:16686/search?service=notification
               runbook: docs/observability/runbooks.md#notification-push
 
@@ -1658,4 +1659,117 @@ tests:
         exp_alerts: []
       - eval_time: 15m
         alertname: RequestsShed
+        exp_alerts: []
+
+  # A dropped secret-looking log line fires at once, also when the counter
+  # appears for the first time; a quiet Collector does not.
+  - name: secret in logs, first drop ever
+    interval: 1m
+    input_series:
+      - series: 'otelcol_processor_filter_logs_filtered{job="otel-collector", filter="filter/secrets"}'
+        values: '_x20 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SecretInLogs
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: SecretInLogs
+        exp_alerts:
+          - exp_labels: { priority: P2, severity: warning, channel: security, owner: team-security, service: otel-collector }
+            exp_annotations:
+              summary: "The Collector dropped 1 log line(s) that looked like they carry a secret in 15 min."
+              impact: Nothing left the machine through logs, but a credential may sit in a local log file.
+              dashboard: http://localhost:3001/d/glitch-logs
+              logs: n/a (dropped on purpose; tools/obs-verify.py --live names the file)
+              traces: n/a
+              runbook: docs/observability/runbooks.md#secret-in-logs
+      - eval_time: 44m
+        alertname: SecretInLogs
+        exp_alerts: []
+
+  # A stuck worker, a model that does not answer and a stage people keep
+  # overruling each fire; a healthy service with few corrections stays silent.
+  - name: moderation unhealthy
+    interval: 1m
+    input_series:
+      - series: 'up{job="moderation", unit="worker"}'
+        values: '1x60'
+      - series: 'moderation_worker_last_ok_timestamp_seconds{job="moderation", unit="worker"}'
+        values: '0x60'
+      - series: 'moderation_ai_skipped_total{job="moderation", unit="worker", stage="CLASSIFIER"}'
+        values: '0+2x60'
+      - series: 'moderation_dependency_errors_total{job="moderation", unit="worker", dependency="messaging"}'
+        values: '0+2x60'
+      - series: 'moderation_outcomes_total{job="moderation", unit="worker", stage="CLASSIFIER", outcome="OVERTURNED"}'
+        values: '0+3x60'
+      - series: 'moderation_outcomes_total{job="moderation", unit="worker", stage="CLASSIFIER", outcome="UPHELD"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: ModerationWorkerStalled
+        exp_alerts:
+          - exp_labels: { priority: P2, severity: warning, channel: services, owner: team-ai, service: moderation, component: worker }
+            exp_annotations:
+              summary: "The moderation worker has not finished anything for 1h 0m 0s."
+              impact: New messages are not checked against the community's rules or by AI; messages are still sent and people can still report them.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=moderation
+              logs: '{service_name="moderation", service_instance_unit="worker"} | severity_text=~"WARN|ERROR"'
+              traces: http://localhost:16686/search?service=moderation
+              runbook: docs/observability/runbooks.md#moderation-worker
+      - eval_time: 60m
+        alertname: ModerationAiUnavailable
+        exp_alerts:
+          - exp_labels: { priority: P3, severity: info, channel: services, owner: team-ai, service: moderation, component: worker, stage: CLASSIFIER }
+            exp_annotations:
+              summary: "60 messages in 30 min were not judged by the CLASSIFIER stage."
+              impact: Only word lists, link rules and flood limits protect communities; the rest needs people's reports.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=moderation
+              logs: '{service_name="moderation", service_instance_unit="worker"} |= "skipped"'
+              traces: http://localhost:16686/search?service=moderation
+              runbook: docs/observability/runbooks.md#moderation-ai
+      - eval_time: 60m
+        alertname: ModerationActionsFailing
+        exp_alerts:
+          - exp_labels: { priority: P3, severity: info, channel: services, owner: team-ai, service: moderation, component: worker, dependency: messaging }
+            exp_annotations:
+              summary: "30 moderation calls to messaging failed in 15 min."
+              impact: Harmful messages stay visible until the retry succeeds; after five tries the message goes to the dead-letter queue.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=moderation
+              logs: '{service_name="moderation", service_instance_unit="worker"} |= "not filed"'
+              traces: http://localhost:16686/search?service=moderation
+              runbook: docs/observability/runbooks.md#moderation-worker
+      - eval_time: 60m
+        alertname: ModerationOverturnedHigh
+        exp_alerts:
+          - exp_labels: { priority: P3, severity: info, channel: services, owner: team-ai, service: moderation, component: quality, stage: CLASSIFIER }
+            exp_annotations:
+              summary: "Moderators overturned 75% of what the CLASSIFIER stage flagged in 24 h."
+              impact: Ordinary messages are being flagged or hidden, and moderators lose time on them.
+              dashboard: http://localhost:3001/d/glitch-services?var-service=moderation
+              logs: n/a (findings per community in the moderation settings screen)
+              traces: n/a
+              runbook: docs/observability/runbooks.md#moderation-quality
+
+  - name: moderation healthy
+    interval: 1m
+    input_series:
+      - series: 'up{job="moderation", unit="worker"}'
+        values: '1x60'
+      - series: 'moderation_worker_last_ok_timestamp_seconds{job="moderation", unit="worker"}'
+        values: '0+60x60'
+      - series: 'moderation_ai_skipped_total{job="moderation", unit="worker", stage="MODEL"}'
+        values: '0+0.1x60'
+      - series: 'moderation_outcomes_total{job="moderation", unit="worker", stage="MODEL", outcome="OVERTURNED"}'
+        values: '0+1x60'
+      - series: 'moderation_outcomes_total{job="moderation", unit="worker", stage="MODEL", outcome="UPHELD"}'
+        values: '0+3x60'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: ModerationWorkerStalled
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: ModerationAiUnavailable
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: ModerationOverturnedHigh
         exp_alerts: []

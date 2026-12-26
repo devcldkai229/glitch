@@ -128,6 +128,13 @@ scrape_configs:
         labels: { unit: api }
       - targets: ["host.docker.internal:9289"]
         labels: { unit: worker }
+  # AI-1 Moderation (GL-ADR-070): Python, prometheus_client on loopback.
+  - job_name: moderation
+    static_configs:
+      - targets: ["host.docker.internal:9201"]
+        labels: { unit: api }
+      - targets: ["host.docker.internal:9301"]
+        labels: { unit: worker }
   # AI-9 Lens (GL-ADR-066): Python, prometheus_client on loopback.
   - job_name: lens
     static_configs:

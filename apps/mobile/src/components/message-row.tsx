@@ -22,6 +22,9 @@ export function renderBody(body: string, profile: (id: string) => ProfileWire | 
   return body.replace(MENTION, (_, id: string) => `@${profile(id)?.handle ?? "someone"}`);
 }
 
+/** Hidden by moderation: only its author and moderators still get the text. */
+export const isHidden = (m: MessageWire) => !m.deleted && !!m.moderation_state && m.moderation_state !== "VISIBLE";
+
 type Props = {
   msg: MessageWire;
   /** First of a run by the same author (shows avatar, name and time). */
@@ -79,12 +82,15 @@ export const MessageRow = memo(function MessageRow({ msg: m, head, author, profi
         ) : null}
         {m.deleted ? (
           <Text style={styles.deleted}>{t("chat.deleted")}</Text>
+        ) : m.redacted ? (
+          <Text style={styles.deleted}>{t("chat.hidden")}</Text>
         ) : (
           <Text style={[styles.body, pending && styles.pending]} selectable={!pending}>
             {m.body ? renderBody(m.body, profileOf) : ""}
             {m.edited_at ? <Text style={styles.edited}> {t("chat.edited")}</Text> : null}
           </Text>
         )}
+        {isHidden(m) && !m.redacted ? <Text style={styles.hiddenNote}>{t("chat.hiddenVisibleToYou")}</Text> : null}
         {m.sticker && !m.deleted ? <MessageSticker sticker={m.sticker} /> : null}
         {m.attachments.length > 0 && !m.deleted ? <Attachments items={m.attachments} /> : null}
         {m.thread && onOpenThread ? (
@@ -127,6 +133,7 @@ const styles = StyleSheet.create({
   pending: { opacity: 0.55 },
   edited: { color: colors.muted, fontSize: 11 },
   deleted: { color: colors.muted, fontFamily: fonts.body, fontStyle: "italic", fontSize: 14 },
+  hiddenNote: { color: colors.muted, fontFamily: fonts.body, fontSize: 12, marginTop: 2 },
   reply: { color: colors.muted, fontFamily: fonts.body, fontSize: 12, marginBottom: 2 },
   meta: { color: colors.muted, fontFamily: fonts.bodyMedium, fontSize: 13, marginTop: 2 },
   thread: { color: colors.accent, fontFamily: fonts.bodyMedium, fontSize: 13, marginTop: 2 },

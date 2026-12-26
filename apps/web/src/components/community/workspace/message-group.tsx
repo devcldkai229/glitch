@@ -9,6 +9,7 @@ import { StatusBadge } from "@/components/community/status-badge";
 import { MessageAttachments } from "@/components/community/workspace/message-attachments";
 import { MemberProfilePopover } from "@/components/community/workspace/member-profile-popover";
 import { MessageHoverActions } from "@/components/community/workspace/message-hover-actions";
+import { HiddenMessageNote } from "@/components/moderation/hidden-message-note";
 import { MessageTranslation } from "@/components/interpreter/message-translate";
 import { AssistantAvatar, AssistantReplyActions } from "@/components/qa/assistant-reply";
 import { MessageReactions } from "@/components/community/workspace/message-reactions";
@@ -87,7 +88,7 @@ export function MessageGroup({
         message.sendState === "FAILED" && "opacity-80",
       )}
     >
-      {!deleted ? (
+      {!deleted && !message.redacted ? (
         <MessageHoverActions
           communityId={bundle.communityId}
           message={message}
@@ -208,6 +209,8 @@ export function MessageGroup({
 
         {deleted ? (
           <p className="text-sm italic text-glitch-muted">{t("workspace.messageDeleted")}</p>
+        ) : message.redacted ? (
+          <HiddenMessageNote channelId={message.channelId} messageId={message.id} moderationState={message.moderationState} redacted own={false} />
         ) : (
           <>
             {message.sticker ? <MessageSticker sticker={message.sticker} /> : null}
@@ -222,6 +225,12 @@ export function MessageGroup({
                   </span>
                 ) : null
               }
+            />
+            <HiddenMessageNote
+              channelId={message.channelId}
+              messageId={message.id}
+              moderationState={message.moderationState}
+              own={message.authorId === meId}
             />
             {assistant ? <AssistantReplyActions questionId={message.replyTo?.id} /> : null}
             {message.body && !message.sendState ? (

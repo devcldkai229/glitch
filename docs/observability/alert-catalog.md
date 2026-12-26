@@ -1,6 +1,6 @@
 # Alert Catalog (GL-ADR-061)
 
-Nguồn sự thật là các rule trong `deploy/docker/observability/rules/*.yml`; bảng ở §4 được sinh từ chính các file đó. `tools/obs-verify.py` kiểm hai điều: mọi alert trong rule đều có mặt ở đây, và mọi alert đều đủ contract.
+Nguồn sự thật là các rule trong `deploy/docker/observability/rules/*.yml` (Prometheus) và `loki-rules/fake/*.yml` (Loki, cảnh báo dựa trên dòng log); bảng ở §4 được sinh từ chính các file đó. `tools/obs-verify.py` kiểm hai điều: mọi alert trong rule đều có mặt ở đây, và mọi alert đều đủ contract.
 
 ## 1. Contract của một alert
 
@@ -84,7 +84,7 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P2 | `SagaInstancesFailedOpen` | team-payments | `max by (service, saga) (saga_failed_instances) > 0` | 5m | Purchases are left half done until an operator resolves them. | [#saga](runbooks.md#saga) |
 | P3 | `PaymentLateSuccessRefunds` | team-payments | `sum(increase(payment_refunds_total{reason="LATE_PAYMENT", outcome="requested"}[1h])) >= 3` | — | Users paid too late, were refunded, and must buy again. | [#payment-late-success](runbooks.md#payment-late-success) |
 
-### #alerts-security (13)
+### #alerts-security (14)
 
 | Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
 |---|---|---|---|---|---|---|
@@ -93,6 +93,7 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P2 | `AuthRejectionsSpike` | team-security | `sum by (service) (rate(http_server_requests_total{code=~"401\|403"}[5m])) / clamp_min(sum by (service) (rate…` | 5m | If it is a bug (issuer, client id, JWKS), signed-in users are locked out. If it is an attack, it is being refused. | [#auth-rejections](runbooks.md#auth-rejections) |
 | P2 | `LoginFailuresSpike` | team-security | `sum(rate(http_server_requests_total{service="identity", route="POST /auth/login", code=~"4.."}[5m])) * 60 > 30` | 5m | Possible credential stuffing. Real users may be locked out for 15 minutes by the Identity lockout. | [#login-failures](runbooks.md#login-failures) |
 | P2 | `RefreshTokenReuse` | team-security | `increase(identity_auth_refresh_reuse_total[10m]) >= 3` | — | Possible session theft; the affected sessions are revoked and those users must sign in again. | [#refresh-reuse](runbooks.md#refresh-reuse) |
+| P2 | `SecretInLogs` | team-security | `sum(increase(otelcol_processor_filter_logs_filtered{job="otel-collector"}[15m])) > 0` (và lần xuất hiện đầu tiên) | — | Nothing left the machine through logs, but a credential may sit in a local log file. | [#secret-in-logs](runbooks.md#secret-in-logs) |
 | P2 | `AuthEmailSendFailing` | team-identity | `increase(identity_auth_email_send_failures_total[15m]) >= 3` | — | New users cannot verify their email and nobody can reset a password. | [#auth-email](runbooks.md#auth-email) |
 | P3 | `RateLimitedSpike` | team-security | `sum by (service) (rate(http_server_requests_total{code="429"}[5m])) * 60 > 60` | 10m | A client is being throttled (abuse, or a buggy retry loop in the web app). | [#rate-limited](runbooks.md#rate-limited) |
 | P2 | `OpsIntrospectionUnavailable` | team-identity | `sum by (service) (increase(ops_introspect_requests_total{result="unavailable"}[5m])) >= 3` | 5m | Operators cannot run any write on the service (refund retry, settlements, suspensions); reads keep working. | [#ops-introspection](runbooks.md#ops-introspection) |
@@ -123,7 +124,7 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P2 | `RedisMemoryHigh` | team-platform | `redis_memory_used_bytes / (redis_memory_max_bytes > 0) > 0.9` | 5m | Keys start being evicted (cached leaderboards, presence). | [#redis-memory](runbooks.md#redis-memory) |
 | P2 | `RuleEvaluationFailures` | team-platform | `sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total[10m])) > 0` | — | The alerts in that group are blind. | [#rule-failures](runbooks.md#rule-failures) |
 | P2 | `SqsDeadLetters` | team-platform | `sum by (queue) (sqs_queue_messages{kind="dlq", state="visible"}) > 0` | 5m | The consumer of this queue skipped these events (a missed notification, index update or saga step) until they are replayed. | [#sqs-backlog](runbooks.md#sqs-backlog) |
-| P2 | `SqsQueueBacklog` | team-platform | `min_over_time(sqs_queue_messages{kind="main", state="visible", queue!~"glitch-local-(realtime\|moderation)"}[15m]) > 100` | 5m | Its consumer lags; notifications, search updates or saga steps arrive late. | [#sqs-backlog](runbooks.md#sqs-backlog) |
+| P2 | `SqsQueueBacklog` | team-platform | `min_over_time(sqs_queue_messages{kind="main", state="visible", queue!="glitch-local-realtime"}[15m]) > 100` | 5m | Its consumer lags; notifications, search updates or saga steps arrive late. | [#sqs-backlog](runbooks.md#sqs-backlog) |
 | P2 | `TelemetryBackendDown` | team-platform | `up{job=~"otel-collector\|loki\|jaeger\|alertmanager\|grafana"} == 0` | 3m | No user impact (telemetry is asynchronous), but diagnosis is blind: … data is missing or buffered. | [#telemetry-backend-down](runbooks.md#telemetry-backend-down) |
 | P2 | `TelemetryGap` | team-platform | `label_replace(max(up{job="payment", unit="outbox-relay"}) == 1 unless on () count(payment_refunds_failed), …` | 10m | Money-flow alerts for this source cannot fire; payment or ledger problems would go unseen. | [#telemetry-gap](runbooks.md#telemetry-gap) |
 | P2 | `TraefikConfigReloadFailed` | team-platform | `max(traefik_config_last_reload_success) == 0` | 2m | New or changed routes are not live. | [#edge-errors](runbooks.md#edge-errors) |
@@ -131,7 +132,7 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P3 | `MetricsCardinalityHigh` | team-platform | `prometheus_tsdb_head_series > 150000` | 15m | Memory and query cost grow; a high-cardinality label probably slipped in. | [#cardinality](runbooks.md#cardinality) |
 | P3 | `RedisEvictions` | team-platform | `increase(redis_evicted_keys_total[10m]) > 0` | — | Caches are colder; correctness is unaffected because Redis is never the source of truth. | [#redis-memory](runbooks.md#redis-memory) |
 
-### #alerts-services (62)
+### #alerts-services (67)
 
 | Priority | Alert | Owner | Điều kiện | for | User impact | Runbook |
 |---|---|---|---|---|---|---|
@@ -150,6 +151,8 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P2 | `MessageSendSlow` | team-messaging | `sli:message_send:latency_p99:5m > 0.5` | 10m | Messages appear late for the sender and for everyone in the channel. | [#message-send](runbooks.md#message-send) |
 | P2 | `LensPurgeOverdue` | team-ai | `max(lens_purge_oldest_age_seconds{job="lens"}) > 300` | 1m | The source no longer answers (Ask filters it), but its chunks are still stored in Postgres or Elasticsearch past the privacy promise. | [#lens-purge](runbooks.md#lens-purge) |
 | P2 | `LensPurgeStalled` | team-ai | `(time() - max(lens_worker_last_run_timestamp_seconds{job="lens", role="purge"})) > 300 and on () max(up{job="l…` | 5m | Removed sources and disabled channels are not purged; their content stays stored until the loop runs again. | [#lens-purge](runbooks.md#lens-purge) |
+| P2 | `ModerationWorkerStalled` | team-ai | `(time() - max(moderation_worker_last_ok_timestamp_seconds{job="moderation"})) > 300 and on () max(up{job="moderation", unit="worker"}) == 1` | 5m | New messages are not checked against the community's rules or by AI; messages are still sent and people can still report them. | [#moderation-worker](runbooks.md#moderation-worker) |
+| P2 | `ServiceCrashLogged` | team-platform | Loki: `sum by (service_name) (count_over_time({service_name=~".+"} \| crash="true" [5m])) > 0` | — | The process stopped or never started; whatever it does is not being done. | [#service-crash-logged](runbooks.md#service-crash-logged) |
 | P2 | `OutboxDeadLetters` | team-platform | `outbox_dead_letters > 0` | — | Some downstream effects never happened (a notification, a projection, a callback). | [#outbox](runbooks.md#outbox) |
 | P2 | `OutboxLagging` | team-platform | `outbox_oldest_pending_seconds > 5` | 2m | Downstream effects (overlays, notifications, projections) arrive late. | [#outbox](runbooks.md#outbox) |
 | P2 | `ServiceErrorRateHigh` | registry (`glitch:service_owner`) | `(service:http_errors:ratio5m > 0.05 and service:http_requests:rate5m > 0.2) * on (service) group_left (owne…` | 5m | Users of … features see errors. | [#error-rate](runbooks.md#error-rate) |
@@ -176,6 +179,10 @@ Cả 5 luật được kiểm trên một Alertmanager tạm (`tools/obs-verify.
 | P3 | `LensWorkerLoopStalled` | team-ai | `(time() - max by (role) (lens_worker_last_run_timestamp_seconds{job="lens", role=~"discovery\|parse\|sync"})) …` | 5m | Lens stops picking up files, parsing or syncing repos; Ask answers from what was indexed before. | [#lens-backlog](runbooks.md#lens-backlog) |
 | P3 | `LensRetentionStalled` | team-ai | `(time() - max(lens_worker_last_run_timestamp_seconds{job="lens", role="cleanup"})) > 7200 and on () max(up{job="lens", unit="worker"}) == 1` | 15m | Asks older than 7 days and audit rows older than 30 days are not deleted, so Lens keeps data past its promised retention. | [#lens-retention](runbooks.md#lens-retention) |
 | P3 | `LoginSlow` | team-identity | `sli:login:latency_p95:5m > 1.5` | 10m | Sign-in feels slow; nobody is blocked. | [#login](runbooks.md#login) |
+| P3 | `ErrorLogBurst` | team-platform | Loki: `sum by (service_name) (count_over_time({service_name=~".+"} \| severity_text="ERROR" [10m])) > 30` | 5m | Something fails repeatedly; the messages say what. | [#error-log-burst](runbooks.md#error-log-burst) |
+| P3 | `ModerationActionsFailing` | team-ai | `sum by (dependency) (increase(moderation_dependency_errors_total{job="moderation"}[15m])) > 10` | 5m | Harmful messages stay visible until the retry succeeds; after five tries the message goes to the dead-letter queue. | [#moderation-worker](runbooks.md#moderation-worker) |
+| P3 | `ModerationAiUnavailable` | team-ai | `sum by (stage) (increase(moderation_ai_skipped_total{job="moderation"}[30m])) > 20` | 10m | Only word lists, link rules and flood limits protect communities; the rest needs people's reports. | [#moderation-ai](runbooks.md#moderation-ai) |
+| P3 | `ModerationOverturnedHigh` | team-ai | `sum by (stage) (increase(moderation_outcomes_total{outcome="OVERTURNED"}[24h])) / … > 0.5 and … >= 20` | 30m | Ordinary messages are being flagged or hidden, and moderators lose time on them. | [#moderation-quality](runbooks.md#moderation-quality) |
 | P3 | `NotificationPushFailing` | team-messaging | `sum(rate(notification_push_sent_total{job="notification", result=~"retry\|failed"}[15m])) / clamp_min(sum(rate(notification_push_sent_total{job="notification"}[15m])), 1e-9) > 0.2 and …` | 10m | Phones get notifications late or not at all; the in-app inbox still shows every notification. | [#notification-push](runbooks.md#notification-push) |
 | P3 | `NotificationPushStalled` | team-messaging | `(time() - max(notification_push_last_run_timestamp_seconds{job="notification"})) > 300 and on () max(up{job="notification", unit="worker"}) == 1` | 5m | Phones stop getting notifications; the in-app inbox still shows every notification. | [#notification-push](runbooks.md#notification-push) |
 | P3 | `OutboxPublishFailing` | team-platform | `label_replace(sum by (job) (increase(outbox_publish_failures_total[10m])), "service", "$1", "job", "(.*)") …` | — | None yet, because deliveries retry. Lag or dead letters follow if this continues. | [#outbox](runbooks.md#outbox) |

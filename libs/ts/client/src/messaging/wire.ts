@@ -60,6 +60,10 @@ export type MessageWire = {
   reactions: Array<{ emoji: string; count: number; me: boolean }>;
   edited_at: string | null;
   deleted: boolean;
+  /** Not VISIBLE: hidden from everyone but the author and the moderators. */
+  moderation_state?: string;
+  /** True when the body was withheld from this viewer. */
+  redacted?: boolean;
   pinned: boolean;
   created_at: string;
   version: number;

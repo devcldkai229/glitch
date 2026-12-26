@@ -10,7 +10,7 @@
 # Logs are the services' stderr JSON (tools/run-logs/*.err.log, written by
 # pnpm services:run), tailed from the end: redaction already happened in the
 # process (obs.redactHandler), the Collector drops any line still carrying a
-# secret-looking value as a second net.
+# secret-looking value as a second net (alert SecretInLogs counts them).
 extensions:
   health_check:
     endpoint: 0.0.0.0:13133
@@ -36,6 +36,46 @@ receivers:
     include_file_name: true
     max_log_size: 64KiB
     operators:
+      # Contract lines are JSON. Everything else is what a process prints when
+      # it dies (Go panic, Python traceback) or a tool's own output: those lines
+      # are joined into one record and named after the file they came from.
+      - type: router
+        id: route
+        routes:
+          - expr: 'body startsWith "{"'
+            output: parse
+        default: crash_block
+      - type: recombine
+        id: crash_block
+        combine_field: body
+        is_first_entry: 'body matches "^(panic:|fatal error:|Traceback )"'
+        source_identifier: attributes["log.file.name"]
+        max_log_size: 16KiB
+        force_flush_period: 3s
+      - type: regex_parser
+        id: crash_name
+        parse_from: attributes["log.file.name"]
+        regex: '^(?P<process>[a-z0-9-]+)\.err'
+        on_error: send_quiet
+      - type: move
+        if: attributes.process != nil
+        from: attributes.process
+        to: resource["service.name"]
+      - type: add
+        if: 'body matches "^(panic:|fatal error:|Traceback )"'
+        field: attributes.crash
+        value: "true"
+      - type: add
+        if: 'attributes.crash == "true"'
+        field: attributes.level
+        value: FATAL
+      - type: severity_parser
+        if: 'attributes.crash == "true"'
+        parse_from: attributes.level
+        output: out
+      - type: noop
+        id: plain
+        output: out
       - type: json_parser
         id: parse
         on_error: send_quiet
@@ -62,6 +102,8 @@ receivers:
         if: attributes.msg != nil
         from: attributes.msg
         to: body
+      - type: noop
+        id: out
 
 processors:
   memory_limiter:
@@ -80,6 +122,21 @@ processors:
         - IsMatch(body, "eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}")
         - IsMatch(body, "hooks\\.slack\\.com/services/")
         - IsMatch(body, "(?i)bearer\\s+[A-Za-z0-9._~+/=-]{16,}")
+        - IsMatch(body, "[a-z]+://[^\\s:/@]+:[^\\s@]+@")
+        # Fields (error, reason, …) as one JSON string.
+        - IsMatch(attributes, "eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}")
+        - IsMatch(attributes, "hooks\\.slack\\.com/services/")
+        - IsMatch(attributes, "(?i)bearer\\s+[A-Za-z0-9._~+/=-]{16,}")
+        - IsMatch(attributes, "[a-z]+://[^\\s:/@]+:[^\\s@]+@")
+  # A crash block was not redacted by the process: Postgres puts row values in
+  # DETAIL lines, so they never leave this machine's log file.
+  transform/crash:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        conditions: ['attributes["crash"] == "true"']
+        statements:
+          - 'replace_pattern(body, "DETAIL:[^\\n]*", "DETAIL: [REDACTED]")'
   # Tail sampling: the decision is taken once the whole trace is seen (10 s
   # after its first span), so a trace with an error anywhere, a slow trace,
   # or one touching money is always kept, whatever the head sampler chose
@@ -152,5 +209,5 @@ service:
       exporters: [otlp/jaeger]
     logs:
       receivers: [filelog/services, otlp]
-      processors: [memory_limiter, filter/secrets, resource, batch]
+      processors: [memory_limiter, filter/secrets, transform/crash, resource, batch]
       exporters: [otlphttp/loki]

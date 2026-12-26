@@ -37,6 +37,9 @@ type Server struct {
 	Community *internalauthz.CommunityHandler
 	Readable  *internalauthz.ReadableHandler
 	Channels  *internalauthz.ListChannelsHandler
+	// MemberChannels: channels every member can read (public AI answers).
+	MemberChannels *internalauthz.MemberChannelsHandler
+	Communities    *internalauthz.CommunitiesHandler
 }
 
 // AuthInterceptor checks the internal key on every call.
@@ -259,4 +262,40 @@ func (s *Server) ListChannels(ctx context.Context, req *communityv1.ListChannels
 		out.Channels[i] = &communityv1.ChannelRef{Id: c.ID.String(), State: c.State}
 	}
 	return out, nil
+}
+
+// MemberReadableChannels lists the channels every active member can read.
+func (s *Server) MemberReadableChannels(ctx context.Context, req *communityv1.MemberReadableChannelsRequest) (*communityv1.MemberReadableChannelsResponse, error) {
+	if s.MemberChannels == nil {
+		return nil, status.Error(codes.Unimplemented, "not configured")
+	}
+	cid, err := parseID(req.GetCommunityId())
+	if err != nil {
+		return nil, err
+	}
+	ids, version, err := s.MemberChannels.Handle(ctx, cid, req.GetNeed())
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &communityv1.MemberReadableChannelsResponse{ChannelIds: uuidStrings(ids), PolicyVersion: version}, nil
+}
+
+// ListCommunities pages live community ids.
+func (s *Server) ListCommunities(ctx context.Context, req *communityv1.ListCommunitiesRequest) (*communityv1.ListCommunitiesResponse, error) {
+	if s.Communities == nil {
+		return nil, status.Error(codes.Unimplemented, "not configured")
+	}
+	after := uuid.Nil
+	if req.GetAfterId() != "" {
+		id, err := parseID(req.GetAfterId())
+		if err != nil {
+			return nil, err
+		}
+		after = id
+	}
+	ids, err := s.Communities.Handle(ctx, after, int(req.GetLimit()))
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &communityv1.ListCommunitiesResponse{CommunityIds: uuidStrings(ids)}, nil
 }

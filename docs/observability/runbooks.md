@@ -170,9 +170,9 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
   - Elasticsearch có chạy không: `docker ps --filter name=glitch-elasticsearch`.
   - Ollama (embedding `bge-m3`) có chạy không: `curl -s http://127.0.0.1:11434/api/tags`.
   - Community/Messaging trả lời không (chunker đọc danh sách kênh và tin nhắn qua gRPC/REST nội bộ).
-  - Log: `{service_name="search", unit="indexer"} |= "event failed"` và `{service_name="search", unit="chunker"} |= "chunk claim failed"`.
+  - Log: `{service_name="search", service_instance_unit="indexer"} |= "event failed"` và `{service_name="search", service_instance_unit="chunker"} |= "chunk claim failed"`.
   - Kích thước và tuổi hàng đợi: metric `search_dirty_channels`, `search_dirty_oldest_seconds`.
-- **Xử lý:** bật lại phụ thuộc bị chết; indexer nhận lại event từ SQS, chunker tự thử lại với backoff (tối đa vài phút mỗi kênh). Kênh của community đã xoá được chunker tự bỏ khỏi hàng đợi. Nếu chỉ mục lệch sau sự cố dài, chạy lại `pnpm search:backfill <communityId>`.
+- **Xử lý:** bật lại phụ thuộc bị chết; indexer nhận lại event từ SQS, chunker tự thử lại với backoff (tối đa vài phút mỗi kênh). Kênh của community đã xoá được chunker tự bỏ khỏi hàng đợi. Nếu chỉ mục lệch sau sự cố dài, chạy lại `pnpm search:backfill <communityId>`. Trong lúc `pnpm search:backfill-all` chạy bước semantic, hàng đợi luôn có khoảng 64 kênh: đó là bình thường.
 
 ### <a id="interpreter-translation"></a>Dịch lỗi nhiều (`InterpreterTranslationsFailing`, P3)
 - **Ý nghĩa:** hơn 30 % lượt dịch (`kind=message` hoặc `caption`) kết thúc mà không có bản dịch. Người dùng thấy "chưa dịch được" và vẫn đọc được bản gốc. Không có bản dịch sai nào được hiển thị.
@@ -235,6 +235,25 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 - **Kiểm:** log worker `|= "scan failed"`; Messaging `channels/last-seq` và `messages/range` có trả lời không; Postgres có sống không (`PostgresDown`).
 - **Xử lý:** sửa Messaging hoặc Postgres rồi khởi động lại `qa-worker`. Cursor chỉ tiến lên và câu hỏi idempotent theo `message_id`, nên poll lại không tạo trùng. Khi channel bật lại sau thời gian tắt, detector bắt đầu từ tin mới nhất, không quét lại lịch sử.
 
+### <a id="moderation-worker"></a>Kiểm duyệt tự động bị treo hoặc không thực hiện được (`ModerationWorkerStalled` P2, `ModerationActionsFailing` P3)
+- **Ý nghĩa:** worker không xong lô nào và cũng không ghi được nhịp sống trong 5 phút; hoặc Community/Messaging không trả lời khi worker cần báo cáo hay ẩn tin. Tin nhắn vẫn gửi bình thường (kiểm duyệt không bao giờ chặn gửi) và thành viên vẫn báo cáo tay được.
+- **Kiểm:**
+  - Postgres có sống không (`PostgresDown`): nhịp sống là một câu đọc DB mỗi phút.
+  - `moderation_dependency_errors_total{dependency}`: `community` hay `messaging`. Key `MESSAGING_MODERATION_KEY` ở hai bên có khớp không (không in key; `pnpm services:env` đồng bộ lại).
+  - Dead letter: `glitch-local-moderation-dlq` ([#sqs-backlog](#sqs-backlog)).
+- **Xử lý:** sửa dependency rồi khởi động lại `moderation-worker`. Phát lại là an toàn: mỗi phiên bản nội dung của một tin chỉ có một phát hiện.
+- **Tắt khẩn cấp:** `MODERATION_ENABLED=false` rồi khởi động lại worker. Hàng chờ báo cáo và nút khiếu nại nằm ở Messaging nên vẫn chạy.
+
+### <a id="moderation-ai"></a>Mô hình kiểm duyệt không trả lời (`ModerationAiUnavailable`, P3)
+- **Ý nghĩa:** `CLASSIFIER` cần embedding `bge-m3`, `MODEL` cần mô hình chấm; cả hai chạy bằng Ollama trên máy. Khi một tầng không trả lời, kết quả của các tầng trước vẫn có hiệu lực và **không tin nào bị ẩn chỉ vì thiếu ý kiến thứ hai** (chỉ đánh dấu để người xem).
+- **Kiểm:** `curl http://127.0.0.1:11434/api/ps`; bộ nhớ GPU có đủ cho cả hai mô hình không; log worker `|= "skipped"`.
+- **Xử lý:** khởi động lại Ollama, rồi worker (worker nạp sẵn mô hình chấm khi khởi động). Tin đã bỏ qua không được chấm lại.
+
+### <a id="moderation-quality"></a>Kiểm duyệt viên bác nhiều phát hiện (`ModerationOverturnedHigh`, P3)
+- **Ý nghĩa:** trong 24 giờ, hơn một nửa phát hiện của một tầng bị kiểm duyệt viên bác. `RULE`: danh sách từ hoặc link của một cộng đồng quá rộng. `CLASSIFIER`/`MODEL`: mô hình nhầm.
+- **Kiểm:** bảng "Phát hiện gần đây" trong phần cài đặt của cộng đồng đó; dashboard Service, hàng *AI Moderation*.
+- **Xử lý:** với `RULE`, chủ cộng đồng sửa danh sách. Với mô hình: thêm trường hợp nhầm vào `services/moderation/eval/hard_cases.jsonl`, huấn luyện lại và so với `report.json` cũ trước khi thay. Trong lúc chờ, cộng đồng chuyển về chế độ chỉ đánh dấu.
+
 ### <a id="notification-push"></a>Push mobile lỗi hoặc treo (`NotificationPushFailing`, `NotificationPushStalled`, P3)
 - **Ý nghĩa:**
   - Failing: hơn 20% lần gửi trong 15 phút bị Expo từ chối hoặc lỗi mạng (`result` là `retry` hoặc `failed`). `skipped` (người dùng đã đọc trước khi push đi) và `device_gone` (app đã gỡ, thiết bị bị tắt) là bình thường.
@@ -281,7 +300,7 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
   - Parser: tiến trình con parse file bị timeout (`LENS_PARSE_TIMEOUT_S`) hoặc crash. File bị từ chối vì chính nó (`too_large`, `encrypted`, `unsupported_*`) không được tính.
   - Sync: lượt đồng bộ GitHub hoặc URL lỗi (GitHub/trang đích không trả lời, lỗi bất ngờ). Chờ ngân sách (`budget`), bị thu hồi (`revoked`) và URL bị chặn (`rejected`) là kết quả bình thường.
   - Outbox: sự kiện `lens.*` nằm trong outbox hơn 30 phút. Search không index chunk mới và không xoá chunk đã gỡ; Ask vẫn lọc nguồn đã gỡ.
-  - Search lens indexer: sự kiện `lens.*` đã tới queue `glitch-local-lens` nhưng Search không áp dụng được (Lens API chunks không trả lời, Elasticsearch lỗi). Log `{service_name="search", unit="lens-indexer"}`.
+  - Search lens indexer: sự kiện `lens.*` đã tới queue `glitch-local-lens` nhưng Search không áp dụng được (Lens API chunks không trả lời, Elasticsearch lỗi). Log `{service_name="search", service_instance_unit="lens-indexer"}`.
 - **Kiểm:**
   - log worker `|= "parse"`, `|= "sync"` hoặc `|= "outbox"`; `lens_dependency_errors_total{dependency}` (github, messaging_or_community);
   - GitHub: `https://www.githubstatus.com`; GitHub App còn được cài không; `LENS_GITHUB_*` trong env của lens (không in giá trị);
@@ -387,7 +406,7 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 
 ### <a id="sqs-backlog"></a>Hàng đợi SQS tồn đọng hoặc có dead letter (`SqsQueueBacklog`, `SqsDeadLetters`)
 - **Ý nghĩa:** `SqsQueueBacklog`: queue chính không lúc nào về dưới 100 message trong 15 phút, tức consumer của nó chết hoặc không theo kịp. `SqsDeadLetters`: message đã bị giao 5 lần mà consumer vẫn lỗi, nên SQS chuyển sang `<queue>-dlq`; nó **không** tự được xử lý lại.
-- **Consumer của từng queue:** `glitch-local-notification` → notification-worker; `-identity`, `-messaging`, `-community`, `-subscription` → worker của service đó; `-community-discovery` → community-worker; `-search` → search-indexer. `realtime` và `moderation` chưa có consumer SQS nên không có alert backlog.
+- **Consumer của từng queue:** `glitch-local-notification` → notification-worker; `-identity`, `-messaging`, `-community`, `-subscription` → worker của service đó; `-community-discovery` → community-worker; `-search` → search-indexer; `-moderation` → moderation-worker. `realtime` không có consumer SQS nên không có alert backlog.
 - **Kiểm:** consumer có chạy không (`pnpm services:logs`, alert `ServiceUnitDown`); log của consumer quanh lúc lỗi (`|= "sqs"`, `|= "event failed"`); xem nội dung message trong DLQ bằng lệnh đọc (không xoá): `docker exec glitch-localstack awslocal sqs receive-message --queue-url <dlq-url> --visibility-timeout 0 --max-number-of-messages 10`.
 - **Xử lý:** sửa nguyên nhân trong consumer trước. Sau đó owner quyết định phát lại (`awslocal sqs start-message-move-task --source-arn <dlq-arn>`) hay bỏ. Các consumer đều idempotent theo `event_id`, nên phát lại an toàn. Agent không tự chạy lệnh di chuyển hay xoá message.
 
@@ -469,6 +488,11 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 ### <a id="rate-limited"></a>Rate limit nhiều (`RateLimitedSpike`)
 - Một client bị throttle. Nếu là chính web app (vòng retry lỗi), sửa client; nếu là lạm dụng, chặn ở edge.
 
+### <a id="secret-in-logs"></a>Log có vẻ chứa bí mật (`SecretInLogs`, P2)
+- **Ý nghĩa:** Collector bỏ một dòng log còn giống token, webhook hoặc URL có mật khẩu. Dòng đó không tới Loki, nhưng vẫn nằm trong file `tools/run-logs/<process>.err.log`.
+- **Kiểm:** `uv run --no-project --with pyyaml python tools/obs-verify.py --live` in tên file và mẫu khớp, **không** in giá trị. Không dán dòng log vào chat hay issue.
+- **Xử lý:** sửa chỗ ghi log (truyền id, mã lỗi thay vì cả chuỗi lỗi), thêm một ca vào test redaction của service đó, xoá file log cũ, rồi đổi bí mật nếu nó là thật.
+
 ## Monitoring
 
 ### <a id="watchdog"></a>Watchdog / pipeline monitoring chết
@@ -496,3 +520,14 @@ docker exec glitch-alertmanager amtool silence add alertname=ServiceDown --durat
 
 ### <a id="cardinality"></a>Cardinality cao (`MetricsCardinalityHigh`)
 - `topk(10, count by (__name__) ({__name__=~".+"}))`, rồi tìm nhãn nổ: `count by (<label>) (<metric>)`. Bỏ id khỏi nhãn ([metrics.md](metrics.md) §2).
+
+### <a id="service-crash-logged"></a>Tiến trình sập (`ServiceCrashLogged`, P2)
+- **Ý nghĩa:** log của một tiến trình có Go panic, `fatal error` hoặc Python traceback nằm ngoài logger JSON: nó đã dừng, hoặc không khởi động được. Tên service trong alert là tên tiến trình (`moderation-worker`), vì lúc đó logger không còn chạy.
+- **Kiểm:** dashboard *Logs* → *Crashes*: cả khối panic nằm trong một bản ghi. Dòng đầu là lý do, dòng `/…/file.go:N` hoặc `File "…"` đầu tiên thuộc `services/` là chỗ lỗi.
+- **Xử lý:** thiếu cấu hình thì `pnpm services:env`; thiếu bảng thì `pnpm services:migrate`; lỗi code thì sửa và thêm test. Khởi động lại bằng `pnpm services:run`.
+- Dòng `DETAIL:` của Postgres bị che vì nó chứa giá trị của hàng dữ liệu. Cần xem thì mở file log trên máy.
+
+### <a id="error-log-burst"></a>Nhiều log lỗi (`ErrorLogBurst`, P3)
+- **Ý nghĩa:** hơn 30 dòng `ERROR` trong 10 phút từ một service, kể cả khi request vẫn thành công.
+- **Kiểm:** dashboard *Logs* → *Most repeated warnings and errors*: thông điệp là chuỗi hằng nên dòng đứng đầu chính là vấn đề. Mở một dòng rồi theo `trace_id`.
+- **Xử lý:** sửa nguyên nhân. Nếu lỗi tự hồi phục và không ai cần xem, nó phải là `WARN` ([logging-contract.md](logging-contract.md) §5).

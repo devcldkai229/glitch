@@ -1,0 +1,55 @@
+{
+  "name": "moderation",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "root": "services/moderation",
+  "sourceRoot": "services/moderation/src",
+  "tags": [
+    "type:service",
+    "lang:py",
+    "scope:moderation"
+  ],
+  "implicitDependencies": [
+    "glitch-ai"
+  ],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/moderation",
+        "command": "uv run --frozen ruff check . && uv run --frozen ruff format --check ."
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/moderation",
+        "command": "uv run --frozen mypy src"
+      }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/moderation",
+        "command": "uv run --frozen pytest tests/unit -q"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": [
+        "{workspaceRoot}/dist/py/moderation"
+      ],
+      "options": {
+        "cwd": "services/moderation",
+        "command": "uv build --package glitch-moderation --out-dir ../../dist/py/moderation"
+      }
+    },
+    "test-integration": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "services/moderation",
+        "command": "uv run --frozen pytest tests/integration -q -rs"
+      }
+    }
+  }
+}

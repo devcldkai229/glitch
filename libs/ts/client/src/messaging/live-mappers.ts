@@ -5,6 +5,7 @@
  */
 
 import type {
+  MessageModerationState,
   SampleAttachment,
   SampleMessage,
   SampleReaction,
@@ -58,6 +59,10 @@ export function wireToReactions(rs: MessageWire["reactions"]): SampleReaction[] 
   return rs.map((r) => ({ emoji: emojiFromKey(r.emoji), count: r.count, me: r.me }));
 }
 
+function moderationOf(m: MessageWire): MessageModerationState {
+  return m.moderation_state === "RESTRICTED" || m.moderation_state === "PENDING" ? m.moderation_state : "VISIBLE";
+}
+
 /** Timeline or thread-reply message → SampleMessage. */
 export function wireToSampleMessage(m: MessageWire, threadRootId: string | null = null): SampleMessage {
   return {
@@ -88,7 +93,8 @@ export function wireToSampleMessage(m: MessageWire, threadRootId: string | null 
       : null,
     threadRootId,
     sendState: undefined,
-    moderationState: "VISIBLE",
+    moderationState: moderationOf(m),
+    redacted: Boolean(m.redacted),
   };
 }
 
@@ -104,6 +110,8 @@ export function wireToThreadReply(m: MessageWire, rootMessageId: string): Sample
     // Threads render stickers and attachments like the main timeline.
     sticker: m.deleted ? null : wireToSticker(m.sticker),
     attachments: m.deleted ? [] : m.attachments.map(wireToAttachment),
+    moderationState: moderationOf(m),
+    redacted: Boolean(m.redacted),
   };
 }
 

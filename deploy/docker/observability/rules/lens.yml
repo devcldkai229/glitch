@@ -17,7 +17,7 @@ groups:
           summary: "A removed Lens source has waited {{ $value | humanizeDuration }} for its purge (promise: 5 minutes)."
           impact: The source no longer answers (Ask filters it), but its chunks are still stored in Postgres or Elasticsearch past the privacy promise.
           dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-          logs: '{service_name="lens", unit="worker"} |= "purge"'
+          logs: '{service_name="lens", service_instance_unit="worker"} |= "purge"'
           traces: http://localhost:16686/search?service=lens
           runbook: docs/observability/runbooks.md#lens-purge
       - alert: LensPurgeStalled
@@ -33,7 +33,7 @@ groups:
           summary: "The Lens purge loop has not finished a pass for {{ $value | humanizeDuration }}."
           impact: Removed sources and disabled channels are not purged; their content stays stored until the loop runs again.
           dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-          logs: '{service_name="lens", unit="worker"} | severity_text=~"WARN|ERROR"'
+          logs: '{service_name="lens", service_instance_unit="worker"} | severity_text=~"WARN|ERROR"'
           traces: http://localhost:16686/search?service=lens
           runbook: docs/observability/runbooks.md#lens-purge
       - alert: LensParserFailing
@@ -46,7 +46,7 @@ groups:
           summary: "{{ $value | humanize }} Lens parses timed out or crashed in the last hour."
           impact: Those files show as ERROR and are not searchable by Ask; other files keep working.
           dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-          logs: '{service_name="lens", unit="worker"} |= "parse"'
+          logs: '{service_name="lens", service_instance_unit="worker"} |= "parse"'
           traces: http://localhost:16686/search?service=lens
           runbook: docs/observability/runbooks.md#lens-ingest
       - alert: LensSyncFailing
@@ -59,7 +59,7 @@ groups:
           summary: "{{ $value | humanize }} Lens {{ $labels.kind }} syncs failed in the last hour."
           impact: Connected repos or web pages go stale; Ask answers from the last synced content.
           dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-          logs: '{service_name="lens", unit="worker"} |= "sync"'
+          logs: '{service_name="lens", service_instance_unit="worker"} |= "sync"'
           traces: http://localhost:16686/search?service=lens
           runbook: docs/observability/runbooks.md#lens-ingest
       - alert: LensAskModelUnavailable
@@ -74,7 +74,7 @@ groups:
           summary: "{{ $value | humanizePercentage }} of Lens answers failed because no model answered."
           impact: People asking Lens get "model unavailable"; sources and settings still work.
           dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-          logs: '{service_name="lens", unit="api"} | severity_text=~"WARN|ERROR"'
+          logs: '{service_name="lens", service_instance_unit="api"} | severity_text=~"WARN|ERROR"'
           traces: http://localhost:16686/search?service=lens
           runbook: docs/observability/runbooks.md#lens-ask
       - alert: LensOutboxStuck
@@ -87,7 +87,7 @@ groups:
           summary: "{{ $value | humanize }} Lens events are waiting to be published."
           impact: New sources are not searchable yet and removed ones stay in the Search index (Ask still filters them out).
           dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-          logs: '{service_name="lens", unit="worker"} |= "outbox"'
+          logs: '{service_name="lens", service_instance_unit="worker"} |= "outbox"'
           traces: http://localhost:16686/search?service=lens
           runbook: docs/observability/runbooks.md#lens-ingest
       - alert: LensDiscoveryLagging
@@ -101,7 +101,7 @@ groups:
           summary: "A Lens channel has waited {{ $value | humanizeDuration }} for its attachment scan."
           impact: Files posted in Lens channels are not picked up yet, so Ask cannot cite them.
           dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-          logs: '{service_name="lens", unit="worker"} |= "discovery"'
+          logs: '{service_name="lens", service_instance_unit="worker"} |= "discovery"'
           traces: http://localhost:16686/search?service=lens
           runbook: docs/observability/runbooks.md#lens-backlog
       - alert: LensParseBacklog
@@ -115,7 +115,7 @@ groups:
           summary: "The oldest Lens parse job has waited {{ $value | humanizeDuration }}."
           impact: New files and web pages stay PENDING; Ask answers without them.
           dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-          logs: '{service_name="lens", unit="worker"} |= "parse"'
+          logs: '{service_name="lens", service_instance_unit="worker"} |= "parse"'
           traces: http://localhost:16686/search?service=lens
           runbook: docs/observability/runbooks.md#lens-backlog
       - alert: LensWorkerLoopStalled
@@ -131,7 +131,7 @@ groups:
           summary: "The Lens {{ $labels.role }} loop has not finished a pass for {{ $value | humanizeDuration }}."
           impact: Lens stops picking up files, parsing or syncing repos; Ask answers from what was indexed before.
           dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-          logs: '{service_name="lens", unit="worker"} | severity_text=~"WARN|ERROR"'
+          logs: '{service_name="lens", service_instance_unit="worker"} | severity_text=~"WARN|ERROR"'
           traces: http://localhost:16686/search?service=lens
           runbook: docs/observability/runbooks.md#lens-backlog
       - alert: LensRetentionStalled
@@ -148,7 +148,7 @@ groups:
           summary: "The Lens cleanup has not finished a pass for {{ $value | humanizeDuration }}."
           impact: Asks older than 7 days and audit rows older than 30 days are not deleted, so Lens keeps data past its promised retention.
           dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-          logs: '{service_name="lens", unit="worker"} |= "cleanup step failed"'
+          logs: '{service_name="lens", service_instance_unit="worker"} |= "cleanup step failed"'
           traces: http://localhost:16686/search?service=lens
           runbook: docs/observability/runbooks.md#lens-retention
       - alert: LensEventsFailing
@@ -161,7 +161,7 @@ groups:
           summary: "{{ $value | humanize }} domain events failed in the Lens consumer in the last 15 minutes."
           impact: New files wait for the 15-minute reconciliation, and files of deleted messages keep serving until the hourly recheck.
           dashboard: http://localhost:3001/d/glitch-services?var-service=lens
-          logs: '{service_name="lens", unit="worker"} | severity_text=~"WARN|ERROR"'
+          logs: '{service_name="lens", service_instance_unit="worker"} | severity_text=~"WARN|ERROR"'
           traces: http://localhost:16686/search?service=lens
           runbook: docs/observability/runbooks.md#lens-backlog
       - alert: LensBudgetExhausted

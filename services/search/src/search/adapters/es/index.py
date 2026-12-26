@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -76,6 +78,10 @@ def chunks_body(shards: int, icu: bool, dims: int) -> dict[str, Any]:
         "mappings": {
             "dynamic": "strict",
             "_routing": {"required": True},
+            # The vector lives in the kNN index; a second copy as JSON text in
+            # _source took more than half of the disk and nothing reads it. The
+            # price: a new index is filled from Messaging, not from this one.
+            "_source": {"excludes": ["embedding"]},
             "properties": {
                 "chunk_id": {"type": "keyword"},
                 "community_id": {"type": "keyword"},
@@ -194,12 +200,57 @@ class EsIndex:
 
     async def ensure_index(self, name: str, alias: str, body: dict[str, Any]) -> bool:
         """Create `name` with `alias` if missing. Returns True when created."""
-        if await self.es.indices.exists(index=name):
+        # The alias may already point at a compacted copy with another name.
+        if await self.es.indices.exists(index=name) or await self.es.indices.exists_alias(name=alias):
             return False
         await self.es.indices.create(
             index=name, settings=body["settings"], mappings=body["mappings"], aliases={alias: {"is_write_index": True}}
         )
         return True
+
+    async def compact_chunks(self, body: dict[str, Any], poll_s: float = 2.0) -> dict[str, Any]:
+        """Move an older chunk index, which kept vectors in _source, to one that does not.
+
+        Writes are blocked while copying (the chunker backs off and retries),
+        searches keep using the old index, and the alias moves in one step only
+        after both hold the same number of windows. Chunk ids do not change.
+        """
+        old = next(iter(await self.es.indices.get_alias(name=self.chunks_alias)))
+        mapping = (await self.es.indices.get_mapping(index=old))[old]["mappings"]
+        if "embedding" in mapping.get("_source", {}).get("excludes", []):
+            return {"index": old, "moved": 0}
+        new = f"{old}-compact"
+        if not await self.es.indices.exists(index=new):
+            await self.es.indices.create(index=new, settings=body["settings"], mappings=body["mappings"])
+        await self.es.indices.put_settings(index=old, settings={"index.blocks.write": True})
+        try:
+            await self.es.indices.refresh(index=old)
+            started = await self.es.reindex(
+                source={"index": old, "size": 200}, dest={"index": new}, wait_for_completion=False
+            )
+            while True:
+                task = await self.es.tasks.get(task_id=started["task"])
+                if task["completed"]:
+                    break
+                await asyncio.sleep(poll_s)
+            if task.get("error") or task["response"]["failures"]:
+                raise RuntimeError("copying the chunk index failed")
+            await self.es.indices.refresh(index=new)
+            want = (await self.es.count(index=old))["count"]
+            got = (await self.es.count(index=new))["count"]
+            if want != got:
+                raise RuntimeError(f"the copy holds {got} windows instead of {want}")
+            await self.es.indices.update_aliases(
+                actions=[
+                    {"add": {"index": new, "alias": self.chunks_alias, "is_write_index": True}},
+                    {"remove_index": {"index": old}},
+                ]
+            )
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await self.es.indices.put_settings(index=old, settings={"index.blocks.write": None})
+            raise
+        return {"index": new, "moved": got}
 
     async def ping(self) -> bool:
         try:

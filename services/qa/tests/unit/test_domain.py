@@ -11,6 +11,7 @@ from qa.domain.answer import (
     evidence_scope,
     fused_confidence,
     normalize_tags,
+    public_safe,
     retrieval_strength,
     strip_refs,
 )
@@ -63,12 +64,22 @@ def test_confidence_is_capped_by_weak_support() -> None:
     assert card_strength(0.7) == 0.0
 
 
-def test_public_scope_is_only_the_question_channel() -> None:
-    here, private = uid(), uid()
+def test_public_scope_is_the_question_channel_and_what_every_member_reads() -> None:
+    here, private, shared, ai_off = uid(), uid(), uid(), uid()
     assert evidence_scope(PUBLIC_REPLY, here, {here, private}) == [here]
+    assert set(evidence_scope(PUBLIC_REPLY, here, {here, private, shared}, {shared, ai_off})) == {here, shared}
+    # SUGGEST is private to the asker: the shared list does not narrow it.
+    assert set(evidence_scope(SUGGEST, here, {here, private}, {shared})) == {here, private}
     assert sorted(evidence_scope(SUGGEST, here, {here, private})) == sorted([here, private])
     # The asker cannot read the question's channel (or AI is off there): nothing.
     assert evidence_scope(SUGGEST, here, {private}) == []
+
+
+def test_public_safe_needs_a_known_shared_source() -> None:
+    here, shared, private = uid(), uid(), uid()
+    assert public_safe(here, [here, shared], {shared})
+    assert not public_safe(here, [here, private], {shared})
+    assert not public_safe(here, [None], {shared})
 
 
 def test_secret_patterns() -> None:

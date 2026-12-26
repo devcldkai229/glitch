@@ -9,6 +9,7 @@ Mọi dashboard được provision từ file (`deploy/docker/observability/grafa
 | `glitch-payments` | GLITCH — Payments and money flows | team-payments | Người trả tiền có nhận được thứ đã trả không? Có ai bị nợ tiền? PSP và webhook có ổn? | Mọi alert của kênh payment |
 | `glitch-infra` | GLITCH — Infrastructure | team-platform | Postgres, Redis (cache và live), Traefik: USE | Mọi alert của kênh infrastructure |
 | `glitch-media` | GLITCH — Media and live | team-media | SFU khoẻ không? Viewer có vào xem được không? | Mọi alert của kênh media |
+| `glitch-logs` | GLITCH — Logs | team-platform | Service nào ghi nhiều, lỗi gì lặp lại, tiến trình nào sập, mọi dòng log của một request (theo `trace_id` hoặc `request_id`) | `ServiceCrashLogged`, `ErrorLogBurst`, `SecretInLogs`; lần theo một request |
 | `glitch-observability` | GLITCH — Observability self-health | team-platform | Pipeline telemetry có đang nhìn thấy không: target, rule, Slack, queue của Collector, Loki, Jaeger, cardinality | Alert monitoring; trước khi tin một dashboard khác |
 
 ## Quy ước

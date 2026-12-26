@@ -21,7 +21,8 @@
     "infra:redis-heal": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/redis-cache-heal.ps1",
     "cosmetics:designer": "node tools/cosmetics-designer.mjs",
     "search:es-init": "cd services/search && uv run --frozen search-cli es-init",
-    "search:backfill": "cd services/search && uv run --frozen search-cli backfill --community"
+    "search:backfill": "cd services/search && uv run --frozen search-cli backfill --community",
+    "search:backfill-all": "cd services/search && uv run --frozen search-cli backfill-all --disk-path C:/"
   },
   "devDependencies": {
     "nx": "22.7.12"

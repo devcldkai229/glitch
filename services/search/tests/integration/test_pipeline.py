@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import replace
 from typing import Any
 
 from elasticsearch import AsyncElasticsearch
@@ -149,6 +150,34 @@ async def test_moderation_hidden_then_visible_edit(store: SearchStore, index: Es
     await ix.handle([edited(mid, 3, 3, "nội dung đã sửa")])
     await refresh(es)
     assert (await source(es, mid))["status"] == "active"
+
+
+async def test_message_shown_again_returns_to_the_index(
+    store: SearchStore, index: EsIndex, es: AsyncElasticsearch
+) -> None:
+    """Edited while hidden, then a moderator dismisses the finding: same revision, text back."""
+    ix = Indexer(store, index, Directory(ai=False))
+    messages = FakeMessages()
+    mid = str(uuid.uuid4())
+    await ix.handle([created(mid, 3, "nội dung")])
+    await ix.handle([edited(mid, 3, 2, None)])
+    messages.add(mid, CH, 3, "nội dung đã sửa")
+    messages.rows[mid] = replace(messages.rows[mid], author_id=AUTHOR, content_revision=2)
+    ids = {"id": mid, "channel_id": CH, "community_id": COMMUNITY, "seq": 3}
+    await ix.handle([ev("message.moderated", {**ids, "moderation_state": "VISIBLE"})])
+    chunker = Chunker(
+        store=store,
+        index=index,
+        messages=messages,
+        community=Directory(ai=False),
+        embedder=None,
+        index_name=chunks_index_name("fake-embed", DIMS),
+        debounce_s=0,
+    )
+    assert (await chunker.run_once(debounce_s=0)).lexical == 1
+    await refresh(es)
+    doc = await source(es, mid)
+    assert (doc["status"], doc["body"]) == ("active", "nội dung đã sửa")
 
 
 async def test_vietnamese_folding_and_acl_filter(store: SearchStore, index: EsIndex, es: AsyncElasticsearch) -> None:

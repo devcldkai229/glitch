@@ -458,6 +458,8 @@ export type SampleMessage = {
   threadRootId?: string | null;
   sendState?: MessageSendState;
   moderationState?: MessageModerationState;
+  /** The text was withheld from this viewer (hidden message). */
+  redacted?: boolean;
   /** Local edit history for mod revisions viewer */
   revisions?: Array<{ revision: number; body: string; editedAt: string }>;
 };
@@ -474,6 +476,8 @@ export type SampleThreadReply = {
   seq?: number;
   clientMessageId?: string;
   sendState?: MessageSendState;
+  moderationState?: MessageModerationState;
+  redacted?: boolean;
 };
 
 export type SampleThread = {

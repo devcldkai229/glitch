@@ -32,7 +32,7 @@ groups:
           summary: "Live captions arrive {{ $value | humanize }}s after speech (p95)."
           impact: Captions lag the conversation; translated captions lag more.
           dashboard: http://localhost:3001/d/glitch-services?var-service=interpreter
-          logs: '{service_name="interpreter", unit="worker"}'
+          logs: '{service_name="interpreter", service_instance_unit="worker"}'
           traces: http://localhost:16686/search?service=interpreter
           runbook: docs/observability/runbooks.md#interpreter-captions
       - alert: InterpreterSpeechDropped
@@ -45,6 +45,6 @@ groups:
           summary: '{{ printf "%.2f" $value }}s of speech per second is dropped before transcription.'
           impact: Parts of what people say never become captions.
           dashboard: http://localhost:3001/d/glitch-services?var-service=interpreter
-          logs: '{service_name="interpreter", unit="worker"} |= "caption failed"'
+          logs: '{service_name="interpreter", service_instance_unit="worker"} |= "caption failed"'
           traces: http://localhost:16686/search?service=interpreter
           runbook: docs/observability/runbooks.md#interpreter-captions

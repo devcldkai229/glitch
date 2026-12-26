@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { log, routeOf } from "./log";
 import { clear, currentSession, dropToken, fail, SessionEnded, SID, tokenFor } from "./session";
 
 /** Codes that mean the session itself is over, from Identity or a service's introspection. */
@@ -24,6 +25,7 @@ export async function asOperator(url: string, init: RequestInit, headers: Record
       signal: AbortSignal.timeout(20_000),
     });
     const text = await res.text();
+    if (res.status >= 500) log.warn("ops: upstream failed", { method: init.method ?? "GET", route: routeOf(url), status: res.status });
     if (res.status === 401) {
       dropToken(s.handle);
       let code = "";
@@ -31,7 +33,9 @@ export async function asOperator(url: string, init: RequestInit, headers: Record
         code = (JSON.parse(text) as { error?: string }).error ?? "";
       } catch {}
       // Any other 401 is the service refusing this BFF's token: not the operator's session.
-      return ENDED.has(code) ? ended() : fail(502, "upstream_refused");
+      if (ENDED.has(code)) return ended();
+      log.error("ops: upstream refused the console's token", { route: routeOf(url), code });
+      return fail(502, "upstream_refused");
     }
     const out: Record<string, string> = { "Content-Type": "application/json", "Cache-Control": "no-store" };
     const audit = res.headers.get("x-glitch-audit-id");
@@ -43,6 +47,7 @@ export async function asOperator(url: string, init: RequestInit, headers: Record
     return new NextResponse(text, { status: res.status, headers: out });
   } catch (e) {
     if (e instanceof SessionEnded) return ended();
+    log.warn("ops: upstream unavailable", { method: init.method ?? "GET", route: routeOf(url), error: e instanceof Error ? e.name : "unknown" });
     return fail(503, "service_unavailable");
   }
 }

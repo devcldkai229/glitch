@@ -169,3 +169,33 @@ class ListChannelsResponse(_message.Message):
     ai_enabled: bool
     ai_disabled_channel_ids: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, community_state: _Optional[str] = ..., channels: _Optional[_Iterable[_Union[ChannelRef, _Mapping]]] = ..., ai_enabled: _Optional[bool] = ..., ai_disabled_channel_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class MemberReadableChannelsRequest(_message.Message):
+    __slots__ = ("community_id", "need")
+    COMMUNITY_ID_FIELD_NUMBER: _ClassVar[int]
+    NEED_FIELD_NUMBER: _ClassVar[int]
+    community_id: str
+    need: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, community_id: _Optional[str] = ..., need: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class MemberReadableChannelsResponse(_message.Message):
+    __slots__ = ("channel_ids", "policy_version")
+    CHANNEL_IDS_FIELD_NUMBER: _ClassVar[int]
+    POLICY_VERSION_FIELD_NUMBER: _ClassVar[int]
+    channel_ids: _containers.RepeatedScalarFieldContainer[str]
+    policy_version: int
+    def __init__(self, channel_ids: _Optional[_Iterable[str]] = ..., policy_version: _Optional[int] = ...) -> None: ...
+
+class ListCommunitiesRequest(_message.Message):
+    __slots__ = ("after_id", "limit")
+    AFTER_ID_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_FIELD_NUMBER: _ClassVar[int]
+    after_id: str
+    limit: int
+    def __init__(self, after_id: _Optional[str] = ..., limit: _Optional[int] = ...) -> None: ...
+
+class ListCommunitiesResponse(_message.Message):
+    __slots__ = ("community_ids",)
+    COMMUNITY_IDS_FIELD_NUMBER: _ClassVar[int]
+    community_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, community_ids: _Optional[_Iterable[str]] = ...) -> None: ...

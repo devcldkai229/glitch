@@ -35,7 +35,7 @@ groups:
           summary: "The catch-up warmer has not finished a pass for {{ $value | humanizeDuration }}."
           impact: Catch-up still works but is slower (segments are summarised on request); daily digests may be late.
           dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
-          logs: '{service_name="catchup", unit="worker"} | severity_text=~"WARN|ERROR"'
+          logs: '{service_name="catchup", service_instance_unit="worker"} | severity_text=~"WARN|ERROR"'
           traces: http://localhost:16686/search?service=catchup
           runbook: docs/observability/runbooks.md#catchup-worker
       - alert: CatchupDailyFailing
@@ -48,7 +48,7 @@ groups:
           summary: "{{ $value | humanize }} daily digests failed in the last hour."
           impact: Some people who turned on the daily digest get none today; on-demand catch-up still works.
           dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
-          logs: '{service_name="catchup", unit="worker"} |= "daily digest failed"'
+          logs: '{service_name="catchup", service_instance_unit="worker"} |= "daily digest failed"'
           traces: http://localhost:16686/search?service=catchup
           runbook: docs/observability/runbooks.md#catchup-worker
       - alert: CatchupOutboxStuck
@@ -60,6 +60,6 @@ groups:
           summary: "{{ $value | humanize }} daily digest notices are waiting in the outbox."
           impact: People are not notified that their daily digest is ready; the digest page still shows it.
           dashboard: http://localhost:3001/d/glitch-services?var-service=catchup
-          logs: '{service_name="catchup", unit="worker"} |= "outbox"'
+          logs: '{service_name="catchup", service_instance_unit="worker"} |= "outbox"'
           traces: http://localhost:16686/search?service=catchup
           runbook: docs/observability/runbooks.md#catchup-worker

@@ -43,6 +43,21 @@ limits_config:
         - action: index_label
           attributes: [service.name, service.instance.unit, deployment.environment]
 
+# Alerts on logs (loki-rules/): what no metric can show, such as a process that
+# died with a panic or a traceback. Same Alertmanager and routing as Prometheus.
+ruler:
+  storage:
+    type: local
+    local:
+      directory: /etc/loki/rules
+  rule_path: /loki/rules-tmp
+  alertmanager_url: http://alertmanager:9093
+  enable_alertmanager_v2: true
+  enable_api: true
+  ring:
+    kvstore:
+      store: inmemory
+
 compactor:
   working_directory: /loki/compactor
   retention_enabled: true

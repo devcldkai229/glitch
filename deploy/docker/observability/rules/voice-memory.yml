@@ -19,7 +19,7 @@ groups:
           summary: "Meeting notes trail the meeting by {{ $value | humanize }}s (p95)."
           impact: Live notes, Catch me up and Ask see an older state of the meeting.
           dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
-          logs: '{service_name="voice-memory", unit="worker"} |= "window"'
+          logs: '{service_name="voice-memory", service_instance_unit="worker"} |= "window"'
           traces: http://localhost:16686/search?service=voice-memory
           runbook: docs/observability/runbooks.md#voice-memory-analysis
       - alert: VoiceMemoryWindowsFailing
@@ -35,7 +35,7 @@ groups:
           summary: "{{ $value | humanizePercentage }} of meeting windows failed analysis."
           impact: Parts of meetings have no notes; reports are marked Partial with the gap shown.
           dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
-          logs: '{service_name="voice-memory", unit="worker"} | severity_text=~"WARN|ERROR"'
+          logs: '{service_name="voice-memory", service_instance_unit="worker"} | severity_text=~"WARN|ERROR"'
           traces: http://localhost:16686/search?service=voice-memory
           runbook: docs/observability/runbooks.md#voice-memory-analysis
       - alert: VoiceMemoryFinalizeSlow
@@ -49,7 +49,7 @@ groups:
           summary: "Final meeting notes take {{ $value | humanize }}s after the meeting (p95)."
           impact: People wait longer for the report and its notification.
           dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
-          logs: '{service_name="voice-memory", unit="worker"} |= "finalized"'
+          logs: '{service_name="voice-memory", service_instance_unit="worker"} |= "finalized"'
           traces: http://localhost:16686/search?service=voice-memory
           runbook: docs/observability/runbooks.md#voice-memory-analysis
       - alert: VoiceMemoryEvidenceRejectedHigh
@@ -63,7 +63,7 @@ groups:
           summary: "{{ $value | humanize }} meeting-note candidates failed the evidence check in an hour."
           impact: Fewer decisions and actions are captured; nothing unproven is shown.
           dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
-          logs: '{service_name="voice-memory", unit="worker"} |= "window analysed"'
+          logs: '{service_name="voice-memory", service_instance_unit="worker"} |= "window analysed"'
           traces: http://localhost:16686/search?service=voice-memory
           runbook: docs/observability/runbooks.md#voice-memory-analysis
       - alert: VoiceMemorySpeechDropped
@@ -76,7 +76,7 @@ groups:
           summary: '{{ printf "%.2f" $value }}s of meeting speech per second is dropped before transcription.'
           impact: Parts of meetings are missing from the transcript and notes; reports show the gap.
           dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
-          logs: '{service_name="voice-memory", unit="worker"} |= "stt"'
+          logs: '{service_name="voice-memory", service_instance_unit="worker"} |= "stt"'
           traces: http://localhost:16686/search?service=voice-memory
           runbook: docs/observability/runbooks.md#voice-memory-capture
       - alert: VoiceMemoryPurgeFailing
@@ -88,7 +88,7 @@ groups:
           summary: "A meeting deletion failed {{ $value | humanize }} times in 30 minutes."
           impact: A deleted meeting's transcript and notes are still stored (privacy promise at risk) until the purge succeeds.
           dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
-          logs: '{service_name="voice-memory", unit="worker"} |= "purge"'
+          logs: '{service_name="voice-memory", service_instance_unit="worker"} |= "purge"'
           traces: http://localhost:16686/search?service=voice-memory
           runbook: docs/observability/runbooks.md#voice-memory-purge
       - alert: VoiceMemoryOutboxStuck
@@ -100,7 +100,7 @@ groups:
           summary: "{{ $value | humanize }} Voice Memory events are waiting to be published."
           impact: Participants and assignees are not notified that notes are ready or an action was confirmed.
           dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
-          logs: '{service_name="voice-memory", unit="worker"} |= "outbox"'
+          logs: '{service_name="voice-memory", service_instance_unit="worker"} |= "outbox"'
           traces: http://localhost:16686/search?service=voice-memory
           runbook: docs/observability/runbooks.md#voice-memory-outbox
       - alert: VoiceMemoryTtsFailing
@@ -113,6 +113,6 @@ groups:
           summary: "{{ $value | humanize }} spoken briefings failed in 15 minutes."
           impact: Read aloud uses the browser voice instead of the server voice (quality varies by browser, no Vietnamese voice on some systems).
           dashboard: http://localhost:3001/d/glitch-services?var-service=voice-memory
-          logs: '{service_name="voice-memory", unit="api"} |= "briefing"'
+          logs: '{service_name="voice-memory", service_instance_unit="api"} |= "briefing"'
           traces: http://localhost:16686/search?service=voice-memory
           runbook: docs/observability/runbooks.md#voice-memory-tts

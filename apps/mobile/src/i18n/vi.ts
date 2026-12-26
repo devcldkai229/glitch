@@ -196,6 +196,8 @@ const vi: Messages = {
     placeholderDm: "Nhắn @{name}",
     send: "Gửi",
     empty: "Chưa có tin nhắn. Chào mọi người nhé!",
+    hidden: "Tin nhắn này đang bị ẩn, chờ người kiểm duyệt xem.",
+    hiddenVisibleToYou: "Đang bị ẩn tự động. Chỉ bạn và người kiểm duyệt thấy nó.",
     deleted: "Tin nhắn đã bị xoá",
     edited: "(đã sửa)",
     sending: "Đang gửi…",
@@ -228,6 +230,8 @@ const vi: Messages = {
     blocked: "Tệp bị chặn",
   },
   actions: {
+    appeal: "Đề nghị xem lại",
+    appealSent: "Đã gửi. Người kiểm duyệt sẽ xem lại.",
     reply: "Trả lời",
     startThread: "Tạo thread",
     openThread: "Mở thread",

@@ -1,6 +1,7 @@
 """Observability verification suite (GL-ADR-061).
 
   python tools/obs-verify.py            static checks + inhibition (Docker only, no Slack)
+  python tools/obs-verify.py --logs     ...plus the log pipeline end to end (throwaway containers)
   python tools/obs-verify.py --live     ...plus checks on the running local stack
 
 Static (always):
@@ -13,6 +14,10 @@ Static (always):
   5. Inhibition: a throwaway Alertmanager (same config, webhook files pointing
      at a closed local port, so nothing reaches Slack) receives test alerts;
      the inhibited ones must be exactly the expected ones.
+
+Logs (--logs): tools/obs-logs-test.py, the repository's Collector and Loki
+configuration with sample lines: contract, crash capture, masking, alerts,
+dashboard queries.
 
 Live (--live, the obs profile is running):
   6. Prometheus: every rule group loaded, no evaluation errors; infrastructure
@@ -119,7 +124,8 @@ def load_rules():
     import yaml  # PyYAML (uv run --with pyyaml)
 
     alerts = []
-    for p in sorted(glob.glob(RULES + "/*.yml")):
+    # Prometheus rules, and the rules Loki evaluates on log lines.
+    for p in sorted(glob.glob(RULES + "/*.yml") + glob.glob(OBS + "/loki-rules/fake/*.yml")):
         for g in yaml.safe_load(open(p, encoding="utf-8"))["groups"]:
             for r in g["rules"]:
                 if "alert" in r:
@@ -366,11 +372,15 @@ def log_checks():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--live", action="store_true", help="also check the running stack")
+    ap.add_argument("--logs", action="store_true", help="also run the log pipeline in throwaway containers")
     a = ap.parse_args()
     promtool_checks()
     amtool_checks()
     contract_checks()
     inhibition_check()
+    if a.logs:
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "obs-logs-test.py")], capture_output=True, text=True, encoding="utf-8")
+        report("log pipeline end to end", r.returncode == 0, "" if r.returncode == 0 else r.stdout + r.stderr[-2000:])
     if a.live:
         live_checks()
     failed = [n for n, ok in results if ok is False]
